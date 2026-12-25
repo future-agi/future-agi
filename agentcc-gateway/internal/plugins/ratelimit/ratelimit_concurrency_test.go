@@ -81,6 +81,13 @@ func (s *ome1159dRedis) reply(args []string) string {
 		n := s.counts[keys[0]]
 		return fmt.Sprintf("*5\r\n:1\r\n:%d\r\n:120\r\n:0\r\n:%d\r\n", n, n)
 	}
+	if len(argv) == 2 { // rateGiveBackScript: the marker, then the counters; the marker's life, delta
+		delta, _ := strconv.ParseInt(argv[1], 10, 64)
+		for _, key := range keys[1:] {
+			s.counts[key] += delta
+		}
+		return ":1\r\n"
+	}
 	// multiWindowScript: now_ms, then each counter's window_ms, limit, cost, strict.
 	out := "*" + strconv.Itoa(2+numKeys/2) + "\r\n:1\r\n:0\r\n"
 	for i := 0; i < numKeys/2; i++ {

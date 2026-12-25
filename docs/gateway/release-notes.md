@@ -2966,6 +2966,9 @@ The figures, the machine and the command that reproduces them are in
   budget or a guardrail, gives its count back while that minute runs.
 - The calls a minute of a virtual server count the same way now. Before, a call
   that a later check refused stayed counted there.
+- What a call gives back to a limit a minute, tool calls, requests and tokens alike,
+  is taken out once also when the connection to Redis ends in between, and a
+  give-back that fails is no longer counted as an outage of Redis.
 - A call that was not sent to a tool server leaves nothing in the state of its
   run in Redis. Before, each one stayed there until the run was idle for a day.
 - The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
@@ -2979,7 +2982,7 @@ values are the ones you want, before you upgrade.
 Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
 `TestFairUseRefusedCallLeavesTheOthersTheirLimit`,
 `TestFairUseCallALaterCheckRefusesIsNotCounted`,
-`TestToolCallGiveBackIsForTheMinuteOfTheCall`, `TestGiveBackIsSentOnce`,
+`TestToolCallGiveBackIsForTheMinuteOfTheCall`, `TestGiveBackCountsOnceAfterAFault`,
 `TestToolCallsThatWereNotSentLeaveNothingInTheRun`,
 `TestFairUseRefusalGivesTheMinuteBack`, `TestFairUseLimitsFollowAReload`,
 `TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,

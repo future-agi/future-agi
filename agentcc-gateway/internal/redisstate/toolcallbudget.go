@@ -103,10 +103,12 @@ func (s *ToolCallBudgetStore) Rate(ctx context.Context, limits []ToolCallLimit) 
 }
 
 // toolRateGiveBack takes one call from each counter whose minute, the one given,
-// still runs, and keeps its expiry. The end of a minute is worked out from two
-// readings of the clock, so it can differ by a millisecond or two.
-var toolRateGiveBack = redis.NewScript(redisNowMsLua + `
-for i,key in ipairs(KEYS) do
+// still runs, and keeps its expiry; it runs once for its marker. The end of a minute
+// is worked out from two readings of the clock, so it can differ by a millisecond or
+// two.
+var toolRateGiveBack = redis.NewScript(giveBackMarkerLua + redisNowMsLua + `
+for i=2,#KEYS do
+ local key=KEYS[i]
  local ends=nowMs+redis.call('PTTL',key)
  if tonumber(redis.call('GET',key) or '0') > 0 and math.abs(ends-tonumber(ARGV[i])) < 10 then redis.call('DECR',key) end
 end
@@ -114,9 +116,8 @@ return 0
 `)
 
 // GiveBack takes back what Rate added to limits for a call that was refused after
-// it. A minute that has ended keeps its count, and the next one is not touched. It
-// is sent once: a call that stays counted takes a place until the minute ends, one
-// that is taken out twice lets another through.
+// it. A minute that has ended keeps its count, and the next one is not touched. The
+// client can send it again after a fault: it is taken out once (giveBackMarker).
 func (s *ToolCallBudgetStore) GiveBack(ctx context.Context, limits []ToolCallLimit) error {
 	keys, minutes := limitArgs(limits)
 	if len(keys) == 0 {
@@ -130,8 +131,10 @@ func (s *ToolCallBudgetStore) GiveBack(ctx context.Context, limits []ToolCallLim
 	}
 	ctx, cancel := toolCallContext(ctx)
 	defer cancel()
-	return s.client.DoOnce(ctx, func(r redis.UniversalClient) error {
-		return toolRateGiveBack.Run(ctx, r, keys, minutes...).Err()
+	keys = append([]string{giveBackMarker(keys[0])}, keys...)
+	args := append([]any{giveBackLife}, minutes...)
+	return s.client.DoAside(func(r redis.UniversalClient) error {
+		return toolRateGiveBack.Run(ctx, r, keys, args...).Err()
 	})
 }
 

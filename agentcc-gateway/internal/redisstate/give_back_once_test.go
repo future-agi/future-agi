@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +23,7 @@ type faultyRedis struct {
 	*Client
 	prefix  string
 	word    atomic.Pointer[string]
+	unsent  atomic.Bool  // the command with word does not reach Redis at all
 	opened  atomic.Int64 // connections so far
 	demoted atomic.Int64 // the connections up to this one lead to a read-only replica
 	lost    atomic.Int32 // answers that were lost
@@ -32,7 +32,10 @@ type faultyRedis struct {
 
 // lose lets the next command with word run in Redis, and ends its connection before
 // the answer.
-func (f *faultyRedis) lose(word string) { f.word.Store(&word) }
+func (f *faultyRedis) lose(word string) { f.unsent.Store(false); f.word.Store(&word) }
+
+// reset ends the connection of the next command with word before Redis gets it.
+func (f *faultyRedis) reset(word string) { f.unsent.Store(true); f.word.Store(&word) }
 
 // failover makes every connection that is open now lead to a read-only replica.
 func (f *faultyRedis) failover() { f.demoted.Store(f.opened.Load()) }
@@ -89,6 +92,11 @@ func (f *faultyRedis) relay(client net.Conn, number int64) {
 				continue
 			}
 			if w := f.word.Load(); w != nil && strings.Contains(sent, *w) && f.word.CompareAndSwap(w, nil) {
+				if f.unsent.Load() {
+					f.lost.Add(1)
+					client.Close()
+					return
+				}
 				cut.Store(true)
 			}
 			if _, err := io.WriteString(server, sent); err != nil {
@@ -127,89 +135,82 @@ func (f *faultyRedis) openConnections(t *testing.T, n int) {
 	}
 }
 
-// What is given back twice lets a request through that the limit does not allow.
-func TestGiveBackIsSentOnce(t *testing.T) {
+// A give-back whose connection ended is sent again, and taken out once: when Redis
+// had run it, and when Redis never got it.
+func TestGiveBackCountsOnceAfterAFault(t *testing.T) {
 	ctx := context.Background()
-	t.Run("the calls a minute of a tool", func(t *testing.T) {
-		c := newFaultyRedis(t)
-		s, key := NewToolCallBudgetStore(c.Client), c.prefix+"{org}:minute"
-		count := func() []ToolCallLimit {
-			limits := []ToolCallLimit{{Key: key, Limit: 9}}
-			if index, _, err := s.Rate(ctx, limits); err != nil || index != -1 {
-				t.Fatal(index, err)
+	for name, fault := range map[string]func(*faultyRedis, string){
+		"the answer is lost": (*faultyRedis).lose, "the command is lost": (*faultyRedis).reset,
+	} {
+		t.Run(name+", the calls a minute of a tool", func(t *testing.T) {
+			c := newFaultyRedis(t)
+			s, key := NewToolCallBudgetStore(c.Client), c.prefix+"{org}:minute"
+			count := func() []ToolCallLimit {
+				limits := []ToolCallLimit{{Key: key, Limit: 9}}
+				if index, _, err := s.Rate(ctx, limits); err != nil || index != -1 {
+					t.Fatal(index, err)
+				}
+				return limits
 			}
-			return limits
-		}
-		// The first one brings the script to Redis.
-		if err := s.GiveBack(ctx, count()); err != nil {
-			t.Fatal(err)
-		}
-		count()
-		count()
-		last := count()
-		c.lose("evalsha")
-		_ = s.GiveBack(ctx, last)
-		if n, _ := c.Redis().Get(ctx, key).Int(); n != 2 || c.lost.Load() != 1 {
-			t.Fatalf("%d calls counted after one of 3 was given back and %d answers were lost, want 2 and 1", n, c.lost.Load())
-		}
-	})
-	t.Run("the minute of a limit", func(t *testing.T) {
-		c := newFaultyRedis(t)
-		rl := NewRateLimiter(c.Client, &r7Local{}, c.prefix)
-		var d LimitDecision
-		for range 4 {
-			if d = rl.AllowN([]LimitCheck{{Key: "org:a:rpm", Limit: 9, Cost: 1}}); !d.Allowed || d.Local {
-				t.Fatalf("%+v", d)
+			// The first one brings the script to Redis.
+			if err := s.GiveBack(ctx, count()); err != nil {
+				t.Fatal(err)
 			}
-		}
-		rl.Settle([]string{"org:a:rpm"}, d, -1)
-		c.lose("evalsha")
-		rl.Settle([]string{"org:a:rpm"}, d, -1)
-		if n := rl.r7Count(t, "org:a:rpm", d.Window); n != 2 || c.lost.Load() != 1 {
-			t.Fatalf("%d requests counted after 2 of 4 were given back and %d answers were lost, want 2 and 1", n, c.lost.Load())
-		}
-	})
+			count()
+			count()
+			last := count()
+			fault(c, "evalsha")
+			if err := s.GiveBack(ctx, last); err != nil {
+				t.Error(err)
+			}
+			if n, _ := c.Redis().Get(ctx, key).Int(); n != 2 || c.lost.Load() != 1 {
+				t.Fatalf("%d calls counted after one of 3 was given back and %d faults, want 2 and 1", n, c.lost.Load())
+			}
+		})
+		t.Run(name+", the minute of a limit", func(t *testing.T) {
+			c := newFaultyRedis(t)
+			rl := NewRateLimiter(c.Client, nil, c.prefix)
+			var d LimitDecision
+			for range 6 {
+				if d = rl.AllowN([]LimitCheck{{Key: "org:a:rpm", Limit: 9, Cost: 1}}); !d.Allowed || d.Local {
+					t.Fatalf("%+v", d)
+				}
+			}
+			rl.Settle([]string{"org:a:rpm"}, d, -1)
+			for range 3 { // three in a row open the breaker for a command that counts there
+				fault(c, "evalsha")
+				rl.Settle([]string{"org:a:rpm"}, d, -1)
+			}
+			if n := rl.r7Count(t, "org:a:rpm", d.Window); n != 2 || c.lost.Load() != 3 {
+				t.Fatalf("%d requests counted after 4 of 6 were given back and %d faults, want 2 and 3", n, c.lost.Load())
+			}
+			markers, err := c.Redis().Keys(ctx, c.prefix+"*:back:*").Result()
+			if err != nil || len(markers) != 4 {
+				t.Fatalf("markers %v (%v), want one for each of the 4 give-backs", markers, err)
+			}
+			for _, marker := range markers {
+				if left := c.Redis().PTTL(ctx, marker).Val(); left <= 0 || left > time.Minute {
+					t.Errorf("a marker stays for %v, want at most a minute", left)
+				}
+			}
+		})
+	}
 }
 
 // Every caller's limits, credits and key checks share one circuit breaker. A
-// give-back that fails leaves it as it was, and one that Redis did not run is sent
-// again.
-func TestAFailedGiveBackIsNoOutage(t *testing.T) {
+// give-back leaves it as it was, whatever it meets.
+func TestAGiveBackIsNoOutage(t *testing.T) {
 	setup := func(t *testing.T) (*faultyRedis, *RateLimiter, LimitDecision) {
 		c := newFaultyRedis(t)
 		rl := NewRateLimiter(c.Client, nil, c.prefix)
 		var d LimitDecision
-		for range 6 {
+		for range 5 {
 			if d = rl.AllowN([]LimitCheck{{Key: "org:a:rpm", Limit: 9, Cost: 1}}); !d.Allowed || d.Local {
 				t.Fatalf("%+v", d)
 			}
 		}
-		rl.Settle([]string{"org:a:rpm"}, d, -1) // brings the script to Redis
 		return c, rl, d
 	}
-	check := func(t *testing.T, c *faultyRedis, rl *RateLimiter, d LimitDecision) {
-		t.Helper()
-		if n := rl.r7Count(t, "org:a:rpm", d.Window); n != 2 {
-			t.Errorf("%d requests counted after 4 of 6 were given back, want 2", n)
-		}
-		if !c.Available() || c.breaker.failures.Load() != 0 {
-			t.Errorf("the breaker is open: %v, after %d failures; want it as it was", !c.Available(), c.breaker.failures.Load())
-		}
-		if other := rl.AllowN([]LimitCheck{{Key: "org:b:rpm", Limit: 9, Cost: 1}}); !other.Allowed || other.Local {
-			t.Errorf("another organization's request: %+v, want it counted in Redis", other)
-		}
-	}
-	t.Run("three lost answers in a row", func(t *testing.T) {
-		c, rl, d := setup(t)
-		for range 3 {
-			c.lose("evalsha")
-			rl.Settle([]string{"org:a:rpm"}, d, -1)
-		}
-		if n := c.lost.Load(); n != 3 {
-			t.Fatalf("%d answers were lost, want 3", n)
-		}
-		check(t, c, rl, d)
-	})
 	t.Run("connections to a read-only replica", func(t *testing.T) {
 		c, rl, d := setup(t)
 		c.openConnections(t, 3)
@@ -222,74 +223,45 @@ func TestAFailedGiveBackIsNoOutage(t *testing.T) {
 		if n := c.refused.Load(); n < 3 {
 			t.Fatalf("the replica refused %d commands, want at least 3", n)
 		}
-		check(t, c, rl, d)
+		if n := rl.r7Count(t, "org:a:rpm", d.Window); n != 2 {
+			t.Errorf("%d requests counted after 3 of 5 were given back, want 2", n)
+		}
+		if other := rl.AllowN([]LimitCheck{{Key: "org:b:rpm", Limit: 9, Cost: 1}}); !c.Available() || !other.Allowed || other.Local {
+			t.Errorf("another organization's request: %+v, want it counted in Redis", other)
+		}
 	})
-	t.Run("a success is not counted either", func(t *testing.T) {
-		c, rl, d := setup(t)
+	t.Run("a failure and a success are not counted", func(t *testing.T) {
+		c, _, _ := setup(t)
+		for range 3 {
+			if err := c.DoAside(func(redis.UniversalClient) error { return io.EOF }); !errors.Is(err, io.EOF) {
+				t.Fatal(err)
+			}
+		}
+		if !c.Available() {
+			t.Fatal("three failures aside opened the breaker")
+		}
 		c.breaker.record(io.EOF)
 		c.breaker.record(io.EOF)
-		rl.Settle([]string{"org:a:rpm"}, d, -1)
+		if err := c.DoAside(func(redis.UniversalClient) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
 		c.breaker.record(io.EOF)
 		if c.Available() {
-			t.Fatal("a give-back between three failures kept the breaker closed")
+			t.Fatal("a success aside between three failures kept the breaker closed")
 		}
 	})
-}
-
-// A command that takes something out of a counter is sent again when Redis did not
-// run it, and only then.
-func TestDoOnceSendsAgainWhatRedisDidNotRun(t *testing.T) {
-	c, _ := r7Client(t)
-	ctx := context.Background()
-	tries := func(fn func(redis.UniversalClient) error) (n int) {
-		if err := c.DoOnce(ctx, func(rdb redis.UniversalClient) error { n++; return fn(rdb) }); err == nil {
-			t.Fatal("no error")
+	t.Run("nothing is sent while the breaker is open", func(t *testing.T) {
+		c, rl, d := setup(t)
+		c.breaker.openNow()
+		err := c.DoAside(func(redis.UniversalClient) error { t.Error("sent"); return nil })
+		if !errors.Is(err, ErrCircuitOpen) {
+			t.Errorf("error %v, want ErrCircuitOpen", err)
 		}
-		return n
-	}
-	for reply, again := range map[string]bool{
-		"READONLY You can't write against a read only replica.":                                  true,
-		"ERR Error running script: @user_script: 2: -READONLY You can't write against a replica": true,
-		"LOADING Redis is loading the dataset in memory":                                         true,
-		"CLUSTERDOWN The cluster is down":                                                        true,
-		"TRYAGAIN Multiple keys request during rehashing of slot":                                true,
-		"MASTERDOWN Link with MASTER is down":                                                    true,
-		"NOREPLICAS Not enough good replicas to write.":                                          true,
-		"MOVED 3999 127.0.0.1:6381":                                                              true,
-		"ERR value is not an integer or out of range":                                            false,
-		"OOM command not allowed when used memory > 'maxmemory'.":                                false,
-	} {
-		n := tries(func(rdb redis.UniversalClient) error {
-			return rdb.Eval(ctx, "return redis.error_reply(ARGV[1])", nil, reply).Err()
-		})
-		if (n > 1) != again {
-			t.Errorf("%q was sent %d times, want again: %v", reply, n, again)
+		rl.Settle([]string{"org:a:rpm"}, d, -1)
+		if n := rl.r7Count(t, "org:a:rpm", d.Window); n != 5 {
+			t.Errorf("%d requests counted, want all 5", n)
 		}
-	}
-	for _, tc := range []struct {
-		err   error
-		again bool
-	}{
-		{&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, true},
-		{&net.OpError{Op: "write", Err: syscall.EPIPE}, true},
-		{redis.ErrPoolTimeout, true},
-		{&net.OpError{Op: "read", Err: syscall.ECONNRESET}, false},
-		{&net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}, false},
-		{io.EOF, false},
-		{context.DeadlineExceeded, false},
-		{errors.New("something else"), false},
-	} {
-		if n := tries(func(redis.UniversalClient) error { return tc.err }); (n > 1) != tc.again {
-			t.Errorf("%v was sent %d times, want again: %v", tc.err, n, tc.again)
-		}
-	}
-	// The caller's time ends the tries.
-	ended, cancel := context.WithCancel(ctx)
-	cancel()
-	n := 0
-	if err := c.DoOnce(ended, func(redis.UniversalClient) error { n++; return redis.ErrPoolTimeout }); err == nil || n != 1 {
-		t.Errorf("%d tries after the caller's time ended, want 1 (%v)", n, err)
-	}
+	})
 }
 
 // The copy that a gateway keeps for itself has minutes of its own.

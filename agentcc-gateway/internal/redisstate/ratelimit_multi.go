@@ -147,6 +147,20 @@ end
 return 1
 `)
 
+// rateGiveBackScript is rateSettleScript for a negative delta, ARGV[2], and runs once
+// for its marker.
+var rateGiveBackScript = redis.NewScript(giveBackMarkerLua + `
+for i = 2, #KEYS do
+    if redis.call('EXISTS', KEYS[i]) == 1 then
+        local v = redis.call('INCRBY', KEYS[i], ARGV[2])
+        if v < 0 then
+            redis.call('INCRBY', KEYS[i], -v)
+        end
+    end
+end
+return 1
+`)
+
 // counterWindowKey formats a Redis sliding-window counter key. Non-60s windows
 // (such as 1s RPS) include ":w<sec>:" so they can never collide with 60s
 // RPM/TPM keys at a minute boundary while 60s keys remain compatible with Allow
@@ -237,8 +251,8 @@ func (r *RateLimiter) AllowN(checks []LimitCheck) LimitDecision {
 // it made locally. A Redis decision's local mirror is adjusted too, in the
 // mirror's own window.
 //
-// What is given back is sent to Redis once: a count that stays is on the careful
-// side, one that is taken out twice lets a request through.
+// What is given back has a marker (giveBackMarker), so that the client can send it
+// again after a fault and it is still taken out once.
 func (r *RateLimiter) Settle(keys []string, d LimitDecision, delta int64) {
 	if delta == 0 || len(keys) == 0 {
 		return
@@ -264,14 +278,16 @@ func (r *RateLimiter) Settle(keys []string, d LimitDecision, delta int64) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	settle := func(rdb redis.UniversalClient) error {
-		return rateSettleScript.Run(ctx, rdb, full, delta).Err()
-	}
 	var err error
 	if delta < 0 {
-		err = r.client.DoOnce(ctx, settle)
+		marked := append([]string{giveBackMarker(full[0])}, full...)
+		err = r.client.DoAside(func(rdb redis.UniversalClient) error {
+			return rateGiveBackScript.Run(ctx, rdb, marked, giveBackLife, delta).Err()
+		})
 	} else {
-		err = r.client.Do(settle)
+		err = r.client.Do(func(rdb redis.UniversalClient) error {
+			return rateSettleScript.Run(ctx, rdb, full, delta).Err()
+		})
 	}
 	if err != nil {
 		// The reservation stays counted until its window expires.
