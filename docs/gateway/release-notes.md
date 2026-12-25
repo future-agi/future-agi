@@ -2589,6 +2589,19 @@ Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
 to its true amount, also in budgets. **What to do:** nothing.
 
+### Rules on an answer read the tool calls of a stream
+
+- A rule on the answer, such as Tool Permissions, reads the tool calls of a streamed
+  answer on every route. The stream is held for such a rule as before. A call that is
+  cut off, or that cannot be told from another, cannot be read, and a rule that blocks
+  refuses it (`answer_unavailable`).
+
+Proof: `TestAnswerCheck_ACallInAStreamIsReadOnEachWayIn`,
+`TestAnswerCheck_FormsOfACallInAStream`.
+
+**Who notices:** organizations with a rule on answers that is about tool calls.
+**What to do:** nothing.
+
 ### A limit refusal says which limit it is, also with a guardrail
 
 - With an enforced guardrail on a key, a request that a gateway limit refused
