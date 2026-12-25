@@ -37,7 +37,7 @@ func (h *Handlers) leaveOutWhatTheModelLacks(rc *models.RequestContext, req *mod
 	}
 	provider, _ := h.servingProvider(rc)
 	_, isCohere := provider.(*cohere.Provider) // its translation knows what Cohere takes
-	if takes := info != nil && info.Capabilities.ResponseSchema || info == nil && isCohere; takes && schemaRootFits(schema, req.Model) && !apiWithoutSchemas(provider) {
+	if takes := info != nil && info.Capabilities.ResponseSchema || info == nil && isCohere; takes && schemaRootFits(schema, req.Model) && apiTakesSchema(provider, req) {
 		return
 	}
 	req.ResponseFormat = nil
@@ -53,22 +53,32 @@ func (h *Handlers) nameLeftOut(rc *models.RequestContext, name string) {
 	rc.SetRouteDrops(nil) // into the metadata, from where a cached answer reads them
 }
 
-// apiWithoutSchemas reports whether the provider's API has JSON mode only, whatever its models can do elsewhere:
+// apiTakesSchema is false when the translation for the request's provider would
+// leave this schema out: then it goes here, before the tokens of the request are
+// counted. It is false too for an API that has JSON mode only, whatever its
+// models can do elsewhere:
 // https://api-docs.deepseek.com/api/create-chat-completion
 // https://docs.z.ai/api-reference/llm/chat-completion
-func apiWithoutSchemas(provider providers.Provider) bool {
+func apiTakesSchema(provider providers.Provider, req *models.ChatCompletionRequest) bool {
+	if route, ok := provider.(interface {
+		ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
+	}); ok {
+		if _, drops := route.ChatRouteDrops(req); slices.Contains(drops, "json_schema") {
+			return false
+		}
+	}
 	if typed, ok := provider.(interface{ ConfiguredType() string }); ok {
 		switch strings.ToLower(typed.ConfiguredType()) {
 		case "deepseek", "zai":
-			return true
+			return false
 		}
 	}
 	hoster, ok := provider.(interface{ BaseURLHost() string })
 	if !ok {
-		return false
+		return true
 	}
 	host := "." + strings.ToLower(hoster.BaseURLHost())
-	return strings.HasSuffix(host, ".deepseek.com") || strings.HasSuffix(host, ".z.ai") || strings.HasSuffix(host, ".bigmodel.cn")
+	return !strings.HasSuffix(host, ".deepseek.com") && !strings.HasSuffix(host, ".z.ai") && !strings.HasSuffix(host, ".bigmodel.cn")
 }
 
 // modelOf is what the model database says of the request's model, with the
@@ -78,7 +88,8 @@ func (h *Handlers) modelOf(rc *models.RequestContext, req *models.ChatCompletion
 	id := req.Model
 	if h.modelDB != nil {
 		if db := h.modelDB.Load(); db != nil {
-			for _, name := range []string{rc.Model, req.Model} {
+			// A model that is sold through the gateway stands under its provider.
+			for _, name := range []string{rc.Provider + "/" + rc.Model, rc.Provider + "/" + req.Model} {
 				if found, ok := db.Get(name); ok {
 					info, id = found, found.ID
 					break
@@ -97,11 +108,14 @@ func (h *Handlers) modelOf(rc *models.RequestContext, req *models.ChatCompletion
 	return info
 }
 
-// schemaRootFits is false for a schema whose answer is no object. OpenAI and the
-// providers with its API refuse such a one; Gemini takes it.
-func schemaRootFits(schema json.RawMessage, model string) bool {
-	var root struct {
-		Type any `json:"type"`
+// schemaRootFits is false for a schema that is too large to be read, and for one
+// whose answer is no object. OpenAI and the providers with its API refuse such a
+// one; Gemini takes it.
+func schemaRootFits(raw json.RawMessage, model string) bool {
+	schema := models.ReadSchema(raw)
+	if schema == nil {
+		return false
 	}
-	return strings.Contains(model, "gemini-") || json.Unmarshal(schema, &root) == nil && root.Type == "object"
+	kind := schema.Field("type")
+	return strings.Contains(model, "gemini-") || kind != nil && string(kind.Raw) == `"object"`
 }

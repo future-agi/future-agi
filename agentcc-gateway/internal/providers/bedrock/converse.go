@@ -721,45 +721,25 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 // `additionalProperties: false` to every `object` node that lacks it. Bedrock's
 // Converse API rejects object schemas missing this field. Callers ship
 // OpenAI-shape json_schema (where the field is optional) and we normalize here.
-func ensureObjectAdditionalPropertiesFalse(schema json.RawMessage) json.RawMessage {
-	if len(schema) == 0 {
-		return schema
+func ensureObjectAdditionalPropertiesFalse(raw json.RawMessage) json.RawMessage {
+	schema := models.ReadSchema(raw)
+	if schema == nil || !closeObjects(schema) {
+		return raw
 	}
-	var node interface{}
-	if err := json.Unmarshal(schema, &node); err != nil {
-		return schema
-	}
-	added := false
-	walked := walkSchemaAddObjectAP(node, &added)
-	if !added {
-		return schema // as it came, with the order of its fields
-	}
-	out, err := json.Marshal(walked)
-	if err != nil {
-		return schema
-	}
-	return out
+	return schema.JSON()
 }
 
-func walkSchemaAddObjectAP(n interface{}, added *bool) interface{} {
-	switch v := n.(type) {
-	case map[string]interface{}:
-		if t, ok := v["type"].(string); ok && t == "object" {
-			if _, has := v["additionalProperties"]; !has {
-				v["additionalProperties"] = false
-				*added = true
-			}
-		}
-		for k, vv := range v {
-			v[k] = walkSchemaAddObjectAP(vv, added)
-		}
-		return v
-	case []interface{}:
-		for i, x := range v {
-			v[i] = walkSchemaAddObjectAP(x, added)
-		}
-		return v
-	default:
-		return n
+func closeObjects(node *models.Value) (added bool) {
+	kind := node.Field("type")
+	if kind != nil && string(kind.Raw) == `"object"` && node.Field("additionalProperties") == nil {
+		node.Fields = append(node.Fields, models.Member{Name: "additionalProperties", Value: models.RawValue("false")})
+		added = true
 	}
+	for _, field := range node.Fields {
+		added = closeObjects(field.Value) || added
+	}
+	for _, item := range node.List {
+		added = closeObjects(item) || added
+	}
+	return added
 }

@@ -43,6 +43,10 @@ var chatParams = []chatParam{
 	{"thinking", extraSet("thinking")},
 	{"thinking_budget", extraSet("thinking_budget")},
 	{"verbosity", extraSet("verbosity")},
+	{"top_k", extraNumber("top_k", 0)},
+	{"min_p", extraNumber("min_p", 0)},
+	{"repetition_penalty", extraNumber("repetition_penalty", 1)},
+	{"reasoning", extraSet("reasoning")},
 	{"service_tier", func(r *ChatCompletionRequest) bool {
 		return r.ServiceTier != "" && r.ServiceTier != "auto" && r.ServiceTier != "default"
 	}},
@@ -79,6 +83,15 @@ func extraSet(name string) func(*ChatCompletionRequest) bool {
 	}
 }
 
+// extraNumber is extraSet for a number that does nothing when it is neutral.
+func extraNumber(name string, neutral float64) func(*ChatCompletionRequest) bool {
+	set := extraSet(name)
+	return func(r *ChatCompletionRequest) bool {
+		var value float64
+		return set(r) && (json.Unmarshal(r.Extra[name], &value) != nil || value != neutral)
+	}
+}
+
 // omittedParams is the one support table: for each route, the settings its
 // translation has no place for. It serves the notes of a dispatch and those of
 // a response-cache hit, which reports about the request it answers.
@@ -86,15 +99,15 @@ var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
 		"prediction", "web_search_options", "is_error", "image"),
 	RouteChat: names("is_error", "image"),
-	RouteMessages: names("json_schema", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMessages: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
-	RouteMiniMax: names("json_schema", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
-	RouteBedrock: names("json_schema", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteBedrock: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
-	RouteGemini: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "image"),
-	RouteCohere: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
 		"parallel_tool_calls", "is_error", "input_audio", "file", "image"),
 }
