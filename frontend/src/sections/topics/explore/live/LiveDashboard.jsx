@@ -1404,6 +1404,16 @@ function ReadyDashboard({
     setEditing(false);
     top.current?.scrollIntoView?.({ block: "start" });
   };
+  // The map card's Open full view: the grouping its Map of draws, as Group by
+  // opens it on the map (chooseGrouping), or the page's own.
+  const openFullMap = (picked) => {
+    if (!picked || picked === "did") {
+      chooseView("map", { map: picked });
+      return;
+    }
+    setTableSort(null);
+    chooseView("map", { lens: picked, measure: null, map: null });
+  };
   const crossScope = {
     project_id: projectId,
     start: scope.start,
@@ -1699,7 +1709,7 @@ function ReadyDashboard({
             filters={filters}
             otherDays={periods.id !== DEFAULT_PERIOD}
             canWrite={canWrite}
-            onOpenFull={() => chooseView("map")}
+            onOpenFull={openFullMap}
             onOpenTopic={(t) => open(t)}
             onNavigate={navigate}
           />

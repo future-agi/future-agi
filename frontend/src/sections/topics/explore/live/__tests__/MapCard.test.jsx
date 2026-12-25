@@ -280,6 +280,24 @@ describe("the map's Explore card", () => {
     ).toBeVisible();
   });
 
+  it("opens the full view on the grouping Map of draws", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    const onOpenFull = vi.fn();
+    card({ lens: "want", onOpenFull });
+    const openFull = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Open full view" }));
+    // The page's own grouping: nothing picked.
+    openFull();
+    expect(onOpenFull).toHaveBeenLastCalledWith(null);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Map of: What users want" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: /What the AI did/ }));
+    openFull();
+    expect(onOpenFull).toHaveBeenLastCalledWith("did");
+  });
+
   it("leaves itself out when there is no map to draw", () => {
     vi.stubGlobal("IntersectionObserver", OnScreen);
     reads.map = {

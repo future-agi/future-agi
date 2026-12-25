@@ -1629,6 +1629,101 @@ describe("the toolbar's menus", () => {
     vi.unstubAllGlobals();
   });
 
+  // Open full view on a card that draws What the AI did opened the map of
+  // What users want.
+  it.each([
+    ["What the AI did", "Group by: What the AI did"],
+    ["Where AI falls short", "Group by: Where AI falls short"],
+  ])("opens the full map on %s, as drawn", async (picked, shown) => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback) {
+          this.observe = () => callback([{ isIntersecting: true }]);
+          this.disconnect = () => {};
+        }
+      },
+    );
+    serve({
+      map: () =>
+        ok({
+          layout_version: "v1",
+          meta: {
+            state: "ok",
+            days: Array.from(
+              { length: 14 },
+              (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`,
+            ),
+            sessions_per_point: 1,
+            total: 8,
+            unit_label: { one: "session", many: "sessions" },
+            answer: { text: "Refunds · 8 sessions", bad: null },
+            highlights: [],
+          },
+          clusters: [
+            {
+              id: "refunds",
+              topic_id: "refunds",
+              name: "Refunds",
+              kind: "topic",
+              color_index: 1,
+              size: 8,
+              prev_size: 8,
+              outcome_mix: {
+                resolved: 8,
+                partial: 0,
+                escalated: 0,
+                unresolved: 0,
+              },
+              flags: {},
+              lobes: [],
+            },
+          ],
+          points: Array.from({ length: 8 }, (_, i) => ({
+            id: `p${i}`,
+            cluster_id: "refunds",
+            x: (i % 4) * 0.2,
+            y: (i % 3) * 0.2,
+            z: 0,
+            day: 12,
+            outcome: "resolved",
+            summary: `Refund ${i}`,
+            sessions: 1,
+          })),
+        }),
+    });
+    setup({
+      config: {
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "short", name: "Where AI falls short" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: "Map of: What users want" },
+        { timeout: 8000 },
+      ),
+    );
+    fireEvent.click(
+      within(screen.getByRole("menu", { name: "Map of" })).getByRole(
+        "menuitem",
+        { name: new RegExp(`^${picked}`) },
+      ),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open full view" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "View: Map" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: shown })).toBeVisible();
+    vi.unstubAllGlobals();
+  });
+
   it("leaves Split by off the map's toolbar", async () => {
     setup({
       entry: "/?view=map",
