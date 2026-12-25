@@ -1145,7 +1145,7 @@ def _compute(
         if cw and scale < 1:
             cw = analytics._held_scale(project, config, cw, window)
             scale = cw["scale"]
-        # Whether the topic grew, as its page says it: against all units.
+        # Whether the topic grew, as its page says it: against the others.
         whole = load_seen(project, row_lens, [tid]).tells_growth(cw or {})
         units = all_units(project, unit, window, unit_ids)
         units_before = all_units(project, unit, prior_window, prior_ids)

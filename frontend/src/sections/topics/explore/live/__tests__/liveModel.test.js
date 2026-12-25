@@ -876,6 +876,9 @@ describe("attention side cards", () => {
       "Still sorting past calls into this topic",
     );
     expect(chipTip("new", "runs")).toBe("First seen this period");
+    // What a topic grew against: the ones outside it.
+    expect(chipTip("grew", "runs")).toMatch(/compared with the other runs$/);
+    expect(chipTip("fewer")).toMatch(/compared with the other sessions$/);
     expect(chipTip("nope")).toBeNull();
   });
   it("leaves today off a topic's chart while it holds nothing yet", () => {

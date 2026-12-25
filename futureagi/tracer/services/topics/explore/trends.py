@@ -400,8 +400,8 @@ def trend_kind(
     whole: bool = True,
 ) -> str:
     """new | grow | fade | steady | few: growing and fading by the rule of the
-    Topics list's chips (``growth``), against ``units``, every unit of this
-    week and of last week; ``few`` with too few last week to say. ``is_new``
+    Topics list's chips (``growth``), by ``units``, every unit of this week
+    and of last week; ``few`` with too few last week to say. ``is_new``
     None: when the topic was first seen is not known, so one with nothing last
     week is taken for new. ``whole``: whether last week is held
     (``growth.kind``)."""
@@ -441,7 +441,7 @@ def shape_trends(
     (``comparable`` False), none is called new or growing and no change has a
     size; nor growing where a part of it is missing (``whole`` False).
     ``units`` counts every unit, called ``many``, of this week and of last
-    week: a topic grows and fades against those.
+    week: a topic grows and fades against those outside it.
     ``before_read`` False: the filters could not be read for last week."""
     short = row_lens_id == SHORT
     has_before = any(sum((d or [])[:WEEK]) for d in per_topic_daily.values())

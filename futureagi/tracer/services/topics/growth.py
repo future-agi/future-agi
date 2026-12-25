@@ -1,19 +1,25 @@
 """Whether a topic grew or is fading: the one rule every page says it by.
 
 A topic grew when it held MIN_BEFORE units or more in the period before and
-holds GREW times as many now or more, once what every unit of the same scope
-did is taken out: a topic up 65% while all sessions are up 65% is as large a
-part of them as before, and did not grow. FADED is the mirror. With steady
-traffic that is the plain change of its own count.
+holds GREW times as many now or more, once what every other unit of the same
+scope did is taken out: a topic up 65% while the others are up 65% is as large
+a part of all as before, and did not grow. FADED is the mirror. While the
+others hold, that is the plain change of its own count.
+
+It is set against the units outside it, not against all: its own are a part of
+those, so a topic of 60% of all units could never be 1.67 times up on them,
+however much it grew. With under MIN_BEFORE units outside it, too few to say
+what they did, its own count has to have changed as much as well.
 
 The pages show a topic's plain change beside the word, so its own count has
-to have gone the same way: one up 6% while all sessions are up 62% is not
-fading, and one down 55% while all are down 73% did not grow.
+to have gone the same way, by OWN_MOVED or more: one up 6% while the others
+are up 62% is not fading, one down 55% while they are down 73% did not grow,
+and one down 1% beside a topic that doubled did neither.
 
 ``all_now`` and ``all_before`` count every unit the project holds in the two
-periods, in a topic or not, under the same filters. Against all units, two
+periods, in a topic or not, under the same filters. Against other units, two
 periods of other lengths need no scaling: it is the same for the topic and for
-all. A topic's own change does (``scale``).
+them. A topic's own change does (``scale``).
 
 Where all units moved by ALL_MOVED or more the pages say so beside a topic's
 plain change (``all_words``)."""
@@ -26,8 +32,8 @@ MIN_BEFORE = 30
 GREW = 1.3
 FADED = 0.7
 ALL_MOVED = 0.10
-# A topic's own change below this reads as 0%: it went neither way.
-OWN_MOVED = 0.005
+# A topic whose own count changed by less held: it went neither way.
+OWN_MOVED = 0.05
 
 GROWN = "grew"
 FADING = "faded"
@@ -39,12 +45,26 @@ FEW = "few"
 EPSILON = 1e-9
 
 
-def times(now: float, before: float, all_now: float, all_before: float) -> float | None:
-    """How many times as many units as before, against all units: 1.0 for a
-    topic that kept its part of them. None with none to set it against."""
+def times(
+    now: float,
+    before: float,
+    all_now: float,
+    all_before: float,
+    *,
+    scale: float = 1.0,
+) -> float | None:
+    """How many times as many units as before, against the units outside the
+    topic: 1.0 for one that kept its part of all. The change of its own count
+    (``scale`` as in ``kind``) where nothing was outside it, and without end
+    where nothing is left there. None with none to set it against."""
     if min(before, all_now, all_before) <= 0:
         return None
-    return (now / before) / (all_now / all_before)
+    others_now, others_before = all_now - now, all_before - before
+    if others_before <= 0:
+        return now / (before * scale)
+    if others_now <= 0:
+        return math.inf
+    return (now / before) / (others_now / others_before)
 
 
 def kind(
@@ -64,13 +84,16 @@ def kind(
     the longer one (``analytics.count_scale``)."""
     if before < MIN_BEFORE:
         return FEW
-    found = times(now, before, all_now, all_before)
+    found = times(now, before, all_now, all_before, scale=scale)
     if found is None:
         return STEADY
-    own = now / (before * scale) - 1
-    if found >= GREW - EPSILON and own >= OWN_MOVED - EPSILON:
+    up, down = 1 + OWN_MOVED, 1 - OWN_MOVED
+    if all_before - before < MIN_BEFORE:
+        up, down = GREW, FADED
+    own = now / (before * scale)
+    if found >= GREW - EPSILON and own >= up - EPSILON:
         return GROWN if whole else STEADY
-    if found <= FADED + EPSILON and own <= -OWN_MOVED + EPSILON:
+    if found <= FADED + EPSILON and own <= down + EPSILON:
         return FADING
     return STEADY
 

@@ -323,7 +323,7 @@ export default function TopicTrackDrawer({
             onValue={(grow) => set({ grow })}
             unit="% in a day"
             // A day busier for every topic sends nothing (alerts.day_growth).
-            note={`also against all ${unitsWord.toLowerCase()}`}
+            note={`also against other ${unitsWord.toLowerCase()}`}
           />
           <TextField
             label="Email recipient"

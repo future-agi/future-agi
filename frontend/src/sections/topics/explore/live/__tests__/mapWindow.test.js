@@ -32,7 +32,7 @@ describe("the map's window of days", () => {
     expect(windowLabel(days, 7, 20, midnight)).toBe("Nov 25 – Dec 1");
   });
 
-  // The server sets a group against all sessions, as the list's Grew chip.
+  // The server sets a group against the others, as the list's Grew chip.
   it("says a group grew where the server says so", () => {
     const badge = (size, prevSize, grew) =>
       compareBadge({ kind: "topic", flags: { grew }, size, prevSize });

@@ -9,7 +9,7 @@ existing senders. One monitor holds one condition:
     measure_above        topic_measure   a fraction; fires on below → above
     measure_drop_points  topic_measure   fraction points (0.10 = 10 points)
     volume_jump          topic_volume    a percent (50 = +50% in a day; a
-                                         topic's against all units as well)
+                                         topic's against the others as well)
     new_topic            topic_new       0 (any new topic in the lens)
 
 ``monitor.metric`` holds the topic id ("" for a project-wide alert), and
@@ -286,15 +286,16 @@ def day_growth(
 ) -> tuple[float, str]:
     """``(percent, what all units did)``: how much a day's units are over the
     ``daily`` average of the week before. A topic's counts only as far as it
-    also grew against all units (``growth.times``): a rise every topic shares
-    is not the topic's. The second is "all sessions +65%", or "". ``windows``
-    are the day and that week."""
+    also grew against the other units (``growth.times``): a rise every topic
+    shares is not the topic's. The second is "all sessions +65%", or "".
+    ``windows`` are the day and that week."""
     own = (today - daily) / daily * 100
     if topic_id is None:
         return own, ""
     config = TopicConfig.objects.filter(project_id=project.pk).first()
     day, week = (all_units(project, config, window) for window in windows)
-    times = growth.times(today, daily, day, week / 7)
+    # The week's own count and not its average, so none outside it reads as 0.
+    times = growth.times(today, round(daily * 7), day, week, scale=1 / 7)
     _, many = unit_words(project, config)
     meanwhile = growth.all_words(growth.all_change(day, week / 7), many)
     return own if times is None else min(own, (times - 1) * 100), meanwhile
@@ -990,7 +991,7 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         own = (today - daily) / daily * 100
         if not own > threshold:
             return None
-        # And against all units: a day busier for every topic sends nothing.
+        # And against the others: a day busier for every topic sends nothing.
         up, meanwhile = day_growth(project, topic_id, today, daily, (window, base))
         if not up > threshold:
             return None

@@ -103,7 +103,7 @@ const VIEW_HOW = {
   moved:
     "Each bar is one topic's share of the change, from the number before to the number now. Red was served worse, green better, grey is more or fewer asking.",
   trends:
-    "One small chart per topic: 14 days of volume, last week in grey and this week in colour. Growing or fading: more or fewer than last week, by 30% or more compared with all sessions.",
+    "One small chart per topic: 14 days of volume, last week in grey and this week in colour. Growing or fading: more or fewer than last week, by 30% or more compared with the other sessions.",
   hurt: "Each row is one group of a topic against the rest of that topic: the bar is the group, the tick everyone else. Only clear gaps are listed.",
   evals: "Each topic: what your eval says against what users got.",
   fixfirst:
@@ -901,7 +901,7 @@ const KIND_WORDS = {
   steady: "Steady",
   few: "Too few to judge",
 };
-// A topic is steady against all sessions. One whose own count changed by this
+// A topic is steady against the others. One whose own count changed by this
 // much or more (where the server names what all sessions did) isn't called so
 // beside that change.
 const OWN_CHANGE = 0.1;

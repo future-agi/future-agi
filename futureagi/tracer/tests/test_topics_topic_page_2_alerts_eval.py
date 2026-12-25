@@ -481,11 +481,11 @@ def test_volume_jump_uses_the_daily_average_of_the_week_before(
     assert fired(quiet) == 0
 
 
-def test_volume_jump_is_also_set_against_all_sessions(
+def test_volume_jump_is_also_set_against_the_other_sessions(
     observe_project, monkeypatch, senders
 ):
     """A day busier for every topic is no growth of this one's: the alert
-    waits until the topic is up by its threshold against all sessions too."""
+    waits until the topic is up by its threshold against the others too."""
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
     store = Store(monkeypatch, day=180, base=700)
@@ -496,15 +496,15 @@ def test_volume_jump_is_also_set_against_all_sessions(
         lambda project, config, window: all_units[Store.which(window)],
     )
 
-    # Up 80%, all sessions 65%: 9% more than those.
+    # Up 80%, the others 63%: 10% more than those.
     watch = monitor_for(observe_project, refunds, "volume_jump", 50)
     run(watch)
     assert fired(watch) == 0
     row = alerts.alert_row(watch, now=NOW)
     assert row["fires_now"] is False
-    assert row["last_value"] == pytest.approx(9.09, abs=0.01)
+    assert row["last_value"] == pytest.approx(10.2, abs=0.01)
 
-    # Three times as many: 82% more than those.
+    # Three times as many: twice as many as the others.
     store.counts["day"] = 300
     run(watch)
     assert fired(watch) == 1
@@ -517,6 +517,36 @@ def test_volume_jump_is_also_set_against_all_sessions(
     quiet = monitor_for(observe_project, refunds, "volume_jump", 50)
     run(quiet)
     assert fired(quiet) == 0
+
+
+@pytest.mark.parametrize(
+    "others, up",
+    [
+        # 60% of a day's sessions, and all of them.
+        ({"day": 400, "base": 2800}, 100),
+        ({"day": 0, "base": 0}, 100),
+        # They doubled too: no growth of this topic's.
+        ({"day": 800, "base": 2800}, 0),
+    ],
+)
+def test_volume_jump_is_sent_for_a_topic_that_is_most_of_the_sessions(
+    observe_project, monkeypatch, senders, others, up
+):
+    """600 sessions a day, then 1,200: set against the others its own do not
+    hold it back, so an alert can be sent at any threshold."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, day=1200, base=4200)
+
+    def all_units(project, config, window):
+        span = Store.which(window)
+        return store.counts[span] + others[span]
+
+    monkeypatch.setattr(alerts, "all_units", all_units)
+    watch = monitor_for(observe_project, refunds, "volume_jump", 50)
+    assert alerts.alert_row(watch, now=NOW)["last_value"] == pytest.approx(up)
+    run(watch)
+    assert fired(watch) == (1 if up else 0)
 
 
 def test_volume_jump_skips_a_small_base(observe_project, monkeypatch, senders):

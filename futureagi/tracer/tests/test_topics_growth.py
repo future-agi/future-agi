@@ -1,5 +1,5 @@
 """Whether a topic grew (``tracer.services.topics.growth``): one rule, against
-all sessions of the same scope, on every page that says it."""
+the other sessions of the same scope, on every page that says it."""
 
 from __future__ import annotations
 
@@ -15,35 +15,58 @@ from tracer.tests.test_topics_overview_2_reads import WINDOW
 
 
 @pytest.mark.parametrize(
-    "now, before, all_now, all_before, kind",
+    "now, before, others_now, others_before, kind",
     [
-        # Steady traffic: the topic's own change, 30% either way.
-        (39, 30, 200, 200, growth.GROWN),
-        (38, 30, 200, 200, growth.STEADY),
-        (70, 100, 200, 200, growth.FADING),
-        (71, 100, 200, 200, growth.STEADY),
-        # Up 65% with everything else: no larger a part of it than before.
-        (66, 40, 330, 200, growth.STEADY),
-        (90, 40, 330, 200, growth.GROWN),
-        # As busy as last week, or a little busier, while everything else rose:
-        # a smaller part of them, and not fading beside its own count.
-        (40, 40, 330, 200, growth.STEADY),
-        (43, 40, 330, 200, growth.STEADY),
-        (38, 40, 330, 200, growth.FADING),
-        # Down 55% while everything is down 73%: a larger part, and no growth.
-        (45, 100, 270, 1000, growth.STEADY),
-        (110, 100, 270, 1000, growth.GROWN),
-        # A change that reads 0% is neither.
-        (1004, 1000, 270, 1000, growth.STEADY),
-        (996, 1000, 1650, 1000, growth.STEADY),
-        # Too few before to say, and nothing to set it against.
-        (200, 29, 200, 200, growth.FEW),
+        # The others hold: the topic's own change, 30% either way.
+        (39, 30, 170, 170, growth.GROWN),
+        (38, 30, 170, 170, growth.STEADY),
+        (70, 100, 170, 170, growth.FADING),
+        (71, 100, 170, 170, growth.STEADY),
+        # Up 65% with the others: no larger a part of all than before.
+        (66, 40, 264, 160, growth.STEADY),
+        (90, 40, 264, 160, growth.GROWN),
+        # As busy as last week, or a little busier, while the others rose: a
+        # smaller part of all, and not fading beside its own count.
+        (40, 40, 264, 160, growth.STEADY),
+        (43, 40, 264, 160, growth.STEADY),
+        (38, 40, 264, 160, growth.FADING),
+        # Down 55% while the others are down 75%: a larger part, and no growth.
+        (45, 100, 225, 900, growth.STEADY),
+        (110, 100, 225, 900, growth.GROWN),
+        # Its own count held: neither, whatever the others did.
+        (103, 100, 585, 900, growth.STEADY),
+        (99, 100, 1800, 900, growth.STEADY),
+        # Most of all sessions: its own hold it back as little as a small one's.
+        (1200, 600, 400, 400, growth.GROWN),
+        (1900, 950, 50, 50, growth.GROWN),
+        (300, 600, 400, 400, growth.FADING),
+        (1200, 600, 800, 400, growth.STEADY),
+        # None outside it is left, of enough to say what they did.
+        (110, 100, 0, 50, growth.GROWN),
+        # Under 30 outside it before, or none: its own count has to have
+        # changed as much, and not only against those few.
+        (106, 100, 10, 20, growth.STEADY),
+        (94, 100, 40, 20, growth.STEADY),
+        (200, 100, 40, 20, growth.STEADY),
+        (130, 100, 20, 20, growth.GROWN),
+        (130, 100, 0, 0, growth.GROWN),
+        (129, 100, 0, 0, growth.STEADY),
+        (70, 100, 0, 0, growth.FADING),
+        # Too few before to say.
+        (200, 29, 0, 171, growth.FEW),
         (0, 0, 200, 200, growth.FEW),
-        (40, 40, 0, 0, growth.STEADY),
     ],
 )
-def test_a_topic_grows_against_all_sessions(now, before, all_now, all_before, kind):
-    assert growth.kind(now, before, all_now, all_before) == kind
+def test_a_topic_grows_against_the_other_sessions(
+    now, before, others_now, others_before, kind
+):
+    found = growth.kind(now, before, now + others_now, before + others_before)
+    assert found == kind
+
+
+def test_nothing_to_set_it_against_is_no_change():
+    assert growth.kind(40, 40, 0, 0) == growth.STEADY
+    assert growth.kind(0, 40, 0, 200) == growth.STEADY
 
 
 def test_more_than_in_a_part_of_the_week_before_is_no_growth():
@@ -58,6 +81,9 @@ def test_a_topics_own_change_is_over_periods_of_the_same_length():
     assert growth.kind(60, 120, 100, 400, scale=week) == growth.GROWN
     assert growth.kind(60, 120, 400, 400, scale=week) == growth.STEADY
     assert growth.kind(25, 120, 130, 400, scale=week) == growth.FADING
+    # Of a project whose sessions are all the topic's.
+    assert growth.kind(60, 120, 60, 120, scale=week) == growth.GROWN
+    assert growth.kind(28, 120, 28, 120, scale=week) == growth.STEADY
 
 
 def test_all_sessions_are_named_from_a_tenth():
@@ -143,6 +169,43 @@ def test_every_page_says_the_same_topics_grew(busier):
         assert cell["significant"] is significant
         assert cell["delta"] == pytest.approx(1.5 if significant else 2 / 3, abs=1e-3)
         assert cell["hint"] == "all sessions +65%"
+
+
+@pytest.mark.django_db
+def test_a_topic_that_is_most_of_the_sessions_can_grow(observe_project):
+    """Refunds, 60% of the sessions, doubled while the others held: the pages
+    say that it grew, and not that the others, one session fewer, are fading."""
+    project = observe_project
+    live(project)
+    counts = {"Refunds": (150, 300), "Log in": (100, 99)}
+    for name, (before, now) in counts.items():
+        owner = topic(project, name)
+        sessions(project, owner, [20])
+        sessions(project, owner, [9], each=before)
+        sessions(project, owner, [2], each=now)
+
+    found = rows(project)
+    assert "grew" in found["Refunds"]["chips"]
+    assert not {"grew", "fewer"} & set(found["Log in"]["chips"])
+    out, items = trends_of(project)
+    assert {name: item["kind"] for name, item in items.items()} == {
+        "Refunds": "grow",
+        "Log in": "steady",
+    }
+    assert out["answer"]["text"] == "Refunds +100% · all sessions +60%"
+    (card,) = [c for c in cards_of(project) if c["kind"] in ("grew", "fewer")]
+    assert card["title"] == "Refunds up 100% this week"
+    clusters = [
+        {
+            "kind": "topic",
+            "size": now,
+            "prev_size": before,
+            "flags": {"part_before": False},
+        }
+        for before, now in counts.values()
+    ]
+    map_read._flag_growth(clusters, 399, 250)
+    assert [c["flags"]["grew"] for c in clusters] == [True, False]
 
 
 @pytest.mark.django_db

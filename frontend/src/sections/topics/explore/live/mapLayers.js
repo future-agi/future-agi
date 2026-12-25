@@ -50,8 +50,8 @@ export function nextWindow(start, dayCount) {
 /**
  * With Compare on, a group that grew says so, and Other how much it shrank
  * as suggestions were split out of it. The server says which grew
- * (`flags.grew`), by the rule of the Topics list's Grew chip: against all
- * sessions, and its own count up. The badge writes that own change.
+ * (`flags.grew`), by the rule of the Topics list's Grew chip: against the
+ * others, and its own count up. The badge writes that own change.
  */
 export function compareBadge(topic) {
   const { size, prevSize, flags } = topic;

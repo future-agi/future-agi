@@ -2381,7 +2381,7 @@ def topic_rows(
     series = read_series()
     seen = first_seen.read(project, lens, ids)
     whole = seen.tells_growth(compared)
-    # Whether each topic grew or is fading, against what all units did.
+    # Whether each topic grew or is fading, against what the others did.
     volume = {
         tid: growth.kind(
             int((now.get(tid) or {}).get("n") or 0),

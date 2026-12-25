@@ -2923,10 +2923,10 @@ def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0
 
 def _flag_growth(clusters: list[dict], units: int, before: int) -> float | None:
     """Marks the groups that grew, by the rule of the Topics list's Grew chip
-    (``growth``): against every unit, ``units`` this week and ``before`` last
-    week. Other is no topic, so it is not marked. Returns what every unit did
-    between the two, None where they held, or where the grouping holds only
-    a part of last week."""
+    (``growth``): against the units outside it, of all ``units`` this week and
+    ``before`` last week. Other is no topic, so it is not marked. Returns what
+    every unit did between the two, None where they held, or where the
+    grouping holds only a part of last week."""
     whole = all(not c["flags"]["part_before"] for c in clusters)
     for cluster in clusters:
         if cluster["kind"] == "other":

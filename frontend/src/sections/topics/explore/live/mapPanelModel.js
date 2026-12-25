@@ -180,7 +180,7 @@ export function badShare(mix) {
 
 /**
  * Whether a group's change in size is a worry: it grew by the one rule every
- * page says it by (`flags.grew`, against all sessions), and half of it or
+ * page says it by (`flags.grew`, against the others), and half of it or
  * more ended badly (`badShare`).
  */
 export const worseGrowth = (topic, bad) =>

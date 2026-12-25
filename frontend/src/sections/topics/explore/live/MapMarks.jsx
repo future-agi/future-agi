@@ -154,7 +154,7 @@ export function MapLabel({
           variant="s3"
           title={
             label.badge.up
-              ? `Grew by 30% or more against last week, compared with all ${unit}`
+              ? `Grew by 30% or more against last week, compared with the other ${unit}`
               : "Smaller because suggested groups were split out of it"
           }
           sx={{
