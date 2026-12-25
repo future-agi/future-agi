@@ -434,8 +434,11 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			if rc.Request == nil {
 				return nil, "", nil, primaryErr
 			}
-			p, upstream, err := h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
-			return p, upstream, nil, err
+			p, upstream, fbErr := h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
+			if fbErr == nil {
+				rc.UnbuiltPrimary = unbuiltProvider(orgCfg, providerID, model, err, primaryErr)
+			}
+			return p, upstream, nil, fbErr
 		}
 		if deniedCount > 0 && h.orgProvidersOnly(ctx, rc) {
 			return nil, "", nil, keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
@@ -458,6 +461,26 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 		}
 	}
 	return p, upstream, resting, err
+}
+
+// unbuiltProvider describes the org's provider providerID, which cause kept the
+// gateway from setting up for model, for the request's log. answer is the error
+// the caller gets when nothing takes its place. A host that does not resolve is
+// a network failure, as a refused connection is; the gateway cannot tell what
+// the other causes are, and answer says it.
+func unbuiltProvider(orgCfg *tenant.OrgConfig, providerID, model string, cause, answer error) *models.UnbuiltProvider {
+	u := &models.UnbuiltProvider{Provider: providerID, Model: model, Err: answer,
+		Class: models.ErrClassUnknown, Origin: models.OriginGateway, At: time.Now()}
+	if pcfg := orgCfg.Providers[providerID]; pcfg != nil {
+		if listed, ok := orgProviderListing(pcfg, providerID, model); ok {
+			u.Model = listed
+		}
+	}
+	var urlErr *providers.BaseURLError
+	if errors.As(cause, &urlErr) && urlErr.Reason == providers.BaseURLUnresolvable {
+		u.Class, u.Origin, u.Reason = models.ErrClassNetwork, models.OriginUpstream, models.ReasonNetwork
+	}
+	return u
 }
 
 func keyOrgProvidersDeniedError(deniedCount int, firstDeniedID string) *models.APIError {

@@ -63,6 +63,7 @@ from agentcc.services.config_push import (
     lock_org_payload,
     validate_org_config,
 )
+from agentcc.services.config_sync_receipts import collect_sync_warnings
 from agentcc.services.guardrail_sync import (
     UI_GUARDRAILS_POLICY_NAME,
     ActiveVersionConflictError,
@@ -83,6 +84,11 @@ from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
 from agentcc.services.managed_tool_usage import tool_policy_switch_error
+from agentcc.services.mcp_credentials import (
+    MCPCredentialError,
+    sent_servers,
+    vault_sent_tokens,
+)
 from agentcc.services.org_config_history import record_activation, with_history
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -94,6 +100,7 @@ from agentcc.services.org_config_secrets import (
     restore_mcp_secrets,
     restore_org_config_secrets,
 )
+from agentcc.services.org_config_writer import is_gateway_synced, lock_org
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
@@ -344,7 +351,10 @@ class AgentccOrgConfigViewSet(
                 and any(has_plaintext_guardrail_secret(rule) for rule in raw_rules)
             )
 
-            with transaction.atomic():
+            with collect_sync_warnings() as warnings, transaction.atomic():
+                if sent_servers(data.get("mcp")):
+                    # The credential vault's lock, before the console saves' own.
+                    lock_org(org.pk)
                 lock_org_payload(org.id)
                 policy = None
                 if (
@@ -403,6 +413,14 @@ class AgentccOrgConfigViewSet(
                     allow_unchanged_saved=True,
                 ):
                     raise SettingsRefused(reason)
+                mcp = vault_sent_tokens(
+                    org,
+                    mcp,
+                    saved_mcp,
+                    sent=data.get("mcp"),
+                    shown=data.get("mcp"),
+                    actor=request.user,
+                )
                 # Likewise for the A2A, cache, alerting and audit sections: a
                 # placeholder sent back keeps the active version's value. One
                 # with nothing stored, or whose address changes, raises, and
@@ -634,6 +652,7 @@ class AgentccOrgConfigViewSet(
                 # A newer version delivered in this save's place is reported as
                 # not synced; that version's own save reports its delivery.
                 synced = synced and pushed == config.version
+            synced = synced and is_gateway_synced(warnings)
 
             data = AgentccOrgConfigSerializer(config).data
             data["gateway_synced"] = synced
@@ -644,7 +663,12 @@ class AgentccOrgConfigViewSet(
             raise
         except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
-        except (MCPCredentialNotKept, MCPTextRefused, GuardrailSecretNotKept) as e:
+        except (
+            MCPCredentialError,
+            MCPCredentialNotKept,
+            MCPTextRefused,
+            GuardrailSecretNotKept,
+        ) as e:
             return self._gm.bad_request(str(e))
         except ActiveVersionConflictError:
             return self._gm.custom_error_response(

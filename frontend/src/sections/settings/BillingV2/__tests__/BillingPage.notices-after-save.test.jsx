@@ -104,7 +104,9 @@ describe("the notices of the Billing page", () => {
     [
       "the spend limit is raised",
       async () => {
-        const amount = await screen.findByLabelText("Monthly hard cap (USD)");
+        const amount = await screen.findByLabelText(
+          "Monthly spend limit (USD)",
+        );
         fireEvent.change(amount, { target: { value: "900" } });
         press("Save spend limit");
       },

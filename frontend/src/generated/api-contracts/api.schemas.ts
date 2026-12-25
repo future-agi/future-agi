@@ -3539,6 +3539,8 @@ export interface AgentRunPageApi {
   /** @minLength 1 */
   previous: string;
   results: AgentRunApi[];
+  /** When the list was read; send it back with the next pages. */
+  as_of: string;
   total_pages?: number;
   current_page?: number;
 }
@@ -5624,8 +5626,12 @@ export interface GatewayProviderStatusApi {
   api_format?: string;
   models?: GatewayProviderStatusApiModelsItem[];
   request_count?: number;
-  avg_latency?: number;
+  avg_latency?: number | null;
   error_rate?: number;
+  /** Your organization's own requests to the provider in the last 5 minutes. */
+  recent_calls?: number;
+  /** How many of recent_calls failed at the provider. */
+  recent_failures?: number;
   /** Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it. */
   pushed?: boolean;
   /**
@@ -97210,11 +97216,21 @@ export type AgentccAgentRunsListParams = {
    */
   limit?: number;
   /**
-   * Start of the period; 7 days before its end by default.
+   * The list as it was stored at this time; now by default. Send the as_of of the first answer with the next pages: a run that goes on working then keeps its place in the list.
+   */
+  as_of?: string;
+  /**
+   * Length of the period up to its end, without a started_after.
+   * @minimum 1
+   * @maximum 3650
+   */
+  days?: number;
+  /**
+   * Start of the period.
    */
   started_after?: string;
   /**
-   * End of the period; now by default.
+   * End of the period; as_of by default.
    */
   started_before?: string;
   /**

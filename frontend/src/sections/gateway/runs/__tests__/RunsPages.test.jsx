@@ -155,10 +155,8 @@ describe("Runs list", () => {
       page: 1,
       limit: 50,
       ordering: "-last_request_at",
-      started_after: expect.any(String),
+      days: 7,
     });
-    const days = (Date.now() - Date.parse(params.started_after)) / 86400000;
-    expect(days).toBeCloseTo(7, 3);
     expect(screen.getByText(/^2 runs in the last 7 days\./)).toHaveTextContent(
       "Counts cover the requests in this period; open a run for all of its requests.",
     );
@@ -195,11 +193,49 @@ describe("Runs list", () => {
       await screen.findByText("No agent runs in the last 7 days"),
     ).toBeInTheDocument();
     expect(screen.getByText(/x-agentcc-run-id/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Show 90 days" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show all stored runs" }),
+    );
     expect(
-      await screen.findByText("No agent runs in the last 90 days"),
+      await screen.findByText("No agent runs in all stored requests"),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("where")).toHaveTextContent("?range=90d");
+    expect(screen.getByTestId("where")).toHaveTextContent("?range=all");
+    expect(
+      screen.queryByRole("button", { name: "Show all stored runs" }),
+    ).toBeNull();
+  });
+
+  it("lists the runs of all stored requests, however old", async () => {
+    mockGet.mockImplementation(runsApi(ROWS));
+    renderAt("/dashboard/gateway/runs?range=all");
+    expect(
+      await screen.findByText("2 runs in all stored requests."),
+    ).toBeInTheDocument();
+    const { params } = mockGet.mock.calls[0][1];
+    expect(params).not.toHaveProperty("days");
+    expect(new Date(params.started_after).getUTCFullYear()).toBe(2000);
+  });
+
+  it("shows no count of the old period while a new one loads", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementation(runsApi(ROWS));
+    renderAt("/dashboard/gateway/runs");
+    await screen.findByText(/^2 runs in the last 7 days/);
+    let answer;
+    mockGet.mockImplementation(
+      (...call) =>
+        new Promise((resolve) => {
+          answer = () => resolve(runsApi(ROWS.slice(3))(...call));
+        }),
+    );
+    await user.click(screen.getByRole("button", { name: "90 days" }));
+    await waitFor(() => expect(grid.props.loading).toBe(true));
+    expect(screen.queryByText(/runs? in the last/)).toBeNull();
+    answer();
+    expect(
+      await screen.findByText(/^1 run in the last 90 days/),
+    ).toBeInTheDocument();
+    expect(grid.props.loading).toBe(false);
   });
 
   const manyRuns = Array.from({ length: 120 }, (_, i) =>
@@ -228,6 +264,55 @@ describe("Runs list", () => {
     await waitFor(() => expect(agents()[0]).toBe("agent-100"));
     expect(agents()).toHaveLength(20);
     expect(screen.getByTestId("where")).toHaveTextContent("?page=3");
+  });
+
+  it("shows a run on its page also when it makes a request in between", async () => {
+    const user = userEvent.setup();
+    const runs = [...manyRuns];
+    mockGet.mockImplementation((...call) => runsApi(runs)(...call));
+    renderAt("/dashboard/gateway/runs");
+    await screen.findByText(/^120 runs in the last 7 days\./);
+    const seen = agents();
+    // Two runs of later pages go on working while page 1 is read.
+    const worked = (agent) =>
+      row({
+        id: `again-${agent}`,
+        agent_run_id: `run-${agent}`,
+        agent_id: `agent-${agent}`,
+        started_at: new Date(Date.UTC(2026, 9, 20, 10)).toISOString(),
+        stored_at: new Date(Date.now() + 60000).toISOString(),
+      });
+    runs.push(worked(55), worked(110));
+    for (const first of ["agent-50", "agent-100"]) {
+      await user.click(screen.getByRole("button", { name: /next page/i }));
+      await waitFor(() => expect(agents()[0]).toBe(first));
+      seen.push(...agents());
+    }
+    expect(seen).toHaveLength(120);
+    expect(new Set(seen).size).toBe(120);
+    const [one, two, three] = mockGet.mock.calls.map(([, call]) => call.params);
+    expect(one).not.toHaveProperty("as_of");
+    expect(two.as_of).toEqual(expect.any(String));
+    expect(three.as_of).toBe(two.as_of);
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      `?page=3&as_of=${encodeURIComponent(two.as_of)}`,
+    );
+    expect(screen.getByText(/runs in the last 7 days, as of/)).toBeVisible();
+
+    // Page 1 is always the list as it is now.
+    await user.click(screen.getByRole("button", { name: /previous page/i }));
+    await user.click(screen.getByRole("button", { name: /previous page/i }));
+    await waitFor(() => expect(agents()[0]).toBe("agent-0"));
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      /^\/dashboard\/gateway\/runs$/,
+    );
+  });
+
+  it("reads a page as of now when its address has no readable time", async () => {
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs?page=2&as_of=yesterday");
+    await screen.findByText(/^120 runs in the last 7 days\./);
+    expect(lastParams()).not.toHaveProperty("as_of");
   });
 
   it("goes to the last page when the address names one past the end", async () => {

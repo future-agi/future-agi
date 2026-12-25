@@ -41,3 +41,10 @@ export function unstoredModelsNote(models = []) {
   );
   return partial ? "P95 latency is from requests with a stored log." : null;
 }
+
+/** What the link of a row in the Models tab opens in Logs. */
+export function logsLinkTitle(stored, count) {
+  return stored < count
+    ? `Open the ${counted(stored, "request")} of this row with a stored log`
+    : "Open all requests contributing to this row in Logs";
+}
