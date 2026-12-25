@@ -3258,6 +3258,26 @@ spend the budget. **What to do:** retry `budget_throttled` after its
 `Retry-After`. Set a price for each model that must count. To keep chat at its
 full output limit, turn on `budgets.admission_estimate`.
 
+### Rules on an answer read the tool calls of a stream
+
+- A rule on the answer, such as Tool Permissions, reads the tool calls of a streamed
+  answer on `/v1/chat/completions`, `/v1/messages`, `/v1/responses` and
+  `streamGenerateContent`. The stream is held for a rule that blocks, as before.
+- Where the provider's own events go to the client, a call that is cut off, by the token
+  limit or by an error, is read as far as it came, and the answer is served when nothing
+  in it is forbidden. It is refused (`answer_unavailable`) when a part of it has a form
+  that the gateway cannot read. When the provider ended such a stream with an error, the
+  client gets that error.
+- Calls of custom tools are read on `/v1/responses`, streamed or not.
+
+Proof: `TestAnswerCheck_ACallInAStreamIsReadOnEachWayIn`,
+`TestAnswerCheck_FormsOfACallInAStream`, `TestNativeStreamsAreReadInEveryForm`,
+`TestTheProvidersErrorAfterAnUnreadAnswer`.
+
+**Who notices:** organizations with a rule on answers that reads tool calls: Tool
+Permissions, secret detection and MCP security. **What to do:** when a list allows only
+some tools, add the names of your custom tools.
+
 ### Guardrail checks fail closed by default
 
 `guardrails.fail_open` now defaults to `false`: a guardrail check that errors

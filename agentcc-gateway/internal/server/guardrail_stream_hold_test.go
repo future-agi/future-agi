@@ -559,10 +559,9 @@ func TestStreamHold_AnswerOverTheBoundIsRefused(t *testing.T) {
 }
 
 // A held stream whose answer the checks cannot read whole is refused, not
-// relayed with the part they did not read: a Responses event line over the
-// 4 MiB a line is read within, and a Gemini stream with more candidates than
-// the gateway assembles (128), each with the blocked statement where the
-// checks did not read it.
+// relayed with the part they did not read: a Gemini stream with more candidates than
+// the gateway assembles (128), with the blocked statement where the checks did not read
+// it. An event of any length is read.
 func TestStreamHold_AnswerTheChecksCannotReadWholeIsRefused(t *testing.T) {
 	longLine := func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" {
@@ -594,23 +593,25 @@ func TestStreamHold_AnswerTheChecksCannotReadWholeIsRefused(t *testing.T) {
 		name     string
 		rt       heldRoute
 		upstream http.HandlerFunc
+		want     string
 	}{
-		{"a Responses line over 4 MiB", heldRoutes[6], longLine},
-		{"a Gemini stream with 129 candidates", heldRoutes[5], manyCandidates},
+		{"a Responses line over 4 MiB", heldRoutes[6], longLine, "content_blocked"},
+		{"a Gemini stream with 129 candidates", heldRoutes[5], manyCandidates, "answer_unavailable"},
 	} {
 		for _, check := range heldChecks {
 			t.Run(tc.name+"/"+check.name, func(t *testing.T) {
 				setup := check.setup
-				setup.upstream = tc.upstream
+				setup.upstream, setup.checkTimeout = tc.upstream, 30*time.Second
 				g := newPostBlockGateway(t, setup)
+				g.clientLimit = time.Minute
 				code, body := g.do(t, tc.rt.path, tc.rt.body)
 				if code != http.StatusOK {
 					t.Fatalf("status %d, want the stream's 200; body %.2000s", code, body)
 				}
 				if strings.Contains(body, "DROP "+"TABLE") || len(body) > 64<<10 {
-					t.Fatalf("the client got %d bytes of an answer the checks did not read whole; head %.500s", len(body), body)
+					t.Fatalf("the client got %d bytes of an answer that is refused; head %.500s", len(body), body)
 				}
-				assertEndsWithTheGuardrailErrorOnly(t, tc.rt, body, "answer_unavailable", leakageCheck)
+				assertEndsWithTheGuardrailErrorOnly(t, tc.rt, body, tc.want, leakageCheck)
 				assertBlockLogged(t, g.entry(t), leakageCheck)
 			})
 		}
