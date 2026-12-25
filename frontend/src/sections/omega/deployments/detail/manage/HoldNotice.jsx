@@ -11,8 +11,9 @@ import {
   deleteFailureOf,
   holdFailureOf,
   holdOf,
-  isDown,
+  mayBeGone,
   restsAtZero,
+  runsWhileStopped,
   startWaitOf,
   startWaitWords,
 } from "../../lib/holdState";
@@ -40,7 +41,9 @@ function leftOf(hold, deployment) {
   if (hold?.kind === "paused")
     return "Part of it may be gone already, so it may not start again.";
   if (!hold && restsAtZero(deployment) && !isBusy(deployment.status))
-    return `It is asleep, and part of it may be gone already, so the next call may not start it. ${RESTART_SHOWS}`;
+    return mayBeGone(deployment)
+      ? `It is asleep, and part of it may be gone already, so the next call may not start it. ${RESTART_SHOWS}`
+      : "It has run since then, but part of what belongs to it may be gone already.";
   return !hold && deployment.health?.status === "ok"
     ? "The agent still runs, but part of what belongs to it may be gone already."
     : "Part of it may be gone already.";
@@ -121,10 +124,10 @@ function wordsOf(hold, deployment) {
         };
       return {
         title: `${name} is stopped`,
-        // A stop holds calls at the public address. An agent without one keeps
-        // running, and its own address still answers.
+        // A stop holds calls at the public address. An agent without one that
+        // keeps running still answers at its own address.
         text:
-          isHostOnly(deployment) && !deployment.suspended && !isDown(deployment)
+          isHostOnly(deployment) && runsWhileStopped(deployment)
             ? `It was stopped${since} through the API: its schedules do not run and it cannot be changed. Programs on the machine it runs on can still call it. To shut it down, pause it.`
             : sentences(
                 `It was stopped${since} through the API: it answers no calls and its schedules do not run.`,

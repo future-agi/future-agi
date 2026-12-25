@@ -328,6 +328,25 @@ describe("After the person's own request for a new token got no answer", () => {
     },
   );
 
+  // Nothing was live, so the token came with the last change, a colleague's.
+  it("does not take the maker of an earlier change for the maker of the token", () => {
+    resetAccessTokensForTests();
+    keepAccessToken(
+      {
+        id: ID,
+        accessToken: "their-token",
+        operation: { ...operation(4, "deploy", "failed"), by: "acc_ada" },
+      },
+      TOKEN_OWNER,
+    );
+    doubtAccessToken(ID);
+    read({ history: [{ ...past(NEWER)[0], by: "acc_me" }] });
+    show();
+    expect(screen.getByTestId("access-token-replaced")).toHaveTextContent(
+      "did not reach this page",
+    );
+  });
+
   it("starts afresh with a token that does reach the page", () => {
     doubtAccessToken(ID);
     keepAccessToken(

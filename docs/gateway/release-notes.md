@@ -7,6 +7,89 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### An event from a connected app waits while its receiver is away
+
+- The gateway keeps an accepted trigger event and sends it again until the
+  receiver takes it: after 1, 5 and 30 seconds, after 2, 5, 15 and 30 minutes,
+  then every hour up to 24 hours. Before, it gave the event up after 30 seconds.
+  A test event is still given up after two minutes.
+- Every attempt has the same delivery id. When only the answer was late, the
+  receiver answers for the run it has already started, as long as it still knows
+  the first attempt. A receiver that is stopped in the middle of an attempt may
+  not know it, and then a second run can start.
+- An event that is not delivered after its first four attempts, or two minutes
+  after it came, needs a place to wait. The triggers of one organization share
+  the places for 1,000 events and 32 MiB of sealed events, and one trigger holds
+  at most a quarter of them. A trigger with nothing waiting always finds a place,
+  and events of a trigger that is switched off take none of the others. An event
+  that finds no place is given up then, as before.
+- A new event is taken and sent at once, however many events wait for their
+  receivers, of its own trigger or of others. It is answered 503
+  `trigger_queue_full`, so that the sending app knows that it has to send it
+  again, when 1,000 events of the organization are new, when 2,000 events or
+  64 MiB are kept in all, or when the stored state of the organization, 16 MiB
+  with the bodies of its new events, has no room for it. A trigger with nothing
+  in the queue is not held to the first two.
+- Events of switched-off triggers count for none of this. Their bodies leave the
+  stored state when the trigger is switched off. They have a limit of their own,
+  another 2,000 events and 64 MiB for all such triggers of an organization
+  together; with more, the oldest are given up. When their day is over they end
+  together, and new events do not wait for that.
+- When the receiver takes an event, the others of the same trigger that wait are
+  sent right after it, the oldest first, not at their next hour.
+- An event that the receiver refuses until somebody changes something, such as a
+  plan limit or an environment that cannot run, is given up after 30 seconds.
+- When the stored state of an organization is nearly full, its oldest delivery
+  records go first, but none younger than a day. Before, new events were refused
+  then.
+- After a restart, events that wait are sent once the settings of the
+  organizations are loaded. An event that comes in before that is answered 503
+  `trigger_unavailable`, not 404.
+- The list of a trigger's deliveries also names the events that wait
+  (`waiting`, `waitingCount`), with the reason of the last attempt and the time
+  of the next one, and says since when events were turned away (`turnedAway`). A
+  delivery that the first attempt did not settle says when the event came
+  (`receivedAt`) and how often it was sent (`attempts`).
+- The sealed body of an event that waits is kept in Redis, beside the stored
+  state, until it is delivered or given up, for a day at most. Records from before this version stay
+  readable.
+- `DELETE /-/orgs/{org_id}/stored-content`, which the app calls when it erases an
+  organization, also removes the organization's triggers with their events and
+  delivery records. The answer names the number of undelivered events
+  (`trigger_events`).
+- Events that wait are not lost when their trigger is changed. While it is
+  switched off they are not sent; they go on when it is switched on again within
+  their day, as far as there are places. Another filter counts for new events
+  only. They are given up when the trigger is deleted, or when its connection,
+  key, owner or destination is another one than when they came.
+
+Proof: `TestTriggerEventOutlivesAnOutage`, `TestTriggerWaitsGrowForADay`,
+`TestTriggerQueueHasLimits`, `TestTriggerWaitingHasPlaces`,
+`TestTriggerWaitingEventsKeepNoNewOnesOut`,
+`TestTriggerSwitchedOffLeavesTheSnapshot`,
+`TestTriggerSlowReceiverKeepsNoNewOnesOut`,
+`TestTriggerSwitchedOffDoesNotCount`,
+`TestTriggerQuickAttemptsTakeTwoMinutes`,
+`TestTriggerSuccessBringsTheOthersForwardOnce`,
+`TestTriggerRefusedEventDoesNotWait`, `TestTriggerRedisRemoveOrg`,
+`TestTriggerGivesUpALateEventWithoutAPlace`,
+`TestRemoveStoredContentTakesTheTriggers`,
+`TestTriggerFullQueueCanBeWorkedOff`, `TestTriggerOldReceiptsMakeRoom`,
+`TestControlPlaneWaitsForTheSettings`, `TestTriggerPageSaysWhatWaits`,
+`TestTriggerWaitingBodyLeavesTheSnapshot`,
+`TestTriggerWaitingEventsGoOnAfterAChange`,
+`test_only_a_refusal_that_passes_is_an_outage`,
+`test_a_late_answer_is_asked_for_again_with_the_same_key`,
+`test_an_unanswered_dispatch_is_not_repeated_after_a_day`.
+
+**Who notices:** organizations whose apps send events while the receiver is
+restarting or away. **What to do:** nothing. Update every gateway instance of
+one Redis: an older one gives up the events that wait, as it did before, and
+lists them as `payload_unavailable`. Before going back to an older version, look
+at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
+one organization, the older version can neither send, give up nor take events for
+it. Delete triggers until fewer are left; that drops their events.
+
 ### A wrong provider key is noticed in more cases
 
 - Hugging Face lists its models for any key. The gateway's backend now asks
@@ -823,6 +906,32 @@ Proof: `TestChatCallIsTheSameInEverySpelling`,
 **Who notices:** clients that write a field of a chat request in another spelling.
 **What to do:** use the names of the API reference.
 
+### All guardrail checks read the text of every part of a chat message
+
+- A chat message's content is a string, a list of parts, or one part. The
+  checks read the text of every part, in requests and in answers. Of an image,
+  audio, a video or a file they read the `text` field, not the data, the link or
+  the file name (native `/v1/messages`: not that field either). The Responses and Assistants routes read these parts in
+  the same way.
+- A check that redacts or masks changes the text only. The part keeps its type,
+  its other fields and their order.
+- On the Responses and Assistants routes, a masking rewrite can join the texts of
+  several parts. The rewritten text is then in the first part, and an image, file
+  or audio part stays with an empty text.
+- PII detection with `keep_non_text_parts` off keeps strings, parts of a text
+  type, and parts with no type that hold a text. Parts of any other type go, as
+  before.
+
+Proof: `TestChecksReadTheTextOfEveryPart`, `TestEveryTextOfAPartIsRead`,
+`TestRemediationKeepsTheFormOfAPart`, `TestAnswerWithARepeatedFieldIsCheckedWhole`,
+`TestMaskOfTheTextOfAMediaPart`, `TestShapeRulesJudgeTheTextPartsOfAnAnswer`.
+
+**Who notices:** organizations with guardrail checks on chat messages. The text
+of refusals and of other part types is checked in answers too, so a check can
+block or rewrite such an answer. Rules on an answer's length and format judge
+its text parts, as before.
+**What to do:** nothing.
+
 ### The guardrails of a voice session last as long as the session
 
 - A voice session, such as one on `/deepgram/v1/listen` or
@@ -1565,6 +1674,33 @@ Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 **Who notices:** everyone who reads MCP analytics, also for past days. The success
 rate goes up and the guardrail blocks go down. Errors can go up by the calls
 refused for those other reasons. **What to do:** nothing.
+
+### The MCP pages say whether each server works
+
+- Gateway > Connectors & MCP > MCP servers & bundles shows each server as
+  Healthy or Unhealthy, with its number of tools and the last error, as the
+  gateway reports it. Before, every server read "Configured", also one that
+  could not be reached.
+- A server that the gateway has not called yet, or that waits for a person's own
+  sign-in, still reads "Configured".
+- The error is in the gateway's words: the step that failed, the scheme and host
+  of the server's address, and the HTTP status or the kind of network fault, such
+  as `initialize https://mcp.example.com: http 401`. What the server itself
+  answered is not passed on. The gateway's log lines about a server that does not
+  connect, and about a lost connection, follow the same rule.
+- When the settings of a working server are changed and the new ones do not
+  connect, the gateway goes on with the earlier ones. The page says "Healthy, the
+  new settings do not connect".
+- `GET /agentcc/gateways/{id}/mcp-status/` returns `healthy`, `tool_count`,
+  `last_error` and `last_refreshed_at` with each server, and the totals of
+  tools, resources and prompts. They were always 0.
+
+Proof: `test_mcp_server_health.py`, `mcp_failure_words_test.go`,
+`entry_redact_test.go`.
+
+**Who notices:** everybody who opens these pages, and an operator who searches
+the log for the text of a server's answer. **What to do:** look at a
+server that now reads Unhealthy: its error is shown with it.
 
 ### Alert rules count the requests that the gateway refuses before routing
 
@@ -2973,9 +3109,9 @@ The figures, the machine and the command that reproduces them are in
 
 - `mcp.fair_use` (`org_rpm`, `key_rpm`, `max_concurrent`) was read and checked
   at start, and no tool call was ever limited by it. The limits you set now
-  apply to tool calls over MCP (not to `/v1/connectors/{serverId}/proxy`). A call
-  over one is refused with `tool_rate_limited`, whose `metadata` names the limit
-  and when to try again. Only a call that is sent to a tool server counts: one
+  apply to tool calls over MCP and to `/v1/connectors/{serverId}/proxy`. A call
+  over one is refused with `tool_rate_limited`. Over MCP its `metadata` names the
+  limit and when to try again; the route answers 429 with `Retry-After`. Only a call that is sent to a tool server counts: one
   that is refused, by these limits or by a later check such as the Run guard, a
   budget or a guardrail, gives its count back while that minute runs.
 - The calls a minute of a virtual server count the same way now. Before, a call
@@ -3533,6 +3669,29 @@ answers above the limit: the answer ends with `finish_reason: "length"`. Several
 calls at the same time hold more of the balance than before until they end.
 **What to do:** set `max_tokens` on calls that need a longer answer. Look at
 `default_max_tokens_estimate` if your organization set it to lower its holds.
+
+### Money stays held for as long as a call runs
+
+While a call runs, the gateway holds its estimated cost, so that other calls
+cannot spend the same money.
+
+- With Redis, the hold on a prepaid key's balance now lasts until 30 seconds
+  after the call's own time limit, and at least 5 minutes. Before, it lasted 5
+  minutes for every call.
+- The same goes for the budgets in `config.yaml` where several gateways share
+  them (Redis, with video on). For a call without a time limit of its own, the
+  longest time a call may run counts: `server.max_request_timeout`, or
+  `async.max_job_timeout` when that is longer.
+- A call that ends gives its hold back at once, as before. A hold that a killed
+  gateway left behind stays until that end.
+
+**Who notices:** an operator who allows calls or async jobs of more than about 5
+minutes. **What to do:** nothing.
+
+Proof: `TestAKeysHoldOutlivesItsCall`,
+`TestAShortCallsHoldCoversAChargeThatWaits`,
+`TestAConfigBudgetsHoldLastsAsLongAsItsCall`,
+`TestHoldsInRedisLiveAsLongAsACallMayRun`.
 
 ### A charge on a prepaid key counts once
 

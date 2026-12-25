@@ -24,6 +24,9 @@ class FeedAlertDeliveryStatus(models.TextChoices):
     FAILED = "failed", "Failed"
 
 
+DELIVERY_SKIPPED_RULE_DISABLED = "rule_disabled"
+
+
 class ErrorFeedAlertRule(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey("accounts.Organization", on_delete=models.CASCADE)

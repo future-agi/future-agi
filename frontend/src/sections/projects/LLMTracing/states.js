@@ -101,6 +101,11 @@ export const useLLMTracingStore = create((set, get) => ({
   // cross-project user page lists the same trace id once per project.
   visibleTraces: [],
   setVisibleTraces: (traces) => set({ visibleTraces: traces }),
+  // Visible trace rows from the Spans grid ({ traceId, projectId }) — kept
+  // separate from visibleTraces so the Traces and Spans tabs never overwrite
+  // each other's drawer navigation list.
+  visibleSpanTraces: [],
+  setVisibleSpanTraces: (traces) => set({ visibleSpanTraces: traces }),
   resetStates: () => {
     set({
       traceDetailDrawerOpen: null,
@@ -109,6 +114,7 @@ export const useLLMTracingStore = create((set, get) => ({
       compareCollapsed: true,
       viewMode: "graph",
       visibleTraces: [],
+      visibleSpanTraces: [],
     });
   },
 }));

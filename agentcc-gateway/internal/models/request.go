@@ -355,7 +355,7 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				var valEnd int
 				if k == "content" {
 					walk.edits = walk.edits[:0]
-					valEnd = walk.value(elem, fpos, contentPartShape)
+					valEnd = walk.value(elem, fpos, ContentPartShape)
 				} else {
 					valEnd = skipJSONValue(elem, fpos)
 				}
@@ -421,7 +421,7 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				if err := json.Unmarshal(elem, &msg); err != nil {
 					return nil, false, err
 				}
-				msg.Content = OneKeyPerField(msg.Content, contentPartShape)
+				msg.Content = OneKeyPerField(msg.Content, ContentPartShape)
 			}
 			if len(msg.Content) > 0 {
 				registerContentCache(msg.Content)

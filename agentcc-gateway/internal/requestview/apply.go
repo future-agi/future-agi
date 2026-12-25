@@ -71,10 +71,12 @@ func (v *View) ApplyChecks() error {
 				// Said without the text or where it is: a label may hold
 				// the very text the check rewrote.
 				return fmt.Errorf("a check would change %s, which the gateway sends to the provider as it is: take that text out of it", t.fixed)
-			case !keep[j] && t.part == nil:
+			case !keep[j] && t.part != nil:
+				edits = append(edits, edit{at: t.part, drop: true})
+			case !keep[j] && !t.canEmpty:
 				return fmt.Errorf("message %d: the rewrite of %s cannot be written", i, t.at)
 			case !keep[j]:
-				edits = append(edits, edit{at: t.part, drop: true})
+				edits = append(edits, edit{at: t.at}) // an empty text: what else is in the part stays
 			case shares[j] != t.value:
 				edits = append(edits, edit{at: t.at, value: shares[j], json: t.json})
 			}
@@ -202,8 +204,7 @@ func contentText(raw json.RawMessage) (string, bool) {
 	if text, ok := models.ContentText(raw); ok {
 		return text, true
 	}
-	_, ok := models.TextParts(raw)
-	return "", ok
+	return "", first(raw) == '['
 }
 
 // split shares rewritten, a message's text after a check rewrote it, among

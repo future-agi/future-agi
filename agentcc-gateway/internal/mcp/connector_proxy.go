@@ -5,6 +5,11 @@ import (
 	"net/http"
 )
 
+// requestLimiter is a RateLimiter that also limits requests sent outside MCP.
+type requestLimiter interface {
+	AdmitRequest(ctx context.Context, p Principal) (done func(sent bool), d *Denial)
+}
+
 // ConnectorProxyCredential reuses the MCP identity, tenant and personal vault
 // path. Shared accounts never stand in for a caller's own connected account.
 // declared must accept the catalog_ref before any credential is read.
@@ -68,6 +73,12 @@ func (s *Server) ConnectorProxyCredential(r *http.Request, id string, declared f
 			}
 		}
 		return admission()
+	}
+	pinned.Admit = nil
+	if limits, ok := s.Deps().RateLimiter.(requestLimiter); ok {
+		pinned.Admit = func(ctx context.Context) (func(bool), *Denial) {
+			return limits.AdmitRequest(ctx, caller.principal)
+		}
 	}
 	return &pinned, nil
 }

@@ -10,7 +10,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import OuterRef, Subquery
+from django.db.models import Case, OuterRef, Subquery, When
 from rest_framework import serializers
 
 from integrations.models import (
@@ -21,8 +21,10 @@ from integrations.models import (
 from integrations.services.credentials import CredentialManager
 from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tracer.models.feed_alert import (
+    DELIVERY_SKIPPED_RULE_DISABLED,
     ErrorFeedAlertDelivery,
     ErrorFeedAlertRule,
+    FeedAlertDeliveryStatus,
     FeedAlertTrigger,
 )
 from tracer.models.project import Project
@@ -482,9 +484,24 @@ def serialize_rule(rule: ErrorFeedAlertRule) -> dict:
 
 
 def _with_delivery_health(queryset):
-    latest = ErrorFeedAlertDelivery.no_workspace_objects.filter(
-        rule_id=OuterRef("pk")
-    ).order_by("-created_at")
+    attempted = ErrorFeedAlertDelivery.no_workspace_objects.exclude(
+        error_code=DELIVERY_SKIPPED_RULE_DISABLED
+    )
+    latest_event_id = Subquery(
+        attempted.filter(rule_id=OuterRef(OuterRef("pk")))
+        .order_by("-created_at")
+        .values("event_id")[:1]
+    )
+    latest = attempted.filter(
+        rule_id=OuterRef("pk"),
+        event_id=latest_event_id,
+    ).order_by(
+        Case(
+            When(status=FeedAlertDeliveryStatus.FAILED, then=0),
+            default=1,
+        ),
+        "-created_at",
+    )
     return queryset.annotate(
         latest_delivery_status=Subquery(latest.values("status")[:1]),
         latest_delivery_error=Subquery(latest.values("error_code")[:1]),

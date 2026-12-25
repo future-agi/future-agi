@@ -70,7 +70,9 @@ describe("Delete on a sandbox", () => {
       redirects.length = 0;
       const paths = recordPaths();
       fireEvent.click(await screen.findByTestId("sandbox-delete-confirm"));
-      await waitFor(() => expect(api.destroy).toHaveBeenCalledWith(ID));
+      await waitFor(() =>
+        expect(api.destroy).toHaveBeenCalledWith(ID, expect.anything()),
+      );
       const readsBeforeDelete = 1;
       await waitFor(() =>
         expect(screen.getByTestId("location").textContent).toBe(LIST),
