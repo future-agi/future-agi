@@ -3969,6 +3969,12 @@ func (c *ProviderConfig) EndpointURL(path string) string {
 // config — the registry builds probe URLs before any provider exists.
 func JoinEndpoint(baseURL, prefix, path string) string {
 	base := strings.TrimRight(baseURL, "/")
+	if onPerplexity(base) {
+		prefix = DefaultAPIPathPrefix
+		if path == "/v1/chat/completions" {
+			base, prefix = strings.TrimSuffix(base, DefaultAPIPathPrefix), ""
+		}
+	}
 	path = trimDefaultPrefix(path)
 	if prefix == "" {
 		return base + path
@@ -3977,6 +3983,21 @@ func JoinEndpoint(baseURL, prefix, path string) string {
 		return base + path
 	}
 	return base + prefix + path
+}
+
+// onPerplexity reports whether baseURL is on Perplexity's own host. Chat
+// completions are the one API there without a version segment: POST
+// /chat/completions, the same as POST /v1/sonar (its pages on the OpenAI SDK and on
+// the move from Sonar, read on 25 December 2026). The host answers 404 at
+// /v1/chat/completions, and at /responses, /models and /embeddings without the
+// segment. No api_path_prefix is right for both, so none counts there.
+func onPerplexity(baseURL string) bool {
+	const host = "api.perplexity.ai"
+	if !strings.Contains(strings.ToLower(baseURL), host) {
+		return false
+	}
+	u, err := url.Parse(baseURL)
+	return err == nil && strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") == host
 }
 
 // trimDefaultPrefix removes the "/v1" the call sites hardcode, but only when it

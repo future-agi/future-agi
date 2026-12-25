@@ -15,6 +15,24 @@ func TestJoinEndpoint(t *testing.T) {
 			path: "/v1/chat/completions", want: "https://api.openai.com/v1/chat/completions",
 		},
 		{
+			// Perplexity's chat completions have no version segment, whatever is set.
+			name: "perplexity chat, the preset's prefix", baseURL: "https://api.perplexity.ai", prefix: "/v1",
+			path: "/v1/chat/completions", want: "https://api.perplexity.ai/chat/completions",
+		},
+		{
+			name: "perplexity chat, the version in base_url", baseURL: "https://api.perplexity.ai/v1/", prefix: "/v1",
+			path: "/v1/chat/completions", want: "https://api.perplexity.ai/chat/completions",
+		},
+		{
+			// Its other APIs have one: the start-up probe asks for the models.
+			name: "perplexity models, no prefix", baseURL: "https://api.perplexity.ai", prefix: "",
+			path: "/v1/models", want: "https://api.perplexity.ai/v1/models",
+		},
+		{
+			name: "a proxy in front of perplexity keeps its prefix", baseURL: "https://proxy.example/api.perplexity.ai", prefix: "/v1",
+			path: "/v1/chat/completions", want: "https://proxy.example/api.perplexity.ai/v1/chat/completions",
+		},
+		{
 			// The reported bug: Perplexity's Sonar API has no version segment.
 			name: "no prefix", baseURL: "https://api.perplexity.ai", prefix: "",
 			path: "/v1/chat/completions", want: "https://api.perplexity.ai/chat/completions",
@@ -54,9 +72,9 @@ func TestJoinEndpoint(t *testing.T) {
 		},
 		{
 			// The proxy path under a prefix-less provider.
-			name: "proxy path under an unversioned provider", baseURL: "https://api.perplexity.ai",
+			name: "proxy path under an unversioned provider", baseURL: "https://unversioned.example",
 			prefix: "", path: "/v1/assistants",
-			want: "https://api.perplexity.ai/assistants",
+			want: "https://unversioned.example/assistants",
 		},
 		{
 			// The "/v1" strip is a whole segment, not a string prefix. Without
