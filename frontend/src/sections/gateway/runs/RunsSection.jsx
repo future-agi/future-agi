@@ -262,7 +262,7 @@ export default function RunsSection() {
   const navigate = useNavigate();
   const stacked = useCardLayout();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { range, search, page } = readRunsQuery(searchParams);
+  const { range, search, page, asOf } = readRunsQuery(searchParams);
   const updateQuery = (patch) =>
     setSearchParams((current) => updateRunsQuery(current, patch), {
       replace: true,
@@ -278,16 +278,18 @@ export default function RunsSection() {
     search: settledSearch,
     page,
     ordering,
+    asOf,
   });
+  const loading = isLoading || isPlaceholderData;
   const columns = useMemo(() => runsColumns(ordering), [ordering]);
 
   const runs = data?.runs ?? [];
   const total = data?.count ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / RUNS_PAGE_SIZE));
-  const period = `the last ${rangeOf(range).label}`;
+  const { period } = rangeOf(range);
 
-  // Runs leave the period as time passes, so a kept address can name a page
-  // that no longer exists.
+  // Stored requests are deleted after a time, and an address can be typed, so
+  // it can name a page that does not exist.
   const pastTheEnd = Boolean(data) && !isPlaceholderData && page > lastPage;
   useEffect(() => {
     if (!pastTheEnd) return;
@@ -357,9 +359,15 @@ export default function RunsSection() {
 
       {!error && total > 0 && (
         <Typography typography="s2" color="text.secondary">
-          {`${total.toLocaleString()} ${settledSearch ? "matching " : ""}${total === 1 ? "run" : "runs"} in ${period}. `}
-          Counts cover the requests in this period; open a run for all of its
-          requests.
+          {`${total.toLocaleString()} ${settledSearch ? "matching " : ""}${total === 1 ? "run" : "runs"} in ${period}`}
+          {asOf && (
+            <>
+              , as of <EventTime value={asOf} />
+            </>
+          )}
+          .
+          {rangeOf(range).days &&
+            " Counts cover the requests in this period; open a run for all of its requests."}
         </Typography>
       )}
 
@@ -372,14 +380,14 @@ export default function RunsSection() {
           actionLabel="Try again"
           onAction={() => refetch()}
         />
-      ) : stacked && isLoading ? (
+      ) : stacked && loading ? (
         <StackedCardsSkeleton />
-      ) : stacked && !isLoading && runs.length > 0 ? (
+      ) : stacked && runs.length > 0 ? (
         <RunCards rows={runs} />
       ) : (
         <GatewayGrid
           rowData={isLoading ? undefined : runs}
-          loading={isLoading}
+          loading={loading}
           columnDefs={columns}
           defaultColDef={SERVER_SORTED}
           stateKey={STATE_KEY}
@@ -406,7 +414,7 @@ export default function RunsSection() {
                   description:
                     "Requests that send an x-agentcc-run-id header (with x-agentcc-agent-id and x-agentcc-step) are grouped here by run.",
                   ...(range !== WIDEST_RANGE && {
-                    actionLabel: `Show ${rangeOf(WIDEST_RANGE).label}`,
+                    actionLabel: "Show all stored runs",
                     onAction: () =>
                       updateQuery({ range: WIDEST_RANGE, page: 1 }),
                   }),
@@ -421,7 +429,9 @@ export default function RunsSection() {
           page={Math.min(page, lastPage) - 1}
           rowsPerPage={RUNS_PAGE_SIZE}
           rowsPerPageOptions={[RUNS_PAGE_SIZE]}
-          onPageChange={(_event, next) => updateQuery({ page: next + 1 })}
+          onPageChange={(_event, next) =>
+            updateQuery({ page: next + 1, asOf: data.asOf })
+          }
         />
       )}
     </GatewayPageFrame>

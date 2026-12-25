@@ -194,6 +194,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		return json.Unmarshal(data, &raw)
 	}
 
+	before := *r
 	pos = skipJSONWS(data, pos+1)
 	for pos < len(data) && data[pos] != '}' {
 		keyEnd := skipJSONString(data, pos)
@@ -266,17 +267,32 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "audio":
 			err = json.Unmarshal(v, &r.Audio)
 		default:
+			if n, plain := chatShape.field([]byte(k)); n >= 0 && !plain {
+				// Read the body again with each of these fields under its exact
+				// name. It has no other spelling of them then.
+				*r = before
+				return r.UnmarshalJSON(ChatOneKey(data))
+			}
 			// Validate case-insensitive duplicates of typed routing/framing
 			// fields so they fail identically to struct unmarshaling.
-			if strings.EqualFold(k, "model") {
+			send := true
+			switch {
+			case strings.EqualFold(k, "model"):
 				var tmp string
 				err = json.Unmarshal(v, &tmp)
-			} else if strings.EqualFold(k, "stream") {
+				send = false
+			case strings.EqualFold(k, "stream"):
 				var tmp bool
 				err = json.Unmarshal(v, &tmp)
+				send = false
+			case strings.EqualFold(k, "messages"):
+				send = false // the messages are sent once, as they were read
+			case strings.EqualFold(k, "background"):
+				send = k == "background"
+			case strings.EqualFold(k, "session_id"):
+				send = k == "session_id"
 			}
-			// The messages are sent once, as they were read.
-			if err == nil && !strings.EqualFold(k, "messages") {
+			if err == nil && send {
 				if r.Extra == nil {
 					r.Extra = make(map[string]json.RawMessage)
 				}

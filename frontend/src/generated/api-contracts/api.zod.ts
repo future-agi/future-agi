@@ -5727,19 +5727,34 @@ export const AgentccAgentKeysGrantsDeleteParams = zod.object({
  * Runs with a request in the period, added up over that period.
  */
 
+export const agentccAgentRunsListQueryDaysDefault = 7;
+export const agentccAgentRunsListQueryDaysMax = 3650;
+
 export const agentccAgentRunsListQueryOrderingDefault = `-last_request_at`;
 
 export const AgentccAgentRunsListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).optional().describe("Runs per page."),
+  as_of: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "The list as it was stored at this time; now by default. Send the as_of of the first answer with the next pages: a run that goes on working then keeps its place in the list.",
+    ),
+  days: zod
+    .number()
+    .min(1)
+    .max(agentccAgentRunsListQueryDaysMax)
+    .default(agentccAgentRunsListQueryDaysDefault)
+    .describe("Length of the period up to its end, without a started_after."),
   started_after: zod.iso
     .datetime({ offset: true })
     .optional()
-    .describe("Start of the period; 7 days before its end by default."),
+    .describe("Start of the period."),
   started_before: zod.iso
     .datetime({ offset: true })
     .optional()
-    .describe("End of the period; now by default."),
+    .describe("End of the period; as_of by default."),
   search: zod
     .string()
     .optional()
@@ -5800,6 +5815,9 @@ export const AgentccAgentRunsListResponse = zod.object({
       models: zod.array(zod.string().min(1)),
     }),
   ),
+  as_of: zod.iso
+    .datetime({ offset: true })
+    .describe("When the list was read; send it back with the next pages."),
   total_pages: zod.number().optional(),
   current_page: zod.number().optional(),
 });
@@ -9560,8 +9578,27 @@ export const AgentccGatewaysProvidersResponse = zod.object({
           ),
         models: zod.array(zod.looseObject({})).optional(),
         request_count: zod.number().optional(),
-        avg_latency: zod.number().optional(),
+        avg_latency: zod
+          .union([
+            zod
+              .number()
+              .describe(
+                "In milliseconds; null when none of the requests reached the provider.",
+              ),
+            zod.null(),
+          ])
+          .optional(),
         error_rate: zod.number().optional(),
+        recent_calls: zod
+          .number()
+          .optional()
+          .describe(
+            "Your organization's own requests to the provider in the last 5 minutes.",
+          ),
+        recent_failures: zod
+          .number()
+          .optional()
+          .describe("How many of recent_calls failed at the provider."),
         pushed: zod
           .boolean()
           .optional()

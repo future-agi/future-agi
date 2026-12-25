@@ -131,8 +131,16 @@ def lift(user, block_id) -> BlockedDigest:
     return row
 
 
-def is_blocked(digest: str | None = None, bundle_sha256: str | None = None) -> bool:
+def is_blocked(
+    digest: str | None = None,
+    bundle_sha256: str | None = None,
+    *,
+    besides: Entry | None = None,
+) -> bool:
+    """`besides`: leave out the blocks that a restore of this entry lifts."""
     active = BlockedDigest.objects.filter(lifted_at__isnull=True)
+    if besides is not None:
+        active = active.exclude(entry=besides)
     return bool(digest and active.filter(digest=digest).exists()) or bool(
         bundle_sha256 and active.filter(bundle_sha256=bundle_sha256).exists()
     )
