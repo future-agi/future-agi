@@ -5,11 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { render } from "src/utils/test-utils";
 
-vi.mock("react-router", () => ({
-  useNavigate: () => vi.fn(),
-}));
-vi.mock("src/api/project/project-detail", () => ({
-  useGetProjectDetails: () => ({
+vi.mock("react-router", () => {
+  const navigate = vi.fn();
+  return {
+    useNavigate: () => navigate,
+  };
+});
+vi.mock("src/api/project/project-detail", () => {
+  const projectDetailResult = {
     data: {
       id: "proj-1",
       name: "Demo Project",
@@ -19,11 +22,17 @@ vi.mock("src/api/project/project-detail", () => ({
       pii_redaction_mode: "mask_pii",
       pii_custom_rules: [],
     },
-  }),
-}));
-vi.mock("../project/useObserveProjectPermissions", () => ({
-  default: () => ({ canEdit: true, canDelete: true }),
-}));
+  };
+  return {
+    useGetProjectDetails: () => projectDetailResult,
+  };
+});
+vi.mock("../project/useObserveProjectPermissions", () => {
+  const permissions = { canEdit: true, canDelete: true };
+  return {
+    default: () => permissions,
+  };
+});
 vi.mock("./CustomPiiRulesField", () => ({ default: () => null }));
 vi.mock("./OtlpForwardingSettings", () => ({ default: () => null }));
 vi.mock("./DeleteProject", () => ({
