@@ -1,4 +1,5 @@
 import json
+import math
 import uuid as uuid_module
 from collections import Counter, defaultdict
 from contextlib import contextmanager
@@ -3079,6 +3080,26 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             page_number = query_data["page"]
             offset = (page_number - 1) * page_size
             logs_page = list(logs_qs[offset : offset + page_size + 1])
+            if page_number > 1 and not logs_page:
+                if period_sampled:
+                    return self._gm.bad_request(
+                        "Evaluation usage page is out of range."
+                    )
+                last_page = (
+                    min(
+                        max(1, math.ceil(runs_period / page_size)),
+                        EVAL_TASK_USAGE_MAX_PAGE,
+                    )
+                    if runs_period > 0
+                    else 1
+                )
+                page_number = min(page_number, last_page)
+                offset = (page_number - 1) * page_size
+                logs_page = (
+                    list(logs_qs[offset : offset + page_size + 1])
+                    if runs_period > 0
+                    else []
+                )
             more_rows_exist = len(logs_page) > page_size
             if more_rows_exist:
                 logs_page = logs_page[:page_size]
@@ -3086,13 +3107,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 more_rows_exist and page_number == EVAL_TASK_USAGE_MAX_PAGE
             )
             has_more = more_rows_exist and not page_limit_reached
-
-            if (
-                page_number > 1
-                and not logs_page
-                and (not include_summary or period_sampled)
-            ):
-                return self._gm.bad_request("Evaluation usage page is out of range.")
 
             span_context_by_log = _bounded_usage_span_context(
                 logs_page, project_id=eval_task.project_id
