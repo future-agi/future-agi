@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -112,10 +115,19 @@ func TestCallOverTheResponsesAPICostsTheTokensItReports(t *testing.T) {
 // provider key at upstream.
 func budgetedKeyAt(t *testing.T, upstream *httptest.Server) (*Server, *ks.Spend) {
 	t.Helper()
+	srv, spend, _ := ownKeyAt(t, upstream, map[string]string{"budget_limit_usd": "2", "budget_period": "monthly"})
+	return srv, spend
+}
+
+// ownKeyAt is the same gateway with this budget, or none, and a probe that sees the
+// recorded cost of each call.
+func ownKeyAt(t *testing.T, upstream *httptest.Server, budget map[string]string) (*Server, *ks.Spend, *budgetSpendProbe) {
+	t.Helper()
+	metadata := map[string]string{"org_id": budgetStreamOrg, "scopes": "mcp,models"}
+	maps.Copy(metadata, budget)
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
-	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "one", Key: budgetStreamKey, KeyType: "internal", Metadata: map[string]string{
-		"org_id": budgetStreamOrg, "scopes": "mcp,models", "budget_limit_usd": "2", "budget_period": "monthly"}}}
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "one", Key: budgetStreamKey, KeyType: "internal", Metadata: metadata}}
 	entry := atOpenAI(upstream)
 	entry.Models = []string{"gpt-5.5", "gpt-5.6-sol"}
 	cfg.Providers["openai"] = entry
@@ -123,12 +135,12 @@ func budgetedKeyAt(t *testing.T, upstream *httptest.Server) (*Server, *ks.Spend)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, prices, spend := auth.NewKeyStore(cfg.Auth), testModelDBPtr(), ks.NewSpend(nil)
-	engine := pipeline.NewEngine(authplugin.New(keys, true), costplugin.New(true, prices.Load, nil, nil), keyscopeplugin.New(keys, spend))
+	keys, prices, spend, probe := auth.NewKeyStore(cfg.Auth), testModelDBPtr(), ks.NewSpend(nil), &budgetSpendProbe{}
+	engine := pipeline.NewEngine(authplugin.New(keys, true), costplugin.New(true, prices.Load, nil, nil), keyscopeplugin.New(keys, spend), probe)
 	srv := New(cfg, "", registry, engine, keys, nil, nil, metrics.NewRegistry(), prices, nil, nil)
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
-	return srv, spend
+	return srv, spend, probe
 }
 
 // The budget of a gateway key counts such a call in full, streamed or not, also on the
@@ -157,7 +169,9 @@ func TestCallOverTheResponsesAPICountsInTheKeysBudget(t *testing.T) {
 // it used, as they cost in an answer that ended well. One that fails at once costs
 // nothing, whatever it says.
 func TestFailedStreamOverTheResponsesAPICostsTheTokensItReports(t *testing.T) {
-	const failed = `{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"server_error","message":"broken"},"usage":{"input_tokens":1200,"output_tokens":400,"output_tokens_details":{"reasoning_tokens":398},"total_tokens":1600}}}`
+	failed := func(in, out int) string {
+		return fmt.Sprintf(`{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"server_error","message":"broken"},"usage":{"input_tokens":%d,"output_tokens":%d,"output_tokens_details":{"reasoning_tokens":398},"total_tokens":%d}}}`, in, out, in+out)
+	}
 	const text = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n"
 	const refused = "data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"c\",\"type\":\"computer_call\"}}\n\n"
 	completed := func(output string) string {
@@ -167,12 +181,16 @@ func TestFailedStreamOverTheResponsesAPICostsTheTokensItReports(t *testing.T) {
 		text, last string
 		want       int64
 	}{
-		"after a part of the answer":           {text, failed, 16800},
-		"at once":                              {"", failed, 0},
+		"after a part of the answer":           {text, failed(1200, 400), 16800},
+		"at once":                              {"", failed(1200, 400), 0},
+		"after an empty part":                  {strings.Replace(text, "hello", "", 1), failed(1200, 400), 0},
+		"after a part of a call":               {"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"f\",\"type\":\"function_call\",\"call_id\":\"c\",\"name\":\"f\"}}\n\n", failed(1200, 400), 16800},
+		"a long answer":                        {text, failed(1200, 30000), 793800},
 		"an item no chat answer can carry":     {text + refused, completed(""), 16800},
-		"such an item, and the response fails": {text + refused, failed, 16800},
+		"such an item, and the response fails": {text + refused, failed(1200, 400), 16800},
 		"such an item at once":                 {refused, completed(""), 0},
 		"such an item in the last event only":  {text, completed(`{"id":"c","type":"computer_call"}`), 16800},
+		"it, and a call that never went out":   {"", completed(`{"id":"f","type":"function_call","call_id":"c","name":"f","arguments":"{}"},{"id":"c","type":"computer_call"}`), 0},
 		"text after such an item goes nowhere": {text + refused + strings.Replace(text, "hello", "goodbye", 1), completed(""), 16800},
 	} {
 		for surface, tool := range map[string]string{"/v1/chat/completions": `{"type":"function","function":{"name":"f"}}`, "/v1/messages": `{"name":"f","input_schema":{"type":"object"}}`} {
@@ -228,5 +246,46 @@ func TestCacheWritesCostTheSameStreamedOrNot(t *testing.T) {
 				t.Errorf("recorded %d micros, want 481500", spent)
 			}
 		})
+	}
+}
+
+// On an organization's own key, with a budget or without, such a stream is recorded at the
+// tokens that the provider tells as well. When it tells none, the estimate from the text
+// stays.
+func TestFailedStreamOnAnOwnKeyIsRecordedAtTheTokensItReports(t *testing.T) {
+	estimated := func(micros float64) bool { return micros > 0 && micros < 2_000 }
+	for name, tc := range map[string]struct {
+		usage string
+		right func(micros float64) bool
+	}{
+		"counts":    {`{"input_tokens":1200,"output_tokens":400}`, func(micros float64) bool { return micros == 18_000 }},
+		"no counts": {`{}`, estimated},
+		"no usage":  {`"none"`, estimated},
+	} {
+		for path, tool := range map[string]string{"/v1/chat/completions": `{"type":"function","function":{"name":"f"}}`, "/v1/messages": `{"name":"f","input_schema":{"type":"object"}}`} {
+			for _, budget := range []map[string]string{nil, {"budget_limit_usd": "2", "budget_period": "monthly"}} {
+				t.Run(fmt.Sprintf("%s%s budget %t", name, path, budget != nil), func(t *testing.T) {
+					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						_, _ = io.Copy(io.Discard, r.Body)
+						w.Header().Set("Content-Type", "text/event-stream")
+						fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_1\",\"status\":\"failed\",\"error\":{\"message\":\"broken\"},\"usage\":%s}}\n\n", tc.usage)
+					}))
+					defer upstream.Close()
+					srv, spend, probe := ownKeyAt(t, upstream, budget)
+					w := postAs(srv, budgetStreamKey, path, `{"model":"gpt-5.6-sol","stream":true,"messages":[{"role":"user","content":"hi"}],"max_tokens":4096,"tools":[`+tool+`]}`)
+					calls := probe.observations()
+					if len(calls) != 1 || !strings.Contains(w.Body.String(), "broken") {
+						t.Fatalf("%d calls recorded: %s", len(calls), w.Body.String())
+					}
+					usd, _ := strconv.ParseFloat(calls[0].cost, 64)
+					if micros := math.Round(usd * 1e6); !tc.right(micros) {
+						t.Errorf("recorded %v micros", micros)
+					}
+					if spent := float64(keySpent(spend, "cfg_1", "2")); budget != nil && !tc.right(spent) {
+						t.Errorf("the key's budget counts %v micros", spent)
+					}
+				})
+			}
+		}
 	}
 }

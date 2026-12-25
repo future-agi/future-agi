@@ -4496,10 +4496,14 @@ Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`, `TestAFreeFallbackHoldsNot
 ### More of what a provider reports about a call is used
 
 - A streamed chat or `/v1/messages` call that goes over the Responses API can end with an
-  error after a part of the answer. The provider then says how many tokens it used. The
-  gateway did not read that and settled the call on managed credits as one of which
-  nothing is known, which is more. It is settled at the reported tokens now. A call that
-  fails at once costs nothing, as before.
+  error after a part of the answer. The provider then says how many tokens it used, and
+  the call costs that now, on managed credits and in the recorded cost on an
+  organization's own provider key. Before, managed credits were charged an amount for a
+  call of which nothing is known. So a short answer, or one with a high output limit,
+  costs less than before, and a long answer without a limit costs more. On an own
+  provider key the gateway estimated the tokens from the visible text, so the recorded
+  cost rises, and with it the use of the key's budget. A call that fails before a part of
+  the answer went out costs nothing, as before.
 - A run of the Assistants API: the part of the prompt that came from the provider's cache
   has its lower price. A run that reports no total has a cost.
 - Tokens that a call writes to the prompt cache have their own price also in a streamed
@@ -4513,9 +4517,10 @@ Proof: `TestFailedStreamOverTheResponsesAPICostsTheTokensItReports`,
 `TestCacheWritesCostTheSameStreamedOrNot`, `TestARunIsPricedAtItsCacheCounts`,
 `TestAccountUsageKeepsTheCacheCounts`, `TestReportedCountReadsWhatProvidersWrite`.
 
-**Who notices:** organizations on managed credits, when a provider fails in the middle of
-an answer: such a call costs less. Budgets of keys with streamed calls to GPT-5.6 and
-GPT-6 that write long prompts to the cache: they show the true cost. **What to do:**
+**Who notices:** when a provider fails in the middle of an answer, organizations on
+managed credits, and gateway keys with a budget on an own provider key: the budget is used
+up faster by such calls. Also budgets of keys with streamed calls to GPT-5.6 and GPT-6
+that write long prompts to the cache. They all show the true cost. **What to do:**
 nothing.
 
 ### A charge on a prepaid key counts once

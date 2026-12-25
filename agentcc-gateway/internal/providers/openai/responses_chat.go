@@ -163,7 +163,9 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 	if err != nil {
 		return err
 	}
-	stream, _, err := o.CreateStream(ctx, body)
+	callCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	stream, _, err := o.CreateStream(callCtx, body)
 	if err != nil {
 		return err
 	}
@@ -184,6 +186,7 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 	// large as the output.
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 0, 64*1024), 32<<20)
+	waiting := false // for the usage, after an item that chat cannot carry
 	for scanner.Scan() {
 		data, ok := strings.CutPrefix(scanner.Text(), "data: ")
 		if !ok {
@@ -205,9 +208,14 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 			if !send(chunk) {
 				return nil
 			}
+			conv.sent(chunk)
 		}
 		if conv.done {
 			return nil
+		}
+		if conv.refused != nil && !waiting {
+			waiting = true
+			defer time.AfterFunc(refusedUsageWait, stop).Stop()
 		}
 	}
 	if ctx.Err() != nil {
@@ -1027,9 +1035,9 @@ type responsesStreamConverter struct {
 	// tool_calls deltas are numbered; keyed by output item ID.
 	toolIndex map[string]int
 	done      bool
-	answered  bool // a part of the answer went out
+	answered  bool // a part of the answer went out (sent)
 	// refused is the error of an item that a chat answer cannot carry. It ends the
-	// stream when the response has told what it used.
+	// stream when the response has told what it used, or after refusedUsageWait.
 	refused *models.APIError
 	// secrets are the credentials the request was sent with, removed exactly
 	// from a failed response's message.
@@ -1037,7 +1045,6 @@ type responsesStreamConverter struct {
 }
 
 func (c *responsesStreamConverter) chunk(delta models.Delta, finish *string) models.StreamChunk {
-	c.answered = c.answered || delta.Role == "" // the first chunk has the role only
 	return models.StreamChunk{
 		ID:      c.id,
 		Object:  "chat.completion.chunk",
@@ -1047,12 +1054,28 @@ func (c *responsesStreamConverter) chunk(delta models.Delta, finish *string) mod
 	}
 }
 
+// sent notes a chunk that went out: text, or a part of a call, is a part of the answer.
+func (c *responsesStreamConverter) sent(chunk models.StreamChunk) {
+	for _, choice := range chunk.Choices {
+		if text := choice.Delta.Content; text != nil && *text != "" || choice.Delta.CallBytes() > 0 {
+			c.answered = true
+		}
+	}
+}
+
+// refusedUsageWait is how long a stream goes on after an item that a chat answer cannot
+// carry, for the usage that its last event tells.
+var refusedUsageWait = 3 * time.Second
+
 // withUse is err with what the response used until then, which is what the call costs,
 // once the caller got a part of it. A call that failed before that can go to another
-// provider.
+// provider. Without a count the call stays one whose use is not known.
 func (c *responsesStreamConverter) withUse(err *models.APIError, resp *responsesResponse) *models.APIError {
-	if c.answered && resp != nil && resp.Usage != nil {
-		err.BillingEvidence = &models.ProviderBillingEvidence{Generation: models.GenerationEvidence{ID: resp.ID}, Usage: resp.Usage.toChat()}
+	if !c.answered || resp == nil {
+		return err
+	}
+	if usage := resp.Usage.toChat(); usage.HasPromptTokens() || usage.HasCompletionTokens() {
+		err.BillingEvidence = &models.ProviderBillingEvidence{Generation: models.GenerationEvidence{ID: resp.ID}, Usage: usage}
 	}
 	return err
 }
@@ -1177,6 +1200,9 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 
 	case "error":
 		c.done = true
+		if c.refused != nil {
+			return nil, c.refused
+		}
 		if ev.Error == nil {
 			return nil, models.ErrUpstreamProvider(http.StatusBadGateway, common.RedactProviderText(ev.Message, c.secrets...))
 		}

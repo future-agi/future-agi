@@ -91,9 +91,7 @@ func (w *runWatch) observe(ctx context.Context, data []byte) {
 			PromptTokens     models.ReportedCount `json:"prompt_tokens"`
 			CompletionTokens models.ReportedCount `json:"completion_tokens"`
 			TotalTokens      models.ReportedCount `json:"total_tokens"`
-			PromptDetails    struct {
-				CachedTokens models.ReportedCount `json:"cached_tokens"`
-			} `json:"prompt_token_details"`
+			PromptDetails    json.RawMessage      `json:"prompt_token_details"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal(data, &run) != nil || run.ID == "" || run.Object != "thread.run" {
@@ -115,7 +113,11 @@ func (w *runWatch) observe(ctx context.Context, data []byte) {
 	if usage.TotalTokens == 0 {
 		return
 	}
-	usage.PromptDetails.CachedTokens = run.Usage.PromptDetails.CachedTokens.Int()
+	var details struct {
+		CachedTokens models.ReportedCount `json:"cached_tokens"`
+	}
+	_ = json.Unmarshal(run.Usage.PromptDetails, &details) // in another form it says nothing
+	usage.PromptDetails.CachedTokens = details.CachedTokens.Int()
 	usage.MergeDetails()
 	if w.rc.Response != nil {
 		return // this call carries a charge already; the run waits for another

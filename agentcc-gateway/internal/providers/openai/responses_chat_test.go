@@ -858,6 +858,42 @@ func TestStreamViaResponsesSaysWhichItemItCannotCarry(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "web_search_call") || len(chunks) == 0 {
 		t.Errorf("a stream that breaks off: %d chunks, %v; want an error naming web_search_call", len(chunks), err)
 	}
+
+	// An error of the provider after such an item does not hide it.
+	broken := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) {
+		sse(w, `{"type":"response.output_text.delta","delta":"Hi"}`, `{"type":"response.output_item.added","output_index":1,"item":{"id":"ws_1","type":"web_search_call"}}`, `{"type":"error","message":"broken"}`)
+	})
+	defer broken.Close()
+	if _, err := collect(newTestProvider(t, broken.URL).StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra"))); err == nil || !strings.Contains(err.Error(), "web_search_call") {
+		t.Errorf("an error event after the item: %v; want an error naming web_search_call", err)
+	}
+
+	// The usage is worth a short wait only, whether the provider is silent or goes on.
+	defer func(wait time.Duration) { refusedUsageWait = wait }(refusedUsageWait)
+	refusedUsageWait = 50 * time.Millisecond
+	for _, writes := range []bool{false, true} {
+		slow := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) {
+			sse(w, `{"type":"response.output_text.delta","delta":"Hi"}`, `{"type":"response.output_item.added","output_index":1,"item":{"id":"ws_1","type":"web_search_call"}}`)
+			w.(http.Flusher).Flush()
+			for range 200 {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(50 * time.Millisecond):
+				}
+				if writes {
+					sse(w, `{"type":"response.output_text.delta","delta":"more"}`)
+					w.(http.Flusher).Flush()
+				}
+			}
+		})
+		start := time.Now()
+		_, err := collect(newTestProvider(t, slow.URL).StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra")))
+		if took := time.Since(start); err == nil || !strings.Contains(err.Error(), "web_search_call") || took > 5*time.Second {
+			t.Errorf("a provider that ends nothing, writes %t: %v after %v; want an error naming web_search_call soon", writes, err, took)
+		}
+		slow.Close()
+	}
 }
 
 // A usage that is no usage does not cost the answer beside it.

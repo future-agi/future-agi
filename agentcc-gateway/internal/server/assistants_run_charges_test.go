@@ -660,6 +660,7 @@ func TestARunIsPricedAtItsCacheCounts(t *testing.T) {
 		"nothing cached":        {counts + `,"total_tokens":101000`, 260_000},
 		"a part cached":         {counts + `,"total_tokens":101000,"prompt_token_details":{"cached_tokens":90000}`, 147_500},
 		"no total":              {counts, 260_000},
+		"details in no form":    {counts + `,"total_tokens":101000,"prompt_token_details":[]`, 260_000},
 		"counts in other forms": {`"prompt_tokens":100000.0,"completion_tokens":"1000","total_tokens":101000.0`, 260_000},
 	} {
 		for _, stream := range []bool{false, true} {
