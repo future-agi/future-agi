@@ -21,6 +21,7 @@ import {
   approveBlockers,
   changeRequestText,
   decisionPayload,
+  notesToSend,
   flagGroups,
   isSubmitter,
   reasonProblem,
@@ -685,7 +686,7 @@ export default function DecisionForm({
       checklistItems,
       acknowledged,
       disclosure,
-      notes,
+      notes: notesToSend(notes, openNote),
     });
     try {
       const result = await decide.mutateAsync(payload);

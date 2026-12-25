@@ -15,6 +15,7 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 
 const { default: SandboxesListPage } = await import("../SandboxesListPage");
 const { default: DetailActions } = await import("../detail/DetailActions");
+const { default: SnapshotsTab } = await import("../detail/SnapshotsTab");
 
 const computer = sandboxView({
   id: "sbx_agent000000000000000000",
@@ -66,6 +67,32 @@ describe("The computer of an agent", () => {
     renderSandboxes(<DetailActions sandbox={own} />);
     fireEvent.click(await screen.findByTestId("sandbox-delete"));
     expect(screen.queryByTestId("sandbox-delete-agent")).toBeNull();
+  });
+
+  it("offers no snapshot while it runs, which the server refuses", async () => {
+    const { unmount } = renderSandboxes(
+      <>
+        <DetailActions sandbox={computer} />
+        <SnapshotsTab sandbox={computer} />
+      </>,
+    );
+    await screen.findByTestId("sandbox-hibernate");
+    expect(screen.queryByTestId("sandbox-quick-snapshot")).toBeNull();
+    expect(screen.getByTestId("snapshot-take")).toBeDisabled();
+    expect(
+      screen.getByLabelText(
+        "The computer of an agent can't be saved as a snapshot while it runs",
+      ),
+    ).toBeInTheDocument();
+    unmount();
+    renderSandboxes(
+      <>
+        <DetailActions sandbox={own} />
+        <SnapshotsTab sandbox={own} />
+      </>,
+    );
+    expect(await screen.findByTestId("sandbox-quick-snapshot")).toBeEnabled();
+    expect(screen.getByTestId("snapshot-take")).toBeEnabled();
   });
 
   it("asks nothing for a sandbox of one's own", async () => {

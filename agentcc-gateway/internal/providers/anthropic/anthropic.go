@@ -111,6 +111,15 @@ func (p *Provider) releaseSemaphore() {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// Through sends p's calls over rt and counts them against slots, for a host that
+// serves the Messages API at addresses and with a credential of its own (Vertex AI). The
+// owner of slots closes them.
+func (p *Provider) Through(rt http.RoundTripper, slots *admission.Limiter) {
+	p.slots.Close()
+	p.httpClient.Transport = rt
+	p.slots = slots
+}
+
 // ChatCompletion sends a non-streaming chat completion request to Anthropic.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
