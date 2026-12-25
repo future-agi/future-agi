@@ -24,7 +24,7 @@ import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
   isSandboxRouteEnabled,
-  UNSUPPORTED_CAPABILITY_COPY,
+  noLiveTerminalText,
 } from "../lib/routeCapabilities";
 import {
   folderLookup,
@@ -582,7 +582,7 @@ export default function InteractiveTerminal({
               color="text.secondary"
               data-testid="terminal-pty-unavailable"
             >
-              {UNSUPPORTED_CAPABILITY_COPY.pty}
+              {noLiveTerminalText(caps)}
             </Typography>
           )}
           {canConnectPty &&

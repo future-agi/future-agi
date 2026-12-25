@@ -170,6 +170,23 @@ describe("PTY and volume controls when the caps reply does not offer them", () =
     expect(requests.filter(isGatedRequest)).toEqual([]);
   });
 
+  it("gives the server's own reason when it says why there is no live terminal", () => {
+    renderSandboxes(
+      <InteractiveTerminal
+        sandbox={SANDBOX}
+        caps={{
+          ...CAPS,
+          pty: false,
+          ptyUnavailableReason: "No outside address is set.",
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("terminal-pty-connect")).toBeNull();
+    expect(screen.getByTestId("terminal-pty-unavailable")).toHaveTextContent(
+      `${UNSUPPORTED_CAPABILITY_COPY.pty} No outside address is set.`,
+    );
+  });
+
   it("shows no volume toggle, explains why, and the create body asks for no volume", async () => {
     const { real, requests } = recordingApi();
     const api = {
