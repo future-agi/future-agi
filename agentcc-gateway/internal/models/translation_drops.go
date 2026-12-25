@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 )
@@ -86,15 +87,15 @@ var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
 		"prediction", "web_search_options", "is_error", "image"),
 	RouteChat: names("is_error", "image"),
-	RouteMessages: names("json_schema", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMessages: names("json_schema", "n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
-	RouteMiniMax: names("json_schema", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMiniMax: names("json_schema", "n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
-	RouteBedrock: names("json_schema", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteBedrock: names("json_schema", "n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
-	RouteGemini: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteGemini: names("n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "image"),
-	RouteCohere: names("seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteCohere: names("n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
 		"parallel_tool_calls", "is_error", "input_audio", "file", "image"),
 }
@@ -106,10 +107,21 @@ var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
 	RouteMiniMax:  {"json_schema": claudeTakesSchema},
 	RouteBedrock: {"json_schema": func(r *ChatCompletionRequest) bool { return BedrockAnswerSchema(r) != nil },
 		"is_error": func(r *ChatCompletionRequest) bool { return BedrockTakesResultStatus(r.Model) }},
-	RouteCohere: {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }},
+	RouteCohere: {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }, "seed": CohereTakesSeed},
+	RouteGemini: {"seed": GeminiTakesSeed},
 }
 
 func claudeTakesSchema(r *ChatCompletionRequest) bool { return ClaudeAnswerSchema(r) != nil }
+
+// CohereTakesSeed is false for a negative seed, which Cohere refuses:
+// https://docs.cohere.com/reference/chat
+func CohereTakesSeed(r *ChatCompletionRequest) bool { return r.Seed != nil && *r.Seed >= 0 }
+
+// GeminiTakesSeed is false for a seed that is no 32-bit number, which Gemini
+// refuses: https://ai.google.dev/api/generate-content (generationConfig.seed)
+func GeminiTakesSeed(r *ChatCompletionRequest) bool {
+	return r.Seed != nil && *r.Seed >= math.MinInt32 && *r.Seed <= math.MaxInt32
+}
 
 func names(list ...string) map[string]bool {
 	set := make(map[string]bool, len(list))

@@ -19,6 +19,7 @@ type cohereRequest struct {
 	Temperature    *float64          `json:"temperature,omitempty"`
 	MaxTokens      *int              `json:"max_tokens,omitempty"`
 	P              *float64          `json:"p,omitempty"`
+	Seed           *int              `json:"seed,omitempty"`
 	StopSequences  []string          `json:"stop_sequences,omitempty"`
 	Stream         bool              `json:"stream,omitempty"`
 	Tools          []cohereTool      `json:"tools,omitempty"`
@@ -157,6 +158,10 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 		cr.MaxTokens = req.MaxTokens
 	} else if req.MaxCompletionTokens != nil {
 		cr.MaxTokens = req.MaxCompletionTokens
+	}
+
+	if models.CohereTakesSeed(req) {
+		cr.Seed = req.Seed
 	}
 
 	// Parse stop sequences.

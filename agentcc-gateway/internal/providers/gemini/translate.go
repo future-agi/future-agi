@@ -214,6 +214,7 @@ type geminiGenerationConfig struct {
 	TopP               *float64              `json:"topP,omitempty"`
 	MaxOutputTokens    *int                  `json:"maxOutputTokens,omitempty"`
 	StopSequences      []string              `json:"stopSequences,omitempty"`
+	Seed               *int                  `json:"seed,omitempty"`
 	ResponseMimeType   string                `json:"responseMimeType,omitempty"`
 	ResponseSchema     json.RawMessage       `json:"responseSchema,omitempty"`
 	ResponseJSONSchema json.RawMessage       `json:"responseJsonSchema,omitempty"`
@@ -584,6 +585,10 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		gc.MaxOutputTokens = req.MaxTokens
 	} else if req.MaxCompletionTokens != nil {
 		gc.MaxOutputTokens = req.MaxCompletionTokens
+	}
+
+	if models.GeminiTakesSeed(req) {
+		gc.Seed = req.Seed
 	}
 
 	// Parse stop sequences.

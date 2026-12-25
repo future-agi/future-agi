@@ -28,7 +28,8 @@ const (
 func TestChatNamesTheSettingsThatAProviderIsNotSent(t *testing.T) {
 	const all = `"seed":7,"logprobs":true,"top_logprobs":2,"frequency_penalty":0.5,"presence_penalty":0.5,"logit_bias":{"5":3},
 		"reasoning_effort":"high","verbosity":"low","service_tier":"flex","prediction":{"type":"content","content":"x"}`
-	const common = "seed_unsupported,logprobs_unsupported,top_logprobs_unsupported,frequency_penalty_unsupported,presence_penalty_unsupported,logit_bias_unsupported,prediction_unsupported"
+	const sampling = "logprobs_unsupported,top_logprobs_unsupported,frequency_penalty_unsupported,presence_penalty_unsupported,logit_bias_unsupported,prediction_unsupported"
+	const common = "seed_unsupported," + sampling
 	for _, tc := range []struct {
 		name, answer, model, settings, want string
 		open                                func(config.ProviderConfig) (providers.Provider, error)
@@ -43,9 +44,9 @@ func TestChatNamesTheSettingsThatAProviderIsNotSent(t *testing.T) {
 			}},
 		{"cohere", cohereAnswer, "command-omitted",
 			all + `,"response_format":{"type":"json_schema","json_schema":{"name":"a","schema":{"type":"object"}}}`,
-			common + ",json_schema_unsupported,reasoning_effort_unsupported,verbosity_unsupported,service_tier_unsupported",
+			sampling + ",json_schema_unsupported,reasoning_effort_unsupported,verbosity_unsupported,service_tier_unsupported",
 			func(c config.ProviderConfig) (providers.Provider, error) { return cohere.New("cohere", c) }},
-		{"gemini", geminiAnswer, "gemini-omitted", all, common + ",verbosity_unsupported,service_tier_unsupported",
+		{"gemini", geminiAnswer, "gemini-omitted", all, sampling + ",verbosity_unsupported,service_tier_unsupported",
 			func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("gemini", c) }},
 		{"bedrock", converseAnswer, "amazon.nova-omitted-v1:0", all,
 			common + ",reasoning_effort_unsupported,verbosity_unsupported,service_tier_unsupported",
@@ -57,10 +58,10 @@ func TestChatNamesTheSettingsThatAProviderIsNotSent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
+				first := calls.Add(1) == 1
 				body, _ := io.ReadAll(r.Body)
-				if strings.Contains(string(body), `"seed"`) {
-					t.Errorf("the provider was sent a setting that is named as left out: %s", body)
+				if sent, named := strings.Contains(string(body), `"seed":7`), strings.Contains(tc.want, "seed_unsupported"); first && sent == named {
+					t.Errorf("seed sent: %v, named as left out: %v: %s", sent, named, body)
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(tc.answer))
