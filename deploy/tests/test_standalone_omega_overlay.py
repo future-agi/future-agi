@@ -450,6 +450,45 @@ class InitKeysTests(unittest.TestCase):
                 self.assertEqual(printed, {made_as} - {"selfhost-1"})
                 self.assertEqual("keep their name" in result.stderr, asked is not None)
 
+    def test_only_names_are_shown(self) -> None:
+        self.assertEqual(self.run_script().returncode, 0)
+        file = self.folder / "host-events-secrets.json"
+        made = json.loads(file.read_text())["keys"][0]["secret"]
+        typed = "Correct.horse_battery-staple.2026"
+        name, uuid4 = "selfhost-1", str(uuid.uuid4())
+        for key_id, secret, said in (
+            # The two in each other's place.
+            (made, name, "in each other's place"),
+            (made, uuid4, "as long as a secret"),
+            (typed, uuid4, "as long as a secret"),
+            ("a-short-one", name, "in each other's place"),
+            # A long name is given back only to somebody who knows it.
+            (uuid4, made, "as long as a secret"),
+        ):
+            for indent, turned in ((None, False), (2, False), (2, True)):
+                with self.subTest(said=said, indent=indent, turned=turned):
+                    pair = [("keyId", key_id), ("secret", secret)]
+                    entry = dict(pair[::-1] if turned else pair)
+                    file.write_text(json.dumps({"keys": [entry]}, indent=indent))
+                    result = self.run_script()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(said, result.stderr)
+                    for value in (key_id, secret):
+                        if value != name:
+                            self.assertNotIn(value, result.stdout + result.stderr)
+        result = self.run_script(str(self.folder), uuid4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"OMEGA_GATEWAY_HOST_EVENTS_KEY_ID={uuid4}\n", result.stdout)
+        # Right ones with signs of their own in the secret, and a second key.
+        for secret in (made, 'a "quoted" \\ secret, 32 signs or more', "with } in it " + made):
+            with self.subTest(length=len(secret)):
+                keys = [{"secret": secret, "keyId": "prod-1"}, {"keyId": "b", "secret": made}]
+                file.write_text(json.dumps({"keys": keys}, indent=2))
+                result = self.run_script()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID=prod-1\n", result.stdout)
+                self.assertNotIn(secret, result.stdout + result.stderr)
+
     def test_a_second_run_changes_nothing(self) -> None:
         self.assertEqual(self.run_script().returncode, 0)
         before = {file.name: file.read_bytes() for file in self.folder.iterdir()}

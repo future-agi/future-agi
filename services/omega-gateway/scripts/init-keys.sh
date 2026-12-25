@@ -88,20 +88,34 @@ if [[ ! -s "$ISSUER_JWKS" ]]; then
   mv -f "${ISSUER_JWKS}.new" "$ISSUER_JWKS"
 fi
 
-# The name of the key in a file: the one asked for when it is there, else the first. Never
-# printed when it cannot be a name: then it may be a secret in the wrong place.
-name_in() { # file, field
-  local names name
-  names="$(tr -d '[:space:]' < "$1" | grep -oE "\"$2\":\"[^\"]*\"" | cut -d'"' -f4)" || fail "$1 has no \"$2\""
-  name="${names%%$'\n'*}"
-  if grep -qxF -- "$KEY_ID" <<<"$names"; then name="$KEY_ID"; fi
+# The name of the key in a file: the one asked for when it is there, else the first. Shows names
+# only: a file somebody edited can hold the name and the secret in each other's place.
+name_in() { # file, field, the length from which it may be no name
+  local LC_ALL=C key name="" secret="" part
+  local field="\"$2\" *: *\"([^\"]*)\"" value='"secret" *: *"(([^"\]|\\.)*)"'
+  while IFS= read -r key; do
+    if [[ ! "$key" =~ $field ]]; then continue; fi
+    part="${BASH_REMATCH[1]}"
+    if [[ -n "$name" && "$part" != "$KEY_ID" ]]; then continue; fi
+    name="$part" secret=""
+    if [[ "$key" =~ $value ]]; then secret="${BASH_REMATCH[1]:-none}"; fi
+  done <<<"$(tr '\n\r\t}' '   \n' < "$1")"
+  [[ -n "$name" ]] || fail "$1 has no \"$2\""
   [[ "$name" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "the \"$2\" in $1 is not a name of 1 to 64 letters, digits, dots, underscores or dashes"
+  # A shared secret has 32 characters or more.
+  if [[ -n "$secret" ]] && (( ${#secret} < 32 )); then
+    fail "the \"secret\" in $1 has fewer than 32 characters. If it is the name of the key, it and the \"$2\" are in each other's place"
+  fi
+  if (( ${#name} >= $3 )) && [[ "$name" != "$KEY_ID" ]]; then
+    fail "the \"$2\" in $1 is as long as a secret, so it is not shown. If it is a name, run this script again with it as the key-id, and put the lines it prints in .env"
+  fi
   printf '%s' "$name"
 }
-EVENTS_KEY="$(name_in "$HOST_EVENTS" keyId)"
-SIGNING_KEY="$(name_in "$ISSUER_JWKS" kid)"
+EVENTS_KEY="$(name_in "$HOST_EVENTS" keyId 32)"
+# This file is public, and other tools give a key there a long name.
+SIGNING_KEY="$(name_in "$ISSUER_JWKS" kid 64)"
 if [[ -n "${2:-}" && ( "$EVENTS_KEY" != "$2" || "$SIGNING_KEY" != "$2" ) ]]; then
-  printf 'Note: there were keys in %s already. They keep their name, not %s.\n' "$KEYS_DIR" "$2" >&2
+  printf 'Note: there were keys in %s already. They keep their name, not the one you gave.\n' "$KEYS_DIR" >&2
 fi
 
 cat <<LINES

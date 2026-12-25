@@ -391,7 +391,7 @@ install_retry_command() {
 # Checked before .env is made or changed, so a run that cannot add Omega
 # leaves the install as it was. An install that has Omega already is checked
 # too: a plain re-run starts it again.
-if omega_is_selected; then omega_check; fi
+if omega_is_selected; then omega_check; else omega_check_shell; fi
 
 # ---------------- .env ----------------
 step "Configuring .env"
@@ -820,6 +820,10 @@ record_mode() {
   # First the settings the Omega overlay cannot be read without.
   if omega_is_selected; then omega_record_settings; fi
   if [[ -n "$new_compose_setting" ]]; then
+    # A separator only this shell has: elsewhere the list would be one name.
+    if [[ "$compose_path_separator" != : && -z "$(env_value COMPOSE_PATH_SEPARATOR "")" ]]; then
+      set_env_var COMPOSE_PATH_SEPARATOR "$compose_path_separator"
+    fi
     set_env_var COMPOSE_FILE "$new_compose_setting"
     new_compose_setting=""
   fi

@@ -58,8 +58,11 @@ omega_path() { # VALUE
 }
 
 # Succeeds when PROFILE is in the comma-separated COMPOSE_PROFILES Compose uses.
+# `*` is all of them.
 omega_profile_is_on() { # PROFILE
-  [[ ",$(compose_env_value COMPOSE_PROFILES ""), " == *",$1,"* ]]
+  local profiles
+  profiles=",$(compose_env_value COMPOSE_PROFILES ""),"
+  [[ "$profiles" == *",$1,"* || "$profiles" == *",*,"* ]]
 }
 
 # Whether this run installs Omega: asked for with --with-omega, or recorded in
@@ -215,7 +218,8 @@ omega_check_local_hosts() {
   local -a hosts=()
   OMEGA_LISTED_HOSTS=" localhost 127.0.0.1 host.docker.internal omega-ee "
   if ! omega_read OMEGA_GATEWAY_LOCAL_HOSTS; then return 0; fi
-  read -ra hosts <<<"$(printf '%s' "$OMEGA_VALUE" | tr '[:upper:]' '[:lower:]' | tr ',\t' '  ')"
+  # Between two names: a comma, or any blank, the one that does not break a line too.
+  read -ra hosts <<<"$(printf '%s' "${OMEGA_VALUE//$'\xc2\xa0'/ }" | tr '[:upper:]' '[:lower:]' | tr ',\t\n\v\f\r' '      ')"
   for host in ${hosts[@]+"${hosts[@]}"}; do
     OMEGA_LISTED_HOSTS+="$host "
     if [[ ! "$host" =~ $pattern ]]; then
@@ -231,9 +235,11 @@ omega_check_local_hosts() {
 omega_check_address() { # VAR
   local address host rest port listed=$OMEGA_LISTED_HOSTS
   local pattern='^https?://([^/?#[:space:]]+)([/?#][^[:space:]]*)?$'
+  # An IPv4 address, and a number in one that is too high.
+  local ipv4='^([0-9]+\.){3}[0-9]+$' above_255='\.(25[6-9]|2[6-9][0-9]|[3-9][0-9][0-9]|[1-9][0-9]{3,})\.'
   local -a addresses=()
   if ! omega_read "$1"; then return 0; fi
-  IFS=',' read -ra addresses <<<"$(printf '%s' "$OMEGA_VALUE" | tr '[:upper:]' '[:lower:]')"
+  IFS=',' read -ra addresses <<<"$(printf '%s' "$OMEGA_VALUE" | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')"
   for address in ${addresses[@]+"${addresses[@]}"}; do
     read -r address <<<"$address"
     if [[ -z "$address" ]]; then continue; fi
@@ -247,17 +253,26 @@ omega_check_address() { # VAR
     fi
     host=${BASH_REMATCH[1]}
     rest=${BASH_REMATCH[2]:-}
-    port=${host##*]}
-    port=${port##*:}
-    if [[ "$host" == *:* && "$port" =~ ^[0-9]+$ ]] && (( ${#port} > 5 || 10#$port > 65535 )); then
-      omega_lacks "$1 has a port above 65535"
-    fi
     if [[ "$1" == OMEGA_ALLOWED_ORIGINS && -n "$rest" && "$rest" != / ]]; then
       omega_lacks "$1 has to be an address without a path, such as https://futureagi.example.com"
-    elif [[ "$1" != OMEGA_ALLOWED_ORIGINS && "$host$rest" == *[@?#]* ]]; then
+    elif [[ "$1" != OMEGA_ALLOWED_ORIGINS ]] && [[ "$host" == *@* || "$rest" =~ [?#]. ]]; then
       omega_lacks "$1 has to be an address without a user name, \`?\` or \`#\`"
     fi
     host=${host##*@}
+    if [[ -z "$host" || "$host" == :* || "$host" == *[\<\>^\|]* || "$host" == *%20* ]] \
+       || [[ "${host%%:*}" =~ $ipv4 && ".${host%%:*}." =~ $above_255 ]]; then
+      omega_lacks "$1 has to be an address such as https://futureagi.example.com"
+      continue
+    fi
+    port=${host##*]}
+    if [[ "$port" == *:* ]]; then port=${port##*:}; else port=""; fi
+    # Without the zeros in front.
+    port=${port#"${port%%[!0]*}"}
+    if [[ "$port" == *[!0-9]* ]]; then
+      omega_lacks "$1 has a port that is not a number"
+    elif [[ -n "$port" ]] && (( ${#port} > 5 || port > 65535 )); then
+      omega_lacks "$1 has a port above 65535"
+    fi
     if [[ "$address" == http://* && "$host" != \[::1\]* && "$listed" != *" ${host%%:*} "* ]]; then
       omega_lacks "$1 has plain http to another machine. Use https, or add ${host%%:*} to OMEGA_GATEWAY_LOCAL_HOSTS in .env"
     fi
@@ -330,23 +345,66 @@ omega_check_keys() {
 }
 
 # Whether Future AGI may get its signing key in a way the installer does not
-# look into: a setting for it, or an override file that may hold one.
+# look into: a setting for it, or an override file in the stack that has one.
 omega_signs_with_own_key() {
+  local files override
   if [[ -n "$(compose_env_value OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE "")" ]]; then return 0; fi
-  [[ -f docker-compose.override.yml ]] \
-    && grep -qE 'OMEGA_SQUAD_DELEGATION_PRIVATE_KEY|env_file' docker-compose.override.yml
+  files=$(compose_env_value COMPOSE_FILE "")
+  if [[ ! -f docker-compose.override.yml ]] || [[ -n "$files" && "$files" != *docker-compose.override.yml* ]]; then return 1; fi
+  override=$(sed -E 's/(^|[[:space:]])#.*//' docker-compose.override.yml)
+  if grep -q OMEGA_SQUAD_DELEGATION_PRIVATE_KEY <<<"$override"; then return 0; fi
+  grep -q env_file <<<"$override" || return 1
+  warn "  OMEGA_ISSUER_PRIVATE_KEY_PATH is empty. If no env_file of docker-compose.override.yml gives Future AGI a signing key, nobody can open Omega"
 }
 
 # Compose takes COMPOSE_FILE and COMPOSE_PROFILES from the shell before the ones
-# in .env, where --with-omega writes: Omega would not be in the stack it starts.
+# in .env, where --with-omega writes: Omega, or a part of it, would not be in the
+# stack it starts. A run without that option only says so.
 omega_check_shell() {
-  if (( WITH_OMEGA == 0 )); then return 0; fi
+  local item profile profiles recorded missing=""
+  local -a found=()
+  recorded=$(env_value COMPOSE_FILE "")
+  if (( WITH_OMEGA == 1 )); then
+    profiles=$(omega_profiles)
+  else
+    if [[ "$recorded" != *deploy/docker-compose.omega.* ]]; then return 0; fi
+    profiles=$(env_value COMPOSE_PROFILES "" | tr ',' '\n' | grep '^omega' || true)
+    if [[ -z "$profiles" ]]; then return 0; fi
+  fi
   if [[ -n "${COMPOSE_FILE+set}" && "$COMPOSE_FILE" != *deploy/docker-compose.omega.* ]]; then
-    omega_lacks "COMPOSE_FILE is set in your shell, without Omega's overlay, and wins over the one in .env. Run: unset COMPOSE_FILE"
+    found+=("COMPOSE_FILE is set in your shell, without Omega's overlay, and wins over the one in .env. $(omega_own_files "$recorded")Run: unset COMPOSE_FILE")
   fi
-  if [[ -n "${COMPOSE_PROFILES+set}" ]] && ! omega_profile_is_on omega; then
-    omega_lacks "COMPOSE_PROFILES is set in your shell, without omega, and wins over the one in .env. Run: unset COMPOSE_PROFILES"
+  if [[ -n "${COMPOSE_PROFILES+set}" ]]; then
+    while IFS= read -r profile; do
+      if ! omega_profile_is_on "$profile"; then missing+="${missing:+, }$profile"; fi
+    done <<<"$profiles"
+    if [[ -n "$missing" ]]; then
+      found+=("COMPOSE_PROFILES is set in your shell, without $missing, and wins over the one in .env. Run: unset COMPOSE_PROFILES")
+    fi
   fi
+  for item in ${found[@]+"${found[@]}"}; do
+    if (( WITH_OMEGA == 1 )); then omega_lacks "$item"; else warn "Omega, or a part of it, is not in the stack of this run: $item"; fi
+  done
+}
+
+# What to do first when the shell's COMPOSE_FILE names files that .env, whose
+# COMPOSE_FILE is RECORDED, does not: without the shell's they would be left out.
+omega_own_files() { # RECORDED
+  local file separator own=""
+  local -a listed=()
+  separator=$(compose_env_value COMPOSE_PATH_SEPARATOR ":")
+  IFS="$separator" read -ra listed <<<"$COMPOSE_FILE"
+  for file in ${listed[@]+"${listed[@]}"}; do
+    case "${file##*/}" in
+      docker-compose.yml | docker-compose.distributed.yml) continue ;;
+      # The installer takes it along itself while .env names no files.
+      docker-compose.override.yml) if [[ -z "$1" ]]; then continue; fi ;;
+    esac
+    if [[ "$separator$1$separator" != *"$separator$file$separator"* ]]; then own+="$separator$file"; fi
+  done
+  if [[ -z "$own" ]]; then return 0; fi
+  if [[ -n "$1" ]]; then own="$1$own"; else own="$COMPOSE_FILE"; fi
+  printf '%s' "It names files .env does not: to keep them, first set COMPOSE_FILE=$own in .env. "
 }
 
 # The private key and the public keys belong together: the installer makes
@@ -496,6 +554,8 @@ omega_check_stack() { # COMPOSE_FILE COMPOSE_PROFILES
   # Its error can hold a value of .env, so it does not go into the install log.
   # The command can: Compose files, profiles, and the files the installer made.
   for line in ${OMEGA_NEW_SETTINGS[@]+"${OMEGA_NEW_SETTINGS[@]}"} "COMPOSE_FILE=$files" "COMPOSE_PROFILES=$profiles"; do
+    # Compose reads the stack without a key's name too.
+    if [[ "$line" == *_KEY_ID=* ]]; then continue; fi
     command+="${line%%=*}=$(printf '%q' "${line#*=}") "
   done
   omega_refuse "Docker Compose cannot read the stack with Omega in it. This command shows why: ${command}$DC config --quiet. Put that right.$shell"
@@ -602,14 +662,21 @@ omega_wait_ready() { # TIMEOUT_SECONDS
     if [[ "$OMEGA_STATE" == ready ]]; then
       ok "Omega is ready"
       omega_read_note
+      if [[ -n "$OMEGA_NOTE" ]]; then warn "$OMEGA_NOTE"; fi
       return 0
     fi
     if [[ "$OMEGA_STATE" == down ]] || (( $(date +%s) >= deadline )); then break; fi
     sleep 5
   done
   OMEGA_STATE=down
-  if [[ -n "$OMEGA_SERVICE" ]]; then reason=$(omega_last_reason "$OMEGA_SERVICE"); fi
-  if [[ -n "$reason" ]]; then OMEGA_PROBLEM+=". It says: $reason"; fi
+  if [[ -n "$OMEGA_SERVICE" ]]; then
+    reason=$(omega_last_reason "$OMEGA_SERVICE")
+    if [[ -n "$reason" ]]; then OMEGA_PROBLEM+=". It says: $reason"; fi
+  else
+    # Both sides run and do not fit together: the key copy may know why.
+    omega_read_note
+    if [[ -n "$OMEGA_NOTE" ]]; then OMEGA_PROBLEM+=". omega-keys-init says: $OMEGA_NOTE"; fi
+  fi
   warn "Omega is not running: $OMEGA_PROBLEM"
 }
 
@@ -618,8 +685,11 @@ omega_wait_ready() { # TIMEOUT_SECONDS
 # with one.
 omega_read_note() {
   OMEGA_NOTE=$($DC logs --no-color --no-log-prefix --tail 1 omega-keys-init 2>/dev/null </dev/null || true)
-  if [[ "$OMEGA_NOTE" == "The key files are in place." ]]; then OMEGA_NOTE=""; fi
-  if [[ -n "$OMEGA_NOTE" ]]; then warn "$OMEGA_NOTE"; fi
+  # The second one is for an Omega nobody can open: when it is ready, they can.
+  if [[ "$OMEGA_NOTE" == "The key files are in place." ]] \
+     || [[ "$OMEGA_STATE" == ready && "$OMEGA_NOTE" == "If you give Future AGI a signing key"* ]]; then
+    OMEGA_NOTE=""
+  fi
 }
 
 # Omega's part of the closing summary.
