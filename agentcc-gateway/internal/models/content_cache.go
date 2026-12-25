@@ -64,9 +64,21 @@ type contentCacheKey struct {
 
 var contentCacheRegistry sync.Map // map[contentCacheKey]*parsedContentCache
 
-func registerContentCache(raw json.RawMessage) {
-	if len(raw) == 0 {
-		return
+// maxRequestEntries is how many messages of one request have an entry from the
+// start. An entry takes more memory than a short message, and a chat can have very
+// many of those.
+const maxRequestEntries = 500
+
+// mayKeepSummary reports whether ParsedContent can keep the summary of raw: it is
+// not a string, and it is large or may hold an image.
+func mayKeepSummary(raw json.RawMessage) bool {
+	return len(raw) > 0 && raw[0] != '"' && (len(raw) > largeContent || bytes.Contains(raw, []byte(`"image`)))
+}
+
+// registerContentCache reports whether raw has an entry now.
+func registerContentCache(raw json.RawMessage) bool {
+	if !mayKeepSummary(raw) {
+		return false
 	}
 	base := &raw[0]
 	key := contentCacheKey{base: weak.Make(base), len: len(raw)}
@@ -76,6 +88,7 @@ func registerContentCache(raw json.RawMessage) {
 			contentCacheRegistry.CompareAndDelete(k, entry)
 		}, key)
 	}
+	return true
 }
 
 // ParsedContent returns a cached single-pass summary of m.Content.
@@ -84,11 +97,13 @@ func registerContentCache(raw json.RawMessage) {
 // without adding hidden fields to Message, so reflect.DeepEqual on Message
 // values stays exact and recycled heap addresses can never collide. Only content
 // with an image, and large content that is mostly a file, is kept: the summary of
-// a text is a second copy of it. Large content is also registered here, because a
-// translated request was not decoded.
+// a text is a second copy of it. Small content that cannot hold an image has no
+// entry; see mayKeepSummary. Large content is also registered here, because a
+// translated request was not decoded and a decoded one registers only its first
+// maxRequestEntries.
 // If m.Content is replaced with a different slice, the new slice is parsed.
 func (m Message) ParsedContent() *ParsedMessageContent {
-	if len(m.Content) > 0 {
+	if mayKeepSummary(m.Content) {
 		base := &m.Content[0]
 		key := contentCacheKey{base: weak.Make(base), len: len(m.Content)}
 		v, ok := contentCacheRegistry.Load(key)
