@@ -33,7 +33,7 @@ services:
     # before this tag is published, run `./bin/install --from-source` (which
     # writes FUTURE_AGI_VERSION=local).
     # x-release-please-start-version
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.68.1}
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.68.2}
     # x-release-please-end
     env_file:
       - path: .env
@@ -60,7 +60,7 @@ services:
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       # x-release-please-start-version
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.1}
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.2}
       # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
@@ -492,7 +492,7 @@ services:
   # knowledge bases (a few GB of RAM once models load).
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.68.1}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.2}
     # x-release-please-end
     profiles: ["ml"]
     env_file:
