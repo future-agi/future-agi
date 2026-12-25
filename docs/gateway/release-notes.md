@@ -1674,6 +1674,12 @@ refused for those other reasons. **What to do:** nothing.
   as `initialize https://mcp.example.com: http 401`. What the server itself
   answered is not passed on. The gateway's log lines about a server that does not
   connect, and about a lost connection, follow the same rule.
+- A server that refuses the credential only when it is asked for its tools, or
+  that begins to refuse it later, reads Unhealthy with the reason, such as
+  `tools/list https://mcp.example.com: http 401`. So does one that worked and
+  went down, and one whose signed-in account must be signed in again. The gateway
+  asks such a server again with every health check, every 30 seconds, until it
+  names its tools.
 - When the settings of a working server are changed and the new ones do not
   connect, the gateway goes on with the earlier ones. The page says "Healthy, the
   new settings do not connect".
