@@ -65,8 +65,7 @@ func nativeReferences(protocol models.NativeProtocol, root *nativeNode, stays re
 				rememberNativeCall(calls, item.field("call_id"))
 				return nativeUnresolvedFunction(item.field("name"), functions)
 			case "function_call_output":
-				return !nativeOnlyFields(item, "type", "id", "call_id", "output", "status") ||
-					!nativeResultOf(item.field("call_id"), item.field("output"), protocol, functions, calls)
+				return stays.namesRemoved(item) || !nativeResultOf(item.field("call_id"), item.field("output"), protocol, stays, calls)
 			case "reasoning":
 				return !nativeReasoningItem(item)
 			default:
@@ -149,7 +148,13 @@ func nativeSequence(n *nativeNode, singleton bool, check func(*nativeNode) bool)
 // References in these fields are not native declarations or free-form text.
 // Call this only on protocol containers, never on extension/payload objects.
 func nativeReferenceFields(n *nativeNode) bool {
-	for _, key := range []string{"functionCall", "function_call", "functionResponse", "function_response", "tool_calls", "tool_call_id", "tool_use_id"} {
+	return nativeOtherReferenceFields(n) || n.field("tool_use_id") != nil
+}
+
+// nativeOtherReferenceFields is nativeReferenceFields for the result of a call in a
+// message, whose own reference is tool_use_id.
+func nativeOtherReferenceFields(n *nativeNode) bool {
+	for _, key := range []string{"functionCall", "function_call", "functionResponse", "function_response", "tool_calls", "tool_call_id"} {
 		if n.field(key) != nil {
 			return true
 		}
@@ -160,7 +165,7 @@ func nativeReferenceFields(n *nativeNode) bool {
 // nativeResultOf reports whether id names one of calls and result, what the tool
 // answered, refers to no tool but one that stays: a tool that searches tools
 // answers with the names of those it found.
-func nativeResultOf(id, result *nativeNode, protocol models.NativeProtocol, functions, calls map[string]bool) bool {
+func nativeResultOf(id, result *nativeNode, protocol models.NativeProtocol, stays retained, calls map[string]bool) bool {
 	if !nativeCallID(id) || !calls[id.text] {
 		return false
 	}
@@ -169,7 +174,7 @@ func nativeResultOf(id, result *nativeNode, protocol models.NativeProtocol, func
 	}
 	return !nativeSequence(result, false, func(part *nativeNode) bool {
 		if protocol == models.NativeMessages && part.field("type").str() == "tool_reference" {
-			return !nativeOnlyFields(part, "type", "tool_name", "cache_control") || nativeUnresolvedFunction(part.field("tool_name"), functions)
+			return stays.namesRemoved(part) || nativeUnresolvedFunction(part.field("tool_name"), stays.functions)
 		}
 		return !nativeNonToolPart(part, protocol)
 	})
@@ -218,8 +223,8 @@ func nativeContent(n *nativeNode, protocol models.NativeProtocol, stays retained
 		if protocol == models.NativeMessages {
 			switch part.field("type").str() {
 			case "tool_result":
-				return !nativeOnlyFields(part, "type", "tool_use_id", "content", "is_error", "cache_control") ||
-					!nativeResultOf(part.field("tool_use_id"), part.field("content"), protocol, stays.functions, calls)
+				return nativeOtherReferenceFields(part) || stays.namesRemoved(part) ||
+					!nativeResultOf(part.field("tool_use_id"), part.field("content"), protocol, stays, calls)
 			case "tool_use":
 				rememberNativeCall(calls, part.field("id"))
 				return nativeReferenceFields(part) || nativeUnresolvedFunction(part.field("name"), stays.functions)

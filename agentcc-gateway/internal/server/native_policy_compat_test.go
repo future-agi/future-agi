@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -151,5 +152,34 @@ func TestNativePolicyContinuesAStoredResponse(t *testing.T) {
 				assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body, strings.Replace(body, `,{"type":"function","name":"drop"}`, "", 1), refuse)
 			}
 		})
+	}
+}
+
+// A quick client continues a streamed answer at its last event, before the gateway
+// keeps the body. The gateway waits for it, and only for one that is on its way.
+func TestNativePolicyWaitsForAnAnswerOnItsWay(t *testing.T) {
+	g, calls, spy := nativeCompatGateway(t, config.ToolPolicyConfig{Enabled: true, Deny: []string{"drop"}, DefaultAction: "strip"})
+	code, answer := g.do(t, "/v1/responses", `{"model":"gpt-4o","input":"hi"}`)
+	var first struct{ ID string }
+	if json.Unmarshal([]byte(answer), &first) != nil || code != 200 {
+		t.Fatalf("the first request -> %d %s", code, answer)
+	}
+	store := g.srv.handlers.responsesStore
+	binding := store.Get(first.ID, postBlockOrg).ContinuationBinding
+	if !store.PutBound("resp_quick", postBlockOrg, binding, nil) { // what a stream's first event leaves
+		t.Fatal("the id is not recorded")
+	}
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		store.PutBound("resp_quick", postBlockOrg, binding, []byte(`{"id":"resp_quick","output":[{"type":"function_call","call_id":"c1","name":"keep","arguments":"{}"}]}`))
+	}()
+	body := func(id string) string {
+		return fmt.Sprintf(`{"model":"gpt-4o","previous_response_id":%q,"input":[{"type":"function_call_output","call_id":"c1","output":"x"}],"tools":[{"type":"function","name":"keep"},{"type":"function","name":"drop"}]}`, id)
+	}
+	assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body("resp_quick"), strings.Replace(body("resp_quick"), `,{"type":"function","name":"drop"}`, "", 1), false)
+	start := time.Now()
+	assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body("resp_unknown"), "", true)
+	if took := time.Since(start); took > keptResponseWait/2 {
+		t.Errorf("the refusal for a response that nobody made took %s", took)
 	}
 }

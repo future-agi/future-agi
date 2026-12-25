@@ -172,10 +172,10 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 		return errNative
 	}
 	removed := map[*nativeNode]bool{}
-	stays := retained{functions: map[string]bool{}, builtins: map[string]bool{}}
+	stays := retained{functions: map[string]bool{}, builtins: map[string]bool{}, removed: map[string]bool{}}
 	for i, d := range s.tools {
 		if !wanted[d.id] {
-			removed[s.declarations[i]] = true
+			removed[s.declarations[i]], stays.removed[d.policyName] = true, true
 		} else if d.kind == Function {
 			// Builtin policy aliases are not Function reference identities.
 			stays.functions[d.policyName] = true

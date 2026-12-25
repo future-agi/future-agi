@@ -37,7 +37,7 @@ func TestNativeStripReadsTheResultsOfAnsweredCalls(t *testing.T) {
 		{"the names of found tools", []string{turn("assistant", use), turn("user", `{"type":"tool_result","tool_use_id":"c1","content":[{"type":"tool_reference","tool_name":"keep"}]}`)}, false},
 		{"the name of a found tool that goes", []string{turn("assistant", use), turn("user", `{"type":"tool_result","tool_use_id":"c1","content":[{"type":"tool_reference","tool_name":"drop"}]}`)}, true},
 		{"a found tool with more", []string{turn("assistant", use), turn("user", `{"type":"tool_result","tool_use_id":"c1","content":[{"type":"tool_reference","tool_name":"keep","name":"drop"}]}`)}, true},
-		{"a field that no API has", []string{turn("assistant", use), turn("user", `{"type":"tool_result","tool_use_id":"c1","Content":[`+use+`]}`)}, true},
+		{"a field that we do not know", []string{turn("assistant", use), turn("user", `{"type":"tool_result","tool_use_id":"c1","later":{"name":"drop"},"content":"x"}`)}, false},
 		{"an id that cannot be told apart", []string{turn("assistant", `{"type":"tool_use","id":"c\ud800","name":"keep","input":{}}`), turn("user", `{"type":"tool_result","tool_use_id":"c\ud801","content":"x"}`)}, true},
 		{"no id", []string{turn("assistant", `{"type":"tool_use","id":"","name":"keep","input":{}}`), turn("user", `{"type":"tool_result","tool_use_id":"","content":"x"}`)}, true},
 	} {
@@ -59,7 +59,7 @@ func TestNativeStripReadsTheResultsOfAnsweredCalls(t *testing.T) {
 		{"before its call", output + `,` + call, true},
 		{"the call of the tool that goes", `{"type":"function_call","call_id":"c1","name":"drop","arguments":"{}"},` + output, true},
 		{"null in the reasoning before it", `{"type":"reasoning","id":"r1","summary":[],"content":null,"encrypted_content":null,"status":null},` + call + `,` + output, false},
-		{"a field that no API has", call + `,{"type":"function_call_output","call_id":"c1","output":"x","name":"drop"}`, true},
+		{"a field that we do not know", call + `,{"type":"function_call_output","call_id":"c1","output":"x","later":{"name":"drop"}}`, false},
 		{"an id that cannot be told apart", `{"type":"function_call","call_id":"c\ud800","name":"keep","arguments":"{}"},{"type":"function_call_output","call_id":"c\ud801","output":"x"}`, true},
 		{"an unknown part", call + `,{"type":"function_call_output","call_id":"c1","output":[{"type":"later","name":"drop"}]}`, true},
 	} {
@@ -190,5 +190,48 @@ func TestNativeStripReadsTheCallsOfTheStoredResponse(t *testing.T) {
 			r.ContinuesStored(tc.stored)
 			assertStripped(t, r, "drop", strings.Replace(body, `,{"type":"function","name":"drop"}`, "", 1), tc.refuse)
 		})
+	}
+}
+
+// The result of a call can have every field that the types of the official SDKs have
+// (FunctionCallOutput and ResponseFunctionToolCallOutputItem of openai,
+// ToolResultBlockParam and BetaToolResultBlockParam of anthropic). Only a field that
+// names the tool that goes keeps it in the request.
+func TestNativeStripTakesEveryDocumentedFieldOfAResult(t *testing.T) {
+	const (
+		callID = `"call_id":"c1"`
+		useID  = `"tool_use_id":"c1"`
+	)
+	for _, tc := range []struct {
+		messages bool
+		field    string
+		values   []string
+		refused  string // a value that names the tool that goes
+	}{
+		{false, "id", []string{`"fco_1"`, "null"}, ""},
+		{false, "output", []string{`"x"`, `[{"type":"input_text","text":"x"}]`}, ""},
+		{false, "status", []string{`"completed"`, `"incomplete"`, "null"}, ""},
+		{false, "caller", []string{`{"type":"direct"}`, `{"type":"program","caller_id":"p1"}`, "null"}, ""},
+		{false, "created_by", []string{`"user_1"`, "null"}, ""},
+		{false, "name", []string{`"keep"`, "null"}, `"drop"`},
+		{false, "namespace", []string{`"files"`, "null"}, `"drop"`},
+		{true, "content", []string{`"x"`, `[{"type":"text","text":"x"}]`}, ""},
+		{true, "is_error", []string{"true", "false"}, ""},
+		{true, "cache_control", []string{`{"type":"ephemeral"}`, "null"}, ""},
+		{true, "status", []string{`"running"`, `"completed"`, `"failed"`}, ""},
+		{true, "toolset_name", []string{`"files"`, "null"}, `"drop"`},
+	} {
+		values := tc.values
+		if tc.refused != "" {
+			values = append(values, tc.refused)
+		}
+		for _, value := range values {
+			field := `"` + tc.field + `":` + value
+			fields := `"input":[{"role":"user","content":"hi"},{"type":"function_call",` + callID + `,"name":"keep","arguments":"{}"},{"type":"function_call_output",` + callID + `,` + field + `}]`
+			if tc.messages {
+				fields = `"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"keep","input":{}}]},{"role":"user","content":[{"type":"tool_result",` + useID + `,` + field + `}]}]`
+			}
+			t.Run(field, func(t *testing.T) { assertNonToolStrip(t, tc.messages, fields, value == tc.refused) })
+		}
 	}
 }

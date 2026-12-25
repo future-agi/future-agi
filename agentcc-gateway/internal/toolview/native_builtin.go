@@ -57,10 +57,21 @@ func nativeBuiltinIdentity(protocol models.NativeProtocol, tool *nativeNode) (st
 	return "", false
 }
 
-// retained holds the tools that a policy leaves in a request.
+// retained holds the tools that a policy leaves in a request, and the names of those
+// that it takes out.
 type retained struct {
 	functions map[string]bool // by name
 	builtins  map[string]bool // the provider's own tools, by policy name
+	removed   map[string]bool
+}
+
+// namesRemoved reports whether a result says that it comes from a tool that goes.
+// Any other field of it, documented or not, is no reason to refuse the request: it
+// declares no tool, and the provider reads it or refuses it.
+func (r retained) namesRemoved(result *nativeNode) bool {
+	return slices.ContainsFunc([]string{"name", "namespace", "tool_name", "toolset_name"}, func(field string) bool {
+		return r.removed[result.field(field).str()]
+	})
 }
 
 // messagesProviderCalls gives, for each tool that Anthropic runs, the names of the
@@ -99,14 +110,14 @@ func (r retained) providerBlock(part *nativeNode, calls map[string]bool) (known,
 		rememberNativeCall(calls, part.field("id"))
 		return true, r.builtins["mcp:"+part.field("server_name").str()] && !nativeReferenceFields(part)
 	case "mcp_tool_result":
-		return true, nativeOnlyFields(part, "type", "tool_use_id", "content", "is_error", "cache_control") &&
-			nativeResultOf(id, part.field("content"), models.NativeMessages, nil, calls)
+		return true, !nativeOtherReferenceFields(part) && !r.namesRemoved(part) &&
+			nativeResultOf(id, part.field("content"), models.NativeMessages, r, calls)
 	}
 	name, result := strings.CutSuffix(typ, "_tool_result")
 	if !result {
 		return false, false
 	}
-	return true, r.makesCall(name) && nativeOnlyFields(part, "type", "tool_use_id", "content", "caller", "cache_control") &&
+	return true, r.makesCall(name) && !nativeOtherReferenceFields(part) && !r.namesRemoved(part) &&
 		nativeCallID(id) && calls[id.text] && !nativeSequence(part.field("content"), true, func(found *nativeNode) bool {
 		// What the tool found, or the error: web_search_result, web_search_tool_result_error.
 		return nativeReferenceFields(found) || !strings.HasPrefix(found.field("type").str(), name+"_")

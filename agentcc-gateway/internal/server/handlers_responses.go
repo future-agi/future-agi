@@ -262,14 +262,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// never gets but whose request it does. A check's rewrite of it (a
 	// remediation) is written into the body sent.
 	passThrough := toolview.Responses(body)
-	passThrough.ContinuesStored(func(id string) []byte {
-		if h.responsesStore != nil {
-			if kept := h.responsesStore.Get(id, ownerOrgID); kept != nil {
-				return kept.Body
-			}
-		}
-		return nil
-	})
+	passThrough.ContinuesStored(func(id string) []byte { return h.keptResponse(ctx, rp, id, ownerOrgID) })
 	rc.PassThrough = passThrough
 	var sent struct {
 		Model string `json:"model"`

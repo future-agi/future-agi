@@ -970,8 +970,12 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   and the policy allows (a search, a page, code, an MCP server), the names of tools
   that a tool search found, and reasoning with empty fields sent as `null`.
 - A result is refused, as before, when its call is neither in the request nor in that
-  response, and so is every call of a tool that the policy takes out. A `conversation`
-  is known to the provider only, so a request with one is refused too.
+  response, and so is the result of a call of a tool that the policy takes out.
+- These are still refused, as before: a `conversation`, which only the provider knows;
+  the calls of custom tools and MCP tools and the compaction items of the Responses API;
+  a version of a provider's tool that the gateway does not know; the calls of a
+  provider's tool that the request no longer offers; and a background response that was
+  not read yet. **What to do** there: leave the forbidden tool out of the request.
 
 **Who notices:** organizations with a tool policy that takes tools out. **What
 to do:** nothing.
@@ -979,7 +983,8 @@ to do:** nothing.
 Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
 `TestNativeStripReadsTheCallsOfTheProvidersOwnTools`,
 `TestNativeStripReadsTheCallsOfTheStoredResponse`,
-`TestNativePolicyContinuesAStoredResponse`.
+`TestNativeStripTakesEveryDocumentedFieldOfAResult`,
+`TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`.
 
 ### The action `redact` applies on every route
 
