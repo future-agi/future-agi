@@ -129,6 +129,17 @@ Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
 the backend may only reach listed hosts, allow `huggingface.co` beside
 `router.huggingface.co`, or the key is saved without this check.
 
+### Perplexity's chat completions and Responses at their own addresses
+
+- On `api.perplexity.ai`, chat completions go to `/chat/completions` and every
+  other API to its address with `/v1`, whatever `api_path_prefix` says. Before,
+  one prefix counted for all of them, and none was right: with `/v1`, which
+  `type: perplexity` sets, each chat call was answered 404, and with an empty one,
+  which the dashboard sets, each call to `/v1/responses` was.
+- Nothing has to be changed. An `api_path_prefix: ""` that was set for this can
+  stay or go. A `base_url` of another host, or with a path of its own on this
+  one, keeps its prefix.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -228,6 +239,34 @@ Proof: `TestDXSuggestionsAreIDsTheOrgCanCall`,
 
 **Who notices:** a client that matches the old status or code. **What to do:**
 match the new ones.
+
+### Vertex AI serves Claude, Mistral and open models
+
+- A provider for Vertex AI (`api_format: gemini` with a Vertex AI `base_url`)
+  now also serves the models of its project that are not Gemini: Claude, Mistral,
+  and the open models and Grok that Vertex AI offers as a service
+  (`meta/llama-4-scout-17b-16e-instruct-maas`, `openai/gpt-oss-120b-maas`,
+  `xai/grok-4.7`). Before, every call for one of them went to the address of
+  Google's own models and was answered 404.
+- Name them as Vertex AI does: Claude and Mistral by their name, with a version
+  behind an `@` or without (`claude-haiku-4-5@20251001`), the others with their
+  publisher in front. Nothing has to be set: they use the provider's project,
+  location, login, limits and prices. The model has to be enabled in the project
+  and offered in the location.
+- Chat completions, `/v1/messages` and Google's `generateContent` reach them,
+  streamed or not, with tools. A request in the form of `/v1/messages` or
+  `generateContent` is translated.
+- A refusal by Vertex AI keeps its status (404 for a model that is not enabled, 429
+  for a used-up quota). The text of a refused login is not shown, as for Gemini.
+- A provider without a project and location cannot serve them: another provider of
+  the model is asked, if failover is on, or else the answer is 400
+  `vertex_project_missing`.
+- A model without a price for Vertex AI (`claude-sonnet-5-6` and `claude-opus-5-6`
+  today) is recorded as `unpriced`, without a cost, as everywhere. Its price can be
+  set in `model_database.overrides`.
+- Left out for now: more than one choice (`n` above 1) on Claude, which answers with
+  one; `thinking`, `reasoning_effort` and `cache_control` on a message on
+  `/v1/messages`; `count_tokens`; the Responses API; and AI21's models.
 
 ### With the default limit, a full gateway keeps places for the other organizations
 
@@ -644,6 +683,38 @@ Proof: `TestInFlightBodyGate`,
 wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
+
+### A key check no longer waits behind large requests
+
+- The gateway decodes only a few large request bodies at once: one fewer than it
+  has CPUs, and at least one. The others wait for their turn, so the checks that
+  every call needs stay fast. This is for bodies over 16 KiB of chat completions,
+  completions, responses, messages and embeddings.
+- The next turn goes to the organization whose bodies cost least so far, by their
+  size or their time. A body that takes longer than a quarter of a second lets the
+  next one in.
+- A body waits up to 10 seconds, then it gets `503 server_overloaded` with
+  `Retry-After: 1`. At most 512 wait, and at most half of the most requests that
+  the gateway takes at once. When all these places are taken, an
+  organization with fewer waiting bodies gets the place of the newest one of the
+  organization with the most.
+- A batch item waits until `server.max_request_timeout` instead.
+- `server.max_waiting_bodies` (`AGENTCC_MAX_WAITING_BODIES`) sets the 512. `0` or
+  a negative value turns this off.
+
+Proof: `TestBodyLineTurnGoesToTheLeastWork`,
+`TestBodyLineFullLineMakesRoom`,
+`TestBodyLineSlowBodyDoesNotBlock`,
+`TestBodyLineSlowBodiesCostTheirTime`,
+`TestBodyLineHowTheWaitEnds`,
+`TestBodyLineWhoWaits`,
+`TestBodyLineIsFreeWhileTheProviderWorks`,
+`TestBodyLineBatchItemWaits`,
+`TestBodyLineShutdown`.
+
+**Who notices:** callers that send many large requests at the same time: some
+wait, and some get this 503.
+**What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
 ### A chat request takes less memory
 

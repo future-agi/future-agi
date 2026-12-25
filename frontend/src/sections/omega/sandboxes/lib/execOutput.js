@@ -1,4 +1,4 @@
-import { isOutOfCredit, sandboxErrorText } from "./offerCopy";
+import { isRefusedByBilling, sandboxErrorText } from "./offerCopy";
 import { limitReached } from "./runningLimit";
 
 /**
@@ -39,13 +39,13 @@ export function startExec(
 }
 
 /**
- * The words for a start EE refused because the credit is used up (402), and
+ * The words for a start EE refused because of billing (402), and
  * for a resume it refused at the workspace's running cap (409 with
  * reason quota_exceeded), or null for any other refusal. EE's own words speak
  * of "this call" and say "destroy" where the page says "delete".
  */
 function wakeRefusal(state, result) {
-  if (isOutOfCredit(result))
+  if (isRefusedByBilling(result))
     return `The command didn't run. ${sandboxErrorText(result)}`;
   if (!state.waking) return null;
   if (result.reason !== "quota_exceeded" && result.code !== "quota_exceeded")
