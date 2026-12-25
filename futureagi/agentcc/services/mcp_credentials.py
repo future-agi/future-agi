@@ -1939,6 +1939,70 @@ def vault_sent_tokens(
     return value
 
 
+def apply_kept_api_key_headers(org: Organization, mcp, stored, *, actor: User | None):
+    """Rotate any server's stored API key to a new ``auth.header`` sent by
+    ``update-config`` without a key, matching ``console_server_entry``.
+
+    Runs inside the caller's org-locked config transaction. Only entries whose
+    ``auth`` names ``type: api_key`` with a non-empty ``header`` and no key or
+    token are touched; ``auth`` is popped once applied so the saved config
+    holds only the vault reference.
+    """
+    if not isinstance(mcp, dict) or not isinstance(mcp.get("servers"), dict):
+        return mcp
+    stored_servers = (
+        stored.get("servers")
+        if isinstance(stored, dict) and isinstance(stored.get("servers"), dict)
+        else {}
+    )
+    updated_servers: dict[str, Any] | None = None
+    for server_id, entry in mcp["servers"].items():
+        if not isinstance(entry, dict):
+            continue
+        header = _sent_header(entry.get("auth"))
+        if not header:
+            continue
+        stored_entry = stored_servers.get(server_id)
+        stored_entry = stored_entry if isinstance(stored_entry, dict) else {}
+        credential = (
+            entry.get("credential") if isinstance(entry.get("credential"), dict) else {}
+        )
+        shared = active_shared(org.pk, server_id)
+        referenced = (
+            shared is not None
+            and _reference_id(credential) == str(shared.pk)
+            and credential.get("state") == Status.ACTIVE
+        )
+        legacy = (
+            None if referenced else _legacy_secret_as_pushed(server_id, stored_entry)
+        )
+        keeps = legacy is not None or referenced
+        if not keeps:
+            continue
+        if moves_origin(stored_entry.get("url"), entry.get("url")):
+            raise MCPCredentialOriginChanged(
+                f"mcp.servers.{server_id}.url {ORIGIN_CHANGED_MESSAGE}."
+            )
+        kept = legacy if legacy is not None else _stored_secret(shared)
+        moved = _kept_key_in_header(server_id, kept, header)
+        if updated_servers is None:
+            updated_servers = dict(mcp["servers"])
+        updated = copy.deepcopy(entry)
+        updated.pop("auth", None)
+        if moved is not None:
+            refuse_pasted_prefix(moved, updated)
+            row = put_shared_secret(
+                org, server_id, moved, actor=actor, origin=origin_of(updated.get("url"))
+            )
+            updated_cred = dict(credential)
+            updated_cred.update(_reference(row, Status.ACTIVE))
+            updated["credential"] = updated_cred
+        updated_servers[server_id] = updated
+    if updated_servers is None:
+        return mcp
+    return {**mcp, "servers": updated_servers}
+
+
 def set_reference(config, server_id: str, credential, state: str) -> None:
     """Point ``server_id``'s config entry at ``credential`` with ``state``,
     dropping any legacy inline ``auth`` and any ``secret`` there."""

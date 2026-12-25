@@ -225,6 +225,7 @@ from agentcc.services.managed_connector_catalog import (
 from agentcc.services.managed_tool_usage import tool_policy_switch_error
 from agentcc.services.mcp_credentials import (
     MCPCredentialError,
+    apply_kept_api_key_headers,
     console_server_entry,
     revoke_server_credentials,
     sent_servers,
@@ -1801,6 +1802,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             sent=submitted,
                             shown=shown,
                             actor=request.user,
+                        )
+                        value = apply_kept_api_key_headers(
+                            org, value, existing, actor=request.user
                         )
                         # As remove-mcp-server does.
                         for server_id in sent_servers(existing):

@@ -338,3 +338,105 @@ def test_a_version_the_contract_refuses_is_not_saved(org, user, pushes):
         write_config_version(org, {"budgets": {"org_limit": "inf"}})
     assert pushes == []
     assert _active(org).version == before
+
+
+@pytest.mark.integration
+class TestUpdateConfigApiKeyHeaderRename:
+    UPDATE_CONFIG = "/agentcc/gateways/default/update-config/"
+
+    def test_update_config_renames_stored_api_key_header(
+        self, auth_client, org, user, pushes
+    ):
+        row = vault.create(
+            org,
+            "github",
+            kind="api_key",
+            value=SECRET,
+            header_name="X-Old",
+            actor=user,
+        ).credential
+        pushes.clear()
+
+        response = auth_client.post(
+            self.UPDATE_CONFIG,
+            {
+                "mcp": {
+                    "servers": {
+                        "github": {"auth": {"type": "api_key", "header": "X-New"}}
+                    }
+                }
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200
+        assert response.json()["result"]["gateway_synced"] is True
+        row.refresh_from_db()
+        assert row.header_name == "X-New"
+        stored = _active(org).mcp["servers"]["github"]
+        assert "auth" not in stored
+        pushed = pushes[-1]["mcp"]["servers"]["github"]["credential"]
+        assert pushed["secret"] == {
+            "type": "api_key",
+            "header": "X-New",
+            "value": SECRET,
+        }
+        assert _built(org)["secret"] == {
+            "type": "api_key",
+            "header": "X-New",
+            "value": SECRET,
+        }
+
+    def test_update_config_refuses_header_rename_for_bearer_credential(
+        self, auth_client, org, user, pushes
+    ):
+        _create(org, user)
+        pushes.clear()
+
+        response = auth_client.post(
+            self.UPDATE_CONFIG,
+            {
+                "mcp": {
+                    "servers": {
+                        "github": {"auth": {"type": "api_key", "header": "X-New"}}
+                    }
+                }
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert pushes == []
+
+    def test_update_config_refuses_header_rename_when_origin_changes(
+        self, auth_client, org, user, pushes
+    ):
+        row = vault.create(
+            org,
+            "github",
+            kind="api_key",
+            value=SECRET,
+            header_name="X-Old",
+            actor=user,
+        ).credential
+        pushes.clear()
+
+        response = auth_client.post(
+            self.UPDATE_CONFIG,
+            {
+                "mcp": {
+                    "servers": {
+                        "github": {
+                            "url": "https://other.example.com/mcp",
+                            "auth": {"type": "api_key", "header": "X-New"},
+                        }
+                    }
+                }
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        row.refresh_from_db()
+        assert row.header_name == "X-Old"
+        assert pushes == []
