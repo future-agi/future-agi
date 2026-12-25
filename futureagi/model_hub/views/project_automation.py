@@ -180,7 +180,7 @@ class ProjectAutomationRuleViewSet(viewsets.ModelViewSet):
     def evaluate(self, request, **kwargs):
         rule = self.get_object()
         if rule.enabled:
-            result = evaluate_rule(rule, user=request.user)
+            result = evaluate_rule(rule, user=request.user, run_now=True)
         else:
             # As the scheduled run: no items from a rule its owner turned off.
             result = {

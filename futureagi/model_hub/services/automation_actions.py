@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import random
 import time
 import uuid
 from datetime import timedelta
@@ -21,8 +22,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from model_hub.models.annotation_queues import AutomationRuleReceipt
-from tfc.utils.ssrf_guard import SsrfBlocked
-from tfc.utils.webhook_delivery import post_webhook
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked
+from tfc.utils.webhook_delivery import WebhookRejected, post_webhook
 
 logger = structlog.get_logger(__name__)
 
@@ -44,6 +45,13 @@ _IO_LIMIT = 4096
 _sleep = time.sleep
 # Stop starting new deliveries after this long; the rest wait for the next run.
 RUN_BUDGET_SECONDS = 300
+# The same for "Run now", whose answer a page is waiting for.
+RUN_NOW_BUDGET_SECONDS = 15
+# After this many items in a row that the receiver did not answer, the rest
+# wait for the next run too.
+MAX_UNANSWERED_ITEMS = 3
+# A proxy's words for a receiver that is down. Any other status is an answer.
+_RECEIVER_DOWN_STATUSES = frozenset({502, 503, 504})
 # The hourly cap counts attempted items (success or failure) in minute buckets.
 ATTEMPT_WINDOW_SECONDS = 3600
 _ATTEMPT_BUCKET_SECONDS = 60
@@ -228,14 +236,21 @@ def build_payload(rule, project, source_id, summary, include_io):
     return payload
 
 
-def deliver(rule, payload, secret):
+class ReceiverUnanswered(Exception):
+    """The receiver did not answer an item: its host is not found, no connection,
+    a timeout, or a proxy in front of it says that it is down."""
+
+
+def deliver(rule, payload, secret, *, attempts=WEBHOOK_ATTEMPTS):
     """POST once per attempt with bounded retries; True when accepted.
 
     A refused destination (SSRF guard) is final and never retried. A timeout
     may have reached the receiver; X-FutureAGI-Delivery lets it deduplicate.
+    Raises ReceiverUnanswered when the last attempt got no answer.
     """
     body = _body(payload)
-    for attempt in range(WEBHOOK_ATTEMPTS):
+    answered = True
+    for attempt in range(attempts):
         timestamp = int(time.time())
         headers = {
             "Content-Type": "application/json",
@@ -251,8 +266,12 @@ def deliver(rule, payload, secret):
                 json=payload,
                 headers=headers,
                 timeout=WEBHOOK_TIMEOUT_SECONDS,
+                deadline=time.monotonic() + WEBHOOK_TIMEOUT_SECONDS,
             )
             return True
+        except HostNotResolved:
+            logger.warning("automation_webhook_host_not_found", rule_id=str(rule.pk))
+            raise ReceiverUnanswered from None
         except SsrfBlocked:
             # Never the URL or exception text: either may carry credentials.
             logger.warning("automation_webhook_refused", rule_id=str(rule.pk))
@@ -264,8 +283,14 @@ def deliver(rule, payload, secret):
                 attempt=attempt + 1,
                 error_type=type(exc).__name__,
             )
-            if attempt + 1 < WEBHOOK_ATTEMPTS:
+            answered = (
+                isinstance(exc, WebhookRejected)
+                and exc.status not in _RECEIVER_DOWN_STATUSES
+            )
+            if attempt + 1 < attempts:
                 _sleep(WEBHOOK_BACKOFF_SECONDS[attempt])
+    if not answered:
+        raise ReceiverUnanswered
     return False
 
 
@@ -461,7 +486,9 @@ def _is_uuid(value):
     return True
 
 
-def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
+def evaluate_action_rule(
+    rule, user, *, dry_run=False, cap=10000, budget_seconds=RUN_BUDGET_SECONDS
+):
     """Run a webhook or add_tags rule; the caller holds the rule row lock."""
     from model_hub.services import bulk_selection
     from model_hub.services.automation_destinations import (
@@ -520,11 +547,14 @@ def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
         return {**empty, "matched": result.total_matching, "sampled": len(selected)}
 
     deferred = 0
+    # A new order for each run, so items that the receiver never answers don't
+    # keep the same other items waiting.
+    random.shuffle(selected)
     if rule.destination == "webhook":
         allowed = max(0, rate_limit(rule) - _used_capacity(rule))
         deferred = max(0, len(selected) - allowed)
         selected = selected[:allowed]
-    succeeded, failed, unstarted = _run_action(rule, project, selected)
+    succeeded, failed, unstarted = _run_action(rule, project, selected, budget_seconds)
     deferred += unstarted
     selected = selected[: len(selected) - unstarted]
     _update_rule_stats(rule, len(succeeded))
@@ -540,11 +570,13 @@ def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
     return out
 
 
-def _run_action(rule, project, selected):
+def _run_action(rule, project, selected, budget_seconds=RUN_BUDGET_SECONDS):
+    """What succeeded, how many items failed, and how many wait for a later run."""
     succeeded: list[Any] = []
     failed = 0
     if not selected:
         return succeeded, failed, 0
+    started = time.monotonic()
     if rule.destination == "webhook":
         try:
             secret = reveal_secret(rule)
@@ -559,9 +591,9 @@ def _run_action(rule, project, selected):
                 error_type=type(exc).__name__,
             )
             return succeeded, len(selected), 0
-        started = time.monotonic()
+        unanswered = 0
         for index, source_id in enumerate(selected):
-            if time.monotonic() - started > RUN_BUDGET_SECONDS:
+            if index and time.monotonic() - started > budget_seconds:
                 return succeeded, failed, len(selected) - index
             try:
                 # Count the item before any POST, so a failing receiver still
@@ -577,14 +609,31 @@ def _run_action(rule, project, selected):
             payload = build_payload(
                 rule, project, source_id, summaries.get(source_id), include_io
             )
-            if deliver(rule, payload, secret):
+            try:
+                # The first item without an answer was tried several times, so
+                # the ones right after it are tried once.
+                delivered = deliver(
+                    rule,
+                    payload,
+                    secret,
+                    attempts=1 if unanswered else WEBHOOK_ATTEMPTS,
+                )
+                unanswered = 0
+            except ReceiverUnanswered:
+                delivered = False
+                unanswered += 1
+            if delivered:
                 _receipt(rule, source_id, project)
                 succeeded.append(source_id)
             else:
                 failed += 1
+            if unanswered == MAX_UNANSWERED_ITEMS:
+                return succeeded, failed, len(selected) - index - 1
         return succeeded, failed, 0
     tags = list((rule.action_config or {}).get("tags") or [])
-    for trace_id in selected:
+    for index, trace_id in enumerate(selected):
+        if index and time.monotonic() - started > budget_seconds:
+            return succeeded, failed, len(selected) - index
         try:
             add_trace_tags(project, trace_id, tags)
         except Exception as exc:  # noqa: BLE001

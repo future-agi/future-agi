@@ -181,13 +181,12 @@ def list_scores(
 ) -> PublicPage:
     # Imported here: the model_hub score modules are not needed to load the
     # public query serializers that read this module's limits.
-    from tfc.utils.workspace_scope import model_has_workspace_data
-
     from model_hub.models.score import Score
     from model_hub.utils.annotation_queue_helpers import (
         scores_in_their_own_organization,
     )
     from tfc.middleware.workspace_context import workspace_scope_is_empty
+    from tfc.utils.workspace_scope import model_has_workspace_data
 
     if window_on not in WINDOW_ON_CHOICES:
         raise ValueError(f"unknown window_on: {window_on!r}")

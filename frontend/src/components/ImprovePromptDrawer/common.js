@@ -14,10 +14,20 @@ export function extractTextFromPrompt(prompt) {
   return texts.join(" ");
 }
 
-/** A message's content with its text replaced; attached files stay in it. */
+/**
+ * A message's content with its text replaced; attached files stay in it, above
+ * or below the text as they were.
+ */
 export function withPromptText(content, text) {
-  const files = Array.isArray(content)
-    ? content.filter((part) => part?.type && part.type !== "text")
-    : [];
-  return [{ type: "text", text }, ...files];
+  const parts = Array.isArray(content) ? content.filter((p) => p?.type) : [];
+  const at = Math.max(
+    0,
+    parts.findIndex((p) => p.type === "text" && p.text?.trim()),
+  );
+  const files = (list) => list.filter((p) => p.type !== "text");
+  return [
+    ...files(parts.slice(0, at)),
+    { type: "text", text },
+    ...files(parts.slice(at)),
+  ];
 }

@@ -10670,6 +10670,7 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                 rule,
                 user=request.user,
                 cap=AUTOMATION_RULE_MATCH_LIMIT,
+                run_now=True,
             )
             return self._gm.success_response(result)
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import time
 import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -42,9 +43,12 @@ from model_hub.utils.annotation_queue_helpers import (
     AUTOMATION_RULE_FILTER_ERROR_MESSAGE,
     _automation_receipted_ids,
     _record_automation_receipts,
+    evaluate_rule,
     resolve_source_preview,
 )
 from tfc.constants.roles import OrganizationRoles
+from tfc.utils.ssrf_guard import HostNotResolved
+from tfc.utils.webhook_delivery import WebhookRejected
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services import trace_tags
@@ -719,6 +723,147 @@ def test_a_webhook_run_answers_how_many_failed_and_how_many_wait():
     assert run() == {**counts, "failed": 2, "deferred": 3}
     # The two failed ones used up the hour's limit.
     assert run() == {**counts, "failed": 0, "deferred": 5}
+
+
+class _Receiver:
+    """``post_webhook`` stand-in: answers each POST with the next outcome."""
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.asked = 0
+
+    def __call__(self, url, **_kwargs):
+        outcome = self.outcomes[min(self.asked, len(self.outcomes) - 1)]
+        self.asked += 1
+        if outcome is not None:
+            raise outcome
+        return 200
+
+
+_NO_CONNECTION = ConnectionError("refused")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("outcomes", "asked", "answer"),
+    [
+        # The first item is tried three times, the next two once each.
+        ([_NO_CONNECTION], 5, {"added": 0, "failed": 3, "deferred": 7}),
+        ([WebhookRejected(503)], 5, {"added": 0, "failed": 3, "deferred": 7}),
+        # A host that is not found is asked once for each item.
+        ([HostNotResolved("no host")], 3, {"added": 0, "failed": 3, "deferred": 7}),
+        # A receiver that refuses the items has answered: every item is tried.
+        ([WebhookRejected(400)], 30, {"added": 0, "failed": 10}),
+        # One item without an answer does not stop the run.
+        ([*[_NO_CONNECTION] * 3, None], 12, {"added": 9, "failed": 1}),
+    ],
+)
+def test_a_webhook_run_stops_when_the_receiver_does_not_answer(
+    monkeypatch, outcomes, asked, answer
+):
+    org, ws, user, project = _setup_tenant()
+    rule = AutomationRule.no_workspace_objects.create(
+        organization=org,
+        project=project,
+        name="Notify webhook",
+        destination="webhook",
+        source_type="trace",
+        webhook_url="https://hooks.example.com/events",
+        webhook_secret=automation_actions.encrypt_secret("a-strong-signing-secret"),
+        action_config={"include_io": False},
+        conditions={"scope": {"project_id": str(project.pk)}, "filter": []},
+        created_by=user,
+    )
+    selection = ResolveResult(
+        ids=[str(uuid.uuid4()) for _ in range(10)], total_matching=10, truncated=False
+    )
+    receiver = _Receiver(*outcomes)
+    monkeypatch.setattr(automation_actions, "post_webhook", receiver)
+    monkeypatch.setattr(automation_actions, "_sleep", lambda _seconds: None)
+    monkeypatch.setattr(automation_actions, "load_source_summaries", lambda *_: {})
+    monkeypatch.setattr(
+        automation_destinations, "select_unreceipted", lambda *_, **__: selection
+    )
+
+    response = _api_call(
+        "post",
+        f"/model-hub/projects/{project.pk}/automation-rules/{rule.pk}/evaluate/",
+        user=user,
+        org=org,
+        ws=ws,
+        data={},
+    )
+
+    assert response.status_code == 200, response.data
+    counts = {"matched": 10, "sampled": 10, "duplicates": 0}
+    assert response.data == {**counts, **answer}
+    assert receiver.asked == asked
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("destination", ["webhook", "add_tags"])
+def test_run_now_answers_soon_and_a_scheduled_run_takes_its_time(
+    monkeypatch, destination
+):
+    org, ws, user, project = _setup_tenant()
+    rule = AutomationRule.no_workspace_objects.create(
+        organization=org,
+        project=project,
+        name="Slow rule",
+        destination=destination,
+        source_type="trace",
+        webhook_url="https://hooks.example.com/events",
+        webhook_secret=automation_actions.encrypt_secret("a-strong-signing-secret"),
+        action_config={"include_io": False, "tags": ["slow"]},
+        conditions={"scope": {"project_id": str(project.pk)}, "filter": []},
+        created_by=user,
+    )
+    clock = SimpleNamespace(now=0.0)
+
+    orders = []
+
+    def shuffle(selected):
+        selected.reverse()
+        orders.append(list(selected))
+
+    def takes_ten_seconds(*_args, **_kwargs):
+        clock.now += 10
+        return True
+
+    # Each run takes its items in a new order, so none waits for ever.
+    monkeypatch.setattr(automation_actions.random, "shuffle", shuffle)
+    monkeypatch.setattr(
+        automation_actions,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock.now, time=time.time),
+    )
+    monkeypatch.setattr(automation_actions, "deliver", takes_ten_seconds)
+    monkeypatch.setattr(automation_actions, "add_trace_tags", takes_ten_seconds)
+    monkeypatch.setattr(automation_actions, "load_source_summaries", lambda *_: {})
+
+    def run(**kwargs):
+        selection = ResolveResult(
+            ids=[str(uuid.uuid4()) for _ in range(5)], total_matching=5, truncated=False
+        )
+        monkeypatch.setattr(
+            automation_destinations, "select_unreceipted", lambda *_, **__: selection
+        )
+        return evaluate_rule(rule, user=user, **kwargs)
+
+    counts = {"matched": 5, "sampled": 5, "duplicates": 0, "failed": 0}
+    assert run(run_now=True) == {**counts, "added": 2, "deferred": 3}
+    sent = AutomationRuleReceipt.objects.filter(rule=rule)
+    assert set(sent.values_list("source_id", flat=True)) == set(orders[0][:2])
+    assert run() == {**counts, "added": 5}
+
+    # Reading the items' details may use up the time: one item is sent anyway.
+    def slow_details(*_args):
+        clock.now += 60
+        return {}
+
+    if destination == "webhook":
+        monkeypatch.setattr(automation_actions, "load_source_summaries", slow_details)
+        assert run(run_now=True) == {**counts, "added": 1, "deferred": 4}
 
 
 @pytest.mark.parametrize("source_type", ["trace", "observation_span"])

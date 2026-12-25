@@ -10,6 +10,7 @@ from tfc.utils.api_call_policy import is_managed_cloud_deployment
 from tfc.utils.redaction import http_client_span_url_scope
 from tfc.utils.ssrf_guard import (
     METADATA_HOSTNAMES,
+    HostNotResolved,
     SsrfBlocked,
     _DeadlineHTTPConnection,
     _DeadlineHTTPSConnection,
@@ -123,9 +124,11 @@ def _destination(
                     if allow_private
                     else _resolve_before_deadline(parsed.hostname, deadline)
                 )
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError) as exc:
         # Neither credentials in a URL nor DNS diagnostics belong in API errors.
-        raise SsrfBlocked(
+        # A host without an address keeps its own class, with the same words.
+        kind = HostNotResolved if isinstance(exc, HostNotResolved) else SsrfBlocked
+        raise kind(
             "Webhook URL must resolve only to public HTTP(S) destinations."
         ) from None
     return parsed, port, address

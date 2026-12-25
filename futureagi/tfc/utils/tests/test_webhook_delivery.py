@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import urllib3
 
-from tfc.utils.ssrf_guard import SsrfBlocked
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked
 from tfc.utils.webhook_delivery import (
     WebhookRejected,
     post_webhook,
@@ -130,7 +130,8 @@ class WebhookDestinationTests(unittest.TestCase):
             "tfc.utils.ssrf_guard.socket.getaddrinfo",
             side_effect=socket.gaierror("secret-detail"),
         ):
-            with self.assertRaises(SsrfBlocked) as caught:
+            # Still an SsrfBlocked; a sender can tell that the host is not found.
+            with self.assertRaises(HostNotResolved) as caught:
                 validate_webhook_url("https://receiver.invalid/hook?token=secret-token")
             self.assertNotIn("secret", str(caught.exception))
             self.assertNotIn("receiver", str(caught.exception))

@@ -237,7 +237,7 @@ def test_a_webhook_rule_sends_the_spans_of_a_small_project(tenant, monkeypatch):
     monkeypatch.setattr(
         automation_actions,
         "deliver",
-        lambda _rule, payload, _secret: sent.append(payload) or True,
+        lambda _rule, payload, _secret, **_: sent.append(payload) or True,
     )
     rule = _rule(
         tenant,

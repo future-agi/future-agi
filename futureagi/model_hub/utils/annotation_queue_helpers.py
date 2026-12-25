@@ -6024,9 +6024,13 @@ def evaluate_rule(
     cap: int = AUTOMATION_RULE_MATCH_LIMIT,
     *,
     entitlement_cache=None,
+    run_now: bool = False,
 ) -> dict[str, Any]:
     """Evaluate an automation rule and add matching items to the queue or destination.
     Returns dict with 'matched', 'added', 'duplicates' counts.
+
+    ``run_now`` is a run whose answer a page is waiting for: a webhook or tag
+    rule stops sooner and leaves the rest to a later run.
     """
     from django.db import transaction
 
@@ -6071,7 +6075,12 @@ def evaluate_rule(
                 }
             return dict(
                 _evaluate_rule_inner(
-                    current, dry_run, user, cap, entitlement_cache=entitlement_cache
+                    current,
+                    dry_run,
+                    user,
+                    cap,
+                    entitlement_cache=entitlement_cache,
+                    run_now=run_now,
                 )
             )
 
@@ -6156,7 +6165,9 @@ def filter_dataset_rows_to_workspace(qs, workspace):
     return qs.filter(workspace_q, dataset__deleted=False)
 
 
-def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
+def _evaluate_rule_inner(
+    rule, dry_run, user, cap, *, entitlement_cache=None, run_now=False
+):
     from model_hub.models.annotation_queues import QueueItem
 
     if rule.destination == "dataset":
@@ -6179,7 +6190,11 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
         return evaluate_dataset_rule(rule, actor, dry_run=dry_run, cap=cap)
 
     if rule.destination in ("webhook", "add_tags"):
-        from model_hub.services.automation_actions import evaluate_action_rule
+        from model_hub.services.automation_actions import (
+            RUN_BUDGET_SECONDS,
+            RUN_NOW_BUDGET_SECONDS,
+            evaluate_action_rule,
+        )
         from model_hub.services.automation_destinations import rule_actor
 
         check = automation_rule_entitlement_check(rule, cache=entitlement_cache)
@@ -6193,7 +6208,13 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
         actor = rule_actor(rule, user)
         if actor is None:
             return _automation_actor_refusal(rule)
-        return evaluate_action_rule(rule, actor, dry_run=dry_run, cap=cap)
+        return evaluate_action_rule(
+            rule,
+            actor,
+            dry_run=dry_run,
+            cap=cap,
+            budget_seconds=RUN_NOW_BUDGET_SECONDS if run_now else RUN_BUDGET_SECONDS,
+        )
 
     # Only a rule that fills its queue gets here, and it adds single items.
     if is_pairwise_queue(rule.queue):

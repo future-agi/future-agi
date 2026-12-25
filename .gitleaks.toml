@@ -60,6 +60,15 @@ paths = [
 ]
 
 [[rules.allowlists]]
+description = "Synthetic evaluator ids and a sample routing key in web test fixtures"
+paths = [
+    '''^frontend/src/sections/common/Leaderboards/__tests__/leaderboard-preview-run-list\.test\.jsx$''',
+    '''^frontend/src/sections/develop-detail/ExperimentTab/__tests__/runs-view-served\.test\.jsx$''',
+    '''^frontend/src/sections/experiment-detail/matrix/__tests__/matrix-dataset-links-groups\.test\.jsx$''',
+    '''^frontend/src/sections/projects/Alerts/__tests__/alert-feedback-and-channels\.test\.jsx$''',
+]
+
+[[rules.allowlists]]
 description = "Fixed test credentials for the fake S3 storage in the e2e stack"
 paths = [
     '''^e2e/stack/docker-compose\.e2e\.yml$''',
