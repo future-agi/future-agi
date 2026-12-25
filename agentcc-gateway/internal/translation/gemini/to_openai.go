@@ -754,12 +754,19 @@ func translateContent(
 			id := nextCallID(callIDsByName, respCursor, part.FunctionResponse.Name)
 			respStr := responseToString(part.FunctionResponse.Response)
 			contentBytes, _ := json.Marshal(respStr)
-			toolMsgs = append(toolMsgs, models.Message{
+			result := models.Message{
 				Role:       "tool",
 				ToolCallID: id,
 				Name:       part.FunctionResponse.Name,
 				Content:    json.RawMessage(contentBytes),
-			})
+				IsError:    responseIsError(part.FunctionResponse.Response),
+			}
+			if !nativeInspect && len(part.FunctionResponse.Parts) > 0 {
+				var mediaDrops []string
+				result.Content, mediaDrops = resultWithMedia(respStr, part.FunctionResponse.Parts)
+				drops = append(drops, mediaDrops...)
+			}
+			toolMsgs = append(toolMsgs, result)
 			if nativeInspect && len(part.FunctionResponse.Parts) > 0 {
 				nested, _ := translateContent(geminiContent{Parts: part.FunctionResponse.Parts}, "tool", true, callIDsByName, callCursor, respCursor)
 				toolMsgs = append(toolMsgs, nested...)
@@ -873,6 +880,43 @@ func flattenPartsText(parts []geminiPart) string {
 		sb.WriteString(p.Text)
 	}
 	return sb.String()
+}
+
+// responseIsError reports whether a functionResponse.response tells of a failed
+// call, which Gemini reads from its "error" field.
+func responseIsError(raw json.RawMessage) bool {
+	var response map[string]json.RawMessage
+	return json.Unmarshal(raw, &response) == nil && isSet(response["error"]) && !isSet(response["output"])
+}
+
+// resultWithMedia is the content of a tool message with the pictures that the
+// functionResponse carries beside its text, and a drop for each other file.
+func resultWithMedia(text string, files []geminiPart) (json.RawMessage, []string) {
+	parts := []map[string]any{{"type": "text", "text": text}}
+	var drops []string
+	for _, file := range files {
+		var mimeType, url string
+		switch {
+		case file.InlineData != nil:
+			mimeType = file.InlineData.MimeType
+			url = fmt.Sprintf("data:%s;base64,%s", mimeType, file.InlineData.Data)
+		case file.FileData != nil:
+			mimeType, url = file.FileData.MimeType, file.FileData.FileURI
+		default:
+			continue
+		}
+		if !isImageMimeType(mimeType) {
+			drops = append(drops, "function_response_file_unsupported")
+			continue
+		}
+		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}})
+	}
+	if len(parts) == 1 {
+		content, _ := json.Marshal(text)
+		return content, drops
+	}
+	content, _ := json.Marshal(parts)
+	return content, drops
 }
 
 // responseToString converts a Gemini functionResponse.response to a string.
