@@ -163,7 +163,7 @@ func (f *FairUse) count(cc *CallContext, limits FairUseLimits) (giveBack func(),
 	}
 	decision := f.counters.AllowN(checks)
 	if decision.Allowed {
-		return func() { f.counters.Settle(keys, decision.Window, -1, decision.Local) }, nil
+		return func() { f.counters.Settle(keys, decision, -1) }, nil
 	}
 	i := decision.Refused
 	limit, retry := int(checks[i].Limit), checks[i].ResetSeconds

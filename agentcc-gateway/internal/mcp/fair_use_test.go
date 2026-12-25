@@ -38,7 +38,7 @@ func (c *fairUseCounts) AllowN(checks []redisstate.LimitCheck) redisstate.LimitD
 	return redisstate.LimitDecision{Allowed: true, Refused: -1}
 }
 
-func (c *fairUseCounts) Settle(keys []string, _, delta int64, _ bool) {
+func (c *fairUseCounts) Settle(keys []string, _ redisstate.LimitDecision, delta int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, key := range keys {
