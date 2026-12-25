@@ -95,7 +95,8 @@ func logOverrun(rc *models.RequestContext) {
 // Each such attempt's priced amount (nothing for a failed call, the
 // visible-text estimate of a cut stream) is replaced by exactly its hold, the
 // reservation snapshotted on it (models.NewAttemptPricing), never a new
-// quote; the request's other attempts keep theirs, so a fallback that served
+// quote. An attempt that is priced above its hold keeps that price: its
+// stream told more use before it was cut than the hold covers. The request's other attempts keep theirs, so a fallback that served
 // still bills its usage. A fallback hop takes its own hold (ReserveAdd), and
 // so does a retry of a flagged attempt (server retryConsumesHold), so the sum
 // stays within the request's hold. The hold's upstream part removes the
@@ -126,7 +127,7 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 	for i := range attempts {
 		a := &attempts[i]
 		hold := attemptHold(a, i == latest, marked, models.NewAttemptPricing(b).WithoutUsage())
-		if hold <= 0 {
+		if hold <= 0 || a.BilledCostMicros > hold {
 			mixed = mixed || (a.Billable && a.CostSource != models.CostSourceCatalogMax)
 			continue
 		}
