@@ -83,11 +83,12 @@ export function useSubmission(id, { live = true } = {}) {
   });
 }
 
-function useHubMutation(mutationFn, invalidate = []) {
+function useHubMutation(mutationFn, invalidate = [], onError = undefined) {
   const client = useQueryClient();
   return useMutation({
     mutationFn,
     meta: quiet,
+    onError,
     onSuccess: () =>
       Promise.all(
         invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
@@ -205,10 +206,17 @@ export function useReport() {
 }
 
 export function useYankOwn(publisher, name) {
+  const client = useQueryClient();
   return useHubMutation(
     ({ version, reason }) =>
       hubPost(hubApi.yank(publisher, name, version), { reason }),
     [hubKeys.all],
+    // Refused: a maintainer was faster, so the page reads the entry again.
+    (error) => {
+      if (error?.status === 409) {
+        client.invalidateQueries({ queryKey: hubKeys.all });
+      }
+    },
   );
 }
 

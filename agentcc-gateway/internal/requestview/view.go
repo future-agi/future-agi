@@ -489,6 +489,20 @@ var textKeys = map[string]bool{
 	"stdout": true, "stderr": true, "logs": true, "lines": true,
 }
 
+// isTextKey says whether k is a text field in any spelling a parser may match
+// to one, so that every field the provider may read as a text is read.
+func isTextKey(k string) bool {
+	if textKeys[k] {
+		return true
+	}
+	for name := range textKeys {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // pickText adds to m every string under a text field (textKeys) in raw, at
 // any depth, and each string of a list under one, for a block or item of a
 // type the reader does not know or does not read field by field: text the
@@ -577,7 +591,7 @@ func (w *walk) pick(raw json.RawMessage) {
 // string under a text field is a text, and so is each string of a list
 // under one.
 func (w *walk) member(k string, v json.RawMessage, depth int) {
-	if textKeys[k] {
+	if isTextKey(k) {
 		if s, ok := asString(v); ok {
 			w.m.addText(text{at: w.at(), value: s})
 			return

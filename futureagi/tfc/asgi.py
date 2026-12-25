@@ -10,6 +10,7 @@ https://docs.djangoproject.com/en/4.2/howto/deployment/asgi/
 import asyncio
 import gc
 import json
+import logging
 import os
 
 # Must set DJANGO_SETTINGS_MODULE before any Django or telemetry imports
@@ -297,6 +298,19 @@ async def _shutdown_async_clients() -> None:
     await close_litellm_async_clients()
 
 
+async def _send_unsent_usage() -> None:
+    """Send the usage that waits for Redis, or report it as lost. The server ends
+    its worker processes without running their exit handlers."""
+    try:
+        from ee.usage.services.emitter import close_unsent_usage
+
+        await asyncio.to_thread(close_unsent_usage)
+    except ImportError:
+        pass  # a build without billing
+    except Exception:  # noqa: BLE001 - metering must never hold up the shutdown
+        logging.getLogger(__name__).exception("unsent_usage_close_failed")
+
+
 async def lifespan_handler(scope, receive, send):
     """Handle ASGI lifespan events.
 
@@ -313,6 +327,7 @@ async def lifespan_handler(scope, receive, send):
         if message["type"] == "lifespan.startup.complete":
             await _startup_async_clients()
         elif message["type"] == "lifespan.shutdown.complete":
+            await _send_unsent_usage()
             await _shutdown_async_clients()
         await send(message)
 

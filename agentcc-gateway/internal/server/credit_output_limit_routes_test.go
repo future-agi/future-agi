@@ -71,7 +71,7 @@ func TestEveryRouteSendsTheLimitItsCreditHoldIsFor(t *testing.T) {
 				}
 				return
 			}
-			if len(sent) != 1 || len(probe.holds) != 1 || sent[0] == 0 || probe.holds[0] != holdAt(int64(sent[0])) {
+			if len(sent) != 1 || len(probe.holds) != 1 || sent[0] == 0 || !holdsFor(probe.holds[0], int64(sent[0])) {
 				t.Fatalf("held %v for the limits %v; want one hold, for the limit that was sent", probe.holds, sent)
 			}
 		})
@@ -98,7 +98,7 @@ func TestRetryCarriesTheLimitItIsHeldFor(t *testing.T) {
 		t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 	}
 	wantLimits(t, g.managed, 64_000, 64_000)
-	if one := holdAt(64_000); len(held) != 2 || held[0] != one || held[1] != one {
-		t.Errorf("held %v at the two calls, want %d at both", held, one)
+	if len(held) != 2 || !holdsFor(held[0], 64_000) || held[1] != held[0] {
+		t.Errorf("held %v at the two calls, want one hold for 64,000 tokens at both", held)
 	}
 }

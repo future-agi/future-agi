@@ -310,7 +310,8 @@ class ReviewPublishersView(MaintainerView):
 
     @staticmethod
     def _row(publisher) -> dict:
-        names = [entry.name for entry in moderation.removed_by_suspension(publisher)]
+        removed = moderation.removed_by_suspension(publisher)
+        names = [moderation.called(entry, publisher) for entry in removed]
         gone = moderation.files_may_be_gone(publisher)
         return {
             **owned(publisher),
