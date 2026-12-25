@@ -17,6 +17,7 @@ import {
   useSaveOtlpForwarding,
   useTestOtlpForwarding,
 } from "src/api/project/otlp-forwarding";
+import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 
 const emptyRow = () => ({ name: "", value: "" });
 
@@ -93,10 +94,10 @@ const OtlpForwardingSettings = ({ projectId }) => {
     save(payload, {
       onError: (err) =>
         setSaveError(
-          err?.result?.error ||
-            err?.response?.data?.error ||
-            err?.response?.data?.detail ||
+          getInlineActionErrorMessage(
+            err,
             "Could not save trace forwarding settings",
+          ),
         ),
     });
   };
@@ -112,9 +113,10 @@ const OtlpForwardingSettings = ({ projectId }) => {
       ? `Test span delivered${testResult.status_code ? ` (HTTP ${testResult.status_code})` : ""}`
       : `Test failed: ${testResult.error || "unknown error"}${testResult.status_code ? ` (HTTP ${testResult.status_code})` : ""}`;
   } else if (testError) {
-    testMessage =
-      testError?.response?.data?.detail ||
-      "Test failed: could not reach the server";
+    testMessage = getInlineActionErrorMessage(
+      testError,
+      "Test failed: could not reach the server",
+    );
   }
 
   return (
@@ -153,6 +155,7 @@ const OtlpForwardingSettings = ({ projectId }) => {
         {hasHeaders && !headersTouched && (
           <Typography typography="s3" color="text.secondary">
             N/A - saved headers hidden. Add headers below to replace them.
+            Changing the endpoint URL needs the headers again.
           </Typography>
         )}
         {rows.map((row, index) => (

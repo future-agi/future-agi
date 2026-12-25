@@ -1,7 +1,7 @@
 import ipaddress
 import math
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlparse
 
 import structlog
 from cryptography.fernet import InvalidToken
@@ -58,6 +58,7 @@ from integrations.services.github_app import (
     can_manage_org_github,
     disconnect_org_github_connections,
 )
+from integrations.services.outbound import url_destination_key
 from integrations.services.registry import ensure_services_loaded
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -78,30 +79,6 @@ HOST_URL_CHANGE_NEEDS_CREDENTIALS_MESSAGE = (
 HOST_URL_CHANGE_RECONNECT_MESSAGE = "Reconnect this integration to change its host URL."
 
 _UPDATE_CREDENTIAL_FIELDS = ("public_key", "secret_key")
-
-
-def _host_url_destination_key(
-    url: str,
-) -> tuple[str, str, int | str | None, str, str, str, str]:
-    """Canonical destination identity for comparing integration host URLs.
-
-    Treats trailing slash differences, scheme/hostname case, and explicit
-    default ports (80/443) as equivalent while treating any change to scheme,
-    host, port, userinfo, path, query, or fragment as a destination change.
-    """
-    raw = (url or "").strip()
-    parts = urlsplit(raw)
-    scheme = parts.scheme.lower()
-    hostname = (parts.hostname or "").rstrip(".").lower()
-    try:
-        port: int | str | None = parts.port
-    except ValueError:
-        port = parts.netloc.rsplit(":", 1)[-1]
-    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
-        port = None
-    userinfo = parts.netloc.rpartition("@")[0] if "@" in parts.netloc else ""
-    path = parts.path.rstrip("/")
-    return (scheme, hostname, port, userinfo, path, parts.query, parts.fragment)
 
 
 UnreadableCredentials = getattr(_credentials_mod, "UnreadableCredentials", ValueError)
@@ -808,8 +785,8 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 service = get_integration_service(instance.platform)
                 resolved_current_host = _resolve_host_url(service, instance.host_url)
                 resolved_host_url = _resolve_host_url(service, data["host_url"])
-                current_dest = _host_url_destination_key(resolved_current_host)
-                new_dest = _host_url_destination_key(resolved_host_url)
+                current_dest = url_destination_key(resolved_current_host)
+                new_dest = url_destination_key(resolved_host_url)
                 host_changed = new_dest != current_dest
 
             # Re-validate when credentials, certificate, or destination host change.
