@@ -104,6 +104,17 @@ def test_kind_table(kind, fix, chip, action):
     assert (out["action"]["id"], out["action"]["label"]) == action
 
 
+def test_a_small_topic_is_no_high_volume():
+    row = topic_row("t", "Compliance documents", unresolved=1)
+    chips = {
+        n: fixfirst.item_for({**row, "sessions": n}, "volume", unit_many="sessions")[
+            "chips"
+        ]
+        for n in (6, 29, 30)
+    }
+    assert chips == {6: [], 29: [], 30: ["high_volume"]}
+
+
 def test_silent_failure_asks_and_adds_its_chip():
     row = topic_row("t", "Promo code", unresolved=10, chips=["silent_failure"])
     out = fixfirst.item_for(row, "low", unit_many="sessions")
