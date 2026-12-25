@@ -808,6 +808,7 @@ func TestTheCountersInRedisHaveTheCallsDuringTheSecondRead(t *testing.T) {
 				g.seeder.recountFirst = 500 * time.Millisecond // after the change of the settings
 				g.wait(true, calls(inDoubt, "waiting", call)...)
 				g.seeder.run()
+				g.seeder.budgetPlugin.MarkSpendSeeded() // the start is over
 				g.changed(recountOrg, budgets)
 				plane.set(func() {
 					plane.status = 0
@@ -875,6 +876,7 @@ func TestNothingIsTakenBackWhenAnotherGatewayDropsLogs(t *testing.T) {
 	g, other := gateway(), gateway()
 	g.wait(true, calls(40, "waiting", paidCall{})...)
 	g.seeder.run()
+	g.seeder.budgetPlugin.MarkSpendSeeded() // the start is over
 	g.changed(recountOrg, blocking(100, "daily"))
 	lease, err := other.spool.Acquire(context.Background())
 	for ; lease == nil && err == nil; lease, err = other.spool.Acquire(context.Background()) {
