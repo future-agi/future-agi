@@ -65,7 +65,7 @@ func functionCallPart(id, name, arguments string) geminiPart {
 	if !json.Valid(args) {
 		args = json.RawMessage(`{}`)
 	}
-	return geminiPart{FunctionCall: &geminiFunctionCall{ID: id, Name: name, Args: args}}
+	return geminiPart{FunctionCall: &geminiFunctionCall{ID: givenID(id), Name: name, Args: args}}
 }
 
 // mapFinishReasonToGemini reverses the OpenAI→Gemini mapping for finish_reason.

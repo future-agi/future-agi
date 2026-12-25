@@ -157,6 +157,7 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 
 	// ── 3. Convert contents[] ────────────────────────────────────────────────
 	for _, content := range req.Contents {
+		ids.turn++
 		msgs, partDrops := translateContent(content, "", nativeInspect, ids)
 		drops = append(drops, partDrops...)
 		out.Messages = append(out.Messages, msgs...)
@@ -718,7 +719,7 @@ func translateContent(
 
 		if part.FunctionCall != nil {
 			name := part.FunctionCall.Name
-			id := ids.next(name)
+			id := ids.next(part.FunctionCall)
 			args := string(part.FunctionCall.Args)
 			if args == "" || args == "null" {
 				args = "{}"
@@ -838,39 +839,72 @@ func deterministicToolCallID(name string, seq int) string {
 }
 
 // callIDs gives each function call of a request its tool call id, and each function
-// response the id of the call it answers. A response with an id answers the call that the
-// client gave the same id. Without one, the Nth response for a function answers its Nth
-// call that is still open.
+// response the id of the call it answers. A response with an id answers a call of its
+// function before it that the client gave the same id. Servers use an id again, in a later
+// turn or for two calls of one turn: then it is the latest turn that has an open call with
+// this id, and there the first one. Any other response answers the first call of its
+// function that is still open.
 type callIDs struct {
-	byName    map[string][]string // of each function, in the order of its calls
-	given     map[string][]string // of the calls that the client gave this id
-	calls     map[string]int      // calls of each function translated so far
-	responses map[string]int      // responses of each function so far
+	byName    map[string]*namedCalls
+	given     map[givenID][]*turnCalls // of all functions, for a response without a name
+	responses map[string]int           // responses of each function so far
 	seq       int
-	closed    map[string]bool // the calls that have their response
+	turn      int
+}
+
+// namedCalls are the calls of one function, in their order.
+type namedCalls struct {
+	calls      []*assignedCall
+	translated int                      // how many of them were translated so far
+	open       int                      // all calls before this one have their response
+	given      map[givenID][]*turnCalls // the translated ones, by the id that the client gave
+}
+
+type assignedCall struct {
+	id       string
+	answered bool
+}
+
+// turnCalls are the calls of one turn that have the same given id.
+type turnCalls struct {
+	turn  int
+	calls []*assignedCall
 }
 
 func newCallIDs() *callIDs {
-	return &callIDs{byName: map[string][]string{}, given: map[string][]string{}, calls: map[string]int{}, responses: map[string]int{}, closed: map[string]bool{}}
+	return &callIDs{byName: map[string]*namedCalls{}, given: map[givenID][]*turnCalls{}, responses: map[string]int{}}
 }
 
 func (c *callIDs) add(call *geminiFunctionCall) {
-	id := deterministicToolCallID(call.Name, c.seq)
-	c.seq++
-	c.byName[call.Name] = append(c.byName[call.Name], id)
-	if call.ID != "" {
-		c.given[call.ID] = append(c.given[call.ID], id)
+	named := c.byName[call.Name]
+	if named == nil {
+		named = &namedCalls{given: map[givenID][]*turnCalls{}}
+		c.byName[call.Name] = named
 	}
+	named.calls = append(named.calls, &assignedCall{id: deterministicToolCallID(call.Name, c.seq)})
+	c.seq++
 }
 
-// next returns the id of the next call of the function name.
-func (c *callIDs) next(name string) string {
-	n := c.calls[name]
-	c.calls[name]++
-	if ids := c.byName[name]; n < len(ids) {
-		return ids[n]
+// next returns the id of call, the next one of its function.
+func (c *callIDs) next(call *geminiFunctionCall) string {
+	named := c.byName[call.Name]
+	if named == nil || named.translated >= len(named.calls) {
+		return deterministicToolCallID("orphan_"+call.Name, c.seq)
 	}
-	return deterministicToolCallID("orphan_"+name, n)
+	assigned := named.calls[named.translated]
+	named.translated++
+	if call.ID != "" {
+		for _, given := range []map[givenID][]*turnCalls{c.given, named.given} {
+			turns := given[call.ID]
+			if len(turns) == 0 || turns[len(turns)-1].turn != c.turn {
+				turns = append(turns, &turnCalls{turn: c.turn})
+				given[call.ID] = turns
+			}
+			last := turns[len(turns)-1]
+			last.calls = append(last.calls, assigned)
+		}
+	}
+	return assigned.id
 }
 
 // answered returns the id of the call that response answers, and one of its own when
@@ -878,15 +912,46 @@ func (c *callIDs) next(name string) string {
 func (c *callIDs) answered(response *geminiFuncResponse) string {
 	n := c.responses[response.Name]
 	c.responses[response.Name]++
-	for _, ids := range [][]string{c.given[response.ID], c.byName[response.Name]} {
-		for _, id := range ids {
-			if !c.closed[id] {
-				c.closed[id] = true
-				return id
+	given, named := c.given, c.byName[response.Name]
+	if named != nil {
+		given = named.given
+	}
+	if response.ID != "" && (named != nil || response.Name == "") {
+		if call := latestOpen(given, response.ID); call != nil {
+			call.answered = true
+			return call.id
+		}
+	}
+	if named != nil {
+		for ; named.open < len(named.calls); named.open++ {
+			if call := named.calls[named.open]; !call.answered {
+				call.answered = true
+				return call.id
 			}
 		}
 	}
 	return deterministicToolCallID("orphan_"+response.Name, n)
+}
+
+// latestOpen returns the call with the given id that has no response yet: the first one of
+// the latest turn that has one. It drops the calls that it passes, so all responses of a
+// request together look at each call once.
+func latestOpen(given map[givenID][]*turnCalls, id givenID) *assignedCall {
+	turns := given[id]
+	for len(turns) > 0 {
+		last := turns[len(turns)-1]
+		for len(last.calls) > 0 {
+			call := last.calls[0]
+			last.calls = last.calls[1:]
+			if !call.answered {
+				given[id] = turns
+				return call
+			}
+		}
+		turns = turns[:len(turns)-1]
+	}
+	given[id] = turns
+	return nil
 }
 
 // flattenPartsText concatenates the Text fields of all parts.
