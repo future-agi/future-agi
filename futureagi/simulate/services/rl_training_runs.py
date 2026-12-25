@@ -195,9 +195,9 @@ def join_or_create_training_run(
 def training_run_of(
     request, name: str, *, env_name=None, workspace=None, target_key: str | None = None
 ) -> RlTrainingRun:
-    """The caller's training run of this name, on ``target_key`` or ``env_name`` when given;
-    404 if none."""
-    from simulate.services import rl_sessions
+    """The caller's training run of this name, on ``target_key`` or on the environment either
+    start names ``env_name`` when given; 404 if none."""
+    from simulate.services import rl_runs, rl_sessions
 
     qs = rl_sessions.rl_scope(
         request,
@@ -206,18 +206,35 @@ def training_run_of(
         ).filter(name=name, deleted=False),
         "environment_id",
     )
-    if target_key is None and env_name:
-        playable = rl_sessions.resolve_playable(request, env_name)
-        target_key = run_target_key(
-            environment_id=getattr(playable.lock, "environment_id", None),
-            suite_release_id=getattr(playable.suite_release, "id", None),
-        )
-    if target_key is not None:
-        qs = qs.filter(target_key=target_key)
-    elif workspace is not None:
+    target_keys = [target_key] if target_key is not None else []
+    if not target_keys and env_name:
+        refused = None
+        try:
+            playable = rl_sessions.resolve_playable(request, env_name)
+            target_keys.append(
+                run_target_key(
+                    environment_id=getattr(playable.lock, "environment_id", None),
+                    suite_release_id=getattr(playable.suite_release, "id", None),
+                )
+            )
+        except HostedHarnessError as exc:
+            refused = exc
+        try:
+            # POST /runs starts on the caller's lock by its own name, sealed or not.
+            lock = rl_runs._authored_lock(request, env_name)
+            target_keys.append(run_target_key(environment_id=lock.environment_id))
+        except HostedHarnessError:
+            if refused is not None:
+                raise refused from None
+    if not target_keys and workspace is not None:
         qs = qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
-
-    run: RlTrainingRun | None = qs.order_by("-created_at").first()
+    qs = qs.order_by("-created_at")
+    # A session's environment first: the run finish found there before is still found.
+    run: RlTrainingRun | None = None
+    for key in target_keys or [None]:
+        run = (qs.filter(target_key=key) if key else qs).first()
+        if run is not None:
+            break
     if run is None:
         raise HostedHarnessError(
             "training_run_not_found",
