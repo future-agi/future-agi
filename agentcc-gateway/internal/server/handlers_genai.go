@@ -26,7 +26,8 @@ import (
 	geminitrans "github.com/futureagi/agentcc-gateway/internal/translation/gemini"
 )
 
-// GenAIHandler handles POST /v1beta/models/{model_action} — native Google GenAI API pass-through.
+// GenAIHandler handles POST /v1beta/models/{model_action} and
+// /v1beta/models/{provider}/{model_action...} — native Google GenAI API pass-through.
 func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	modelAction := r.URL.Query().Get("model_action")
 	if modelAction == "" {
@@ -184,7 +185,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
 		return
 	}
-	if !h.genAIQualifiedNameAllowed(rc, callerModel, providerParam) {
+	if !h.qualifiedModelNameAllowed(rc, orgCfg, callerModel) {
 		keyGroups := splitCSV(rc.Metadata["key_access_groups"])
 		genaifmt.WriteAPIError(w, models.ErrForbidden(fmt.Sprintf(
 			"Model %q is not available for this API key. %s",
@@ -353,33 +354,6 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	case "streamGenerateContent":
 		h.handleGenAIStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq)
 	}
-}
-
-// genAIQualifiedNameAllowed checks, for a key with access groups, a
-// provider-qualified name the caller wrote (a "prefix/model" path or
-// ?provider=) once its provider is resolved.
-func (h *Handlers) genAIQualifiedNameAllowed(rc *models.RequestContext, callerModel, providerParam string) bool {
-	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
-	if !h.accessGroupChecker.IsEnabled() || len(keyGroups) == 0 {
-		return true
-	}
-	if strings.Contains(providerParam, "/") {
-		return false
-	}
-	prefix, rest, qualified := strings.Cut(callerModel, "/")
-	if !qualified || rc.Model != callerModel {
-		return true
-	}
-	if len(h.registry.ProvidersFor(rc.Model)) > 0 {
-		return true
-	}
-	if _, ok := rc.OrgModelMap[rc.Model]; ok {
-		return true
-	}
-	if router := h.registry.Router(); router != nil && router.Snapshot(rc.Model).Len() > 0 {
-		return true
-	}
-	return !strings.Contains(rest, "/") && strings.EqualFold(prefix, rc.Provider)
 }
 
 // ─── Native pass-through helpers ─────────────────────────────────────────────

@@ -30,9 +30,11 @@ import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
 import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
 import { sandboxPath } from "../lib/links";
+import { networkRefusalText } from "../lib/networkPolicy";
 import { sandboxErrorText } from "../lib/offerCopy";
 import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
 import DeleteOldSnapshots from "./DeleteOldSnapshots";
+import RestoreNetwork, { useRestoreNetwork } from "./RestoreNetwork";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
 import useStartOnce from "./useStartOnce";
 
@@ -60,7 +62,7 @@ function retentionLine(snapshot) {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function RestoreDialog({ sandbox, snapshot, onClose }) {
+function RestoreDialog({ sandbox, caps, snapshot, onClose }) {
   const navigate = useNavigate();
   const [name, setName] = useState(`${sandbox.name} (restored)`.slice(0, 120));
   const notify = useLinkNotice();
@@ -81,8 +83,17 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
       },
     },
   );
+  const network = useRestoreNetwork({
+    sandbox,
+    caps,
+    error: restore.error,
+    sending: restore.isPending,
+  });
   const submit = () =>
-    restore.press(name.trim() ? { name: name.trim() } : {});
+    restore.press({
+      ...(name.trim() ? { name: name.trim() } : {}),
+      ...network.body,
+    });
   return (
     <ClosableDialog
       open
@@ -101,6 +112,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
           {sandbox.name}&apos;s image and its limits.
           {` ${snapshot.statement}`}
         </Typography>
+        <RestoreNetwork {...network} name={sandbox.name} />
         <TextField
           size="small"
           label="Name"
@@ -108,16 +120,17 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
           onChange={(event) => setName(event.target.value)}
           inputProps={{ maxLength: 120, "data-testid": "restore-name" }}
         />
-        {restore.error && (
+        {restore.error && !network.refusalIsOld && (
           <Typography
             typography="s2"
             color={isMade(restore.error) ? "text.secondary" : "error.main"}
             data-testid="restore-error"
           >
-            {makeErrorText(restore.error, {
-              what: "The new sandbox",
-              where: "the list of sandboxes",
-            })}
+            {networkRefusalText(restore.error) ??
+              makeErrorText(restore.error, {
+                what: "The new sandbox",
+                where: "the list of sandboxes",
+              })}
           </Typography>
         )}
       </DialogContent>
@@ -128,6 +141,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
         <LoadingButton
           variant="contained"
           loading={restore.isPending}
+          disabled={!network.ready}
           onClick={submit}
           data-testid="restore-confirm"
         >
@@ -140,6 +154,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
 
 RestoreDialog.propTypes = {
   sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
   snapshot: PropTypes.object.isRequired,
   onClose: PropTypes.func.isRequired,
 };
@@ -225,7 +240,7 @@ DeleteSnapshotDialog.propTypes = {
   onDeleted: PropTypes.func,
 };
 
-export default function SnapshotsTab({ sandbox }) {
+export default function SnapshotsTab({ sandbox, caps }) {
   const { enqueueSnackbar } = useSnackbar();
   const snapshots = useSnapshots(sandbox.id, !sandbox.readOnly);
   const [restoring, setRestoring] = useState(null);
@@ -448,6 +463,7 @@ export default function SnapshotsTab({ sandbox }) {
       {restoring && (
         <RestoreDialog
           sandbox={sandbox}
+          caps={caps}
           snapshot={restoring}
           onClose={() => setRestoring(null)}
         />
@@ -464,4 +480,7 @@ export default function SnapshotsTab({ sandbox }) {
   );
 }
 
-SnapshotsTab.propTypes = { sandbox: PropTypes.object.isRequired };
+SnapshotsTab.propTypes = {
+  sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
+};
