@@ -58,6 +58,9 @@ type AuthOverride struct {
 	// It is set for a request that is sent outside MCP, whose own checks do not
 	// run; done must be told whether the request was sent.
 	Admit func(context.Context) (done func(sent bool), d *Denial)
+	// Read is set for such a request too. The override has no Header then: Read
+	// gives the one with the caller's credential, once Admit let the request in.
+	Read func() (*AuthOverride, *Denial)
 }
 
 // String names the override's headers and hides their values.

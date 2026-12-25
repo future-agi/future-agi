@@ -110,11 +110,18 @@ func proxyRouteRequest(who string) *http.Request {
 func TestConnectorProxyUsesExistingPersonalResolver(t *testing.T) {
 	s, _, tokens, pool := proxyRouteFixture(t)
 	declared := func(ref string) bool { return ref == "vendor/remote@1.0.0" }
-	auth, denied := s.mcp.ConnectorProxyCredential(proxyRouteRequest("user-a"), "mine", declared)
+	credential := func(who string) (*mcp.AuthOverride, *mcp.Denial) {
+		access, denied := s.mcp.ConnectorProxyCredential(proxyRouteRequest(who), "mine", declared)
+		if denied != nil {
+			return nil, denied
+		}
+		return access.Read()
+	}
+	auth, denied := credential("user-a")
 	if denied != nil || auth == nil || auth.Header.Get("Authorization") != "Bearer synthetic-proxy-existing-vault" {
 		t.Fatal("caller did not receive own existing resolver credential")
 	}
-	authB, deniedB := s.mcp.ConnectorProxyCredential(proxyRouteRequest("user-b"), "mine", declared)
+	authB, deniedB := credential("user-b")
 	if authB != nil || deniedB == nil {
 		t.Fatal("user B reused user A connection")
 	}
@@ -175,7 +182,7 @@ func (noOwnLimits) Admit(*mcp.CallContext) (func(), *mcp.Denial) { return func()
 
 // The route takes from the calls a minute that the caller's tool calls take from.
 func TestConnectorProxyIsUnderTheFairUseLimits(t *testing.T) {
-	s, cat, _, _ := proxyRouteFixture(t)
+	s, cat, tokens, _ := proxyRouteFixture(t)
 	fair := mcp.NewFairUse(mcp.FairUseLimits{OrgRPM: 1}, ratelimitplugin.NewRateLimiter(), noOwnLimits{})
 	deps := *s.mcp.Deps()
 	deps.RateLimiter = fair
@@ -192,5 +199,8 @@ func TestConnectorProxyIsUnderTheFairUseLimits(t *testing.T) {
 	router.ServeHTTP(w, proxyRouteRequest("user-a"))
 	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" || !strings.Contains(w.Body.String(), `"code":"tool_rate_limited"`) {
 		t.Fatalf("status %d, Retry-After %q, body %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	if len(tokens.keys) != 0 {
+		t.Fatal("a call over the limit read the caller's credential")
 	}
 }

@@ -12,7 +12,9 @@ type requestLimiter interface {
 
 // ConnectorProxyCredential reuses the MCP identity, tenant and personal vault
 // path. Shared accounts never stand in for a caller's own connected account.
-// declared must accept the catalog_ref before any credential is read.
+// declared must accept the catalog_ref before any credential is read, and what it
+// returns reads it (AuthOverride.Read) when the limits have let the call in: a
+// refused call asks nothing of the platform.
 func (s *Server) ConnectorProxyCredential(r *http.Request, id string, declared func(string) bool) (*AuthOverride, *Denial) {
 	refuse := func(status int, code string) (*AuthOverride, *Denial) {
 		return nil, &Denial{HTTPStatus: status, Code: code}
@@ -56,29 +58,32 @@ func (s *Server) ConnectorProxyCredential(r *http.Request, id string, declared f
 	if admission() != nil {
 		return refuse(409, "connector_not_connected")
 	}
-	auth, denial := s.Deps().CredentialResolver.Resolve(cc)
-	if denial != nil || auth == nil || len(auth.Header) == 0 {
-		return refuse(409, "connector_not_connected")
-	}
-	pinned, check := *auth, auth.Check
-	pinned.TenantID = caller.principal.OrgID
-	pinned.Header = auth.Header.Clone()
-	pinned.Check = func(ctx context.Context) error {
-		if err := admission(); err != nil {
-			return err
+	access := &AuthOverride{TenantID: caller.principal.OrgID}
+	access.Read = func() (*AuthOverride, *Denial) {
+		auth, denial := s.Deps().CredentialResolver.Resolve(cc)
+		if denial != nil || auth == nil || len(auth.Header) == 0 {
+			return refuse(409, "connector_not_connected")
 		}
-		if check != nil {
-			if err := check(ctx); err != nil {
+		pinned, check := *auth, auth.Check
+		pinned.TenantID = access.TenantID
+		pinned.Header = auth.Header.Clone()
+		pinned.Check = func(ctx context.Context) error {
+			if err := admission(); err != nil {
 				return err
 			}
+			if check != nil {
+				if err := check(ctx); err != nil {
+					return err
+				}
+			}
+			return admission()
 		}
-		return admission()
+		return &pinned, nil
 	}
-	pinned.Admit = nil
 	if limits, ok := s.Deps().RateLimiter.(requestLimiter); ok {
-		pinned.Admit = func(ctx context.Context) (func(bool), *Denial) {
+		access.Admit = func(ctx context.Context) (func(bool), *Denial) {
 			return limits.AdmitRequest(ctx, caller.principal)
 		}
 	}
-	return &pinned, nil
+	return access, nil
 }
