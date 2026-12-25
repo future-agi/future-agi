@@ -696,7 +696,7 @@ func assistantContent(raw json.RawMessage) ([]responsesContent, *models.APIError
 // toolOutput is what a function call output carries: text, or a list when the
 // result has pictures or files in it.
 func toolOutput(m models.Message) (any, *models.APIError) {
-	if common.HasMedia(m) {
+	if models.HasMedia(m) {
 		return inputContent(m.Content)
 	}
 	return toolOutputText(m.Content)

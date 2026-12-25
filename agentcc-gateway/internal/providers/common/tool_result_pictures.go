@@ -13,14 +13,14 @@ import (
 // message that follows the results, under the id of its call. The list is a copy
 // when something moves, and messages itself otherwise.
 func PicturesAfterToolResults(messages []models.Message) []models.Message {
-	if !slices.ContainsFunc(messages, func(m models.Message) bool { return m.Role == "tool" && HasMedia(m) }) {
+	if !slices.ContainsFunc(messages, func(m models.Message) bool { return m.Role == "tool" && models.HasMedia(m) }) {
 		return messages
 	}
 	out := make([]models.Message, 0, len(messages)+1)
 	var moved []json.RawMessage
 	for _, m := range messages {
 		if m.Role == "tool" {
-			if HasMedia(m) {
+			if models.HasMedia(m) {
 				text, media := splitMedia(m.Content)
 				if text == "" {
 					text = "The result is in the next message."
@@ -45,14 +45,6 @@ func PicturesAfterToolResults(messages []models.Message) []models.Message {
 		out = append(out, models.Message{Role: "user", Content: joinParts(moved, nil)})
 	}
 	return out
-}
-
-// HasMedia reports whether m's content has a part that is not text.
-func HasMedia(m models.Message) bool {
-	content := m.ParsedContent()
-	return content.Kind == models.ContentKindParts && slices.ContainsFunc(content.Parts, func(p models.ContentPartSummary) bool {
-		return p.Type == "image_url" || p.Type == "file" || p.Type == "input_audio"
-	})
 }
 
 func splitMedia(content json.RawMessage) (text string, media []json.RawMessage) {

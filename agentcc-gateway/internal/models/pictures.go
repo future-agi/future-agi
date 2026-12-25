@@ -113,7 +113,7 @@ func (r *mediaRule) count(req *ChatCompletionRequest, kind string) (n int) {
 		return 0
 	}
 	for _, m := range req.Messages {
-		if r.concerns(m) && hasMedia(m) {
+		if r.concerns(m) && HasMedia(m) {
 			for _, part := range m.media() {
 				if part.kind == kind && !r.takes(part) {
 					n++
@@ -151,7 +151,7 @@ func addedMedia(route ChatRoute, req *ChatCompletionRequest) *mediaRule {
 	case req.TranslatedFrom == "" && !toClaude && route != RouteGemini: // sent as they came, or refused
 		return nil
 	}
-	if !slices.ContainsFunc(req.Messages, func(m Message) bool { return rule.concerns(m) && hasMedia(m) }) {
+	if !slices.ContainsFunc(req.Messages, func(m Message) bool { return rule.concerns(m) && HasMedia(m) }) {
 		return nil
 	}
 	if req.AsBefore {
@@ -199,7 +199,7 @@ func (l pictureLimit) fits(p mediaPart) bool {
 
 func countPictures(req *ChatCompletionRequest) (n int) {
 	for _, m := range req.Messages {
-		if hasMedia(m) {
+		if HasMedia(m) {
 			for _, part := range m.ParsedContent().Parts {
 				if part.Type == "image_url" {
 					n++
@@ -210,8 +210,8 @@ func countPictures(req *ChatCompletionRequest) (n int) {
 	return n
 }
 
-// hasMedia reports whether m has a part that is not text. It reads no text.
-func hasMedia(m Message) bool {
+// HasMedia reports whether m has a picture, a file or a sound in it.
+func HasMedia(m Message) bool {
 	if len(m.Content) == 0 || m.Content[0] == '"' {
 		return false
 	}
@@ -226,7 +226,7 @@ func withoutParts(req *ChatCompletionRequest, rule *mediaRule) []Message {
 	}
 	var messages []Message
 	for i, m := range req.Messages {
-		if !rule.concerns(m) || !hasMedia(m) {
+		if !rule.concerns(m) || !HasMedia(m) {
 			continue
 		}
 		media := m.media()
