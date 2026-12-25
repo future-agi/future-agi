@@ -6781,9 +6781,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                         updates.append(widget)
 
                 if updates:
-                    DashboardWidget.objects.bulk_update(
-                        updates, list(update_fields)
-                    )
+                    DashboardWidget.objects.bulk_update(updates, list(update_fields))
                     dashboard.updated_by = request.user
                     dashboard.save(update_fields=["updated_by", "updated_at"])
 
