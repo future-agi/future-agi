@@ -1294,7 +1294,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	sessionStreams := newSessionStreamRoutes(cfg)
 	s.bodyLine = newBodyLine(cfg.Server)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
-	handler = waitToDecode(s.bodyLine, cfg.Server.MaxRequestBodySize)(handler)
+	handler = waitToDecode(s.bodyLine, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
 	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight, cfg.Server.ReadTimeout, sessionStreams.match)(handler)

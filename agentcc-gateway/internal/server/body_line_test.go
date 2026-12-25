@@ -241,7 +241,7 @@ func lineBehindABudget(t *testing.T, limit int64, waiting int) (server *httptest
 	_, leave, _ = line.Enter(nil, httptest.NewRequest(http.MethodPost, "/", http.NoBody), []byte(lineText))
 	t.Cleanup(leave)
 	ended = make(chan int, 16)
-	handler := waitToDecode(line, 0)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	handler := waitToDecode(line, 0, checksOfCaller(nil))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	handler = middleware.MaxInFlightBodyBytes(limit, 0, 0, 0, 0)(handler)
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rr := httptest.NewRecorder()
