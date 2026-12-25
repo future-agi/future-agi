@@ -225,7 +225,9 @@ function MetaDot() {
   );
 }
 
-const NO_KEY = "Runs without a key";
+// Also a live run needs none: more than the entry page's "Runs without a key",
+// where a scripted model may stand in for a live one.
+const NO_KEY = "Never needs a key";
 
 const HIDDEN_TEXT = {
   position: "absolute",
