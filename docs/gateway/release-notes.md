@@ -755,6 +755,29 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### The action `redact` applies on every route
+
+- `pii-detection`, `secret-detection` and `keyword-blocklist` can take the action
+  `redact`: as an organization check, in a key policy in Enforce mode, and as a rule
+  in the gateway's config file. The provider then gets the request without what the
+  check found, on every route.
+- When such a check fails or times out, `fail_open` decides, as with `block`: off,
+  the request gets 503 `guardrail_unavailable`; on, it goes on and the log records
+  the failure.
+- A request with a part that no check can read (audio, a document, token ids, tool
+  arguments nested too deep) gets 403 `request_unavailable`, as with `block`.
+- `redact` rewrites requests, not answers. Under Monitor, `log-only` and `async` it
+  records and changes nothing.
+
+Proof: `TestKeyPolicyRedactReachesPassThroughUpstream`,
+`TestRequestCheck_FailedRedactFollowsFailOpenOnEveryRoute`,
+`TestRequestCheck_OtherAPIsUnreadableInputIsRefused`,
+`TestFailedRedactFollowsFailOpen`.
+
+**Who notices:** organizations that use the action `redact`. **What to do:** use it
+only where a refusal is right for audio and documents, or turn `fail_open` on where a
+failed check must not stop a request.
+
 ### All guardrail checks read a message part in one way
 
 - The checks of a chat message, and the rewrite of its text, now use the same

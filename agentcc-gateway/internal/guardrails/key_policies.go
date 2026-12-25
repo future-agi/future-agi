@@ -45,9 +45,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		pol := entry.policy
 		monitor := strings.EqualFold(pol.Mode, "monitor")
 		checks := make([]orgCheck, 0, len(entry.checks))
-		// The policy's checks that rewrite the request (pii-detection's mask,
-		// redact or hash), as configured, for writeKeyPolicyRewrites.
-		var rewriters []orgCheck
+		// The policy's checks that rewrite the request, as configured, for
+		// writeKeyPolicyRewrites.
+		var rewriters []wireRewriter
 		for _, c := range entry.checks {
 			if selectedCheckStage(rc, c.g) != stage {
 				continue
@@ -58,11 +58,15 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if notApplicable, _, _ := inspectionCapability(rc, stage, true); notApplicable {
 				continue
 			}
-			if !monitor && wireRewriter(c.g) {
-				rewriters = append(rewriters, c)
+			if !monitor && writtenToWire(c) {
+				rewriters = append(rewriters, wireRewriter{orgCheck: c, at: len(checks)})
 			}
-			c = keyPolicyRouteCheck(rc, c)
-			if unsupported, ok := c.g.(unsupportedRouteCheck); ok && !monitor && parseAction(c.check.Action) == ActionBlock {
+			redacts := !monitor && stage == StagePre && followsFailOpen(c)
+			if !redacts || rc.Request == nil {
+				c = keyPolicyRouteCheck(rc, c)
+			} // else it rewrites what it reads of a chat request, as an organization's check does
+			refuses := parseAction(c.check.Action) == ActionBlock || redacts && rc.PassThrough == nil
+			if unsupported, ok := c.g.(unsupportedRouteCheck); ok && !monitor && refuses {
 				return p.refuseKeyPolicyRoute(rc, pol, c, unsupported)
 			}
 			if usesSelectedTextView(c.g) {
@@ -100,8 +104,10 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			outcomes, blockIdx = p.runOrgChecksParallel(ctx, checks, inputFor, timeout, failOpen)
 		}
 		if writesWire && blockIdx < 0 {
-			if c, err := p.writeKeyPolicyRewrites(ctx, rc, rewriters, input, timeout); err != nil {
-				return p.refuseKeyPolicyRewrite(rc, pol, c, err)
+			var failed orgCheck
+			var err error
+			if failed, blockIdx, err = p.writeKeyPolicyRewrites(ctx, rc, rewriters, checks, outcomes, input, timeout, failOpen); err != nil {
+				return p.refuseKeyPolicyRewrite(rc, pol, failed, err)
 			}
 		}
 		result := &PipelineResult{}
@@ -325,12 +331,54 @@ func keyPolicyWritesWire(rc *models.RequestContext, stage Stage) bool {
 	return stage == StagePre && rc.PassThrough != nil && (rc.Request == nil || rc.GuardrailInspectionOnly)
 }
 
-// wireRewriter says whether g is a check whose rewrite of the request
+// writtenToWire says whether c is a check whose rewrite of the request
 // writeKeyPolicyRewrites applies to the body sent: one that rewrites the
-// messages it reads (pii-detection's mask, redact or hash), on a copy
-// committed only when it finishes (isolate).
-func wireRewriter(g Guardrail) bool {
-	return mutatesInput(g) && rewritesRequest(g)
+// messages it reads, by its remediation or because its action is redact.
+func writtenToWire(c orgCheck) bool {
+	return willMutateInput(c.g, parseAction(c.check.Action))
+}
+
+// followsFailOpen says whether c, a check that rewrites the request, follows
+// its threshold and fail_open, as the action redact does. pii-detection's own
+// remediation does not: it always applies, or the request is refused (isolate).
+func followsFailOpen(c orgCheck) bool {
+	return writtenToWire(c) && !rewritesRequest(c.g)
+}
+
+// wireRewriter is a check of a policy that rewrites the request, and its place
+// among the policy's checks.
+type wireRewriter struct {
+	orgCheck
+	at int
+}
+
+// runWireRewriter runs c on in and writes its rewrite into in's messages. It
+// returns why the rewrite was not applied when that refuses the request
+// whatever fail_open says.
+func (p *GuardrailPlugin) runWireRewriter(ctx context.Context, c orgCheck, in *CheckInput, timeout time.Duration, failOpen bool) (cr *CheckResult, unapplied string) {
+	if followsFailOpen(c) {
+		return p.runOrgCheckForRule(ctx, c, in, timeout, failOpen), ""
+	}
+	return p.runRequestRewriter(ctx, c.g, in, timeout, false)
+}
+
+// redactingKeyChecks names the checks of the key's Enforce policies whose
+// action is redact, which rewrite the request.
+func (p *GuardrailPlugin) redactingKeyChecks(ctx context.Context, rc *models.RequestContext) []string {
+	orgID, keyID, cfg := p.selectedConfig(rc)
+	if len(cfg.KeyPoliciesFor(keyID)) == 0 {
+		return nil
+	}
+	var names []string
+	for _, entry := range p.keyPoliciesForInvocation(ctx, orgID, keyID, cfg).policies {
+		for _, c := range entry.checks {
+			if !strings.EqualFold(entry.policy.Mode, "monitor") && parseAction(c.check.Action) == ActionRedact &&
+				writtenToWire(c) && selectedCheckStage(rc, c.g) == StagePre {
+				names = append(names, c.name)
+			}
+		}
+	}
+	return names
 }
 
 // writeKeyPolicyRewrites runs an Enforce policy's checks that rewrite the
@@ -339,29 +387,55 @@ func wireRewriter(g Guardrail) bool {
 // the body sent (ApplyChecks), as the organization's checks' rewrites are
 // written. The checks of the policy ran on its projection (input), which
 // they never change; this makes the rewrite reach the provider. Each runs on a
-// copy of the messages, committed only when it returns in time (isolate). It
-// returns the check and why when the rewrite cannot be applied: the body
-// cannot be read, a check did not finish, or the rewrite cannot be written.
+// copy of the messages, committed only when it returns in time. It returns
+// the check and why when the rewrite cannot be applied: the body cannot be
+// read, a check did not finish, or the rewrite cannot be written.
 // The caller then refuses the request rather than send it unrewritten.
-func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models.RequestContext, rewriters []orgCheck, input *CheckInput, timeout time.Duration) (orgCheck, error) {
+//
+// blockIdx is the place of a check that follows fail_open and whose failure
+// blocks the request, else -1. The outcome of such a check becomes the one of
+// its run on the body, so the record says what was sent.
+func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models.RequestContext, rewriters []wireRewriter, checks []orgCheck, outcomes []*CheckResult, input *CheckInput, timeout time.Duration, failOpen bool) (failed orgCheck, blockIdx int, err error) {
 	req, reason := rc.PassThrough.ChatRequest(ctx)
 	if reason != "" {
-		return rewriters[0], errors.New(reason)
+		return rewriters[0].orgCheck, -1, errors.New(reason)
 	}
 	if req == nil {
 		// No body (models.PassThroughRequest): nothing to rewrite.
-		return orgCheck{}, nil
+		return orgCheck{}, -1, nil
 	}
 	wire := &CheckInput{Request: req, Metadata: input.Metadata, CallerMetadataKeys: input.CallerMetadataKeys}
+	applied := make([]orgCheck, 0, len(rewriters))
 	for _, c := range rewriters {
-		if _, unapplied := p.runRequestRewriter(ctx, c.g, wire, timeout, false); unapplied != "" {
-			return c, errors.New(unapplied)
+		if followsFailOpen(c.orgCheck) {
+			if _, unsupported := checks[c.at].g.(unsupportedRouteCheck); !unsupported && outcomes[c.at].Err != nil {
+				continue // it failed on the projection, and fail_open let it
+			}
+			checks[c.at] = c.orgCheck
 		}
+		cr, unapplied := p.runWireRewriter(ctx, c.orgCheck, wire, timeout, failOpen)
+		if unapplied != "" {
+			return c.orgCheck, -1, errors.New(unapplied)
+		}
+		if followsFailOpen(c.orgCheck) {
+			outcomes[c.at] = cr
+			if orgCheckBlocks(c.orgCheck, cr) {
+				return orgCheck{}, c.at, nil
+			}
+			if cr.Err != nil {
+				continue
+			}
+		}
+		applied = append(applied, c.orgCheck)
+	}
+	if len(applied) == 0 {
+		return orgCheck{}, -1, nil
 	}
 	if err := rc.PassThrough.ApplyChecks(); err != nil {
-		return rewriters[0], err
+		return applied[0], -1, err
 	}
-	return p.unwrittenProjectionRewrite(ctx, rc, rewriters, input, timeout)
+	failed, err = p.unwrittenProjectionRewrite(ctx, rc, applied, input, timeout, failOpen)
+	return failed, -1, err
 }
 
 // unwrittenProjectionRewrite checks that what the rewriters change in the
@@ -371,7 +445,7 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 // they took out of it must be absent from the body. Otherwise the body
 // still holds content they rewrite and the request is refused. Without a
 // projection or a body to read, the body's chat view is all there is.
-func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rc *models.RequestContext, rewriters []orgCheck, input *CheckInput, timeout time.Duration) (orgCheck, error) {
+func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rc *models.RequestContext, rewriters []orgCheck, input *CheckInput, timeout time.Duration, failOpen bool) (orgCheck, error) {
 	withBody, ok := rc.PassThrough.(interface{ Body() []byte })
 	if !ok || input.Request == nil {
 		return orgCheck{}, nil
@@ -383,7 +457,11 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rc *mo
 	before := append([]models.Message(nil), owned.Request.Messages...)
 	sent := withBody.Body()
 	for _, c := range rewriters {
-		if _, unapplied := p.runRequestRewriter(ctx, c.g, owned, timeout, false); unapplied != "" {
+		cr, unapplied := p.runWireRewriter(ctx, c, owned, timeout, failOpen)
+		if unapplied == "" && cr.Err != nil && !cr.FailureAdmitted {
+			unapplied = "it failed when it ran again to confirm the rewrite"
+		}
+		if unapplied != "" {
 			return c, errors.New(unapplied)
 		}
 		for i, m := range owned.Request.Messages {
@@ -547,7 +625,7 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 	message, outcome := guardrailOutcome(rc, cr, action)
 	// On a pass-through route an Enforce rewrite reaches the provider
 	// (writeKeyPolicyRewrites), or the request is refused.
-	writesWire := wireRewriter(c.g) && keyPolicyWritesWire(rc, selectedCheckStage(rc, c.g))
+	writesWire := writtenToWire(c) && keyPolicyWritesWire(rc, selectedCheckStage(rc, c.g))
 	if !monitor && writesWire && cr.InputRewritten && action != ActionBlock {
 		message, outcome = cr.Message, "redacted"
 	}

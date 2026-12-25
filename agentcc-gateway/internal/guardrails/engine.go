@@ -184,8 +184,8 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 
 		// Failure policy precedes scoring; admission remains an auditable outcome.
 		failedAction := effectiveAction
-		if unenforced {
-			failedAction = ActionLog // a failed redact cannot withhold this answer
+		if stage == StagePost {
+			failedAction = ActionLog // redact rewrites requests, not answers
 		}
 		failureBlocks := remediatorFailureBlocks(rule.guardrail, failedAction, checkResult)
 		if checkResult.FailureAdmitted {
@@ -303,19 +303,20 @@ func (e *Engine) BlockingPre(p *policy.Policy, rp policy.RequestPolicy) []string
 	return blocking(e.preGuardrails, p, rp)
 }
 
-// RewritingPre names the pre-stage rules that would rewrite a request
-// (RequestRewriter: pii-detection's mask, redact or hash) under the key's
-// policy p and the request's X-Guardrail-Policy rp: every rule that runs on
-// the request and rewrites what it reads, sync or async, whatever its
-// action. A rule the key's policy disables does not run, and no rule runs
-// when rp is disabled.
+// RewritingPre names the pre-stage rules that would rewrite a request under
+// the key's policy p and the request's X-Guardrail-Policy rp: every rule that
+// runs on the request and rewrites what it reads (RequestRewriter:
+// pii-detection's mask, redact or hash), sync or async, whatever its action,
+// and every sync rule that rewrites it under its action (redact). A rule the
+// key's policy disables does not run, and no rule runs when rp is disabled.
 func (e *Engine) RewritingPre(p *policy.Policy, rp policy.RequestPolicy) []string {
 	if e == nil || rp == policy.RequestPolicyDisabled {
 		return nil
 	}
 	var names []string
 	for _, rule := range e.preGuardrails {
-		if _, _, skip := effectiveRule(rule, p, rp); !skip && rewritesRequest(rule.guardrail) {
+		action, _, skip := effectiveRule(rule, p, rp)
+		if !skip && (rewritesRequest(rule.guardrail) || rule.mode != "async" && willMutateInput(rule.guardrail, action)) {
 			names = append(names, rule.guardrail.Name())
 		}
 	}

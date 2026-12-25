@@ -29,6 +29,12 @@ func willMutateInput(g Guardrail, action Action) bool {
 	return m.MutatesInput() || action == ActionRedact
 }
 
+// rewritesUnder reports whether g rewrites the request when it runs with
+// action: by its own remediation, or because the action is redact.
+func rewritesUnder(g Guardrail, action Action) bool {
+	return rewritesRequest(g) || willMutateInput(g, action)
+}
+
 // A configured remediator always publishes a completed rewrite. The threshold
 // still controls the rule outcome and rewrites requested only by ActionRedact.
 func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, threshold float64) bool {

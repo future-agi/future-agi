@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,13 +124,11 @@ func TestFailedRedactOfAGatewayRuleGoesByTheEffectiveAction(t *testing.T) {
 						input.Response = &models.ChatCompletionResponse{Choices: []models.Choice{{Message: message}}}
 						run = e.RunPost
 					}
-					if r := run(context.Background(), input, tc.key, tc.request); r.Blocked != tc.refuses || r.Unavailable != tc.refuses {
-						t.Errorf("%s: blocked = %v, unavailable = %v, want %v", stage, r.Blocked, r.Unavailable, tc.refuses)
-					}
-					if stage == "post" {
-						if r := e.RunPostUnenforced(context.Background(), input, tc.key, tc.request); r.Blocked {
-							t.Error("an answer that is served whatever a check says is recorded as blocked")
-						}
+					// The action redact rewrites requests, so its failure withholds no
+					// answer; strict makes the action block.
+					refuses := tc.refuses && (stage == "pre" || tc.request == policy.RequestPolicyStrict)
+					if r := run(context.Background(), input, tc.key, tc.request); r.Blocked != refuses || r.Unavailable != refuses {
+						t.Errorf("%s: blocked = %v, unavailable = %v, want %v", stage, r.Blocked, r.Unavailable, refuses)
 					}
 				}
 			})
@@ -150,5 +150,83 @@ func TestRedactByACheckThatCannotRunFollowsFailOpen(t *testing.T) {
 		if remediatorFailureBlocks(g, ActionLog, cr) || remediatorFailureBlocks(g, ActionWarn, cr) {
 			t.Errorf("%s: a failed log or warn is refused", name)
 		}
+	}
+}
+
+// secretRedactor rewrites "secret" by its own remediation, or when its action
+// is redact. Its run number failRun fails.
+type secretRedactor struct {
+	own     bool
+	failRun int32
+	runs    *atomic.Int32
+}
+
+func (g secretRedactor) Name() string       { return "secret-detection" }
+func (g secretRedactor) Stage() Stage       { return StagePre }
+func (g secretRedactor) MutatesInput() bool { return g.own }
+func (g secretRedactor) Check(_ context.Context, in *CheckInput) *CheckResult {
+	if g.runs.Add(1) == g.failRun {
+		return &CheckResult{Err: errors.New("synthetic")}
+	}
+	found := false
+	for i, m := range in.Request.Messages {
+		if strings.Contains(string(m.Content), "secret") {
+			found = true
+			if g.own || in.Action == ActionRedact {
+				in.Request.Messages[i].Content = json.RawMessage(`"my ***"`)
+			}
+		}
+	}
+	if !found {
+		return &CheckResult{Pass: true}
+	}
+	return &CheckResult{Score: 0.6, Message: "found"}
+}
+
+// What a key policy's check rewrites in a request passed through to the
+// provider is written into the body sent, and the record says what was sent.
+func TestKeyPolicyRedactOfAPassedThroughBody(t *testing.T) {
+	for _, tc := range []struct {
+		name, action     string
+		own, incomplete  bool
+		threshold        float64
+		failRun          int32
+		failOpen         bool
+		sent, code, want string // the body sent, or the refusal; the outcome recorded
+	}{
+		{name: "redact", action: "redact", sent: `"my ***"`, want: "redacted"},
+		{name: "redact, no complete view of the body", action: "redact", incomplete: true, sent: `"my ***"`, want: "redacted"},
+		{name: "redact, below its threshold", action: "redact", threshold: 0.9, sent: `"my secret"`},
+		{name: "remediation of its own", action: "log", own: true, sent: `"my ***"`, want: "redacted"},
+		{name: "log", action: "log", sent: `"my secret"`, want: "logged"},
+		{name: "fails on the body", action: "redact", failRun: 2, code: "guardrail_unavailable", want: "blocked"},
+		{name: "fails on the body, fail_open", action: "redact", failRun: 2, failOpen: true, sent: `"my secret"`, want: "logged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := &tenant.KeyGuardrailPolicy{ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"key-a"}, Checks: map[string]*tenant.GuardrailCheck{
+				"secret-detection": {Enabled: true, Action: tc.action, ConfidenceThreshold: tc.threshold}}}
+			p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &tc.failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}},
+				map[string]Guardrail{"secret-detection": secretRedactor{own: tc.own, failRun: tc.failRun, runs: &atomic.Int32{}}})
+			wire := &kpWire{}
+			rc := kpWireContext("my secret", wire)
+			defer rc.Release()
+			if tc.incomplete {
+				rc.GuardrailInputUnsupported = "synthetic"
+			}
+			res := p.ProcessRequest(context.Background(), rc)
+			if tc.code != "" {
+				if res.Error == nil || res.Error.Code != tc.code || wire.sent != `"my secret"` {
+					t.Fatalf("reply %+v, want %s", res.Error, tc.code)
+				}
+			} else if res.Error != nil || wire.sent != tc.sent {
+				t.Fatalf("sent %s, reply %+v; want %s", wire.sent, res.Error, tc.sent)
+			}
+			if tc.want == "" && len(rc.GuardrailResults) == 0 {
+				return
+			}
+			if len(rc.GuardrailResults) != 1 || rc.GuardrailResults[0].Outcome != tc.want {
+				t.Errorf("record %+v, want the outcome %q", rc.GuardrailResults, tc.want)
+			}
+		})
 	}
 }
