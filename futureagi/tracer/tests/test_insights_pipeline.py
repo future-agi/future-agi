@@ -23,10 +23,12 @@ from ee.agenthub.insights import (  # noqa: E402
     clustering,
     facets,
     pipeline,
+    statements,
     summary,
 )
 from ee.agenthub.insights.llm import InsightModelError  # noqa: E402
 from ee.agenthub.insights.units import UnitText  # noqa: E402
+from ee.agenthub.topics import choose, design  # noqa: E402
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit  # noqa: E402
 from tracer.tests.test_insights_api import (
     insight_enabled as insight_enabled,  # noqa: E402
@@ -78,10 +80,24 @@ class FakeModel:
             "organise": 0,
             "classify": 0,
             "summary": 0,
+            "check": 0,
+            "design": 0,
+            "choose": 0,
         }
+        # The examples of which nothing the report says holds.
+        self.untrue = set()
+        # The categories it designs from all the statements: none, so they are
+        # found by their vectors.
+        self.designs = []
         self._lock = threading.Lock()
 
     def __call__(self, system, prompt, *, tier, **_):
+        if system == statements._system("sessions", ""):
+            return self.check(prompt)
+        if system == design._SYSTEM:
+            return self.design(prompt)
+        if system == choose._SYSTEM:
+            return self.choose(prompt)
         if "<content>" in prompt:
             return self.extract(prompt)
         if system == clustering._NAME_SYSTEM:
@@ -178,6 +194,40 @@ class FakeModel:
             assignments[number] = id_of.get(NAMES.get(theme_of(text), ""), "none")
         return {"assignments": assignments}
 
+    def design(self, prompt):
+        self._count("design")
+        # Asked for more, for what fits none of these, it has no more.
+        return {"topics": [] if "exist already" in prompt else self.designs}
+
+    def choose(self, prompt):
+        """The designed category that has a statement's theme in its name."""
+        self._count("choose")
+        listing, asked = prompt.split("Topics:\n", 1)[1].split("\n\nStatements:\n", 1)
+        id_of = dict(
+            reversed(pair) for pair in re.findall(r"^(T\d+): ([^.]+)\.", listing, re.M)
+        )
+        return {
+            number: id_of.get(NAMES.get(theme_of(text), ""), "none")
+            for number, text in re.findall(r"^(\d+)\. (.+)$", asked, re.M)
+        }
+
+    def check(self, prompt):
+        """What the report says of an example, checked against its text."""
+        self._count("check")
+        ref = int(re.search(r"The report calls this conversation #(\d+)", prompt)[1])
+        so = "no" if ref in self.untrue else "yes"
+        listed = prompt.split("What it says of it:\n", 1)[1].split("\n\n", 1)[0]
+        return {
+            "statements": [
+                {
+                    "number": number,
+                    "parts": [{"says": "it", "shows": "what is so", "so": so}],
+                    "say": f"In #{ref} the agent asked again",
+                }
+                for number, _ in enumerate(listed.splitlines(), start=1)
+            ]
+        }
+
     def summary(self):
         self._count("summary")
         return {
@@ -214,7 +264,7 @@ def model(monkeypatch):
     monkeypatch.setattr(agent, "enabled", lambda: False)
     # The models are reachable: no licence to activate.
     monkeypatch.setattr(pipeline, "check_setup", lambda: None)
-    for module in (facets, clustering, summary):
+    for module in (facets, clustering, summary, statements, design, choose):
         monkeypatch.setattr(module, "chat_json", fake)
     monkeypatch.setattr(serving_client, "serving_available", lambda: True)
     monkeypatch.setattr("tracer.queries.eval_clustering.embed_texts", fake_embeddings)
@@ -393,6 +443,137 @@ def test_a_first_run_reads_groups_and_freezes_its_categories(
     assert config.taxonomy["source_run_id"] == str(run.id)
     assert config.taxonomy["subs"] == taxonomy["subs"]
     assert config.taxonomy["tops"] == taxonomy["tops"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("fallen", ["untrue", "unanswered"])
+def test_what_does_not_hold_of_an_example_is_not_on_the_reports_front(
+    report, user, model, loaded, monkeypatch, fallen
+):
+    """The finding cites #1 and #2, the highlight #1. With #1 untrue, or never
+    answered, the finding is told by #2 alone, the highlight goes and the
+    report is complete all the same, with the check's spend in its cost."""
+    if fallen == "untrue":
+        model.untrue = {1}
+    check = model.check
+
+    def paid(prompt):
+        if fallen == "unanswered" and "conversation #1." in prompt:
+            raise InsightModelError("unavailable", unavailable=True)
+        return check(prompt)
+
+    monkeypatch.setattr(model, "check", paid)
+    asked = statements.chat_json
+
+    def spending(*args, spend, **kwargs):
+        spend.add(0.25)
+        return asked(*args, **kwargs)
+
+    monkeypatch.setattr(statements, "chat_json", spending)
+    run, _, _ = run_report(
+        report, user, ids(order=6, human=6, refund=6, stock=6), model=model
+    )
+
+    assert run.status == "completed"
+    written = run.result["summary"]
+    assert (written["status"], run.result["report_status"]) == ("complete", "complete")
+    (finding,) = written["findings"]
+    assert finding["detail"] == "The agent asks again for what it was told (#2)."
+    assert [cited["ref"] for cited in finding["refs"]] == [2]
+    assert written["highlights"] == []
+    assert written["checks"]["status"] == (
+        "complete" if fallen == "untrue" else "incomplete"
+    )
+    verdicts = {(s["ref"], s["place"]): s for s in written["checks"]["statements"]}
+    assert verdicts[1, "highlight"]["verdict"] == (
+        "untrue" if fallen == "untrue" else "unchecked"
+    )
+    assert verdicts[1, "highlight"]["said"].startswith("Asked twice")
+    assert verdicts[2, "finding"] == {
+        "ref": 2,
+        "unit_id": finding["refs"][0]["unit_id"],
+        "place": "finding",
+        "verdict": "holds",
+    }
+    # Two examples stand on the front: two calls.
+    assert run.cost_usd == pytest.approx(0.5)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_first_run_groups_by_categories_designed_from_all_statements(
+    report, user, model, loaded
+):
+    """As Topics does: a category with parts, one without, and what fits none
+    of them, which is counted as such and never saved as a category."""
+
+    def drafted(name, subtopics=()):
+        return {"name": name, "description": f"About {name}", "subtopics": subtopics}
+
+    model.designs = [
+        drafted(
+            "Broken Order Service",
+            [drafted(NAMES["order"]), drafted(NAMES["stock"])],
+        ),
+        drafted(NAMES["refund"]),
+    ]
+    run, _, _ = run_report(
+        report, user, ids(order=6, stock=6, refund=6, human=2), model=model
+    )
+
+    # One question for all the statements (and one for what was left), none of
+    # them for a name: nothing is clustered.
+    assert (model.calls["design"], model.calls["name"]) == (1, 0)
+    assert model.calls["organise"] == model.calls["classify"] == 0
+    assert run.result["clustering"] == {
+        "method": "designed",
+        "namer": "builtin",
+        "mode": "discover",
+    }
+    categories = {c["id"]: c for c in run.result["categories"]}
+    shown = {
+        (c["name"], (categories.get(c["parent_id"]) or {}).get("name")): c["stats"][
+            "count"
+        ]
+        for c in categories.values()
+    }
+    assert shown == {
+        ("Broken Order Service", None): 12,
+        (NAMES["order"], "Broken Order Service"): 6,
+        (NAMES["stock"], "Broken Order Service"): 6,
+        (NAMES["refund"], None): 6,
+        # A category without parts has itself below it, shown as one.
+        (NAMES["refund"], NAMES["refund"]): 6,
+        ("Other", None): 2,
+        ("Didn't fit a category", "Other"): 2,
+    }
+    units = units_of(run)
+    assert units["human-0"].category_id == "unmatched-top"
+    assert categories[units["refund-0"].sub_category_id]["name"] == NAMES["refund"]
+
+    # What fitted none is not saved as something to sort into, nor written of.
+    report.refresh_from_db()
+    saved = report.taxonomy
+    assert {t["name"] for t in saved["tops"]} == {
+        "Broken Order Service",
+        NAMES["refund"],
+    }
+    assert {s["name"] for s in saved["subs"]} == {
+        NAMES["order"],
+        NAMES["stock"],
+        NAMES["refund"],
+    }
+    cited = {e["category_id"] for e in run.result["summary"]["examples"]}
+    assert cited and "unmatched" not in cited
+
+    # The next run sorts into them.
+    second, _, _ = run_report(report, user, ids(order=3, refund=3), model=model)
+    assert second.taxonomy_mode == "classify"
+    assert model.calls["design"] == 1
+    assert {c["name"] for c in second.result["categories"]} == {
+        "Broken Order Service",
+        NAMES["order"],
+        NAMES["refund"],
+    }
 
 
 @pytest.mark.django_db(transaction=True)

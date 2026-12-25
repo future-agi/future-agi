@@ -12,7 +12,7 @@ import re
 
 import pytest
 
-from ee.agenthub.insights import billing, facets, llm, summary, units
+from ee.agenthub.insights import billing, facets, llm, statements, summary, units
 from ee.agenthub.insights.facets import backed, included, normalise
 from ee.agenthub.insights.tests import seeded_support as seed
 from tracer.utils import pii_scrubber
@@ -1545,7 +1545,12 @@ class TestReport:
                 "highlights": [{"ref": 1, "title": "Claimed refund"}],
             }
 
+        def holds(system, prompt, **_):
+            said = {"parts": [{"says": "it", "shows": "it", "so": "yes"}], "say": ""}
+            return {"statements": [{"number": n, **said} for n in (1, 2)]}
+
         monkeypatch.setattr(summary, "chat_json", fake)
+        monkeypatch.setattr(statements, "chat_json", holds)
         monkeypatch.setattr(agent, "enabled", lambda: False)
         category = {
             "id": "sub",
@@ -1564,7 +1569,8 @@ class TestReport:
             ],
         }
         run = SimpleNamespace(settings={"question": "q"}, unit="sessions")
-        out = report.write(run, result, [refund, quiet], {}, llm.Spend())
+        contents = {"1": "Order HB-1 shows. Done. I've refunded", "2": "Hello"}
+        out = report.write(run, result, [refund, quiet], contents, llm.Spend())
         assert 'Quote: "Done. I\'ve refunded"' in prompts[0]
         assert out["findings"][0]["evidence"] == [
             {

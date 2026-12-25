@@ -4,6 +4,8 @@ Category settlement uses real PG rows because it rechecks completed-run
 liveness and persists taxonomy under row locks; other pieces are DB-free.
 """
 
+import re
+
 import numpy as np
 import pytest
 
@@ -236,6 +238,8 @@ class TestClustering:
                 }
             return {"name": f"Group {abs(hash(prompt)) % 1000}", "description": "about"}
 
+        # The model designs no categories: they are found by their vectors.
+        monkeypatch.setattr(clustering, "_designed", lambda *_: None)
         monkeypatch.setattr(clustering, "chat_json", fake_chat)
         texts = (
             [f"agent asked for the order number again {i}" for i in range(30)]
@@ -289,6 +293,7 @@ class TestClustering:
                     return {"name": name, "description": "about"}
             return {"name": "Orders", "description": "about"}
 
+        monkeypatch.setattr(clustering, "_designed", lambda *_: None)
         monkeypatch.setattr(clustering, "chat_json", fake_chat)
         items = [clustering.Item(key=text, text=text) for text in texts]
         tops, subs, _ = clustering.discover(items, context="c", spend=llm.Spend())
@@ -300,6 +305,113 @@ class TestClustering:
         # Every item is in one group still, also of the group that went.
         assert sorted([*held["Orders"], *held["Accounts"]]) == sorted(texts)
         assert {top.name: set(top.members) for top in tops} == held
+
+    @pytest.fixture
+    def designed(self, monkeypatch):
+        """The model's designed categories, and where it sorts a statement:
+        into the one its first word names. ``asked`` keeps the statements the
+        design was made from."""
+        from ee.agenthub.topics import choose, design
+
+        asked = {}
+
+        def drafted(name, *parts):
+            subtopics = [drafted(part) for part in parts]
+            return {"name": name, "description": f"{name}.", "subtopics": subtopics}
+
+        def fake_design(system, prompt, **_):
+            asked.setdefault("prompts", []).append(prompt)
+            if "exist already" in prompt:
+                return {"topics": []}
+            return {"topics": [drafted("Code", "Syntax", "Apis"), drafted("Facts")]}
+
+        def by_first_word(listing, statements):
+            return {
+                number: listing.get(text.split()[0], "none")
+                for number, text in re.findall(r"^(\d+)\. (.+)$", statements, re.M)
+            }
+
+        def fake_choose(system, prompt, **_):
+            listing, statements = prompt.split("Statements:\n")
+            topics = re.findall(r"^(T\d+): ([^.]+)\.", listing, re.M)
+            return by_first_word({name: t for t, name in topics}, statements)
+
+        def fake_classify(system, prompt, **_):
+            listing, statements = prompt.split("Statements:\n")
+            subs = re.findall(r'^- "([^"]+)": ([^:]+): ', listing, re.M)
+            names = {name: sub_id for sub_id, name in subs}
+            return {"assignments": by_first_word(names, statements)}
+
+        monkeypatch.setattr(design, "chat_json", fake_design)
+        monkeypatch.setattr(choose, "chat_json", fake_choose)
+        monkeypatch.setattr(clustering, "chat_json", fake_classify)
+        return asked
+
+    def discover(self, counts, **options):
+        items = [
+            clustering.Item(key=f"{word}-{n}", text=f"{word} went wrong {n}")
+            for word, count in counts.items()
+            for n in range(count)
+        ]
+        options = {"question": "Where does it fall short?", **options}
+        return clustering.discover(
+            items, context="Report question: q", spend=llm.Spend(), **options
+        )
+
+    def test_the_categories_are_designed_from_all_statements_at_once(self, designed):
+        counts = {"Syntax": 9, "Apis": 6, "Code": 2, "Facts": 8, "Odd": 1}
+        tops, subs, info = self.discover(counts, silence=False)
+
+        assert info == {"method": "designed", "namer": "builtin"}
+        assert len(designed["prompts"]) == 1
+        assert "26 statements, one per conversation" in designed["prompts"][0]
+        assert '"unobserved"' not in designed["prompts"][0]
+        assert {t.name: len(t.members) for t in tops} == {"Code": 17, "Facts": 8}
+        parent = {t.id: t.name for t in tops}
+        # Each statement is below its category too: what fits none of its
+        # parts beside them, and a category without parts below itself.
+        assert {(parent[s.parent_id], s.name, len(s.members)) for s in subs} == {
+            ("Code", "Syntax", 9),
+            ("Code", "Apis", 6),
+            ("Code", "Other Code", 2),
+            ("Facts", "Facts", 8),
+        }
+        assert {s.level for s in subs} == {2} and {t.level for t in tops} == {1}
+        placed = [key for sub in subs for key in sub.members]
+        assert len(placed) == len(set(placed)) == 25 and "Odd-0" not in placed
+
+    def test_a_large_report_is_designed_from_an_even_sample(
+        self, designed, monkeypatch
+    ):
+        from ee.agenthub.topics import discover
+
+        monkeypatch.setattr(discover, "SAMPLE_SIZE", 40)
+        counts = {"Syntax": 30, "Apis": 30, "Facts": 30, "Odd": 3}
+        tops, subs, _ = self.discover(counts)
+
+        # Every third of 93, from the first to the last.
+        listed = re.findall(r"^- (\w+) went wrong", designed["prompts"][0], re.M)
+        assert (len(listed), set(listed)) == (31, {"Syntax", "Apis", "Facts", "Odd"})
+        assert {s.name: len(s.members) for s in subs} == {
+            "Syntax": 30,
+            "Apis": 30,
+            "Facts": 30,
+        }
+        assert {t.name: len(t.members) for t in tops} == {"Code": 60, "Facts": 30}
+
+    def test_the_agents_names_are_asked_for_its_clusters(self, designed, monkeypatch):
+        from agentic_eval.core.embeddings import serving_client
+
+        monkeypatch.setattr(serving_client, "serving_available", lambda: False)
+        named = []
+
+        def namer(clusters, target):
+            named.extend(clusters)
+            return {"subs": [{"id": c["id"], "name": c["id"]} for c in clusters]}
+
+        _, _, info = self.discover({"Syntax": 9, "Facts": 9}, namer=namer)
+        assert named and info["namer"] == "agent"
+        assert designed == {}
 
     def test_classify_maps_unknown_answers_to_none(self, monkeypatch):
         rooms = []

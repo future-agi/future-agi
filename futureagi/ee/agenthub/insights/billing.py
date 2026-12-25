@@ -42,6 +42,13 @@ TEXT_TOKENS_PER_CHAR = 0.36
 CLASSIFY_TOKENS = (3_000, 800)
 CLASSIFY_BATCH = 20
 REPORT_TOKENS = (30_000, 6_000)
+# The built-in report's statements are checked against the examples they cite
+# (``statements``), each read whole in one call: two reports of 300 real chats
+# cited 14 and 12, at 4,300 to 4,400 tokens in and about 1,000 out. More than
+# reading one took: a report's examples are longer than most.
+CHECK_TOKENS = (4_400, 1_000)
+CHECK_AROUND_TOKENS = 1_700
+CHECKED_EXAMPLES = 14
 ASK_TOKENS = (12_000, 1_600)
 # A draft reads four examples of at most 2,500 characters with its
 # instructions (about 11,500 characters); Cloud's test drafts replied in a
@@ -101,6 +108,13 @@ def read_tokens(
     )
 
 
+def check_tokens(unit_chars=None) -> tuple[int, int]:
+    """Tokens checking what a report says of one example takes, by the length
+    of a typical unit's text."""
+    sent = CHECK_AROUND_TOKENS + int((unit_chars or 0) * TEXT_TOKENS_PER_CHAR)
+    return max(CHECK_TOKENS[0], sent), CHECK_TOKENS[1]
+
+
 def _price(tier: str, tokens: tuple[int, int], models: dict | None = None) -> float:
     """``tokens`` at the price of the model that runs the step: the agent's
     for ``tier`` when the agent runs it (``models``), else this deployment's."""
@@ -135,25 +149,36 @@ def _run_cost(
     classify: float,
     write: float,
     category: float = 0.0,
+    check: float = 0.0,
     saved: bool = False,
 ) -> float:
     batches = -(-max(0, sample_size) // CLASSIFY_BATCH)
     categories = report_categories(sample_size, saved) if category else 0
-    return sample_size * read + batches * classify + write + categories * category
+    checked = min(max(0, sample_size), CHECKED_EXAMPLES)
+    return (
+        sample_size * read
+        + batches * classify
+        + write
+        + categories * category
+        + checked * check
+    )
 
 
 def _step_prices(
     models: dict | None = None, **sizing
-) -> tuple[float, float, float, float]:
+) -> tuple[float, float, float, float, float]:
     # The agent (any contract) reads the units and writes the report, with a
     # part for each category it investigates; classifying into saved
-    # categories is always the built-in engine's.
+    # categories is always the built-in engine's. The agent's verifier is in
+    # its report's tokens; the built-in engine checks the examples it cites.
     agent = bool(sizing.get("contract"))
+    checking = check_tokens(sizing.get("unit_chars"))
     return (
         _price(FAST, read_tokens(**sizing), models),
         _price(FAST, CLASSIFY_TOKENS),
         _price(THINKING, AGENT_REPORT_TOKENS if agent else REPORT_TOKENS, models),
         _price(THINKING, AGENT_CATEGORY_TOKENS, models) if agent else 0.0,
+        0.0 if agent else _price(THINKING, checking, models),
     )
 
 
