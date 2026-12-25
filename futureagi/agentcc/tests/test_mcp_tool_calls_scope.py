@@ -1,6 +1,9 @@
 """Tests for MCP Call log scope filtering parity with MCP Analytics."""
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models import Organization, User
@@ -29,6 +32,7 @@ def _seed_org_admin():
 def test_call_log_scope_matches_analytics_and_rejects_unknown(settings):
     settings.AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED = True
     org, admin = _seed_org_admin()
+    recent = timezone.now() - timedelta(minutes=5)
 
     personal = AgentccToolCall.objects.create(
         organization=org,
@@ -38,6 +42,7 @@ def test_call_log_scope_matches_analytics_and_rejects_unknown(settings):
         tool="gmail.read",
         outcome="success",
         credential_source="personal",
+        started_at=recent,
     )
     workspace = AgentccToolCall.objects.create(
         organization=org,
@@ -47,6 +52,7 @@ def test_call_log_scope_matches_analytics_and_rejects_unknown(settings):
         tool="slack.post",
         outcome="success",
         credential_source="workspace",
+        started_at=recent,
     )
 
     factory = APIRequestFactory()
