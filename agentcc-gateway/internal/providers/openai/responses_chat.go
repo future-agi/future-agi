@@ -17,8 +17,9 @@ import (
 // Chat requests carried over OpenAI's Responses API.
 //
 // Some OpenAI models take function tools on chat completions only with
-// reasoning off: gpt-5.6 answers 400 "Function tools with reasoning_effort are
-// not supported ... use /v1/responses or set reasoning_effort to 'none'".
+// reasoning off, and some never (toolRoutes): gpt-5.6 answers 400 "Function tools
+// with reasoning_effort are not supported ... use /v1/responses or set
+// reasoning_effort to 'none'".
 // The provider's own ChatCompletion and StreamChatCompletion send such a request
 // to /v1/responses instead and translate the answer back, so the model keeps
 // its tools and its reasoning. Deciding there, rather than in each caller,
@@ -26,10 +27,6 @@ import (
 // (with failover, model fallbacks and async jobs), /v1/messages and the GenAI
 // routes that translate into a chat request, scheduled completions, batches and
 // the traffic mirror.
-
-// responsesToolModels are the model families that take function tools on chat
-// completions only with reasoning off.
-var responsesToolModels = []string{"gpt-5.6"}
 
 // ChatNeedsResponses reports whether req must go to the Responses API: the
 // official API is the only upstream that serves both endpoints, and req is one
@@ -39,22 +36,25 @@ func (p *Provider) ChatNeedsResponses(req *models.ChatCompletionRequest) bool {
 }
 
 // NeedsResponses reports whether chat completions refuse req, whatever the
-// host: it carries function tools, for a model that takes them on chat
-// completions only without reasoning, and the caller has not turned reasoning
-// off. A caller who sends reasoning_effort "none" gets tools on chat completions
-// as asked, and a request whose tools are all of another type (custom tools,
-// say) is left on chat completions for the upstream to answer.
+// host: it carries function tools, and the model does not take them there with the
+// reasoning effort that the caller sent or left out (toolRouteOf). Where the model
+// takes them with reasoning_effort "none", a caller who sends that stays on chat
+// completions as asked. A request whose tools are all of another type (custom
+// tools, say) is left on chat completions for the upstream to answer.
 func NeedsResponses(req *models.ChatCompletionRequest) bool {
-	if req == nil || !hasFunctionTool(req.Tools) || reasoningOff(req) {
+	if req == nil || !hasFunctionTool(req.Tools) {
 		return false
 	}
-	model := resolveModelName(req.Model)
-	for _, family := range responsesToolModels {
-		if model == family || strings.HasPrefix(model, family+"-") {
-			return true
-		}
+	switch effort := reasoningEffort(req); toolRouteOf(resolveModelName(req.Model)) {
+	case toolsOnResponses:
+		return true
+	case toolsOnlyWithNone:
+		return effort != effortNone
+	case toolsWithoutEffort:
+		return effort != "" && effort != effortNone
+	default:
+		return false
 	}
-	return false
 }
 
 // hasFunctionTool reports whether tools has a plain function tool, the kind
@@ -74,14 +74,15 @@ func isFunctionTool(t models.Tool) bool {
 	return len(t.Raw) == 0 && (t.Type == "" || t.Type == "function")
 }
 
-// reasoningOff reports whether the caller set reasoning_effort to "none".
-func reasoningOff(req *models.ChatCompletionRequest) bool {
-	raw, ok := req.Extra["reasoning_effort"]
-	if !ok {
-		return false
-	}
+// effortNone is the reasoning effort of a caller who turned reasoning off.
+const effortNone = "none"
+
+// reasoningEffort is the caller's reasoning_effort, "" when it is not sent or not a
+// string.
+func reasoningEffort(req *models.ChatCompletionRequest) string {
 	var effort string
-	return json.Unmarshal(raw, &effort) == nil && effort == "none"
+	_ = json.Unmarshal(req.Extra["reasoning_effort"], &effort)
+	return effort
 }
 
 // ChatCompletionViaResponses serves a chat request on the Responses API.
@@ -335,11 +336,8 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 			out.ParallelToolCalls = &parallel
 		}
 	}
-	if raw, ok := req.Extra["reasoning_effort"]; ok {
-		var effort string
-		if json.Unmarshal(raw, &effort) == nil && effort != "" {
-			out.Reasoning = &responsesReasoning{Effort: effort}
-		}
+	if effort := reasoningEffort(req); effort != "" {
+		out.Reasoning = &responsesReasoning{Effort: effort}
 	}
 	if raw, ok := req.Extra["store"]; ok {
 		var store bool
@@ -396,8 +394,7 @@ func logResponsesDrops(req *models.ChatCompletionRequest) {
 }
 
 // unsupportedOverResponses is the 400 for a request that must go over the
-// Responses API but carries something only chat completions can take. With
-// reasoning_effort "none" the request stays on chat completions as sent.
+// Responses API but carries something only chat completions can take.
 func unsupportedOverResponses(what string) *models.APIError {
 	return models.ErrBadRequest(unsupportedCode, unsupportedOverResponsesMessage(what))
 }
@@ -414,9 +411,10 @@ func unsupportedOverResponsesMessage(what string) string {
 const unsupportedCode = "unsupported_over_responses"
 
 // overResponsesRemedy is the advice for a request the Responses route cannot
-// carry, for the route the caller used.
+// carry, for the route the caller used. With reasoning_effort "none" most models
+// keep the request on chat completions as sent.
 func overResponsesRemedy(req *models.ChatCompletionRequest) string {
-	if req.TranslatedFrom != "" {
+	if req.TranslatedFrom != "" || toolRouteOf(resolveModelName(req.Model)) == toolsOnResponses {
 		return " Remove it from the request, or send it without function tools."
 	}
 	return ` Remove it, or set reasoning_effort to "none" to keep the request on chat completions.`

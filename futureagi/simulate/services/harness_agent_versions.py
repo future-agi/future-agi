@@ -4255,13 +4255,13 @@ def retry_preflight(version: AgentVersion) -> bool:
             duplicate = _live_duplicate(runtime)
             if duplicate is not None:
                 raise _duplicate(duplicate)
-            if isinstance(runtime.preflight_report, Mapping):
-                runtime.preflight_report = {
-                    name: value
-                    for name, value in runtime.preflight_report.items()
-                    if name not in _ATTEMPT_REPORT_KEYS
-                }
-                update_fields.append("preflight_report")
+        if isinstance(runtime.preflight_report, Mapping):
+            runtime.preflight_report = {
+                name: value
+                for name, value in runtime.preflight_report.items()
+                if name not in _ATTEMPT_REPORT_KEYS
+            }
+            update_fields.append("preflight_report")
         try:
             with transaction.atomic():
                 runtime.save(update_fields=update_fields)

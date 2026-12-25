@@ -99,6 +99,13 @@ func (g *BlocklistGuardrail) remediateRequestMessages(ctx context.Context, messa
 		if mutated {
 			messages[i].Content = updated
 		}
+		guardrails.RewriteCallArguments(ctx, &messages[i], func(text string, again bool) string {
+			replaced, found := g.detectAndReplaceText(ctx, text, rem, matchedIdx)
+			if !again {
+				spans = append(spans, found...)
+			}
+			return replaced
+		})
 	}
 	return collectMatchedPatterns(g.patterns, matchedIdx), spans
 }

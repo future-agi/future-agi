@@ -298,6 +298,19 @@ const UsersView = ({
     setStoreHasFilters(true);
   }, [finalFilters]);
 
+  const resetUserFilters = useCallback(() => {
+    setExtraFilters([]);
+    setCompareExtraFilters([]);
+  }, []);
+
+  const prevObserveIdRef = useRef(observeId);
+  useEffect(() => {
+    if (prevObserveIdRef.current !== observeId) {
+      prevObserveIdRef.current = observeId;
+      resetUserFilters();
+    }
+  }, [observeId, resetUserFilters]);
+
   // Must live after finalFilters so the export button sees the current filter set.
   // search + sort ride along too, so the CSV matches a searched/sorted grid.
   useEffect(() => {
@@ -308,8 +321,16 @@ const UsersView = ({
       searchUsers: searchQuery,
       sortUsers: sortParams,
       refreshData: refreshUsers,
+      resetFilters: resetUserFilters,
     }));
-  }, [refreshUsers, finalFilters, searchQuery, sortParams, setHeaderConfig]);
+  }, [
+    refreshUsers,
+    finalFilters,
+    searchQuery,
+    sortParams,
+    resetUserFilters,
+    setHeaderConfig,
+  ]);
 
   // Saved-view api — populates a ref the parent UsersPageTabBar drives.
   const getConfig = useCallback(() => {

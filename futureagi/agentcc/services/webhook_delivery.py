@@ -8,7 +8,6 @@ from concurrent.futures import (
     FIRST_COMPLETED,
     Future,
     ThreadPoolExecutor,
-    as_completed,
     wait,
 )
 from contextlib import suppress
@@ -18,6 +17,7 @@ from urllib.parse import urljoin
 
 import requests as http_requests
 import structlog
+from django.core.cache import cache
 from django.db import close_old_connections, connection
 from django.db.models import F, Q, Window
 from django.db.models.functions import Random, RowNumber
@@ -67,10 +67,26 @@ RUN_SEND_SECONDS = 90
 # are for one organization, so its slow receivers leave room for the others.
 MAX_OPEN_POSTS = 12
 MAX_OPEN_POSTS_PER_ORG = 4
-# At most this many of the 12 are for webhooks whose last answer did not come in
-# time. Each of those takes its place for up to TOTAL_POST_SECONDS, in every run,
-# so many of them would leave no place for the others.
-MAX_OPEN_POSTS_TO_SILENT = 6
+# A POST that fails after at least this long is a slow failure: it held its place
+# for up to TOTAL_POST_SECONDS and brought nothing.
+SLOW_POST_SECONDS = 5
+# The most POSTs that are open to the slow webhooks, and to those with this many slow
+# failures in a row or more. So the webhooks that work keep half of the places, and
+# URLs that never answer leave some of the other half to those that work again.
+# In one organization the row alone decides, from the first failure on.
+SLOW_LIMITS = (
+    # in a row, open, open for one organization
+    (1, 6, 3),
+    (5, 4, 2),
+)
+# A slow webhook is one with a slow failure in SLOW_LATELY_SECONDS and one in
+# SLOW_ONE_IN or more among its last SLOW_LOOKS_BACK POSTs.
+SLOW_LOOKS_BACK = 16
+SLOW_ONE_IN = 4
+SLOW_LATELY_SECONDS = 10 * 60
+# The slow failures of a webhook that gets no event for this long are forgotten.
+# They are only kept in the cache: without it a run knows those it saw itself.
+SLOW_FOR_SECONDS = 24 * 60 * 60
 # While a POST is open, the run looks for newly due events this often: the next
 # scheduled run only starts when this one has ended.
 LOOK_AGAIN_SECONDS = 5
@@ -80,6 +96,7 @@ MAX_EVENTS_PER_LOOK = 500
 MAX_EVENTS_PER_LOOK_AND_WEBHOOK = 20
 # After an error a run tries this long to store the answers it has.
 STORE_AGAIN_SECONDS = 10
+
 
 REQUEST_TIMEOUT_ERROR = "webhook_request_timeout"
 
@@ -261,6 +278,16 @@ def _post(url, body, headers):
         http.close()
 
 
+def _timed_post(url, body, headers):
+    """What _post returned or raised, and the seconds it took."""
+    started = time.monotonic()
+    try:
+        answer = _post(url, body, headers)
+    except Exception as exc:  # noqa: BLE001 - the run's own thread looks at it
+        answer = exc
+    return answer, time.monotonic() - started
+
+
 def _failed_attempt(event, error, backoff):
     """Count a failed attempt: due again after ``backoff``, or given up."""
     event.attempts += 1
@@ -317,6 +344,83 @@ def _backoff(event):
     return timedelta(seconds=30 * 2**event.attempts)
 
 
+def _slow_key(webhook_id):
+    return f"agentcc_webhook_slow_failures:{webhook_id}"
+
+
+class _SlowFailures:
+    """Which of each webhook's last SLOW_LOOKS_BACK POSTs were slow failures, and
+    when the last one was.
+
+    A webhook that ends one request late now and then is not a slow one, however
+    often it gets events: a quarter of its last POSTs have to be. The runs share this
+    in the cache. It only decides who goes first: after an error of the cache a run
+    goes on with what it saw and asks no more."""
+
+    _SLOW, _OTHER = "x", "."
+
+    def __init__(self):
+        # By webhook: a letter for each POST, the newest last, and when the last
+        # slow failure ended.
+        self._known: dict[Any, tuple[str, float]] = {}
+        self._changed: set[Any] = set()
+        self.cache_is_away = False
+
+    def in_a_row(self, webhook_id):
+        posts, _ = self._known.get(webhook_id, ("", 0))
+        return len(posts) - len(posts.rstrip(self._SLOW))
+
+    def of(self, webhook_id):
+        """Those in a row when they are many, else 1 for a slow webhook and 0 for
+        any other."""
+        in_a_row = self.in_a_row(webhook_id)
+        if in_a_row >= SLOW_LIMITS[-1][0]:
+            return in_a_row
+        posts, last = self._known.get(webhook_id, ("", 0))
+        often = 0 < len(posts) <= posts.count(self._SLOW) * SLOW_ONE_IN
+        lately = timezone.now().timestamp() - last < SLOW_LATELY_SECONDS
+        return int(often and lately)
+
+    def count(self, webhook_id, slow_failure):
+        known = posts, last = self._known.get(webhook_id, ("", 0))
+        posts += self._SLOW if slow_failure else self._OTHER
+        if slow_failure:
+            last = timezone.now().timestamp()
+        self._known[webhook_id] = posts[-SLOW_LOOKS_BACK:], last
+        # So one that always works is written to the cache a few times only.
+        if self._known[webhook_id] != known:
+            self._changed.add(webhook_id)
+
+    def read(self, webhook_ids):
+        keys = {pk: _slow_key(pk) for pk in webhook_ids}
+        kept = self._ask("get_many", keys.values())
+        if kept is not None:
+            for pk, key in keys.items():
+                self._known[pk] = tuple(kept.get(key, ("", 0)))
+
+    def assume(self, webhook_ids):
+        """Take webhooks of which nothing is known for slow ones."""
+        for pk in webhook_ids:
+            if pk not in self._known:
+                self._known[pk] = self._SLOW, timezone.now().timestamp()
+
+    def keep(self):
+        changed = {_slow_key(pk): self._known[pk] for pk in self._changed}
+        self._changed.clear()
+        if changed:
+            self._ask("set_many", changed, SLOW_FOR_SECONDS)
+
+    def _ask(self, call, *args):
+        if self.cache_is_away:
+            return None
+        try:
+            return getattr(cache, call)(*args)
+        except Exception as exc:  # noqa: BLE001 - it only decides who goes first
+            self.cache_is_away = True
+            logger.warning("webhook_slow_failures_unavailable", error=str(exc))
+            return None
+
+
 class _Senders:
     """Posts the due events of one ``deliver_webhook_events`` call side by side.
 
@@ -337,13 +441,14 @@ class _Senders:
         # How many events of each webhook this call has claimed.
         self._claimed: Counter = Counter()
         self._open: dict[Future, tuple[AgentccWebhookEvent, Any]] = {}
-        # The attempts that ended and are not stored yet.
+        # The attempts that ended and are not stored yet, and after an error
+        # those that could not be stored.
         self._ended: deque[tuple[AgentccWebhookEvent, Any]] = deque()
+        self._not_stored: deque[tuple[AgentccWebhookEvent, Any]] = deque()
         # Webhooks whose URL did not answer, did not resolve or was refused in
         # this call: their other events wait for the next one.
         self._unreachable: set[Any] = set()
-        # Webhooks with an event that waits because no answer came in time.
-        self._silent: set[Any] = set()
+        self._slow_failures = _SlowFailures()
         self.delivered = 0
         self.failed = 0
 
@@ -380,13 +485,18 @@ class _Senders:
                 self._read(due.filter(webhook_id__in=sent_all))
         if look_at_all or not (self._open or self._waiting):
             self._looked_at = now
-            self._silent = set(
-                _pending_events()
-                .filter(last_error=REQUEST_TIMEOUT_ERROR)
-                .values_list("webhook_id", flat=True)
-                .distinct()
-            )
             self._read(due.exclude(webhook_id__in=self._busy()))
+            self._slow_failures.read(self._waiting)
+            if self._slow_failures.cache_is_away:
+                self._slow_failures.assume(
+                    self._queryset.filter(
+                        webhook_id__in=list(self._waiting),
+                        last_error=REQUEST_TIMEOUT_ERROR,
+                    )
+                    .order_by()
+                    .values_list("webhook_id", flat=True)
+                    .distinct()
+                )
         return bool(self._waiting)
 
     def _read(self, due):
@@ -401,28 +511,48 @@ class _Senders:
 
     def start(self):
         """Open a POST for every waiting webhook that may have one now."""
+        may_open = self._who_may_open()
         for webhook_id in list(self._waiting):
             if len(self._open) >= MAX_OPEN_POSTS:
                 return
-            if not self._may_open(webhook_id):
+            if not may_open(webhook_id):
                 continue
             events = self._waiting.pop(webhook_id)
             while events and webhook_id not in self._unreachable:
                 if self._open_post(events.popleft()):
+                    may_open = self._who_may_open()
                     break
             if events and webhook_id not in self._unreachable:
                 self._waiting[webhook_id] = events
 
-    def _may_open(self, webhook_id):
-        org_id = self._waiting[webhook_id][0].organization_id
-        open_events = [event for event, _ in self._open.values()]
-        of_org = sum(event.organization_id == org_id for event in open_events)
-        silent = sum(event.webhook_id in self._silent for event in open_events)
-        return (
-            of_org < MAX_OPEN_POSTS_PER_ORG
-            and (webhook_id not in self._silent or silent < MAX_OPEN_POSTS_TO_SILENT)
-            and all(event.webhook_id != webhook_id for event in open_events)
-        )
+    def _who_may_open(self):
+        """Says of a waiting webhook whether it may have a POST beside those that are
+        open now. They are counted once: many webhooks can wait."""
+        of, in_a_row = self._slow_failures.of, self._slow_failures.in_a_row
+        open_ids: set[Any] = set()
+        of_org: Counter = Counter()
+        slow: Counter = Counter()
+        slow_of_org: Counter = Counter()
+        for event, _ in self._open.values():
+            pk, org_id = event.webhook_id, event.organization_id
+            open_ids.add(pk)
+            of_org[org_id] += 1
+            for at_least, _limit, _limit_of_org in SLOW_LIMITS:
+                slow[at_least] += of(pk) >= at_least
+                slow_of_org[org_id, at_least] += in_a_row(pk) >= at_least
+
+        def may_open(webhook_id):
+            org_id = self._waiting[webhook_id][0].organization_id
+            if webhook_id in open_ids or of_org[org_id] >= MAX_OPEN_POSTS_PER_ORG:
+                return False
+            many, row = of(webhook_id), in_a_row(webhook_id)
+            return all(
+                (many < at_least or slow[at_least] < limit)
+                and (row < at_least or slow_of_org[org_id, at_least] < limit_of_org)
+                for at_least, limit, limit_of_org in SLOW_LIMITS
+            )
+
+        return may_open
 
     def _open_post(self, event):
         """Claim ``event`` and open its POST. False when it gets none."""
@@ -451,7 +581,8 @@ class _Senders:
             return False
         # The pool takes nothing more once the process stops: the error ends the
         # run, and the event is due again when its claim ends.
-        self._open[self._pool.submit(_post, webhook.url, body, headers)] = event, lease
+        post = self._pool.submit(_timed_post, webhook.url, body, headers)
+        self._open[post] = event, lease
         return True
 
     def _failed_with(self, event, exc):
@@ -469,14 +600,22 @@ class _Senders:
         while self._ended:
             self._store(*self._ended[0])
             self._ended.popleft()
+        self._slow_failures.keep()
 
     def _end(self, post):
         event, lease = self._open.pop(post)
+        answer, seconds = post.result()
         try:
-            _answered_with(event, post.result())
+            if isinstance(answer, Exception):
+                raise answer
+            _answered_with(event, answer)
         except Exception as exc:  # noqa: BLE001 - one event never ends the run
             self._failed_with(event, exc)
         self._ended.append((event, lease))
+        failed = event.status != AgentccWebhookEvent.DELIVERED
+        self._slow_failures.count(
+            event.webhook_id, failed and seconds >= SLOW_POST_SECONDS
+        )
 
     def _store(self, event, lease):
         _record_attempt(event, lease)
@@ -489,32 +628,41 @@ class _Senders:
         """Store the result of every POST that ended or is still open. An event
         without a stored result is sent again, though its receiver has it."""
         self._store_what_can_be_stored()
-        for post in as_completed(list(self._open)):
-            # The first error is the one that is passed on.
-            with suppress(BaseException):
-                self._end(post)
+        while self._open:
+            done, _ = wait(self._open, return_when=FIRST_COMPLETED)
+            for post in done:
+                # The first error is the one that is passed on.
+                with suppress(BaseException):
+                    self._end(post)
             self._store_what_can_be_stored()
         give_up = time.monotonic() + STORE_AGAIN_SECONDS
-        while self._ended and time.monotonic() < give_up:
+        while self._not_stored and time.monotonic() < give_up:
             time.sleep(1)
             self._store_what_can_be_stored()
-        for event, _ in self._ended:
+        for event, _ in self._not_stored:
             logger.error("webhook_event_result_not_stored", event_id=str(event.id))
 
     def _store_what_can_be_stored(self):
-        """Store the results in turn, up to one that cannot be stored: it is
-        the last one the next time, so it holds back no other."""
+        """Try once to store each answer, those that were refused before last.
+        After a second the others wait for the next time: the database may hang."""
+        until = time.monotonic() + 1
+        self._ended.extend(self._not_stored)
+        self._not_stored.clear()
         while self._ended:
+            event, lease = self._ended.popleft()
             try:
                 # The error may have been the end of the database connection.
                 if not connection.in_atomic_block:
                     close_old_connections()
-                self._store(*self._ended[0])
+                self._store(event, lease)
             except Exception as exc:  # noqa: BLE001 - the first error is passed on
-                logger.warning("webhook_event_result_waits", error=str(exc))
-                self._ended.rotate(-1)
-                return
-            self._ended.popleft()
+                logger.warning(
+                    "webhook_event_result_waits", event_id=str(event.id), error=str(exc)
+                )
+                self._not_stored.append((event, lease))
+            if time.monotonic() >= until:
+                self._not_stored.extendleft(reversed(self._ended))
+                self._ended.clear()
 
 
 def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=None):

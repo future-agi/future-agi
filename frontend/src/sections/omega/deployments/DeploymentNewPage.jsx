@@ -284,6 +284,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             replicaLimit={replicaLimit}
             grandfatheredMaxReplicas={existingMaxReplicas}
             replicaFiles={replicaFiles}
+            hostOnly={base?.hostOnly}
             nameLocked={Boolean(linked)}
             existing={existing}
             lookup={lookup}

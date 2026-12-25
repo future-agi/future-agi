@@ -134,6 +134,7 @@ import {
   DISTRIBUTION_CHART_TYPE,
   buildDistributionQueryConfig,
   escapeHtml,
+  formatUtcBucketTimestamp,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAggColumnLabel,
@@ -4758,7 +4759,7 @@ function WidgetEditorBody() {
             labels: {
               show: axisConfig.xAxis.visible,
               style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-              datetimeUTC: false,
+              datetimeUTC: true,
               datetimeFormatter: {
                 year: "MMMM",
                 month: "MMMM",
@@ -4939,7 +4940,9 @@ function WidgetEditorBody() {
                   ? series[seriesIndex]?.[dataPointIndex - 1]
                   : null;
               const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
-              const dateStr = ts ? format(new Date(ts), "MMM dd, yyyy") : "";
+              const dateStr = ts
+                ? formatUtcBucketTimestamp(ts, "MMM dd, yyyy")
+                : "";
               const fmtVal = formatVal(val);
               const bg = theme.palette.background.paper;
               const border = theme.palette.divider;
@@ -5529,7 +5532,7 @@ function WidgetEditorBody() {
                 ...(previewSeries[0]?.data || []).map((pt) =>
                   isDistributionChart
                     ? pt.x
-                    : format(new Date(pt.x), "yyyy-MM-dd"),
+                    : formatUtcBucketTimestamp(pt.x, "yyyy-MM-dd"),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -5570,7 +5573,7 @@ function WidgetEditorBody() {
                 ...(previewSeries[0]?.data || []).map((pt) =>
                   isDistributionChart
                     ? pt.x
-                    : format(new Date(pt.x), "yyyy-MM-dd"),
+                    : formatUtcBucketTimestamp(pt.x, "yyyy-MM-dd"),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -6522,7 +6525,10 @@ function WidgetEditorBody() {
                                           whiteSpace: "nowrap",
                                         }}
                                       >
-                                        {format(new Date(pt.x), dateFmt)}
+                                        {formatUtcBucketTimestamp(
+                                          pt.x,
+                                          dateFmt,
+                                        )}
                                       </td>
                                       {chartSeries.map((s, si) => {
                                         const val = s.data[ri]?.y;

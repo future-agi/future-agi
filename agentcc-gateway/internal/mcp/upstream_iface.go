@@ -133,6 +133,8 @@ func (l *legacyClient) GetPrompt(ctx context.Context, name string, args json.Raw
 
 func (l *legacyClient) Healthy() bool { return l.c.Healthy() }
 
+func (l *legacyClient) Fault() error { return l.c.Fault() }
+
 func (l *legacyClient) Close() error { return l.c.Close() }
 
 // decodeArgs decodes a raw arguments object; empty or null leaves v unset.

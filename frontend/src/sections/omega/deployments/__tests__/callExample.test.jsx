@@ -69,9 +69,35 @@ describe("An example call", () => {
       screen.getByRole("button", { name: "Copy example call" }),
     );
     vi.unstubAllGlobals();
-    expect(screen.getByLabelText("example call").textContent).toBe(
-      call("triage"),
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith(call("triage"));
+  });
+
+  // Its answer to a call with the token alone is 401.
+  it("has the second header for a project with a sign-in of its own", () => {
+    const revisions = (customAuth) => [
+      revisionView(2, { status: "live", entries: ENTRIES, customAuth }),
+    ];
+    const { unmount } = renderDeployments(
+      <CallExample deployment={agent({ revisions: revisions({ declared: true }) })} />,
+      { api: fakeApi() },
     );
+    const card = screen.getByTestId("deployment-call-example");
+    expect(card).toHaveTextContent("put what it asks for into PROJECT_SIGN_IN");
+    expect(within(card).getByLabelText("example call").textContent).toContain(
+      '  -H "X-Omega-Project-Authorization: $PROJECT_SIGN_IN" \\\n',
+    );
+    unmount();
+    for (const customAuth of [{ declared: false }, undefined]) {
+      const view = renderDeployments(
+        <CallExample deployment={agent({ revisions: revisions(customAuth) })} />,
+        { api: fakeApi() },
+      );
+      expect(
+        screen.getByTestId("deployment-call-example"),
+      ).not.toHaveTextContent(/sign-in of its own|PROJECT_SIGN_IN/);
+      view.unmount();
+    }
   });
 
   it("says who can reach an address that only its own machine has", () => {
@@ -88,6 +114,8 @@ describe("An example call", () => {
     const card = screen.getByTestId("deployment-call-example");
     expect(card).toHaveTextContent("Reachable from the deployment host only.");
     expect(card).toHaveTextContent("'http://127.0.0.1:55408/studio/v1/runs'");
+    // Access keys work only at a public address.
+    expect(card).not.toHaveTextContent("access keys");
   });
 
   it.each([
@@ -117,5 +145,22 @@ describe("An example call", () => {
       expect(within(card).getByText(url)).toBeInTheDocument();
     // Both answer 404 on every agent.
     expect(card).not.toHaveTextContent(/\/invoke|agent\.json/);
+  });
+
+  it("is not offered in the settings while the agent answers no calls", async () => {
+    renderDeployments(
+      <DeploymentEnvSecretsPane
+        deployment={agent({ suspended: { at: "2026-12-24T09:00:00Z" } })}
+      />,
+      {
+        api: fakeApi(),
+        route: `/dashboard/deployments/${ID}/settings?section=access`,
+      },
+    );
+    const card = await screen.findByTestId("settings-api-guides");
+    expect(card).toHaveTextContent(
+      "It answers no calls now. An example call shows here while it runs.",
+    );
+    expect(card).not.toHaveTextContent("curl");
   });
 });

@@ -6,7 +6,7 @@ import Typography from "@mui/material/Typography";
 
 import Section from "src/components/section";
 
-import { callExample, liveEntries } from "../lib/callExample";
+import { callExample, callWords, liveEntries } from "../lib/callExample";
 import { servingRevision } from "../lib/deploymentStatus";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
 import CopyField from "./CopyField";
@@ -14,8 +14,8 @@ import CopyField from "./CopyField";
 const FAILED = "Couldn't copy. Select the text and copy it by hand.";
 
 /**
- * How to call the agent that serves: a whole call to copy, in which only the
- * access token is missing. Nothing without an address or a live revision.
+ * How to call the agent that serves: a whole call to copy, in which only what
+ * the reader has to put in is missing. Nothing without an address or a live revision.
  */
 export default function CallExample({ deployment }) {
   const entries = liveEntries(deployment);
@@ -32,8 +32,7 @@ export default function CallExample({ deployment }) {
       data-testid="deployment-call-example"
     >
       <Typography typography="s2" color="text.secondary" sx={{ mb: 1.5 }}>
-        Put its access token or one of its access keys into ACCESS_TOKEN, and
-        your own input into the last line: the project decides what it takes.
+        {callWords(deployment)}
         {isHostOnly(deployment) && ` ${hostOnlyNote(deployment)}`}
       </Typography>
       {entries.length > 1 && (

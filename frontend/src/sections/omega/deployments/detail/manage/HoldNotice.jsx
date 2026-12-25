@@ -9,9 +9,9 @@ import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 import { isBusy, relativeTime } from "../../lib/format";
 import {
   deleteFailureOf,
+  hasRunSince,
   holdFailureOf,
   holdOf,
-  mayBeGone,
   restsAtZero,
   runsWhileStopped,
   startWaitOf,
@@ -38,12 +38,14 @@ function leftOf(hold, deployment) {
       "It answers no calls, and part of it may be gone already.",
       Number.isSafeInteger(deployment.liveRevision) && RESTART_SHOWS,
     );
-  if (hold?.kind === "paused")
+  if (hold?.kind === "paused" && !hasRunSince(deployment))
     return "Part of it may be gone already, so it may not start again.";
-  if (!hold && restsAtZero(deployment) && !isBusy(deployment.status))
-    return mayBeGone(deployment)
-      ? `It is asleep, and part of it may be gone already, so the next call may not start it. ${RESTART_SHOWS}`
-      : "It has run since then, but part of what belongs to it may be gone already.";
+  const isResting =
+    !hold && restsAtZero(deployment) && !isBusy(deployment.status);
+  if ((isResting || hold?.kind === "paused") && hasRunSince(deployment))
+    return "It has run since then, but part of what belongs to it may be gone already.";
+  if (isResting)
+    return `It is asleep, and part of it may be gone already, so the next call may not start it. ${RESTART_SHOWS}`;
   return !hold && deployment.health?.status === "ok"
     ? "The agent still runs, but part of what belongs to it may be gone already."
     : "Part of it may be gone already.";

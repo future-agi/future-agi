@@ -159,9 +159,12 @@ export function deleteFailureOf(deployment) {
  * a restart too. A copy that went to rest later is no sign: EE gives the same
  * time to one whose start it refused before it began.
  */
-function hasRunSince({ deletion, revisions }) {
-  const failedAt = Date.parse(deletion.completedAt);
-  return revisions.some(({ liveAt }) => Date.parse(liveAt) > failedAt);
+export function hasRunSince({ deletion, revisions }) {
+  const failedAt = Date.parse(deletion?.completedAt);
+  return (
+    Array.isArray(revisions) &&
+    revisions.some(({ liveAt }) => Date.parse(liveAt) > failedAt)
+  );
 }
 
 /**

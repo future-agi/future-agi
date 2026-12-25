@@ -91,6 +91,14 @@ const DRAFT_EXAMPLES = 5;
 const PREVIEW_EXAMPLES = 3;
 const SMALL_POPULATION = 20;
 
+function formatDraftExamplesNote(examplesRead) {
+  const count = examplesRead ?? DRAFT_EXAMPLES;
+  if (count === 0) {
+    return "None of the sampled examples could be read, so this draft is generic. Review the fields before running.";
+  }
+  return `Drafted from ${count} real example${count === 1 ? "" : "s"}. Review the fields before running.`;
+}
+
 function initialDraft(seed, initialLens) {
   const lensKey = seed?.question
     ? "custom"
@@ -1148,8 +1156,7 @@ export default function NewReport({
                 color="text.secondary"
                 sx={{ display: "block", mt: 1 }}
               >
-                Drafted from {draftState.data?.examples_read || DRAFT_EXAMPLES}{" "}
-                real examples. Review the fields before running.
+                {formatDraftExamplesNote(draftState.data?.examples_read)}
               </Typography>
             ) : !tuneOpen &&
               draft.agentDescription &&

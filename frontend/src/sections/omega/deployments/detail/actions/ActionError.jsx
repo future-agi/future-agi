@@ -25,7 +25,7 @@ export default function ActionError({
         variant="outlined"
         data-testid="action-error"
         action={
-          problem.refresh ? (
+          problem.refresh && onRefresh ? (
             <Button color="inherit" size="small" onClick={onRefresh}>
               Refresh
             </Button>
@@ -41,7 +41,7 @@ export default function ActionError({
     );
   const conflict = isConflict(error, kind);
   // Something else runs: the deployment read again shows what, and how far.
-  const refresh = conflict || error.code === "deployment_busy";
+  const refresh = onRefresh && (conflict || error.code === "deployment_busy");
   return (
     <Alert
       severity="error"
@@ -80,5 +80,6 @@ ActionError.propTypes = {
   /** The choice of a second copy is on screen. */
   canSwitchOff: PropTypes.bool,
   onRetry: PropTypes.func,
+  /** Without it no Refresh is offered. */
   onRefresh: PropTypes.func,
 };

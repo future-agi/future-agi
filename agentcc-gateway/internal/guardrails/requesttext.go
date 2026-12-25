@@ -178,6 +178,36 @@ func RewriteArguments(ctx context.Context, arguments string, f func(ArgumentText
 	return b.String(), true
 }
 
+// RewriteCallArguments rewrites each text of the arguments of msg's calls with
+// f, a check's rewrite of a text. f reads a member as "key: value", as
+// ArgumentText.Text gives it, and again (again is true) its key and its value
+// alone when what it rewrites is not only in the value.
+func RewriteCallArguments(ctx context.Context, msg *models.Message, f func(text string, again bool) string) {
+	for _, call := range msg.FunctionCalls() {
+		call.Arguments, _ = RewriteArguments(ctx, call.Arguments, func(t ArgumentText) ArgumentText {
+			text := t.Text()
+			out := f(text, false)
+			if out == text {
+				return t
+			}
+			if !t.HasValue {
+				t.Key = out
+				return t
+			}
+			if value, ok := strings.CutPrefix(out, strings.TrimSuffix(text, t.Value)); ok {
+				t.Value = value
+				return t
+			}
+			t.Key, t.Value = f(t.Key, true), f(t.Value, true)
+			// A match that runs from the key into the value takes the value.
+			if left := t.Text(); f(left, true) != left {
+				t.Value = out
+			}
+			return t
+		})
+	}
+}
+
 // UnreadableArguments says why the checks cannot read the arguments of a
 // tool call in req: they are nested deeper than MaxArgumentsDepth. It is ""
 // when every tool call's arguments can be read, and when ctx ends first.
