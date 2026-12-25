@@ -54,7 +54,7 @@ function open(start, parts = []) {
 }
 const STEPS = [
   "mkdir first-agent && tar -xzf first-agent-1.0.0.tar.gz -C first-agent --strip-components=1 && cd first-agent",
-  `npm install "${CORE}"`,
+  `npm install --no-package-lock "${CORE}"`,
   "node main.mjs",
 ];
 
@@ -67,6 +67,7 @@ describe("the page says how the downloaded files start", () => {
     expect(box).toHaveTextContent(
       "You need Node.js 22.18 or newer. The second line installs the packages that the files import. Runs without a key.",
     );
+    expect(box).toHaveTextContent("On Windows use Git Bash or WSL.");
     for (const line of STEPS)
       expect(within(box).getByTestId("hub-start-steps")).toHaveTextContent(line);
     expect(screen.getByTestId("hub-try")).toContainElement(box);
@@ -108,13 +109,17 @@ describe("the page says how the downloaded files start", () => {
 });
 
 describe("the lines", () => {
+  it("each start only when the one before went well", () => {
+    expect(startSteps("first-agent", "1.0.0", START)).toBe(STEPS.join(" &&\n"));
+  });
+
   it("leave the install out when nothing is imported", () => {
     expect(startSteps("a", "1.0.0", { ...START, packages: [] }).split("\n")).toHaveLength(2);
     expect(startSteps("a", "1.0.0", { ...START, packages: [CORE, "tsx"] })).toContain(
-      `npm install "${CORE}" tsx`,
+      `npm install --no-package-lock "${CORE}" tsx`,
     );
     expect(startSteps("a", "1.0.0", { ...START, chromium: true }).split("\n")[2]).toBe(
-      "npx playwright install chromium",
+      "npx playwright install chromium &&",
     );
   });
 

@@ -46,7 +46,7 @@ export default function StartSteps({ name, version, start, keyless }) {
             {`You need Node.js ${start.node} or newer.${start.packages?.length ? " The second line installs the packages that the files import." : ""}${keyless ? ` ${keyless}` : ""}`}
           </Typography>
           <Typography typography="s2" color="text.secondary">
-            In the folder with the downloaded file, run:
+            {`In the folder with the downloaded file, run these lines. On Windows use Git Bash or WSL.${start.chromium ? " On Linux Chromium can also need system libraries: npx playwright install-deps chromium." : ""}`}
           </Typography>
           <CopyCommand
             text={steps}
