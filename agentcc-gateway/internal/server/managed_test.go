@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -46,6 +47,7 @@ type recordingUpstream struct {
 	providerPrefs []json.RawMessage
 	modalities    [][]string
 	maxTokens     []int        // the output limit each call carried, 0 for none
+	body          string       // of the last call, as sent
 	status        atomic.Int32 // non-zero: reply with this status
 	failFor       sync.Map     // model → status to reply with for that model
 	noUsage       atomic.Bool  // streams end without a usage chunk
@@ -78,6 +80,12 @@ func (u *recordingUpstream) lastModel() string {
 	return u.models[len(u.models)-1]
 }
 
+func (u *recordingUpstream) lastBody() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.body
+}
+
 func startRecordingUpstream(t *testing.T) *recordingUpstream {
 	t.Helper()
 	u := &recordingUpstream{}
@@ -87,8 +95,11 @@ func startRecordingUpstream(t *testing.T) *recordingUpstream {
 			return
 		}
 		var req models.ChatCompletionRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &req)
+		r.Body = io.NopCloser(bytes.NewReader(raw)) // for a script
 		u.mu.Lock()
+		u.body = string(raw)
 		u.models = append(u.models, req.Model)
 		u.auths = append(u.auths, r.Header.Get("Authorization"))
 		u.providerPrefs = append(u.providerPrefs, req.Extra["provider"])
