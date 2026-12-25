@@ -358,7 +358,7 @@ describe("eventRoles", () => {
       expect(roles.get(ID)).toMatchObject({ explanationId: "later" });
       expect(noEffectChanges([landed], roles, null)).toEqual([]);
       expect(looseChanges([landed], roles, null)).toEqual([landed]);
-      expect(changeRow(landed, roles, true).role).toBe("Not checked");
+      expect(changeRow(landed, roles, true).role).toBe("Possible");
     });
 
     it("rules a change out once the newest run does", () => {

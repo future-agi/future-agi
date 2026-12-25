@@ -423,6 +423,35 @@ def test_failure_and_recovery_starts_from_the_levels_of_the_title(
     ]
 
 
+def test_the_split_reads_the_days_the_headline_reads(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """The day still filling counts in both, so Where it dropped gives the
+    page's own change, over all its sessions."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    _seeded(
+        observe_project,
+        subject,
+        now,
+        [(10, 80, 64), (5, 60, 30), (0.02, 20, 0)],
+        # Two values, so there is a split.
+        lambda at: "old" if at.minute % 2 else "new",
+    )
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch)
+
+    before, after = result["change"]["segments"]
+    split = result["decompose"]["split"]
+    assert (before["n"], after["n"]) == (80, 80)
+    for side, level in (("0", before), ("1", after)):
+        assert sum(part[f"n{side}"] for part in split["segments"]) == level["n"]
+    assert split["delta"] == pytest.approx(after["mean"] - before["mean"])
+    # The versions' own rates beside it are of the same sessions.
+    (models,) = [item for item in result["topic_evidence"] if item["key"] == "model"]
+    assert sum(group["n"] for group in models["groups"]) == 160
+
+
 def test_too_few_sessions_say_so_with_both_levels(
     auth_client, observe_project, subject, monkeypatch
 ):

@@ -27,6 +27,7 @@ import {
   leadEventId,
   originText,
   resultGroups,
+  stateWord,
   timeOf,
   windowText,
 } from "./whyApi";
@@ -285,7 +286,11 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
         label: isText(event.label)
           ? event.label
           : LANE_WORD[event.kind] ?? "Change",
-        state: cause ? STATE_WORD.cause : role ? STATE_WORD[role.state] : "",
+        state: cause
+          ? STATE_WORD.cause
+          : role
+            ? stateWord(role.state, true)
+            : "",
         origin: originText(event) || (role?.origin ?? ""),
       };
     })
@@ -377,7 +382,7 @@ export function allChanges(result) {
           event.id === causeId
             ? STATE_WORD.cause
             : role
-              ? STATE_WORD[role.state]
+              ? stateWord(role.state, true)
               : "",
       };
     });

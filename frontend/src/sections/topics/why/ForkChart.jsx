@@ -12,7 +12,6 @@ import {
 import {
   COMPARE_AFTER_MS,
   FEW_ROWS,
-  STATE_WORD,
   changeOf,
   comparesStretches,
   comparisonFor,
@@ -31,6 +30,8 @@ import {
   resultGroups,
   rolloutFor,
   rolloutText,
+  stateWord,
+  stripSources,
   timeOf,
   unitOf,
 } from "./whyApi";
@@ -82,13 +83,14 @@ function sharedDrift(result, line, landedNear) {
   let tip = `${line.name} also ${way}, ${levels}: something both groups share moved, which is the part not explained.`;
   const steps = Array.isArray(result?.waterfall) ? result.waterfall : [];
   const leads = steps.find((step) => step?.kind === "rest")?.leads;
-  const rows = Array.isArray(result?.sources) ? result.sources : [];
-  const words = (Array.isArray(leads?.sources) ? leads.sources : [])
-    .map((lane) => rows.find((row) => row?.source === lane)?.word)
-    .filter((word) => typeof word === "string" && word.trim() !== "");
-  if (words.length && STATE_WORD[leads.state]) {
-    tip += ` ${STATE_WORD[leads.state]}: ${words.join("; ")}.`;
-  }
+  const open = Array.isArray(leads?.sources) ? leads.sources : [];
+  const rows = stripSources(result).filter((row) => open.includes(row.lane));
+  const words = rows.map((row) => row.word).filter(Boolean);
+  const said = stateWord(
+    leads?.state,
+    rows.every((row) => row.eventId !== null),
+  );
+  if (words.length && said) tip += ` ${said}: ${words.join("; ")}.`;
   return { glyph: moved < 0 ? "↓" : "↑", tip };
 }
 

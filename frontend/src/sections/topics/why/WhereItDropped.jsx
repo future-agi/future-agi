@@ -401,14 +401,15 @@ KeptSplitPicker.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
-// "3 more splits: even": the other attributes the run scored that split
-// evenly, so the reader knows they were looked at. As the design's line
-// does, it opens to name each one ("channel: even").
-function MoreEven({ count, names = [] }) {
+// "3 more splits: even": the other attributes the run scored with no value
+// that stands out, so the reader knows they were looked at ("no clear gap"
+// where their values did not move alike either). As the design's line does,
+// it opens to name each one ("channel: even").
+function MoreEven({ count, names = [], word = "even" }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   if (!count) return null;
-  const line = `${count} more split${count === 1 ? "" : "s"}: even`;
+  const line = `${count} more split${count === 1 ? "" : "s"}: ${word}`;
   if (!names.length) {
     return (
       <Typography
@@ -453,7 +454,7 @@ function MoreEven({ count, names = [] }) {
         >
           {names.map((name) => (
             <Typography key={name} component="li" variant="s3">
-              {name}: even
+              {name}: {word}
             </Typography>
           ))}
         </Box>
@@ -465,6 +466,7 @@ function MoreEven({ count, names = [] }) {
 MoreEven.propTypes = {
   count: PropTypes.number,
   names: PropTypes.arrayOf(PropTypes.string),
+  word: PropTypes.string,
 };
 
 // The section once there is a saved split to show. The picker stays in
@@ -588,7 +590,11 @@ function WhereSection({ model, explanation, projectId }) {
             body: (
               <>
                 <Rows model={model} request={explanation?.request} />
-                <MoreEven count={model.moreEven} names={model.evenSplits} />
+                <MoreEven
+                  count={model.moreEven}
+                  names={model.evenSplits}
+                  word={model.evenWord}
+                />
               </>
             ),
           };

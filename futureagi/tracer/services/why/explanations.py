@@ -1468,8 +1468,13 @@ def compare_candidates(explanation_id: str) -> None:
             compare_skipped=skipped,
             compare_reason=reason,
             not_compared=left_out,
+            # Of two stretches of days, over all of both, as the headline.
             topic_evidence=topic_series.evidence(
-                explanation.project, topic, start, min(end, as_of), between
+                explanation.project,
+                topic,
+                start,
+                end if sides is not None else min(end, as_of),
+                between,
             ),
         )
         return
@@ -1633,10 +1638,11 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
     as_of = (explanation.result.get("series") or {}).get("as_of")
     if as_of:
         end = min(end, _at(as_of))
-    before, after = split_windows(change, onset, start, end, bucket)
-    sides = _compared_sides(explanation)
-    if sides is not None:
-        before = sides[0]
+    # Two stretches of days are split whole, the day still filling included, as
+    # the headline reads them (``_topic_change``): one period, one total.
+    before, after = _compared_sides(explanation) or split_windows(
+        change, onset, start, end, bucket
+    )
     found = _events_back(explanation.result.get("events") or [])
     compared = explanation.result.get("comparisons") or {}
     skip: set[str] = set()

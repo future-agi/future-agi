@@ -149,6 +149,7 @@ import {
   AGENT_AFTER_SOURCE,
   ALL_STATES_SOURCES,
   BASELINE_SOURCE,
+  EVEN_SPLIT,
   PROMPT_EVENT,
   breakdownExplanation,
   comparedExplanation,
@@ -1787,7 +1788,7 @@ describe("A topic's filters and groups", () => {
   it("splits a topic's change by another attribute the run kept, with no read", () => {
     const base = topicExplanation();
     const channel = serviceSplit({}, { segment_key: "attr:channel" });
-    const plan = serviceSplit({ even: true, worst: null });
+    const plan = serviceSplit(EVEN_SPLIT);
     state.query = loaded({
       ...base,
       result: {

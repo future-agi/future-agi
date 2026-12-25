@@ -11,8 +11,8 @@ import {
 import Iconify from "src/components/iconify";
 import {
   CONNECT_WORD,
-  GROUP_LABEL,
   LANE_WORD,
+  POSSIBLE,
   STATE,
   STATE_ORDER,
   STATE_WORD,
@@ -133,7 +133,11 @@ function Legend({ worse }) {
         {STATE_ORDER.map((state) => (
           <Stack key={state} direction="row" alignItems="center" gap={0.5}>
             <StateGlyph state={state} worse={worse} />
-            <Typography variant="s3">{STATE_WORD[state]}</Typography>
+            <Typography variant="s3">
+              {state === STATE.NOT_TESTED
+                ? `${POSSIBLE}, or not checked`
+                : STATE_WORD[state]}
+            </Typography>
           </Stack>
         ))}
       </Stack>
@@ -190,14 +194,24 @@ export default function CheckedStrip({
         flexWrap="wrap"
         sx={{ columnGap: 1.75, rowGap: 0.75, minWidth: 0 }}
       >
-        {groups.map((group) => (
+        {groups.map((group, index) => (
           <Stack
-            key={group.state}
+            key={`${group.state}-${group.label}`}
             data-state={group.state}
             direction="row"
             alignItems="center"
             flexWrap="wrap"
-            sx={{ minWidth: 0 }}
+            // A group with no word of its own starts after a rule, so its
+            // chips never read as part of the group before it.
+            sx={{
+              minWidth: 0,
+              ...(!group.label &&
+                groups[index - 1]?.label && {
+                  borderLeft: "1px solid",
+                  borderColor: "divider",
+                  pl: 1.75,
+                }),
+            }}
             gap={0.5}
           >
             {group.label && (
@@ -209,7 +223,7 @@ export default function CheckedStrip({
                 data-testid="why-group-label"
                 sx={{ color: "text.tertiary", mr: 0.25 }}
               >
-                {GROUP_LABEL[group.state]}
+                {group.label}
               </Typography>
             )}
             {group.sources.map((source) => {
@@ -222,7 +236,12 @@ export default function CheckedStrip({
                     variant={unconnected ? "outlined" : "filled"}
                     data-lane={source.lane}
                     data-state={source.state}
-                    aria-label={chipName(source.lane, source.state, voice)}
+                    aria-label={chipName(
+                      source.lane,
+                      source.state,
+                      voice,
+                      Boolean(source.eventId),
+                    )}
                     aria-haspopup="dialog"
                     aria-expanded={openLane === source.lane}
                     icon={<StateGlyph state={source.state} worse={worse} />}
