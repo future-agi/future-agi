@@ -2151,9 +2151,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         }
         return sorted(requested_ids - visible_ids)
 
-    def _unmatchable_filter_eval_ids(
-        self, filters, project_id, known_filters=None
-    ) -> list[str]:
+    def _unmatchable_filter_eval_ids(self, filters, project_id, known_filters=None):
         """EVAL_METRIC filter ids with no eval config in the project.
 
         Ids already in ``known_filters`` are skipped, so a saved task whose
