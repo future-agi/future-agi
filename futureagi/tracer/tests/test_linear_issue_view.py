@@ -864,6 +864,7 @@ def test_rca_comment_returns_false_on_lookup_db_error_and_restores_context(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
 def test_concurrent_create_while_claim_held_returns_409_without_calling_linear(
     user, organization, workspace
 ):
@@ -880,6 +881,7 @@ def test_concurrent_create_while_claim_held_returns_409_without_calling_linear(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
 def test_link_written_during_linear_call_is_kept_and_reported_as_already_linked(
     user, organization, workspace
 ):
@@ -943,6 +945,7 @@ def test_link_written_during_linear_call_is_kept_and_reported_as_already_linked(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
 def test_claim_held_during_linear_call_and_released_after_failure(
     user, organization, workspace
 ):
@@ -992,6 +995,7 @@ def test_claim_held_during_linear_call_and_released_after_failure(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
 def test_release_keeps_a_claim_taken_by_another_caller(user, organization, workspace):
     _linear_connection(organization, workspace, user, "lin-claim-steal")
     cluster = _feed_cluster(organization, workspace, "E-CLAIM-STEAL")
@@ -1036,6 +1040,7 @@ def test_release_keeps_a_claim_taken_by_another_caller(user, organization, works
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
 @pytest.mark.parametrize(
     "exc_cls",
     [redis.exceptions.ConnectionError, redis.exceptions.TimeoutError],
@@ -1059,6 +1064,7 @@ def test_claim_cache_unavailable_returns_503_without_calling_linear(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
 def test_release_cache_error_keeps_success_response(user, organization, workspace):
     _linear_connection(organization, workspace, user, "lin-rel-err")
     cluster = _feed_cluster(organization, workspace, "E-REL-ERR")
@@ -1077,6 +1083,7 @@ def test_release_cache_error_keeps_success_response(user, organization, workspac
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
 def test_already_linked_after_claim_returns_existing_link(
     user, organization, workspace
 ):
