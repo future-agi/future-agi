@@ -102,9 +102,10 @@ func stringValues(v any) string {
 // the gateway cannot rewrite: the reason of an MCP approval.
 func TestKeyPolicyRedact_RandomPolicies(t *testing.T) {
 	const mixes, requests = 60, 12
+	key := "AKIA" + "QZ7RT2MWX5VB3KNP" // synthetic, and one of pii-detection's too
 	values := map[string][]string{
-		"pii-detection":     {"john@example.com", "jane@example.org", "123-45-6789"},
-		"secret-detection":  {"AKIA" + "QZ7RT2MWX5VB3KNP"}, // synthetic
+		"pii-detection":     {"john@example.com", "jane@example.org", "123-45-6789", key},
+		"secret-detection":  {key},
 		"keyword-blocklist": {"email", "content", "token", "falcon", "aws", "key", "input"},
 	}
 	pool := []string{"see", "foo.com", "example.com", "45", "6789", "people", "john", "REDACTED", "contents", "my", "the", "\n"}
