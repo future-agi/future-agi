@@ -651,6 +651,22 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
   });
 
+  it("lets the form's buttons go under their text where both don't fit", async () => {
+    renderAt("?new=1&lens=usage");
+    const preview = await screen.findByRole("button", {
+      name: "Preview on 3 examples",
+    });
+    expect(screen.getByTestId("report-preview-row")).toContainElement(preview);
+    // Never narrower than its words, which would run out of the card.
+    expect(preview).toHaveStyle({ flexShrink: "0", whiteSpace: "nowrap" });
+    expect(screen.getByTestId("report-run-row")).toContainElement(
+      screen.getByRole("button", { name: "Run report" }),
+    );
+    ["report-preview-row", "report-run-row"].forEach((row) =>
+      expect(screen.getByTestId(row)).toHaveStyle({ flexWrap: "wrap" }),
+    );
+  });
+
   it("prices suggested, typed, follow-up and retry questions before they can be asked", async () => {
     const store = new Map();
     vi.stubGlobal("sessionStorage", {
