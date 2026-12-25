@@ -21,6 +21,7 @@ import {
   runPayload,
   folderLookup,
   isFolderGone,
+  UNDER_A_FILE,
   validateRunOptions,
   workdirLabel,
 } from "../lib/runOptions";
@@ -110,10 +111,12 @@ export default function RunTab({ sandbox }) {
   const cwd = normalizeCwd(current.cwd);
   const invalid = Object.keys(optionErrors).length > 0;
   const shownErrors =
-    !optionErrors.cwd && missing !== null && missing === cwd
+    !optionErrors.cwd && missing !== null && missing.cwd === cwd
       ? {
           ...optionErrors,
-          cwd: `No folder ${workdirLabel(cwd)} in this sandbox. Make it first, for example with mkdir -p ${cwd}`,
+          cwd: missing.isUnderFile
+            ? `No folder ${workdirLabel(cwd)} in this sandbox: a part of that path is a file.`
+            : `No folder ${workdirLabel(cwd)} in this sandbox. Make it first, for example with mkdir -p ${cwd}`,
         }
       : optionErrors;
 
@@ -188,8 +191,12 @@ export default function RunTab({ sandbox }) {
     if (!waking && folderLookup(cwd)) {
       setChecking(true);
       try {
-        if (await isFolderGone((at) => api.listFiles(sandbox.id, at), cwd)) {
-          setMissing(cwd);
+        const gone = await isFolderGone(
+          (at) => api.listFiles(sandbox.id, at),
+          cwd,
+        );
+        if (gone) {
+          setMissing({ cwd, isUnderFile: gone === UNDER_A_FILE });
           setShowOptions(true);
           return;
         }

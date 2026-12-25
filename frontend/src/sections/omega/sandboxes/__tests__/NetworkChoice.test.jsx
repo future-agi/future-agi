@@ -20,6 +20,7 @@ import {
   networkSummary,
   parseRanges,
   policyText,
+  refusedModes,
 } from "../lib/networkPolicy";
 import {
   CAPS,
@@ -731,6 +732,97 @@ describe("Restoring a snapshot of a sandbox with a list", () => {
     pick("none");
     expect(screen.queryByTestId("restore-error")).toBeNull();
     expect(await restoredWith(api, 2)).toEqual({ name: NAME, network: "none" });
+  });
+
+  it("puts nothing wider in the place of a choice that falls away: a late answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let answer;
+      const networkPolicy = vi.fn(
+        () =>
+          new Promise((_, reject) => {
+            answer = () => reject(refused("x", {}, 404));
+          }),
+      );
+      // Limits that say nothing about addresses.
+      const caps = { ...CAPS, egressAllowList: undefined };
+      const api = await openRestore({ networkPolicy }, { caps });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      pick("allowlist");
+      const field = screen.getByTestId("restore-network-list");
+      fireEvent.change(field, { target: { value: "8.8.8.8" } });
+      expect(button()).toBeEnabled();
+      field.focus();
+      await act(async () => answer());
+      await waitFor(() => expect(offered()).toEqual(["usual", "none"]));
+      expect(picked("usual")).toBe(false);
+      expect(button()).toBeDisabled();
+      // The field with the list is gone, and the keyboard's place with it.
+      await waitFor(() =>
+        expect(screen.getByTestId("restore-network-usual")).toHaveFocus(),
+      );
+      pick("usual");
+      expect(await restoredWith(api)).toEqual({ name: NAME });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [
+      "a server that can't limit to a list",
+      "network_policy_unenforceable",
+      {},
+      ["usual", "none"],
+    ],
+    [
+      "a server that lets nothing out",
+      "network_policy_exceeds_ceiling",
+      { mode: "allow-list", ceiling: "off" },
+      ["none"],
+    ],
+  ])(
+    "puts nothing wider in the place of a choice that falls away: %s",
+    async (_what, reason, detail, left) => {
+      await openRestore(
+        {
+          networkPolicy: vi.fn(async () => NOT_STARTED),
+          restore: vi
+            .fn()
+            .mockRejectedValue(
+              refused(reason, { field: "networkPolicy", ...detail }),
+            ),
+        },
+        { caps: OPEN },
+      );
+      await screen.findByTestId("restore-network-choice");
+      pick("allowlist");
+      fireEvent.change(screen.getByTestId("restore-network-list"), {
+        target: { value: "1.1.1.1" },
+      });
+      button().focus();
+      fireEvent.click(button());
+      const error = await screen.findByTestId("restore-error");
+      await waitFor(() => expect(offered()).toEqual(left));
+      expect(left.filter(picked)).toEqual([]);
+      expect(button()).toBeDisabled();
+      await waitFor(() => expect(error).toHaveFocus());
+      const text = screen.getByTestId("restore-network-why").textContent;
+      expect(/The usual network/.test(text)).toBe(left.includes("usual"));
+    },
+  );
+
+  it("still offers the same list after every public address was refused", () => {
+    const reason = "network_policy_exceeds_ceiling";
+    const error = refused(reason, { mode: "allow-all-public" });
+    expect(refusedModes(error, "allow-list")).toEqual(["usual", "full"]);
+    expect(refusedModes(error, "allow-all-public")).toEqual([
+      "same",
+      "usual",
+      "full",
+    ]);
   });
 
   it("waits for the list when there is no connection as it opens", async () => {

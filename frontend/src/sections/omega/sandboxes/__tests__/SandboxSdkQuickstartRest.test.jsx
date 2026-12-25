@@ -45,15 +45,18 @@ describe("Sandbox API quickstart HTTP snippet", () => {
       canCreate: true,
     });
     const create = code.slice(0, code.indexOf("# Run a command"));
-    // A stand-in for curl that prints the arguments it is given.
-    const run = () =>
-      execFileSync(
-        "bash",
-        ["-c", `curl() { printf '%s\\n' "$@"; }\n${create}`],
-        { encoding: "utf8" },
-      ).match(/^Idempotency-Key: (.+)$/m)[1];
-    const keys = [run(), run(), run()];
-    expect(new Set(keys).size).toBe(3);
+    // A stand-in for curl that prints the arguments it is given. In sh, where
+    // `$RANDOM` is empty, and twice in one script, which is one shell.
+    const run = (shell) =>
+      [
+        ...execFileSync(
+          shell,
+          ["-c", `curl() { printf '%s\\n' "$@"; }\n${create}\n${create}`],
+          { encoding: "utf8" },
+        ).matchAll(/^Idempotency-Key: (.+)$/gm),
+      ].map(([, key]) => key);
+    const keys = [...run("sh"), ...run("sh"), ...run("bash")];
+    expect(new Set(keys).size).toBe(6);
     for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
   });
 
