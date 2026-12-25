@@ -519,11 +519,15 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		_, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		code := "codex_upstream_error"
+		if resp.StatusCode == http.StatusTooManyRequests && codexPlanUsedUp(body, resp.Header) {
+			code = "codex_quota_exceeded"
+		}
 		return nil, payload.Model, &models.APIError{
 			Status:         resp.StatusCode,
 			UpstreamStatus: resp.StatusCode,
-			Code:           "codex_upstream_error",
+			Code:           code,
 			Message:        fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", resp.StatusCode),
 		}
 	}
@@ -742,6 +746,9 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			if json.Unmarshal([]byte(data), &ev) != nil {
 				continue
 			}
+			if common.ResponsesModelBegun(ev.Type) {
+				models.StreamStarted(ctx)
+			}
 			switch ev.Type {
 			case "response.created":
 				if ev.Response != nil {
@@ -958,6 +965,19 @@ type codexSSEError struct {
 	Code    string `json:"code,omitempty"`
 	Type    string `json:"type,omitempty"`
 	Message string `json:"message,omitempty"`
+}
+
+// codexPlanUsedUp reports whether a 429 says that the plan's usage limit is
+// reached. Codex also has limits for some models only, and names the reached one
+// in a header: "codex_<name>" is such a limit, anything else the plan's.
+func codexPlanUsedUp(body []byte, h http.Header) bool {
+	var answer struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	limit := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(h.Get("x-codex-active-limit"))), "-", "_")
+	return json.Unmarshal(body, &answer) == nil && answer.Error.Type == "usage_limit_reached" && !strings.HasPrefix(limit, "codex_")
 }
 
 // sanitizeCodexStreamError maps upstream Codex SSE error payloads to safe,

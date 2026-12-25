@@ -227,6 +227,20 @@ def _flush_product_analytics(log) -> None:
         log.warning("product_analytics_flush_failed", error=str(errors[0]))
 
 
+def _send_unsent_usage(log) -> None:
+    """Send the usage that waits for Redis, or report it as lost: ``os._exit``
+    skips the exit handler that does it elsewhere. Waits a few seconds at most
+    and never raises."""
+    try:
+        from ee.usage.services.emitter import close_unsent_usage
+
+        close_unsent_usage()
+    except ImportError:
+        pass  # a build without billing
+    except Exception as e:  # noqa: BLE001 - metering must never block exit
+        log.warning("unsent_usage_close_failed", error=str(e))
+
+
 def disable_litellm_logging_worker() -> None:
     """Disable litellm's async logging worker to prevent event loop crashes.
 
@@ -685,10 +699,12 @@ class Command(BaseCommand):
             log.info("shutdown_threads", active_threads=active_threads)
 
             # os._exit skips atexit handlers, including the PostHog client's,
-            # so send its queued product events first (time-bounded). Nothing
-            # raised while flushing (for example a second SIGTERM reaching the
-            # handler on the closed runner) may skip the forced exit below.
+            # so send the waiting usage and its queued product events first
+            # (time-bounded). Nothing raised while flushing (for example a second
+            # SIGTERM reaching the handler on the closed runner) may skip the
+            # forced exit below.
             try:
+                _send_unsent_usage(log)
                 _flush_product_analytics(log)
             finally:
                 # Force exit to avoid hanging on any remaining threads

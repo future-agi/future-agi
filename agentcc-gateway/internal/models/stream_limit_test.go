@@ -83,6 +83,31 @@ func TestStreamLimit(t *testing.T) {
 				t.Errorf("err = %v, want the deadline once a read waits again", err)
 			}
 		}},
+		{"an answer that opens has the limit for its first words", func(t *testing.T, ctx context.Context, after func(time.Duration) error) {
+			after(50 * time.Second)
+			StreamOpened(ctx)
+			arrive(ctx, 5, 10*time.Second)
+			if deadline, open := StreamStartDeadline(ctx); !open || time.Until(deadline) != 10*time.Second {
+				t.Errorf("start deadline in %s (open %v), want 10s", time.Until(deadline), open)
+			}
+			if err := after(10 * time.Second); err != context.DeadlineExceeded {
+				t.Errorf("err = %v, want the deadline", err)
+			}
+		}},
+		{"a second answer has the limit for its first words too", func(t *testing.T, ctx context.Context, after func(time.Duration) error) {
+			StreamStarted(ctx)
+			arrive(ctx, 3, 50*time.Second)
+			after(10 * limit) // nothing waits for a provider, so the timer rests
+			StreamAgain(ctx)
+			arrive(ctx, 5, 10*time.Second)
+			StreamAgain(ctx) // that one had not begun: a third has what is left
+			if deadline, open := StreamStartDeadline(ctx); !open || time.Until(deadline) != 10*time.Second {
+				t.Errorf("start deadline in %s (open %v), want 10s", time.Until(deadline), open)
+			}
+			if err := after(10 * time.Second); err != context.DeadlineExceeded {
+				t.Errorf("err = %v, want the deadline", err)
+			}
+		}},
 		{"a stream whose reader reports no waits ends after the limit", func(t *testing.T, ctx context.Context, after func(time.Duration) error) {
 			after(30 * time.Second)
 			StreamStarted(ctx)

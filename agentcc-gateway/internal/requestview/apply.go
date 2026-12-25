@@ -179,30 +179,18 @@ func sameText(got, want []models.Message) error {
 	return nil
 }
 
-// contentText is the text a check reads in a message's content, as
-// pii-detection reads it: a string itself, or the text of the content's text
-// parts, joined with a space.
+// contentText is the text a check reads in a message's content
+// (models.ContentText); ok is false when the content is neither a string nor a
+// list of parts.
 func contentText(raw json.RawMessage) (string, bool) {
 	if len(raw) == 0 {
 		return "", true
 	}
-	if s, ok := asString(raw); ok {
-		return s, true
+	if text, ok := models.ContentText(raw); ok {
+		return text, true
 	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return "", false
-	}
-	var texts []string
-	for _, p := range parts {
-		if p.Type == "text" && p.Text != "" {
-			texts = append(texts, p.Text)
-		}
-	}
-	return strings.Join(texts, " "), true
+	_, ok := models.TextParts(raw)
+	return "", ok
 }
 
 // split shares rewritten, a message's text after a check rewrote it, among

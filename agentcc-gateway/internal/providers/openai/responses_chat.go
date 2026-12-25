@@ -182,6 +182,9 @@ func (p *Provider) StreamChatCompletionViaResponses(ctx context.Context, req *mo
 				slog.Warn("failed to parse responses stream event", models.ErrorTypeAttr(err), "provider", p.id)
 				continue
 			}
+			if common.ResponsesModelBegun(ev.Type) {
+				models.StreamStarted(ctx)
+			}
 			out, apiErr := conv.convert(&ev)
 			if apiErr != nil {
 				errs <- apiErr

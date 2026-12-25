@@ -145,15 +145,21 @@ export default function AlertSettingsForm({
   const { alertRuleDetails, refreshGrid: refreshIssues } = useAlertSheetView();
   const { currentOrganizationId } = useOrganization();
   const queryClient = useQueryClient();
-  const observeId = selectedProject || alertRuleDetails?.project || null;
+  const matchingAlertDetails =
+    openSheetView &&
+    alertRuleDetails?.id != null &&
+    String(alertRuleDetails.id) === String(openSheetView)
+      ? alertRuleDetails
+      : null;
+  const observeId = selectedProject || matchingAlertDetails?.project || null;
 
   const buildFormValues = useCallback(
     () =>
       allowStoredNoEmails(
         getDefaultAlertConfigValues({
-          ...(openSheetView && alertRuleDetails),
+          ...(openSheetView && matchingAlertDetails),
           name: openSheetView
-            ? duplicateAlertName || alertRuleDetails?.name || ""
+            ? duplicateAlertName || matchingAlertDetails?.name || ""
             : prefillName || "",
           ...(alertType &&
             !openSheetView && {
@@ -168,7 +174,7 @@ export default function AlertSettingsForm({
       ),
     [
       openSheetView,
-      alertRuleDetails,
+      matchingAlertDetails,
       duplicateAlertName,
       alertType,
       prefillName,
@@ -200,14 +206,14 @@ export default function AlertSettingsForm({
       hydratedKeyRef.current = null;
       return;
     }
-    if (!alertRuleDetails?.id) return;
-    const key = `${alertRuleDetails.id}|${duplicateAlertName ?? ""}`;
+    if (!matchingAlertDetails?.id) return;
+    const key = `${matchingAlertDetails.id}|${duplicateAlertName ?? ""}`;
     if (hydratedKeyRef.current === key) return;
     hydratedKeyRef.current = key;
     reset(buildFormValues());
   }, [
     openSheetView,
-    alertRuleDetails,
+    matchingAlertDetails,
     duplicateAlertName,
     buildFormValues,
     reset,

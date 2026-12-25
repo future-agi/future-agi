@@ -242,6 +242,8 @@ class GatewayBatchSummarySerializer(serializers.Serializer):
 
 class GatewayBatchDetailResultSerializer(GatewayBatchSubmitResultSerializer):
     completed_at = serializers.DateTimeField(required=False)
+    expires_at = serializers.DateTimeField(required=False)
+    error_code = serializers.CharField(required=False)
     results = serializers.ListField(child=serializers.JSONField(), required=False)
     summary = GatewayBatchSummarySerializer(required=False)
 
@@ -283,6 +285,17 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
     request_count = serializers.IntegerField(required=False)
     avg_latency = serializers.FloatField(required=False)
     error_rate = serializers.FloatField(required=False)
+    pushed = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the config sent to the gateway includes this provider. "
+            "It does not confirm that the gateway has applied it."
+        ),
+    )
+    status_reason = serializers.CharField(
+        required=False,
+        help_text="Why the provider is left out; present only when pushed is false.",
+    )
 
 
 class GatewayProvidersResultSerializer(serializers.Serializer):
@@ -308,6 +321,17 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    tool_call_explorer = serializers.BooleanField(
+        required=False,
+        help_text="Whether this deployment lists MCP tool calls in the Call log.",
+    )
+    tool_call_download = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the Call log can be exported as a file. Off when the Call "
+            "log is off."
+        ),
+    )
     siem_export = serializers.BooleanField(required=False)
 
 

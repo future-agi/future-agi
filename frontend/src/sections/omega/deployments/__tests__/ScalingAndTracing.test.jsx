@@ -174,6 +174,8 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
     const card = screen.getByTestId("scaling-controls-section");
     expect(card).toHaveTextContent("Scales to zero");
     expect(card).toHaveTextContent("The next call starts it again");
+    expect(card).toHaveTextContent("None while nobody calls it");
+    expect(card).not.toHaveTextContent("Always running");
     expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
     expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
 
@@ -182,6 +184,7 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
       "Always on",
     );
     expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(1);
+    expect(card).toHaveTextContent("Always running");
 
     expect(
       screen.getByTestId("wizard-settings-under-test"),
@@ -329,7 +332,7 @@ describe("Deployment Detail — Overview + Settings", () => {
     await waitFor(() =>
       expect(api.updateScaling).toHaveBeenCalledWith(
         dep.id,
-        { min: 2, max: 6, expectedGeneration: 3 },
+        { min: 2, max: 6, expectedGeneration: 3, keepConversations: true },
         { idempotencyKey: expect.stringMatching(/^fa-dep-scaling-/) },
       ),
     );

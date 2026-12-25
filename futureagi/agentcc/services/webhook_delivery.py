@@ -23,7 +23,7 @@ from django.db.models import F, Q, Window
 from django.db.models.functions import Random, RowNumber
 from django.utils import timezone
 
-from agentcc.models.webhook import AgentccWebhookEvent
+from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
     build_ssrf_safe_session,
@@ -519,7 +519,13 @@ class _Senders:
         if lease is None:
             return False
         self._claimed[event.webhook_id] += 1
-        webhook = event.webhook
+        # Re-read the webhook row from DB so a disable or soft-delete mid-run
+        # stops queued events from being posted using stale look() state.
+        webhook = (
+            AgentccWebhook.no_workspace_objects.filter(pk=event.webhook_id).first()
+            if event.webhook_id
+            else None
+        )
         if not webhook or not webhook.is_active or webhook.deleted:
             event.status = AgentccWebhookEvent.DEAD_LETTER
             event.last_error = WEBHOOK_INACTIVE
@@ -648,12 +654,22 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100, max_seconds=N
             senders.finish_after_error()
             raise
 
+    oldest_pending_at = (
+        queryset.order_by("created_at").values_list("created_at", flat=True).first()
+    )
+    oldest_pending_age_seconds = (
+        max(0.0, round((timezone.now() - oldest_pending_at).total_seconds(), 3))
+        if oldest_pending_at is not None
+        else None
+    )
+
     logger.info(
         "webhook_events_processed",
         delivered=senders.delivered,
         failed=senders.failed,
         total=senders.claimed,
         immediate=bool(event_ids),
+        oldest_pending_age_seconds=oldest_pending_age_seconds,
     )
     return {"delivered": senders.delivered, "failed": senders.failed}
 

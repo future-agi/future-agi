@@ -6,19 +6,19 @@ import {
   normalizePickerValues,
 } from "../filterValuePickerUtils";
 
-describe("OQA-10 exact stored annotation picker values", () => {
-  it.each(["True ", " True", " True "])(
-    "preserves stored %j only on opt-in without changing its label",
+describe("exact stored picker values", () => {
+  it.each(["True ", " True", " True ", "gold ", "   "])(
+    "preserves stored %j when preserveWhitespace is enabled without changing its label",
     (value) => {
-      const option = { value, label: "True", type: "string" };
+      const option = { value, label: value.trim() || value, type: "string" };
       expect(getPickerOptionValue(value, { preserveWhitespace: true })).toBe(
         value,
       );
       expect(getPickerOptionValue(option, { preserveWhitespace: true })).toBe(
         value,
       );
-      expect(getPickerOptionLabel(option)).toBe("True");
-      expect(getPickerOptionValue(option)).toBe("True");
+      expect(getPickerOptionLabel(option)).toBe(option.label);
+      expect(getPickerOptionValue(option)).toBe(value.trim());
     },
   );
 
@@ -29,6 +29,8 @@ describe("OQA-10 exact stored annotation picker values", () => {
       " True",
       " ",
       "True ",
+      "gold",
+      "gold ",
       "false",
       false,
       0,
@@ -37,17 +39,29 @@ describe("OQA-10 exact stored annotation picker values", () => {
       Number.NaN,
     ];
     expect(normalizePickerValues(values, { preserveWhitespace: true })).toEqual(
-      ["True", "True ", " True", " ", "false", false, 0, "0"],
+      [
+        "True",
+        "True ",
+        " True",
+        " ",
+        "gold",
+        "gold ",
+        "false",
+        false,
+        0,
+        "0",
+      ],
     );
     expect(normalizePickerValues(values)).toEqual([
       "True",
+      "gold",
       "false",
       false,
       0,
       "0",
     ]);
-    expect(getPickerValueIdentity("True", "string")).not.toBe(
-      getPickerValueIdentity("True ", "string"),
+    expect(getPickerValueIdentity("gold", "string")).not.toBe(
+      getPickerValueIdentity("gold ", "string"),
     );
     expect(normalizePickerValues(["  typed value  "])).toEqual(["typed value"]);
   });

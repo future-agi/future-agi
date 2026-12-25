@@ -63,6 +63,7 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	}
 	owned.Action = input.Action
 	owned.InspectionOnly = input.InspectionOnly
+	owned.postDiagnostics = input.postDiagnostics
 	return &owned, nil
 }
 

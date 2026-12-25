@@ -105,6 +105,14 @@ func (g *SecretsGuardrail) MutatesInput() bool { return g.remediation != Remedia
 
 // Check scans messages for secrets and optionally remediates matched spans on input.
 func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("secrets check interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if input == nil {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -114,12 +122,36 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 	// Post-stage checks inspect both sides without changing an already sent request.
 	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		detections = g.remediateRequestMessages(ctx, input.Request.Messages, rem)
+		if err := ctx.Err(); err != nil {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("secrets check interrupted: %v", err),
+				Err:     err,
+			}
+		}
 	} else {
 		text := extractAllText(ctx, input)
+		if err := ctx.Err(); err != nil {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("secrets check interrupted: %v", err),
+				Err:     err,
+			}
+		}
 		if text == "" {
 			return &guardrails.CheckResult{Pass: true}
 		}
 		rawDetections := g.detectSpans(ctx, text, rem)
+		if err := ctx.Err(); err != nil {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("secrets check interrupted: %v", err),
+				Err:     err,
+			}
+		}
 		seenMatch := make(map[string]struct{}, len(rawDetections))
 		for _, d := range rawDetections {
 			key := d.SecretType + "\x00" + text[d.Start:d.End]
@@ -300,21 +332,22 @@ func appendContentText(parts *[]string, raw json.RawMessage) {
 		appendTextOrJSONStrings(parts, s)
 		return
 	}
-	var contentParts []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &contentParts); err != nil {
+	read, ok := models.TextParts(raw)
+	if !ok {
 		return
 	}
-	for _, p := range contentParts {
-		var partType string
-		_ = json.Unmarshal(p["type"], &partType)
-		switch partType {
-		case "text":
-			var text string
-			if err := json.Unmarshal(p["text"], &text); err == nil && text != "" {
-				appendTextOrJSONStrings(parts, text)
+	var contentParts []struct {
+		ImageURL json.RawMessage `json:"image_url"`
+	}
+	_ = json.Unmarshal(raw, &contentParts) // a part of another shape has no image
+	for i, p := range read {
+		switch {
+		case p.IsText():
+			if p.Text != "" {
+				appendTextOrJSONStrings(parts, p.Text)
 			}
-		case "image_url":
-			rawURL := p["image_url"]
+		case p.Type == "image_url":
+			rawURL := contentParts[i].ImageURL
 			if len(rawURL) == 0 {
 				continue
 			}

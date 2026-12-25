@@ -41,6 +41,7 @@ export function redeployBase(detail) {
     tracing: detail.tracing,
     observe: detail.observe,
     limits: detail.limits,
+    replicaFiles: detail.replicaFiles,
   };
 }
 
@@ -232,6 +233,17 @@ const scalingChanged = ({ scaling, start }) =>
   !same(limits(normalizeScaling(scaling)), limits(start.savedScaling));
 const tracingChanged = ({ tracing, start }) =>
   !same(observeSettingOf(tracing), observeSettingOf(start.tracing));
+
+/**
+ * `{ from, to }` when the new version lowers the saved maximum of replicas,
+ * else null: replicas that keep conversations and runs are switched off then.
+ */
+export function loweredMaximum({ base, start, scaling }) {
+  if (!base?.scaling || !scaling || !start.savedScaling) return null;
+  const from = start.savedScaling.maxReplicas;
+  const to = normalizeScaling(scaling).maxReplicas;
+  return to < from ? { from, to } : null;
+}
 
 /**
  * What the wizard hands to `api.create`, and what "Show as code" shows: one

@@ -276,6 +276,17 @@ class ManagedCreditAutoReloadRequestSerializer(serializers.Serializer):
             "version returns 400 auto_reload_consent_outdated. No default is assumed."
         ),
     )
+    payment_method_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=255,
+        help_text=(
+            "The saved card shown beside the authorization. The save is refused "
+            "with 400 payment_method_changed when another card is the default by "
+            "then. Omitted, a reload that is on keeps its card."
+        ),
+    )
     threshold_usd = UsdField(
         required=False,
         allow_null=True,
@@ -413,6 +424,15 @@ class ManagedCreditAutoReloadSerializer(serializers.Serializer):
     threshold_usd = UsdField(allow_null=True)
     amount_usd = UsdField(allow_null=True)
     disabled_reason = serializers.CharField(allow_blank=True)
+    payment_method_id = serializers.CharField(
+        allow_blank=True, help_text="The card the saved authorization names."
+    )
+    daily_count_cap = serializers.IntegerField(
+        allow_null=True, help_text="The most automatic reloads in one UTC day."
+    )
+    daily_amount_cap_usd = UsdField(
+        allow_null=True, help_text="The most they add together in one UTC day."
+    )
     consent_version = serializers.CharField(read_only=True)
     consent_terms = serializers.CharField(read_only=True)
 

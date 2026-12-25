@@ -283,9 +283,9 @@ func TestResponsesStream_IsPricedFromItsFinalUsage(t *testing.T) {
 	}
 }
 
-// A background response's usage never passes through the gateway: the
-// response goes on after its stream (or after the queued answer), and its
-// usage is read back from the provider, never here. So a background request
+// A background response's usage may never reach the gateway: the response goes
+// on after its stream (or after the queued answer), and its usage is known only
+// when a client reads the final answer. So a background request
 // paid from prepaid credit is refused before the provider is called, streamed
 // or not. A BYOK key's background request is still sent.
 func TestResponsesBackground_PaidFromPrepaidCreditIsRefusedBeforeTheProvider(t *testing.T) {

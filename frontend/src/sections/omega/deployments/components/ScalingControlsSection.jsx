@@ -11,6 +11,7 @@ import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { alpha } from "@mui/material/styles";
 
+import { replicaFilesNote } from "../lib/replicaFiles";
 import {
   DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   clampReplicaCountToCap,
@@ -22,6 +23,7 @@ import {
   replicaCapOf,
   scalingProblems,
 } from "../lib/scalingTracing";
+import { noWayBack } from "../lib/lowerMaximum";
 
 function Card({ testId, children }) {
   return (
@@ -57,12 +59,26 @@ const numberFrom = (raw) => (raw.trim() === "" ? NaN : Number(raw));
 const shown = (value) => (Number.isFinite(value) ? value : "");
 
 /** What the person may set as the maximum, and who says so. */
-function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas) {
-  if (cap === null) return "The server checks this number when you send it.";
+function maxReplicasHint(
+  { cap, from },
+  { grandfatheredMaxReplicas, isRunning, usualMaxReplicas },
+) {
+  if (cap === null)
+    return `${
+      usualMaxReplicas > 0 && !(grandfatheredMaxReplicas > usualMaxReplicas)
+        ? `Usually up to ${usualMaxReplicas} for this workspace. `
+        : ""
+    }The server checks this number when you send it.`;
   if (isUnlimitedReplicaCap(cap))
     return "Unlimited replicas for this workspace";
-  if (from === "server") return `This server allows up to ${cap}`;
-  if (isGrandfatheredReplicaCap(cap, grandfatheredMaxReplicas))
+  const isAbove = isGrandfatheredReplicaCap(cap, grandfatheredMaxReplicas);
+  if (from !== "plan") {
+    const allows = `${from === "server" ? "This server allows" : "This deployment may have"} up to ${cap}`;
+    return isAbove && isRunning
+      ? `${allows}. The saved maximum is still ${grandfatheredMaxReplicas}.`
+      : allows;
+  }
+  if (isAbove)
     return `Grandfathered at ${grandfatheredMaxReplicas} replicas (plan cap: ${cap}). You can keep or lower this limit.`;
   return `Up to ${cap} replicas for this workspace`;
 }
@@ -72,20 +88,33 @@ function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas) {
  * in the settings of a running one (with its own Save).
  *
  * `limit` is what the server allows (lib/useDeploymentLimits.js): a number,
- * null when scaling is not set up there, undefined when it does not say.
- * `plan` is the workspace's plan, or null when it has none to read.
+ * null when scaling is not set up there, undefined when it does not say;
+ * `limitedBy` is whose limit that is, "server" or "plan".
+ * `plan` is the workspace's plan, or null when it has none to read. It sets a
+ * limit where the server names none. `usualMaxReplicas` only tells the person
+ * what the plan has, and the server decides.
+ * `savedMinReplicas` is the minimum a running deployment has: with
+ * `grandfatheredMaxReplicas` it tells limits that stay as they are from changed
+ * ones, which must fit what the server allows.
+ * `refusal` is why the server did not take the maximum in the box.
+ * `replicaFiles` is what the server says about files (lib/replicaFiles.js).
  */
 export default function ScalingControlsSection({
   value,
   onChange,
   plan = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   limit = undefined,
+  limitedBy = undefined,
+  usualMaxReplicas = undefined,
   grandfatheredMaxReplicas = undefined,
+  savedMinReplicas = undefined,
+  replicaFiles = undefined,
   problems: externalProblems,
   onSave,
   saving = false,
   dirty = false,
   savedNotice = "",
+  refusal = "",
   saveError = "",
   saveConflict = false,
   saveDisabled = false,
@@ -94,7 +123,7 @@ export default function ScalingControlsSection({
   disabled = false,
   testId = "scaling-controls-section",
 }) {
-  const replicaCap = replicaCapOf({ limit, plan });
+  const replicaCap = replicaCapOf({ limit, limitedBy, plan });
   if (replicaCap.off)
     return (
       <Card testId={testId}>
@@ -120,8 +149,13 @@ export default function ScalingControlsSection({
       planCap: cap,
       capFrom: replicaCap.from,
       existingMaxReplicas: grandfatheredMaxReplicas,
+      existingMinReplicas: savedMinReplicas,
     });
   const isScaleToZero = (current.minReplicas ?? scaling.minReplicas) === 0;
+  const maximum = current.maxReplicas ?? scaling.maxReplicas;
+  const lowered = maximum >= 1 && maximum < grandfatheredMaxReplicas;
+  const filesNote = replicaFilesNote(maximum, replicaFiles);
+  const closed = noWayBack(replicaCap, grandfatheredMaxReplicas);
 
   const update = (patch) => {
     const next = { ...scaling, ...current, ...patch };
@@ -217,7 +251,10 @@ export default function ScalingControlsSection({
           value={shown(current.minReplicas ?? scaling.minReplicas)}
           onChange={(e) => update({ minReplicas: numberFrom(e.target.value) })}
           error={Boolean(problems.minReplicas)}
-          helperText={problems.minReplicas || "Always running"}
+          helperText={
+            problems.minReplicas ||
+            (isScaleToZero ? "None while nobody calls it" : "Always running")
+          }
           inputProps={{
             min: 0,
             ...max,
@@ -234,10 +271,19 @@ export default function ScalingControlsSection({
           disabled={disabled}
           value={shown(current.maxReplicas ?? scaling.maxReplicas)}
           onChange={(e) => update({ maxReplicas: numberFrom(e.target.value) })}
-          error={Boolean(problems.maxReplicas)}
+          error={Boolean(problems.maxReplicas || refusal)}
           helperText={
             problems.maxReplicas ||
-            maxReplicasHint(replicaCap, grandfatheredMaxReplicas)
+            (refusal ? (
+              // Said aloud when it comes: the focus is on Save, not in the box.
+              <span role="alert">{refusal}</span>
+            ) : (
+              maxReplicasHint(replicaCap, {
+                grandfatheredMaxReplicas,
+                isRunning: savedMinReplicas !== undefined,
+                usualMaxReplicas,
+              })
+            ))
           }
           inputProps={{
             min: 1,
@@ -249,6 +295,27 @@ export default function ScalingControlsSection({
           sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
         />
       </Box>
+
+      {lowered && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-lower-note"
+        >
+          Replicas above {maximum} will be switched off. Conversations and runs
+          stored on them cannot be opened while they are off.
+          {closed ? ` ${closed}.` : ""}
+        </Typography>
+      )}
+      {filesNote && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-own-disk-note"
+        >
+          {filesNote}
+        </Typography>
+      )}
 
       {scaleMissing && (
         <Typography
@@ -313,12 +380,17 @@ ScalingControlsSection.propTypes = {
   onChange: PropTypes.func.isRequired,
   plan: PropTypes.string,
   limit: PropTypes.number,
+  limitedBy: PropTypes.string,
+  usualMaxReplicas: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   grandfatheredMaxReplicas: PropTypes.number,
+  savedMinReplicas: PropTypes.number,
+  replicaFiles: PropTypes.shape({ note: PropTypes.string }),
   problems: PropTypes.object,
   onSave: PropTypes.func,
   saving: PropTypes.bool,
   dirty: PropTypes.bool,
   savedNotice: PropTypes.string,
+  refusal: PropTypes.string,
   saveError: PropTypes.string,
   saveConflict: PropTypes.bool,
   saveDisabled: PropTypes.bool,

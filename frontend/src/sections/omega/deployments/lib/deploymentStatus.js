@@ -1,11 +1,13 @@
 import { UNDELETED_LABEL } from "./format";
-import { holdOf, restsAtZero } from "./holdState";
+import { holdOf, mayBeGone, restsAtZero, startWaitOf } from "./holdState";
 
 // Honest lifecycle, readiness, health-probe, and endpoint URL derivation for
 // Deployment detail views (DeploymentDetailPage + DeploymentLiveWorkspace).
 
 export const MISSING_ENDPOINT_URL_COPY =
   "URL appears when the first revision is serving";
+/** For an agent that served before and is down now. */
+export const NO_ENDPOINT_URL_NOW_COPY = "No URL until it runs again";
 
 // What the server calls a replica that answers calls: "serving", and "cold",
 // which takes no new threads but still answers the ones it holds. The other
@@ -49,6 +51,9 @@ export const HOLD_LABELS = {
 };
 const HOLD_ROLES = { pausing: "info", starting: "info", undeleted: "danger" };
 
+/** Down, and the server starts it again by itself: no failure, and not live. */
+export const WAITING_LABEL = "Waiting to start";
+
 const ROLE_TO_MUI_COLOR = {
   success: "success",
   danger: "error",
@@ -75,12 +80,14 @@ export const closingStatusOf = (deployment) =>
 
 /**
  * Whether a revision serves. The server refuses calls to a deployment that is
- * held (holdState.js) and keeps `liveRevision` as the one to start again.
+ * held or down (holdState.js) and keeps `liveRevision` as the one to start again,
+ * also when a delete that failed may have removed it.
  * Otherwise that field is its own answer; only a reply without it is judged by
  * its status word.
  */
 function hasServingRevision(deployment) {
-  if (holdOf(deployment)) return false;
+  if (holdOf(deployment) || startWaitOf(deployment) || mayBeGone(deployment))
+    return false;
   const live = deployment?.liveRevision;
   return live === undefined
     ? LIVE_STATUSES.has(lower(deployment?.status))
@@ -104,13 +111,18 @@ export function isAsleep(deployment) {
 /**
  * What became of the start that a call to a sleeping agent asked for: "waking"
  * or "failed" while no replica answers, else null. After a change that failed,
- * a replica that is down is that change's.
+ * a replica that was down by then is that change's.
  */
 function wakeOf(deployment, states, ready) {
   if (deployment?.scale?.min !== 0 || ready > 0) return null;
   if (states.includes("starting")) return "waking";
-  return states.includes("failed") &&
-    !FAILED_STATUSES.has(lower(deployment.status))
+  if (!states.includes("failed")) return null;
+  if (!FAILED_STATUSES.has(lower(deployment.status))) return "failed";
+  const ended = Date.parse(deployment.operation?.endedAt);
+  return deployment.replicas.some(
+    ({ since }, index) =>
+      states[index] === "failed" && Date.parse(since) > ended,
+  )
     ? "failed"
     : null;
 }
@@ -399,6 +411,8 @@ function servingStatus(deployment, normalizedStatus, health, replicas) {
 
 /** The label of a deployment with nothing serving: never "Live". */
 function idleStatus(deployment, rawStatus, normalizedStatus) {
+  if (mayBeGone(deployment) && !BUSY_LABELS[normalizedStatus])
+    return { label: "Asleep, may not start", role: "warning" };
   if (!rawStatus) return { label: "Unknown", role: "neutral" };
   if (FAILED_STATUSES.has(normalizedStatus)) {
     return lastOutcome(deployment) === CANCELLED
@@ -432,6 +446,7 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
     typeof deployment?.status === "string" ? deployment.status.trim() : "";
   const normalizedStatus = rawStatus.toLowerCase();
   const hold = holdOf(deployment)?.kind ?? null;
+  const isWaiting = Boolean(startWaitOf(deployment));
   const isLive = hasServingRevision(deployment);
 
   let status;
@@ -440,6 +455,7 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
       label: HOLD_LABELS[hold],
       role: HOLD_ROLES[hold] ?? "neutral",
     };
+  else if (isWaiting) status = { label: WAITING_LABEL, role: "warning" };
   else if (isLive)
     status = servingStatus(deployment, normalizedStatus, health, replicas);
   else status = idleStatus(deployment, rawStatus, normalizedStatus);
@@ -456,6 +472,7 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
     isLive,
     hold,
     isStopped: hold === "stopped",
+    isWaiting,
     servingRevision: servingRevision(deployment),
     canServe,
     canTest: Boolean(endpointUrl) && canServe,
@@ -472,12 +489,13 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
  * itself has the word for one that is paused or stopped.
  */
 export function listStatusOf(deployment) {
-  const { label, role, isLive, hold, replicas } =
+  const { label, role, isLive, isWaiting, hold, replicas } =
     deriveDeploymentStatus(deployment);
   if (hold)
     return isClosing(deployment) || hold === "pausing" || hold === "starting"
       ? { label, role }
       : null;
+  if (isWaiting) return { label, role };
   const status = lower(deployment?.status);
   const failed = FAILED_STATUSES.has(status);
   const noneReady =

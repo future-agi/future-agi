@@ -55,6 +55,7 @@ describe("Integration sync-history load errors", () => {
       ).toBeVisible();
       expect(useSyncLogs).toHaveBeenCalledWith(
         "synthetic-sync-error-connection",
+        0,
       );
     },
   );

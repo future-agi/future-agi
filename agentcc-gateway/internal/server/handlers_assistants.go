@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -311,7 +312,6 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer stream.Close()
-	models.StreamStarted(ctx)
 	// The pipeline skips the response plugins of a stream; they run here,
 	// after the relay, with a context the client's leaving does not cancel.
 	defer h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
@@ -350,6 +350,9 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	events := streaming.NewEventReader(stream)
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the
 			// error event, it would hide that event from the client's parser.
@@ -412,6 +415,10 @@ func (h *Handlers) readAssistantsBody(w http.ResponseWriter, r *http.Request) ([
 			Message: fmt.Sprintf("Request body exceeds maximum size of %d bytes", h.maxBodySize),
 		})
 		return nil, false
+	}
+	// A body that is not JSON is refused, or sent, as it came.
+	if json.Valid(body) {
+		body = requestview.AssistantsOneKey(body)
 	}
 	return body, true
 }

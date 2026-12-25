@@ -19,8 +19,8 @@ import (
 // upstream reports usage is never billed nothing: one the upstream ended
 // itself (it sent no usage, or a guardrail withheld the answer) or its client
 // left is billed on an estimate, the same amount on both APIs, and one the
-// upstream drops before its usage (it fails mid-stream) is charged at its own
-// hold on both APIs, by the same rule. A stream that reports
+// upstream drops before its usage (it fails mid-stream) is charged at its
+// estimate on both APIs, by the same rule. A stream that reports
 // usage is billed from it once, at the upstream's charge plus the markup.
 
 // managedStreamText is the text the managed upstream streams first.
@@ -74,7 +74,7 @@ func sendManaged(t *testing.T, g *managedTestGateway, surface, model string, str
 	ts := httptest.NewServer(g.srv.httpServer.Handler)
 	// Close waits for the gateway's handler, which settles the request.
 	defer ts.Close()
-	body := fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, model, stream)
+	body := fmt.Sprintf(`{"model":%q,"stream":%t,"max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`, model, stream)
 	if surface == "/v1/messages" {
 		body = managedMessagesBody(model, stream, "")
 	}
@@ -132,9 +132,9 @@ func settledAccount(t *testing.T, g *managedTestGateway) (spent, held int64) {
 // that ends before the upstream reports usage is billed on /v1/messages as
 // on chat: one settlement marked as an estimate, nothing left held, and the
 // same amount when the upstream ended the stream itself or the client left.
-// A stream the upstream drops before its usage is charged at its own hold on
-// each API: the rule is the same, the amounts are not (chat's request holds
-// for the model's default output, Messages' for its max_tokens).
+// A stream the upstream drops before its usage is charged for its output limit
+// on each API: the rule is the same, the amounts are not (4,096 tokens on chat,
+// Messages' max_tokens).
 func TestManagedMessagesStreamWithoutUsageIsBilledAsChatIs(t *testing.T) {
 	for _, end := range []struct {
 		name     string
@@ -142,7 +142,7 @@ func TestManagedMessagesStreamWithoutUsageIsBilledAsChatIs(t *testing.T) {
 		upstream upstreamStream
 		noUsage  bool
 		leave    bool
-		cut      bool // the upstream dropped it before its usage: charged at its hold
+		cut      bool // the upstream dropped it before its usage: charged without it
 	}{
 		{name: "the upstream sends no usage", noUsage: true},
 		{name: "the client leaves after the first text", upstream: textThenWait, leave: true},
@@ -176,12 +176,12 @@ func TestManagedMessagesStreamWithoutUsageIsBilledAsChatIs(t *testing.T) {
 				if len(recs) != 1 || recs[0]["kind"] != "spend" || recs[0]["usage_estimated"] != "1" {
 					t.Errorf("%s: settlement records %v, want one spend on an estimate", surface, recs)
 				}
-				if end.cut && (len(recs) != 1 || recs[0]["billed_micros"] != recs[0]["hold_micros"] || recs[0]["cost_source"] != "catalog_max") {
-					t.Errorf("%s: settlement records %v, want a cut stream charged at its own hold", surface, recs)
+				if end.cut && (len(recs) != 1 || recs[0]["billed_micros"] != fmt.Sprint(unansweredCharge(surface)) || recs[0]["cost_source"] != "catalog_max") {
+					t.Errorf("%s: settlement records %v, want a cut stream charged %d", surface, recs, unansweredCharge(surface))
 				}
 				spent[surface] = s
 			}
-			// Cut streams are compared by rule (each at its own hold, above),
+			// Cut streams are compared by rule (each for its own limit, above),
 			// not by amount.
 			if !end.cut && spent["/v1/messages"] != spent["/v1/chat/completions"] {
 				t.Errorf("/v1/messages billed %d micros where chat bills %d for the same stream",

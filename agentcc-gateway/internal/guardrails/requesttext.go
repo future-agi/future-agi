@@ -38,34 +38,9 @@ import (
 // read.
 const MaxArgumentsDepth = 64
 
-// ContentText is the text of a message's content as a check reads it: a
-// string itself, or the text of its text parts joined with a space. ok is
-// false when the content holds no text.
-func ContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-	return "", false
-}
+// ContentText is the text of a message's content as every check reads it
+// (models.ContentText).
+func ContentText(raw json.RawMessage) (string, bool) { return models.ContentText(raw) }
 
 // MessageText is the text a check on the request reads in m: its content's
 // text (ContentText), then the arguments of each tool call it makes

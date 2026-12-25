@@ -508,9 +508,13 @@ export default function UnifiedMcpHubPanels({
           />
         ) : (
           <>
-            <Typography variant="body2" color="text.secondary">
-              Audit trail of MCP tool executions across your gateway.
-            </Typography>
+            {toolCallExplorer && (
+              <Typography variant="body2" color="text.secondary">
+                {canEdit
+                  ? "Audit trail of MCP tool executions across your gateway."
+                  : "Your own MCP tool calls."}
+              </Typography>
+            )}
             <ToolCallsTab {...tabProps} />
           </>
         )}
