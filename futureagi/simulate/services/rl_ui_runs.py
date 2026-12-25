@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
-from django.db.models import Prefetch
+from django.db.models import Prefetch, prefetch_related_objects
 from django.utils import timezone
 
 from accounts.models.user import OrgApiKey
@@ -60,6 +60,11 @@ _PASS_REWARD_THRESHOLD = 1.0
 
 def pass_rate(passed: int, scored: int) -> float | None:
     return round(passed / scored, 4) if scored > 0 else None
+
+
+def not_scored(attempts: int, scored: int, running: int) -> int:
+    """Attempts that ended without a score; one still being played is not counted yet."""
+    return attempts - scored - running
 
 
 def session_result(session: RlSession) -> tuple[str, bool, bool, str | None]:
@@ -272,20 +277,20 @@ def target_hosted_jobs_qs(target: UiTarget):
     )
 
 
+_EPISODES = Prefetch(
+    "scenario_executions",
+    queryset=HostedHarnessExecution.objects.select_related(
+        "source_scenario", "receipt", "call_execution"
+    ),
+)
+
+
 def _train_hosted_jobs():
     """Every train-split hosted run, less blind test evaluations, with what a row reads."""
     return (
         rl_runs._path_b_runs()
         .exclude(payload__metadata__has_key="rl_test_eval")
-        .prefetch_related(
-            "attempts",
-            Prefetch(
-                "scenario_executions",
-                queryset=HostedHarnessExecution.objects.select_related(
-                    "source_scenario", "receipt", "call_execution"
-                ),
-            ),
-        )
+        .prefetch_related("attempts", _EPISODES)
     )
 
 
@@ -320,10 +325,12 @@ class _AttemptPoint:
     passed: bool
     finished: bool
     opened_at: datetime
+    running: bool = False
+    reward_version: str | None = None
 
 
 def _session_point(session: RlSession) -> _AttemptPoint:
-    _, scored, passed, _ = session_result(session)
+    result, scored, passed, _ = session_result(session)
     finished = session.finished_at is not None or session.state in (
         RlSession.State.CLOSED,
         RlSession.State.EXPIRED,
@@ -337,6 +344,8 @@ def _session_point(session: RlSession) -> _AttemptPoint:
         passed=passed,
         finished=finished,
         opened_at=session.created_at,
+        running=result == "running",
+        reward_version=rl_sessions.reward_version(session),
     )
 
 
@@ -348,7 +357,7 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
     for execution in job.scenario_executions.all():
         receipt = getattr(execution, "receipt", None)
         call_exec = getattr(execution, "call_execution", None)
-        _, _, scored, passed, _ = hosted_result(job, execution)
+        result, _, scored, passed, _ = hosted_result(job, execution)
         opened_at = (
             getattr(call_exec, "started_at", None)
             or getattr(call_exec, "created_at", None)
@@ -363,9 +372,23 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
                 passed=passed,
                 finished=receipt is not None,
                 opened_at=opened_at,
+                running=result == "running",
+                reward_version=rl_runs.scored_reward_definition(execution),
             )
         )
     return points
+
+
+def _held_out_points(ev: RlEvaluation | None) -> list[_AttemptPoint]:
+    """A held-out evaluation's trials as attempt points."""
+    if ev is None:
+        return []
+    job = ev.run
+    if job is not None:
+        prefetch_related_objects([job], _EPISODES)
+        return _job_points(job)
+    sessions = RlSession.no_workspace_objects.filter(test_evaluation=ev)
+    return [_session_point(s) for s in sessions.defer("moves", "first_message")]
 
 
 def _eval_lock_id(ev: RlEvaluation) -> str | None:
@@ -877,7 +900,9 @@ def _entries_from(
         entry["attempts"] = attempts
         entry["scored"] = scored
         entry["passed"] = passed
-        entry["not_scored"] = attempts - scored
+        entry["not_scored"] = not_scored(
+            attempts, scored, sum(1 for p in pts if p.running)
+        )
         entry["training_pass_rate"] = pass_rate_val
         entry["rounds"] = len(round_rows)
         entry["trend"] = trend
@@ -1291,7 +1316,7 @@ def _is_active_key(key: OrgApiKey | None) -> bool:
 
 def _completed_held_out(
     evals: list[RlEvaluation], *, checkpoint: str | None = None
-) -> tuple[dict[str, Any], int] | None:
+) -> tuple[dict[str, Any], int, RlEvaluation] | None:
     for ev in evals:
         if checkpoint is not None and ev.checkpoint_id != checkpoint:
             continue
@@ -1307,6 +1332,7 @@ def _completed_held_out(
                 "ci95": view["pass_rate_wilson_95"],
             },
             int(view["graded"]),
+            ev,
         )
     return None
 
@@ -1415,17 +1441,24 @@ _MIN_SCORED_TO_CALL = 3
 _MIN_DELTA_TO_CALL = 0.10
 
 
-def _verdict(delta: float | None, baseline_scored: int, target_scored: int) -> str:
+def _call(
+    delta: float | None, baseline_scored: int, target_scored: int
+) -> tuple[str, str | None]:
     """One check for every compared score: a change of 10 points or more, with at least
-    three scored on each side, is a call; anything less is not enough to tell."""
+    three scored on each side, is a call; anything less is not enough to tell, with why."""
     if (
-        delta is not None
-        and baseline_scored >= _MIN_SCORED_TO_CALL
-        and target_scored >= _MIN_SCORED_TO_CALL
-        and abs(delta) >= _MIN_DELTA_TO_CALL
+        delta is None
+        or baseline_scored < _MIN_SCORED_TO_CALL
+        or target_scored < _MIN_SCORED_TO_CALL
     ):
-        return "improved" if delta > 0 else "worse"
-    return "not enough to tell"
+        return "not enough to tell", "too_few_scored"
+    if abs(delta) < _MIN_DELTA_TO_CALL:
+        return "not enough to tell", "change_too_small"
+    return ("improved" if delta > 0 else "worse"), None
+
+
+def _verdict(delta: float | None, baseline_scored: int, target_scored: int) -> str:
+    return _call(delta, baseline_scored, target_scored)[0]
 
 
 def compare_runs(
@@ -1472,6 +1505,7 @@ def compare_runs(
                     else None,
                     "training_scored": scored,
                     "points": pts,
+                    "held_out_eval": completed_ho[2] if completed_ho else None,
                 }
             )
     else:
@@ -1499,6 +1533,7 @@ def compare_runs(
                     "training_pass_rate": e["training_pass_rate"],
                     "training_scored": e["scored"],
                     "points": e["points"],
+                    "held_out_eval": completed_ho[2] if completed_ho else None,
                 }
             )
 
@@ -1511,11 +1546,35 @@ def compare_runs(
         if base_tr is not None and tgt_tr is not None
         else None
     )
+
+    def named(points: list[_AttemptPoint]) -> set[str]:
+        return {p.reward_version for p in points if p.scored and p.reward_version}
+
+    def differ(versions: list[set[str]]) -> bool:
+        # A run that names none (nothing scored, or scored before attempts named one)
+        # differs from none.
+        return len({frozenset(one) for one in versions if one}) > 1
+
+    training_versions = [named(c["points"]) for c in compared]
+    held_out_versions = [named(_held_out_points(c["held_out_eval"])) for c in compared]
+    # Rewards scored under different definitions are not compared: no call is made on
+    # the basis they differ on, training or held-out. The call is first against last, so
+    # a run between them does not hold it back.
+    training_differs = differ([training_versions[0], training_versions[-1]])
+    held_out_differs = differ([held_out_versions[0], held_out_versions[-1]])
+
+    def called(differs: bool, *scores) -> dict[str, str | None]:
+        if differs:
+            return {"verdict": None, "verdict_reason": "reward_versions_differ"}
+        verdict, reason = _call(*scores)
+        return {"verdict": verdict, "verdict_reason": reason}
+
     # The training row's own delta and call, the same check as held-out, whichever basis
     # the headline takes.
     training = {
         "delta": training_delta,
-        "verdict": _verdict(
+        **called(
+            training_differs,
             training_delta,
             baseline["training_scored"],
             target_item["training_scored"],
@@ -1536,8 +1595,11 @@ def compare_runs(
             "basis": "held_out",
             "baseline": baseline["run_ref"],
             "delta": delta,
-            "verdict": _verdict(
-                delta, baseline["held_out_graded"], target_item["held_out_graded"]
+            **called(
+                held_out_differs,
+                delta,
+                baseline["held_out_graded"],
+                target_item["held_out_graded"],
             ),
             "training": training,
         }
@@ -1548,7 +1610,10 @@ def compare_runs(
             "basis": "training",
             "baseline": baseline["run_ref"],
             "delta": training_delta,
-            "verdict": "no_held_out",
+            "verdict": None if training_differs else "no_held_out",
+            "verdict_reason": "reward_versions_differ"
+            if training_differs
+            else "no_held_out",
             "training": training,
         }
 
@@ -1585,7 +1650,9 @@ def compare_runs(
         b_rate = by_run[0]["pass_rate"]
         t_scored = by_run[-1]["scored"]
         t_rate = by_run[-1]["pass_rate"]
-        if (
+        if training_differs:
+            pass
+        elif (
             b_scored < _MIN_SCORED_TO_CALL
             or t_scored < _MIN_SCORED_TO_CALL
             or b_rate is None
@@ -1610,9 +1677,14 @@ def compare_runs(
                 "name": c["name"],
                 "held_out": c["held_out"],
                 "training_pass_rate": c["training_pass_rate"],
+                "reward_versions": sorted(
+                    training_versions[idx] | held_out_versions[idx]
+                ),
             }
-            for c in compared
+            for idx, c in enumerate(compared)
         ],
+        "reward_versions_differ": differ(training_versions)
+        or differ(held_out_versions),
         "headline": headline,
         "counts": counts,
         "scenarios": scenarios_out,
