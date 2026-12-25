@@ -47,12 +47,6 @@ func withWroteRequestNotice(ctx context.Context) context.Context {
 	if fn == nil {
 		return ctx
 	}
-	return WithWroteRequest(ctx, fn)
-}
-
-// WithWroteRequest returns ctx tracing the HTTP requests made with it: fn runs
-// once one is written without an error, as WithDispatchNotice says.
-func WithWroteRequest(ctx context.Context, fn func()) context.Context {
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {

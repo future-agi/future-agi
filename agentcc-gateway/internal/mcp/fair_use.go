@@ -88,14 +88,19 @@ func (f *FairUse) Enter(cc *CallContext) (func(), *Denial) {
 
 // AdmitRequest counts a request that p sends to a tool server outside MCP: it
 // takes one of the same calls a minute and one of the same places as a tool call.
+// read gets p's credential between the two, as for a tool call: a request over the
+// limit asks for none, and one without any takes no place from others.
 // done ends it, and gives the call back when nothing was sent.
-func (f *FairUse) AdmitRequest(ctx context.Context, p Principal) (done func(sent bool), d *Denial) {
+func (f *FairUse) AdmitRequest(ctx context.Context, p Principal, read func() *Denial) (done func(sent bool), d *Denial) {
 	cc, limits := &CallContext{ctx: ctx, Principal: p}, *f.limits.Load()
 	giveBack, d := f.count(cc, limits)
 	if d != nil {
 		return nil, d
 	}
-	leave, d := f.enter(cc, limits.MaxConcurrent)
+	leave := func() {}
+	if d = read(); d == nil {
+		leave, d = f.enter(cc, limits.MaxConcurrent)
+	}
 	if d != nil {
 		giveBack()
 		return nil, d

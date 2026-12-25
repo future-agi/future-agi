@@ -115,7 +115,8 @@ func TestConnectorProxyUsesExistingPersonalResolver(t *testing.T) {
 		if denied != nil {
 			return nil, denied
 		}
-		return access.Read()
+		auth, _, denied := access.Admit(context.Background())
+		return auth, denied
 	}
 	auth, denied := credential("user-a")
 	if denied != nil || auth == nil || auth.Header.Get("Authorization") != "Bearer synthetic-proxy-existing-vault" {

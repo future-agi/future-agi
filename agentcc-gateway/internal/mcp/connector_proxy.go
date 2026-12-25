@@ -7,14 +7,14 @@ import (
 
 // requestLimiter is a RateLimiter that also limits requests sent outside MCP.
 type requestLimiter interface {
-	AdmitRequest(ctx context.Context, p Principal) (done func(sent bool), d *Denial)
+	AdmitRequest(ctx context.Context, p Principal, read func() *Denial) (done func(sent bool), d *Denial)
 }
 
 // ConnectorProxyCredential reuses the MCP identity, tenant and personal vault
 // path. Shared accounts never stand in for a caller's own connected account.
-// declared must accept the catalog_ref before any credential is read, and what it
-// returns reads it (AuthOverride.Read) when the limits have let the call in: a
-// refused call asks nothing of the platform.
+// declared must accept the catalog_ref before any credential is read. What it returns
+// reads the credential when its Admit is called: a call over the limit asks nothing of
+// the platform.
 func (s *Server) ConnectorProxyCredential(r *http.Request, id string, declared func(string) bool) (*AuthOverride, *Denial) {
 	refuse := func(status int, code string) (*AuthOverride, *Denial) {
 		return nil, &Denial{HTTPStatus: status, Code: code}
@@ -59,7 +59,7 @@ func (s *Server) ConnectorProxyCredential(r *http.Request, id string, declared f
 		return refuse(409, "connector_not_connected")
 	}
 	access := &AuthOverride{TenantID: caller.principal.OrgID}
-	access.Read = func() (*AuthOverride, *Denial) {
+	credential := func() (*AuthOverride, *Denial) {
 		auth, denial := s.Deps().CredentialResolver.Resolve(cc)
 		if denial != nil || auth == nil || len(auth.Header) == 0 {
 			return refuse(409, "connector_not_connected")
@@ -80,10 +80,18 @@ func (s *Server) ConnectorProxyCredential(r *http.Request, id string, declared f
 		}
 		return &pinned, nil
 	}
-	if limits, ok := s.Deps().RateLimiter.(requestLimiter); ok {
-		access.Admit = func(ctx context.Context) (func(bool), *Denial) {
-			return limits.AdmitRequest(ctx, caller.principal)
+	limits, limited := s.Deps().RateLimiter.(requestLimiter)
+	access.Admit = func(ctx context.Context) (admitted *AuthOverride, done func(bool), d *Denial) {
+		read := func() (d *Denial) {
+			admitted, d = credential()
+			return d
 		}
+		if limited {
+			done, d = limits.AdmitRequest(ctx, caller.principal, read)
+		} else {
+			done, d = func(bool) {}, read()
+		}
+		return admitted, done, d
 	}
 	return access, nil
 }

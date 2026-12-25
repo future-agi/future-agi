@@ -408,15 +408,15 @@ func TestProxyAsksTheLimits(t *testing.T) {
 					t.Error("the place was free while the call ran")
 				}
 				if tc.sent {
-					httptrace.ContextClientTrace(r.Context()).WroteRequest(httptrace.WroteRequestInfo{})
+					httptrace.ContextClientTrace(r.Context()).WroteHeaders()
 				}
 				if tc.trip != nil {
 					return nil, tc.trip
 				}
 				return proxyResponse(200, `{}`), nil
 			})
-			auth.Admit = func(context.Context) (func(bool), *mcp.Denial) {
-				return func(sent bool) { ended = append(ended, sent) }, nil
+			auth.Admit = func(context.Context) (*mcp.AuthOverride, func(bool), *mcp.Denial) {
+				return auth, func(sent bool) { ended = append(ended, sent) }, nil
 			}
 			if tc.change != nil {
 				tc.change(auth)
@@ -431,49 +431,44 @@ func TestProxyAsksTheLimits(t *testing.T) {
 	}
 	t.Run("the count over a real connection", func(t *testing.T) {
 		vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) }))
-		for _, sent := range []bool{true, false} {
+		counts := func(body string) bool {
 			h, _, auth := proxyHarness(t, func(r *http.Request) (*http.Response, error) {
 				r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(vendor.URL, "http://")
-				return http.DefaultTransport.RoundTrip(r)
+				return (&http.Transport{DisableKeepAlives: true}).RoundTrip(r)
 			})
-			var ended []bool
-			auth.Admit = func(context.Context) (func(bool), *mcp.Denial) {
-				return func(sent bool) { ended = append(ended, sent) }, nil
+			ended := []bool{}
+			auth.Admit = func(context.Context) (*mcp.AuthOverride, func(bool), *mcp.Denial) {
+				return auth, func(sent bool) { ended = append(ended, sent) }, nil
 			}
-			proxyCall(h, `{"method":"GET","path":"/items"}`)
-			if len(ended) != 1 || ended[0] != sent {
-				t.Fatalf("ended %v, want one end with %v", ended, sent)
+			proxyCall(h, `{"method":"POST","path":"/items","body":"`+body+`"}`)
+			if len(ended) != 1 {
+				t.Fatalf("ended %d times, want once", len(ended))
 			}
-			vendor.Close() // the next connection is refused
+			return ended[0]
+		}
+		if !counts("") {
+			t.Error("an answered call does not count")
+		}
+		for range 10 { // the vendor answers without reading the body
+			if !counts(strings.Repeat("x", 1000<<10)) {
+				t.Fatal("a call that was answered before its body was written does not count")
+			}
+		}
+		vendor.Close()
+		if counts("") {
+			t.Error("a call whose connection was refused counts")
 		}
 	})
-	t.Run("the credential is read after the limit", func(t *testing.T) {
-		h, _, auth := proxyHarness(t, func(*http.Request) (*http.Response, error) { return proxyResponse(200, `{}`), nil })
-		steps, full, connected := []string{}, true, true
-		stored := *auth
-		*auth = mcp.AuthOverride{Admit: func(context.Context) (func(bool), *mcp.Denial) {
-			steps = append(steps, "limit")
-			if full {
-				return nil, &mcp.Denial{Code: "tool_rate_limited"}
-			}
-			return func(bool) { steps = append(steps, "end") }, nil
-		}, Read: func() (*mcp.AuthOverride, *mcp.Denial) {
-			steps = append(steps, "read")
-			if !connected {
-				return nil, &mcp.Denial{HTTPStatus: 409, Code: "connector_not_connected"}
-			}
-			return &stored, nil
-		}}
-		for _, tc := range []struct {
-			full, connected bool
-			status          int
-			steps           string
-		}{{true, true, 429, "limit"}, {false, false, 409, "limit read end"}, {false, true, 200, "limit read end"}} {
-			steps, full, connected = nil, tc.full, tc.connected
-			w := proxyCall(h, `{"method":"GET","path":"/items"}`)
-			if got := strings.Join(steps, " "); w.Code != tc.status || got != tc.steps {
-				t.Errorf("status %d after %q, want %d after %q", w.Code, got, tc.status, tc.steps)
-			}
+	t.Run("without a credential", func(t *testing.T) {
+		h, _, auth := proxyHarness(t, func(*http.Request) (*http.Response, error) {
+			t.Error("a call without a credential was sent")
+			return nil, errors.New("not reached")
+		})
+		auth.Admit = func(context.Context) (*mcp.AuthOverride, func(bool), *mcp.Denial) {
+			return nil, nil, &mcp.Denial{HTTPStatus: 409, Code: "connector_not_connected"}
+		}
+		if w := proxyCall(h, `{"method":"GET","path":"/items"}`); w.Code != 409 || strings.TrimSpace(w.Body.String()) != `{"error":{"code":"connector_not_connected"}}` {
+			t.Fatalf("status %d %s, want 409 connector_not_connected", w.Code, w.Body)
 		}
 	})
 	t.Run("over a limit", func(t *testing.T) {
@@ -481,8 +476,8 @@ func TestProxyAsksTheLimits(t *testing.T) {
 			t.Error("a call over a limit was sent")
 			return nil, errors.New("not reached")
 		})
-		auth.Admit = func(context.Context) (func(bool), *mcp.Denial) {
-			return nil, &mcp.Denial{Code: "tool_rate_limited", Metadata: map[string]any{"retry_after_s": 7}}
+		auth.Admit = func(context.Context) (*mcp.AuthOverride, func(bool), *mcp.Denial) {
+			return nil, nil, &mcp.Denial{Code: "tool_rate_limited", Metadata: map[string]any{"retry_after_s": 7}}
 		}
 		w := proxyCall(h, `{"method":"GET","path":"/items"}`)
 		if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "7" || strings.TrimSpace(w.Body.String()) != `{"error":{"code":"tool_rate_limited"}}` {

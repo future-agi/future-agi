@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
@@ -257,19 +258,17 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 	// with it, unless it has run out or a later one was used since.
 	var sent atomic.Bool
 	if auth != nil && auth.Admit != nil {
-		done, refusal := auth.Admit(r.Context())
-		if refusal != nil {
+		admitted, done, refusal := auth.Admit(r.Context())
+		switch {
+		case refusal != nil && refusal.HTTPStatus != 0: // no credential to send it with
+			answer(w, refusal.HTTPStatus, refusal.Code)
+			return
+		case refusal != nil:
 			answerLimited(w, refusal)
 			return
 		}
 		defer func() { done(sent.Load()) }()
-	}
-	if auth != nil && auth.Read != nil {
-		var refusal *mcp.Denial
-		if auth, refusal = auth.Read(); refusal != nil {
-			answer(w, refusal.HTTPStatus, refusal.Code)
-			return
-		}
+		auth = admitted
 	}
 
 	// Server-side effectClassifier is strictly authoritative. Untrusted client
@@ -422,7 +421,9 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, 409, "connector_not_connected")
 		return
 	}
-	sending := mcp.WithWroteRequest(ctx, func() { sent.Store(true) })
+	// Sent from the headers on: a vendor can act on them and answer before it has the
+	// body, and WroteRequest comes only after the whole of it.
+	sending := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
 	upstream, err := http.NewRequestWithContext(sending, in.Method, u.String(), strings.NewReader(string(in.Body)))
 	if err != nil {
 		answer(w, 400, "proxy_invalid_request")
