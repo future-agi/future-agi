@@ -209,6 +209,7 @@ func main() {
 			DB:       cfg.Redis.DB,
 			PoolSize: cfg.Redis.PoolSize,
 			Timeout:  cfg.Redis.Timeout,
+			Prefix:   redisKeyPrefix(cfg),
 		})
 		if err != nil {
 			slog.Warn("redis state misconfigured, running in single-instance mode", "error", err)

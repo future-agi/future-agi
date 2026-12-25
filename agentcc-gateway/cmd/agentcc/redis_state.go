@@ -30,6 +30,7 @@ func connectRedisState(cfg *config.Config, connect func(redisstate.Config) (*red
 		DB:       cfg.Redis.DB,
 		PoolSize: cfg.Redis.PoolSize,
 		Timeout:  cfg.Redis.Timeout,
+		Prefix:   redisKeyPrefix(cfg),
 	})
 	if err != nil {
 		if cfg.IsHosted() {
@@ -74,6 +75,7 @@ func initSharedRedisState(
 		DB:       cfg.Redis.DB,
 		PoolSize: cfg.Redis.PoolSize,
 		Timeout:  cfg.Redis.Timeout,
+		Prefix:   redisKeyPrefix(cfg),
 	})
 	if err != nil {
 		if requireDurable {

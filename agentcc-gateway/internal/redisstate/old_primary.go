@@ -25,8 +25,9 @@ import (
 // An address can also lead to the primary and to a replica in turn. There a refused
 // connection says nothing about the older ones, and dropping them each time would never
 // end. So a refused connection that was made after the first refusal drops only itself
-// for some seconds, and it drops no others at all when an older one had a write accepted
-// since it was made.
+// for some seconds. And when it never had a write accepted itself, it drops no others at
+// all while an older one had one accepted since it was made. One that had was a connection
+// to a primary, which has handed over.
 
 // oldPrimaryRest is how long, after a first refusal, newer connections that are refused
 // drop only themselves.
@@ -39,18 +40,21 @@ type connOrder struct {
 
 	mu      sync.Mutex
 	open    map[*orderedConn]struct{}
-	writer  atomic.Int64 // the connection on which a write was accepted last
+	primary atomic.Int64 // the connection on which a write was accepted last, or a server said that it is a primary
 	refused time.Time    // the first refusal
 	last    int64        // the newest connection then
 }
 
-// readOnly takes note that connection number was refused as one to a replica.
-func (o *connOrder) readOnly(number int64) {
+// readOnly takes note that connection refused was told that it leads to a replica.
+func (o *connOrder) readOnly(refused *orderedConn) {
+	number := refused.number
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for conn := range o.open {
-		if conn.number < number && conn.wrote.Load() >= number {
-			return
+	if refused.wrote.Load() == 0 {
+		for conn := range o.open {
+			if conn.number < number && conn.wrote.Load() >= number {
+				return
+			}
 		}
 	}
 	if time.Since(o.refused) >= oldPrimaryRest {
@@ -65,16 +69,16 @@ var errOldPrimary = errors.New("the connection leads to an old primary")
 
 var readOnlyReply = []byte("-READONLY ")
 
-// primaryFound is called when a write was accepted again after a replica had opened the
-// breaker. The connections that were made before the one it went over can lead to that
-// replica still, and a read would not notice.
+// primaryFound is called when the probe of an open breaker has found a primary. The
+// connections that were made before the one it went over can lead to an old primary, which
+// is a replica now, and a read would not notice.
 func (o *connOrder) primaryFound() {
 	if o == nil {
 		return
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.old.Store(max(o.old.Load(), o.writer.Load()-1))
+	o.old.Store(max(o.old.Load(), o.primary.Load()-1))
 }
 
 func (o *connOrder) dialHook(next redis.DialHook) redis.DialHook {
@@ -97,12 +101,14 @@ func (o *connOrder) dialHook(next redis.DialHook) redis.DialHook {
 
 type orderedConn struct {
 	net.Conn
-	raw    syscall.Conn
-	order  *connOrder
-	number int64
-	asked  atomic.Bool  // a command was written, and nothing of its answer read
-	writes atomic.Bool  // that command is one that a replica refuses
-	wrote  atomic.Int64 // the newest connection when such a command was last accepted here
+	raw     syscall.Conn
+	order   *connOrder
+	number  int64
+	asked   atomic.Bool  // a command was written, and nothing of its answer read
+	writes  atomic.Bool  // that command is one that a replica refuses
+	role    atomic.Bool  // that command asks the server what it is
+	replica atomic.Bool  // the server said that it is one
+	wrote   atomic.Int64 // the newest connection when such a command was last accepted here
 }
 
 func (c *orderedConn) Close() error {
@@ -113,7 +119,9 @@ func (c *orderedConn) Close() error {
 }
 
 func (c *orderedConn) Write(b []byte) (int, error) {
-	c.writes.Store(plainWrites[commandName(b)])
+	name := commandName(b)
+	c.writes.Store(plainWrites[name])
+	c.role.Store(name == "role" || name == "info")
 	c.asked.Store(true)
 	return c.Conn.Write(b)
 }
@@ -148,10 +156,19 @@ func (c *orderedConn) Read(b []byte) (int, error) {
 	if n > 0 && c.asked.Swap(false) {
 		switch {
 		case bytes.HasPrefix(b[:n], readOnlyReply):
-			c.order.readOnly(c.number)
-		case c.writes.Load() && b[0] != '-':
+			c.order.readOnly(c)
+		case b[0] == '-':
+		case c.writes.Load():
 			c.wrote.Store(c.order.made.Load())
-			c.order.writer.Store(c.number)
+			c.order.primary.Store(c.number)
+		case c.role.Load():
+			// The answer to ROLE begins with the role as a command does with its name.
+			if commandName(b[:n]) == "master" || bytes.Contains(b[:n], []byte("role:master")) {
+				c.order.primary.Store(c.number)
+			} else {
+				c.replica.Store(true)
+				c.order.readOnly(c)
+			}
 		}
 	}
 	return n, err
@@ -160,7 +177,7 @@ func (c *orderedConn) Read(b []byte) (int, error) {
 // SyscallConn is what go-redis asks for when it takes an idle connection from its
 // pool, to see whether it is alive. It drops the connection on an error.
 func (c *orderedConn) SyscallConn() (syscall.RawConn, error) {
-	if c.number <= c.order.old.Load() {
+	if c.replica.Load() || c.number <= c.order.old.Load() {
 		return nil, errOldPrimary
 	}
 	return c.raw.SyscallConn()

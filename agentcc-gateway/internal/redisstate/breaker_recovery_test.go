@@ -324,7 +324,7 @@ func TestBreakerWithoutAnOpeningTimeRecovers(t *testing.T) {
 // A refused Do has not run its function, so its caller knows that nothing was
 // sent: inside the cooldown, and while another caller has the one probe.
 func TestRefusedDoDoesNotRunItsFunction(t *testing.T) {
-	c := &Client{rdb: redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"}), breaker: newCircuitBreaker(3, time.Hour)}
+	c := &Client{rdb: redis.NewClient(&redis.Options{Addr: newOOMRedis(t).addr()}), breaker: newCircuitBreaker(3, time.Hour)}
 	t.Cleanup(func() { c.Close() })
 	refused := func(when string) {
 		t.Helper()

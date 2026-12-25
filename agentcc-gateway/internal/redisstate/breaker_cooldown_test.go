@@ -35,8 +35,9 @@ func requireCooldown(t *testing.T, c *Client, want time.Duration) {
 	}
 }
 
+// cooldownClient has a server that answers the question of a probe, and does not say what it is.
 func cooldownClient(t *testing.T) *Client {
-	c := &Client{rdb: redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"}), breaker: newRedisBreaker()}
+	c := &Client{rdb: redis.NewClient(&redis.Options{Addr: newOOMRedis(t).addr()}), breaker: newRedisBreaker()}
 	t.Cleanup(func() { _ = c.Close() })
 	return c
 }
@@ -45,7 +46,7 @@ func TestCooldownGrowsOnlyWhileRedisIsAway(t *testing.T) {
 	c := cooldownClient(t)
 	answers := func(redis.UniversalClient) error { return nil }
 	openWithFailures(c)
-	for _, want := range []time.Duration{1, 2, 4, 8, 15, 15} {
+	for _, want := range []time.Duration{1, 2, 4, 8, 8} {
 		requireCooldown(t, c, want*time.Second)
 		if err := c.Do(away); !errors.Is(err, io.EOF) {
 			t.Fatalf("the probe: %v", err)
@@ -64,12 +65,12 @@ func TestCooldownGrowsOnlyWhileRedisIsAway(t *testing.T) {
 	t.Run("a breaker that opens again soon goes on with the longer ones", func(t *testing.T) {
 		c := cooldownClient(t)
 		openWithFailures(c)
-		for _, want := range []time.Duration{1, 2, 4, 8, 15, 15} {
+		for _, want := range []time.Duration{1, 2, 4, 8, 8} {
 			requireCooldown(t, c, want*time.Second)
 			if err := c.Do(answers); err != nil || !c.Available() {
 				t.Fatalf("err = %v, available = %v", err, c.Available())
 			}
-			c.breaker.closedAt.Store(time.Now().Add(-14 * time.Second).UnixNano())
+			c.breaker.closedAt.Store(time.Now().Add(time.Second - longestCooldown).UnixNano())
 			openWithFailures(c)
 		}
 	})
@@ -123,7 +124,7 @@ func TestOneProbeRunsAtATime(t *testing.T) {
 		c.breaker.probe.Store(began)
 	}
 	_ = c.Do(func(redis.UniversalClient) error {
-		later(14 * time.Second)
+		later(longestCooldown - time.Second)
 		if c.Available() || !errors.Is(c.Do(away), ErrCircuitOpen) {
 			t.Error("a second probe ran beside the first")
 		}
@@ -157,9 +158,9 @@ func TestCooldownBeginsWhenTheProbeHasEnded(t *testing.T) {
 	}
 }
 
-// A probe that its caller ends while the PING of an earlier one runs sends none of its
-// own. It has ended all the same.
-func TestProbeBesideARunningPingEnds(t *testing.T) {
+// A probe that is taken while the question of an earlier one runs asks none of its own. It
+// has ended all the same.
+func TestProbeBesideARunningQuestionEnds(t *testing.T) {
 	eachClient(t, Config{Timeout: time.Second}, func(t *testing.T, s *slowRedis, c *Client) {
 		s.silent.Store(true)
 		for range 2 {
@@ -167,7 +168,7 @@ func TestProbeBesideARunningPingEnds(t *testing.T) {
 			_ = c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) })
 		}
 		if !c.asking.Load() {
-			t.Fatal("no PING under way")
+			t.Fatal("no question under way")
 		}
 		if c.breaker.openedAt.Load() == c.breaker.probe.Load() {
 			t.Error("the second probe still keeps the others from trying")
