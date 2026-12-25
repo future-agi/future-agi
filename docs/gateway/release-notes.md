@@ -4596,6 +4596,47 @@ Proof: `TestOrgHoldWithALostAnswerEndsWithItsCall`,
 **Who notices:** organizations on Future AGI credits, after a Redis fault.
 **What to do:** nothing.
 
+### One call that the balance does not cover runs at a time
+
+When the free balance of an organization on Future AGI credits does not cover the
+most that a call can cost, the call still runs, on its estimate. Many such calls
+could run at the same time, and together they could cost far more than the balance.
+
+- An organization now has one such call at a time. A second one waits for up to half
+  a second. When the first one still runs then, it gets the `402` that callers
+  already get while credit is held in flight: code
+  `managed_credits_insufficient`, `limit_source` `agentcc_in_flight`, `remedy_hint`
+  `retry` and `Retry-After: 2`. Its `required_usd` is the most that the call can
+  cost.
+- The place is free when the call ends: with an answer, an error, a timeout, a
+  caller that leaves, or a normal stop of the gateway.
+- A call that is alone runs as before. So does each call that the balance covers.
+- A retry or a fallback that the balance does not cover does not wait. It is not sent
+  while another such call runs. The caller then gets the error of the attempt before it.
+- An item of a batch that gets this `402` ends as an error. The batch does not send
+  it again. On a small balance that happens more often than before.
+- After a crash of the gateway, the place stays taken until the hold ends, at most
+  15 minutes (`managed.hold_ttl`). On a small balance nearly every call can be one
+  that the balance does not cover, so all of them can get the `402` in that time.
+- While gateways of the version before still run beside new ones, theirs are not
+  counted.
+- Models on `managed.catalogue_families`, prepaid keys and MCP tools keep their own
+  holds. They do not wait, and no call waits for them. One exception: a call that
+  the balance did not cover and that then goes on to such a model keeps the place
+  until it is settled, at most 15 minutes after its last attempt that the balance
+  did not cover (`managed.hold_ttl`).
+
+Proof: `TestOneUncoveredCallRunsAtATime`, `TestParallelCallsRunOneUncovered`,
+`TestUncoveredCallGivesItsPlaceBack`, `TestUncoveredHopWaitsForAnotherCall`,
+`TestEveryEndOfAnUncoveredCallGivesItsPlaceBack`,
+`TestNextCallAtOnceIsNotRefusedForTheLastOne`,
+`TestShutdownGivesThePlaceOfAnUncoveredStreamBack`.
+
+**Who notices:** organizations on Future AGI credits with a small balance and
+several calls at the same time, mostly with long prompts or files.
+**What to do:** send the call again after `Retry-After`, as for every `402` with
+`remedy_hint` `retry`.
+
 ### A credit hold covers the most that a call can cost
 
 The hold of a call on Future AGI credits was an estimate: four characters to a
