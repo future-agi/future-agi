@@ -16,10 +16,6 @@ import { volumeSeries } from "../requestVolume";
 const usage = vi.hoisted(() => ({
   result: { isLoading: false, isError: false, data: undefined },
 }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayControlHidden: () => false,
-}));
 vi.mock("../hooks/useRequestLogs", async (importOriginal) => ({
   ...(await importOriginal()),
   useOldestRequestTime: () => ({

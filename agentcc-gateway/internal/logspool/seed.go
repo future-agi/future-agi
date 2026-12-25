@@ -109,6 +109,9 @@ func rawOf(batches []Stored, tombs map[string]float64, tombStart time.Time, keys
 			continue
 		}
 		for _, l := range st.Batch.Spend {
+			if l.Cost == 0 {
+				continue // it adds nothing, and must not hide the late cost of its request
+			}
 			k := seenKey{l.Org, l.RequestID}
 			if seen[k] {
 				continue

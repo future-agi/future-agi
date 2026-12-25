@@ -63,7 +63,6 @@ import (
 	loggingplugin "github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	otelplugin "github.com/futureagi/agentcc-gateway/internal/plugins/otel"
 	promplugin "github.com/futureagi/agentcc-gateway/internal/plugins/prometheus"
-	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	rbacplugin "github.com/futureagi/agentcc-gateway/internal/plugins/rbac"
 	toolpolicyplugin "github.com/futureagi/agentcc-gateway/internal/plugins/toolpolicy"
@@ -106,6 +105,9 @@ func main() {
 	cfg, err := config.Load(*configPath)
 	if err == nil {
 		err = checkConditionalRoutes(cfg)
+	}
+	if err == nil && cfg.Redis.QuotaURL != "" {
+		_, err = quotaRedisOptions(cfg.Redis.QuotaURL)
 	}
 	if err != nil {
 		// initLogger has not run: the built-in handler does not redact.
@@ -302,10 +304,15 @@ func main() {
 		}
 	}
 
-	// Create quota enforcement plugin (free tier gateway request limits).
-	if redisClient != nil {
-		plugins = append(plugins, quotaplugin.New(redisClient.Redis(), true))
-		slog.Info("quota enforcement enabled")
+	// Create quota enforcement plugin (usage pauses and free tier gateway
+	// request limits).
+	quotaPlugin, err := newQuotaPlugin(cfg, redisClient)
+	if err != nil {
+		slog.Error("quota enforcement initialization failed", "error", err)
+		os.Exit(1)
+	}
+	if quotaPlugin != nil {
+		plugins = append(plugins, quotaPlugin)
 	}
 
 	// Create guardrail plugin.
@@ -511,6 +518,7 @@ func main() {
 		catalogStore:   catalogStore,
 		catalogSources: catalogSources,
 		creditStore:    redisCreditStore,
+		quota:          quotaPlugin,
 		plugins:        plugins,
 	}
 	wiring.seedInjected(modelDBGetter)
@@ -707,6 +715,9 @@ func main() {
 	}
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)
+	}
+	if cfg.Redis.QuotaURL != "" {
+		srv.SetUsageState(quotaPlugin.Check)
 	}
 	if spendSeed != nil {
 		// The spend seed's hold on the blocking budgets, in /readyz,
@@ -1876,10 +1887,11 @@ func orgSectionsEnforced(plugins []pipeline.Plugin, cfg *config.Config) []string
 
 // warnUnbuiltOptions logs one startup warning naming each configured option
 // this build does not act on: an audit sink of type file or webhook (only the
-// stdout sink is written) and cluster.redis_url (cluster membership is
-// per node and the URL is never read). Those configs still start; the
-// warning names the option, never its value (a sink URL or a Redis URL can
-// carry a credential).
+// stdout sink is written), cluster.redis_url (cluster membership is per node
+// and the URL is never read) and the ones config.UnappliedSettings names.
+// Those configs still start; the warning names the option, never its value (a
+// sink URL or a Redis URL can carry a credential). The ones that limit or
+// protect something never get here: config.Validate refuses them.
 func warnUnbuiltOptions(cfg *config.Config) {
 	var unused []string
 	for i, sink := range cfg.Audit.Sinks {
@@ -1890,6 +1902,7 @@ func warnUnbuiltOptions(cfg *config.Config) {
 	if cfg.Cluster.RedisURL != "" {
 		unused = append(unused, "cluster.redis_url (cluster membership is per node; the URL is not read)")
 	}
+	unused = append(unused, cfg.UnappliedSettings()...)
 	if len(unused) > 0 {
 		slog.Warn("configured options not used by this build", "options", unused)
 	}

@@ -355,7 +355,10 @@ export default function IntegrationDetail() {
         >
           Sync History
         </Typography>
-        <IntegrationSyncHistory connectionId={connectionId} />
+        <IntegrationSyncHistory
+          key={connectionId}
+          connectionId={connectionId}
+        />
       </Section>
 
       {/* Dialogs */}

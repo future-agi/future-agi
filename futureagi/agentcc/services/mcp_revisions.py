@@ -96,18 +96,6 @@ PULL_BUDGET_SECONDS = 60
 PULL_LOCK_WAIT = "1s"
 
 
-def lock_org(org_id: object) -> None:
-    """Take both of the org's config-write locks for the rest of the transaction.
-
-    The connector catalog, the credential vault and provisioning serialize on
-    the organization row, the console's saves on the payload lock. Pins go into
-    the config both of them write. The row comes first, as on every other path
-    that takes both.
-    """
-    org_config_writer.lock_org(org_id)
-    config_push.lock_org_payload(org_id)
-
-
 def is_gateway_synced(warnings: list[ConfigWarning]) -> bool:
     return not any(w["code"] == "gateway_sync_failed" for w in warnings)
 
@@ -121,7 +109,7 @@ def write_config_version_with(
 ) -> tuple[AgentccOrgConfig, list[ConfigWarning]]:
     """Create a new active ``AgentccOrgConfig`` version via ``updater`` and push to gateway."""
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         active = lock_active_org_config(org)
         latest = org_config_versions(org).order_by("-version").first()
         next_version = (latest.version + 1) if latest is not None else 1
@@ -309,7 +297,7 @@ def pull(org: Organization, *, baseline: bool = True) -> PullResult:
     the writer's warnings with ``gateway_synced=False``.
     """
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         mcp = _active_mcp(org)
         records = gateway_revisions.list_revisions(str(org.pk)) if _servers(mcp) else []
         pins = pins_of(mcp)
@@ -716,7 +704,7 @@ def approve(org: Organization, revision_id: int, actor: User) -> dict[str, objec
     be accepted; an accepted or superseded one is ``mcp_revision_decided``,
     until the gateway holds it again and a pull makes it pending."""
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         row = _locked_row(org, revision_id)
         if row.status not in (Status.PENDING, Status.REJECTED):
             raise RevisionConflict(
@@ -753,7 +741,7 @@ def reject(org: Organization, revision_id: int, actor: User) -> dict[str, object
     """Reject one pending revision: the pin stays as it is, so the tool stays
     held (and a revert to the accepted definition is served again)."""
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         row = _locked_row(org, revision_id)
         if row.status != Status.PENDING:
             raise RevisionConflict(
@@ -776,7 +764,7 @@ def approve_baseline(org: Organization, server_id: str, actor: User) -> Baseline
     tools are all new, such as one added while auto_baseline is off), in one
     config version. Nothing pending writes nothing."""
     with transaction.atomic():
-        lock_org(org.pk)
+        org_config_writer.lock_org(org.pk)
         rows = list(
             AgentccMCPToolRevision.objects.select_for_update()
             .filter(organization=org, server_id=server_id, status=Status.PENDING)

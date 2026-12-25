@@ -30,6 +30,10 @@ func TestServingIndexNeverSelectsSkipped(t *testing.T) {
 	if got := servingIndex(rc, skippedOnly); got >= 0 && skippedOnly[got].Outcome == models.OutcomeSkipped {
 		t.Fatalf("servingIndex = %d, a skipped attempt", got)
 	}
+	// Neither did the provider that could not be set up, which failed.
+	if got := servingIndex(rc, []models.Attempt{{Outcome: models.OutcomeError, NotSent: true}, {Outcome: models.OutcomeSkipped}}); got != -1 {
+		t.Fatalf("servingIndex = %d, an attempt no call was made for", got)
+	}
 	rc.Response = nil
 	if got := servingIndex(rc, attempts); got != -1 {
 		t.Fatalf("servingIndex = %d for a request nothing served; want -1", got)

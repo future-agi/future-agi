@@ -53,6 +53,9 @@ vi.mock("./RequestTable", () => ({ default: (props) => <Table {...props} /> }));
 vi.mock("./RequestVolumeStrip", () => ({ default: () => null }));
 vi.mock("./SessionExplorer", () => ({ default: () => null }));
 vi.mock("./RequestDetailDrawer", () => ({ default: () => null }));
+vi.mock("../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: true }),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },

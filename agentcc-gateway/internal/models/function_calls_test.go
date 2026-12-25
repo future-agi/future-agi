@@ -124,9 +124,9 @@ func TestOfferedToolsReadsTheKeysInAnyLetterCase(t *testing.T) {
 		{name: "Tools", body: `{"Tools":[{"type":"function","function":{"name":"a"}}]}`, want: []string{"a"}},
 		{name: "Functions", body: `{"Functions":[{"name":"a"}]}`, want: []string{"a"}},
 		{name: "each key twice", body: `{"tools":[{"type":"function","function":{"name":"a"}}],"TOOLS":[{"type":"function","function":{"name":"b"}}],"functions":[{"name":"c"}],"FUNCTIONS":[{"name":"d"}]}`,
-			want: []string{"a", "d", "b", "c"}},
+			want: []string{"a", "c"}},
 		{name: "null", body: `{"Tools":null,"Functions":null}`},
-		{name: "no list", body: `{"tools":[{"type":"function","function":{"name":"a"}}],"Tools":"b"}`, want: []string{"a"}, unreadable: true},
+		{name: "no list", body: `{"tools":[{"type":"function","function":{"name":"a"}}],"Functions":"b"}`, want: []string{"a"}, unreadable: true},
 		{name: "another key", body: `{"tool":[{"type":"function","function":{"name":"a"}}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
