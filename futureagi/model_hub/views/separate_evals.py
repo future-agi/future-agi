@@ -35,6 +35,8 @@ from agentic_eval.core.embeddings.serving_client import (
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     CodeEvalUserScriptError,
+    UpstreamUnavailableError,
+    format_retry_after_header,
 )
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
@@ -209,6 +211,7 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.base_viewset import no_workspace_q, reads_every_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
@@ -9170,6 +9173,20 @@ def _execute_playground_eval(
             "in AI Gateway > Providers or Settings > AI Providers.",
         )
         return gm.bad_request(msg)
+    except UpstreamUnavailableError as exc:
+        logger.warning(
+            "eval_playground_upstream_unavailable",
+            error_type=type(exc).__name__,
+        )
+        response = gm.custom_error_response(
+            503,
+            get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),
+            code=ApiErrorCode.SERVICE_UNAVAILABLE.value,
+        )
+        retry_after = format_retry_after_header(exc.retry_after)
+        if retry_after is not None:
+            response["Retry-After"] = retry_after
+        return response
     except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
         # Trace content the evaluator read could not be read in full:
         # the global handler answers 503, never a retry-me 400.
@@ -9224,6 +9241,7 @@ class EvalPlayGroundAPIView(APIView):
             **MODEL_HUB_ERROR_RESPONSES,
             402: SDKEvaluationDenialResponseSerializer,
             429: SDKEvaluationDenialResponseSerializer,
+            503: ModelHubErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )

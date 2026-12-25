@@ -1,3 +1,4 @@
+import math
 import re
 
 
@@ -42,12 +43,57 @@ class EvalConfigError(ValueError):
 
 
 class UpstreamUnavailableError(ValueError):
-    """Raised when the model gateway could not be reached for an evaluation
-    call: connection error, timeout or gateway 5xx, after the retries. Never
-    for a 4xx/auth error or a missing gateway client.
+    """Raised when the model gateway is busy or unavailable for an evaluation
+    call: connection error, timeout, gateway 429 rate limit, or gateway 5xx.
+    Never for an auth/licence error, a caller-input 4xx, or a missing gateway
+    client.
 
-    The request itself was not at fault and may be retried. A ValueError, so
-    callers that already catch ValueError keep handling it as before."""
+    The request itself was not at fault and may be retried. Carries
+    ``retry_after`` (seconds) when the upstream gateway supplied a valid
+    ``Retry-After`` value. A ValueError, so callers that already catch
+    ValueError keep handling it as before."""
+
+    def __init__(self, *args: object, retry_after: float | None = None) -> None:
+        super().__init__(*args)
+        self.retry_after = retry_after
+
+
+def find_upstream_unavailable_error(
+    error: BaseException | None,
+) -> UpstreamUnavailableError | None:
+    """Return the UpstreamUnavailableError carried by ``error``, or None.
+
+    Inspects ``error``, a first-argument cause (such as
+    ``StandaloneEvaluationError(cause)``), and explicit ``__cause__`` links;
+    implicit ``__context__`` links are not followed.
+    """
+    seen: set[int] = set()
+    pending: list[BaseException] = [error] if error is not None else []
+    while pending:
+        current = pending.pop(0)
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, UpstreamUnavailableError):
+            return current
+        args = getattr(current, "args", ())
+        if args and isinstance(args[0], BaseException):
+            pending.append(args[0])
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
+    return None
+
+
+def format_retry_after_header(retry_after: object) -> str | None:
+    """Format a Retry-After delay in seconds as an HTTP delta-seconds integer."""
+    if (
+        not isinstance(retry_after, int | float)
+        or isinstance(retry_after, bool)
+        or not math.isfinite(retry_after)
+        or retry_after < 0
+    ):
+        return None
+    return str(math.ceil(retry_after))
 
 
 class CodeEvalSetupError(ValueError):

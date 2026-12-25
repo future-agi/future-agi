@@ -5,6 +5,7 @@ import pytest
 
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from ee.agenthub.deterministic_agent.deterministic_agent import (
     DeterministicAgent,
     ExpectedRefusal,
@@ -432,3 +433,145 @@ def test_validation_empty_on_every_retry_fails(agent_transport):
     # The first validation call plus each retry, all on the same judge.
     models = [call.kwargs["model"] for call in transport.call_args_list]
     assert models == [agent.llm.model_name] * (1 + agent.EMPTY_RESPONSE_RETRIES)
+
+
+def _turing_reply(content):
+    return {"choices": [{"message": {"content": content}}]}
+
+
+@pytest.mark.parametrize(
+    ("code", "detail", "retry_after"),
+    [
+        ("RATE_LIMITED", "Managed AI rate limit exceeded", 15.0),
+        ("SERVICE_ERROR", "Managed AI service error (504)", None),
+    ],
+)
+def test_gateway_error_in_first_call_raises_upstream_unavailable(
+    code, detail, retry_after
+):
+    from ee.licensing.activation_client import ManagedServiceError
+
+    failure = ManagedServiceError(code, detail, retry_after=retry_after)
+    with (
+        patch(
+            "ee.licensing.managed_ai.chat_completion", side_effect=failure
+        ) as gateway,
+        patch(AGENT_LOGGER) as log,
+    ):
+        agent = DeterministicAgent(model_name="turing_large")
+        with pytest.raises(UpstreamUnavailableError) as exc:
+            agent.evaluate(PAYLOAD)
+
+    assert exc.value.retry_after == retry_after
+    assert exc.value.__cause__ is failure
+    assert gateway.call_count == 1
+    log.error.assert_not_called()
+    log.exception.assert_not_called()
+    log.warning.assert_called_once()
+    assert log.warning.call_args.args == ("deterministic_agent_upstream_unavailable",)
+    assert log.warning.call_args.kwargs["code"] == code
+    assert log.warning.call_args.kwargs["retry_after"] == retry_after
+
+
+@pytest.mark.parametrize(
+    ("code", "detail", "retry_after"),
+    [
+        ("RATE_LIMITED", "Managed AI rate limit exceeded", 12.0),
+        ("SERVICE_ERROR", "Managed AI service error (503)", None),
+    ],
+)
+def test_gateway_error_in_validation_retry_is_reraised_not_repaired(
+    code, detail, retry_after
+):
+    from ee.licensing.activation_client import ManagedServiceError
+
+    failure = ManagedServiceError(code, detail, retry_after=retry_after)
+    responses = [
+        _turing_reply("Check for an affirmative answer."),
+        _turing_reply("Category: yes"),
+        _turing_reply('{"choices": ["yes"]}'),
+        failure,
+    ]
+    with (
+        patch(
+            "ee.licensing.managed_ai.chat_completion", side_effect=responses
+        ) as gateway,
+        patch(AGENT_LOGGER) as log,
+    ):
+        agent = DeterministicAgent(model_name="turing_large")
+        with patch.object(agent, "_fix_json_response") as repair:
+            with pytest.raises(UpstreamUnavailableError) as exc:
+                agent.evaluate(PAYLOAD)
+
+    assert exc.value.retry_after == retry_after
+    assert exc.value.__cause__ is failure
+    assert gateway.call_count == 4
+    repair.assert_not_called()
+    log.error.assert_not_called()
+    log.exception.assert_not_called()
+    log.warning.assert_called_once()
+    assert log.warning.call_args.args == ("deterministic_agent_upstream_unavailable",)
+    assert log.warning.call_args.kwargs["code"] == code
+    assert log.warning.call_args.kwargs["retry_after"] == retry_after
+
+
+@pytest.mark.parametrize(
+    ("code", "detail", "retry_after"),
+    [
+        ("RATE_LIMITED", "Managed AI rate limit exceeded", 20.0),
+        ("SERVICE_ERROR", "Managed AI service error (502)", None),
+    ],
+)
+def test_gateway_error_in_json_repair_is_reraised_not_wrapped(
+    code, detail, retry_after
+):
+    from ee.licensing.activation_client import ManagedServiceError
+
+    failure = ManagedServiceError(code, detail, retry_after=retry_after)
+    responses = [
+        _turing_reply("Check for an affirmative answer."),
+        _turing_reply("Category: yes"),
+        _turing_reply("no json object here"),
+        failure,
+    ]
+    with (
+        patch(
+            "ee.licensing.managed_ai.chat_completion", side_effect=responses
+        ) as gateway,
+        patch(AGENT_LOGGER) as log,
+    ):
+        agent = DeterministicAgent(model_name="turing_large")
+        with pytest.raises(UpstreamUnavailableError) as exc:
+            agent.evaluate(PAYLOAD)
+
+    assert exc.value.retry_after == retry_after
+    assert exc.value.__cause__ is failure
+    assert gateway.call_count == 4
+    log.error.assert_not_called()
+    assert any(
+        call.args == ("deterministic_agent_upstream_unavailable",)
+        and call.kwargs["code"] == code
+        and call.kwargs["retry_after"] == retry_after
+        for call in log.warning.call_args_list
+    )
+
+
+def test_gateway_error_on_direct_llm_path_raises_upstream_unavailable(agent_transport):
+    from ee.licensing.activation_client import ManagedServiceError
+
+    agent, _ = agent_transport
+    failure = ManagedServiceError(
+        "RATE_LIMITED", "Managed AI rate limit exceeded", retry_after=7.0
+    )
+    with (
+        patch.object(agent.llm, "_get_completion_content", side_effect=failure),
+        patch(AGENT_LOGGER) as log,
+    ):
+        with pytest.raises(UpstreamUnavailableError) as exc:
+            agent._call_llm(messages=MESSAGES, stage="planning")
+
+    assert exc.value.retry_after == 7.0
+    assert exc.value.__cause__ is failure
+    log.error.assert_not_called()
+    log.warning.assert_called_once()
+    assert log.warning.call_args.args == ("deterministic_agent_upstream_unavailable",)
