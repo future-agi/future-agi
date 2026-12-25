@@ -617,10 +617,10 @@ memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
   size or their time. A body that takes longer than a quarter of a second lets the
   next one in.
 - A body waits up to 10 seconds, then it gets `503 server_overloaded` with
-  `Retry-After: 1`. At most 512 wait, and a third of the requests that the
-  gateway takes at once stays free for other calls. When all these places are
-  taken, an organization with fewer waiting bodies gets the place of the newest
-  one of the organization with the most.
+  `Retry-After: 1`. At most 512 wait, and at most two thirds of the most requests
+  that the gateway takes at once. When all these places are taken, an
+  organization with fewer waiting bodies gets the place of the newest one of the
+  organization with the most.
 - A batch item waits until `server.max_request_timeout` instead.
 - `server.max_waiting_bodies` (`AGENTCC_MAX_WAITING_BODIES`) sets the 512. `0` or
   a negative value turns this off.
