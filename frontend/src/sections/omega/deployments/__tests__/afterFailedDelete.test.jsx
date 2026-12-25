@@ -238,42 +238,51 @@ describe("An agent that sleeps after a delete that failed", () => {
       { scale: { min: 1, max: 1 }, replicas: [{ state: "serving" }] },
       "The agent does not run, and a delete of it did not finish.",
     ],
-  ])("speaks of no failed start in its log when it %s", async (_, over, says) => {
-    await openPage(asleep(over), "/logs");
-    expect(await screen.findByText(new RegExp(says))).toBeInTheDocument();
-    expect(document.body).not.toHaveTextContent("why the last start failed");
-  });
+  ])(
+    "speaks of no failed start in its log when it %s",
+    async (_, over, says) => {
+      await openPage(asleep(over), "/logs");
+      expect(await screen.findByText(new RegExp(says))).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent("why the last start failed");
+    },
+  );
 
   it.each([
     ["is not running", { scale: { min: 1, max: 1 } }],
     ["rests", {}],
-  ])("offers no restart in its log when nothing is live and it %s", async (_, over) => {
-    await openPage(
-      asleep({ liveRevision: null, status: "failed", ...over }),
-      "/logs",
-    );
-    await userEvent.click(screen.getByTestId("logs-runtime"));
-    expect(
-      await screen.findByText(
-        "Nothing is running, and a delete of it did not finish, so there is no output to read.",
-      ),
-    ).toBeInTheDocument();
-  });
+  ])(
+    "offers no restart in its log when nothing is live and it %s",
+    async (_, over) => {
+      await openPage(
+        asleep({ liveRevision: null, status: "failed", ...over }),
+        "/logs",
+      );
+      await userEvent.click(screen.getByTestId("logs-runtime"));
+      expect(
+        await screen.findByText(
+          "Nothing is running, and a delete of it did not finish, so there is no output to read.",
+        ),
+      ).toBeInTheDocument();
+    },
+  );
 
   it.each([
     ["ran since then", ago(10), "It has run since then", "may not start"],
     ["did not", ago(60), "so it may not start again", "has run since"],
-  ])("says of a paused one what is known when it %s", async (_, liveAt, says, not) => {
-    await openPage(
-      asleep({
-        suspended: { at: ago(5) },
-        revisions: [revisionView(2, { status: "live", liveAt })],
-      }),
-    );
-    const note = screen.getByTestId("delete-failed-notice");
-    expect(note).toHaveTextContent(says);
-    expect(note).not.toHaveTextContent(not);
-  });
+  ])(
+    "says of a paused one what is known when it %s",
+    async (_, liveAt, says, not) => {
+      await openPage(
+        asleep({
+          suspended: { at: ago(5) },
+          revisions: [revisionView(2, { status: "live", liveAt })],
+        }),
+      );
+      const note = screen.getByTestId("delete-failed-notice");
+      expect(note).toHaveTextContent(says);
+      expect(note).not.toHaveTextContent(not);
+    },
+  );
 
   // No call and no restart starts it before it is started again or resumed.
   it.each([
@@ -294,6 +303,50 @@ describe("An agent that sleeps after a delete that failed", () => {
     const card = await screen.findByTestId("settings-run");
     expect(card).toHaveTextContent("Pause shuts the agent down");
     expect(card).not.toHaveTextContent("keeps its settings");
+  });
+});
+
+describe("An agent that serves after a delete that failed", () => {
+  /** Revision 3 serves since a minute ago; it was made before or after. */
+  const serving = (createdAt) =>
+    asleep({
+      revision: 3,
+      liveRevision: 3,
+      scale: { min: 1, max: 1, generation: 4 },
+      replicas: [{ index: 0, state: "serving", revision: 3, since: ago(1) }],
+      health: { ...NO_ANSWER, status: "ok", httpStatus: 200, revision: 3 },
+      revisions: [
+        revisionView(3, { status: "live", createdAt, liveAt: ago(1) }),
+        revisionView(2),
+      ],
+    });
+  const openList = async (detail) => {
+    const api = apiFor(detail);
+    renderDeployments(<DeploymentsListPage />, { api });
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    return api;
+  };
+
+  it("is an ordinary one in the list once somebody deployed it again", async () => {
+    const api = await openList(serving(ago(5)));
+    await waitFor(() =>
+      expect(screen.queryByTestId("delete-failed")).toBeNull(),
+    );
+    expect(screen.getByTestId("deployment-status")).toHaveTextContent(/^Live$/);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    cleanup();
+    expect(await openPage(serving(ago(5)))).toHaveTextContent(
+      /^Live · Healthy$/,
+    );
+    expect(screen.queryByTestId("delete-failed-notice")).toBeNull();
+  });
+
+  it("stays not fully deleted when it was only started again", async () => {
+    await openList(serving(ago(50)));
+    expect(await screen.findByTestId("delete-failed")).toHaveTextContent(
+      /^Not fully deleted$/,
+    );
+    expect(screen.getByTestId("deployment-status")).toHaveTextContent(/^Live$/);
   });
 });
 
