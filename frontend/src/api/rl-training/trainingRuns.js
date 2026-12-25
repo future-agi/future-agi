@@ -106,12 +106,6 @@ export const runDetailFromApi = (data = {}) => ({
   heldOut: (data.held_out ?? []).map(heldOutSummaryFromApi),
 });
 
-const trainingScoredOf = (data, runRef) =>
-  (data.scenarios ?? [])
-    .flatMap((row) => row.by_run ?? [])
-    .filter((cell) => cell.run_ref === runRef)
-    .reduce((total, cell) => total + (cell.scored ?? 0), 0);
-
 // Baseline is the first run sent, the target the last; headline and counts compare those two.
 export const compareFromApi = (data = {}) => {
   const runs = (data.runs ?? []).map((run) => ({
@@ -120,24 +114,24 @@ export const compareFromApi = (data = {}) => {
     isBaseline: run.run_ref === data.headline?.baseline,
     trainingRate: run.training_pass_rate ?? null,
     heldOutRate: run.held_out?.pass_rate ?? null,
+    rewardVersions: run.reward_versions ?? [],
   }));
   return {
     runs,
+    rewardVersionsDiffer: Boolean(data.reward_versions_differ),
     headline: {
       // "held_out" or "training"
       basis: data.headline?.basis ?? null,
       delta: data.headline?.delta ?? null,
       // improved | worse | "not enough to tell" | no_held_out
       verdict: data.headline?.verdict ?? null,
+      verdictReason: data.headline?.verdict_reason ?? null,
       // The training change and its own call, whichever the basis.
       training: {
         delta: data.headline?.training?.delta ?? null,
         // improved | worse | "not enough to tell"
         verdict: data.headline?.training?.verdict ?? null,
-        fewestScored: Math.min(
-          trainingScoredOf(data, runs[0]?.id),
-          trainingScoredOf(data, runs.at(-1)?.id),
-        ),
+        verdictReason: data.headline?.training?.verdict_reason ?? null,
       },
     },
     counts: {

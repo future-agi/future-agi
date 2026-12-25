@@ -124,15 +124,16 @@ const scoredAt = (run, passRate) => ({
 });
 
 // rl_ui_runs._verdict: 10 pts or more with 3 or more scored on each side is a call.
-const verdictOf = (delta, baseScored, targetScored) =>
-  delta != null &&
-  baseScored >= 3 &&
-  targetScored >= 3 &&
-  Math.abs(delta) >= 0.1
-    ? delta > 0
-      ? "improved"
-      : "worse"
-    : "not enough to tell";
+const callOf = (delta, baseScored, targetScored) => {
+  if (delta == null || baseScored < 3 || targetScored < 3)
+    return { verdict: "not enough to tell", verdict_reason: "too_few_scored" };
+  if (Math.abs(delta) < 0.1)
+    return {
+      verdict: "not enough to tell",
+      verdict_reason: "change_too_small",
+    };
+  return { verdict: delta > 0 ? "improved" : "worse", verdict_reason: null };
+};
 
 // "empty": the runs compare, but nothing in them is scored yet.
 const unscored = (run) => ({
@@ -162,7 +163,7 @@ export const compareBody = (compared, mode) => {
       : null;
   const training = {
     delta: trainingDelta,
-    verdict: verdictOf(trainingDelta, base.scored, target.scored),
+    ...callOf(trainingDelta, base.scored, target.scored),
   };
   let headline;
   if (baseHeldOut && targetHeldOut) {
@@ -172,7 +173,7 @@ export const compareBody = (compared, mode) => {
       baseline: base.run_ref,
       delta,
       // The stub counts every held-out score as 4 graded.
-      verdict: verdictOf(delta, 4, 4),
+      ...callOf(delta, 4, 4),
       training,
     };
   } else {
@@ -181,6 +182,7 @@ export const compareBody = (compared, mode) => {
       baseline: base.run_ref,
       delta: trainingDelta,
       verdict: "no_held_out",
+      verdict_reason: "no_held_out",
       training,
     };
   }
@@ -217,7 +219,9 @@ export const compareBody = (compared, mode) => {
       name: run.name,
       held_out: heldOutOf(run),
       training_pass_rate: run.training_pass_rate,
+      reward_versions: [],
     })),
+    reward_versions_differ: false,
     headline,
     counts,
     scenarios,

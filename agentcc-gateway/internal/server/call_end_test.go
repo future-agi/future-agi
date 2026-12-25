@@ -107,7 +107,7 @@ func callEndAfterHeadersUpstream(g *managedTestGateway, u *recordingUpstream, dr
 }
 
 func TestCallEndNonStreamNamesWhyTheCallEnded(t *testing.T) {
-	body := chatBody("anthropic/claude-sonnet-5.5")
+	body := heldChatBody("anthropic/claude-sonnet-5.5")
 	t.Run("the client cancels before the provider answers", func(t *testing.T) {
 		g, window, ends := callEndGateway(t, nil)
 		held, dispatched := atHoldHangingUpstream(g, g.managed, false)
@@ -200,7 +200,7 @@ func TestCallEndNonStreamNamesWhyTheCallEnded(t *testing.T) {
 }
 
 func TestCallEndIsNotSetOnACallThatFinishedOrWasAnswered(t *testing.T) {
-	body := chatBody("anthropic/claude-sonnet-5.5")
+	body := heldChatBody("anthropic/claude-sonnet-5.5")
 	t.Run("the provider answers", func(t *testing.T) {
 		g, _, ends := callEndGateway(t, nil)
 
@@ -238,7 +238,7 @@ func TestCallEndIsNotSetOnACallThatFinishedOrWasAnswered(t *testing.T) {
 }
 
 func TestCallEndIsTheGatewaysNeverTheCallers(t *testing.T) {
-	body := chatBody("anthropic/claude-sonnet-5.5")
+	body := heldChatBody("anthropic/claude-sonnet-5.5")
 	forged := map[string]string{"x-agentcc-metadata": `{"call_end":"provider_stopped","tenant":"acme"}`}
 	t.Run("on a call that finished", func(t *testing.T) {
 		g, _, ends := callEndGateway(t, nil)

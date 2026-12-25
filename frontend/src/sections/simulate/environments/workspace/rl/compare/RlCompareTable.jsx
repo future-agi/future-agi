@@ -119,7 +119,12 @@ RunHead.propTypes = {
 
 // Search, then a row per scenario with a cell per run. compare/ counts better and worse
 // for the latest run against the baseline only, so only that column carries ▲/▼.
-export default function RlCompareTable({ runs, counts, scenarios }) {
+export default function RlCompareTable({
+  runs,
+  counts,
+  comparable = true,
+  scenarios,
+}) {
   const [query, setQuery] = useState("");
   const base = runs[0];
   const latest = runs.length - 1;
@@ -129,9 +134,12 @@ export default function RlCompareTable({ runs, counts, scenarios }) {
     ? scenarios.filter((row) => row.name.toLowerCase().includes(needle))
     : scenarios;
   const changed = counts.better + counts.worse;
-  const changedLine = `${COPY.changedVs(changed, nameOf(base))}${
-    shown.length === scenarios.length ? "" : ` · ${COPY.showing(shown.length)}`
-  }`;
+  const changedLine = [
+    comparable && COPY.changedVs(changed, nameOf(base)),
+    shown.length !== scenarios.length && COPY.showing(shown.length),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <Box>
@@ -258,6 +266,7 @@ RlCompareTable.propTypes = {
     better: PropTypes.number.isRequired,
     worse: PropTypes.number.isRequired,
   }).isRequired,
+  comparable: PropTypes.bool,
   scenarios: PropTypes.arrayOf(
     PropTypes.shape({
       scenarioKey: PropTypes.string.isRequired,

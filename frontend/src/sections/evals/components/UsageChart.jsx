@@ -4,6 +4,33 @@ import { useMemo } from "react";
 import ReactApexChart from "react-apexcharts";
 import { seriesColor } from "src/theme/data-colors";
 
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+const UTC_DATE_FMT = new Intl.DateTimeFormat("en-GB", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+const UTC_DATETIME_FMT = new Intl.DateTimeFormat("en-GB", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "UTC",
+});
+
+export function formatUsageBucketUtc(ms, isSubDaily = false) {
+  if (!Number.isFinite(ms)) return "";
+  const date = new Date(ms);
+  return isSubDaily
+    ? `${UTC_DATETIME_FMT.format(date)} UTC`
+    : `${UTC_DATE_FMT.format(date)} UTC`;
+}
+
 /**
  * Eval usage chart — dual axis:
  *   Left (bar):  Volume (call count per day)
@@ -57,6 +84,17 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
     return s;
   }, [volumeData, valueData, valueLabel, showValueAxis]);
 
+  const isSubDaily = useMemo(() => {
+    if (volumeData.length >= 2) {
+      const gap = Math.abs(volumeData[1].x - volumeData[0].x);
+      if (gap > 0 && gap < ONE_DAY_MS) return true;
+    }
+    return volumeData.some((p) => {
+      const d = new Date(p.x);
+      return d.getUTCHours() !== 0 || d.getUTCMinutes() !== 0;
+    });
+  }, [volumeData]);
+
   const options = useMemo(() => {
     const hasTwoAxes = series.length > 1;
 
@@ -80,7 +118,7 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
         tickAmount: Math.min(volumeData.length, 12),
         labels: {
           style: { fontSize: "11px", colors: theme.palette.text.secondary },
-          datetimeUTC: false,
+          datetimeUTC: true,
           datetimeFormatter: { day: "MMM dd", month: "MMM ''yy" },
         },
         axisBorder: { show: false },
@@ -157,7 +195,9 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
         theme: isDark ? "dark" : "light",
         shared: true,
         intersect: false,
-        x: { format: "dd MMM yyyy" },
+        x: {
+          formatter: (val) => formatUsageBucketUtc(val, isSubDaily),
+        },
         y: {
           formatter: (val, { seriesIndex }) => {
             if (val == null) return "—";
@@ -173,7 +213,7 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
       },
       dataLabels: { enabled: false },
     };
-  }, [volumeData, valueLabel, series.length, isDark, theme]);
+  }, [volumeData, valueLabel, series.length, isDark, theme, isSubDaily]);
 
   if (!volumeData.length) return null;
 

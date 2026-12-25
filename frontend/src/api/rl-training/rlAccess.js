@@ -25,6 +25,7 @@ import { rlTrainingKeys } from "./keys";
  *   createdAt: string | null }} RlTrainerKey
  * @typedef {{ environmentId: string, locked: boolean, lock: RlLock | null,
  *   rlAvailable: boolean | null, unavailableReason: string | null,
+ *   unavailableCode: string | null,
  *   trainerKey: RlTrainerKey | null, sessions: RlSession[] }} RlAccess
  */
 
@@ -84,6 +85,7 @@ export const accessFromApi = (data = {}) => ({
   // Whether this environment can train, and why not; null from a backend that doesn't say.
   rlAvailable: data.rl_available ?? null,
   unavailableReason: data.reason ?? null,
+  unavailableCode: data.unavailable_reason ?? null,
   trainerKey: trainerKeyFromApi(data.trainer_key),
   sessions: (data.sessions ?? []).map(sessionFromApi),
 });
@@ -110,6 +112,7 @@ export const readyAccessFromApi = (data = {}) => ({
   },
   rlAvailable: (data.train_tasks ?? 0) > 0,
   unavailableReason: null,
+  unavailableCode: null,
   trainerKey: null,
   sessions: (data.sessions ?? []).map(sessionFromApi),
 });

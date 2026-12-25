@@ -13,6 +13,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -51,6 +52,10 @@ const (
 // ErrUnavailable is returned by every Ledger operation that cannot reach its
 // store. Managed billing fails closed on it (decision 6).
 var ErrUnavailable = errors.New("billing: managed credit store unavailable")
+
+// ErrNotSent is the ErrUnavailable of an operation that was never sent to the
+// store, so the store did not run it. Any other ErrUnavailable leaves that open.
+var ErrNotSent = fmt.Errorf("%w: not sent", ErrUnavailable)
 
 // SettledMarkerTTL is how long SETTLE and VOID remember a hold id, so a second
 // settlement of the same hold is a no-op.

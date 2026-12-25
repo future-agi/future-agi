@@ -9,7 +9,7 @@ export const DISTRIBUTION_CHART_TYPE = "distribution";
 export const DISTRIBUTION_QUERY_MODE = "distribution";
 
 const DISTRIBUTION_OUTPUT_TYPES = new Set(["SCORE", "NUMERIC"]);
-const DISTRIBUTION_SOURCES = new Set(["traces", "both", "all"]);
+export const TRACE_METRIC_SOURCES = new Set(["traces", "both", "all"]);
 
 export const isDistributionQuery = (queryConfig) =>
   queryConfig?.query_mode === DISTRIBUTION_QUERY_MODE;
@@ -22,7 +22,7 @@ export const isDistributionMetric = (metric) => {
   ).toUpperCase();
   return (
     ["eval_metric", "evalMetric"].includes(type) &&
-    DISTRIBUTION_SOURCES.has(metric?.source || "traces") &&
+    TRACE_METRIC_SOURCES.has(metric?.source || "traces") &&
     DISTRIBUTION_OUTPUT_TYPES.has(outputType)
   );
 };

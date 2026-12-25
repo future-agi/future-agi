@@ -1,6 +1,7 @@
 """PR #1 tests: attempt labels, RlTrainingRun grouping, and training_runs/finish."""
 
 import json
+import uuid
 
 import pytest
 from django.utils import timezone
@@ -305,6 +306,255 @@ def test_finish_training_run_with_policy_starts_evaluation_and_repeat_returns_sa
     )
 
 
+def _evaluate(client, checkpoint="ckpt-2", **extra):
+    return client.post(
+        f"{BASE}/evaluations",
+        data=json.dumps(
+            {
+                "env_name": ENV,
+                "checkpoint_id": checkpoint,
+                "mode": "policy_only",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen-ckpt-2",
+                },
+                **extra,
+            }
+        ),
+        content_type="application/json",
+    )
+
+
+@pytest.fixture
+def two_runs(trainer, lock, provider, settings, monkeypatch):
+    """Two labelled runs on one environment whose checkpoints share the name ``ckpt-2``."""
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    monkeypatch.setattr(
+        "simulate.services.rl_test_trials.begin", lambda *args, **kwargs: None
+    )
+    for name in ("returns-run-a", "returns-run-b"):
+        _open_with_headers(
+            trainer, HTTP_X_FI_TRAINING_RUN=name, HTTP_X_FI_CHECKPOINT="ckpt-2"
+        )
+    return {
+        run.name: run
+        for run in RlTrainingRun.no_workspace_objects.filter(
+            name__startswith="returns-run-"
+        )
+    }
+
+
+def test_evaluation_is_saved_on_the_training_run_it_names(trainer, two_runs):
+    missing = _evaluate(trainer, training_run="no-such-run")
+    assert missing.status_code == 404
+    assert missing.json()["error"] == "training_run_not_found"
+    # Without an environment the run's name alone never places an evaluation.
+    nowhere = _evaluate(trainer, env_name="", training_run="returns-run-a")
+    assert nowhere.status_code == 404
+    assert nowhere.json()["error"] == "environment_not_found"
+    assert not RlEvaluation.no_workspace_objects.exists()
+
+    first = _evaluate(trainer, training_run="returns-run-a")
+    assert first.status_code == 202
+    evaluation = RlEvaluation.no_workspace_objects.get(id=first.json()["evaluation_id"])
+    assert evaluation.training_run_id == two_runs["returns-run-a"].id
+    assert two_runs["returns-run-a"].state == RlTrainingRun.State.RUNNING
+
+    # The same run and checkpoint again is the same evaluation.
+    again = _evaluate(trainer, training_run="returns-run-a")
+    assert again.status_code == 200
+    assert again.json()["evaluation_id"] == first.json()["evaluation_id"]
+
+    # Another run that reused the checkpoint name gets its own.
+    other = _evaluate(trainer, training_run="returns-run-b")
+    assert other.status_code == 202
+    assert other.json()["evaluation_id"] != first.json()["evaluation_id"]
+    assert (
+        RlEvaluation.no_workspace_objects.get(
+            id=other.json()["evaluation_id"]
+        ).training_run_id
+        == two_runs["returns-run-b"].id
+    )
+
+
+def test_evaluation_without_a_training_run_is_unlinked_and_repeats_as_before(
+    trainer, two_runs
+):
+    first = _evaluate(trainer)
+    assert first.status_code == 202
+    again = _evaluate(trainer)
+    assert again.status_code == 200
+    assert again.json()["evaluation_id"] == first.json()["evaluation_id"]
+    evaluation = RlEvaluation.no_workspace_objects.get()
+    assert evaluation.training_run_id is None
+
+    for bad in ("", "x" * 129):
+        refused = _evaluate(trainer, checkpoint="ckpt-3", training_run=bad)
+        assert refused.status_code == 400
+        assert refused.json()["error"] == "label_invalid"
+
+
+def _finish(client, name, **headers):
+    return client.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps(
+            {
+                "env_name": ENV,
+                "training_run": name,
+                "checkpoint": "ckpt-2",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen-ckpt-2",
+                },
+            }
+        ),
+        content_type="application/json",
+        **headers,
+    )
+
+
+def test_finish_with_a_repeated_checkpoint_name_evaluates_each_run(trainer, two_runs):
+    def finish(name):
+        resp = _finish(trainer, name)
+        assert resp.status_code == 200
+        return resp.json()["evaluation_id"]
+
+    run_a = finish("returns-run-a")
+    run_b = finish("returns-run-b")
+    assert run_a != run_b
+    assert finish("returns-run-a") == run_a
+    assert {
+        str(ev.id): ev.training_run.name
+        for ev in RlEvaluation.no_workspace_objects.select_related("training_run")
+    } == {run_a: "returns-run-a", run_b: "returns-run-b"}
+
+
+def test_one_idempotency_key_names_one_runs_finish(trainer, two_runs):
+    first = _finish(trainer, "returns-run-a", HTTP_IDEMPOTENCY_KEY="finish-1")
+    assert first.status_code == 200
+    again = _finish(trainer, "returns-run-a", HTTP_IDEMPOTENCY_KEY="finish-1")
+    assert again.json()["evaluation_id"] == first.json()["evaluation_id"]
+    reused = _finish(trainer, "returns-run-b", HTTP_IDEMPOTENCY_KEY="finish-1")
+    assert reused.status_code == 409
+    assert reused.json()["error"] == "idempotency_key_reused"
+
+
+def test_evaluation_without_a_training_run_returns_the_one_a_run_already_has(
+    trainer, two_runs
+):
+    linked = _finish(trainer, "returns-run-a").json()["evaluation_id"]
+    unlinked = _evaluate(trainer)
+    assert unlinked.status_code == 200
+    assert unlinked.json()["evaluation_id"] == linked
+    assert RlEvaluation.no_workspace_objects.count() == 1
+
+
+def test_finish_after_an_unlinked_evaluation_gives_the_run_its_own(trainer, two_runs):
+    unlinked = _evaluate(trainer)
+    assert unlinked.status_code == 202
+    linked = _finish(trainer, "returns-run-a").json()["evaluation_id"]
+    assert linked != unlinked.json()["evaluation_id"]
+    evaluation = RlEvaluation.no_workspace_objects.get(id=linked)
+    assert evaluation.training_run_id == two_runs["returns-run-a"].id
+
+
+def test_a_run_of_the_same_name_on_another_environment_is_not_found(trainer, two_runs):
+    run = two_runs["returns-run-a"]
+    RlTrainingRun.no_workspace_objects.create(
+        organization=run.organization,
+        workspace=run.workspace,
+        target_key=f"env:{uuid.uuid4()}",
+        name="run-elsewhere",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=run.api_key,
+    )
+
+    refused = [
+        _evaluate(trainer, training_run="run-elsewhere"),
+        _finish(trainer, "run-elsewhere"),
+    ]
+
+    assert [(r.status_code, r.json()["error"]) for r in refused] == [
+        (404, "training_run_not_found")
+    ] * 2
+    assert not RlEvaluation.no_workspace_objects.exists()
+
+
+_HOSTED = {
+    "mode": "hosted_agent",
+    "policy": {"base_url": "https://checkpoint.example.com/v1", "api_key": KEY},
+}
+
+
+@pytest.mark.parametrize(
+    ("agent", "env"), [("chat_agent", ENV), ("released_chat_agent", RELEASED)]
+)
+def test_a_hosted_evaluation_is_saved_on_the_agent_run_it_names(
+    request, trainer, started, settings, agent, env
+):
+    """Both an environment locked with no sealed release and one started from a prebuilt
+    environment under the user's own name."""
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    request.getfixturevalue(agent)
+    run = _start(trainer, {"env_name": env, "training_run": "agent-run"})
+    assert run.status_code == 201, run.content
+
+    linked = _evaluate(trainer, env_name=env, training_run="agent-run", **_HOSTED)
+
+    assert linked.status_code == 202, linked.content
+    evaluation = RlEvaluation.no_workspace_objects.get(
+        id=linked.json()["evaluation_id"]
+    )
+    assert evaluation.training_run.name == "agent-run"
+    unknown = _evaluate(trainer, env_name=env, training_run="no-such-run", **_HOSTED)
+    assert (unknown.status_code, unknown.json()["error"]) == (
+        404,
+        "training_run_not_found",
+    )
+
+
+def test_an_evaluation_of_the_other_kind_is_refused_for_a_run(
+    trainer, released_chat_agent, provider, started, settings
+):
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="model-run")
+    _start(trainer, {"env_name": RELEASED, "training_run": "agent-run"})
+    assert set(RlTrainingRun.no_workspace_objects.values_list("name", "trains")) == {
+        ("model-run", "model"),
+        ("agent-run", "agent"),
+    }
+
+    refused = [
+        _evaluate(trainer, env_name=RELEASED, training_run="model-run", **_HOSTED),
+        _evaluate(trainer, training_run="agent-run"),
+    ]
+
+    assert [(r.status_code, r.json()["error"]) for r in refused] == [
+        (409, "training_run_kind_mismatch")
+    ] * 2
+    assert not RlEvaluation.no_workspace_objects.exists()
+
+
+def test_finish_with_a_policy_is_refused_for_a_run_that_trains_an_agent(
+    trainer, released_chat_agent, provider, started, settings
+):
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    _start(trainer, {"env_name": RELEASED, "training_run": "agent-run"})
+
+    refused = _finish(trainer, "agent-run")
+
+    assert (refused.status_code, refused.json()["error"]) == (
+        409,
+        "training_run_kind_mismatch",
+    )
+    assert not RlEvaluation.no_workspace_objects.exists()
+    run = RlTrainingRun.no_workspace_objects.get(name="agent-run")
+    assert run.state == RlTrainingRun.State.RUNNING
+
+
 def test_test_evaluation_sessions_are_isolated_from_trainer_reads(
     user, trainer, lock, provider, settings, monkeypatch
 ):
@@ -473,6 +723,41 @@ def test_start_evaluation_hosted_agent_with_request_none(
             request=None,
         )
     assert exc_info.value.code == "public_base_url_missing"
+
+
+def test_unnamed_hosted_runs_sharing_a_checkpoint_name_each_get_an_evaluation(
+    user, trainer, chat_agent, settings, started
+):
+    from simulate.services import rl_evaluations
+
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.com"
+    env = chat_agent.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    jobs = [
+        HostedHarnessJob.no_workspace_objects.get(
+            id=_start(trainer, {"checkpoint": "ckpt-1"}).json()["run_id"]
+        )
+        for _ in range(2)
+    ]
+
+    def held_out(job):
+        evaluation, _ = rl_evaluations.start_evaluation(
+            {"env_name": ENV, "checkpoint_id": "ckpt-1", "trials": 1, **_HOSTED},
+            organization=env.organization,
+            workspace=env.workspace,
+            api_key=key,
+            started_by=user,
+            source_run=job,
+            request=None,
+        )
+        return evaluation
+
+    first, second, again = held_out(jobs[0]), held_out(jobs[1]), held_out(jobs[0])
+
+    assert jobs[0].id != jobs[1].id
+    assert (first.source_run_id, second.source_run_id) == (jobs[0].id, jobs[1].id)
+    assert again.id == first.id != second.id
 
 
 def test_sweep_idle_training_runs_closes_idle_run(trainer, lock, provider):

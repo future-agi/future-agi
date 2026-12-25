@@ -70,7 +70,8 @@ func registerContentCache(raw json.RawMessage) {
 // Messages decoded through ChatCompletionRequest.UnmarshalJSON share one cache
 // across value copies (keyed by a weak pointer to the backing Content slice)
 // without adding hidden fields to Message, so reflect.DeepEqual on Message
-// values stays exact and recycled heap addresses can never collide.
+// values stays exact and recycled heap addresses can never collide. Only content
+// with an image is kept: the summary of a text is a second copy of it.
 // If m.Content is replaced with a different slice, the new slice is parsed.
 func (m Message) ParsedContent() *ParsedMessageContent {
 	if len(m.Content) > 0 {
@@ -78,10 +79,19 @@ func (m Message) ParsedContent() *ParsedMessageContent {
 		key := contentCacheKey{base: weak.Make(base), len: len(m.Content)}
 		if v, ok := contentCacheRegistry.Load(key); ok {
 			c := v.(*parsedContentCache)
+			var first *ParsedMessageContent
 			c.once.Do(func() {
-				c.parsed = parseMessageContent(m.Content)
+				first = parseMessageContent(m.Content)
+				if first.HasImage {
+					c.parsed = first
+				}
 			})
-			return c.parsed
+			if first != nil {
+				return first
+			}
+			if c.parsed != nil {
+				return c.parsed
+			}
 		}
 	}
 	return parseMessageContent(m.Content)
