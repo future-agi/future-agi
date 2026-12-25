@@ -122,7 +122,7 @@ describe("My submissions with no Hub checker: one notice", () => {
         name: `Upload a new version of c-test/${name}`,
       });
       expect(link).toHaveTextContent("Upload a new version");
-      expect(link).toHaveAttribute("href", "/dashboard/hub/publish");
+      expect(link).toHaveAttribute("href", expect.stringMatching(/^\/dashboard\/hub\/publish\?publisher=[a-z-]+&entry=[a-z-]+$/));
       await waitFor(() =>
         expect(link).toHaveAccessibleDescription(UPLOADS_OFF_LINE),
       );

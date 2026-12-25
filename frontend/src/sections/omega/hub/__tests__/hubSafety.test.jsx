@@ -186,6 +186,9 @@ describe("an unverified account is told how to confirm its email", () => {
     fireEvent.change(screen.getByTestId("hub-report-details"), {
       target: { value: "It crashes on start every time." },
     });
+    fireEvent.change(screen.getByTestId("hub-report-reason"), {
+      target: { value: "broken" },
+    });
     fireEvent.click(screen.getByRole("button", { name: /send report/i }));
     expect(
       await screen.findByTestId("hub-email-verify-notice"),
