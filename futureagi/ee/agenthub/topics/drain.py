@@ -166,10 +166,14 @@ def _parse_time(value) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
-def batch_source_id(project_id, reason: str, unit_ids) -> str:
-    """A billing id unique to the batch and the same on its retry."""
+def batch_source_id(project_id, reason: str, unit_ids, progress=None) -> str:
+    """A billing id unique to the batch and the same on its retry. It holds
+    when the project's first sort began (``progress``, its backfill_progress):
+    read from the start again, the same sessions are charged again."""
+    began = str((progress or {}).get("started_at") or "")
     digest = hashlib.sha1(
-        "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
+        "\n".join([began, *sorted(str(u) for u in unit_ids)]).encode(),
+        usedforsecurity=False,
     ).hexdigest()[:20]
     return f"topics:{project_id}:{reason}:{digest}"
 
@@ -734,7 +738,9 @@ def _drain_batch(
                     project,
                     model_reads,
                     spend,
-                    batch_source_id(project.pk, reason, batch),
+                    batch_source_id(
+                        project.pk, reason, batch, config.backfill_progress
+                    ),
                 )
                 or 0.0
             )
