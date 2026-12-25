@@ -203,6 +203,7 @@ def rerank(user, entry: Entry, note) -> Entry:
         publisher=entry.publisher,
         data={"ref": entry.ref},
     )
+    notify.moderation("ranked again", publisher=entry.publisher, ref=entry.ref)
     cache_keys.invalidate_listing()
     return entry
 
