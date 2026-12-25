@@ -269,7 +269,7 @@ func (r *RateLimiter) Settle(keys []string, d LimitDecision, delta int64) {
 	}
 	var err error
 	if delta < 0 {
-		err = r.client.DoOnce(settle)
+		err = r.client.DoOnce(ctx, settle)
 	} else {
 		err = r.client.Do(settle)
 	}

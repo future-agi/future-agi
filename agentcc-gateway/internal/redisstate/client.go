@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -199,19 +200,68 @@ func (c *Client) Do(fn func(rdb redis.UniversalClient) error) error {
 	return err
 }
 
-// DoOnce is Do for a command that must not run twice, such as one that takes
-// something out of a counter. The client sends a command again when the connection
-// ends before the answer, and Redis can have run it by then. fn gets a client on
-// the same connections that sends each command once.
-func (c *Client) DoOnce(fn func(rdb redis.UniversalClient) error) error {
-	return c.Do(func(rdb redis.UniversalClient) error {
-		if client, ok := rdb.(*redis.Client); ok {
-			once := client.WithTimeout(client.Options().ReadTimeout)
-			once.Options().MaxRetries = 0 // of the copy
-			rdb = once
+// How long DoOnce waits before it calls fn again: this at first, then twice as
+// long each time, up to the last wait.
+const (
+	onceFirstWait = 5 * time.Millisecond
+	onceLastWait  = 40 * time.Millisecond
+)
+
+// DoOnce runs fn, one command that takes something out of a counter, so that Redis
+// runs it at most once. The client's own way is to send a command again also when
+// the connection ended before the answer, and Redis can have run it by then. So fn
+// gets a client on the same connections that sends each command once, and is
+// called again only when Redis did not run the command (neverRan). ctx is the
+// context that fn uses.
+//
+// Nothing of it is recorded in the circuit breaker, which the limits, the credits
+// and the key checks share: a count that stays is no reason to refuse calls. While
+// the breaker is open nothing is sent.
+func (c *Client) DoOnce(ctx context.Context, fn func(rdb redis.UniversalClient) error) error {
+	if !c.Available() {
+		return ErrCircuitOpen
+	}
+	rdb := c.rdb
+	if client, ok := rdb.(*redis.Client); ok {
+		once := client.WithTimeout(client.Options().ReadTimeout)
+		once.Options().MaxRetries = 0 // of the copy
+		rdb = once
+	}
+	for wait := onceFirstWait; ; wait *= 2 {
+		err := fn(rdb)
+		if err == nil || !neverRan(err) || wait > onceLastWait {
+			return err
 		}
-		return fn(rdb)
-	})
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+	}
+}
+
+// neverRan reports whether err means that Redis did not run the command: no
+// connection was made, the command was not written, or Redis answered that it does
+// not run it now. A connection that ended after the command was written can mean
+// either.
+func neverRan(err error) bool {
+	if errors.Is(err, redis.ErrPoolTimeout) || errors.Is(err, redis.ErrPoolExhausted) {
+		return true
+	}
+	var op *net.OpError
+	if errors.As(err, &op) {
+		return op.Op == "dial" || op.Op == "write"
+	}
+	if !isRedisReply(err) {
+		return false
+	}
+	_, moved := redis.IsMovedError(err)
+	_, ask := redis.IsAskError(err)
+	return moved || ask || redis.IsReadOnlyError(err) || redis.IsLoadingError(err) ||
+		redis.IsClusterDownError(err) || redis.IsTryAgainError(err) || redis.IsMasterDownError(err) ||
+		redis.IsNoReplicasError(err) || redis.IsMaxClientsError(err) ||
+		// Before version 7 the reply to a script has more words in front.
+		strings.Contains(err.Error(), "READONLY You can't write")
 }
 
 // askRedis finishes a probe whose caller ended it: the breaker sends one PING

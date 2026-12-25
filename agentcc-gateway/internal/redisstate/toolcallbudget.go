@@ -130,7 +130,7 @@ func (s *ToolCallBudgetStore) GiveBack(ctx context.Context, limits []ToolCallLim
 	}
 	ctx, cancel := toolCallContext(ctx)
 	defer cancel()
-	return s.client.DoOnce(func(r redis.UniversalClient) error {
+	return s.client.DoOnce(ctx, func(r redis.UniversalClient) error {
 		return toolRateGiveBack.Run(ctx, r, keys, minutes...).Err()
 	})
 }
