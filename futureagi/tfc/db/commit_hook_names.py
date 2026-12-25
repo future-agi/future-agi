@@ -37,8 +37,16 @@ def _step_name(func: Any) -> str:
         while isinstance(step, partial):
             step = step.func
     except Exception:  # noqa: BLE001 - an object may refuse even its class
-        pass
+        return type(step).__qualname__
     return _qualname(step) or type(step).__qualname__
+
+
+def _takes_name(func: Any, name: str) -> bool:
+    try:
+        func.__qualname__ = name
+    except Exception:  # noqa: BLE001 - the caller wraps such an object
+        return False
+    return _qualname(func) is not None
 
 
 def named_hook(func: Callable[[], Any]) -> Callable[[], Any]:
@@ -47,11 +55,7 @@ def named_hook(func: Callable[[], Any]) -> Callable[[], Any]:
     if _qualname(func) is not None:
         return func
     name = _step_name(func)
-    try:
-        func.__qualname__ = name
-    except Exception:  # noqa: BLE001 - wrapped below
-        pass
-    if _qualname(func) is not None:
+    if _takes_name(func, name):
         return func
 
     def hook() -> Any:
