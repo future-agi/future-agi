@@ -1,0 +1,854 @@
+# Scale-testing compose overlay.
+# Build local images first so the backend includes tfc.settings.e2e and the
+# gateway includes x-agentcc-provider-latency-ms:
+#   ./bin/e2e build all
+#   docker build -t futureagi/agentcc-gateway:e2e-local agentcc-gateway
+# Layer via the clean-env launcher with a dedicated project name (never `futureagi`):
+#   ./e2e/stack/scale/compose.sh up -d
+# (`compose.sh` runs `docker compose -p futureagi-scale` under `env -i` and
+# injects ephemeral runtime tokens for AGENTCC_ADMIN_TOKEN, FI_API_SECRET_PEPPER,
+# and FI_COLLECTOR_ADMIN_TOKEN.)
+name: futureagi-scale
+
+# Literal blanking and throwaway credentials shared across every Python and
+# bootstrap container so exported shell variables cannot override scale.env.
+x-scale-sanitized-credentials: &scale-sanitized-credentials
+  SECRET_KEY: scale-only-django-secret
+  ID_TOKEN_SECRET: ""
+  FI_REQUIRE_ID_TOKEN_SECRET: "false"
+  FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:?run via e2e/stack/scale/compose.sh}
+  FI_API_SECRET_PEPPERS_RETIRED: ""
+  FI_COLLECTOR_ADMIN_TOKEN: ${FI_COLLECTOR_ADMIN_TOKEN:?run via e2e/stack/scale/compose.sh}
+  INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  CODE_EXECUTOR_API_TOKEN: scale-code-executor-token
+  CH_PASSWORD: scale-clickhouse-password
+  PROPERTY_CATALOG_CH_PASSWORD: oss-observed-reader-local-only
+  PG_USER: futureagi
+  PG_PASSWORD: futureagi
+  PG_DB: futureagi
+  S3_ACCESS_KEY: futureagi
+  S3_SECRET_KEY: futureagi
+  AGENTCC_INTERNAL_API_KEY: scale-internal-key
+  AGENTCC_HARNESS_API_KEY: scale-internal-key
+  AGENTCC_WEBHOOK_SECRET: scale-webhook-secret
+  AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?run via e2e/stack/scale/compose.sh}
+  AGENTCC_MCP_DJANGO_SECRET: ""
+  FALCON_AI_API_KEY: scale-internal-key
+  DAYTONA_API_KEY: scale-mock
+  SLACK_CLIENT_SECRET: e2e-secret
+  OMEGA_EE_INTERNAL_TOKEN: ""
+  ALK_HARNESS_SANDBOX_TOKEN: ""
+  RECAPTCHA_SECRET_KEY: ""
+  FI_API_KEY: ""
+  FI_SECRET_KEY: ""
+  GOOGLE_APPLICATION_CREDENTIALS: /dev/null
+  GOOGLE_CLOUD_PROJECT: scale-mock
+  GOOGLE_CLOUD_LOCATION: ""
+  HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS: ""
+  HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT: ""
+  HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION: ""
+  GOOGLE_API_KEY: scale-mock
+  GEMINI_API_KEY: ""
+  OPENAI_API_KEY: scale-mock
+  ANTHROPIC_API_KEY: scale-mock
+  AWS_ACCESS_KEY_ID: ""
+  AWS_SECRET_ACCESS_KEY: ""
+  AWS_SESSION_TOKEN: ""
+  AWS_REGION: ""
+  E2B_API_KEY: ""
+  BOXD_API_KEY: ""
+  MAILGUN_API_KEY: ""
+  MAILGUN_SENDER_DOMAIN: ""
+  LIVEKIT_URL: ""
+  LIVEKIT_API_KEY: ""
+  LIVEKIT_API_SECRET: ""
+  DEEPGRAM_API_KEY: ""
+  HTTP_PROXY: ""
+  HTTPS_PROXY: ""
+  ALL_PROXY: ""
+  http_proxy: ""
+  https_proxy: ""
+  all_proxy: ""
+  FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED: "true"
+  FUTURE_AGI_LICENSE_URL: http://127.0.0.1:9
+  FUTURE_AGI_TELEMETRY_DISABLED: "true"
+  FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+  GPG_KEY: ""
+  PYTHON_GET_PIP_URL: ""
+
+x-scale-common-env: &scale-common-env
+  <<: *scale-sanitized-credentials
+  FUTURE_AGI_SCALE_STACK: "1"
+  ENV_TYPE: test
+  DEBUG: "false"
+  ENABLE_GRPC: "false"
+  FAST_STARTUP: "true"
+  GRANIAN_RELOAD: "false"
+  TEMPORAL_WORKER_RELOAD: "false"
+  PGBOUNCER_HOST: pgbouncer
+  PGBOUNCER_PORT: "6432"
+  PG_HOST: postgres
+  PG_PORT: "5432"
+  OPENAI_BASE_URL: http://mock-llm:8080/v1
+  MODEL_SERVING_URL: http://mock-llm:8080
+  AGENTCC_INTERNAL_URL: http://agentcc-gateway:8080
+  AGENTCC_GATEWAY_INTERNAL_URL: http://agentcc-gateway:8080
+  AGENTCC_BASE_URL: http://agentcc-gateway:8080
+  AGENTCC_ADMIN_URL: http://agentcc-gateway:8080
+  AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS: "true"
+  FALCON_AI_LLM_URL: http://agentcc-gateway:8080
+  HARNESS_PROVIDER: hosted
+  HOSTED_SANDBOX_PROVIDER: daytona
+  DAYTONA_API_URL: http://mock-daytona:8080/api
+  DAYTONA_TARGET: e2e
+  DAYTONA_USE_DEPRECATED_POLLING: "true"
+  ALK_DAYTONA_SNAPSHOT: e2e-mock
+  HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+  REQUESTS_CA_BUNDLE: /run/scale-fixture-tls/ca-bundle.pem
+  SSL_CERT_FILE: /run/scale-fixture-tls/ca-bundle.pem
+  ERROR_FEED_OMEGA_DELAY_SECONDS: "0"
+  ERROR_FEED_GROUPING_BUDGET_ENFORCED: "false"
+  FI_WEBHOOKS_ENABLED: "false"
+  EE_LICENSE_KEY: ${EE_LICENSE_KEY:-}
+  EE_LICENSE_PUBLIC_KEY: ${EE_LICENSE_PUBLIC_KEY:-}
+
+# Plain keys only; Compose strips YAML !reset/!override tags inside << merge anchors,
+# so each worker declares profiles/env_file/networks/volumes overrides directly.
+x-scale-worker-base: &scale-worker-base
+  cpuset: "0-5"
+  restart: "no"
+  depends_on:
+    scale-preflight:
+      condition: service_completed_successfully
+    backend:
+      condition: service_healthy
+    pgbouncer:
+      condition: service_healthy
+    scale-fixture-init:
+      condition: service_completed_successfully
+    metrics-schema-bootstrap:
+      condition: service_completed_successfully
+    attachments-storage-bootstrap:
+      condition: service_completed_successfully
+
+services:
+  scale-preflight:
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-e2e-local}
+    cpuset: "0-5"
+    restart: "no"
+    env_file: !reset []
+    networks: !override [default]
+    entrypoint: ["python", "/srv/scale/preflight.py"]
+    command: ["--gateway-config", "/srv/scale/gateway.scale.yaml"]
+    environment:
+      <<: *scale-common-env
+    volumes:
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+
+  pgbouncer:
+    image: mirror.gcr.io/edoburu/pgbouncer:1.18.0
+    cpuset: "0-5"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: futureagi
+      DB_PASSWORD: futureagi
+      DB_NAME: futureagi
+      LISTEN_PORT: "6432"
+      AUTH_TYPE: plain
+      POOL_MODE: transaction
+      SERVER_RESET_QUERY_ALWAYS: "1"
+      IGNORE_STARTUP_PARAMETERS: extra_float_digits,search_path
+      DEFAULT_POOL_SIZE: "40"
+      MAX_CLIENT_CONN: "500"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U futureagi"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: "no"
+
+  scale-fixture-init:
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-e2e-local}
+    user: "0:0"
+    cpuset: "0-5"
+    restart: "no"
+    env_file: !reset []
+    entrypoint: ["python", "/srv/scale/generate_scale_certs.py"]
+    command:
+      - "--out-dir"
+      - "/run/scale-fixture-tls"
+      - "--google-ca"
+      - "/run/google-fixture-tls/ca.pem"
+    environment:
+      <<: *scale-sanitized-credentials
+    volumes:
+      - ./e2e/stack/scale/generate_scale_certs.py:/srv/scale/generate_scale_certs.py:ro
+      - google-fixture-tls:/run/google-fixture-tls:ro
+      - scale-fixture-tls:/run/scale-fixture-tls
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+      mock-google:
+        condition: service_healthy
+
+  postgres:
+    cpuset: "0-5"
+    ports: !reset []
+    environment:
+      POSTGRES_USER: futureagi
+      POSTGRES_PASSWORD: futureagi
+      POSTGRES_DB: futureagi
+
+  redis:
+    cpuset: "0-5"
+    ports: !reset []
+
+  minio:
+    cpuset: "0-5"
+    ports: !reset []
+    environment:
+      MINIO_ROOT_USER: futureagi
+      MINIO_ROOT_PASSWORD: futureagi
+
+  clickhouse:
+    cpuset: "0-5"
+    mem_limit: 3g
+    ports: !reset []
+    environment:
+      CLICKHOUSE_PASSWORD: scale-clickhouse-password
+
+  temporal:
+    cpuset: "0-5"
+    ports: !reset []
+    environment:
+      POSTGRES_PWD: futureagi
+
+  property-catalog-kafka:
+    cpuset: "0-5"
+    ports: !reset []
+
+  fi-collector:
+    cpuset: "0-5"
+    env_file: !reset []
+    ports: !reset []
+    environment:
+      FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:?run via e2e/stack/scale/compose.sh}
+      FI_API_SECRET_PEPPERS_RETIRED: ""
+      FI_COLLECTOR_ADMIN_TOKEN: ${FI_COLLECTOR_ADMIN_TOKEN:?run via e2e/stack/scale/compose.sh}
+      FI_CH_PASSWORD: scale-clickhouse-password
+      FI_PG_WRITE_PASSWORD: futureagi
+      FI_PG_READ_PASSWORD: futureagi
+      FI_TRAJECTORY_SEEN_REDIS_PASSWORD: ""
+      ID_TOKEN_SECRET: ""
+      CH_PASSWORD: scale-clickhouse-password
+      PG_USER: futureagi
+      PG_PASSWORD: futureagi
+      PG_DB: futureagi
+      PGSSLMODE: prefer
+      PGSSLROOTCERT: ""
+      PGSSLCERT: ""
+      PGSSLKEY: ""
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      ALL_PROXY: ""
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+
+  fi-property-catalog-consumer:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      CH_PASSWORD: scale-clickhouse-password
+      FI_OBSERVED_CATALOG_CH_PASSWORD: oss-observed-writer-local-only
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      ALL_PROXY: ""
+
+  peerdb-catalog:
+    cpuset: "0-5"
+
+  peerdb-temporal:
+    cpuset: "0-5"
+
+  peerdb-minio:
+    cpuset: "0-5"
+    environment:
+      MINIO_ROOT_USER: _peerdb_minioadmin
+      MINIO_ROOT_PASSWORD: _peerdb_minioadmin
+
+  peerdb-flow-api:
+    cpuset: "0-5"
+    environment:
+      PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ACCESS_KEY_ID: _peerdb_minioadmin
+      PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: _peerdb_minioadmin
+
+  peerdb-flow-worker:
+    cpuset: "0-5"
+    environment:
+      PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ACCESS_KEY_ID: _peerdb_minioadmin
+      PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: _peerdb_minioadmin
+
+  peerdb-flow-snapshot-worker:
+    cpuset: "0-5"
+    environment:
+      PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ACCESS_KEY_ID: _peerdb_minioadmin
+      PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: _peerdb_minioadmin
+
+  peerdb-server:
+    cpuset: "0-5"
+    ports: !reset []
+
+  code-executor:
+    cpuset: "0-5"
+    ports: !reset []
+    environment:
+      CODE_EXECUTOR_API_TOKEN: scale-code-executor-token
+
+  frontend:
+    cpuset: "0-5"
+    ports: !reset []
+    environment:
+      VITE_HOST_API: http://backend
+      VITE_AG_GRID_LICENSE_KEY: ""
+
+  # Unused in scale mode (MODEL_SERVING_URL routes directly to mock-llm:8080).
+  serving:
+    profiles: ["disabled-in-scale"]
+    env_file: !reset []
+
+  # Migrations and schema bootstrap bypass PgBouncer directly to Postgres.
+  postgres-schema-bootstrap:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      <<: *scale-sanitized-credentials
+      ENV_TYPE: test
+      DEBUG: "false"
+      PGBOUNCER_HOST: postgres
+      PGBOUNCER_PORT: "5432"
+      PG_DIRECT_HOST: postgres
+      PG_DIRECT_PORT: "5432"
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+
+  clickhouse-native-bootstrap:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      <<: *scale-sanitized-credentials
+
+  clickhouse-cdc-bootstrap:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      <<: *scale-sanitized-credentials
+
+  metrics-schema-bootstrap:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      <<: *scale-sanitized-credentials
+
+  property-catalog-clickhouse-bootstrap:
+    cpuset: "0-5"
+    environment:
+      CLICKHOUSE_PASSWORD: scale-clickhouse-password
+      PROPERTY_CATALOG_CONSUMER_PASSWORD: oss-observed-writer-local-only
+      PROPERTY_CATALOG_API_PASSWORD: oss-observed-reader-local-only
+
+  property-catalog-kafka-volume-init:
+    cpuset: "0-5"
+
+  property-catalog-runtime-volume-init:
+    cpuset: "0-5"
+
+  property-catalog-topic-init:
+    cpuset: "0-5"
+
+  peerdb-init:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      <<: *scale-sanitized-credentials
+      SRC_PG_PASSWORD: futureagi
+      DST_CH_PASSWORD: scale-clickhouse-password
+
+  peerdb-temporal-init:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      <<: *scale-sanitized-credentials
+
+  sql-workbench-bootstrap:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      <<: *scale-sanitized-credentials
+
+  attachments-s3:
+    cpuset: "0-5"
+
+  attachments-storage-bootstrap:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      <<: *scale-sanitized-credentials
+
+  post-rollout-reconcile:
+    cpuset: "0-5"
+    env_file: !reset []
+    environment:
+      <<: *scale-sanitized-credentials
+    depends_on:
+      worker: !reset null
+
+  backend:
+    cpuset: "0-5"
+    env_file: !reset []
+    ports: !reset []
+    volumes: !override
+      - google-fixture-tls:/run/google-fixture-tls:ro
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+      pgbouncer:
+        condition: service_healthy
+      scale-fixture-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *scale-common-env
+      GRANIAN_WORKERS: ${GRANIAN_WORKERS:-2}
+      GRANIAN_THREADS: ${GRANIAN_THREADS:-2}
+
+  # Disable monolithic ALL_QUEUES worker and E2E reading worker; the per-queue
+  # workers below replace them for realistic queue isolation.
+  worker:
+    profiles: ["disabled-in-scale"]
+    env_file: !reset []
+
+  worker-reading:
+    profiles: ["disabled-in-scale"]
+    env_file: !reset []
+
+  worker-sql-workbench:
+    cpuset: "0-5"
+    env_file: !reset []
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+      scale-fixture-init:
+        condition: service_completed_successfully
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    environment:
+      <<: *scale-common-env
+
+  worker-default:
+    <<: *scale-worker-base
+    profiles: !reset []
+    env_file: !reset []
+    networks: !override [default, link-public]
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    environment:
+      <<: *scale-common-env
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      METRICS_ENABLED: "1"
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: default
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-24}
+
+  worker-exact-aggregation:
+    <<: *scale-worker-base
+    profiles: !reset []
+    env_file: !reset []
+    networks: !override [default, link-public]
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    environment:
+      <<: *scale-common-env
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      METRICS_ENABLED: "1"
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: exact_aggregation
+      # Preserve the product admission boundary (1) from docker-compose.distributed.yml.
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: "1"
+      TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: "1"
+
+  worker-tasks-s:
+    <<: *scale-worker-base
+    profiles: !reset []
+    env_file: !reset []
+    networks: !override [default, link-public]
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    environment:
+      <<: *scale-common-env
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      METRICS_ENABLED: "1"
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: tasks_s
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-24}
+
+  worker-tasks-l:
+    <<: *scale-worker-base
+    profiles: !reset []
+    env_file: !reset []
+    networks: !override [default, link-public]
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    environment:
+      <<: *scale-common-env
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      METRICS_ENABLED: "1"
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: tasks_l
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-24}
+
+  worker-tasks-xl:
+    <<: *scale-worker-base
+    profiles: !reset []
+    env_file: !reset []
+    networks: !override [default, link-public]
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    environment:
+      <<: *scale-common-env
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      METRICS_ENABLED: "1"
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: tasks_xl
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-24}
+
+  worker-trace-ingestion:
+    <<: *scale-worker-base
+    profiles: !reset []
+    env_file: !reset []
+    networks: !override [default, link-public]
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    environment:
+      <<: *scale-common-env
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      METRICS_ENABLED: "1"
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: trace_ingestion
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-24}
+
+  worker-agent-compass:
+    <<: *scale-worker-base
+    profiles: !reset []
+    env_file: !reset []
+    networks: !override [default, link-public]
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    environment:
+      <<: *scale-common-env
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      METRICS_ENABLED: "1"
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: agent_compass
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-24}
+
+  worker-simulation-runner:
+    <<: *scale-worker-base
+    profiles: !reset []
+    env_file: !reset []
+    networks: !override [default, link-public]
+    volumes: !override
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-e2e-local}
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
+      scale-fixture-init:
+        condition: service_completed_successfully
+      mock-daytona:
+        condition: service_started
+      metrics-schema-bootstrap:
+        condition: service_completed_successfully
+      attachments-storage-bootstrap:
+        condition: service_completed_successfully
+    environment:
+      <<: *scale-common-env
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2"
+      HARNESS_VERSIONING_ENABLED: "true"
+      HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
+      HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_AGENT_READING_ENABLED: "true"
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: simulation_runner
+      TEMPORAL_EXCLUDED_QUEUES: ""
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-24}
+
+  worker-webhooks:
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-e2e-local}
+    cpuset: "0-5"
+    restart: "no"
+    env_file: !reset []
+    networks: !override [default, link-public]
+    volumes:
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
+      scale-fixture-init:
+        condition: service_completed_successfully
+      clickhouse-cdc-bootstrap:
+        condition: service_completed_successfully
+      metrics-schema-bootstrap:
+        condition: service_completed_successfully
+      property-catalog-clickhouse-bootstrap:
+        condition: service_completed_successfully
+      attachments-storage-bootstrap:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    environment:
+      <<: *scale-common-env
+      SERVICE_TYPE: temporal-worker
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      NO_STARTUP_DB_MUTATIONS: "true"
+      FI_SKIP_CH25_MIGRATION: "1"
+      OTEL_ENABLED: "false"
+      USAGE_EVENTS_ENABLED: "false"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      METRICS_ENABLED: "1"
+      CH_HOST: clickhouse
+      CH_PORT: "9000"
+      CH_HTTP_PORT: "8123"
+      CH_USER: default
+      CH_USERNAME: default
+      CH_ENABLED: "true"
+      CH_DATABASE: default
+      CH25_DATABASE: default
+      FI_CH_DATABASE: default
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_URL: redis://redis:6379/0
+      REDIS_CACHE_URL: redis://redis:6379/1
+      REDIS_LOCK_URL: redis://redis:6379/2
+      REDIS_STATE_URL: redis://redis:6379/2
+      CHANNEL_LAYER_BACKEND: redis
+      CHANNEL_REDIS_URL: redis://redis:6379/3
+      STORAGE_BACKEND: minio
+      S3_ENDPOINT_URL: http://minio:9000
+      STORAGE_BUNDLED: "true"
+      S3_BUCKET: futureagi
+      TEMPORAL_HOST: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: webhooks
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: "4"
+      TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS: "4"
+
+  scale-omega-investigator:
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-e2e-local}
+    working_dir: /app/backend
+    cpuset: "0-5"
+    env_file: !reset []
+    restart: "no"
+    networks: !override [default]
+    entrypoint: ["python", "/srv/scale/omega_investigator.py"]
+    volumes:
+      - ./e2e/stack/scale/omega_investigator.py:/srv/scale/omega_investigator.py:ro
+      - ./e2e/stack/scale/preflight.py:/srv/scale/preflight.py:ro
+      - ./e2e/stack/gateway.scale.yaml:/srv/scale/gateway.scale.yaml:ro
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+    environment:
+      <<: *scale-common-env
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      CH_HOST: clickhouse
+      CH_PORT: "9000"
+      CH_HTTP_PORT: "8123"
+      CH_USER: default
+      CH_USERNAME: default
+      CH_ENABLED: "true"
+      CH_DATABASE: default
+      CH25_DATABASE: default
+      FI_CH_DATABASE: default
+      FI_CH_URL: http://clickhouse:8123
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_URL: redis://redis:6379/0
+      REDIS_CACHE_URL: redis://redis:6379/1
+      REDIS_LOCK_URL: redis://redis:6379/2
+      REDIS_STATE_URL: redis://redis:6379/2
+      CHANNEL_REDIS_URL: redis://redis:6379/3
+      SCALE_OMEGA_WORKER_ID: scale-omega-investigator
+      SCALE_OMEGA_ENGINE_VERSION: omega-v1
+      SCALE_OMEGA_POLL_INTERVAL_SECONDS: "0.5"
+      SCALE_OMEGA_BATCH_LIMIT: "10"
+      SCALE_OMEGA_LLM_MODEL: gpt-4o-mini
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_healthy
+      agentcc-gateway:
+        condition: service_started
+      mock-llm:
+        condition: service_started
+      scale-fixture-init:
+        condition: service_completed_successfully
+
+  agentcc-gateway:
+    cpuset: "0-5"
+    env_file: !reset []
+    ports: !reset []
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+    volumes: !override
+      - ./e2e/stack/gateway.scale.yaml:/app/config.yaml:ro
+    environment:
+      AGENTCC_INTERNAL_API_KEY: scale-internal-key
+      AGENTCC_WEBHOOK_SECRET: scale-webhook-secret
+      AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?run via e2e/stack/scale/compose.sh}
+      AGENTCC_CONTROL_PLANE_TOKEN: ${AGENTCC_ADMIN_TOKEN:?run via e2e/stack/scale/compose.sh}
+      AGENTCC_MCP_DJANGO_SECRET: ""
+      AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS: "true"
+      OPENAI_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      GEMINI_API_KEY: ""
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: ""
+      GOOGLE_APPLICATION_CREDENTIALS: ""
+      FI_API_KEY: ""
+      FI_SECRET_KEY: ""
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      ALL_PROXY: ""
+
+  mock-llm:
+    cpuset: "0-5"
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+    environment:
+      MOCK_LLM_SCALE_MODE: ${MOCK_LLM_SCALE_MODE:-1}
+      MOCK_LLM_LATENCY_MIN_MS: ${MOCK_LLM_LATENCY_MIN_MS:-1000}
+      MOCK_LLM_LATENCY_MAX_MS: ${MOCK_LLM_LATENCY_MAX_MS:-3000}
+      MOCK_LLM_ERROR_RATE_429: ${MOCK_LLM_ERROR_RATE_429:-0.01}
+      MOCK_LLM_ERROR_RATE_500: ${MOCK_LLM_ERROR_RATE_500:-0.01}
+      MOCK_LLM_SEED: ${MOCK_LLM_SEED:-scale-default}
+
+  mock-daytona:
+    cpuset: "0-5"
+    ports: !reset []
+    depends_on:
+      scale-preflight:
+        condition: service_completed_successfully
+      scale-fixture-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./e2e/stack/mock-daytona/server.mjs:/srv/server.mjs:ro
+      - scale-fixture-tls:/run/scale-fixture-tls:ro
+    environment:
+      PLATFORM_URL: http://backend
+      MOCK_DAYTONA_SCALE_MODE: ${MOCK_DAYTONA_SCALE_MODE:-1}
+      MOCK_DAYTONA_BOOT_MIN_MS: ${MOCK_DAYTONA_BOOT_MIN_MS:-15000}
+      MOCK_DAYTONA_BOOT_MAX_MS: ${MOCK_DAYTONA_BOOT_MAX_MS:-30000}
+      MOCK_DAYTONA_ORS_MIN_MS: ${MOCK_DAYTONA_ORS_MIN_MS:-20}
+      MOCK_DAYTONA_ORS_MAX_MS: ${MOCK_DAYTONA_ORS_MAX_MS:-60}
+      MOCK_DAYTONA_SEED: ${MOCK_DAYTONA_SEED:-scale-default}
+      MOCK_DAYTONA_TLS_PORT: ${MOCK_DAYTONA_TLS_PORT:-8443}
+      MOCK_DAYTONA_TLS_CERT: /run/scale-fixture-tls/mock-daytona.crt
+      MOCK_DAYTONA_TLS_KEY: /run/scale-fixture-tls/mock-daytona.key
+      MOCK_DAYTONA_PREVIEW_ORIGIN: ${MOCK_DAYTONA_PREVIEW_ORIGIN:-https://mock-daytona:8443}
+
+  mock-google:
+    cpuset: "0-5"
+    ports: !reset []
+
+  mock-slack:
+    cpuset: "0-5"
+    ports: !reset []
+
+  skills-fakes:
+    cpuset: "0-5"
+    ports: !reset []
+
+  link-canary:
+    cpuset: "0-5"
+    ports: !reset []
+
+  link-worker-canary:
+    cpuset: "0-5"
+    ports: !reset []
+
+  attachments-origin:
+    cpuset: "0-5"
+    ports: !reset []
+
+networks:
+  # Marking default internal keeps Postgres, PgBouncer, Redis, Temporal, ClickHouse,
+  # MinIO, Kafka, and code-executor reachable while removing every outbound internet route.
+  default:
+    internal: true
+  link-public:
+    internal: true
+  link-private:
+    internal: true
+  executor:
+    internal: true
+
+volumes:
+  scale-fixture-tls:

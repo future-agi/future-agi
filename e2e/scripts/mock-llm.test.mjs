@@ -126,3 +126,215 @@ test('existing OpenAI model list, chat usage, streaming echo and embedding wire 
       embedding: [0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125] })),
     usage: { prompt_tokens: 1, total_tokens: 1 } });
 });
+
+async function callAsync(method, url, body = '', headers = {}) {
+  const req = Object.assign(new EventEmitter(), { method, url, headers });
+  let resolveDone;
+  const done = new Promise((resolve) => { resolveDone = resolve; });
+  const res = {
+    status: 0,
+    headers: {},
+    data: '',
+    ended: false,
+    writeHead(status, respHeaders) { this.status = status; this.headers = respHeaders; },
+    write(data) { this.data += data; },
+    end(data = '') { this.data += data; this.ended = true; resolveDone(); },
+    destroy() { this.ended = true; resolveDone(); },
+  };
+  handleRequest(req, res);
+  req.emit('data', Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)));
+  req.emit('end');
+  await done;
+  return {
+    status: res.status,
+    headers: res.headers,
+    raw: res.data,
+    body: res.headers['Content-Type'] === 'application/json' ? JSON.parse(res.data) : null,
+  };
+}
+
+test('scale latency jitter emits deterministic seeded X-Mock-Delay-Ms on JSON, SSE, embeddings and native routes', async (t) => {
+  const mod = await import(serverURL.href);
+  assert.equal(typeof mod.configureScale, 'function', 'mock-llm must export configureScale');
+  t.after(() => mod.configureScale({ latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 0, errorRate500: 0, seed: '0' }));
+
+  const sampleDelays = async (seed) => {
+    mod.configureScale({ latencyMinMs: 5, latencyMaxMs: 25, errorRate429: 0, errorRate500: 0, seed });
+    const out = [];
+    for (const [path, payload] of [
+      ['/v1/chat/completions', { model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }] }],
+      ['/v1/chat/completions', { model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }], stream: true }],
+      ['/v1/embeddings', { input: ['alpha'] }],
+      ['/model/v1/embed', { input_type: 'text', text: 'alpha' }],
+      ['/v1/messages', { model: 'claude-fixture', messages: [{ role: 'user', content: 'hi' }] }],
+      ['/v1/messages', { model: 'claude-fixture', messages: [{ role: 'user', content: 'hi' }], stream: true }],
+    ]) {
+      const resp = await callAsync('POST', path, payload);
+      assert.equal(resp.status, 200);
+      const header = resp.headers['X-Mock-Delay-Ms'];
+      assert.match(String(header), /^\d+$/, `expected numeric X-Mock-Delay-Ms on ${path}`);
+      const ms = Number(header);
+      assert.ok(ms >= 5 && ms <= 25, `delay ${ms} out of [5, 25] on ${path}`);
+      out.push(ms);
+    }
+    return out;
+  };
+
+  const first = await sampleDelays('scale-seed-42');
+  const replay = await sampleDelays('scale-seed-42');
+  assert.deepEqual(first, replay, 'same seed must reproduce exact delay sequence');
+
+  // Health/model discovery routes are never delayed or tagged.
+  const health = call('GET', '/__health');
+  assert.equal(health.status, 200);
+  assert.equal(health.headers['X-Mock-Delay-Ms'], undefined);
+  const models = call('GET', '/v1/models');
+  assert.equal(models.status, 200);
+  assert.equal(models.headers['X-Mock-Delay-Ms'], undefined);
+});
+
+test('scale error injection returns mock_injected_429 and mock_injected_500 error codes deterministically', async (t) => {
+  const mod = await import(serverURL.href);
+  assert.equal(typeof mod.configureScale, 'function', 'mock-llm must export configureScale');
+  t.after(() => mod.configureScale({ latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 0, errorRate500: 0, seed: '0' }));
+
+  mod.configureScale({ latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 1, errorRate500: 0, seed: 'err-429' });
+  const r429 = await callAsync('POST', '/v1/chat/completions', {
+    model: 'gpt-4o', messages: [{ role: 'user', content: 'test' }],
+  });
+  assert.equal(r429.status, 429);
+  assert.equal(r429.body.error.code, 'mock_injected_429');
+
+  const anthropic429 = await callAsync('POST', '/v1/messages', {
+    model: 'claude-fixture', messages: [{ role: 'user', content: 'test' }],
+  });
+  assert.equal(anthropic429.status, 429);
+  assert.equal(anthropic429.body.type, 'error');
+  assert.equal(anthropic429.body.error.code, 'mock_injected_429');
+
+  mod.configureScale({ latencyMinMs: 1, latencyMaxMs: 2, errorRate429: 0, errorRate500: 1, seed: 'err-500' });
+  const r500 = await callAsync('POST', '/v1/chat/completions', {
+    model: 'gpt-4o', messages: [{ role: 'user', content: 'test' }],
+  });
+  assert.equal(r500.status, 500);
+  assert.equal(r500.body.error.code, 'mock_injected_500');
+  assert.match(String(r500.headers['X-Mock-Delay-Ms']), /^[12]$/);
+
+  // Mixed rates with fixed seed reproduce the exact sequence of statuses and codes.
+  const collectStatuses = async () => {
+    mod.configureScale({ latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 0.25, errorRate500: 0.25, seed: 'mixed-99' });
+    const statuses = [];
+    for (let i = 0; i < 40; i++) {
+      const resp = await callAsync('POST', '/v1/chat/completions', {
+        model: 'gpt-4o', messages: [{ role: 'user', content: `m${i}` }],
+      });
+      statuses.push([resp.status, resp.body?.error?.code ?? null]);
+    }
+    return statuses;
+  };
+  const runA = await collectStatuses();
+  const runB = await collectStatuses();
+  assert.deepEqual(runA, runB);
+  assert.ok(runA.some(([s, c]) => s === 429 && c === 'mock_injected_429'));
+  assert.ok(runA.some(([s, c]) => s === 500 && c === 'mock_injected_500'));
+  assert.ok(runA.some(([s]) => s === 200));
+
+  // Streaming requests still receive injected JSON 429/500 fault envelopes.
+  mod.configureScale({ latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 1, errorRate500: 0, seed: 'stream-429' });
+  const stream429 = await callAsync('POST', '/v1/chat/completions', {
+    model: 'gpt-4o', stream: true, messages: [{ role: 'user', content: 'hi' }],
+  });
+  assert.equal(stream429.status, 429);
+  assert.equal(stream429.body.error.code, 'mock_injected_429');
+
+  // Gemini generateContent path receives scale latency header and Gemini-shaped error envelope.
+  const geminiPath = '/v1beta/models/gemini-2.0-flash:generateContent';
+  mod.configureScale({ latencyMinMs: 2, latencyMaxMs: 4, errorRate429: 0, errorRate500: 1, seed: 'gem-500' });
+  const gem500 = await callAsync('POST', geminiPath, { contents: [{ parts: [{ text: 'hi' }] }] });
+  assert.equal(gem500.status, 500);
+  assert.equal(gem500.body.error.status, 'INTERNAL');
+  assert.match(String(gem500.body.error.message), /mock_injected_500/);
+  assert.match(String(gem500.headers['X-Mock-Delay-Ms']), /^[234]$/);
+
+  // readScaleConfig clamps malformed, negative, out-of-range, and inverted values safely.
+  assert.deepEqual(
+    mod.readScaleConfig({
+      MOCK_LLM_LATENCY_MIN_MS: 'abc',
+      MOCK_LLM_LATENCY_MAX_MS: '-5',
+      MOCK_LLM_ERROR_RATE_429: '9',
+      MOCK_LLM_ERROR_RATE_500: 'NaN',
+    }),
+    { scaleMode: false, latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 1, errorRate500: 0, seed: '0' },
+  );
+  assert.deepEqual(
+    mod.readScaleConfig({
+      MOCK_LLM_SCALE_MODE: '1',
+      MOCK_LLM_LATENCY_MIN_MS: '50',
+      MOCK_LLM_LATENCY_MAX_MS: '10',
+    }),
+    { scaleMode: true, latencyMinMs: 50, latencyMaxMs: 50, errorRate429: 0, errorRate500: 0, seed: '0' },
+  );
+});
+
+test('scale delayed response timer is cancelled immediately on premature client close', async (t) => {
+  const mod = await import(serverURL.href);
+  t.after(() => mod.configureScale({ latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 0, errorRate500: 0, seed: '0' }));
+  mod.configureScale({ latencyMinMs: 5000, latencyMaxMs: 5000, errorRate429: 0, errorRate500: 0, seed: 'abort-close' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const req = Object.assign(new EventEmitter(), {
+    method: 'POST',
+    url: '/v1/chat/completions',
+    headers: {},
+  });
+  let wroteHead = false;
+  let ended = false;
+  const res = Object.assign(new EventEmitter(), {
+    writableEnded: false,
+    destroyed: false,
+    writeHead() { wroteHead = true; },
+    write() {},
+    end() { ended = true; this.writableEnded = true; },
+    destroy() { this.destroyed = true; },
+  });
+
+  handleRequest(req, res);
+  req.emit('data', Buffer.from(JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'abort me' }] })));
+  req.emit('end');
+  res.emit('close');
+  // Advance past the 5000ms delay: an uncancelled timer would fire respond() here.
+  t.mock.timers.tick(5000);
+  assert.equal(wroteHead, false);
+  assert.equal(ended, false);
+});
+
+test('decision routes accept Bearer scale-mock only in scale mode while preserving 401 by default', async (t) => {
+  const mod = await import(serverURL.href);
+  t.after(() => mod.configureScale({ scaleMode: false, latencyMinMs: 0, latencyMaxMs: 0, errorRate429: 0, errorRate500: 0, seed: '0' }));
+
+  const decisionCalls = [
+    ['/v1/systemone', { model: 'jev-1.14.0', state: 'e2e-decision:pass', questions: { q: { type: 'noul', instructions: 'synthetic only' } } }],
+    ['/v1/decisions', { model: 'pplx-decider-v1.2', state: 'e2e-decision:pass', questions: { q: { type: 'noul', instructions: 'synthetic only' } } }],
+    ['/api/alpha/decisions', {
+      model: 'openai/gpt-6-luna-decisions',
+      state: 'e2e-decision:pass',
+      questions: { q: { type: 'noul', instructions: 'synthetic only' } },
+      provider: { allow_fallbacks: true, require_parameters: true },
+    }],
+  ];
+  const scaleAuth = { authorization: 'Bearer scale-mock' };
+
+  // Default mode (scaleMode: false) rejects Bearer scale-mock with 401.
+  mod.configureScale({ scaleMode: false });
+  for (const [url, body] of decisionCalls) {
+    assert.equal(call('POST', url, body, undefined, scaleAuth).status, 401, `${url} must reject scale-mock outside scale mode`);
+  }
+
+  // Scale mode accepts Bearer scale-mock on all decision routes and still rejects other keys.
+  mod.configureScale({ scaleMode: true });
+  for (const [url, body] of decisionCalls) {
+    const ok = call('POST', url, body, undefined, scaleAuth);
+    assert.equal(ok.status, 200, `${url} must accept Bearer scale-mock in scale mode`);
+    assert.equal(call('POST', url, body, undefined, { authorization: 'Bearer wrong-key' }).status, 401);
+  }
+});

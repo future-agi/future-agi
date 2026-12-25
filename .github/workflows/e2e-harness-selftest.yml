@@ -159,6 +159,12 @@ jobs:
       - name: Install harness
         run: yarn install --frozen-lockfile
 
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Scale stack fixture, pre-flight, and compose invariant tests
+        working-directory: .
+        run: uvx --with pytest==9.0.2 --with pyyaml==6.0.3 --with cryptography==51.0.1 --with pyjwt==2.15.1 pytest -q e2e/stack/scale
+
       # These checks need neither the application stack nor a browser install.
       - name: Harness self-tests
         run: yarn selftest

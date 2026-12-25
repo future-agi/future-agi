@@ -15,10 +15,155 @@ const reply = (messages) => {
   return `echo: ${typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "")}`;
 };
 
-const json = (res, code, body) => {
-  res.writeHead(code, { "Content-Type": "application/json" });
+const json = (res, code, body, extraHeaders) => {
+  res.writeHead(code, { "Content-Type": "application/json", ...extraHeaders });
   res.end(JSON.stringify(body));
 };
+
+const GEMINI_PATH =
+  /^\/(?:v1|v1beta|v1beta1)\/(?:projects\/[^/]+\/locations\/[^/]+\/publishers\/google\/)?models\/([^/:]+):(generateContent|streamGenerateContent|predict)$/;
+
+function hashSeed(raw) {
+  if (raw === undefined || raw === null || raw === "") return 0x6d2b79f5;
+  const s = String(raw);
+  if (/^-?\d+$/.test(s)) return Number(s) >>> 0 || 1;
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h || 1;
+}
+
+function createPrng(seed) {
+  let state = hashSeed(seed);
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function parseNonNegativeInt(raw) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+function parseRate(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(1, n);
+}
+
+export function readScaleConfig(env = process.env) {
+  const latencyMinMs = parseNonNegativeInt(env.MOCK_LLM_LATENCY_MIN_MS);
+  const rawMax = parseNonNegativeInt(env.MOCK_LLM_LATENCY_MAX_MS);
+  const latencyMaxMs = rawMax > 0 ? Math.max(latencyMinMs, rawMax) : latencyMinMs;
+  return {
+    scaleMode: env.MOCK_LLM_SCALE_MODE === "1",
+    latencyMinMs,
+    latencyMaxMs,
+    errorRate429: parseRate(env.MOCK_LLM_ERROR_RATE_429),
+    errorRate500: parseRate(env.MOCK_LLM_ERROR_RATE_500),
+    seed: env.MOCK_LLM_SEED ?? "0",
+  };
+}
+
+let scaleConfig = readScaleConfig();
+let scaleRng = createPrng(scaleConfig.seed);
+
+export function configureScale(overrides = {}) {
+  const base = readScaleConfig({});
+  const latencyMinMs = parseNonNegativeInt(
+    overrides.latencyMinMs ?? base.latencyMinMs,
+  );
+  const rawMax = parseNonNegativeInt(
+    overrides.latencyMaxMs ?? base.latencyMaxMs,
+  );
+  scaleConfig = {
+    scaleMode: Boolean(overrides.scaleMode ?? base.scaleMode),
+    latencyMinMs,
+    latencyMaxMs: rawMax > 0 ? Math.max(latencyMinMs, rawMax) : latencyMinMs,
+    errorRate429: parseRate(overrides.errorRate429 ?? base.errorRate429),
+    errorRate500: parseRate(overrides.errorRate500 ?? base.errorRate500),
+    seed: overrides.seed ?? "0",
+  };
+  scaleRng = createPrng(scaleConfig.seed);
+  return scaleConfig;
+}
+
+function isInferenceRoute(method, path) {
+  if (method !== "POST") return false;
+  return (
+    path === "/v1/chat/completions" ||
+    path === "/v1/embeddings" ||
+    path === "/model/v1/embed" ||
+    path === "/v1/messages" ||
+    DECISION_PATHS.includes(path) ||
+    GEMINI_PATH.test(path)
+  );
+}
+
+function injectedErrorBody(path, status) {
+  const code = status === 429 ? "mock_injected_429" : "mock_injected_500";
+  const message = `mock-llm injected ${status} fault`;
+  if (path === "/v1/messages") {
+    return {
+      type: "error",
+      error: {
+        type: status === 429 ? "rate_limit_error" : "api_error",
+        code,
+        message,
+      },
+    };
+  }
+  if (GEMINI_PATH.test(path)) {
+    return {
+      error: {
+        code: status,
+        status: status === 429 ? "RESOURCE_EXHAUSTED" : "INTERNAL",
+        message: `${message} (${code})`,
+      },
+    };
+  }
+  return {
+    error: {
+      message,
+      type: status === 429 ? "rate_limit_error" : "server_error",
+      code,
+    },
+  };
+}
+
+function rollScaleEffects(method, path) {
+  const active =
+    scaleConfig.latencyMaxMs > 0 ||
+    scaleConfig.errorRate429 > 0 ||
+    scaleConfig.errorRate500 > 0;
+  if (!active || !isInferenceRoute(method, path)) {
+    return { delayMs: 0, status: 0, extraHeaders: undefined };
+  }
+  const delayMs =
+    scaleConfig.latencyMaxMs > 0
+      ? scaleConfig.latencyMinMs +
+        Math.floor(
+          scaleRng() * (scaleConfig.latencyMaxMs - scaleConfig.latencyMinMs + 1),
+        )
+      : 0;
+  let status = 0;
+  if (scaleConfig.errorRate429 > 0 || scaleConfig.errorRate500 > 0) {
+    const roll = scaleRng();
+    if (roll < scaleConfig.errorRate429) status = 429;
+    else if (roll < scaleConfig.errorRate429 + scaleConfig.errorRate500)
+      status = 500;
+  }
+  const extraHeaders =
+    scaleConfig.latencyMaxMs > 0
+      ? { "X-Mock-Delay-Ms": String(delayMs) }
+      : undefined;
+  return { delayMs, status, extraHeaders };
+}
 
 // Scoped routes (e2e/lib/upstream.ts, H2): /s/<scenario>/<directives>/<route>
 // answers <route> exactly as the unscoped mock does, after recording the request
@@ -369,10 +514,10 @@ function decisions(body, nativeOpenAI) {
 }
 
 /** Answers a decision route; false for every other path. */
-function decisionReply(req, res, path, body) {
+function decisionReply(req, res, path, body, extraHeaders) {
   if (!DECISION_PATHS.includes(path)) return false;
   if (req.method !== "POST") {
-    json(res, 405, { error: { message: "method not allowed" } });
+    json(res, 405, { error: { message: "method not allowed" } }, extraHeaders);
     return true;
   }
   const nativeOpenAI = path === "/v1/decisions" && Array.isArray(body.questions);
@@ -385,10 +530,17 @@ function decisionReply(req, res, path, body) {
           ? "openai"
           : "perplexity";
   const auth = req.headers?.authorization;
-  if (auth !== "Bearer e2e-mock" && auth !== `Bearer e2e-decision-${connection}-key`) {
-    json(res, 401, {
-      error: { message: "synthetic decision credential required" },
-    });
+  const allowedAuth =
+    auth === "Bearer e2e-mock" ||
+    auth === `Bearer e2e-decision-${connection}-key` ||
+    (scaleConfig.scaleMode && auth === "Bearer scale-mock");
+  if (!allowedAuth) {
+    json(
+      res,
+      401,
+      { error: { message: "synthetic decision credential required" } },
+      extraHeaders,
+    );
     return true;
   }
   // The gateway's OpenRouter policy: one model (no "models"/"route"), same-model
@@ -400,15 +552,23 @@ function decisionReply(req, res, path, body) {
       body.models ||
       body.route)
   ) {
-    json(res, 400, {
-      error: { message: "gateway decision routing policy required" },
-    });
+    json(
+      res,
+      400,
+      { error: { message: "gateway decision routing policy required" } },
+      extraHeaders,
+    );
     return true;
   }
   const response = decisions(body, nativeOpenAI);
   if (!response)
-    json(res, 400, { error: { message: "invalid synthetic decision request" } });
-  else json(res, 200, response);
+    json(
+      res,
+      400,
+      { error: { message: "invalid synthetic decision request" } },
+      extraHeaders,
+    );
+  else json(res, 200, response, extraHeaders);
   return true;
 }
 
@@ -482,7 +642,30 @@ export function handleRequest(req, res) {
           requests: recorded.get(listed[1]) ?? [],
         });
       }
-      return answer(req, res, path, serving, raw);
+      const { delayMs, status: scaleStatus, extraHeaders } = rollScaleEffects(
+        req.method,
+        path,
+      );
+      const respond = () => {
+        if (res.writableEnded || res.destroyed) return;
+        return scaleStatus
+          ? json(
+              res,
+              scaleStatus,
+              injectedErrorBody(path, scaleStatus),
+              extraHeaders,
+            )
+          : answer(req, res, path, serving, raw, { extraHeaders });
+      };
+      if (delayMs > 0) {
+        const timer = setTimeout(respond, delayMs);
+        if (typeof res.on === "function") {
+          res.on("close", () => {
+            if (!res.writableEnded) clearTimeout(timer);
+          });
+        }
+      } else respond();
+      return;
     }
     if (scoped.invalid) {
       return json(res, 400, {
@@ -496,8 +679,9 @@ export function handleRequest(req, res) {
     const attempt = recorded.get(scoped.scenario).length;
     const status =
       scoped.status || (attempt <= (scoped.failures ?? 0) ? 503 : 0);
-    const respond = () =>
-      status
+    const respond = () => {
+      if (res.writableEnded || res.destroyed) return;
+      return status
         ? json(res, status, {
             error: {
               message: `mock-llm scenario ${scoped.scenario} answers ${status}`,
@@ -505,8 +689,15 @@ export function handleRequest(req, res) {
             },
           })
         : answer(req, res, path, serving, raw, scoped);
-    if (scoped.latencyMs) setTimeout(respond, scoped.latencyMs);
-    else respond();
+    };
+    if (scoped.latencyMs) {
+      const timer = setTimeout(respond, scoped.latencyMs);
+      if (typeof res.on === "function") {
+        res.on("close", () => {
+          if (!res.writableEnded) clearTimeout(timer);
+        });
+      }
+    } else respond();
   });
 }
 
@@ -545,7 +736,7 @@ function answer(req, res, path, serving, raw, options = {}) {
       error: { message: "invalid JSON body", type: "invalid_request_error" },
     });
   }
-  if (decisionReply(req, res, path, body)) return;
+  if (decisionReply(req, res, path, body, options.extraHeaders)) return;
   if (nativeReply(req, res, path, body, options)) return;
   if (path === "/model/v1/models") {
     return json(res, 200, { models: ["text_embedding"] });
@@ -563,13 +754,23 @@ function answer(req, res, path, serving, raw, options = {}) {
         (text) => typeof text === "string" && text.trim().length > 0,
       )
     ) {
-      return json(res, 400, {
-        error: { message: "expected input_type=text and 1..64 nonempty texts" },
-      });
+      return json(
+        res,
+        400,
+        {
+          error: {
+            message: "expected input_type=text and 1..64 nonempty texts",
+          },
+        },
+        options.extraHeaders,
+      );
     }
-    return json(res, 200, {
-      embeddings: inputs.map(() => Array(8).fill(0.125)),
-    });
+    return json(
+      res,
+      200,
+      { embeddings: inputs.map(() => Array(8).fill(0.125)) },
+      options.extraHeaders,
+    );
   }
   if (path === "/v1/models") {
     return json(res, 200, {
@@ -597,17 +798,23 @@ function answer(req, res, path, serving, raw, options = {}) {
           ? `reply=${options.reply}`
           : "";
     if (body.stream && shaped) {
-      return json(res, 400, {
-        error: {
-          message: `mock-llm directive ${shaped} answers non-stream chat completions only`,
-          type: "invalid_request_error",
+      return json(
+        res,
+        400,
+        {
+          error: {
+            message: `mock-llm directive ${shaped} answers non-stream chat completions only`,
+            type: "invalid_request_error",
+          },
         },
-      });
+        options.extraHeaders,
+      );
     }
     if (body.stream) {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
+        ...options.extraHeaders,
       });
       const chunk = (delta, finish = null) =>
         res.write(
@@ -634,7 +841,12 @@ function answer(req, res, path, serving, raw, options = {}) {
     if (options.reply) {
       const names = namedReplies.get(options.scenario);
       if (!names?.has(options.reply))
-        return json(res, 404, { error: "reply not registered" });
+        return json(
+          res,
+          404,
+          { error: "reply not registered" },
+          options.extraHeaders,
+        );
       content = names.get(options.reply);
     } else if (
       !options.scenario ||
@@ -646,51 +858,61 @@ function answer(req, res, path, serving, raw, options = {}) {
         if (!options.scenario) recordRequest(matched.scenario, req, raw);
       }
     }
-    return json(res, 200, {
-      id: "chatcmpl-e2e",
-      object: "chat.completion",
-      model,
-      choices: [
-        {
-          index: 0,
-          message: {
-            role: "assistant",
-            content: options.refusal || options.audio ? null : content,
-            ...(images ? { images } : {}),
-            ...(options.refusal
-              ? { refusal: options.refusal === "echo" ? content : REFUSAL }
-              : {}),
-            ...(options.audio
-              ? {
-                  audio: {
-                    id: AUDIO_ID,
-                    data: WAV,
-                    expires_at: AUDIO_EXPIRES_AT,
-                    ...(options.audio === "transcript"
-                      ? { transcript: content }
-                      : {}),
-                  },
-                }
-              : {}),
+    return json(
+      res,
+      200,
+      {
+        id: "chatcmpl-e2e",
+        object: "chat.completion",
+        model,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: options.refusal || options.audio ? null : content,
+              ...(images ? { images } : {}),
+              ...(options.refusal
+                ? { refusal: options.refusal === "echo" ? content : REFUSAL }
+                : {}),
+              ...(options.audio
+                ? {
+                    audio: {
+                      id: AUDIO_ID,
+                      data: WAV,
+                      expires_at: AUDIO_EXPIRES_AT,
+                      ...(options.audio === "transcript"
+                        ? { transcript: content }
+                        : {}),
+                    },
+                  }
+                : {}),
+            },
+            finish_reason: "stop",
           },
-          finish_reason: "stop",
-        },
-      ],
-      ...usage,
-    });
+        ],
+        ...usage,
+      },
+      options.extraHeaders,
+    );
   }
   if (path === "/v1/embeddings") {
     const inputs = Array.isArray(body.input) ? body.input : [body.input];
-    return json(res, 200, {
-      object: "list",
-      model: body.model ?? "text-embedding-3-small",
-      data: inputs.map((_, index) => ({
-        object: "embedding",
-        index,
-        embedding: Array(8).fill(0.125),
-      })),
-      usage: { prompt_tokens: 1, total_tokens: 1 },
-    });
+    return json(
+      res,
+      200,
+      {
+        object: "list",
+        model: body.model ?? "text-embedding-3-small",
+        data: inputs.map((_, index) => ({
+          object: "embedding",
+          index,
+          embedding: Array(8).fill(0.125),
+        })),
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      },
+      options.extraHeaders,
+    );
   }
   json(res, 404, { error: { message: `no route ${req.url}` } });
 }

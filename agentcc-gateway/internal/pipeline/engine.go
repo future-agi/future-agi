@@ -372,7 +372,8 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	// a model (x-agentcc-dispatched), on every route.
 	if err := providerCall(models.WithDispatchTrace(ctx), rc); err != nil {
 		providerElapsed := time.Since(start)
-		rc.RecordTiming("provider", providerElapsed)
+		rc.AddTiming("provider", providerElapsed)
+		models.RecordProviderLatency(ctx, providerElapsed)
 		if cut := models.ShutdownError(ctx, err); cut != nil {
 			err = cut
 		}
@@ -387,7 +388,9 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 		e.RunPostPlugins(ctx, rc)
 		return err
 	}
-	rc.RecordTiming("provider", time.Since(start))
+	providerElapsed := time.Since(start)
+	rc.AddTiming("provider", providerElapsed)
+	models.RecordProviderLatency(ctx, providerElapsed)
 
 	// Post-plugins — skip for streaming requests; the stream handler
 	// will call RunPostPlugins after the stream completes with final usage.

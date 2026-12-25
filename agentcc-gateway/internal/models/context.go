@@ -905,6 +905,16 @@ func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Unlock()
 }
 
+// AddTiming accumulates a named duration across repeated attempts. Thread-safe.
+func (rc *RequestContext) AddTiming(name string, d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	rc.mu.Lock()
+	rc.Timings[name] += d
+	rc.mu.Unlock()
+}
+
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.
 func (rc *RequestContext) SetMetadata(key, value string) {
 	rc.mu.Lock()
