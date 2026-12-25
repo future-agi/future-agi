@@ -28,23 +28,20 @@ class _FailingObject:
 
 
 class _TakesNoAttribute:
-    __slots__ = ("calls",)
-
-    def __init__(self):
-        self.calls = []
+    __slots__ = ()
 
     def __call__(self):
-        self.calls.append("ran")
+        return "ran"
 
 
-class _NameRaises:
+class _RefusesToBeRead:
+    """Raises on every read of an attribute, also of its class."""
+
     def __getattribute__(self, name):
-        if name == "__qualname__":
-            raise RuntimeError("no name")
-        return super().__getattribute__(name)
+        raise RuntimeError("not readable")
 
     def __call__(self):
-        pass
+        return "ran"
 
 
 @pytest.fixture
@@ -146,7 +143,7 @@ def test_a_hook_keeps_the_name_it_has():
         (partial([].append, ARGUMENT), "list.append"),
         (partial(_FailingObject(), ARGUMENT), "_FailingObject"),
         (_FailingObject(), "_FailingObject"),
-        (partial(_NameRaises()), "_NameRaises"),
+        (partial(_RefusesToBeRead()), "_RefusesToBeRead"),
     ],
 )
 def test_a_hook_without_a_name_gets_the_name_of_its_step(hook, name):
@@ -154,15 +151,14 @@ def test_a_hook_without_a_name_gets_the_name_of_its_step(hook, name):
     assert hook.__qualname__ == name
 
 
-@pytest.mark.parametrize("hook", [_TakesNoAttribute(), _NameRaises()])
-def test_an_object_that_takes_no_attribute_is_wrapped(hook):
+@pytest.mark.parametrize("hook_type", [_TakesNoAttribute, _RefusesToBeRead])
+def test_an_object_that_takes_no_attribute_is_wrapped(hook_type):
+    hook = hook_type()
     named = commit_hook_names.named_hook(hook)
 
     assert named is not hook
-    assert named.__qualname__ == type(hook).__qualname__
-    named()
-    if isinstance(hook, _TakesNoAttribute):
-        assert hook.calls == ["ran"]
+    assert named.__qualname__ == hook_type.__qualname__
+    assert named() == "ran"
 
 
 @pytest.mark.django_db

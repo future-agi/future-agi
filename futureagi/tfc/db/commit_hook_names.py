@@ -26,9 +26,19 @@ _LOCK = Lock()
 def _qualname(func: Any) -> str | None:
     try:
         name = func.__qualname__
+        return name if isinstance(name, str) else None
     except Exception:  # noqa: BLE001 - naming a hook never fails the caller
         return None
-    return name if isinstance(name, str) else None
+
+
+def _step_name(func: Any) -> str:
+    step = func
+    try:
+        while isinstance(step, partial):
+            step = step.func
+    except Exception:  # noqa: BLE001 - an object may refuse even its class
+        pass
+    return _qualname(step) or type(step).__qualname__
 
 
 def named_hook(func: Callable[[], Any]) -> Callable[[], Any]:
@@ -36,10 +46,7 @@ def named_hook(func: Callable[[], Any]) -> Callable[[], Any]:
     attribute is wrapped in a function that has the name."""
     if _qualname(func) is not None:
         return func
-    step: Any = func
-    while isinstance(step, partial):
-        step = step.func
-    name = _qualname(step) or type(step).__qualname__
+    name = _step_name(func)
     try:
         func.__qualname__ = name
     except Exception:  # noqa: BLE001 - wrapped below
