@@ -63464,6 +63464,8 @@ export interface RlUiRunRowApi {
   credits: string | null;
   credits_partial: boolean;
   held_out: RlUiHeldOutSummaryApi | null;
+  /** The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one. */
+  reward_versions: string[];
   started_at: string;
   ended_at: string | null;
 }

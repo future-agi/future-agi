@@ -141011,6 +141011,11 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
@@ -141334,6 +141339,11 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
             }),
             zod.null(),
           ]),
+          reward_versions: zod
+            .array(zod.string().min(1))
+            .describe(
+              "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+            ),
           started_at: zod.iso.datetime({ offset: true }),
           ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
         }),
@@ -142020,6 +142030,11 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
