@@ -1476,6 +1476,7 @@ def _eval_task_list_orm_queryset(
         ordering = []
         for sort_param in sort_params:
             column_id = sort_param.get("column_id")
+            expression: F | Collate
             if column_id in sort_fields:
                 expression = F(sort_fields[column_id])
             elif column_id in text_sort_fields:
