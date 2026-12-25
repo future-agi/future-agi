@@ -606,8 +606,9 @@ func TestTheLogsOfNewCallsAreNotHeldForASlowSecondReadWithRedis(t *testing.T) {
 	if !slow.Load() {
 		t.Fatal("there was no second read")
 	}
-	if got, _, _ := store.GetSpend(recountOrg, "org", "", "monthly"); got != 11 {
-		t.Errorf("Redis counts %v in the end, want 11", got)
+	// The start made the counter in Redis with the logs in doubt, and they stay there.
+	if got, _, _ := store.GetSpend(recountOrg, "org", "", "monthly"); got != 11+4 {
+		t.Errorf("Redis counts %v in the end, want 15", got)
 	}
 	if got, _ := g.seeder.tracker.GetSpend("org", ""); got != 11 {
 		t.Errorf("the gateway counts %v in the end, want 11", got)
