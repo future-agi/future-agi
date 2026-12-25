@@ -2171,9 +2171,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             try:
                 known = set(
                     eval_metric_filter_ids(
-                        _task_ui_filters(
-                            known_filters, include_legacy_date_range=False
-                        )
+                        _task_ui_filters(known_filters, include_legacy_date_range=False)
                     )
                 )
             except ValueError:
@@ -3853,12 +3851,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
 
                 if "filters" in validated_data:
                     try:
-                        unmatchable_filter_eval_ids = (
-                            self._unmatchable_filter_eval_ids(
-                                validated_data.get("filters"),
-                                eval_task.project_id,
-                                known_filters=eval_task.filters,
-                            )
+                        unmatchable_filter_eval_ids = self._unmatchable_filter_eval_ids(
+                            validated_data.get("filters"),
+                            eval_task.project_id,
+                            known_filters=eval_task.filters,
                         )
                     except ValueError:
                         return self._gm.bad_request(
