@@ -400,7 +400,7 @@ def test_name_sort_nulls_match_python(
 @pytest.mark.integration
 @pytest.mark.api
 def test_project_name_sort_across_projects(
-    auth_client, organization, workspace, user, eval_template
+    auth_client, organization, workspace, eval_template
 ):
     from tracer.models.project import Project
 
@@ -408,13 +408,15 @@ def test_project_name_sort_across_projects(
         name="b-proj",
         organization=organization,
         workspace=workspace,
-        created_by=user,
+        model_type="GenerativeLLM",
+        trace_type="experiment",
     )
     proj_a = Project.objects.create(
         name="A-proj",
         organization=organization,
         workspace=workspace,
-        created_by=user,
+        model_type="GenerativeLLM",
+        trace_type="experiment",
     )
     cfg_b = CustomEvalConfig.objects.create(
         name="cfg-b", project=proj_b, eval_template=eval_template
