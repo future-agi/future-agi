@@ -37,6 +37,21 @@ describe("the facts row", () => {
     expect(screen.getByText("70% of sessions read")).toBeInTheDocument();
   });
 
+  // The chip stands on what users did: 0% of the sessions may end badly.
+  it("says of No errors what users did, not how the sessions ended", () => {
+    const topic = { chips: ["silent_failure"], silent_failure: true };
+    const [plain] = headerChips(topic, null);
+    expect(plain.tip).toBe(
+      "Users struggle here and no error is logged, so only behaviour shows the problem",
+    );
+    const [named] = headerChips(topic, null, {
+      silentTip: "No errors in Error Feed, but 38% of users asked again",
+    });
+    expect(named.tip).toBe(
+      "No errors in Error Feed, but 38% of users asked again. Silent failure: users struggle here and no error is logged, so only behaviour shows the problem.",
+    );
+  });
+
   // Its Couldn't sort is a state chip (headerChips), as an added topic's
   // Sorting is, so it shows once, worded in the project's units.
   it("says Couldn't sort, not Live, for a topic its sort could not seed", async () => {

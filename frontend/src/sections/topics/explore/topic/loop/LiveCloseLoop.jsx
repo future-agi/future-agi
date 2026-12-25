@@ -498,9 +498,9 @@ export default function LiveCloseLoop({
             sx={{ color: "text.secondary", mt: 0.25 }}
           />
           <Typography variant="s1" color="text.secondary">
-            No errors: these {units.many} end badly without an error, so Error
-            Feed shows nothing. Only behaviour shows the problem, and the eval
-            is the way to catch it.
+            No errors: these {units.many} go wrong and no error is logged, so
+            Error Feed shows nothing. Only behaviour shows the problem, and the
+            eval is the way to catch it.
           </Typography>
         </Stack>
       )}

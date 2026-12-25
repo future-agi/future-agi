@@ -986,6 +986,35 @@ describe("cardDelta", () => {
     });
   });
 
+  it("gives a topic's cost no colour, as nothing tested its change", () => {
+    const stretch = (unit) =>
+      cardDelta(
+        explanation({
+          request: {
+            metric: {
+              type: "topic_measure",
+              id: "cost_per_session",
+              higher_is_better: false,
+            },
+          },
+          result: {
+            series: { unit, points: [] },
+            change: {
+              onset: { t: "2026-11-24T22:00:00+00:00", delta: 5 },
+              segments: [
+                { mean: 10, n: 40 },
+                { mean: 15, n: 40 },
+              ],
+              is_noise: false,
+            },
+          },
+        }),
+      ).worse;
+    expect(stretch("USD")).toBeNull();
+    // A rate's was tested.
+    expect(stretch("%")).toBe(true);
+  });
+
   it("reads the list row's metric when the snapshot has no request", () => {
     const { request, ...rest } = explanation();
     expect(request).toBeTruthy();

@@ -1922,10 +1922,85 @@ describe("A topic's change within what chance gives", () => {
     );
   });
 
-  it("still shows where it changed, with no row in red", () => {
+  // Under "Not a real change" stood "Where it changed" and "Possible: Model".
+  it("names a change of these days, and no possible cause", () => {
+    const quiet = withinChance();
+    quiet.result.sources = [
+      {
+        source: "model",
+        state: "not_tested",
+        word: "gpt-4 → gpt-5, Nov 26, not checked",
+        event_id: "model:gpt-5",
+      },
+    ];
+    state.query = loaded(quiet);
+    renderPage();
+    const labels = () =>
+      screen
+        .getAllByTestId("why-group-label")
+        .map((label) => label.textContent);
+    expect(labels()).toEqual(["In these days"]);
+    expect(
+      screen.getByRole("button", { name: "Model & provider, In these days" }),
+    ).toBeInTheDocument();
+    cleanup();
+    // One that is real could be its cause.
+    quiet.result.verdict = { kind: "timing", headline: "Not sure yet" };
+    state.query = loaded(quiet);
+    renderPage();
+    expect(labels()).toEqual(["Possible"]);
+  });
+
+  // The page counts 169 sessions; its chart drew 159 and did not say so.
+  it("says which day the chart and the groups leave out", () => {
+    const partly = withinChance();
+    const points = [
+      { t: "2026-11-18T00:00:00+00:00", value: 26.6, n: 79 },
+      { t: "2026-11-25T00:00:00+00:00", value: 17.5, n: 80 },
+    ];
+    const read = { ...partly.result.series, unit: "%", points };
+    partly.result.series = { ...read, as_of: "2026-11-30T00:00:00+00:00" };
+    partly.result.change.segments[1].end = "2026-11-30T21:59:59+00:00";
+    partly.result.topic_evidence = [
+      { key: "model", groups: [{ label: "gpt-4", value: 18, n: 111 }] },
+    ];
+    const row = { kind: "value", r0: 26, r1: 18, change: -8 };
+    partly.result.decompose = serviceSplit({
+      even: true,
+      worst: null,
+      segments: [
+        { ...row, key: "checkout", n0: 40, n1: 50 },
+        { ...row, key: "refunds", n0: 39, n1: 30 },
+      ],
+    });
+    state.query = loaded(partly);
+    renderPage();
+    expect(screen.getByTestId("why-undrawn")).toHaveTextContent(
+      "Nov 30 is not on the chart, as the day was not over. The numbers above count it: 10 sessions.",
+    );
+    const inside = screen.getByRole("region", { name: "Topic evidence" });
+    expect(inside).toHaveTextContent(
+      "with at least five observations, without Nov 30. Comparisons",
+    );
+    cleanup();
+    // With every day read whole, neither says anything.
+    points[1].n = 90;
+    partly.result.decompose.split.segments[1].n1 = 40;
+    state.query = loaded(partly);
+    renderPage();
+    expect(screen.queryByTestId("why-undrawn")).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Topic evidence" }),
+    ).not.toHaveTextContent("without");
+  });
+
+  it("still shows how it splits, with no row in red", () => {
     state.query = loaded(withinChance());
     renderPage();
-    const where = screen.getByRole("region", { name: "Where it changed" });
+    expect(
+      screen.queryByRole("region", { name: "Where it changed" }),
+    ).toBeNull();
+    const where = screen.getByRole("region", { name: "How it splits" });
     expect(within(where).getByTestId("why-where-answer")).toHaveTextContent(
       "checkout −37 · overall −11",
     );
@@ -1945,6 +2020,46 @@ describe("A topic's change within what chance gives", () => {
       color: theme.palette.status.danger.solid,
     });
     expect(screen.queryByTestId("why-not-real")).toBeNull();
+  });
+
+  // Of a cost nothing tells either: it is explained for its size, in grey.
+  it("gives a change that nothing tested no colour, and says so", async () => {
+    const cost = withinChance();
+    cost.request.metric = {
+      ...cost.request.metric,
+      id: "cost_per_session",
+      higher_is_better: false,
+    };
+    cost.result = {
+      ...cost.result,
+      family: "agent",
+      verdict: { kind: "timing", headline: "Not sure yet" },
+      series: { ...cost.result.series, unit: "USD" },
+      change: {
+        ...cost.result.change,
+        is_noise: false,
+        p: null,
+        among: null,
+        onset: { t: "2026-11-25T00:00:00+00:00", delta: 0.05, p: null },
+        segments: [
+          { ...cost.result.change.segments[0], mean: 0.1 },
+          { ...cost.result.change.segments[1], mean: 0.15 },
+        ],
+      },
+    };
+    state.query = loaded(cost);
+    renderPage();
+    const badge = screen.getByTestId("why-delta");
+    expect(within(badge).getByText("↑$0.05")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+    expect(screen.getByText("−37")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+    fireEvent.mouseOver(badge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Not tested, so it may be chance",
+    );
   });
 });
 

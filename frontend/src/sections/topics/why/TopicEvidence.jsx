@@ -6,7 +6,13 @@ import { enqueueSnackbar } from "notistack";
 import { useLiveCohort } from "../explore/live/liveCohort";
 import { paths } from "src/routes/paths";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import { changeOf, changeWindows, formatValue, unitOf } from "./whyApi";
+import {
+  changeOf,
+  changeWindows,
+  daysLeftOut,
+  formatValue,
+  unitOf,
+} from "./whyApi";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { saveCsv } from "../explore/topicsCsv";
 import { topicEvidenceCsv } from "./topicEvidenceCsv";
@@ -87,6 +93,10 @@ export default function TopicEvidence({ explanation }) {
   );
   const { start, end } = explanation.request.window;
   const groups = explanation.result?.topic_evidence ?? [];
+  // The groups and the split are read over the same days: an explanation
+  // whose split left one out left it out here too.
+  const missing = daysLeftOut(result, result?.decompose?.split);
+  const without = missing ? `, without ${missing}` : "";
   const exportable =
     changed &&
     (groups.length > 0 || explanation.result?.series?.points?.length > 0);
@@ -187,7 +197,7 @@ export default function TopicEvidence({ explanation }) {
       </Stack>
       <Typography variant="s1" color="text.secondary">
         {groups.length
-          ? "Highest-volume groups with at least five observations. Comparisons are descriptive."
+          ? `Highest-volume groups with at least five observations${without}. Comparisons are descriptive.`
           : "No comparable versions with five observations each."}
       </Typography>
       <Box

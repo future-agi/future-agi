@@ -28,6 +28,7 @@ import {
   howChecks,
   mixModel,
   oddsTiles,
+  undrawnNote,
   verdictSentence,
   waterfallModel,
 } from "./whyApi";
@@ -133,6 +134,7 @@ export default function Hero({
   explanation,
   sources,
   worse = null,
+  tone = worse,
   marked = false,
   openLane = null,
   onOpenChip,
@@ -153,6 +155,7 @@ export default function Hero({
   // called one stands on the page, as the title still shows their numbers.
   const sentence = verdictSentence(explanation);
   const told = chanceChangeOf(saved) ? sentence : "";
+  const undrawn = undrawnNote(explanation);
   // How sure and the checks as a finished re-score proves them.
   const proved = rescoredResult(explanation) ?? result;
   const sure = confidenceLine(proved, sources);
@@ -244,7 +247,7 @@ export default function Hero({
           <Box sx={{ mt: 1 }} data-testid="why-strip">
             <CheckedStrip
               sources={sources}
-              worse={worse}
+              worse={tone}
               openLane={openLane}
               onOpen={onOpenChip}
               onFocusLead={onFocusLead}
@@ -267,7 +270,7 @@ export default function Hero({
           result={result}
           transition={transition}
           onTransition={onTransition}
-          worse={worse}
+          worse={tone}
           bucket={explanation?.request?.window?.bucket ?? null}
           metric={explanation?.request?.metric ?? null}
           marked={marked}
@@ -278,6 +281,16 @@ export default function Hero({
           }
           rulers={rulers}
         />
+        {undrawn && (
+          <Typography
+            variant="s3"
+            component="p"
+            data-testid="why-undrawn"
+            sx={{ m: 0, color: "text.tertiary" }}
+          >
+            {undrawn}
+          </Typography>
+        )}
         {/* Under "All changes (N)", at the marker row's right end: what its
             count leaves out, or why it has none. */}
         <PartialNote
@@ -331,6 +344,8 @@ Hero.propTypes = {
   sources: PropTypes.array.isRequired,
   /** true for a change for the worse, false for the better, null if neither. */
   worse: PropTypes.bool,
+  /** The change's colour, as `worse`: null as well where nothing tested it. */
+  tone: PropTypes.bool,
   /** Whether the change is marked as expected. */
   marked: PropTypes.bool,
   /** The lane whose popover is open, if any. */

@@ -341,6 +341,40 @@ def test_why_refs_looks_up_moved_rows_in_full_then_held_rows_saved_only(
     assert set(refs) == {"a", "b", "d"}
 
 
+def test_why_refs_asks_about_a_large_change_nothing_tests(monkeypatch, now):
+    """No change of a cost is called one, and a large one on enough sessions
+    is still asked about; a rate that held is not, whatever it did."""
+    asked = []
+
+    def fake_lookup(_project, queries):
+        asked.extend(queries)
+        return {}
+
+    monkeypatch.setattr(lookup, "lookup", fake_lookup)
+
+    def row(key, value, *, sessions=40, q=None):
+        measure = {"value": value, "previous": 0.1, "delta": value - 0.1, "q": q}
+        measure["significant"] = False
+        return {"id": key, "sessions": sessions, "measure": measure}
+
+    analytics.why_refs(
+        SimpleNamespace(pk=uuid4()),
+        "want",
+        [
+            row("small", 0.105),
+            row("large", 0.15),
+            row("few", 0.15, sessions=29),
+            row("rate", 0.15, q=0.4),
+        ],
+        (now - timedelta(days=7), now),
+        "cost_per_session",
+        "prev7",
+    )
+    assert [query["key"] for query in asked] == ["large", "small", "few", "rate"]
+    assert asked[0]["moved"] == "up"
+    assert all(query["saved_only"] for query in asked[1:])
+
+
 def test_why_refs_keeps_the_moved_rows_within_the_cap(monkeypatch, now):
     asked = []
 

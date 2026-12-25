@@ -239,7 +239,7 @@ const metrics = [
     value: 0.049,
     previous: 0.042,
     delta: 0.17,
-    significant: true,
+    significant: false,
     unit: "usd",
     higher_is_better: false,
   },
@@ -1830,8 +1830,9 @@ describe("a new topic's metric strip", () => {
 describe("live topic metric strip", () => {
   // Each chip is written as the design writes a change: points on a rate
   // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count.
-  // One the server can't tell from noise takes a sign for its arrow ("+6%").
-  it("draws an arrow and a colour only on the changes that count", () => {
+  // One the server can't tell from noise takes a sign for its arrow ("+6%");
+  // money, which nothing tests, keeps it, in grey.
+  it("draws a colour only on the changes that were tested", async () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getByText("12,480")).toBeVisible();
@@ -1845,8 +1846,12 @@ describe("live topic metric strip", () => {
     // $0.042 → $0.049: as a share of what it was, so it reads next to
     // "$0.049" (a difference of $0.0070 can't be read off the values).
     const cost = within(strip).getByText("↑ 17%");
-    expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
+    expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
     expect(cost.closest("a")).toBeNull();
+    fireEvent.mouseOver(cost);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Up 17% vs .*before\)\. Not tested, so it may be chance$/,
+    );
     // Sessions and users never take a colour on this lens.
     const volume = within(strip).getAllByText("+6%");
     expect(volume).toHaveLength(2);
@@ -1911,6 +1916,40 @@ describe("live topic metric strip", () => {
     expect(within(strip).getByText("–")).toBeInTheDocument();
   });
 
+  // 54.2% to 58.1% on 2,201 sessions is real, and under the list's 5 points.
+  it("says that a real change too small to call one is small", async () => {
+    const small = {
+      ...metrics[1],
+      value: 0.581,
+      previous: 0.542,
+      delta: 0.039,
+      significant: false,
+    };
+    const measure = { ...small, q: 0.007 };
+    h.detail.mockReturnValue({
+      data: detail({ topic: { measure }, metrics: [small] }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+4 pp"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /before\)\. A small change/,
+    );
+  });
+
+  // How many sessions there were has a rule of its own (Grew, Fewer): a topic
+  // up 119% was said to be within the usual ups and downs.
+  it("says of a count its figures alone", async () => {
+    const grown = { ...metrics[0], value: 79, previous: 36, delta: 1.19 };
+    h.detail.mockReturnValue({ data: detail({ metrics: [grown] }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+119%"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Up 119% vs .*\(36 before\)$/,
+    );
+  });
+
   it("writes a score's change as its amount", () => {
     h.detail.mockReturnValue({
       data: detail({
@@ -1931,7 +1970,8 @@ describe("live topic metric strip", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     const chip = within(strip).getByText("↑ 0.30");
-    expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorSuccess");
+    // Nothing tests a score, whatever a kept answer says of it.
+    expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
     // Its chart names the server's 14 days, whatever the time range.
     expect(
       screen.getByRole("heading", { name: "Sentiment · last 14 days" }),

@@ -409,7 +409,8 @@ def test_answer_drops_the_second_name_past_eight_words():
     assert out["text"] == "Resolution ↓4.4 · Change the delivery address on an order"
 
 
-def test_answer_for_a_better_cost_is_good():
+def test_answer_for_a_cost_is_neither_good_nor_bad():
+    """Nothing tests a change of a cost against chance."""
     out = moved.answer_for(
         "compare",
         named(("Refund status", -0.002)),
@@ -420,7 +421,7 @@ def test_answer_for_a_better_cost_is_good():
         hib=False,
     )
     assert out["text"] == "Cost per session ↓$0.004 · Refund status"
-    assert out["tone"] == "good"
+    assert out["tone"] == "neutral"
 
 
 def test_pull_answer():

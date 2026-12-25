@@ -548,6 +548,28 @@ def test_the_same_fall_alone_is_a_change(
     assert result["family"] is None
 
 
+@pytest.mark.parametrize(
+    "topic_id, now, sessions, moved",
+    [
+        ("t", 112, 40, True),
+        ("t", 111, 40, False),
+        ("t", 200, 29, False),
+        # Over every topic, from 8%.
+        (None, 108, 40, True),
+        (None, 107, 40, False),
+    ],
+)
+def test_a_large_change_of_a_cost_is_explained_though_nothing_tests_it(
+    topic_id, now, sessions, moved
+):
+    """The list and the topic's page call no change of a cost one, as none is
+    tested. That is no finding that it held, which the page would say."""
+    metric = {"type": topic_series.TYPE, "id": "cost_per_session", "lens": "want"}
+    before, after = {"value": 100, "n": 40}, {"value": now, "n": sessions}
+    found = topic_series.judged(None, {**metric, "topic_id": topic_id}, before, after)
+    assert found == {"moved": moved, "p": None, "among": None}
+
+
 def test_a_fall_saved_before_it_was_judged_among_the_topics_is_judged_again(
     auth_client, observe_project, subject, monkeypatch
 ):

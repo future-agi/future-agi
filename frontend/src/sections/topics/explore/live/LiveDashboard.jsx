@@ -78,7 +78,7 @@ import {
   liveTopicPath,
   liveRows,
   rankedHighlights,
-  strongChange,
+  shownChange,
   liveCsv,
   noFeelingRow,
   otherRow,
@@ -1255,7 +1255,7 @@ function ReadyDashboard({
     ? attentionLead(shown, goalCards, source?.measure)
     : null;
   const leadMoved =
-    Boolean(lead) && strongChange(lead.measure, source?.measure?.unit);
+    Boolean(lead) && shownChange(lead.measure, source?.measure?.unit);
   const reading = measures.find((m) => m.id === measure) ?? source?.measure;
   // The Compare choice names the window the server compared with ("Same day
   // last week" on a 24-hour period), not only the kind of compare.
@@ -1403,6 +1403,16 @@ function ReadyDashboard({
     setFinding(false);
     setEditing(false);
     top.current?.scrollIntoView?.({ block: "start" });
+  };
+  // The map card's Open full view: the grouping its Map of draws, as Group by
+  // opens it on the map (chooseGrouping), or the page's own.
+  const openFullMap = (picked) => {
+    if (!picked || picked === "did") {
+      chooseView("map", { map: picked });
+      return;
+    }
+    setTableSort(null);
+    chooseView("map", { lens: picked, measure: null, map: null });
   };
   const crossScope = {
     project_id: projectId,
@@ -1699,7 +1709,7 @@ function ReadyDashboard({
             filters={filters}
             otherDays={periods.id !== DEFAULT_PERIOD}
             canWrite={canWrite}
-            onOpenFull={() => chooseView("map")}
+            onOpenFull={openFullMap}
             onOpenTopic={(t) => open(t)}
             onNavigate={navigate}
           />

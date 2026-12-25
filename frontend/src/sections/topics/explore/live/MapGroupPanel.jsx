@@ -20,7 +20,7 @@ import {
 import OutcomeBar from "../OutcomeBars";
 import { Delta, QuietChange } from "../TopicAttention";
 import { errorMessage } from "../api/configApi";
-import { strongChange } from "./liveModel";
+import { shownChange } from "./liveModel";
 import { formatDay } from "./mapLayers";
 import { mapColors } from "./mapScale";
 import { explainTarget, useMapExplain } from "./mapExplainApi";
@@ -451,17 +451,10 @@ const keywordTip = (kind, k) => {
 /** The measure's change, called out only where the Topics table calls it out;
  * any other is grey, as it is there. */
 function MeasureChange({ reading, measure, comparison }) {
-  const { delta, significant } = reading;
+  const { delta } = reading;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return null;
-  if (!strongChange(reading, measure.unit))
-    return (
-      <QuietChange
-        delta={delta}
-        unit={measure.unit}
-        unproven={significant === false}
-        variant="s3"
-      />
-    );
+  if (!shownChange(reading, measure.unit))
+    return <QuietChange reading={reading} unit={measure.unit} variant="s3" />;
   return (
     <Delta
       compact

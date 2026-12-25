@@ -45,7 +45,7 @@ from tracer.models.topics import (
     TopicSessionFact,
     TopicStatus,
 )
-from tracer.services.topics import alerts, topic_detail
+from tracer.services.topics import alerts, stats, topic_detail
 
 pytestmark = pytest.mark.django_db
 
@@ -373,16 +373,23 @@ def test_small_samples_never_move(observe_project, config):
     assert measure["significant"] is False
 
 
-def test_money_moves_at_eight_percent_on_thirty_units(observe_project, config):
+def test_no_change_of_money_is_called_one(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
-    add_facts(observe_project, refunds, 30, metrics={"cost_usd": 0.107})
-    add_facts(observe_project, refunds, 30, days_ago=9, metrics={"cost_usd": 0.1})
+    add_facts(observe_project, refunds, 60, metrics={"cost_usd": 0.2})
+    add_facts(observe_project, refunds, 60, days_ago=9, metrics={"cost_usd": 0.1})
 
-    cost = metric(read(observe_project, refunds), "cost_per_session")
+    result = read(observe_project, refunds)
+    cost = metric(result, "cost_per_session")
 
-    # 7% is not a move.
-    assert cost["delta"] == pytest.approx(0.07, abs=1e-3)
+    # Twice as much, and nothing tests it against chance.
+    assert cost["delta"] == pytest.approx(1.0)
     assert cost["significant"] is False
+    # Nor as the page's own measure, on its row and its cell.
+    result = read(observe_project, refunds, measure_id="cost_per_session")
+    measure = metric(result, "measure")
+    assert measure["delta"] == pytest.approx(1.0)
+    assert measure["significant"] is False
+    assert result["topic"]["measure"]["q"] is None
 
 
 # ─── Compare window, goal and words ──────────────────────────────────────────
@@ -690,6 +697,31 @@ def test_a_sub_topic_is_worse_at_ten_points_on_thirty_units(observe_project, con
     assert [s["name"] for s in read(observe_project, refunds)["subtopics"]][-1] == (
         "Partial refund"
     )
+
+
+def test_a_sub_topic_is_worse_only_where_that_was_tested(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    late = make_topic(observe_project, "Late refund", parent=refunds)
+    # 15 of 30 against 40 of 60 on the rest: 11 points under the topic, which
+    # one split of thirty sessions in six gives by chance. Each costs twice.
+    for sub, n, resolved, cost in ((late, 30, 15, 0.2), (None, 60, 40, 0.1)):
+        add_facts(
+            observe_project,
+            refunds,
+            n,
+            sub_topic=sub,
+            outcome=lambda i, k=resolved: "resolved" if i < k else "unresolved",
+            metrics={"cost_usd": cost},
+        )
+
+    (sub,) = read(observe_project, refunds)["subtopics"]
+    assert sub["measure"]["value"] == pytest.approx(0.5)
+    assert sub["worse"] is False
+    # Nothing tests a cost.
+    page = read(observe_project, refunds, measure_id="cost_per_session")
+    (sub,) = page["subtopics"]
+    assert sub["measure"]["value"] == pytest.approx(0.2)
+    assert sub["worse"] is False
 
 
 @pytest.mark.parametrize("with_analytics", [False, True])
@@ -1134,6 +1166,67 @@ def test_a_measure_card_draws_the_topics_own_top_values(
     assert [v["label"] for v in named] == [f"r{n:02}" for n in range(10)]
     assert all(v["value"] == 1.0 for v in named)
     assert card["values"][-1]["label"] == "Other"
+
+
+def test_a_group_is_worse_only_beyond_what_chance_gives(
+    observe_project, config, monkeypatch
+):
+    """English 10 of 70 against 6 of 22 for the rest: 13 points apart, which
+    chance gives one time in five, stood in red. A cost is not tested."""
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    refunds = make_topic(observe_project, "Refund status")
+
+    def held(language, n, resolved, cost):
+        add_facts(
+            observe_project,
+            refunds,
+            n,
+            attrs={"language": language},
+            outcome=lambda i: "resolved" if i < resolved else "unresolved",
+            metrics={"cost_usd": cost},
+        )
+
+    def card(measure_id="resolution_rate"):
+        found = topic_detail.concentration_card(
+            observe_project,
+            refunds,
+            prop={"key": "language", "type": "attribute", "value_type": "string"},
+            kind="measure",
+            window=window(),
+            measure_id=measure_id,
+            unit_ids=None,
+            filters=[],
+        )
+        return found, {v["label"]: v for v in found["values"]}
+
+    held("English", 70, 10, 0.2)
+    held("Russian", 22, 6, 0.1)
+    found, values = card()
+    assert (values["English"]["value"], values["English"]["rest"]) == pytest.approx(
+        (10 / 70, 6 / 22), abs=1e-3
+    )
+    assert values["English"]["worse"] is False
+    assert (found["worst"], found["answer"]) == (None, "No clear gap")
+    found, values = card("cost_per_session")
+    assert values["English"]["value"] == pytest.approx(0.2)
+    assert (values["English"]["worse"], found["worst"]) == (False, None)
+    # As wide a gap on more of them is one.
+    held("Russian", 100, 40, 0.1)
+    found, values = card()
+    assert values["English"]["worse"] is True
+    assert found["worst"]["label"] == "English"
+
+
+def test_a_card_picked_for_its_gap_counts_the_attributes_looked_at():
+    """Of forty attributes one or more shows a gap that would pass alone."""
+    read = SimpleNamespace(by_read=dict.fromkeys(range(40)))
+    picked = topic_detail._attributes_seen(SimpleNamespace(split_found=[read]))
+    alone = topic_detail._attributes_seen(SimpleNamespace(split_found=[]))
+    assert (picked, alone) == (40, 1)
+    gap = [(10, 40, 40, 80)]
+    assert stats.apart(gap, alone) == [True]
+    assert stats.apart(gap, picked) == [False]
+    assert stats.apart([(5, 100, 60, 100)], picked) == [True]
 
 
 # ─── Auto-picked cards ───────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import {
   PROPERTY_CATALOG_LEGACY_PAGE_SIZE,
 } from "src/config/runtime_limits";
 import { errorStatus } from "src/sections/projects/requestErrors";
+import { UNTESTED_CHANGE } from "src/sections/topics/explore/measures";
 import { paths } from "src/routes/paths";
 import { laneDetail } from "./markedDetail";
 const WHY_SEED_SOURCE = "Change explanation";
@@ -276,10 +277,20 @@ export const STATE_WORD = {
  * word for a source that could not be read.
  */
 export const POSSIBLE = "Possible";
+/**
+ * The same of a number that did not really change: there is nothing it could
+ * be the cause of, only that it was made in these days.
+ */
+export const IN_THESE_DAYS = "In these days";
 
-/** A state's word; `named` when it is of a change the run names. */
-export const stateWord = (state, named = false) =>
-  named && state === STATE.NOT_TESTED ? POSSIBLE : STATE_WORD[state];
+/**
+ * A state's word; `named` when it is of a change the run names, `unreal` when
+ * the run found no real change in the number.
+ */
+export const stateWord = (state, named = false, unreal = false) => {
+  if (!named || state !== STATE.NOT_TESTED) return STATE_WORD[state];
+  return unreal ? IN_THESE_DAYS : POSSIBLE;
+};
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
@@ -311,14 +322,20 @@ export function originText(event) {
  * A chip's accessible name: the word it shows first (so a voice command
  * that says it matches), the lane's full name when that is not the same
  * word, then the state, e.g. "KB (Knowledge base), Not connected". A voice
- * project's model lane is named for its speech models too. `named` when the
- * lane's state is of a change the run names.
+ * project's model lane is named for its speech models too. `named` and
+ * `unreal` as stateWord takes them.
  */
-export function chipName(lane, state, voice = false, named = false) {
+export function chipName(
+  lane,
+  state,
+  voice = false,
+  named = false,
+  unreal = false,
+) {
   const word = LANE_WORD[lane] ?? String(lane);
   const label = laneLabelFor(lane, voice) || word;
   const name = label.startsWith(word) ? label : `${word} (${label})`;
-  const said = stateWord(state, named);
+  const said = stateWord(state, named, unreal);
   return said ? `${name}, ${said}` : name;
 }
 
@@ -336,9 +353,11 @@ function unconnectedLanes(result) {
  * The strip's eight chips in display order: by state, then lane order. A
  * lane the snapshot does not report, reports in a state the page does not
  * know, or that the run found with no data source, reads not connected: it
- * was not checked, so it never shows as "no change".
+ * was not checked, so it never shows as "no change". Each is `unreal` where
+ * the run found no real change in the number.
  */
 export function stripSources(result) {
+  const unreal = result?.verdict?.kind === "noise";
   const rows = Array.isArray(result?.sources) ? result.sources : [];
   const byLane = new Map();
   rows.forEach((row) => {
@@ -364,6 +383,7 @@ export function stripSources(result) {
       origin: isText(row?.origin) ? row.origin : "",
       eventId,
       index,
+      ...(unreal && { unreal }),
     };
   }).sort(
     (a, b) =>
@@ -378,15 +398,17 @@ export function stripSources(result) {
 
 /**
  * Consecutive chips of one state, each group once with its label: "Possible"
- * for the open ones with a change found, apart from those that could not be
- * read ("Not checked").
+ * for the open ones with a change found ("In these days" where the number did
+ * not really change), apart from those that could not be read ("Not checked").
  */
 export function groupSources(sources) {
   const groups = [];
   sources.forEach((source) => {
     const possible =
       source.state === STATE.NOT_TESTED && isText(source.eventId);
-    const label = possible ? POSSIBLE : GROUP_LABEL[source.state];
+    const label = possible
+      ? stateWord(source.state, true, source.unreal)
+      : GROUP_LABEL[source.state];
     const last = groups[groups.length - 1];
     if (last && last.state === source.state && last.label === label)
       last.sources.push(source);
@@ -966,6 +988,16 @@ export function chanceChangeOf(result) {
     return null;
   }
   return { before: was.mean, after: now.mean, delta: now.mean - was.mean };
+}
+
+/**
+ * Whether nothing tested the change against chance: money, time or a score
+ * over two stretches of a topic's days, which is explained for its size
+ * alone. Its numbers take no colour, as on the topic's page.
+ */
+export function untestedChange(result) {
+  if (!comparesStretches(result) || unitOf(result) === "%") return false;
+  return !isText(result.change.segments[0].group) && changeOf(result) !== null;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -1801,8 +1833,13 @@ export function deltaTip(explanation) {
   const windows = chance
     ? daysOfSides(explanation)
     : changeDayWindows(explanation);
-  if (!windows) return levels;
-  return `${levels} · Before ${windows.before} · After ${windows.after}`;
+  return [
+    levels,
+    windows && `Before ${windows.before} · After ${windows.after}`,
+    untestedChange(result) && UNTESTED_CHANGE,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 // ---------------------------------------------------------------- headline
@@ -3847,15 +3884,41 @@ function splitEvenness(split, unit) {
  * or "". Explanations saved before the split read two stretches of days
  * whole left out the day that was still filling.
  */
-function daysLeftOut(result, split) {
+export function daysLeftOut(result, split) {
   if (!comparesStretches(result)) return "";
   const after = result.change.segments?.[1];
-  const read = timeOf(result?.series?.as_of);
-  const until = timeOf(after?.end);
   const rows = listOf(split?.segments).filter((row) => isNumber(row?.n1));
   const counted = rows.reduce((sum, row) => sum + row.n1, 0);
-  if (!isNumber(after?.n) || counted >= after.n) return "";
+  if (!rows.length || !isNumber(after?.n) || counted >= after.n) return "";
+  return daysUnread(result);
+}
+
+/** The days of the later stretch after the run's last whole bucket, or "". */
+function daysUnread(result) {
+  const read = timeOf(result?.series?.as_of);
+  const until = timeOf(result.change.segments?.[1]?.end);
   return read === null || until === null ? "" : dayRange(read, until);
+}
+
+/**
+ * What the chart leaves out of two compared stretches of days, in words, or
+ * "": the day that was still filling when they were read, which the change
+ * counts whole. An hour still filling is not worth a word.
+ */
+export function undrawnNote(explanation) {
+  const result = explanation?.result;
+  if (!comparesStretches(result)) return "";
+  const [was, now] = result.change.segments;
+  const read = timeOf(result.series?.as_of);
+  if (isText(was.group) || read === null || read % DAY_MS !== 0) return "";
+  const days = daysUnread(result);
+  const drawn = listOf(result.series.points).reduce((sum, p) => sum + p?.n, 0);
+  const n = was.n + now?.n - drawn;
+  if (!days || !(n > 0)) return "";
+  const unit = explanation.request?.metric?.unit;
+  const many = isText(unit) ? unit : "sessions";
+  const counted = `${n.toLocaleString("en-US")} ${n === 1 ? many.replace(/s$/, "") : many}`;
+  return `${days} is not on the chart, as the day was not over. The numbers above count it: ${counted}.`;
 }
 
 // Words a key names that are written in capitals: "ide" reads "IDE".
@@ -3945,17 +4008,15 @@ export function whereModel(result, saved = result?.decompose) {
   if (key && ownSplitKeys(result).includes(key)) return null;
   const split = isRow(saved.split) ? saved.split : null;
   const unit = isText(split?.unit) ? split.unit : unitOf(result);
-  // A gap that is no real change did not drop or rise anywhere: its rows are
-  // shown without a colour.
+  // A gap that is no real change did not change anywhere: the section says only
+  // how it splits, and its rows are shown without a colour.
   const chance = chanceChangeOf(result);
   const delta = isNumber(split?.delta) ? split.delta : changeOf(result)?.delta;
-  const title =
-    chance || !isNumber(delta) || delta === 0
-      ? "Where it changed"
-      : delta < 0
-        ? "Where it dropped"
-        : "Where it rose";
   const by = segmentWord(key);
+  let title = "Where it changed";
+  if (chance) title = "How it splits";
+  else if (isNumber(delta) && delta !== 0)
+    title = delta < 0 ? "Where it dropped" : "Where it rose";
   const segments = listOf(split?.segments).filter(
     (row) => isRow(row) && row.kind !== "other",
   );
@@ -4058,7 +4119,7 @@ export function whereModel(result, saved = result?.decompose) {
     rows,
     even,
     unit,
-    grey: chance !== null,
+    grey: chance !== null || untestedChange(result),
     moreEven: flat.length,
     // What can be said of all of them: even, or only that no value stands
     // out from the others by more than chance.

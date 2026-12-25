@@ -304,8 +304,12 @@ describe("colour by", () => {
       topic: { ...g.topic, region: "failed_quietly" },
     }));
     const regions = legendMarks({ groups: did, lens: "did", scale, theme });
-    expect(regions[0]).toMatchObject({ label: "Failed quietly" });
+    // Of whole groups: the map's answer counts sessions under those words.
+    expect(regions[0]).toMatchObject({
+      label: "Groups where many failed quietly",
+    });
     expect(regions[0].tip).toContain("many sessions failed");
+    expect(regions[0].tip).toContain("not all of them");
   });
 });
 

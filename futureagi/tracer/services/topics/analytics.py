@@ -1874,8 +1874,21 @@ def silent_detail(group: dict, base_rates: dict) -> dict | None:
     }
 
 
+def moved_far(value, previous) -> bool:
+    """Whether money, time or a score moved by REL_CHANGE or more: enough to
+    ask why, though nothing tests it against chance. From nothing there is no
+    telling how much: a cost of 0 is often one that was not recorded."""
+    if value is None or not previous:
+        return False
+    far: bool = abs(value - previous) / abs(previous) >= REL_CHANGE
+    return far
+
+
 def _change(measure_id, now_group, prev_group, q):
-    """{value, previous, delta, q, significant} of a topic's measure."""
+    """{value, previous, delta, q, significant} of a topic's measure. Only a
+    rate's change is tested (``q``). That of money, time or a score has no
+    ``q`` and is never ``significant``, however large, so no page colours it
+    or calls it worse."""
     value = now_group.get("value") if now_group else None
     previous = prev_group.get("value") if prev_group else None
     delta = (value - previous) if value is not None and previous is not None else None
@@ -1892,14 +1905,6 @@ def _change(measure_id, now_group, prev_group, q):
                 min_points=RATE_POINTS,
                 q=q,
             )
-        else:
-            # The units with a reading each side, however many there are.
-            n1 = measures.readings(measure_id, now_group)
-            n0 = measures.readings(measure_id, prev_group)
-            # From nothing there is no telling how much, as on the topic's page
-            # and its cards: a cost of 0 is often one that was not recorded.
-            rel = abs(delta) / abs(previous) if previous else 0.0
-            significant = n1 >= MIN_N and n0 >= MIN_N and rel >= REL_CHANGE
     return {
         "value": value,
         "previous": previous,
@@ -2051,9 +2056,10 @@ def why_refs(
     """{topic_id: WhyRef} from the why lookup (why-explainer-4); {} where it
     isn't installed. A row whose change is significant is looked up in
     full, with which way it moved and the days it moved from (``compare``),
-    so what it opens, or starts, is about that change; one that held, after
-    those, in the saved explanations only (its normal ups and downs), so the
-    map's Why different? reaches it without reading a series.
+    so what it opens, or starts, is about that change, and so is one of money,
+    time or a score, which nothing tests, that ``moved_far``; one that held,
+    after those, in the saved explanations only (its normal ups and downs), so
+    the map's Why different? reaches it without reading a series.
 
     A compare that ends before the window starts (a day against the same day
     last week) says where it does (``against_end``): the days between are in
@@ -2085,12 +2091,16 @@ def why_refs(
             **({"saved_only": True} if saved_only else moved_from(row)),
         }
 
-    moved = [row for row in rows if (row.get("measure") or {}).get("significant")]
-    held = [
-        row
-        for row in rows
-        if row.get("measure") and not row["measure"].get("significant")
-    ]
+    def asked(row) -> bool:
+        measure = row["measure"]
+        if measure.get("significant"):
+            return True
+        untested = measure.get("q") is None and row.get("sessions", MIN_N) >= MIN_N
+        return untested and moved_far(measure.get("value"), measure.get("previous"))
+
+    measured = [row for row in rows if row.get("measure")]
+    moved = [row for row in measured if asked(row)]
+    held = [row for row in measured if not asked(row)]
     queries = [query(row, False) for row in moved]
     queries += [query(row, True) for row in held]
     queries = queries[:MAX_WHY_QUERIES]
@@ -2614,11 +2624,15 @@ def other_row(
         row["share"] = _ratio(row["sessions"], matched) or 0.0
         return row
     if group:
+        before = prev.get(None) or {}
         row.update(
             users=int(group["users"]) if group.get("users") is not None else None,
             outcomes=_outcomes(group),
             feelings=_feelings(group),
-            measure=_change(measure_id, group, prev.get(None) or {}, None),
+            # By itself: its ``q`` is its own chance.
+            measure=_change(
+                measure_id, group, before, _p_value(measure_id, group, before)
+            ),
             cost=_cost(group),
         )
     return row

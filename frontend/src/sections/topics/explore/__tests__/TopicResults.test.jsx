@@ -425,6 +425,57 @@ describe("live topics table", () => {
     },
   );
 
+  // Nothing tests a cost against chance: half as much again was painted red
+  // where thousands of re-orderings of the same costs gave as much.
+  const cost = {
+    id: "cost_per_session",
+    label: "Cost per session",
+    unit: "usd",
+    higher_is_better: false,
+  };
+  const priced = (id, name, value, previous) => {
+    const found = row(id, name, 40, 0.8, 0.8);
+    const delta = value - previous;
+    found.measure = { value, previous, delta, q: null, significant: false };
+    return found;
+  };
+  const costs = [
+    priced("code", "Code writing", 0.15, 0.1),
+    priced("explain", "Explanations", 0.05, 0.1),
+  ];
+  it.each(["bars", "table", "time"])(
+    "shows a change of a cost in grey, with its arrow (%s)",
+    async (view) => {
+      renderTable({ source: "live", measure: cost }, costs, view);
+      for (const text of ["↑ $0.050", "↓ $0.050"])
+        expect(screen.getByText(text)).toHaveStyle({
+          color: theme.palette.text.secondary,
+        });
+      fireEvent.mouseOver(screen.getByText("↑ $0.050"));
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        /^Up \$0\.050 from \$0\.10.*\. Not tested, so it may be chance$/,
+      );
+      if (view !== "time") return;
+      const grid = screen.getByRole("region", { name: "Topics over time" });
+      const cards = within(grid).getAllByRole("link");
+      expect(cards.map((card) => card.getAttribute("data-tone"))).toEqual([
+        "same",
+        "same",
+      ]);
+      expect(within(grid).getByTestId("time-grid-header")).toHaveTextContent(
+        "Changes vs the period before are not tested, so they may be chance. Faint bars are sessions a day.",
+      );
+    },
+  );
+
+  it("keeps the arrow of a small change of a cost, which the bars leave out", () => {
+    const small = [priced("code", "Code writing", 0.104, 0.1)];
+    renderTable({ source: "live", measure: cost }, small, "table");
+    const change = screen.getByText("↑ $0.0040");
+    expect(change).toHaveStyle({ color: theme.palette.text.secondary });
+    expect(change).toHaveAttribute("title", "Not tested, so it may be chance");
+  });
+
   it("names a row by its description and share, and its New chip's day", async () => {
     renderTable({ source: "live" }, [
       row("cancel", "Cancel subscription", 7200, 0.29, 0.29, {

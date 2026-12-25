@@ -257,7 +257,7 @@ export default function MapCard({
           size="small"
           color="inherit"
           endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
-          onClick={onOpenFull}
+          onClick={() => onOpenFull(grouping === initial ? null : grouping)}
         >
           Open full view
         </Button>
@@ -279,7 +279,7 @@ MapCard.propTypes = {
   // names its own.
   otherDays: PropTypes.bool,
   canWrite: PropTypes.bool,
-  // View › Map.
+  // View › Map, of the grouping picked in Map of; null for the page's own.
   onOpenFull: PropTypes.func.isRequired,
   onOpenTopic: PropTypes.func.isRequired,
   onNavigate: PropTypes.func,

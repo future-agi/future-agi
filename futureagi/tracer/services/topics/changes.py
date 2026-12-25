@@ -509,17 +509,15 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     return best
 
 
-def _route_chip(row: dict, cheaper: dict | None) -> str:
+def _route_chip(row: dict) -> str:
     """The cheaper-route card's chip. "costs_most" only on the row the topic
     list marks Costs the most (its chips, read from the same rows: the top
     spend holding COSTS_MOST_SHARE of it), so one page never names two
     topics, or a topic the list does not mark. Else "cheaper" (Could run
-    cheaper) only when a cheaper model already serves the topic, as its tip
-    says; else "worth_a_look". The overview shows no chip on a cost card (its
-    title says it); the chip is for the API's other readers."""
-    if "costs_most" in (row.get("chips") or []):
-        return "costs_most"
-    return "cheaper" if cheaper else "worth_a_look"
+    cheaper): the card is there only when a cheaper model already serves the
+    topic. The overview shows no chip on a cost card (its title says it); the
+    chip is for the API's other readers."""
+    return "costs_most" if "costs_most" in (row.get("chips") or []) else "cheaper"
 
 
 def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
@@ -615,13 +613,12 @@ def _rate_change(measure_id: str, now_group: dict, before_group: dict) -> dict:
 
 
 def _relative_change(change: dict) -> bool:
-    """A non-rate change worth a card: 12% or more, on 30+ units with a
-    reading each side."""
-    previous = change["previous"]
-    if change["n"] < MIN_N or change["n0"] < MIN_N or not previous:
+    """A change of money, time or a score worth a card: large
+    (``analytics.moved_far``), on 30+ units with a reading each side. Nothing
+    tests it, so its card says that and is no alarm."""
+    if change["n"] < MIN_N or change["n0"] < MIN_N:
         return False
-    ratio: float = abs(change["delta"]) / abs(previous)
-    return ratio >= analytics.REL_CHANGE
+    return analytics.moved_far(change["value"], change["previous"])
 
 
 def _effective_compare(compare: str, window) -> str:
@@ -873,6 +870,7 @@ def _cards_body(
     lookup reads, so a copy can look their links up again. ``stamp`` shares
     the grouped reads with the Topics list (``analytics.shared_read``)."""
     from tracer.models.topics import Topic, TopicConfig
+    from tracer.services.topics.topic_detail import ROUTE_MIN_SAVING
 
     measure_id = measures.parse_id(measure_id)
     config = TopicConfig.objects.filter(project=project).first()
@@ -937,6 +935,10 @@ def _cards_body(
     compared = context["compare"]
     agg_measure = context["agg_measure"]
     this_period, period_before = _period_words(window, compared)
+    # After a figure a day: the 30 days before a week give one a day too, not
+    # "a week in the 30 days before".
+    longer = analytics.count_scale(compared) != 1
+    day_before = "a day in the 30 days before" if longer else period_before
     by_id = {row["id"]: row for row in rows}
     topics = {
         str(t.id): t for t in Topic.objects.filter(project=project, id__in=list(by_id))
@@ -1057,10 +1059,8 @@ def _cards_body(
                 "bad": behind(value, previous, average, hib),
                 "count": False,
             }
-        worse = row["measure"]["significant"] and analytics.is_worse(
-            row["measure"]["delta"], hib
-        )
-        return {"goal": None, "bad": bool(worse), "count": False}
+        # Money, time or a score: nothing tests its change, so none is bad.
+        return {"goal": None, "bad": False, "count": False}
 
     candidates: dict[str, list[dict]] = {}
 
@@ -1103,7 +1103,7 @@ def _cards_body(
                 title=f"{name}: {ratio:.1f}×".replace(".0×", "×"),
                 tooltip=(
                     f"{fmt(per, measures.COUNT)} {words['many']} a day {this_period}, "
-                    f"against {fmt(prev_per, measures.COUNT)} {period_before}"
+                    f"against {fmt(prev_per, measures.COUNT)} {day_before}"
                     f"{meanwhile}."
                 ),
                 value={
@@ -1178,6 +1178,8 @@ def _cards_body(
             continue
         elif not _relative_change(change):
             continue
+        tested = m_unit == measures.PCT
+        untold = "" if tested else ", not tested against chance"
         add(
             "regression",
             tid,
@@ -1188,9 +1190,11 @@ def _cards_body(
             title=f"{name} dropped" if hib else f"{name}: {m_label.lower()} up",
             tooltip=(
                 f"{m_label} {fmt(change['previous'], m_unit)} to {fmt(change['value'], m_unit)} "
-                f"{this_period}. Biggest {move} {this_period}: picked by the {move} in "
+                f"{this_period}{untold}. Biggest {move} {this_period}: picked by the {move} in "
                 f"{m_label.lower()} times {words['many']}{FIX_TESTED}."
             ),
+            # "Got worse" is of a change that was tested.
+            chip=None if tested else "worth_a_look",
             value={
                 "now": change["value"],
                 "before": change["previous"],
@@ -1292,34 +1296,37 @@ def _cards_body(
         if best is not None:
             tid, row, resolution = best
             per = row["cost"]["per_session_usd"]
-            cheaper = _cheaper_model(
-                project, lens, tid, window, unit_ids, resolution, per
+            cheaper = (
+                _cheaper_model(project, lens, tid, window, unit_ids, resolution, per)
+                if per
+                else None
             )
-            title = f"Same answers for less: {row['name']} on a cheaper route"
-            before = None
-            if cheaper and per:
-                saving = 1 - cheaper["cost"] / per
-                title += f" (estimated {_pct(saving)} lower cost)"
-                before = cheaper["cost"]
-            add(
-                "cost",
-                tid,
-                row["cost"]["total_usd"],
-                # "Costs the most" only where the topic list says it.
-                chip=_route_chip(row, cheaper),
-                title=title,
-                tooltip=(
-                    f"{_pct(resolution)} resolved and {_pct(row['share'])} of "
-                    f"{words['many']}: the biggest spend that a cheaper model could serve."
-                ),
-                value={
-                    "now": per,
-                    "before": before,
-                    "unit": measures.USD,
-                    "delta": None,
-                },
-                volume=False,
-            )
+            # No card without a model that serves it for clearly less: the
+            # saving the topic's own page asks of a route.
+            saving = 1 - cheaper["cost"] / per if cheaper else 0.0
+            if cheaper and saving >= ROUTE_MIN_SAVING:
+                add(
+                    "cost",
+                    tid,
+                    row["cost"]["total_usd"],
+                    # "Costs the most" only where the topic list says it.
+                    chip=_route_chip(row),
+                    title=(
+                        f"Same answers for less: {row['name']} on a cheaper route "
+                        f"(estimated {_pct(saving)} lower cost)"
+                    ),
+                    tooltip=(
+                        f"{_pct(resolution)} resolved and {_pct(row['share'])} of "
+                        f"{words['many']}: the biggest spend that a cheaper model could serve."
+                    ),
+                    value={
+                        "now": per,
+                        "before": cheaper["cost"],
+                        "unit": measures.USD,
+                        "delta": None,
+                    },
+                    volume=False,
+                )
 
     # Volume: the biggest change in units, of the topics that grew or are
     # fading and whose own count went that way (the card's title says it). A

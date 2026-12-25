@@ -382,7 +382,7 @@ export function allChanges(result) {
           event.id === causeId
             ? STATE_WORD.cause
             : role
-              ? stateWord(role.state, true)
+              ? stateWord(role.state, true, result?.verdict?.kind === "noise")
               : "",
       };
     });

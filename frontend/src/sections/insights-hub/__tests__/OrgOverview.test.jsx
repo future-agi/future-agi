@@ -630,6 +630,30 @@ describe("All projects", () => {
     );
   });
 
+  // Under 5 points no topic's change is called one, though it may be real.
+  it.each([
+    [{ from: 0.542, to: 0.581, delta: 0.039 }, "A small change"],
+    [
+      { from: 0.6, to: 0.53, delta: -0.07 },
+      "Within this project's normal ups and downs",
+    ],
+  ])("says why a mover's change is grey (%o)", async (change, why) => {
+    const [found] = DATA.movers;
+    const quiet = { ...found, ...change, significant: false };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview data={{ ...DATA, movers: [quiet] }} range={RANGE} />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const mover = screen.getByRole("button", {
+      name: "Open “Refund status” in support-agent",
+    });
+    fireEvent.mouseOver(within(mover).getByText(/pts$/));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(why);
+  });
+
   it("says a mover's change as its two rates read, and which topics it ranks", () => {
     const [found] = DATA.movers;
     // 69.4% to 72.6%, up 3.2: written "69% → 73%", so 4 pts.

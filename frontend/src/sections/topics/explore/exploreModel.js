@@ -6,7 +6,13 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { compareOverview, factsFromStats } from "./compare";
-import { measureFor, measureHeader, measuresFor } from "./measures";
+import {
+  UNTESTED_CHANGE,
+  isTested,
+  measureFor,
+  measureHeader,
+  measuresFor,
+} from "./measures";
 import { topicsFromUnits, unitFacts } from "./topicsFromUnits";
 
 export const VIEWS = [
@@ -71,6 +77,28 @@ export const signedChange = (text) =>
   text.replace(/^↓ /, "−").replace(/^↑ /, "+");
 /** Why such a change carries no arrow, for its tooltip. */
 export const UNPROVEN_CHANGE = "Within the usual ups and downs";
+/** Of one that its test told from chance: too small to call out, or, of a
+ * large one, read from too few. */
+export const SMALL_CHANGE = "A small change";
+export const FEW_TO_JUDGE = "Too few to judge";
+// The server calls a rate's change one under this `q` (stats.SIGNIFICANCE),
+// where it is also as many points as it asks for: 5 of a topic's measure.
+const PASSES = 0.1;
+const CALLED_FROM = 0.05;
+
+/**
+ * What the tooltip of a grey change says: that nothing tested it, that it is
+ * small, or that it is within the usual ups and downs. Undefined for one that
+ * is none of them. `least` is the change from which the server calls one;
+ * under it, one with no `q` to say reads as small, which it is either way.
+ */
+export function greyTip(reading, unit, least = CALLED_FROM) {
+  if (!isTested(reading, unit)) return UNTESTED_CHANGE;
+  const small = Math.abs(reading.delta) < least - 1e-9;
+  if (small && !(reading.q >= PASSES)) return SMALL_CHANGE;
+  if (reading.significant !== false) return undefined;
+  return reading.q < PASSES ? FEW_TO_JUDGE : UNPROVEN_CHANGE;
+}
 
 const COMPACT_USD = new Intl.NumberFormat("en-US", {
   notation: "compact",
@@ -148,7 +176,9 @@ export function waterfall(items, extra = {}, { expand = false } = {}) {
   const mode = extra?.mode ?? "compare";
   const pull = mode === "pull";
   const direction = extra?.higher_is_better;
-  const hib = typeof direction === "boolean" ? direction : null;
+  // Nothing tests a step of money, time or a score: none is better or worse.
+  const toned = unit === "points" || unit === "count";
+  const hib = toned && typeof direction === "boolean" ? direction : null;
   const startItem = list.find((item) => item.kind === "start");
   const endItem = list.find((item) => item.kind === "end");
   const startValue = extra?.start?.value ?? startItem?.value;

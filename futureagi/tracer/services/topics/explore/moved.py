@@ -800,6 +800,9 @@ def answer_for(
     else:
         text = f"{noun} {glyph}"
     tone = "bad" if (d < 0) == bool(hib) else "good"
+    if unit != "pct":
+        # Nothing tests a change of money, time or a score.
+        tone = "neutral"
     return {"text": text, "value": round(d, 6), "tone": tone}
 
 

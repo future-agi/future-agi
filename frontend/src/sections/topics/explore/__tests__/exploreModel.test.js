@@ -10,6 +10,7 @@ import {
   daySpan,
   deltaText,
   exploreData,
+  greyTip,
   highlights,
   metric,
   signedChange,
@@ -186,6 +187,28 @@ describe("change and amount formats", () => {
     expect(signedChange(deltaText(0.0062, "usd"))).toBe("+$0.0062");
   });
 
+  it("says of a grey change why it is one", () => {
+    const grey = { delta: 0.039, significant: false };
+    // 54.2% to 58.1% on 2,201 sessions: real, and under the 5 points from
+    // which a topic's change is called one.
+    expect(greyTip({ ...grey, q: 0.007 }, "pct")).toBe("A small change");
+    const noise = "Within the usual ups and downs";
+    expect(greyTip({ ...grey, q: 0.4 }, "pct")).toBe(noise);
+    expect(greyTip({ ...grey, delta: -0.11, q: 0.75 }, "pct")).toBe(noise);
+    // Large and told from chance, on fewer than 30 sessions a side.
+    const few = { ...grey, delta: 0.4, q: 0.02 };
+    expect(greyTip(few, "pct")).toBe("Too few to judge");
+    // Without the test's answer: small under the least, noise from there.
+    expect(greyTip(grey, "pct", 0.03)).toBe(noise);
+    expect(greyTip({ ...grey, delta: 0.02 }, "pct", 0.03)).toBe(
+      "A small change",
+    );
+    expect(greyTip({ delta: 0.2, q: null }, "usd")).toBe(
+      "Not tested, so it may be chance",
+    );
+    expect(greyTip({ delta: 0.2 }, "pct")).toBeUndefined();
+  });
+
   it("names a day by its date, or by its hours when they are not its own", () => {
     const days = ["2026-12-21", "2026-12-22"];
     expect(daySpan(days, null, 1)).toBe("Dec 22");
@@ -312,6 +335,19 @@ describe("What moved waterfall", () => {
     const others = model.columns[4];
     expect(others.from).toBeCloseTo(69.9);
     expect(others.to).toBeCloseTo(70.7);
+  });
+
+  it("calls no step of a cost better or worse, as nothing tests one", () => {
+    const cost = { ...extra, step_unit: "usd", higher_is_better: false };
+    const { columns } = waterfall(items, cost);
+    expect(columns.map((c) => c.tone)).toEqual([
+      "anchor",
+      "volume",
+      "neutral",
+      "volume",
+      "neutral",
+      "anchor",
+    ]);
   });
 
   it("stands the anchors on one floor and keeps every bar in the chart", () => {

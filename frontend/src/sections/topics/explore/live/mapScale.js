@@ -5,17 +5,19 @@
 import { seriesColor } from "src/theme/data-colors";
 import { windowDates } from "./mapLayers";
 
+// A group is painted with what a good part of it did, not all of it. The map's
+// answer counts the sessions that failed quietly, so the legend says that its
+// colour is of groups.
 export const REGION_LABELS = {
-  failed_quietly: "Failed quietly",
+  failed_quietly: "Groups where many failed quietly",
   loops: "Loops",
   dead_ends: "Dead ends",
   hand_over: "Hand-over",
   worked: "Worked",
 };
-// A group is painted with what a good part of it did, not all of it.
 const REGION_TIPS = {
   failed_quietly: (unit) =>
-    `Groups where many ${unit} failed and no error was logged, not all of them`,
+    `In these groups many ${unit} failed and no error was logged, not all of them`,
 };
 export const FEELING_LABELS = {
   satisfied: "Satisfied",

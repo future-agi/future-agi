@@ -75,15 +75,32 @@ def test_more_than_in_a_part_of_the_week_before_is_no_growth():
 
 
 def test_a_topics_own_change_is_over_periods_of_the_same_length():
-    """A week against the 30 days before: 60 sessions after 120 in 30 days (28
-    a week) are more, and 25 are fewer than 28, not than 120."""
+    """A week against the 30 days before: 60 sessions after 150 in 30 days (35
+    a week) are more, and 25 are fewer than 35, not than 150."""
     week = 7 / 30
-    assert growth.kind(60, 120, 100, 400, scale=week) == growth.GROWN
-    assert growth.kind(60, 120, 400, 400, scale=week) == growth.STEADY
-    assert growth.kind(25, 120, 130, 400, scale=week) == growth.FADING
+    assert growth.kind(60, 150, 100, 400, scale=week) == growth.GROWN
+    assert growth.kind(60, 150, 400, 400, scale=week) == growth.STEADY
+    assert growth.kind(25, 150, 130, 400, scale=week) == growth.FADING
     # Of a project whose sessions are all the topic's.
-    assert growth.kind(60, 120, 60, 120, scale=week) == growth.GROWN
-    assert growth.kind(28, 120, 28, 120, scale=week) == growth.STEADY
+    assert growth.kind(60, 150, 60, 150, scale=week) == growth.GROWN
+    assert growth.kind(35, 150, 35, 150, scale=week) == growth.STEADY
+
+
+def test_a_short_period_needs_enough_sessions_to_expect_too():
+    """A day against the 30 days before: 90 sessions in those are 3 a day, so
+    a day of none is not fading and one of 9 did not grow; 900 are 30 a day."""
+    day = 1 / 30
+    assert growth.kind(0, 90, 100, 3090, scale=day) == growth.FEW
+    assert growth.kind(9, 90, 109, 3090, scale=day) == growth.FEW
+    assert growth.kind(60, 899, 160, 3899, scale=day) == growth.FEW
+    assert growth.kind(60, 900, 160, 3900, scale=day) == growth.GROWN
+    assert growth.kind(15, 900, 115, 3900, scale=day) == growth.FADING
+    # Nor do 10 a day outside it say what the others did: its own count, 20%
+    # up, has to have changed by 30% as well.
+    assert growth.kind(36, 900, 40, 1200, scale=day) == growth.STEADY
+    # Of the 30 days, five are held: those are the shorter period.
+    assert growth.kind(60, 29, 160, 129, scale=7 / 5) == growth.FEW
+    assert growth.kind(60, 30, 160, 130, scale=7 / 5) == growth.GROWN
 
 
 def test_all_sessions_are_named_from_a_tenth():

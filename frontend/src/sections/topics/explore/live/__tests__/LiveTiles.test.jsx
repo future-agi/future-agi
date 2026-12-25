@@ -100,14 +100,22 @@ describe("Explore tiles", () => {
 
   // What moved: one column per topic's share of the change, around a line;
   // only the biggest change the wrong way is red.
+  const measured = (higher, unit = "pct") => ({
+    measure: { unit, higher_is_better: higher },
+  });
   it("marks the biggest change the wrong way red, and only it", () => {
-    const { container } = setup({ measure: { higher_is_better: true } });
+    const { container } = setup(measured(true));
     expect(tones(container)).toEqual(["worse", "muted"]);
   });
 
   it("reads a rise as the wrong way when lower is better", () => {
-    const { container } = setup({ measure: { higher_is_better: false } });
+    const { container } = setup(measured(false));
     expect(tones(container)).toEqual(["muted", "worse"]);
+  });
+
+  it("marks no change of a cost red, as nothing tests one", () => {
+    const { container } = setup(measured(false, "usd"));
+    expect(tones(container)).toEqual(["muted", "muted"]);
   });
 
   it("marks nothing red when the direction is unknown", () => {
@@ -176,7 +184,7 @@ describe("Explore tiles", () => {
           options={all}
           topics={rich}
           onView={vi.fn()}
-          measure={{ higher_is_better: true }}
+          measure={{ unit: "pct", higher_is_better: true }}
         />
       </ThemeProvider>,
     );

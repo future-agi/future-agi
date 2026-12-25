@@ -79,13 +79,13 @@ const COUNTRY = {
   ],
 };
 
-function mount(concentration = [PROMPT]) {
+function mount(concentration = [PROMPT], unit = "pct") {
   render(
     <ThemeProvider theme={theme}>
       <Breakdown
         data={{ concentration, unit_label: { many: "sessions" } }}
         lens="want"
-        unit="pct"
+        unit={unit}
         measureLabel="Resolution rate"
         scope={scope}
         projectId="p1"
@@ -125,6 +125,16 @@ describe("Which groups", () => {
       within(card).getByText("Top 10 of 21 values · rest in Other"),
     ).toBeVisible();
     expect(within(card).queryByText(/Differs per topic/)).toBeNull();
+  });
+
+  it("says of a cost that its gaps are not tested, not that there is none", () => {
+    mount([TOOL], "usd");
+    expect(screen.getByTestId("group-answer")).toHaveTextContent("Not tested");
+    // How often a topic happens is a rate, whatever the page's measure.
+    mount([{ ...TOOL, kind: "incidence" }], "usd");
+    expect(screen.getAllByTestId("group-answer")[1]).toHaveTextContent(
+      "No clear gap",
+    );
   });
 
   it("says to use Split by where the server draws no values", () => {

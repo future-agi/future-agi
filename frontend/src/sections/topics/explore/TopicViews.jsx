@@ -34,10 +34,10 @@ import { isUnsorted } from "./topic/topicChips";
 import { Delta, TopicChip, panel, titleStyle } from "./TopicAttention";
 import {
   compactCount,
+  shownChange,
   shownChips,
   splitOrder,
   splitTone,
-  strongChange,
   worsened,
 } from "./live/liveModel";
 
@@ -545,7 +545,7 @@ function TopicGrid({
         )}
         {!empty &&
           topics.slice(0, limit).map((topic) => {
-            const strong = !live || strongChange(topic.measure, measure.unit);
+            const changed = !live || shownChange(topic.measure, measure.unit);
             // A topic still sorting its last 30 days reads greyed, with a
             // striped bar and "Sorting" where its value will be.
             const sorting = live && isSortingRow(topic);
@@ -553,7 +553,7 @@ function TopicGrid({
             const unsorted = live && !sorting && isUnsorted(topic);
             // On live rows the change chip already says the topic got worse.
             const chips = shownChips(topic.chips, [
-              ...(live && strong ? ["got_worse"] : []),
+              ...(live && changed ? ["got_worse"] : []),
               ...(sorting ? ["sorting"] : []),
             ]);
             // The chip opens the explainer where a change is explained or
@@ -569,7 +569,7 @@ function TopicGrid({
                       : seeWhyTip(topic.why),
                   }
                 : {};
-            const delta = strong && (
+            const delta = changed && (
               <Delta
                 reading={topic.measure}
                 measure={measure}

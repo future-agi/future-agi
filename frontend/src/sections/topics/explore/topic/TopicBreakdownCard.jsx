@@ -14,6 +14,7 @@ import {
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useTopicConcentration } from "../api/topicApi";
 import { metric } from "../exploreModel";
+import { isTested } from "../measures";
 import { panel, titleStyle } from "../TopicAttention";
 import { SIGNALS, SIGNAL_LIFT, didTip } from "./topicPageModel";
 
@@ -202,15 +203,20 @@ function Answer({ group, unit, units }) {
     );
   }
   if (!group.values?.length) return null;
+  // Nothing tells a gap in money, time or a score from chance.
+  const tested = incidence || isTested(null, unit);
+  const tip = tested
+    ? "No value is clearly worse."
+    : "Nothing tests a gap in this measure, so no value is called worse.";
   return (
-    <Tooltip title="No value is clearly worse." arrow describeChild>
+    <Tooltip title={tip} arrow describeChild>
       <Typography
         variant="s1"
         color="text.secondary"
         data-testid="group-answer"
         sx={{ whiteSpace: "nowrap" }}
       >
-        No clear gap
+        {tested ? "No clear gap" : "Not tested"}
       </Typography>
     </Tooltip>
   );
@@ -572,7 +578,7 @@ export default function Breakdown({
       ? didTip(units, silent)
       : current === "cross"
         ? "Share of this topic. Click a row to open it."
-        : `The attributes that explain the most. Red = clearly worse than the rest, on 30 or more ${units}. Any attribute can be picked from the dropdowns.`;
+        : `The attributes that explain the most. Red = clearly worse than the rest, by more than chance gives, on 30 or more ${units}. Any attribute can be picked from the dropdowns.`;
   return (
     <Stack gap={1.5} sx={section} component="section" aria-label="Breakdown">
       <Stack {...row}>
