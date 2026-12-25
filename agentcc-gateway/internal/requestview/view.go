@@ -479,32 +479,8 @@ func field(o map[string]json.RawMessage, keys ...string) (json.RawMessage, strin
 	return nil, ""
 }
 
-// textKeys are the fields that hold text the model reads in the blocks and
-// items of the providers' APIs: a text, a title, and a tool's output
-// (output, content, a command's stdout and stderr, a code interpreter's
-// logs, a changed file's lines). Fields that hold ids, URLs or encoded data
-// are not among them.
-var textKeys = map[string]bool{
-	"text": true, "title": true, "output": true, "content": true,
-	"stdout": true, "stderr": true, "logs": true, "lines": true,
-}
-
-// isTextKey says whether k is a text field in any spelling a parser may match
-// to one, so that every field the provider may read as a text is read.
-func isTextKey(k string) bool {
-	if textKeys[k] {
-		return true
-	}
-	for name := range textKeys {
-		if strings.EqualFold(k, name) {
-			return true
-		}
-	}
-	return false
-}
-
-// pickText adds to m every string under a text field (textKeys) in raw, at
-// any depth, and each string of a list under one, for a block or item of a
+// pickText adds to m every string under a text field (models.IsTextField) in
+// raw, at any depth, and each string of a list under one, for a block or item of a
 // type the reader does not know or does not read field by field: text the
 // provider may read is read rather than skipped. Values under "input" and
 // "arguments" (a tool call's arguments) are not text the provider reads as
@@ -591,7 +567,7 @@ func (w *walk) pick(raw json.RawMessage) {
 // string under a text field is a text, and so is each string of a list
 // under one.
 func (w *walk) member(k string, v json.RawMessage, depth int) {
-	if isTextKey(k) {
+	if models.IsTextField(k) {
 		if s, ok := asString(v); ok {
 			w.m.addText(text{at: w.at(), value: s})
 			return

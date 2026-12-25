@@ -189,8 +189,7 @@ func contentText(raw json.RawMessage) (string, bool) {
 	if text, ok := models.ContentText(raw); ok {
 		return text, true
 	}
-	_, ok := models.TextParts(raw)
-	return "", ok
+	return "", first(raw) == '['
 }
 
 // split shares rewritten, a message's text after a check rewrote it, among

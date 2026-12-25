@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/orgfactory"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
@@ -187,6 +190,8 @@ func TestTextFieldsAreSentOnce(t *testing.T) {
 			`{"model":"gpt-5.5","input":"a","tools":[{"type":"function","name":"f","parameters":{"Name":1,"name":2}}]}`},
 		{"/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","Content":[{"type":"text","text":"a","Text":"b"}]}]}`,
 			`{"model":"gpt-5.5","messages":[{"role":"user","content":[{"type":"text","text":"a"}]}]}`},
+		{"/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":{"type":"refusal","Refusal":"b","refusal":"a","TITLE":"c"}}]}`,
+			`{"model":"gpt-5.5","messages":[{"role":"user","content":{"type":"refusal","refusal":"a","title":"c"}}]}`},
 		{"/v1/responses", `{"model":"gpt-5.5","input":[{"type":"new_item","payload":{"text":"b","text":"a"}}]}`,
 			`{"model":"gpt-5.5","input":[{"type":"new_item","payload":{"text":"a"}}]}`},
 		{"/v1/responses", `{"model":"gpt-5.5","input":"a","prompt":{"id":"p","variables":{"v":"b","v":"a"}}}`,
@@ -238,5 +243,107 @@ func TestChecksReadMessagePartsOneWay(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Every check reads the text of every part of a chat message, and a rewrite
+// keeps the form of the part, on each way that a request takes.
+func TestChecksReadTheTextOfEveryPart(t *testing.T) {
+	const word = "zebra"
+	contents := []string{
+		`"a zebra"`,
+		`[{"type":"text","text":"a zebra"}]`,
+		`[{"type":"input_text","text":"a zebra"}]`,
+		`[{"type":"output_text","text":"a zebra"}]`,
+		`[{"type":"refusal","refusal":"a zebra"}]`,
+		`[{"type":"new_part","text":"a zebra"}]`,
+		`[{"type":"new_part","id":"i","title":"b","content":[{"type":"text","text":"a zebra"}]}]`,
+		`["a zebra",{"type":"text","text":"b"}]`,
+		`{"type":"text","text":"a zebra"}`,
+		`{"type":"refusal","refusal":"a zebra"}`,
+		`[{"type":"text","text":["b","a zebra"]}]`,
+		`[{"type":"image_url","image_url":{"url":"https://example.com/a.png"},"text":"a zebra"}]`,
+		`[{"type":"file","file":{"file_data":"QUFB","filename":"a.txt"},"text":"a zebra"},{"type":"text","text":"b"}]`,
+	}
+	ways := []struct {
+		name, body string
+		calls      int
+	}{
+		{"chat", `{"model":"gpt-5.5","messages":[{"role":"user","content":PART}]}`, 1},
+		{"chat, again", `{"model":"gpt-5.5","messages":[{"role":"user","content":PART}]}`, 0},
+		{"chat stream", `{"model":"gpt-5.5","stream":true,"messages":[{"role":"user","name":"s","content":PART}]}`, 1},
+		{"chat retry", `{"model":"busy-once","messages":[{"role":"user","content":PART}]}`, 2},
+		{"chat fallback", `{"model":"always-busy","messages":[{"role":"user","name":"f","content":PART}]}`, 3},
+	}
+	words := map[string]interface{}{"words": []interface{}{word}}
+	redact := map[string]interface{}{"words": []interface{}{word}, "remediation": "redact"}
+	for name, check := range map[string]*tenant.GuardrailCheck{
+		"block":  {Enabled: true, Action: "block", ConfidenceThreshold: .1, Config: words},
+		"redact": {Enabled: true, Action: "log", ConfidenceThreshold: .1, Config: redact},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, content := range contents {
+				g := newOneTextGateway(t, map[string]*tenant.GuardrailCheck{"keyword-blocklist": check})
+				for _, way := range ways {
+					w, sent := g.send("/v1/chat/completions", strings.Replace(way.body, "PART", content, 1))
+					if name == "block" {
+						if w.Code != http.StatusForbidden || len(sent) != 0 {
+							t.Errorf("%s, %s: status %d, sent %s", content, way.name, w.Code, sent)
+						}
+						continue
+					}
+					if w.Code != http.StatusOK || len(sent) != way.calls {
+						t.Errorf("%s, %s: status %d, %d calls, want %d", content, way.name, w.Code, len(sent), way.calls)
+					}
+					want := `"content":` + strings.ReplaceAll(content, word, "[REDACTED:blocklist]")
+					for _, body := range sent {
+						if !strings.Contains(body, want) {
+							t.Errorf("%s, %s: sent %s, want %s", content, way.name, body, want)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestItemText(t *testing.T) {
+	for in, want := range map[string]string{
+		`"a"`: "a", `null`: "", `7`: "",
+		`[{"type":"input_text","text":"a"},{"type":"input_image","image_url":"u","text":"b"},{"type":"refusal","refusal":"c"},"d"]`: "a\nb\nc\nd",
+		`[{"type":"reasoning_text","text":"a"},{"type":"document","text":"b"}]`:                                                     "a\nb",
+	} {
+		if got := itemText(json.RawMessage(in)); got != want {
+			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestResponsesFileTextIsReadOnce(t *testing.T) {
+	req := &models.ResponsesRequest{Input: json.RawMessage(`[{"role":"user","content":[{"type":"input_file","file_id":"f","text":"a zebra"},{"type":"input_text","text":"b"}]}]`)}
+	view, _ := json.Marshal(selectedResponsesGuardrailRequest(req).Messages)
+	if got := strings.Count(string(view), "zebra"); got != 1 {
+		t.Errorf("read %d times in %s, want once", got, view)
+	}
+}
+
+// An answer is read as it came, so a field that it repeats is checked and
+// rewritten each time.
+func TestAnswerWithARepeatedFieldIsCheckedWhole(t *testing.T) {
+	const mail = "bob@example.com"
+	for _, part := range []string{
+		`{"type":"text","text":"a bob@example.com","text":"b"}`, `{"type":"text","text":"b","text":"a bob@example.com"}`,
+		`{"type":"text","TEXT":"a bob@example.com","te\u0078t":"bob@example.com b"}`, `{"type":"refusal","refusal":"a bob@example.com","Refusal":"b"}`,
+	} {
+		for remediation, want := range map[string]string{"block": part, "mask": strings.ReplaceAll(part, mail, "***")} {
+			g := pii.New(map[string]interface{}{"entities": []interface{}{"email"}, "remediation": remediation})
+			answer := &models.ChatCompletionResponse{Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: json.RawMessage("[" + part + "]")}}}}
+			if got := g.Check(context.Background(), &guardrails.CheckInput{Response: answer}); got.Pass {
+				t.Errorf("%s, %s: passed", part, remediation)
+			}
+			if got := string(answer.Choices[0].Message.Content); got != "["+want+"]" {
+				t.Errorf("%s, %s: got %s", part, remediation, got)
+			}
+		}
 	}
 }

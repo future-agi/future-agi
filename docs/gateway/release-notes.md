@@ -758,6 +758,25 @@ Proof: `TestChatCallIsTheSameInEverySpelling`,
 **Who notices:** clients that write a field of a chat request in another spelling.
 **What to do:** use the names of the API reference.
 
+### All guardrail checks read the text of every part of a chat message
+
+- A chat message's content is a string, a list of parts, or one part. The
+  checks read the text of every part, in requests and in answers. Of an image,
+  audio, a video or a file they read the `text` field, not the data, the link or
+  the file name.
+- A check that redacts or masks changes the text only. The part keeps its type,
+  its other fields and their order.
+- PII detection with `keep_non_text_parts` off removes a part that holds an
+  image, audio, a video or a file, as before.
+
+Proof: `TestChecksReadTheTextOfEveryPart`, `TestEveryTextOfAPartIsRead`,
+`TestRemediationKeepsTheFormOfAPart`.
+
+**Who notices:** organizations with guardrail checks on chat messages. The text
+of refusals and of other part types is checked in answers too, so a check can
+block or rewrite such an answer.
+**What to do:** nothing.
+
 ### The guardrails of a voice session last as long as the session
 
 - A voice session, such as one on `/deepgram/v1/listen` or

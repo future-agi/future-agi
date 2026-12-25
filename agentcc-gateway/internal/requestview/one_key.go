@@ -6,12 +6,7 @@ import "github.com/futureagi/agentcc-gateway/internal/models"
 // body that is sent as the client wrote it. responsesShape also has the fields
 // that decide how the call runs and what it is counted under.
 var (
-	partShape = &models.KeyShape{
-		Fields: []string{
-			"type", "text", "refusal", "title", "output", "content", "stdout", "stderr", "logs", "lines", "image_url",
-		},
-		In: map[string]*models.KeyShape{"image_url": {Fields: []string{"url"}}},
-	}
+	partShape = models.ContentPartShape
 	toolShape = &models.KeyShape{
 		Fields: []string{"type", "name", "description", "server_label", "function"},
 		In:     map[string]*models.KeyShape{"function": {Fields: []string{"name", "description"}}},
