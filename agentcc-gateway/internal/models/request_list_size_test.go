@@ -48,19 +48,24 @@ func TestCountJSONItems(t *testing.T) {
 func TestABadItemTakesNoRoomForTheOthers(t *testing.T) {
 	const n = 50 * unreadRoom
 	rest := strings.Repeat(`,{}`, n)
+	long := `"` + strings.Repeat("a", n*40) + `"`
 	for name, body := range map[string]string{
-		"messages": `{"messages":[{"role":1}` + rest + `]}`,
-		"tools":    `{"tools":[{"type":1}` + rest + `]}`,
+		"messages":   `{"messages":[{"role":1}` + rest + `]}`,
+		"tools":      `{"tools":[{"type":1}` + rest + `]}`,
+		"tool calls": `{"messages":[{"tool_calls":[{"id":7}]}` + rest + `]}`,
+		"values": `{"messages":[{"content":` + long + `,"thinking_blocks":` + long + `,"annotations":` + long +
+			`,"reasoning_details":` + long + `,"images":` + long + `}` + rest[:3*unreadRoom] + `,{"role":1}]}`,
 	} {
+		data := []byte(body)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		err := json.Unmarshal([]byte(body), new(ChatCompletionRequest))
+		err := json.Unmarshal(data, new(ChatCompletionRequest))
 		runtime.ReadMemStats(&after)
 		if err == nil {
 			t.Errorf("%s: no error", name)
 		}
 		if got := after.TotalAlloc - before.TotalAlloc; got > n*20 {
-			t.Errorf("%s: %d items after the bad one take %d bytes", name, n, got)
+			t.Errorf("%s: a list with a bad item takes %d bytes", name, got)
 		}
 	}
 }
