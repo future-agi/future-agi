@@ -182,13 +182,16 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, prevErr)
 		return
 	}
+	var deferredPinErr *models.APIError
 	if previousID != "" {
 		pinned, pinErr := h.resolveContinuationTarget(ctx, rc, orgID, orgCfg, ownerOrgID, previousID)
 		if pinErr != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, pinErr))
-			return
-		}
-		if pinned != nil {
+			// Defer continuation refusal until after pre-plugins (auth,
+			// guardrails, quota) run so policy refusals such as 403
+			// input_guardrail_unsupported take precedence over 404/503
+			// continuation target errors.
+			deferredPinErr = pinErr
+		} else if pinned != nil {
 			provider = pinned
 			orgModelResolved = true
 		}
@@ -221,6 +224,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if err != nil {
+				if deferredPinErr != nil {
+					err = deferredPinErr
+				}
 				models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 				return
 			}
@@ -307,9 +313,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
-		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved)
+		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved, deferredPinErr)
 	} else {
-		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved)
+		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved, deferredPinErr)
 	}
 }
 
@@ -436,7 +442,7 @@ func refuseUnpricedBackground(rc *models.RequestContext, background bool) error 
 	return nil
 }
 
-func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool) {
+func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool, pinErr ...*models.APIError) {
 	// Wrap the provider call so it runs through the pipeline engine
 	// (auth, rate limiting, budget, cost, logging, guardrails).
 	var respBody []byte
@@ -525,6 +531,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return nil
 	}
 	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		if len(pinErr) > 0 && pinErr[0] != nil {
+			return refuseContinuation(pinErr[0])
+		}
 		if err := refuseUnpricedBackground(callRC, background); err != nil {
 			return err
 		}
@@ -655,7 +664,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	w.Write(respBody)
 }
 
-func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool) {
+func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool, pinErr ...*models.APIError) {
 	// Derive an explicit cancellable stream context so client write errors or
 	// mid-stream disconnects immediately cancel the upstream HTTP stream before
 	// post-plugins run, preventing leaked upstream goroutines and token burn.
@@ -737,6 +746,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		return nil
 	}
 	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		if len(pinErr) > 0 && pinErr[0] != nil {
+			return refuseContinuation(pinErr[0])
+		}
 		if err := refuseUnpricedBackground(callRC, background); err != nil {
 			return err
 		}

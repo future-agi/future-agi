@@ -4,11 +4,14 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 )
@@ -16,6 +19,7 @@ import (
 type stubResponsesTarget struct {
 	id      string
 	binding string
+	calls   int
 }
 
 func (s *stubResponsesTarget) ID() string { return s.id }
@@ -30,6 +34,7 @@ func (s *stubResponsesTarget) ListModels(context.Context) ([]models.ModelObject,
 }
 func (s *stubResponsesTarget) Close() error { return nil }
 func (s *stubResponsesTarget) CreateResponse(context.Context, []byte) ([]byte, int, error) {
+	s.calls++
 	return []byte(`{"id":"resp_next","status":"completed"}`), http.StatusOK, nil
 }
 func (s *stubResponsesTarget) StreamResponse(context.Context, []byte) (io.ReadCloser, int, error) {
@@ -87,5 +92,64 @@ func TestResolveContinuationTarget_PinsCreatingProviderAndPreserves404(t *testin
 	rcGone := &models.RequestContext{Model: "gpt-4o", Metadata: map[string]string{}}
 	if _, err := h.resolveContinuationTarget(context.Background(), rcGone, "org-1", nil, "org-1", "resp_from_gone"); err == nil || err.Status != http.StatusServiceUnavailable {
 		t.Fatalf("unavailable target err = %+v, want 503", err)
+	}
+}
+
+type inputGuardrailUnsupportedPlugin struct{}
+
+func (inputGuardrailUnsupportedPlugin) Name() string  { return "input_guardrail_test" }
+func (inputGuardrailUnsupportedPlugin) Priority() int { return 34 }
+func (inputGuardrailUnsupportedPlugin) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultError(&models.APIError{
+		Status:  http.StatusForbidden,
+		Type:    models.ErrTypePermission,
+		Code:    "input_guardrail_unsupported",
+		Message: "Input guardrail cannot inspect referenced prior response history",
+	})
+}
+
+func TestCreateResponse_PrePluginGuardrailRefusalPrecedesContinuationLookup(t *testing.T) {
+	store := responses.NewStore(time.Hour)
+	reg, err := providers.NewRegistry(config.DefaultConfig())
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	target := &stubResponsesTarget{id: "target-a", binding: "bind-a"}
+	reg.RegisterProvider("target-a", target, []string{"gpt-4o"})
+
+	body := `{"model":"gpt-4o","input":"plain native","previous_response_id":"missing-prior"}`
+
+	// With an enforcing input guardrail pre-plugin, 403 input_guardrail_unsupported
+	// must win over 404 response_not_found for an unknown previous_response_id.
+	hBlocked := &Handlers{
+		registry:       reg,
+		engine:         pipeline.NewEngine(inputGuardrailUnsupportedPlugin{}),
+		responsesStore: store,
+	}
+	reqBlocked := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+	wBlocked := httptest.NewRecorder()
+	hBlocked.CreateResponse(wBlocked, reqBlocked)
+	if wBlocked.Code != http.StatusForbidden || !strings.Contains(wBlocked.Body.String(), "input_guardrail_unsupported") {
+		t.Fatalf("status=%d body=%s, want 403 input_guardrail_unsupported", wBlocked.Code, wBlocked.Body.String())
+	}
+	if target.calls != 0 {
+		t.Fatalf("upstream calls=%d, want 0", target.calls)
+	}
+
+	// Without a pre-plugin refusal, unknown previous_response_id still fails
+	// with 404 response_not_found before any upstream dispatch.
+	hAllowed := &Handlers{
+		registry:       reg,
+		engine:         pipeline.NewEngine(),
+		responsesStore: store,
+	}
+	reqAllowed := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+	wAllowed := httptest.NewRecorder()
+	hAllowed.CreateResponse(wAllowed, reqAllowed)
+	if wAllowed.Code != http.StatusNotFound || !strings.Contains(wAllowed.Body.String(), "response_not_found") {
+		t.Fatalf("status=%d body=%s, want 404 response_not_found", wAllowed.Code, wAllowed.Body.String())
+	}
+	if target.calls != 0 {
+		t.Fatalf("upstream calls=%d, want 0", target.calls)
 	}
 }
