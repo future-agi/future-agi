@@ -139,7 +139,7 @@ def _list_versions(project, lens: str, current: int) -> dict:
     topic list (the setup version the current list grew from): when Topics
     made it and how many topics it found, for the history's first entry.
     A topic first seen within a day of the setup was found by it; one the
-    nightly run found later was not."""
+    nightly run found later was not, also where its sessions are older."""
     versions = TopicTaxonomyVersion.objects.filter(project=project, lens=lens)
     newest = versions.filter(version=current).first() if current else None
     setups = versions.filter(source=TopicTaxonomySource.SETUP)
@@ -153,6 +153,7 @@ def _list_versions(project, lens: str, current: int) -> dict:
             parent__isnull=True,
             origin=TopicOrigin.DISCOVERED,
         ).exclude(name__iexact=OTHER_TOPIC)
+        found = found.exclude(created_version__gt=setup.version)
         if at is not None:
             found = found.filter(
                 Q(first_seen_at__isnull=True)
