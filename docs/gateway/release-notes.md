@@ -141,6 +141,27 @@ Proof: `LogStorageOffNotice.test.jsx`.
 **Who notices:** admins of an organization that stores no request logs. **What
 to do:** turn request logging on if you need these webhooks.
 
+### Models that OpenAI ended are refused on OpenAI's own API, with the replacement
+
+- The shutdown calendar now has every model of
+  [OpenAI's page](https://developers.openai.com/api/docs/deprecations) that names
+  a replacement: 106 that have ended (`gpt-4-turbo`, `o1-mini`,
+  `gpt-4o-realtime-preview`) and 41 with a day to come (`gpt-4o` and `gpt-4.1` on
+  14 January 2027). From its day on, a chat, Messages or image request for the
+  model gets 410 `model_expired` with the replacement, and the lists of models
+  leave it out. Before, the gateway went on offering it.
+- This holds for a provider on OpenAI's own API only (`api.openai.com` and its
+  regional addresses), whatever the provider is named. Azure, OpenRouter, a proxy
+  and any other `base_url` go on as before.
+- No price is taken away: the cost of past requests stays as it was.
+
+Proof: `TestOpenAIDaysHoldForItsOwnAPIOnly`, `TestOpenAIsOwnDaysFollowTheAddress`,
+`TestCalendarShutdownIsModelExpired`, `TestDeprecationsAgreeWithLiteLLM`.
+
+**Who notices:** callers of a model that OpenAI ended or will end. **What to do:**
+move to the replacement before the day. Whoever has dedicated capacity at OpenAI
+for a model after its day can no longer reach it through the gateway.
+
 ### The gateway replaces a log body that the platform would certainly cut
 
 - The platform keeps a request or answer body of up to 65,536 characters in a

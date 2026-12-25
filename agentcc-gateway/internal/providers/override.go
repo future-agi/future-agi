@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/providers/systemone"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -312,6 +314,24 @@ func defaultProviderEndpoint(providerID string) (baseURL, apiFormat string, ok b
 	default:
 		return "", "", false
 	}
+}
+
+// DeprecationHost is a provider's host in the model shutdown calendar:
+// modeldb.OpenAIAPI when its base URL is OpenAI's own API (or it has none and
+// is the well-known "openai", which then runs there), otherwise its type
+// (modeldb.DeprecationHost).
+func DeprecationHost(providerID, apiFormat, baseURL string) string {
+	host := modeldb.DeprecationHost(apiFormat, baseURL)
+	if host != "openai" {
+		return host
+	}
+	if baseURL == "" {
+		baseURL, _, _ = defaultProviderEndpoint(providerID)
+	}
+	if u, err := url.Parse(strings.TrimSpace(baseURL)); err == nil && openai.IsOfficialHost(u.Hostname()) {
+		return modeldb.OpenAIAPI
+	}
+	return host
 }
 
 // orgInstanceID is the ID of the instance GetOrCreateWithTenantConfig builds

@@ -1,5 +1,5 @@
 {
-  "$comment": "Model shutdown calendar (plan V3), read by modeldb.ParseDeprecations. Each key is a model id as its vendor names it (the vendor's own API), or <host>/<model id> where a host such as Azure retires the model on another day; a host entry wins for a provider of that type (its api_format, or vertex for a Gemini-format provider on Vertex AI; modeldb.DeprecationHost), whatever the provider is named. shutdown_date is the first day the model no longer serves, and a request for it from that day is refused with 410 model_expired, naming the replacement. Every date that the vendored modeldb/litellm.json also carries is checked against it by TestDeprecationsAgreeWithLiteLLM.",
+  "$comment": "Model shutdown calendar (plan V3), read by modeldb.ParseDeprecations. Each key is a model id as its vendor names it (the vendor's own API), or <host>/<model id> where a host such as Azure retires the model on another day; a host entry wins for a provider of that type (its api_format, or vertex for a Gemini-format provider on Vertex AI; modeldb.DeprecationHost), whatever the provider is named. An api.openai.com/<model id> entry is a day from OpenAI's own page and holds for a provider on OpenAI's own API only (its base URL; providers.DeprecationHost): Azure, OpenRouter and any other address with the same format keep their own days. Where the page names two replacements, both stand in replacement with \" or \" between them; where it names none, the model is left out. shutdown_date is the first day the model no longer serves, and a request for it from that day is refused with 410 model_expired, naming the replacement. Every date that the vendored modeldb/litellm.json also carries is checked against it by TestDeprecationsAgreeWithLiteLLM.",
   "models": {
     "dall-e-2": {
       "shutdown_date": "2026-05-12",
@@ -190,6 +190,741 @@
       "shutdown_date": "2027-04-07",
       "replacement": "gpt-6.2-sol",
       "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+    },
+    "api.openai.com/code-cushman-001": {
+      "shutdown_date": "2023-03-23",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/code-cushman-002": {
+      "shutdown_date": "2023-03-23",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/code-davinci-001": {
+      "shutdown_date": "2023-03-23",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/ada": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "babbage-002",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/babbage": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "babbage-002",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/code-davinci-002": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "gpt-3.5-turbo-instruct",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/code-davinci-edit-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/code-search-ada-code-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/code-search-ada-text-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/code-search-babbage-code-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/code-search-babbage-text-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/curie": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "davinci-002",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/davinci": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "davinci-002",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-ada-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "gpt-3.5-turbo-instruct",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-babbage-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "gpt-3.5-turbo-instruct",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-curie-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "gpt-3.5-turbo-instruct",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-davinci-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "gpt-3.5-turbo-instruct",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-davinci-002": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "gpt-3.5-turbo-instruct",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-davinci-003": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "gpt-3.5-turbo-instruct",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-davinci-edit-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-search-ada-doc-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-search-ada-query-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-search-babbage-doc-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-search-babbage-query-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-search-curie-doc-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-search-curie-query-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-search-davinci-doc-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-search-davinci-query-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-similarity-ada-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-similarity-babbage-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-similarity-curie-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-similarity-davinci-001": {
+      "shutdown_date": "2024-01-04",
+      "replacement": "text-embedding-3-small",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-3.5-turbo-0301": {
+      "shutdown_date": "2024-09-13",
+      "replacement": "gpt-3.5-turbo",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-3.5-turbo-0613": {
+      "shutdown_date": "2024-09-13",
+      "replacement": "gpt-3.5-turbo",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-3.5-turbo-16k-0613": {
+      "shutdown_date": "2024-09-13",
+      "replacement": "gpt-3.5-turbo",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-1106-vision-preview": {
+      "shutdown_date": "2024-12-06",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-vision-preview": {
+      "shutdown_date": "2024-12-06",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-32k": {
+      "shutdown_date": "2025-06-06",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-32k-0314": {
+      "shutdown_date": "2025-06-06",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-32k-0613": {
+      "shutdown_date": "2025-06-06",
+      "replacement": "gpt-4o",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4.5-preview": {
+      "shutdown_date": "2025-07-14",
+      "replacement": "gpt-4.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o1-preview": {
+      "shutdown_date": "2025-07-28",
+      "replacement": "o3",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-audio-preview-2024-10-01": {
+      "shutdown_date": "2025-10-10",
+      "replacement": "gpt-audio-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-realtime-preview-2024-10-01": {
+      "shutdown_date": "2025-10-10",
+      "replacement": "gpt-realtime-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o1-mini": {
+      "shutdown_date": "2025-10-27",
+      "replacement": "o4-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-moderation-007": {
+      "shutdown_date": "2025-10-27",
+      "replacement": "omni-moderation",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-moderation-latest": {
+      "shutdown_date": "2025-10-27",
+      "replacement": "omni-moderation",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/text-moderation-stable": {
+      "shutdown_date": "2025-10-27",
+      "replacement": "omni-moderation",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/codex-mini-latest": {
+      "shutdown_date": "2026-02-12",
+      "replacement": "gpt-5-codex-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/chatgpt-4o-latest": {
+      "shutdown_date": "2026-02-17",
+      "replacement": "gpt-5.1-chat-latest",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-0125-preview": {
+      "shutdown_date": "2026-03-26",
+      "replacement": "gpt-5 or gpt-4.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-0314": {
+      "shutdown_date": "2026-03-26",
+      "replacement": "gpt-5 or gpt-4.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-turbo-preview": {
+      "shutdown_date": "2026-03-26",
+      "replacement": "gpt-5 or gpt-4.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-turbo-preview-completions": {
+      "shutdown_date": "2026-03-26",
+      "replacement": "gpt-5 or gpt-4.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-audio-preview": {
+      "shutdown_date": "2026-05-07",
+      "replacement": "gpt-audio-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-audio-preview": {
+      "shutdown_date": "2026-05-07",
+      "replacement": "gpt-audio-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-realtime-preview": {
+      "shutdown_date": "2026-05-07",
+      "replacement": "gpt-realtime-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-realtime-preview": {
+      "shutdown_date": "2026-05-07",
+      "replacement": "gpt-realtime-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-realtime-preview-2024-12-17": {
+      "shutdown_date": "2026-05-07",
+      "replacement": "gpt-realtime-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-realtime-preview-2025-06-03": {
+      "shutdown_date": "2026-05-07",
+      "replacement": "gpt-realtime-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/computer-use-preview": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/computer-use-preview-2025-03-11": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-search-preview-2025-03-11": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-search-preview-2025-03-11": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5-chat-latest": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5-codex": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.1-chat-latest": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.1-codex": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.1-codex-max": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.1-codex-mini": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.2-codex": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-audio-mini-2025-10-06": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-audio-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-realtime-mini-2025-10-06": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o3-deep-research": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o3-deep-research-2025-06-26": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o4-mini-deep-research": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o4-mini-deep-research-2025-06-26": {
+      "shutdown_date": "2026-07-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.2-chat-latest": {
+      "shutdown_date": "2026-08-10",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.3-chat-latest": {
+      "shutdown_date": "2026-08-10",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/babbage-002": {
+      "shutdown_date": "2026-09-28",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/davinci-002": {
+      "shutdown_date": "2026-09-28",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-3.5-turbo-1106": {
+      "shutdown_date": "2026-09-28",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-3.5-turbo-instruct": {
+      "shutdown_date": "2026-09-28",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/ft-o4-mini-2025-04-16": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-3.5-turbo": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-3.5-turbo-0125": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-3.5-turbo-completions": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-0613": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-0613-completions": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-1106-preview": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-completions": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-turbo": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-turbo-2024-04-09": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4-turbo-completions": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4.1-nano": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4.1-nano-2025-04-14": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-2024-05-13": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o1": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o1-2024-12-17": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o1-pro": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o1-pro-2025-03-19": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o3-mini": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o3-mini-2025-01-31": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o4-mini": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/o4-mini-2025-04-16": {
+      "shutdown_date": "2026-10-23",
+      "replacement": "gpt-5.6-terra",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-tts": {
+      "shutdown_date": "2027-01-06",
+      "replacement": "gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-tts-2025-03-20": {
+      "shutdown_date": "2027-01-06",
+      "replacement": "gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-tts-2025-12-15": {
+      "shutdown_date": "2027-01-06",
+      "replacement": "gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/tts-1": {
+      "shutdown_date": "2027-01-06",
+      "replacement": "gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/tts-1-hd": {
+      "shutdown_date": "2027-01-06",
+      "replacement": "gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4.1": {
+      "shutdown_date": "2027-01-14",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4.1-2025-04-14": {
+      "shutdown_date": "2027-01-14",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4.1-mini": {
+      "shutdown_date": "2027-01-14",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4.1-mini-2025-04-14": {
+      "shutdown_date": "2027-01-14",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o": {
+      "shutdown_date": "2027-01-14",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-2024-08-06": {
+      "shutdown_date": "2027-01-14",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-2024-11-20": {
+      "shutdown_date": "2027-01-14",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini": {
+      "shutdown_date": "2027-01-14",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-2024-07-18": {
+      "shutdown_date": "2027-01-14",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-audio": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-audio-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-audio": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-audio-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-realtime": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-transcribe-2025-03-20": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-4o-mini-transcribe-2025-12-15",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-realtime": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-realtime-2.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-audio": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-audio-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-audio-2025-08-28": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-audio-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-audio-mini": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-audio-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-audio-mini-2025-12-15": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-audio-1.5",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-realtime": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-realtime-2.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-realtime-2025-08-28": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-realtime-2.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-realtime-mini": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-realtime-mini-2025-12-15": {
+      "shutdown_date": "2027-01-20",
+      "replacement": "gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-image-2": {
+      "shutdown_date": "2027-02-10",
+      "replacement": "gpt-image-2.6-sunburst or gpt-image-2.6-flare",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-image-2-2026-04-21": {
+      "shutdown_date": "2027-02-10",
+      "replacement": "gpt-image-2.6-sunburst or gpt-image-2.6-flare",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-transcribe": {
+      "shutdown_date": "2027-02-26",
+      "replacement": "gpt-live-transcribe or gpt-transcribe",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-mini-transcribe-2025-12-15": {
+      "shutdown_date": "2027-02-26",
+      "replacement": "gpt-live-transcribe or gpt-transcribe",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-transcribe": {
+      "shutdown_date": "2027-02-26",
+      "replacement": "gpt-live-transcribe or gpt-transcribe",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-4o-transcribe-diarize": {
+      "shutdown_date": "2027-02-26",
+      "replacement": "gpt-live-transcribe or gpt-transcribe",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/whisper-1": {
+      "shutdown_date": "2027-02-26",
+      "replacement": "gpt-live-transcribe or gpt-transcribe",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.1": {
+      "shutdown_date": "2027-04-01",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.1-2025-11-13": {
+      "shutdown_date": "2027-04-01",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.3-codex": {
+      "shutdown_date": "2027-04-01",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.4-nano": {
+      "shutdown_date": "2027-04-01",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-5.4-nano-2026-03-17": {
+      "shutdown_date": "2027-04-01",
+      "replacement": "gpt-6-luna",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-live-1": {
+      "shutdown_date": "2027-06-01",
+      "replacement": "gpt-live-1.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    "api.openai.com/gpt-realtime-2": {
+      "shutdown_date": "2027-06-01",
+      "replacement": "gpt-realtime-2.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
     }
   }
 }

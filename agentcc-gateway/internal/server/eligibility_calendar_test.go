@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -51,5 +53,69 @@ func TestCalendarShutdownRefusedBeforeUpstream(t *testing.T) {
 	}
 	if host := h.deprecationHost(nil, "openrouter"); host != "openai" {
 		t.Fatalf("the configured openrouter provider (api_format openai) has host %q", host)
+	}
+}
+
+// The days on OpenAI's page hold for a provider on OpenAI's own API, by its
+// address: the gateway's or an org's, whatever its name. Azure, OpenRouter, an
+// own base URL and a proxy still serve the same names and go on.
+func TestOpenAIsOwnDaysFollowTheAddress(t *testing.T) {
+	const model = "gpt-4-turbo" // shut down 2026-10-23 on OpenAI's own API
+	org := optedIn()
+	org.Providers = map[string]*tenant.ProviderConfig{
+		"openai":       {Enabled: true, APIKey: "k"},
+		"openai-named": {Enabled: true, APIKey: "k", BaseURL: "https://api.openai.com/v1", APIFormat: "openai"},
+		"openai-eu":    {Enabled: true, APIKey: "k", BaseURL: "https://eu.api.openai.com", APIFormat: "openai"},
+		"azure-east":   {Enabled: true, APIKey: "k", BaseURL: "https://acme.openai.azure.com", APIFormat: "azure"},
+		"router":       {Enabled: true, APIKey: "k", BaseURL: "https://openrouter.ai/api/v1", APIFormat: "openai"},
+		"proxy":        {Enabled: true, APIKey: "k", BaseURL: "https://llm.example.com/api.openai.com/v1", APIFormat: "openai"},
+		"lookalike":    {Enabled: true, APIKey: "k", BaseURL: "https://api.openai.com.example.com/v1", APIFormat: "openai"},
+		"groq":         {Enabled: true, APIKey: "k"},
+		"operator":     {Enabled: true, APIKey: "k", BaseURL: "https://api.openai.com/v1", APIFormat: "openai", Models: []string{model}},
+	}
+	g := newEligGateway(t, eligOpts{org: org, orModels: map[string]*catalog.Model{"openai/" + model: eligModel("openai/"+model, 0.3e-6)}})
+	h := g.srv.handlers
+
+	for id, ended := range map[string]bool{
+		"openai": true, "openai-named": true, "openai-eu": true, "operator": true,
+		"azure-east": false, "router": false, "proxy": false, "lookalike": false, "groq": false,
+	} {
+		apiErr := h.shutDownModel(org, id, id+"/"+model)
+		if (apiErr != nil) != ended || h.isModelShutDown(org, id, model) != ended {
+			t.Errorf("%s through %s (%s): refused %v, left out of the list %t, want both %t",
+				model, id, org.Providers[id].BaseURL, apiErr, h.isModelShutDown(org, id, model), ended)
+		}
+	}
+	// The operator's own provider of that name, at another address.
+	if apiErr := h.shutDownModel(nil, "operator", model); apiErr != nil {
+		t.Errorf("%s through the operator's own base URL: refused %+v", model, apiErr)
+	}
+
+	hosts := providerHostsFor(&config.Config{Providers: map[string]config.ProviderConfig{
+		"main":  {BaseURL: "https://api.openai.com", APIFormat: "openai"},
+		"proxy": {BaseURL: "http://127.0.0.1:4000", APIFormat: "openai"},
+	}}, nil)
+	if hosts["main"] != modeldb.OpenAIAPI || hosts["proxy"] != "openai" {
+		t.Errorf("hosts of the configured providers: %v", hosts)
+	}
+
+	if t.Failed() {
+		return // a request that is not refused would go to OpenAI
+	}
+
+	// A chat request on the org's own OpenAI key is refused before any
+	// upstream. The operator's provider at another address and OpenRouter
+	// serve the same name.
+	expectRefused(t, g.chat(t, eligChat("operator/"+model, "")), http.StatusGone, eligibility.CodeModelExpired, eligibility.CodeModelExpired)
+	if n := len(g.or.received()) + len(g.operator.received()); n != 0 {
+		t.Fatalf("the refused request reached an upstream %d time(s)", n)
+	}
+	elsewhere := optedIn()
+	elsewhere.Providers = map[string]*tenant.ProviderConfig{"operator": {Enabled: true, APIKey: "k", Models: []string{model}}}
+	g.tenants.Set(eligOrg, elsewhere)
+	for name, up := range map[string]*hookUpstream{"operator/" + model: g.operator, "openai/" + model: g.or} {
+		if w := g.chat(t, eligChat(name, "")); w.Code != http.StatusOK || len(up.received()) != 1 {
+			t.Errorf("%s: status %d, %d upstream calls, body %s", name, w.Code, len(up.received()), w.Body)
+		}
 	}
 }

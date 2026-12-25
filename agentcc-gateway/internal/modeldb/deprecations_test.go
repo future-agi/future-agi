@@ -209,6 +209,11 @@ func TestOpenAIImageDefaultNotDeprecated(t *testing.T) {
 
 	var quoted []string
 	for key := range cal.byKey {
+		if strings.HasPrefix(key, OpenAIAPI+"/") {
+			// The name goes on at Azure, OpenRouter and other addresses, so
+			// code may name it.
+			continue
+		}
 		quoted = append(quoted, `"`+key[strings.LastIndexByte(key, '/')+1:]+`"`)
 	}
 	err := filepath.WalkDir("..", func(path string, e fs.DirEntry, err error) error {
@@ -267,7 +272,8 @@ func TestDeprecationsAgreeWithLiteLLM(t *testing.T) {
 	}
 	checked := 0
 	for key, d := range cal.byKey {
-		if row, ok := rows[key]; ok && row.DeprecationDate != "" {
+		// litellm names OpenAI's models without a host.
+		if row, ok := rows[strings.TrimPrefix(key, OpenAIAPI+"/")]; ok && row.DeprecationDate != "" {
 			checked++
 			if row.DeprecationDate != d.ShutdownDate {
 				t.Errorf("%s: calendar %s, litellm %s", key, d.ShutdownDate, row.DeprecationDate)
@@ -277,8 +283,10 @@ func TestDeprecationsAgreeWithLiteLLM(t *testing.T) {
 		if !strings.Contains(key, "/") {
 			host = ""
 		}
-		if r, gone := cal.ShutDown(host, d.Replacement, d.shutdown); gone {
-			t.Errorf("%s is replaced by %s, which is itself shut down: %s", key, d.Replacement, r.Reason())
+		for _, name := range strings.Split(d.Replacement, " or ") {
+			if r, gone := cal.ShutDown(host, name, d.shutdown); gone {
+				t.Errorf("%s is replaced by %s, which is itself shut down: %s", key, name, r.Reason())
+			}
 		}
 	}
 	if checked < cal.Len()/2 {
@@ -297,6 +305,66 @@ func TestParseDeprecationsRefusesBadEntries(t *testing.T) {
 		if _, err := ParseDeprecations([]byte(body)); err == nil {
 			t.Errorf("%s: parsed, want an error", name)
 		}
+	}
+}
+
+// OpenAI's page gives the days of its own API. A provider there is refused
+// from that day on; Azure, and every other address whose type is "openai"
+// (OpenRouter, a proxy, an own base URL), goes on as before.
+func TestOpenAIDaysHoldForItsOwnAPIOnly(t *testing.T) {
+	cal := loadCalendar(t)
+	own := 0
+	for key, d := range cal.byKey {
+		model, ok := strings.CutPrefix(key, OpenAIAPI+"/")
+		if !ok {
+			continue
+		}
+		own++
+		if d.Source != "https://developers.openai.com/api/docs/deprecations" {
+			t.Errorf("%s: the day's source is %q, want OpenAI's page", key, d.Source)
+		}
+		if _, gone := cal.ShutDown(OpenAIAPI, model, d.shutdown.Add(-time.Nanosecond)); gone {
+			t.Errorf("%s refused before %s", key, d.ShutdownDate)
+		}
+		for _, name := range []string{model, "openai/" + model} {
+			if got, gone := cal.ShutDown(OpenAIAPI, name, d.shutdown); !gone || got != d {
+				t.Errorf("ShutDown(%s, %s, %s) = (%+v, %t), want the entry", OpenAIAPI, name, d.ShutdownDate, got, gone)
+			}
+			for _, host := range []string{"openai", "azure", "anthropic", ""} {
+				if got, gone := cal.ShutDown(host, name, d.shutdown); gone {
+					t.Errorf("%s refused through host %q by OpenAI's own day: %s", name, host, got.Reason())
+				}
+			}
+		}
+	}
+	if own == 0 {
+		t.Fatal("the calendar has no day of OpenAI's own API")
+	}
+
+	for _, tc := range []struct{ model, date, replacement string }{
+		{"gpt-4o-realtime-preview-2024-10-01", "2025-10-10", "gpt-realtime-1.5"},
+		{"o1-mini", "2025-10-27", "o4-mini"},
+		{"gpt-4-0314", "2026-03-26", "gpt-5 or gpt-4.1"}, // not the earliest day the page estimated first
+		{"gpt-4-turbo-preview", "2026-03-26", "gpt-5 or gpt-4.1"},
+		{"computer-use-preview", "2026-07-23", "gpt-5.6-terra"},
+		{"babbage-002", "2026-09-28", "gpt-5.6-terra"}, // not the day its fine-tuning ended
+		{"gpt-4-turbo", "2026-10-23", "gpt-5.6-sol"},
+		{"o1-pro", "2026-10-23", "gpt-5.6-sol"},
+		{"gpt-4o", "2027-01-14", "gpt-6-luna"},
+		{"whisper-1", "2027-02-26", "gpt-live-transcribe or gpt-transcribe"},
+	} {
+		if d, ok := cal.Lookup(OpenAIAPI, tc.model); !ok || d.ShutdownDate != tc.date || d.Replacement != tc.replacement {
+			t.Errorf("%s on OpenAI's own API: %+v (listed %t), want %s -> %s", tc.model, d, ok, tc.date, tc.replacement)
+		}
+	}
+
+	// The entries that hold for every host still hold for OpenAI's own API.
+	if _, gone := cal.ShutDown(OpenAIAPI, "gpt-5", day("2026-12-11T00:00:00Z")); !gone {
+		t.Error("gpt-5 not refused on OpenAI's own API")
+	}
+	d, _ := cal.Lookup(OpenAIAPI, "gpt-4-turbo")
+	if want := "model gpt-4-turbo was shut down on 2026-10-23; use gpt-5.6-sol instead"; d.Reason() != want {
+		t.Errorf("reason %q, want %q", d.Reason(), want)
 	}
 }
 

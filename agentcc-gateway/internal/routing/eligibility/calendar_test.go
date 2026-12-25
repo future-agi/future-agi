@@ -5,6 +5,7 @@ import (
 	"time"
 
 	catalogdata "github.com/futureagi/agentcc-gateway/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 )
 
 // Rule 4 also reads the shutdown calendar
@@ -24,6 +25,12 @@ func TestCalendarShutdownIsModelExpired(t *testing.T) {
 		t.Fatalf("gemini-2.5-flash-image (shut down 2027-03-15): verdict %+v, want model_expired (410)", v)
 	}
 
+	own := in
+	own.Model, own.Host = "gpt-4-turbo", modeldb.OpenAIAPI
+	if v := Check(&own); v.OK || v.Code != CodeModelExpired {
+		t.Fatalf("gpt-4-turbo (shut down 2026-10-23) on OpenAI's own API: verdict %+v, want model_expired", v)
+	}
+
 	auto := in
 	auto.Auto = true
 	if v := Check(&auto); v.OK || v.Code != CodeModelExpired {
@@ -39,6 +46,9 @@ func TestCalendarShutdownIsModelExpired(t *testing.T) {
 		"just before Gemini shutdown":      {"gemini-2.5-flash-image", "gemini", in.Now.Add(-time.Nanosecond)},
 		"replacement model":                {"gemini-3.1-flash-image", "gemini", testNow},
 		"unlisted model":                   {"gpt-4o", "openai", testNow},
+		"ended by OpenAI, not elsewhere":   {"gpt-4-turbo", "openai", in.Now},
+		"ended by OpenAI, not at Azure":    {"gpt-4-turbo", "azure", in.Now},
+		"before OpenAI's own day":          {"gpt-4o", modeldb.OpenAIAPI, time.Date(2027, 1, 13, 23, 0, 0, 0, time.UTC)},
 		"before the shutdown day":          {"gpt-image-1", "openai", time.Date(2026, 10, 22, 23, 0, 0, 0, time.UTC)},
 		"Azure retires it later":           {"gpt-image-1-mini", "azure", time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)},
 		"Vertex still serves Imagen 4":     {"imagen-4.0-generate-001", "vertex", testNow},

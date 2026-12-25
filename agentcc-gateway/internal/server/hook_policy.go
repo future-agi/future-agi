@@ -168,7 +168,7 @@ func (h *Handlers) judgeForComputerUseBindings(rc *models.RequestContext, orgCfg
 	in.ModeRestriction = rc.Billing.ModeRestriction
 	// As the operator set it; nil keeps the engine's rule.
 	in.ThoughtSignatureModels = h.thoughtSignatureModels
-	// The calendar, looked up by the serving provider's type.
+	// The calendar, looked up by the serving provider's host in it.
 	in.Shutdowns = h.deprecations
 	in.Host = h.deprecationHost(orgCfg, providerID)
 	if groups := rc.Metadata["key_access_groups"]; groups != "" && h.accessGroupChecker.IsEnabled() {
@@ -256,8 +256,9 @@ func (h *Handlers) ownKeyPolicyRefusal(rc *models.RequestContext, orgCfg *tenant
 	return h.orgPolicyRefusal(rc, orgCfg, providerID, model, p)
 }
 
-// deprecationHost is providerID's host in the model shutdown calendar
-// the provider's type, never its gateway ID. An
+// deprecationHost is providerID's host in the model shutdown calendar:
+// OpenAI's own API by its name, any other provider by its type, never by its
+// gateway ID (providers.DeprecationHost). An
 // org's own provider is judged by its own config when it names a base URL or
 // a service account, or no configured provider has its ID (as
 // OrgProviderCache builds it); otherwise the configured provider's host,
@@ -266,22 +267,23 @@ func (h *Handlers) deprecationHost(orgCfg *tenant.OrgConfig, providerID string) 
 	host, configured := h.providerHosts[providerID]
 	if pc := orgProviderConfig(orgCfg, providerID); pc != nil && (!configured || pc.BaseURL != "" || pc.ServiceAccountJSON != "") {
 		format := providers.EffectiveAPIFormat(providerID, pc.APIFormat, pc.BaseURL)
-		return modeldb.DeprecationHost(format, pc.BaseURL)
+		return providers.DeprecationHost(providerID, format, pc.BaseURL)
 	}
 	return host
 }
 
-// providerHostsFor is each configured provider's calendar host: its
-// api_format and base URL for a config provider, its type for a managed one.
+// providerHostsFor is each configured provider's calendar host, from its
+// api_format and base URL for a config provider, from its type and the address
+// of its model list for a managed one.
 func providerHostsFor(cfg *config.Config, registry *providers.Registry) map[string]string {
 	hosts := make(map[string]string, len(cfg.Providers))
 	for id, pc := range cfg.Providers {
-		hosts[id] = modeldb.DeprecationHost(pc.APIFormat, pc.BaseURL)
+		hosts[id] = providers.DeprecationHost(id, pc.APIFormat, pc.BaseURL)
 	}
 	if registry != nil {
 		for _, mp := range registry.ManagedProviders() {
 			if _, ok := hosts[mp.ID]; !ok {
-				hosts[mp.ID] = modeldb.DeprecationHost(mp.Type, mp.CatalogURL)
+				hosts[mp.ID] = providers.DeprecationHost(mp.ID, mp.Type, mp.CatalogURL)
 			}
 		}
 	}

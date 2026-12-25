@@ -12,7 +12,8 @@ import (
 // model_expired, naming Replacement (plan V3).
 type Deprecation struct {
 	// Key is the calendar entry: the vendor's model id, or
-	// "<host>/<model id>" for a host that retires it on another day.
+	// "<host>/<model id>" for a host that retires it on another day, or for
+	// OpenAI's own API alone (OpenAIAPI).
 	Key          string
 	ShutdownDate string // "2026-10-23"
 	Replacement  string
@@ -20,9 +21,16 @@ type Deprecation struct {
 	shutdown     time.Time
 }
 
+// OpenAIAPI is the calendar host of OpenAI's own API. OpenAI's page gives the
+// days of that API only; the same model runs on at Azure, OpenRouter or
+// another address that speaks the same format, whose type is also "openai". So
+// an "api.openai.com/<model id>" entry holds for a provider on OpenAI's own API
+// (providers.DeprecationHost) and for no other.
+const OpenAIAPI = "api.openai.com"
+
 // Reason says why a request for the model is refused.
 func (d Deprecation) Reason() string {
-	return fmt.Sprintf("model %s was shut down on %s; use %s instead", d.Key, d.ShutdownDate, d.Replacement)
+	return fmt.Sprintf("model %s was shut down on %s; use %s instead", strings.TrimPrefix(d.Key, OpenAIAPI+"/"), d.ShutdownDate, d.Replacement)
 }
 
 // Deprecations is the model shutdown calendar, catalog/deprecations.json.
@@ -100,7 +108,7 @@ func DeprecationHost(apiFormat, baseURL string) string {
 }
 
 // Lookup returns model's scheduled shutdown as host serves it. host is the
-// provider's type (DeprecationHost), not its gateway ID. model may carry a
+// provider's type (DeprecationHost) or OpenAIAPI, not its gateway ID. model may carry a
 // vendor or host prefix ("openai/gpt-image-1"). A host entry
 // ("azure/gpt-image-1-mini" for host "azure") wins, then the vendor's entry
 // for the bare id. Only when host is unknown ("") does the model's own prefix
