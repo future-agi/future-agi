@@ -313,6 +313,6 @@ describe("a saved budget", () => {
     expect(dialog.getAllByRole("combobox")[0]).toHaveTextContent("Credits");
     fireEvent.click(dialog.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(state.put).toHaveBeenCalled());
-    expect(state.put.mock.calls[0][1]).toMatchObject({ scope: "ai_credits" });
+    expect(state.put.mock.calls[0][1]).not.toHaveProperty("scope");
   });
 });

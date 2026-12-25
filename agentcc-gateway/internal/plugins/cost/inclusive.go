@@ -29,7 +29,7 @@ func (p *Plugin) priceOwned(rc *models.RequestContext, a *models.Attempt, usage 
 	} else if !usage.HasReportedCost() && receipt == nil && !resolved.Released {
 		c.source = costSourceOf(card.Source)
 	}
-	if receipt != nil && a.Outcome != models.OutcomeSkipped && a.Outcome != models.OutcomeCircuitOpen {
+	if receipt != nil && !a.NeverSent() {
 		rc.Billing.InclusiveOutcomes = append(rc.Billing.InclusiveOutcomes, *receipt)
 		if receipt.Anomaly != "" {
 			rc.Metadata["billing_alert"] = receipt.Anomaly

@@ -761,7 +761,8 @@ export function useDeleteSandbox(id, { onDeleted, onError } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
     ...NOW,
-    mutationFn: () => api.destroy(id),
+    // `request`: { signal, onSend }, to take it back before it has gone out.
+    mutationFn: (request) => api.destroy(id, request),
     retryDelay: 400,
     onError,
     onSuccess: async (data) => {

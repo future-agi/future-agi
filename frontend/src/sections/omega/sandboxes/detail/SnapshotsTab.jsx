@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -16,8 +16,10 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import {
   isMade,
+  isSnapshotThere,
   isUnanswered,
   makeErrorText,
+  snapshotTaken,
   useMakeOnce,
 } from "../api/makeOnce";
 import { useSandboxMutation, useSnapshots } from "../api/queries";
@@ -65,8 +67,8 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
   const restore = useMakeOnce(
     (api, input, sent) => api.restore(sandbox.id, snapshot.id, input, sent),
     {
-      sameFormSameKey: true,
-      onMade: (created, here) => {
+      isForm: true,
+      onMade: (created, { here }) => {
         if (here) {
           onClose();
           navigate(sandboxPath(created.id));
@@ -227,7 +229,13 @@ export default function SnapshotsTab({ sandbox }) {
   const [restoring, setRestoring] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const take = useMakeOnce((api, _, sent) => api.snapshot(sandbox.id, sent), {
-    onMade: () => enqueueSnackbar("Snapshot taken", { variant: "success" }),
+    subject: sandbox.id,
+    isThere: (client, snapshot) =>
+      isSnapshotThere(client, sandbox.id, snapshot),
+    onMade: (snapshot, { again }) =>
+      enqueueSnackbar(snapshotTaken(snapshot, again), {
+        variant: again ? "info" : "success",
+      }),
     onFailed: (error) =>
       enqueueSnackbar(
         makeErrorText(error, { what: "The snapshot", where: "this list" }),
@@ -248,6 +256,19 @@ export default function SnapshotsTab({ sandbox }) {
         : (snapshots.data?.snapshots ?? []),
     [snapshots.data],
   );
+  // One that has come into the list since the press is seen here.
+  const listed = useRef(null);
+  const { looked } = take;
+  useEffect(() => {
+    if (listed.current && list.some(({ id }) => !listed.current.has(id))) {
+      listed.current = null;
+      looked();
+    }
+  }, [list, looked]);
+  const takeOne = () => {
+    listed.current = new Set(list.map(({ id }) => id));
+    take.press();
+  };
 
   if (sandbox.readOnly) {
     return (
@@ -303,7 +324,7 @@ export default function SnapshotsTab({ sandbox }) {
               loading={take.isPending}
               disabled={sandbox.state !== "active"}
               onClick={() => {
-                take.press();
+                takeOne();
               }}
               startIcon={<SandboxIcon name="camera" size={14} />}
               data-testid="snapshot-take"

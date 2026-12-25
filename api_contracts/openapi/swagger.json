@@ -10909,9 +10909,27 @@
                         "minimum": 1
                     },
                     {
+                        "name": "as_of",
+                        "in": "query",
+                        "description": "The list as it was stored at this time; now by default. Send the as_of of the first answer with the next pages: a run that goes on working then keeps its place in the list.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "days",
+                        "in": "query",
+                        "description": "Length of the period up to its end, without a started_after.",
+                        "required": false,
+                        "type": "integer",
+                        "default": 7,
+                        "maximum": 3650,
+                        "minimum": 1
+                    },
+                    {
                         "name": "started_after",
                         "in": "query",
-                        "description": "Start of the period; 7 days before its end by default.",
+                        "description": "Start of the period.",
                         "required": false,
                         "type": "string",
                         "format": "date-time"
@@ -10919,7 +10937,7 @@
                     {
                         "name": "started_before",
                         "in": "query",
-                        "description": "End of the period; now by default.",
+                        "description": "End of the period; as_of by default.",
                         "required": false,
                         "type": "string",
                         "format": "date-time"
@@ -98406,6 +98424,10 @@
                             "properties": {
                                 "note": {
                                     "type": "string"
+                                },
+                                "removedAt": {
+                                    "description": "The time in the tombstone the maintainer read; 409 when the entry has changed since",
+                                    "type": "string"
                                 }
                             }
                         }
@@ -185246,7 +185268,8 @@
                 "count",
                 "next",
                 "previous",
-                "results"
+                "results",
+                "as_of"
             ],
             "type": "object",
             "properties": {
@@ -185271,6 +185294,12 @@
                     "items": {
                         "$ref": "#/definitions/AgentRun"
                     }
+                },
+                "as_of": {
+                    "title": "As of",
+                    "description": "When the list was read; send it back with the next pages.",
+                    "type": "string",
+                    "format": "date-time"
                 },
                 "total_pages": {
                     "title": "Total pages",
@@ -190961,11 +190990,23 @@
                 },
                 "avg_latency": {
                     "title": "Avg latency",
-                    "type": "number"
+                    "description": "In milliseconds; null when none of the requests reached the provider.",
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "error_rate": {
                     "title": "Error rate",
                     "type": "number"
+                },
+                "recent_calls": {
+                    "title": "Recent calls",
+                    "description": "Your organization's own requests to the provider in the last 5 minutes.",
+                    "type": "integer"
+                },
+                "recent_failures": {
+                    "title": "Recent failures",
+                    "description": "How many of recent_calls failed at the provider.",
+                    "type": "integer"
                 },
                 "pushed": {
                     "title": "Pushed",
@@ -192478,7 +192519,10 @@
                 "enabled",
                 "threshold_usd",
                 "amount_usd",
-                "disabled_reason"
+                "disabled_reason",
+                "payment_method_id",
+                "daily_count_cap",
+                "daily_amount_cap_usd"
             ],
             "type": "object",
             "properties": {
@@ -192501,6 +192545,24 @@
                 "disabled_reason": {
                     "title": "Disabled reason",
                     "type": "string"
+                },
+                "payment_method_id": {
+                    "title": "Payment method id",
+                    "description": "The card the saved authorization names.",
+                    "type": "string"
+                },
+                "daily_count_cap": {
+                    "title": "Daily count cap",
+                    "description": "The most automatic reloads in one UTC day.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "daily_amount_cap_usd": {
+                    "title": "Daily amount cap usd",
+                    "description": "The most they add together in one UTC day.",
+                    "type": "number",
+                    "format": "decimal",
+                    "x-nullable": true
                 },
                 "consent_version": {
                     "title": "Consent version",
@@ -193388,6 +193450,13 @@
                     "description": "Send exactly auto-reload-v1 after acknowledging: I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits. These charges may occur without me being present. I can stop future auto-reloads by disabling auto-reload in my credit settings; a payment already initiated may still complete. Required on EVERY enabled settings save, including changes to amount or threshold; omitted when disabling. Missing consent returns 400 auto_reload_consent_required; a stale version returns 400 auto_reload_consent_outdated. No default is assumed.",
                     "type": "string",
                     "maxLength": 64,
+                    "x-nullable": true
+                },
+                "payment_method_id": {
+                    "title": "Payment method id",
+                    "description": "The saved card shown beside the authorization. The save is refused with 400 payment_method_changed when another card is the default by then. Omitted, a reload that is on keeps its card.",
+                    "type": "string",
+                    "maxLength": 255,
                     "x-nullable": true
                 },
                 "threshold_usd": {
@@ -198677,6 +198746,193 @@
                 }
             }
         },
+        "OrgConfigActivation": {
+            "description": "The last time the version was put back into use, null when it never was.",
+            "required": [
+                "at",
+                "by",
+                "from_version"
+            ],
+            "type": "object",
+            "properties": {
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "title": "By",
+                    "description": "The person's name, or the email of an account without one. Null for readers who are no Owner or Admin, and when the account no longer exists.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "from_version": {
+                    "title": "From version",
+                    "description": "The version that was in use before.",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "OrgConfigVersion": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "guardrails": {
+                    "title": "Guardrails",
+                    "type": "object"
+                },
+                "routing": {
+                    "title": "Routing",
+                    "type": "object"
+                },
+                "cache": {
+                    "title": "Cache",
+                    "type": "object"
+                },
+                "rate_limiting": {
+                    "title": "Rate limiting",
+                    "type": "object"
+                },
+                "budgets": {
+                    "title": "Budgets",
+                    "type": "object"
+                },
+                "cost_tracking": {
+                    "title": "Cost tracking",
+                    "type": "object"
+                },
+                "ip_acl": {
+                    "title": "Ip acl",
+                    "type": "object"
+                },
+                "alerting": {
+                    "title": "Alerting",
+                    "type": "object"
+                },
+                "privacy": {
+                    "title": "Privacy",
+                    "type": "object"
+                },
+                "tool_policy": {
+                    "title": "Tool policy",
+                    "type": "object"
+                },
+                "mcp": {
+                    "title": "Mcp",
+                    "type": "object"
+                },
+                "a2a": {
+                    "title": "A2a",
+                    "type": "object"
+                },
+                "audit": {
+                    "title": "Audit",
+                    "type": "object"
+                },
+                "model_database": {
+                    "title": "Model database",
+                    "type": "object"
+                },
+                "model_map": {
+                    "title": "Model map",
+                    "type": "object"
+                },
+                "managed_models": {
+                    "title": "Managed models",
+                    "type": "object"
+                },
+                "tools": {
+                    "title": "Tools",
+                    "type": "object"
+                },
+                "identity": {
+                    "title": "Identity",
+                    "type": "object"
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "created_by": {
+                    "title": "Created by",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "change_description": {
+                    "title": "Change description",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "created_by_name": {
+                    "title": "Created by name",
+                    "description": "Who saved the version, by the same rule as last_activation.by.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "last_activation": {
+                    "$ref": "#/definitions/OrgConfigActivation"
+                }
+            }
+        },
+        "OrgConfigListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OrgConfigVersion"
+                    }
+                },
+                "next_before_version": {
+                    "title": "Next before version",
+                    "description": "The before_version of the next page. Sent only with limit, while older versions remain.",
+                    "type": "integer"
+                }
+            }
+        },
         "AgentccOrgConfig": {
             "type": "object",
             "properties": {
@@ -198796,30 +199052,6 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
-                }
-            }
-        },
-        "OrgConfigListResponse": {
-            "required": [
-                "status",
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean"
-                },
-                "result": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/AgentccOrgConfig"
-                    }
-                },
-                "next_before_version": {
-                    "title": "Next before version",
-                    "description": "The before_version of the next page. Sent only with limit, while older versions remain.",
-                    "type": "integer"
                 }
             }
         },

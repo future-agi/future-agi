@@ -63,6 +63,14 @@ const cleanParams = (params = {}) =>
 export const hubGet = (url, params) =>
   run(() => axios.get(url, { params: cleanParams(params) }));
 
+// Past the browser's own store, which then keeps this answer instead of the old
+// one. An option of fetch(), because a request header for it would have to be
+// allowed by a server on another origin.
+export const hubGetFresh = (url) =>
+  run(() =>
+    axios.get(url, { adapter: "fetch", fetchOptions: { cache: "reload" } }),
+  );
+
 // A failed answer carries the server's reason as JSON, whatever type was asked
 // for; without this it would be lost with the file it stands for.
 function reasonOf(text) {
