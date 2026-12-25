@@ -126,3 +126,51 @@ test('existing OpenAI model list, chat usage, streaming echo and embedding wire 
       embedding: [0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125] })),
     usage: { prompt_tokens: 1, total_tokens: 1 } });
 });
+
+// The Omega runtime writes a line with the time for its model. A flow that compares
+// the answer with what a person wrote must not see it.
+const CLOCK = '[Clock of the app, sent: Friday, 25 December 2026, 11:17 (Europe/Berlin, UTC+1)]';
+const LATER = '[Clock of the app, now: Friday, 25 December 2026, 11:19 UTC]';
+const echoed = (messages) =>
+  call('POST', '/v1/chat/completions', { model: 'gpt-4o-mini', messages }).body.choices[0].message.content;
+
+test('the echo is the same with and without the line in front of a message', () => {
+  const written = 'hello  world\nagain';
+  assert.equal(echoed([{ role: 'user', content: written }]), `echo: ${written}`);
+  assert.equal(echoed([{ role: 'user', content: `${CLOCK}\n\n${written}` }]), `echo: ${written}`);
+  const parts = [{ type: 'text', text: written }, { type: 'image_url', image_url: { url: 'data:,x' } }];
+  assert.equal(echoed([{ role: 'user', content: parts }]), `echo: ${JSON.stringify(parts)}`);
+  assert.equal(echoed([{ role: 'user', content: [{ type: 'text', text: CLOCK }, ...parts] }]), `echo: ${JSON.stringify(parts)}`);
+  const stream = (content) => call('POST', '/v1/chat/completions', { model: 'gpt-4o-mini', stream: true, messages: [{ role: 'user', content }] }).raw;
+  assert.equal(stream(`${CLOCK}\n\n${written}`), stream(written));
+});
+
+test('the echo is the same with and without the line behind a step', () => {
+  const answered = [{ role: 'user', content: 'go on' }, { role: 'assistant', content: null }];
+  assert.equal(echoed([...answered, { role: 'tool', tool_call_id: 'a', content: `42\n\n${LATER}` }]), 'echo: go on');
+  const native = (content) =>
+    call('POST', '/v1/messages', { model: 'claude', max_tokens: 9, messages: [{ role: 'user', content }] }).body.content[0].text;
+  assert.equal(native(`${CLOCK}\n\ngo on`), native('go on'));
+  const step = (content) => [{ type: 'tool_result', tool_use_id: 'a', content }];
+  assert.equal(native(step(`42\n\n${LATER}`)), native(step('42')));
+  assert.equal(native(step([{ type: 'text', text: '42' }, { type: 'text', text: LATER }])), native(step([{ type: 'text', text: '42' }])));
+});
+
+test('what a person writes about such a line stays', () => {
+  for (const written of [
+    `What does ${CLOCK} mean?`,
+    `one\n\n${CLOCK}\n\ntwo`,
+    `${CLOCK}\nwithout an empty line`,
+    '[Clock of the station, sent: noon]\n\nhello',
+  ]) assert.equal(echoed([{ role: 'user', content: written }]), `echo: ${written}`);
+});
+
+test('a census marker is counted with and without the line', () => {
+  const marker = `e2e-census-${'c'.repeat(24)}`;
+  const count = () => call('GET', `/__counts/${marker}`).body.inferenceRequests;
+  assert.equal(count(), 0);
+  echoed([{ role: 'user', content: marker }]);
+  assert.equal(count(), 1);
+  echoed([{ role: 'user', content: `${CLOCK}\n\n${marker}` }]);
+  assert.equal(count(), 2);
+});

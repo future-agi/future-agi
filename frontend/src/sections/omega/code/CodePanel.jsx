@@ -12,8 +12,7 @@ import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { CODE_TAB, codeTabs } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
-import { newIdempotencyKey as sandboxKey } from "src/sections/omega/sandboxes/api/queries";
-import { newIdempotencyKey as deploymentKey } from "src/sections/omega/deployments/api/queries";
+import { newIdempotencyKey } from "src/sections/omega/deployments/api/queries";
 
 import CodeIcon from "./CodeIcon";
 import KeyStrip from "./KeyStrip";
@@ -21,6 +20,7 @@ import { copyText as copyToClipboard } from "./clipboard";
 import {
   KEY_ENV,
   KEY_MODE,
+  NEW_KEY_EACH_RUN,
   bodyText,
   requestFingerprint,
   toCurl,
@@ -35,9 +35,6 @@ const TAB_LABEL = {
   [CODE_TAB.PYTHON]: "Python",
   [CODE_TAB.TYPESCRIPT]: "TypeScript",
 };
-
-const freshKey = (kind) =>
-  kind === "sandbox" ? sandboxKey() : deploymentKey(kind);
 
 /** Save `text` as `name` from the browser (the request body a deploy snippet reads). */
 function download(name, text) {
@@ -99,9 +96,8 @@ export default function CodePanel({
   // another revision (the page re-read the deployment) is another request,
   // and EE refuses an old key with it (409 idempotency_conflict). The same
   // request copied and run twice sends the same key, which the deployment
-  // routes replay. The sandbox routes read no Idempotency-Key at EE 2be31e97
-  // (openapi policy/sandboxes.ts): the header is sent as the page sends it,
-  // and running a create or snapshot command again makes another one.
+  // routes replay. A sandbox or a snapshot is made to be made again: there the
+  // shell makes a new key at every run.
   const keys = useRef(new Map());
 
   useEffect(() => {
@@ -127,10 +123,12 @@ export default function CodePanel({
   let idempotencyKey;
   if (request.idempotent && pageKey) {
     idempotencyKey = pageKey;
+  } else if (request.idempotent === "sandbox") {
+    idempotencyKey = NEW_KEY_EACH_RUN;
   } else if (request.idempotent) {
     const fingerprint = requestFingerprint(request);
     if (!keys.current.has(fingerprint))
-      keys.current.set(fingerprint, freshKey(request.idempotent));
+      keys.current.set(fingerprint, newIdempotencyKey(request.idempotent));
     idempotencyKey = keys.current.get(fingerprint);
   }
   const curlFor = (mode) =>

@@ -36,6 +36,11 @@ func (h *Handlers) reserveAdd(rc *models.RequestContext, providerID, model strin
 	if h.billing == nil {
 		return true, nil
 	}
+	// The hold is taken for the limit that the call's maximum leaves. A hop that
+	// the maximum refuses takes none: startAttempt skips it and records why.
+	if credentialType(rc) == models.CredentialManaged && h.capAttempt(rc, models.AttemptModelFallback, providerID, model) != nil {
+		return true, nil
+	}
 	return h.billing.ReserveAdd(rc, providerID, model)
 }
 

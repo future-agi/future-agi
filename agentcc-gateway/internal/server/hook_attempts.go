@@ -117,6 +117,7 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, model)
 		return ctx, nil, models.ReasonPolicy
 	}
+	h.noteTarget(rc, selected...)
 	if h.holdAttemptBudget(ctx, rc, kind, providerID, model) != nil {
 		h.observeHook(hookFinishAttempt, rc)
 		return ctx, nil, models.ReasonSkippedBudget
@@ -269,14 +270,18 @@ func recordUnbuiltPrimary(rc *models.RequestContext, kind models.AttemptKind, re
 	return fallbackKind(rc), u.Reason
 }
 
-// holdAttemptBudget holds the attempt's cost against the org's budgets in place
-// of the one before it. With no room the attempt is recorded as skipped, and
-// the refusal is kept for a request that sends no other (attemptLimitError).
+// holdAttemptBudget keeps the attempt under the call's maximum (capAttempt) and
+// holds its cost against the org's budgets in place of the one before it. With
+// no room the attempt is recorded as skipped, and the refusal is kept for a
+// request that sends no other (attemptLimitError).
 // budget_throttled stays: with room for that attempt a retry is served,
 // whatever refused the next one. model is empty for a target that is sent the
 // model the request names.
 func (h *Handlers) holdAttemptBudget(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, providerID, model string) error {
-	refusal := h.engine.HoldAttempt(ctx, rc, kind, providerID, model)
+	var refusal *models.APIError
+	if refusal = h.capAttempt(rc, kind, providerID, model); refusal == nil {
+		refusal = h.engine.HoldAttempt(ctx, rc, kind, providerID, model)
+	}
 	if refusal == nil {
 		return nil
 	}

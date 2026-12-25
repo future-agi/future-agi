@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
@@ -36,6 +37,9 @@ const (
 	// definitions, whose JSON can count up to 1.96 times its own tokens. For
 	// Claude 1.5 is an assumption: it has no public tokenizer.
 	inputMargin = 1.5
+	// leastOutputTokens is the lowest limit that a maximum price sends
+	// (agentbudget minClampTokens).
+	leastOutputTokens = 256
 )
 
 // holdOutput holds a request that sets no output limit for the largest one its
@@ -57,6 +61,19 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 	}
 	bound := admission.CreditBound(rc, providerID, row, p.prices, p.settings.markupBps())
 	limits, room, full := p.outputLimits(rc, providerID, model)
+	// The call's maximum price sets a ceiling. The balance picks a limit as for any
+	// other call, and the ceiling lowers it. One limit is always sent: without it
+	// the answer has no end that the maximum could pay for.
+	ceiling := rc.Billing.OutputCeiling
+	if ceiling > 0 && rc.Request.MaxTokens == nil && rc.Request.MaxCompletionTokens == nil {
+		limits = slices.DeleteFunc(limits, func(n int) bool { return n == 0 || n > room })
+		if len(limits) == 0 {
+			limits = []int{min(ceiling, max(room, leastOutputTokens))} // beside a long prompt
+		}
+		room, full = math.MaxInt, max(full, ceiling)
+	} else {
+		ceiling = math.MaxInt
+	}
 	if len(limits) == 0 {
 		return p.holdBound(rc, model, base, bound, p.largestOutput(rc, providerID, model, row.ContextLength), mode)
 	}
@@ -88,6 +105,10 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 		}
 		if limit > room {
 			break // the balance allows more than the context does
+		}
+		if limit > ceiling {
+			limit = ceiling
+			est = admission.WorstCase(rc, providerID, model, p.prices, p.settings.markupBps(), limit)
 		}
 		est.UnansweredMicros = &owed
 		refused, err := p.holdBound(rc, model, est, bound, limit, mode)
@@ -200,7 +221,7 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	if req == nil || req.MaxTokens != nil || req.MaxCompletionTokens != nil || p.settings.DefaultMaxOutputTokens <= 0 ||
 		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) ||
 		p.listedFree(rc, providerID, model) {
-		return nil, 0, 0
+		return nil, math.MaxInt, 0
 	}
 	most := math.MaxInt
 	if p.maxOutput != nil {
@@ -235,7 +256,7 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	thinking := thinkingBudget(req)
 	roomLimits := room >= min(middleOutputTokens, most)
 	if least > room && !roomLimits {
-		return nil, 0, 0
+		return nil, room, 0
 	}
 	if hasUnsizedPart(req) && thinking < middleOutputTokens {
 		most = min(most, middleOutputTokens)

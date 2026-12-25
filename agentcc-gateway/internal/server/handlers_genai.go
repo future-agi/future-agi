@@ -26,7 +26,8 @@ import (
 	geminitrans "github.com/futureagi/agentcc-gateway/internal/translation/gemini"
 )
 
-// GenAIHandler handles POST /v1beta/models/{model_action} — native Google GenAI API pass-through.
+// GenAIHandler handles POST /v1beta/models/{model_action} and
+// /v1beta/models/{provider}/{model_action...} — native Google GenAI API pass-through.
 func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	modelAction := r.URL.Query().Get("model_action")
 	if modelAction == "" {
@@ -184,7 +185,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
 		return
 	}
-	if !h.genAIQualifiedNameAllowed(rc, callerModel, providerParam) {
+	if !h.qualifiedModelNameAllowed(rc, orgCfg, callerModel) {
 		keyGroups := splitCSV(rc.Metadata["key_access_groups"])
 		genaifmt.WriteAPIError(w, models.ErrForbidden(fmt.Sprintf(
 			"Model %q is not available for this API key. %s",
@@ -232,7 +233,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// embedContent and countTokens are native-only (no canonical equivalent).
 	// Route them to the native provider, or 501 if not available.
 	if action == "embedContent" || action == "countTokens" {
-		gp, ok := provider.(providers.GenAINativeProvider)
+		gp, ok := genAINative(provider, model)
 		if !ok {
 			if action == "embedContent" {
 				genaifmt.WriteError(w, http.StatusNotFound, "NOT_FOUND",
@@ -275,7 +276,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// checks on the request read the body the provider gets, in the chat
 	// shape, from rc.PassThrough, and a check's rewrite of it (a
 	// remediation) is written into the body sent.
-	if gp, ok := provider.(providers.GenAINativeProvider); ok {
+	if gp, ok := genAINative(provider, model); ok {
 		grReq, grErr := geminitrans.NativeInspectionRequest(body)
 		if grErr != nil {
 			msg := grErr.Error()
@@ -354,34 +355,18 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// genAIQualifiedNameAllowed checks, for a key with access groups, a
-// provider-qualified name the caller wrote (a "prefix/model" path or
-// ?provider=) once its provider is resolved.
-func (h *Handlers) genAIQualifiedNameAllowed(rc *models.RequestContext, callerModel, providerParam string) bool {
-	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
-	if !h.accessGroupChecker.IsEnabled() || len(keyGroups) == 0 {
-		return true
-	}
-	if strings.Contains(providerParam, "/") {
-		return false
-	}
-	prefix, rest, qualified := strings.Cut(callerModel, "/")
-	if !qualified || rc.Model != callerModel {
-		return true
-	}
-	if len(h.registry.ProvidersFor(rc.Model)) > 0 {
-		return true
-	}
-	if _, ok := rc.OrgModelMap[rc.Model]; ok {
-		return true
-	}
-	if router := h.registry.Router(); router != nil && router.Snapshot(rc.Model).Len() > 0 {
-		return true
-	}
-	return !strings.Contains(rest, "/") && strings.EqualFold(prefix, rc.Provider)
-}
-
 // ─── Native pass-through helpers ─────────────────────────────────────────────
+
+// genAINative is provider as one that answers model in Google's own GenAI form,
+// or false. A Vertex AI provider also serves models that do not speak it
+// (Claude, Mistral, the open models): a request for one of them is translated.
+func genAINative(provider providers.Provider, model string) (providers.GenAINativeProvider, bool) {
+	if p, ok := provider.(interface{ ServesNativeGenAI(model string) bool }); ok && !p.ServesNativeGenAI(model) {
+		return nil, false
+	}
+	gp, ok := provider.(providers.GenAINativeProvider)
+	return gp, ok
+}
 
 func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, req models.NativeBody, headers map[string]string) {
 	prepareTextInspection(ctx, rc, "genai.generate_content")

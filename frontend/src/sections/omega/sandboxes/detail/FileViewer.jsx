@@ -216,6 +216,11 @@ export default function FileViewer({
   };
 
   const data = file.data;
+  // `bytes` is what was read; of a large file that is only its beginning.
+  const wholeSize =
+    data?.truncated && typeof size === "number" && size > data.bytes
+      ? size
+      : data?.bytes;
   const text = data?.encoding === "utf8" ? data.content : null;
 
   let body;
@@ -262,7 +267,7 @@ export default function FileViewer({
   else if (text === null) {
     body = (
       <Typography typography="s1" color="text.secondary">
-        Binary file ({formatBytes(data?.bytes)}). It isn&apos;t shown here
+        Binary file ({formatBytes(wholeSize)}). It isn&apos;t shown here
         {canDownload ? "; download it to open it on your computer." : "."}
       </Typography>
     );
@@ -313,9 +318,11 @@ export default function FileViewer({
           </Typography>
           {data && !editing && (
             <Typography typography="s2" color="text.secondary">
-              {formatBytes(data.bytes)} · modified{" "}
+              {formatBytes(wholeSize)} · modified{" "}
               {formatDateTime(data.modifiedAt)}
-              {data.truncated ? " · showing the first part only" : ""}
+              {data.truncated && text !== null
+                ? ` · showing the first ${formatBytes(data.bytes)}`
+                : ""}
             </Typography>
           )}
           {editing && isDirty(draft) && (
@@ -347,21 +354,33 @@ export default function FileViewer({
           </LoadingButton>
         )}
         {canEdit && !editing && (text !== null || isNew) && !file.error && (
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            onClick={() => {
-              setSaved(null);
-              setFound(null);
-              save.reset();
-              change(text === null ? NEW_FILE : draftOver(text));
-            }}
-            disabled={data?.truncated}
-            data-testid="file-edit"
-          >
-            Edit
-          </Button>
+          <>
+            {data?.truncated && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="file-too-large"
+              >
+                Too large to edit here. Download it, or change it with a
+                command.
+              </Typography>
+            )}
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => {
+                setSaved(null);
+                setFound(null);
+                save.reset();
+                change(text === null ? NEW_FILE : draftOver(text));
+              }}
+              disabled={data?.truncated}
+              data-testid="file-edit"
+            >
+              Edit
+            </Button>
+          </>
         )}
         {editing && (
           <Box sx={{ display: "flex", gap: 1 }}>

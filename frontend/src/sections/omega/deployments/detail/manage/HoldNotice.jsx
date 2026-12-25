@@ -195,7 +195,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
           {words.reason && ` Reason: ${words.reason}`}
           {words.action &&
             !canManage &&
-            ` Ask a workspace owner or admin to ${ASK[words.action]}.`}
+            ` Ask an owner or admin of the organization to ${ASK[words.action]}.`}
         </Alert>
       )}
       {failure && (
@@ -208,7 +208,8 @@ export default function HoldNotice({ deployment, onDeleted }) {
         >
           <AlertTitle>{deployment.name} was not fully deleted</AlertTitle>
           {sentences(failure, leftOf(hold, deployment))}
-          {!canManage && ` Ask a workspace owner or admin to delete it again.`}
+          {!canManage &&
+            ` Ask an owner or admin of the organization to delete it again.`}
         </Alert>
       )}
       <ManageDialog

@@ -22,3 +22,15 @@ func TestCohereCachedTokens(t *testing.T) {
 		}
 	}
 }
+
+// The cached tokens are a part of the input that is counted, and that is the
+// lower of the billed units and all tokens.
+func TestCohereCachedTokensStayWithinTheBilledInput(t *testing.T) {
+	var usage cohereUsage
+	if err := json.Unmarshal([]byte(`{"billed_units":{"input_tokens":5,"output_tokens":4},"tokens":{"input_tokens":71,"output_tokens":9},"cached_tokens":64}`), &usage); err != nil {
+		t.Fatal(err)
+	}
+	if got := usage.toUsage(); got.PromptTokens != 5 || got.CompletionTokens != 4 || got.CachedTokens() != 5 || got.TotalTokens != 9 {
+		t.Errorf("prompt %d, completion %d, cached %d, total %d", got.PromptTokens, got.CompletionTokens, got.CachedTokens(), got.TotalTokens)
+	}
+}
