@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -28,11 +29,17 @@ type attemptForms struct {
 	schema        *schemaSent // the first form differs from before by a schema only
 }
 
-// schemaSent is where a schema was sent to, to remember a refusal.
+// schemaSent is a schema and where it was sent to, to remember a refusal. Another
+// schema of anybody else is asked for by itself: a model can take that one.
 type schemaSent struct {
 	provider providers.Provider
 	model    string
 	tools    bool
+	schema   [sha256.Size]byte
+}
+
+func schemaSentOf(provider providers.Provider, req *models.ChatCompletionRequest) schemaSent {
+	return schemaSent{provider, req.Model, len(req.Tools) > 0, sha256.Sum256(models.AnswerSchema(req.ResponseFormat))}
 }
 
 // partsAdder is an adapter that can carry more of a chat client's own request
@@ -60,7 +67,8 @@ func (h *Handlers) formsOf(rc *models.RequestContext, provider providers.Provide
 		forms.before.LeftOut = []string{models.AnswerSchemaPart}
 	}
 	if otherFormat && !otherParts && forms.first.LeftOut == nil {
-		forms.schema = &schemaSent{provider, first.Model, len(first.Tools) > 0}
+		sent := schemaSentOf(provider, first)
+		forms.schema = &sent
 	}
 	return forms
 }
@@ -181,12 +189,11 @@ func logSecondForm(provider, model string, answered bool) {
 	slog.Info("a request was refused with what the gateway had added, and sent once more without it", "provider", provider, "model", model, "answered", answered)
 }
 
-// refusalKept is how long a model that refused a schema is asked without one.
+// refusalKept is how long a model that refused a schema is asked without it.
 const refusalKept = time.Hour
 
-// refusedSchemas remembers which models refused a schema and answered without it.
-// Another request's schema can be fine: this only saves a refused call before each
-// answer of a long run.
+// refusedSchemas remembers which models refused which schema and answered without
+// it. It saves a refused call before each answer of a long run.
 type refusedSchemas struct {
 	mu    sync.Mutex
 	until map[schemaSent]time.Time
@@ -232,7 +239,7 @@ func (h *Handlers) rememberRefusal(forms attemptForms, answered bool) {
 func (h *Handlers) takesSchema(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) bool {
 	schema := models.ReadSchema(models.AnswerSchema(req.ResponseFormat))
 	if schema == nil || !rootFits(schema, req.Model) || !apiTakesSchema(provider, req) ||
-		h.refusedSchemas.has(schemaSent{provider, req.Model, len(req.Tools) > 0}) {
+		h.refusedSchemas.has(schemaSentOf(provider, req)) {
 		return false
 	}
 	if info := h.modelOf(rc, req); info != nil {
