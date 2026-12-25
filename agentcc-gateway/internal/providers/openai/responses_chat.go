@@ -1007,12 +1007,14 @@ type responsesStreamConverter struct {
 	// tool_calls deltas are numbered; keyed by output item ID.
 	toolIndex map[string]int
 	done      bool
+	answered  bool // a part of the answer went out
 	// secrets are the credentials the request was sent with, removed exactly
 	// from a failed response's message.
 	secrets []string
 }
 
 func (c *responsesStreamConverter) chunk(delta models.Delta, finish *string) models.StreamChunk {
+	c.answered = c.answered || delta.Role == "" // the first chunk has the role only
 	return models.StreamChunk{
 		ID:      c.id,
 		Object:  "chat.completion.chunk",
@@ -1122,7 +1124,14 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 		if ev.Response != nil && ev.Response.Error != nil {
 			msg = common.RedactProviderText(ev.Response.Error.Message, c.secrets...)
 		}
-		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, msg)
+		failure := models.ErrUpstreamProvider(http.StatusBadGateway, msg)
+		// What the response used until then is what the call costs, once the caller got a
+		// part of it. A call that failed before that can go to another provider.
+		if c.answered && ev.Response != nil && ev.Response.Usage != nil {
+			failure.BillingEvidence = &models.ProviderBillingEvidence{
+				Generation: models.GenerationEvidence{ID: ev.Response.ID}, Usage: ev.Response.Usage.toChat()}
+		}
+		return nil, failure
 
 	case "error":
 		c.done = true

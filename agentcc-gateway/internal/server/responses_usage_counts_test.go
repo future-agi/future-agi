@@ -144,3 +144,43 @@ func TestCallOverTheResponsesAPICountsInTheKeysBudget(t *testing.T) {
 		})
 	}
 }
+
+// A stream that fails after a part of the answer costs the tokens that the provider says
+// it used, as they cost in an answer that ended well. One that fails at once costs
+// nothing, whatever it says.
+func TestFailedStreamOverTheResponsesAPICostsTheTokensItReports(t *testing.T) {
+	const failed = `{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"server_error","message":"broken"},"usage":{"input_tokens":1200,"output_tokens":400,"output_tokens_details":{"reasoning_tokens":398},"total_tokens":1600}}}`
+	for name, tc := range map[string]struct {
+		text string
+		want int64
+	}{
+		"after a part of the answer": {"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n", 16800},
+		"at once":                    {"", 0},
+	} {
+		for surface, tool := range map[string]string{"/v1/chat/completions": `{"type":"function","function":{"name":"f"}}`, "/v1/messages": `{"name":"f","input_schema":{"type":"object"}}`} {
+			t.Run(name+surface, func(t *testing.T) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					if strings.HasSuffix(r.URL.Path, "/responses") {
+						w.Header().Set("Content-Type", "text/event-stream")
+						fmt.Fprintf(w, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n%sdata: %s\n\n", tc.text, failed)
+					}
+				}))
+				defer upstream.Close()
+				org := managedOptIn()
+				org.ManagedModels.AllowDataCollection = true
+				g := newManagedTestGatewayWith(t, org, managedGatewayOptions{configure: func(cfg *config.Config) {
+					entry := atOpenAI(upstream)
+					entry.Managed = true
+					cfg.Providers["openrouter"] = entry
+				}})
+				g.ledger.SetMicros("org-m", auth.USDToMicros(1))
+				w := postAs(g.srv, managedOrgKey, surface, `{"model":"openai/gpt-6-sol","stream":true,"max_tokens":4096,"messages":[{"role":"user","content":"hi"}],"tools":[`+tool+`]}`)
+				spent, held := settledAccount(t, g)
+				if spent != tc.want || held != 0 || !strings.Contains(w.Body.String(), "error") {
+					t.Errorf("charged %d, held %d, want %d; %d %s", spent, held, tc.want, w.Code, w.Body.String())
+				}
+			})
+		}
+	}
+}
