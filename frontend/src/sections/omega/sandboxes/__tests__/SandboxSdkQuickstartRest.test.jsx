@@ -38,6 +38,28 @@ describe("Sandbox API quickstart HTTP snippet", () => {
     expect(code).not.toContain('"template":"python"');
   });
 
+  it("makes a new sandbox at every run: each one sends a key of its own", () => {
+    const { code } = buildRestSnippet(null, CAPS_V2, {
+      baseUrl: BASE,
+      scope: SCOPE,
+      canCreate: true,
+    });
+    const create = code.slice(0, code.indexOf("# Run a command"));
+    // A stand-in for curl that prints the arguments it is given. In sh, where
+    // `$RANDOM` is empty, and twice in one script, which is one shell.
+    const run = (shell) =>
+      [
+        ...execFileSync(
+          shell,
+          ["-c", `curl() { printf '%s\\n' "$@"; }\n${create}\n${create}`],
+          { encoding: "utf8" },
+        ).matchAll(/^Idempotency-Key: (.+)$/gm),
+      ].map(([, key]) => key);
+    const keys = [...run("sh"), ...run("sh"), ...run("bash")];
+    expect(new Set(keys).size).toBe(6);
+    for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+  });
+
   it("runs a streamed command in the sandbox it was opened for", () => {
     const { code } = buildRestSnippet("sbx-42", CAPS_V2, {
       baseUrl: BASE,

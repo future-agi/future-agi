@@ -163,6 +163,9 @@ type RequestContext struct {
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
 	// notes from this baseline rather than accumulating stale provider drops.
 	TranslationDrops []string
+	// Sent is what the latest attempt sent (added_parts.go), nil for an attempt
+	// that sent the request as it stands.
+	Sent *SentForms
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -609,6 +612,7 @@ func (rc *RequestContext) Release() {
 	clear(rc.removedSecretFingerprints)
 	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
+	rc.Sent = nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil

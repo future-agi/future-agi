@@ -27,7 +27,9 @@ const (
 // request, and the answer names it: the first one, and the one from the cache.
 func TestChatNamesTheSettingsThatAProviderIsNotSent(t *testing.T) {
 	const all = `"seed":7,"logprobs":true,"top_logprobs":2,"frequency_penalty":0.5,"presence_penalty":0.5,"logit_bias":{"5":3},
-		"reasoning_effort":"high","verbosity":"low","service_tier":"flex","prediction":{"type":"content","content":"x"}`
+		"reasoning_effort":"high","verbosity":"low","service_tier":"flex","prediction":{"type":"content","content":"x"},
+		"top_k":4,"min_p":0.1,"repetition_penalty":1.1,"reasoning":{"max_tokens":9}`
+	const ofOpenModels = ",top_k_unsupported,min_p_unsupported,repetition_penalty_unsupported,reasoning_unsupported"
 	const sampling = "logprobs_unsupported,top_logprobs_unsupported,frequency_penalty_unsupported,presence_penalty_unsupported,logit_bias_unsupported,prediction_unsupported"
 	const common = "seed_unsupported," + sampling
 	for _, tc := range []struct {
@@ -35,21 +37,21 @@ func TestChatNamesTheSettingsThatAProviderIsNotSent(t *testing.T) {
 		open                                func(config.ProviderConfig) (providers.Provider, error)
 	}{
 		{"anthropic", messagesAnswer, "claude-omitted", all + `,"response_format":{"type":"json_object"}`,
-			common + ",response_format_unsupported,reasoning_effort_unsupported,verbosity_unsupported,service_tier_unsupported",
+			common + ",response_format_unsupported,reasoning_effort_unsupported,verbosity_unsupported" + ofOpenModels + ",service_tier_unsupported",
 			func(c config.ProviderConfig) (providers.Provider, error) { return anthropic.New("anthropic", c) }},
-		{"minimax", messagesAnswer, "minimax-omitted", all, common + ",verbosity_unsupported,service_tier_unsupported",
+		{"minimax", messagesAnswer, "minimax-omitted", all, common + ",verbosity_unsupported" + ofOpenModels + ",service_tier_unsupported",
 			func(c config.ProviderConfig) (providers.Provider, error) {
 				c.Type = "minimax"
 				return anthropic.New("minimax", c)
 			}},
 		{"cohere", cohereAnswer, "command-omitted",
 			all + `,"response_format":{"type":"json_schema","json_schema":{"name":"a","schema":{"type":"object"}}}`,
-			sampling + ",json_schema_unsupported,reasoning_effort_unsupported,verbosity_unsupported,service_tier_unsupported",
+			sampling + ",json_schema_unsupported,reasoning_effort_unsupported,verbosity_unsupported" + ofOpenModels + ",service_tier_unsupported",
 			func(c config.ProviderConfig) (providers.Provider, error) { return cohere.New("cohere", c) }},
-		{"gemini", geminiAnswer, "gemini-omitted", all, sampling + ",verbosity_unsupported,service_tier_unsupported",
+		{"gemini", geminiAnswer, "gemini-omitted", all, sampling + ",verbosity_unsupported" + ofOpenModels + ",service_tier_unsupported",
 			func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("gemini", c) }},
 		{"bedrock", converseAnswer, "amazon.nova-omitted-v1:0", all,
-			common + ",reasoning_effort_unsupported,verbosity_unsupported,service_tier_unsupported",
+			common + ",reasoning_effort_unsupported,verbosity_unsupported" + ofOpenModels + ",service_tier_unsupported",
 			func(c config.ProviderConfig) (providers.Provider, error) {
 				c.AWSRegion, c.AWSAccessKeyID, c.AWSSecretAccessKey = "us-east-1", "test-id", "test-secret"
 				return bedrock.New("bedrock", c)
@@ -58,10 +60,10 @@ func TestChatNamesTheSettingsThatAProviderIsNotSent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				first := calls.Add(1) == 1
+				calls.Add(1)
 				body, _ := io.ReadAll(r.Body)
-				if sent, named := strings.Contains(string(body), `"seed":7`), strings.Contains(tc.want, "seed_unsupported"); first && sent == named {
-					t.Errorf("seed sent: %v, named as left out: %v: %s", sent, named, body)
+				if strings.Contains(string(body), `"seed"`) {
+					t.Errorf("the provider was sent a setting that is named as left out: %s", body)
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(tc.answer))
@@ -86,7 +88,7 @@ func TestChatNamesTheSettingsThatAProviderIsNotSent(t *testing.T) {
 				}
 			}
 			// Values that ask for nothing are not a loss.
-			w := ask(`,"logprobs":false,"top_logprobs":0,"frequency_penalty":0,"presence_penalty":0,"logit_bias":{},"n":1,"service_tier":"auto","reasoning_effort":null`)
+			w := ask(`,"logprobs":false,"top_logprobs":0,"frequency_penalty":0,"presence_penalty":0,"logit_bias":{},"n":1,"service_tier":"auto","reasoning_effort":null,"top_k":0,"min_p":0,"repetition_penalty":1,"reasoning":null`)
 			if got := w.Header().Get("x-agentcc-translation-drops"); w.Code != http.StatusOK || got != "" {
 				t.Errorf("status %d, named %q, want nothing", w.Code, got)
 			}

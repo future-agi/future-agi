@@ -1,7 +1,13 @@
 package models
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	_ "image/gif" // the formats that image.DecodeConfig reads
+	_ "image/jpeg"
+	_ "image/png"
+	"net/http"
 	"slices"
 	"strings"
 )
@@ -11,98 +17,10 @@ import (
 // reads the catalogue, sets it.
 var TakesPictures = func(model string) bool { return false }
 
-// maxResultPicture is the largest picture that every provider here takes.
-const maxResultPicture = 5 << 20
-
-// PicturesFor is req's messages for a provider on route, without the pictures
-// that the provider would refuse the whole request for, and whether there were
-// any: the answer then names them. It concerns pictures that were left out
-// without a word before the gateway sent them, so that a request that worked is
-// not refused for them now. A picture that the gateway always sent, or for
-// which it refused the request itself, goes on and the provider decides.
-func PicturesFor(route ChatRoute, req *ChatCompletionRequest) ([]Message, bool) {
-	takes := pictureRule(route, req)
-	if takes == nil {
-		return req.Messages, false
-	}
-	return withoutPictures(req.Messages, func(m Message) bool { return m.Role == "tool" || route == RouteCohere }, takes)
-}
-
-// WithoutResultPictures is messages without the pictures in tool results, and
-// whether there were any.
-func WithoutResultPictures(messages []Message) ([]Message, bool) {
-	return withoutPictures(messages, func(m Message) bool { return m.Role == "tool" }, func(string) bool { return false })
-}
-
-func withoutPictures(list []Message, where func(Message) bool, takes func(url string) bool) ([]Message, bool) {
-	concerned := func(m Message) bool { return where(m) && m.ParsedContent().HasImage }
-	if !slices.ContainsFunc(list, concerned) {
-		return list, false
-	}
-	messages, left := slices.Clone(list), false
-	for i := range messages {
-		if !concerned(messages[i]) {
-			continue
-		}
-		var parts []json.RawMessage
-		if json.Unmarshal(messages[i].Content, &parts) != nil {
-			continue
-		}
-		kept := slices.DeleteFunc(parts, func(raw json.RawMessage) bool {
-			var part struct {
-				Type     string `json:"type"`
-				ImageURL struct {
-					URL string `json:"url"`
-				} `json:"image_url"`
-			}
-			return json.Unmarshal(raw, &part) == nil && part.Type == "image_url" && !takes(part.ImageURL.URL)
-		})
-		if len(kept) == len(parts) {
-			continue
-		}
-		left = true
-		messages[i].Content, _ = json.Marshal(kept)
-	}
-	return messages, left
-}
-
-// pictureRule says which pictures the provider takes, by their address. It is
-// nil when the provider decides.
-func pictureRule(route ChatRoute, req *ChatCompletionRequest) func(url string) bool {
-	never := func(string) bool { return false }
-	model := strings.ToLower(req.Model)
-	if route == RouteCohere {
-		// https://docs.cohere.com/docs/models and https://docs.cohere.com/docs/image-inputs
-		if !KnownForPictures(model) {
-			return never
-		}
-		inline := inlinePicture("image/png", "image/jpeg", "image/webp", "image/gif")
-		return func(url string) bool { return strings.HasPrefix(url, "https://") || inline(url) }
-	}
-	switch {
-	case req.TranslatedFrom == "anthropic":
-		return nil // refused before
-	case route == RouteMessages || route == RouteMiniMax || route == RouteBedrock && strings.HasPrefix(model[strings.LastIndex(model, "/")+1:], "anthropic."):
-		// https://platform.claude.com/docs/en/build-with-claude/vision
-		if !strings.Contains(model, "claude") && !KnownForPictures(model) {
-			return never
-		}
-	case req.TranslatedFrom == "" && route != RouteGemini:
-		return nil // a chat client's own
-	case route == RouteBedrock:
-		// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ToolResultContentBlock.html
-		if !BedrockTakesResultStatus(req.Model) {
-			return never
-		}
-	case route == RouteGemini:
-		// https://ai.google.dev/gemini-api/docs/function-calling
-		if !strings.Contains(model, "gemini-") {
-			return never
-		}
-		return inlinePicture("image/png", "image/jpeg", "image/webp")
-	}
-	return inlinePicture("image/png", "image/jpeg", "image/webp", "image/gif")
-}
+// BedrockConverse reports whether Bedrock is asked for a model through its Converse
+// API, and not with the body of Claude's own. Package bedrock, which decides it,
+// sets it.
+var BedrockConverse = func(model string) bool { return true }
 
 // KnownForPictures reports whether the catalogue or the model's own name says
 // that it takes pictures. Command A+ is not in the catalogue yet.
@@ -110,12 +28,306 @@ func KnownForPictures(model string) bool {
 	return TakesPictures(model) || strings.Contains(model, "vision") || strings.Contains(model, "command-a-plus")
 }
 
-// inlinePicture takes a picture that the request carries itself, of these types
-// and not too large. One behind an address can turn out to be neither.
-func inlinePicture(types ...string) func(string) bool {
-	return func(url string) bool {
-		head, data, ok := strings.Cut(url, ";base64,")
-		mediaType, isData := strings.CutPrefix(strings.ToLower(head), "data:")
-		return ok && isData && slices.Contains(types, mediaType) && len(data)/4*3 <= maxResultPicture
+// MessagesFor is req's messages as a provider on route is sent them. Pictures and
+// files that were left out without a word before the gateway sent them go only
+// where the provider is known to take such a one, and never in the second form of an
+// attempt (added_parts.go); the same holds for the mark of a tool that failed. The
+// answer names what stays behind (OmittedParams). Anything that the gateway always
+// sent, or for which it refused the request itself, goes on, and the provider
+// decides.
+func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
+	messages := withoutParts(req, addedMedia(route, req))
+	failed := func(m Message) bool { return m.IsError }
+	if takesErrorMark(route, req) || !slices.ContainsFunc(messages, failed) {
+		return messages
 	}
+	messages = slices.Clone(messages)
+	for i := range messages {
+		messages[i].IsError = false
+	}
+	return messages
+}
+
+// AddsParts reports whether req goes out on route with a picture, a file, a mark or a
+// setting that the gateway used to leave out. A schema has a rule of its own.
+func AddsParts(route ChatRoute, req *ChatCompletionRequest) bool {
+	before := *req
+	before.AsBefore = true
+	for _, kind := range []string{"image_url", "file"} {
+		if partsLeft(route, req, kind) < partsLeft(route, &before, kind) {
+			return true
+		}
+	}
+	for name, sent := range someSent[route] {
+		if name != "json_schema" && sent(req) && !sent(&before) {
+			return true
+		}
+	}
+	return takesErrorMark(route, req) && slices.ContainsFunc(req.Messages, func(m Message) bool { return m.IsError })
+}
+
+// ResultPicturesPart names the pictures in the function responses of a Gemini
+// client that were left out, as the translators name a field that has no place.
+const ResultPicturesPart = "image_unsupported"
+
+// WithoutResultPictures is req without the pictures in its tool results, or req
+// itself when there are none.
+func WithoutResultPictures(req *ChatCompletionRequest) *ChatCompletionRequest {
+	never := mediaRule{concerns: isResult, takes: func(part mediaPart) bool { return part.kind != "image_url" }}
+	if !never.leaves(req, "image_url") {
+		return req
+	}
+	without := *req
+	without.Messages = withoutParts(req, &never)
+	return &without
+}
+
+func isResult(m Message) bool { return m.Role == "tool" }
+
+// BedrockTakesResultStatus reports whether the model takes the status of a tool
+// result, and pictures in one, through Converse: Claude and Nova do.
+// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ToolResultBlock.html
+// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ToolResultContentBlock.html
+func BedrockTakesResultStatus(model string) bool {
+	return strings.Contains(model, "claude") || strings.Contains(model, "amazon.nova")
+}
+
+func takesErrorMark(route ChatRoute, req *ChatCompletionRequest) bool {
+	switch route {
+	case RouteMessages, RouteMiniMax, RouteGemini:
+		return !req.AsBefore
+	case RouteBedrock:
+		return !req.AsBefore && BedrockTakesResultStatus(strings.ToLower(req.Model))
+	}
+	return false
+}
+
+// mediaRule says which pictures and files of which messages a provider is sent.
+type mediaRule struct {
+	concerns func(Message) bool
+	takes    func(mediaPart) bool
+}
+
+func (r *mediaRule) leaves(req *ChatCompletionRequest, kind string) bool {
+	return r.count(req, kind) > 0
+}
+
+// count is how many parts of a kind stay behind.
+func (r *mediaRule) count(req *ChatCompletionRequest, kind string) (n int) {
+	if r == nil {
+		return 0
+	}
+	for _, m := range req.Messages {
+		if r.concerns(m) && HasMedia(m) {
+			for _, part := range m.media() {
+				if part.kind == kind && !r.takes(part) {
+					n++
+				}
+			}
+		}
+	}
+	return n
+}
+
+// partsLeft is how many parts of a kind route leaves out of req because they are of
+// a kind that it did not send before.
+func partsLeft(route ChatRoute, req *ChatCompletionRequest, kind string) int {
+	return addedMedia(route, req).count(req, kind)
+}
+
+// maxPicture is the largest picture that every provider here takes, as base64:
+// Bedrock says 3.75 MB for the picture itself, and so 5 MB for what is sent.
+const maxPicture = 5 << 20
+
+// addedMedia is the rule for the pictures and files that the gateway used to leave
+// out on route, or nil when req has none that count as such. It saves refused calls
+// and is no promise: when a provider refuses a request with one of them, the request
+// goes out once more without them all.
+func addedMedia(route ChatRoute, req *ChatCompletionRequest) *mediaRule {
+	model := strings.ToLower(req.Model)
+	converse := route == RouteBedrock && BedrockConverse(req.Model)
+	toClaude := route == RouteMessages || route == RouteMiniMax || route == RouteBedrock && !converse
+	rule := &mediaRule{concerns: isResult}
+	switch {
+	case route == RouteCohere: // the pictures of a user message were left out, too
+		rule.concerns = func(Message) bool { return true }
+	case req.TranslatedFrom == "anthropic": // refused
+		return nil
+	case req.TranslatedFrom == "" && !toClaude && route != RouteGemini: // sent as they came, or refused
+		return nil
+	}
+	if !slices.ContainsFunc(req.Messages, func(m Message) bool { return rule.concerns(m) && HasMedia(m) }) {
+		return nil
+	}
+	if req.AsBefore {
+		// Cohere has no place for a file, in either form.
+		rule.takes = func(part mediaPart) bool { return part.kind != "image_url" && route == RouteCohere }
+		return rule
+	}
+	limit := pictureLimit{types: []string{"image/png", "image/jpeg", "image/webp", "image/gif"}, side: 8000}
+	pictures := countPictures(req)
+	var takes bool
+	switch {
+	case route == RouteCohere:
+		// https://docs.cohere.com/docs/models and https://docs.cohere.com/docs/image-inputs
+		takes = KnownForPictures(model) && pictures <= 20
+	case toClaude:
+		// https://platform.claude.com/docs/en/build-with-claude/vision
+		takes = (strings.Contains(model, "claude") || KnownForPictures(model)) && pictures <= 100
+		if pictures > 20 {
+			limit.side = 3000
+		}
+	case converse:
+		// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Message.html
+		takes = BedrockTakesResultStatus(model) && pictures <= 20
+	case route == RouteGemini:
+		// https://ai.google.dev/gemini-api/docs/function-calling
+		takes = strings.Contains(model, "gemini-")
+		limit.types = limit.types[:3]
+	default: // the server asks whether the model takes pictures
+		takes = true
+	}
+	rule.takes = func(part mediaPart) bool { return part.kind != "image_url" || takes && limit.fits(part) }
+	return rule
+}
+
+// pictureLimit is what a provider takes of a picture that the request carries
+// itself. One behind an address can turn out to be anything.
+type pictureLimit struct {
+	types []string
+	side  int
+}
+
+func (l pictureLimit) fits(p mediaPart) bool {
+	return p.size > 0 && p.size <= maxPicture && slices.Contains(l.types, p.mediaType) && max(p.width, p.height) <= l.side
+}
+
+func countPictures(req *ChatCompletionRequest) (n int) {
+	for _, m := range req.Messages {
+		if HasMedia(m) {
+			for _, part := range m.ParsedContent().Parts {
+				if part.Type == "image_url" {
+					n++
+				}
+			}
+		}
+	}
+	return n
+}
+
+// HasMedia reports whether m has a picture, a file or a sound in it.
+func HasMedia(m Message) bool {
+	if len(m.Content) == 0 || m.Content[0] == '"' {
+		return false
+	}
+	return slices.ContainsFunc(m.ParsedContent().Parts, func(p ContentPartSummary) bool {
+		return p.Type == "image_url" || p.Type == "file" || p.Type == "input_audio"
+	})
+}
+
+func withoutParts(req *ChatCompletionRequest, rule *mediaRule) []Message {
+	if rule == nil {
+		return req.Messages
+	}
+	var messages []Message
+	for i, m := range req.Messages {
+		if !rule.concerns(m) || !HasMedia(m) {
+			continue
+		}
+		media := m.media()
+		var parts, kept []json.RawMessage
+		if json.Unmarshal(m.Content, &parts) != nil || len(parts) != len(media) {
+			continue
+		}
+		for j, part := range parts {
+			if media[j].kind == "" || rule.takes(media[j]) {
+				kept = append(kept, part)
+			}
+		}
+		if len(kept) == len(parts) {
+			continue
+		}
+		if messages == nil {
+			messages = slices.Clone(req.Messages)
+		}
+		messages[i].Content = joinedParts(kept, req.TranslatedFrom != "")
+	}
+	if messages == nil {
+		return req.Messages
+	}
+	return messages
+}
+
+// joinedParts is the content of a message with parts. A translated one was plain
+// text before it had pictures, and is again without them.
+func joinedParts(parts []json.RawMessage, translated bool) json.RawMessage {
+	var text struct{ Type, Text string }
+	if translated && len(parts) == 1 && json.Unmarshal(parts[0], &text) == nil && text.Type == "text" {
+		content, _ := json.Marshal(text.Text)
+		return content
+	}
+	content, _ := json.Marshal(slices.Concat([]json.RawMessage{}, parts)) // [] and not null
+	return content
+}
+
+// mediaPart is what the rules ask of a part of a message.
+type mediaPart struct {
+	kind string // the part's type, "" for a text
+	// Of a picture that the part carries itself: its type, as said and as its first
+	// bytes show, its length in base64, and its sides, 0 when they are not known.
+	mediaType           string
+	size, width, height int
+}
+
+// media is one entry for each part of m, read once for each content.
+func (m Message) media() []mediaPart {
+	parsed := m.ParsedContent()
+	parsed.mediaOnce.Do(func() { parsed.media = readMedia(m.Content) })
+	return parsed.media
+}
+
+func readMedia(content json.RawMessage) []mediaPart {
+	var parts []json.RawMessage
+	if json.Unmarshal(content, &parts) != nil {
+		return nil
+	}
+	media := make([]mediaPart, len(parts))
+	for i, raw := range parts {
+		var part struct {
+			Type     string          `json:"type"`
+			ImageURL json.RawMessage `json:"image_url"`
+		}
+		if json.Unmarshal(raw, &part) != nil {
+			continue
+		}
+		switch part.Type {
+		case "file", "input_audio":
+			media[i].kind = part.Type
+		case "image_url":
+			var picture struct {
+				URL string `json:"url"`
+			}
+			_ = json.Unmarshal(part.ImageURL, &picture)
+			media[i] = readPicture(picture.URL)
+		}
+	}
+	return media
+}
+
+func readPicture(url string) mediaPart {
+	part := mediaPart{kind: "image_url"}
+	head, data, ok := strings.Cut(url, ";base64,")
+	mediaType, isData := strings.CutPrefix(strings.ToLower(head), "data:")
+	if !ok || !isData {
+		return part
+	}
+	part.mediaType, part.size = mediaType, len(data)
+	start, _ := base64.StdEncoding.DecodeString(data[:min(len(data), 64)/4*4])
+	if found := http.DetectContentType(start); strings.HasPrefix(found, "image/") && found != strings.Replace(mediaType, "image/jpg", "image/jpeg", 1) {
+		part.mediaType = "" // it is not what it says, which Claude refuses
+	}
+	if config, _, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data))); err == nil {
+		part.width, part.height = config.Width, config.Height
+	}
+	return part
 }

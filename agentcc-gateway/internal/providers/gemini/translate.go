@@ -502,7 +502,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// tool_call_id), yet Gemini still needs functionResponse.Name to match the
 	// originating functionCall.Name. Hence the established id->name fallback.
 	toolCallNames := make(map[string]string)
-	messages, _ := models.PicturesFor(models.RouteGemini, req)
+	messages := models.MessagesFor(models.RouteGemini, req)
 	if !takesResultMedia(model) {
 		messages = common.PicturesAfterToolResults(messages)
 	}
@@ -619,7 +619,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 				if json.Unmarshal(schema, &schemaWrapper) == nil && len(schemaWrapper.Schema) > 0 {
 					schema = schemaWrapper.Schema
 				}
-				if genaifmt.FitsResponseSchema(schema) {
+				if req.AsBefore || genaifmt.FitsResponseSchema(schema) {
 					gc.ResponseSchema = schema
 				} else {
 					gc.ResponseJSONSchema = genaifmt.AnswerJSONSchema(schema)

@@ -14,7 +14,7 @@ func TestStrictRunUnknownUsageCannotReopenCapacity(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			g, client, prefix := capComposedGateway(t)
 			cfg := g.tenants.Get("org-m")
-			limit := 0.05
+			limit := 0.2 // room for one call at the most it can cost, and not for two
 			cfg.Budgets.Agents = nil
 			cfg.Budgets.KeyIDs = nil
 			cfg.Routing.Agents.MaxRunUSD = &limit

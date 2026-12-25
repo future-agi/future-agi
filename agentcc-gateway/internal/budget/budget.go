@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"math"
@@ -25,7 +26,6 @@ type Tracker struct {
 	warnThreshold float64
 	defaultPeriod string
 	reserveMu     sync.Mutex
-	holdSeq       atomic.Uint64
 	maxCallTime   time.Duration // SetMaxCallTime
 
 	org   *levelBudget
@@ -59,6 +59,7 @@ type counter struct {
 	heldModel   map[string]float64
 	periodStart time.Time
 	requests    int64
+	doubts      Doubts // SeedDoubt
 }
 
 // Reservation represents an active in-flight pre-flight hold across one or more
@@ -345,7 +346,7 @@ func (t *Tracker) ReserveBudgetUsersRouted(ctx context.Context, team string, use
 	var durableHolds []durableHoldSpec
 	if dh, ok := t.durable.(GlobalBudgetHoldBackend); ok {
 		durableHolder = dh
-		holdID := fmt.Sprintf("bh-%d-%d", now.UnixNano(), t.holdSeq.Add(1))
+		holdID := "bh-" + rand.Text() // no other gateway on this ledger may have it
 		ttl := HoldTTL(ctx, t.maxCallTime)
 		for _, h := range holds {
 			k := h.key
@@ -786,6 +787,7 @@ func (c *counter) maybeReset(period string, now time.Time) {
 		c.totalSpend = 0
 		c.modelSpend = make(map[string]float64)
 		c.requests = 0
+		c.doubts = Doubts{}
 		c.periodStart = start
 	}
 }

@@ -38,6 +38,30 @@ func TestResponsesPromptCacheCostMatchesChatBridge(t *testing.T) {
 	}
 }
 
+// The counts of the answer are the provider's, and a count that it left out is not one.
+func TestResponsesUsageKeepsWhatWasReported(t *testing.T) {
+	for raw, want := range map[string]struct {
+		prompt, completion    bool
+		in, out, total, think int
+	}{
+		`{"input_tokens":1200,"output_tokens":400,"output_tokens_details":{"reasoning_tokens":398},"total_tokens":1600}`: {true, true, 1200, 400, 1600, 398},
+		`{"input_tokens":1200,"output_tokens":400}`:                   {true, true, 1200, 400, 1600, 0},
+		`{"input_tokens":1200,"output_tokens":0,"total_tokens":1200}`: {true, true, 1200, 0, 1200, 0},
+		`{"input_tokens":1200,"total_tokens":1600}`:                   {true, false, 1200, 0, 1600, 0},
+		`{"total_tokens":1600}`:                                       {false, false, 0, 0, 1600, 0},
+	} {
+		var u responsesUsage
+		if err := json.Unmarshal([]byte(raw), &u); err != nil {
+			t.Fatal(err)
+		}
+		got := u.toChat()
+		if got.HasPromptTokens() != want.prompt || got.HasCompletionTokens() != want.completion || got.PromptTokens != want.in ||
+			got.CompletionTokens != want.out || got.TotalTokens != want.total || got.CompletionDetails.ReasoningTokens != want.think {
+			t.Errorf("%s: %+v, reported %v and %v", raw, got, got.HasPromptTokens(), got.HasCompletionTokens())
+		}
+	}
+}
+
 // A tool-using request as the /v1/messages translator builds it: a system
 // prompt, a user turn with an image, an assistant tool call, its result, and a
 // follow-up.
@@ -86,6 +110,12 @@ func TestNeedsResponsesIgnoresTheHost(t *testing.T) {
 	}
 }
 
+func plainRequest(model string) *models.ChatCompletionRequest {
+	req := toolTurnRequest(model)
+	req.Tools = nil
+	return req
+}
+
 func TestChatNeedsResponses(t *testing.T) {
 	withTools := toolTurnRequest("gpt-5.6-terra")
 	noTools := toolTurnRequest("gpt-5.6-terra")
@@ -100,6 +130,8 @@ func TestChatNeedsResponses(t *testing.T) {
 		{"gpt-5.6 with tools on the official API", true, withTools, true},
 		{"the family name alone", true, toolTurnRequest("gpt-5.6"), true},
 		{"gpt-5.6 without tools stays on chat completions", true, noTools, false},
+		{"gpt-5.5-pro without tools is not on chat completions", true, plainRequest("gpt-5.5-pro"), true},
+		{"gpt-5.5-pro at another host stays there", false, plainRequest("gpt-5.5-pro"), false},
 		{"gpt-5.5 takes tools on chat completions", true, toolTurnRequest("gpt-5.5"), false},
 		{"a longer version number is another family", true, toolTurnRequest("gpt-5.60"), false},
 		{"another OpenAI-format upstream may not serve /v1/responses", false, withTools, false},

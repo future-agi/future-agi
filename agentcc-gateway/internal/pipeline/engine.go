@@ -167,6 +167,7 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
 	}
+	models.LeaveBodyLine(ctx)
 	attachInspection(ctx, rc)
 	// Make the authoritative request context available to plugins without
 	// copying correlation fields into client-visible metadata or changing the

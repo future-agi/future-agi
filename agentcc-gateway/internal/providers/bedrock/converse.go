@@ -9,12 +9,37 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
+
+func init() {
+	models.BedrockConverse = func(model string) bool { return usesConverse(askedModelID(model)) }
+}
+
+// usesConverse reports whether modelID is asked through Bedrock's Converse
+// API, whose body is the same for every family of models. InvokeModel takes the
+// body of the model's own maker, and the one this adapter writes is Claude's,
+// so every other family that Bedrock has goes to Converse, whatever region its id
+// begins with (amazon.nova-pro-v1:0, apac.amazon.nova-pro-v1:0,
+// openai.gpt-oss-120b-1:0). The inference profiles go there for every family.
+func usesConverse(modelID string) bool {
+	if isInferenceProfile(modelID) {
+		return true
+	}
+	return otherFamilyID.MatchString(modelID)
+}
+
+// otherFamilyID is Bedrock's own id of a model that writes text and is not Claude,
+// "[<region>.]<maker>.<model>". An entry can name its models freely (my.model,
+// prod.claude-sonnet-4-5), so only the makers that Bedrock has count. The name of
+// any other says nothing about the family, and it is asked as a Claude is.
+var otherFamilyID = regexp.MustCompile(`^(?:(?:[a-z]{2}(?:-gov)?|apac|global)\.)?` +
+	`(?:ai21|amazon|cohere|deepseek|google|meta|minimax|mistral|moonshot|moonshotai|nvidia|openai|qwen|writer|xai|zai)\.[a-z]`)
 
 func isInferenceProfile(modelID string) bool {
 	return strings.HasPrefix(modelID, "arn:") ||
@@ -146,7 +171,7 @@ type converseUsage struct {
 }
 
 func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, string) {
-	modelID := resolveModelName(req.Model)
+	modelID := askedModelID(req.Model)
 	cr := &converseRequest{}
 
 	cfg := converseInference{Temperature: req.Temperature, TopP: req.TopP}
@@ -171,15 +196,13 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	}
 	cr.InferenceConfig = cfg
 
-	messages, _ := models.PicturesFor(models.RouteBedrock, req)
-	for _, msg := range messages {
+	for _, msg := range models.MessagesFor(models.RouteBedrock, req) {
 		if msg.Role == "system" {
 			if text := extractTextContent(msg.Content); text != "" {
 				cr.System = append(cr.System, converseSystemMsg{Text: text})
 			}
 			continue
 		}
-		msg.IsError = msg.IsError && models.BedrockTakesResultStatus(modelID)
 		cm := buildConverseMessage(msg)
 
 		// Bedrock Converse API requires alternating user/assistant roles.
@@ -721,29 +744,29 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 // `additionalProperties: false` to every `object` node that lacks it. Bedrock's
 // Converse API rejects object schemas missing this field. Callers ship
 // OpenAI-shape json_schema (where the field is optional) and we normalize here.
-func ensureObjectAdditionalPropertiesFalse(schema json.RawMessage) json.RawMessage {
-	if len(schema) == 0 {
-		return schema
+func ensureObjectAdditionalPropertiesFalse(raw json.RawMessage) json.RawMessage {
+	if schema := models.ReadSchema(raw); schema != nil {
+		if !closeObjects(schema) {
+			return raw
+		}
+		return schema.JSON()
 	}
-	var node interface{}
-	if err := json.Unmarshal(schema, &node); err != nil {
-		return schema
+	// Larger or deeper than what is read with the order of its fields.
+	var node any
+	if json.Unmarshal(raw, &node) != nil {
+		return raw
 	}
 	added := false
-	walked := walkSchemaAddObjectAP(node, &added)
-	if !added {
-		return schema // as it came, with the order of its fields
-	}
-	out, err := json.Marshal(walked)
-	if err != nil {
-		return schema
+	out, err := json.Marshal(walkSchemaAddObjectAP(node, &added))
+	if err != nil || !added {
+		return raw
 	}
 	return out
 }
 
-func walkSchemaAddObjectAP(n interface{}, added *bool) interface{} {
+func walkSchemaAddObjectAP(n any, added *bool) any {
 	switch v := n.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		if t, ok := v["type"].(string); ok && t == "object" {
 			if _, has := v["additionalProperties"]; !has {
 				v["additionalProperties"] = false
@@ -753,13 +776,25 @@ func walkSchemaAddObjectAP(n interface{}, added *bool) interface{} {
 		for k, vv := range v {
 			v[k] = walkSchemaAddObjectAP(vv, added)
 		}
-		return v
-	case []interface{}:
+	case []any:
 		for i, x := range v {
 			v[i] = walkSchemaAddObjectAP(x, added)
 		}
-		return v
-	default:
-		return n
 	}
+	return n
+}
+
+func closeObjects(node *models.Value) (added bool) {
+	kind := node.Field("type")
+	if kind != nil && string(kind.Raw) == `"object"` && node.Field("additionalProperties") == nil {
+		node.Fields = append(node.Fields, models.Member{Name: "additionalProperties", Value: models.RawValue("false")})
+		added = true
+	}
+	for _, field := range node.Fields {
+		added = closeObjects(field.Value) || added
+	}
+	for _, item := range node.List {
+		added = closeObjects(item) || added
+	}
+	return added
 }

@@ -95,7 +95,7 @@ var formatInterfaces = map[string]InterfaceSet{
 	"gemini":    {IfaceChat: true, IfaceEmbeddings: true, IfaceImages: true, IfaceSpeech: true, IfaceGenAI: true},
 	"bedrock":   {IfaceChat: true},
 	"cohere":    {IfaceChat: true, IfaceEmbeddings: true, IfaceRerank: true},
-	"azure":     {IfaceChat: true, IfaceEmbeddings: true, IfaceImages: true, IfaceSpeech: true, IfaceTranscription: true},
+	"azure":     {IfaceChat: true, IfaceEmbeddings: true, IfaceImages: true, IfaceSpeech: true, IfaceTranscription: true, IfaceResponses: true},
 }
 
 // FormatInterfaces returns the interfaces an api_format's adapter

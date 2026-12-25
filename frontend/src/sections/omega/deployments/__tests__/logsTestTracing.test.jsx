@@ -319,7 +319,7 @@ describe("Tracing", () => {
     await openPage(live, "settings");
     expect(screen.getByRole("checkbox", { name: "Trace runs" })).toBeDisabled();
     expect(screen.getByTestId("tracing-card")).toHaveTextContent(
-      "Only workspace owners and admins can change this.",
+      "Only owners and admins of the organization can change this.",
     );
   });
 

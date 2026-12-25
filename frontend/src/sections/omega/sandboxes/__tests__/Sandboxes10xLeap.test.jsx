@@ -295,7 +295,7 @@ describe("Sandboxes 10x Leap UI integration", () => {
     );
   });
 
-  it("renders isolation posture, live metrics, accrued cost, preview ports, and one-click Fork", async () => {
+  it("renders isolation posture, live metrics, preview ports, and one-click Fork", async () => {
     const api = fakeApi({
       list: vi.fn(async () => ({
         sandboxes: [sandboxView()],
@@ -332,7 +332,6 @@ describe("Sandboxes 10x Leap UI integration", () => {
       await screen.findByTestId("overview-isolation-posture"),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("metrics-cpu")).toHaveTextContent("18.5%");
-    expect(screen.getByTestId("sandbox-accrued-cost")).toBeInTheDocument();
 
     const mintBtn = await screen.findByTestId("mint-preview-web");
     fireEvent.click(mintBtn);

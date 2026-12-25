@@ -132,6 +132,9 @@ func ownKeyGateway(t *testing.T, ctx context.Context, store *catalog.Store, mdb 
 	d := &wiringDeps{cfg: cfg, registry: registry, keyStore: keys, catalogStore: store, ctx: ctx}
 	d.seedInjected(mdb.Load)
 	d.prices = store.PriceLookup(d.prices)
+	cost := costplugin.New(true, mdb.Load, nil, nil)
+	cost.SetPricer(costplugin.NewPricer(mdb.Load, func() models.PriceLookup { return d.handlers.Deps().Prices }))
+	d.plugins = append(d.plugins, cost)
 	d.step = "agentbudget"
 	if err := initAgentBudget(d); err != nil {
 		t.Fatal(err)
@@ -140,7 +143,13 @@ func ownKeyGateway(t *testing.T, ctx context.Context, store *catalog.Store, mdb 
 	d.server = server.New(cfg, "", registry, pipeline.NewEngine(d.plugins...), keys, nil, nil, nil, mdb, nil, nil)
 	d.handlers = d.server.Handlers()
 	d.handlers.SetInjectedDeps(d.injected())
+	caps.UseModelFacts(ownKeyFacts)
 	return d, caps
+}
+
+// ownKeyFacts is a model on its maker's own API.
+func ownKeyFacts(*models.RequestContext, string, string) agentbudget.ModelFacts {
+	return agentbudget.ModelFacts{ID: "openai/gpt-5.5", Context: 1_050_000, MaxOutput: 128_000, KeepsLimit: true, RefusesLongPrompts: true}
 }
 
 func ownKeyCall(model string) *models.RequestContext {

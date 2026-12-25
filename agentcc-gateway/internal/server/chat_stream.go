@@ -833,7 +833,7 @@ func estimatedStreamUsage(rc *models.RequestContext, o *streamedOutput, budgeted
 	if (rc.Metadata["billing_mode"] != billingManaged && !budgetedKey) || rc.Request == nil {
 		return nil
 	}
-	return billing.EstimateUsage(rc.Request, o.chars)
+	return billing.EstimateUsage(rc.SentRequest(), o.chars)
 }
 
 // relayedStreamUsage is the estimate a stream that ended without the
@@ -861,7 +861,7 @@ func relayedStreamUsage(rc *models.RequestContext, reported *models.Usage, o *st
 	if reported != nil && !usageOnlyCarriesMedia(reported) && !reported.OutputPending() {
 		return nil
 	}
-	return billing.EstimateUsage(rc.Request, o.chars)
+	return billing.EstimateUsage(rc.SentRequest(), o.chars)
 }
 
 // usageOnlyCarriesMedia reports a usage object that exists only to carry

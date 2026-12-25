@@ -18,6 +18,7 @@ import {
   isValidPublicKeyPem,
 } from "../../api/deploymentSettingsApi";
 import { newIdempotencyKey } from "../../api/idempotency";
+import { useDeploymentLimits } from "../../lib/useDeploymentLimits";
 import {
   DangerButton,
   FeedbackBanners,
@@ -77,26 +78,67 @@ const isAlertLike = (input) => (rule) =>
         "minCalls",
       ]));
 
+const sameCheck = (one, other) =>
+  one.path === other.path &&
+  one.intervalSeconds === other.intervalSeconds &&
+  one.timeoutSeconds === other.timeoutSeconds;
+
+/** What a server does without a setting, where it does not say it itself. */
+const WITHOUT_SETTING = Object.freeze({
+  path: "/health",
+  intervalSeconds: 1,
+  timeoutSeconds: 120,
+});
+/** The server gives every start this long, however short the setting is. */
+const LEAST_START_SECONDS = 60;
+/** The longest wait the server takes as a setting. */
+const MOST_START_SECONDS = 1800;
+
+const fieldsOf = (check) => ({
+  path: check.path,
+  intervalSeconds: String(check.intervalSeconds),
+  timeoutSeconds: String(check.timeoutSeconds),
+});
+
 function HealthCheckCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
+  const { limits } = useDeploymentLimits();
   const existing = deployment.healthCheck || null;
-  const [path, setPath] = useState(existing?.path ?? "/health");
-  const [intervalSeconds, setIntervalSeconds] = useState(
-    String(existing?.intervalSeconds ?? 15),
-  );
-  const [timeoutSeconds, setTimeoutSeconds] = useState(
-    String(existing?.timeoutSeconds ?? 5),
-  );
+  // What the server does without a setting. Its wait is its own limit too: no
+  // setting makes it longer. An older server says neither.
+  const said = limits.healthCheck;
+  const initial = said ?? WITHOUT_SETTING;
+  const least = Math.min(LEAST_START_SECONDS, initial.timeoutSeconds);
+  const most = said
+    ? Math.min(MOST_START_SECONDS, said.timeoutSeconds)
+    : MOST_START_SECONDS;
+  const range = least === most ? `${least}s` : `${least}–${most}s`;
+  const shown = existing ?? initial;
+  // Only what a person typed is kept. Untouched, the fields show the setting,
+  // or what the server does without one, whenever that arrives.
+  const [typed, setTyped] = useState(null);
+  const fields = typed ?? fieldsOf(shown);
+  const { path, intervalSeconds, timeoutSeconds } = fields;
+  const type = (name) => (e) =>
+    setTyped({ ...fields, [name]: e.target.value });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  // Another setting was saved, here or by somebody else: it is shown.
   useEffect(() => {
-    const cur = deployment.healthCheck || null;
-    setPath(cur?.path ?? "/health");
-    setIntervalSeconds(String(cur?.intervalSeconds ?? 15));
-    setTimeoutSeconds(String(cur?.timeoutSeconds ?? 5));
-  }, [deployment.healthCheck, deployment.id]);
+    setTyped(null);
+  }, [
+    existing?.path,
+    existing?.intervalSeconds,
+    existing?.timeoutSeconds,
+    deployment.id,
+  ]);
+
+  const refuse = (reason) => {
+    setNotice("");
+    setError(reason);
+  };
 
   const handleSave = async (reset = false) => {
     if (typeof api?.updateHealthCheck !== "function") return;
@@ -105,7 +147,7 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
       const iv = Number(intervalSeconds);
       const to = Number(timeoutSeconds);
       if (!isValidHealthPath(path.trim())) {
-        setError(
+        refuse(
           "Health path must be a relative path starting with / (no query or .. segments).",
         );
         return;
@@ -115,10 +157,18 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
         iv < 1 ||
         iv > 60 ||
         !Number.isSafeInteger(to) ||
-        to < 1 ||
-        to > 1800
+        to < least
       ) {
-        setError("Interval must be 1–60s and timeout must be 1–1800s.");
+        refuse(
+          `Interval must be 1–60s, and the longest wait for a start ${range}: an agent that is ended before it can be up never comes up.`,
+        );
+        return;
+      }
+      // A longer wait that is saved already may stay: it does no harm.
+      if (to > most && to !== existing?.timeoutSeconds) {
+        refuse(
+          `The longest wait for a start is ${most} seconds${said ? " on this server" : ""}.`,
+        );
         return;
       }
       healthCheck = {
@@ -126,6 +176,16 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
         intervalSeconds: iv,
         timeoutSeconds: to,
       };
+      // These hold already, so saving them must change nothing.
+      if (!existing && sameCheck(healthCheck, initial)) {
+        setError("");
+        setNotice(
+          said
+            ? "Nothing to save: these values hold already."
+            : "These are the usual values; nothing was saved.",
+        );
+        return;
+      }
     }
     setSaving(true);
     setError("");
@@ -152,7 +212,7 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
   return (
     <SettingsCard
       title="Health check probe"
-      description="HTTP path, polling interval, and timeout used to verify replica readiness."
+      description="How a start is checked, for a new version, a restart and an agent that wakes up: the path that must answer, how often it is asked, and how long the whole start may take."
       testId="settings-health-check"
     >
       <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -160,7 +220,7 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
           size="small"
           label="Path"
           value={path}
-          onChange={(e) => setPath(e.target.value)}
+          onChange={type("path")}
           disabled={!canManage || saving}
           inputProps={{
             "data-testid": "health-check-path",
@@ -172,18 +232,23 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
           type="number"
           label="Interval (1–60s)"
           value={intervalSeconds}
-          onChange={(e) => setIntervalSeconds(e.target.value)}
+          onChange={type("intervalSeconds")}
           disabled={!canManage || saving}
           inputProps={{ min: 1, max: 60, "data-testid": "health-check-interval" }}
         />
         <TextField
           size="small"
           type="number"
-          label="Timeout (1–1800s)"
+          label={`Longest wait for a start (${range})`}
           value={timeoutSeconds}
-          onChange={(e) => setTimeoutSeconds(e.target.value)}
+          onChange={type("timeoutSeconds")}
           disabled={!canManage || saving}
-          inputProps={{ min: 1, max: 1800, "data-testid": "health-check-timeout" }}
+          inputProps={{
+            min: least,
+            max: most,
+            "data-testid": "health-check-timeout",
+          }}
+          sx={{ minWidth: 260 }}
         />
       </Box>
       <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -209,6 +274,30 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
           </Button>
         ) : null}
       </Box>
+      {existing && existing.timeoutSeconds < least && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="health-check-short"
+        >
+          The saved wait of {existing.timeoutSeconds} seconds is too short for a
+          start.{" "}
+          {said
+            ? `This server waits ${least} seconds all the same.`
+            : "A new version, and an agent that wakes up, may fail with it."}{" "}
+          Raise it, or reset to the defaults.
+        </Typography>
+      )}
+      {existing && existing.timeoutSeconds > most && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="health-check-long"
+        >
+          This server waits {most} seconds at most, also with the saved{" "}
+          {existing.timeoutSeconds}.
+        </Typography>
+      )}
       <FeedbackBanners error={error} notice={notice} testIdPrefix="health-check" />
     </SettingsCard>
   );
@@ -241,6 +330,7 @@ function AutoRollbackCard({ deployment, canManage, onUpdated }) {
     if (typeof api?.updateAutoRollback !== "function") return;
     const secs = Number(unhealthySecs);
     if (enabled && (!Number.isSafeInteger(secs) || secs < 60 || secs > 1800)) {
+      setNotice("");
       setError("Unhealthy duration must be an integer between 60 and 1800 seconds.");
       return;
     }
@@ -365,6 +455,7 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
     if (typeof api?.updateVerifiedImages !== "function") return;
     const trimmedPem = newKeyPem.trim();
     if (trimmedPem && !isValidPublicKeyPem(trimmedPem)) {
+      setNotice("");
       setError("Signing key must be a valid PEM PUBLIC KEY block.");
       return;
     }
@@ -426,6 +517,7 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
   const handleAddWaiver = async () => {
     if (typeof api?.createVulnerabilityWaiver !== "function") return;
     if (!waiverAdvisory.trim() || !waiverPkg.trim() || !waiverExpires || !waiverReason.trim()) {
+      setNotice("");
       setError("Advisory ID, package name, expiration date, and reason are required.");
       return;
     }
@@ -797,6 +889,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
       const win = Number(windowMinutes);
       const calls = Number(minCalls);
       if (!Number.isFinite(thr) || thr <= 0) {
+        setNotice("");
         setError("Alert threshold must be a positive number.");
         return;
       }

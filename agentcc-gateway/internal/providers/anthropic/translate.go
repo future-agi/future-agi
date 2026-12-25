@@ -195,7 +195,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	var systemStrings []string
 	var systemBlocks []anthropicContentBlock
 	hasSystemCacheControl := false
-	messages, _ := models.PicturesFor(models.RouteMessages, req)
+	messages := models.MessagesFor(models.RouteMessages, req)
 	for _, msg := range messages {
 		if msg.Role == "system" {
 			parts := extractTextParts(msg.Content)
