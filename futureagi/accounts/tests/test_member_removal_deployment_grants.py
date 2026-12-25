@@ -82,9 +82,7 @@ def test_member_removal_revokes_parent_and_other_owner_deployment_grants(
     other_grant_key = _make_key(
         org, ws, other_owner, name="Other Grant", gw_id="gw-grant-other"
     )
-    own_grant = _make_grant(
-        org, ws, parent_key, own_grant_key, deployment_id="dep-own"
-    )
+    own_grant = _make_grant(org, ws, parent_key, own_grant_key, deployment_id="dep-own")
     other_grant = _make_grant(
         org, ws, parent_key, other_grant_key, deployment_id="dep-other"
     )
