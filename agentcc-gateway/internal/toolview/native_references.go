@@ -27,7 +27,7 @@ func nativeReferences(protocol models.NativeProtocol, root *nativeNode, stays re
 		if root.field("toolChoice") != nil || root.field("toolConfig") != nil || root.field("tool_config") != nil {
 			return true
 		}
-		if choice := root.field("tool_choice"); choice != nil && nativeChoice(protocol, choice, functions) {
+		if choice := root.field("tool_choice"); choice != nil && nativeChoice(protocol, choice, stays) {
 			return true
 		}
 		if protocol == models.NativeMessages {
@@ -41,7 +41,7 @@ func nativeReferences(protocol models.NativeProtocol, root *nativeNode, stays re
 		if nativeSet(root.field("conversation")) {
 			return true // Its history is at the provider only.
 		}
-		if previous := root.field("previous_response_id"); nativeSet(previous) && !nativeStoredCalls(previous, functions, calls, stored) {
+		if previous := root.field("previous_response_id"); nativeSet(previous) && !nativeStoredCalls(previous, stays, calls, stored) {
 			return true
 		}
 		input := root.field("input")
@@ -61,15 +61,16 @@ func nativeReferences(protocol models.NativeProtocol, root *nativeNode, stays re
 					return true
 				}
 				return nativeContent(item.field("content"), protocol, stays, calls)
-			case "function_call":
+			case "function_call", "custom_tool_call":
 				rememberNativeCall(calls, item.field("call_id"))
 				return nativeUnresolvedFunction(item.field("name"), functions)
-			case "function_call_output":
+			case "function_call_output", "custom_tool_call_output":
 				return stays.namesRemoved(item) || !nativeResultOf(item.field("call_id"), item.field("output"), protocol, stays, calls)
 			case "reasoning":
 				return !nativeReasoningItem(item)
 			default:
-				return !stays.providerItem(item.field("type").str())
+				known, ok := stays.providerItem(item, calls)
+				return !known || !ok
 			}
 		})
 	case models.NativeGenAI:
@@ -199,7 +200,7 @@ func nativeSet(n *nativeNode) bool { return n != nil && n.kind != 'n' }
 // nativeStoredCalls adds the calls of the stored response that previous names to
 // calls: those to a tool that stays. It is false for a response that the gateway does
 // not have.
-func nativeStoredCalls(previous *nativeNode, functions, calls map[string]bool, stored func(id string) []byte) bool {
+func nativeStoredCalls(previous *nativeNode, stays retained, calls map[string]bool, stored func(id string) []byte) bool {
 	if previous.str() == "" || stored == nil {
 		return false
 	}
@@ -208,8 +209,15 @@ func nativeStoredCalls(previous *nativeNode, functions, calls map[string]bool, s
 		return false
 	}
 	return !nativeSequence(response.field("output"), false, func(item *nativeNode) bool {
-		if item.field("type").str() == "function_call" && !nativeUnresolvedFunction(item.field("name"), functions) {
-			rememberNativeCall(calls, item.field("call_id"))
+		switch item.field("type").str() {
+		case "function_call", "custom_tool_call":
+			if !nativeUnresolvedFunction(item.field("name"), stays.functions) {
+				rememberNativeCall(calls, item.field("call_id"))
+			}
+		case "mcp_approval_request":
+			if !stays.removed["mcp:"+item.field("server_label").str()] {
+				rememberNativeCall(calls, item.field("id"))
+			}
 		}
 		return false
 	})
@@ -253,7 +261,8 @@ func nativeOnlyFields(n *nativeNode, allowed ...string) bool {
 	return true
 }
 
-func nativeChoice(protocol models.NativeProtocol, choice *nativeNode, functions map[string]bool) bool {
+func nativeChoice(protocol models.NativeProtocol, choice *nativeNode, stays retained) bool {
+	functions := stays.functions
 	if protocol == models.NativeResponses {
 		if choice.kind == '"' {
 			// A retained Function can satisfy the required tool-call obligation.
@@ -262,7 +271,13 @@ func nativeChoice(protocol models.NativeProtocol, choice *nativeNode, functions 
 			}
 			return choice.text != "auto" && choice.text != "none"
 		}
-		return !nativeOnlyFields(choice, "type", "name") || choice.field("type").str() != "function" || nativeUnresolvedFunction(choice.field("name"), functions)
+		switch choice.field("type").str() {
+		case "function", "custom":
+			return !nativeOnlyFields(choice, "type", "name") || nativeUnresolvedFunction(choice.field("name"), functions)
+		case "mcp":
+			return !nativeOnlyFields(choice, "type", "server_label", "name") || !stays.builtins["mcp:"+choice.field("server_label").str()]
+		}
+		return true
 	}
 	if !nativeOnlyFields(choice, "type", "name", "disable_parallel_tool_use") {
 		return true

@@ -172,7 +172,7 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			if d.Kind() == toolview.Unknown {
 				return nativePolicyError()
 			}
-			ref := toolRef{name: d.PolicyName(), builtin: d.Kind() != toolview.Function}
+			ref := toolRef{name: d.PolicyName(), builtin: d.Kind() != toolview.Function, group: d.Group()}
 			if e.enabled && p.denied(e, ref) {
 				if e.action == "reject" || required.Required {
 					return models.ErrForbidden("native tool is not allowed by policy")

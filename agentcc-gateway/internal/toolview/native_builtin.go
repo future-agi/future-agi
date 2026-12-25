@@ -61,8 +61,8 @@ func nativeBuiltinIdentity(protocol models.NativeProtocol, tool *nativeNode) (st
 // that it takes out.
 type retained struct {
 	functions map[string]bool // by name
-	builtins  map[string]bool // the provider's own tools, by policy name
-	removed   map[string]bool
+	builtins  map[string]bool // the provider's own tools and MCP servers, by policy name
+	removed   map[string]bool // both, by policy name
 }
 
 // namesRemoved reports whether a result says that it comes from a tool that goes.
@@ -92,23 +92,54 @@ var responsesProviderItems = map[string][]string{
 	"image_generation_call": {"image_generation"},
 }
 
-// providerItem reports whether typ is the item of a tool of OpenAI's own that stays.
-func (r retained) providerItem(typ string) bool {
-	return slices.ContainsFunc(responsesProviderItems[typ], func(tool string) bool { return r.builtins[tool] })
+// makesItem reports whether a tool of OpenAI's own that goes makes the item typ.
+func (r retained) makesItem(typ string) bool {
+	return slices.ContainsFunc(responsesProviderItems[typ], func(tool string) bool { return r.removed[tool] })
 }
 
-// providerBlock says of a block of a message whether it is a call of a tool that
-// Anthropic runs, or its result (known), and whether it can stay (ok): the tool, or
-// the MCP server, stays, and a result comes after its call.
+// makesCall reports whether a tool of Anthropic's own that goes makes calls named name.
+func (r retained) makesCall(name string) bool {
+	for tool, calls := range messagesProviderCalls {
+		if r.removed[tool] && slices.Contains(calls, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// providerItem says of an item of the Responses API whether it is one of a tool that
+// the provider runs, or of the provider's own (known), and whether it can stay (ok). It
+// can unless its tool, or its MCP server, goes: one that the request does not offer any
+// more is no reason to refuse. An answer to a question whether a server may be called
+// needs the question.
+func (r retained) providerItem(item *nativeNode, calls map[string]bool) (known, ok bool) {
+	server := "mcp:" + item.field("server_label").str()
+	switch typ := item.field("type").str(); typ {
+	case "mcp_list_tools", "mcp_call":
+		return true, !r.removed[server]
+	case "mcp_approval_request":
+		rememberNativeCall(calls, item.field("id"))
+		return true, !r.removed[server]
+	case "mcp_approval_response":
+		id := item.field("approval_request_id")
+		return true, nativeCallID(id) && calls[id.text]
+	case "compaction", "compaction_trigger": // what was said before, sealed by the provider
+		return true, true
+	default:
+		return responsesProviderItems[typ] != nil, !r.makesItem(typ)
+	}
+}
+
+// providerBlock is providerItem for a block of a message. A result comes after its call.
 func (r retained) providerBlock(part *nativeNode, calls map[string]bool) (known, ok bool) {
 	typ, id := part.field("type").str(), part.field("tool_use_id")
 	switch typ {
 	case "server_tool_use":
 		rememberNativeCall(calls, part.field("id"))
-		return true, r.makesCall(part.field("name").str()) && !nativeReferenceFields(part)
+		return true, !r.makesCall(part.field("name").str()) && !nativeReferenceFields(part)
 	case "mcp_tool_use":
 		rememberNativeCall(calls, part.field("id"))
-		return true, r.builtins["mcp:"+part.field("server_name").str()] && !nativeReferenceFields(part)
+		return true, !r.removed["mcp:"+part.field("server_name").str()] && !nativeReferenceFields(part)
 	case "mcp_tool_result":
 		return true, !nativeOtherReferenceFields(part) && !r.namesRemoved(part) &&
 			nativeResultOf(id, part.field("content"), models.NativeMessages, r, calls)
@@ -117,20 +148,11 @@ func (r retained) providerBlock(part *nativeNode, calls map[string]bool) (known,
 	if !result {
 		return false, false
 	}
-	return true, r.makesCall(name) && !nativeOtherReferenceFields(part) && !r.namesRemoved(part) &&
+	return true, !r.makesCall(name) && !nativeOtherReferenceFields(part) && !r.namesRemoved(part) &&
 		nativeCallID(id) && calls[id.text] && !nativeSequence(part.field("content"), true, func(found *nativeNode) bool {
 		// What the tool found, or the error: web_search_result, web_search_tool_result_error.
-		return nativeReferenceFields(found) || !strings.HasPrefix(found.field("type").str(), name+"_")
+		// A search for tools names them.
+		return nativeReferenceFields(found) || !strings.HasPrefix(found.field("type").str(), name+"_") ||
+			nativeSequence(found.field("tool_references"), false, r.namesRemoved)
 	})
-}
-
-// makesCall reports whether a tool of Anthropic's own that stays makes calls named
-// name.
-func (r retained) makesCall(name string) bool {
-	for tool, calls := range messagesProviderCalls {
-		if r.builtins[tool] && slices.Contains(calls, name) {
-			return true
-		}
-	}
-	return false
 }

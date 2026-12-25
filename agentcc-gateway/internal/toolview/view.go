@@ -22,6 +22,7 @@ const (
 type Descriptor struct {
 	id         ToolID
 	policyName string
+	group      string
 	kind       Kind
 }
 type Snapshot struct {
@@ -85,7 +86,11 @@ func (r *NativeRequest) rebuild(body []byte) {
 func (d Descriptor) ID() ToolID         { return d.id }
 func (d Descriptor) PolicyName() string { return d.policyName }
 func (d Descriptor) Kind() Kind         { return d.kind }
-func (s Snapshot) Len() int             { return len(s.tools) }
+
+// Group is the type of a tool that has a name of its own beside it, "" for none: a
+// policy that names the type covers every such tool, as on chat.
+func (d Descriptor) Group() string { return d.group }
+func (s Snapshot) Len() int        { return len(s.tools) }
 func (s Snapshot) Tool(i int) (Descriptor, bool) {
 	if i < 0 || i >= len(s.tools) {
 		return Descriptor{}, false

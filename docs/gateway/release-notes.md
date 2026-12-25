@@ -1092,20 +1092,29 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   that a tool search found, and reasoning with empty fields sent as `null`.
 - A result is refused, as before, when its call is neither in the request nor in that
   response, and so is the result of a call of a tool that the policy takes out.
-- These are still refused, as before: a `conversation`, which only the provider knows;
-  the calls of custom tools and MCP tools and the compaction items of the Responses API;
-  a version of a provider's tool that the gateway does not know; the calls of a
-  provider's tool that the request no longer offers; and a background response that was
-  not read yet. **What to do** there: leave the forbidden tool out of the request.
+- With a tool policy, a request over `/v1/responses` that offered a custom tool (such as
+  `apply_patch` of a coding agent) or an MCP server was refused as a whole. Both are
+  read now, with their calls, the questions whether a server may be called, and the
+  compaction items. A list names a custom tool by its own name or all of them by
+  `custom`, and a server by `mcp:<server_label>` or all of them by `mcp`.
+- The calls of a provider's tool or an MCP server that the request no longer offers are
+  no reason to refuse it.
+- These are still refused, as before: a `conversation`, which only the provider knows; a
+  tool of another type, or a version of a provider's tool, that the gateway does not
+  know; and a background response that was not read yet. **What to do** there: leave the
+  forbidden tool out of the request.
 
 **Who notices:** organizations with a tool policy that takes tools out. **What
-to do:** nothing.
+to do:** nothing. With a list of allowed tools, name the custom tools and MCP servers of
+your agents in it; the others are taken out.
 
 Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
 `TestNativeStripReadsTheCallsOfTheProvidersOwnTools`,
 `TestNativeStripReadsTheCallsOfTheStoredResponse`,
 `TestNativeStripTakesEveryDocumentedFieldOfAResult`,
-`TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`.
+`TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`,
+`TestNativeStripReadsWhatACodingAgentKeeps`,
+`TestPolicyNamesCustomToolsAndMCPServersOfResponses`.
 
 ### The action `redact` applies on every route
 
