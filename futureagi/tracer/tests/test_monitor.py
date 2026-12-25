@@ -8,6 +8,7 @@ import os
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -19,6 +20,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.constants.levels import Level
+from tfc.ee_gating import FeatureUnavailable
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
 from tracer.models.project import Project
@@ -322,6 +324,85 @@ class TestUserAlertMonitorCreateAPI:
         assert not UserAlertMonitor.no_workspace_objects.filter(
             name="Cross Workspace Alert"
         ).exists()
+
+    def test_create_monitor_limit_counts_monitors_in_other_workspaces(
+        self, auth_client, organization, user, observe_project
+    ):
+        """Org monitor plan check counts monitors across all workspaces."""
+        create_other_workspace_project_and_monitor(organization, user)
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 1:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch(
+            "tracer.views.monitor.check_ee_can_create", side_effect=_enforce_limit
+        ):
+            response = auth_client.post(
+                "/tracer/user-alerts/",
+                {
+                    "project": str(observe_project.id),
+                    "name": "Default Workspace Limit Alert",
+                    "metric_type": "count_of_errors",
+                    "threshold_operator": "greater_than",
+                    "threshold_type": "static",
+                    "critical_threshold_value": 0.15,
+                    "alert_frequency": 60,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [1]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ).count()
+            == 1
+        )
+
+    def test_create_monitor_limit_from_non_default_workspace_counts_org_wide(
+        self, auth_client, organization, user, user_alert_monitor
+    ):
+        """Creating from a non-default workspace counts monitors in all workspaces."""
+        other_workspace, other_project, _ = create_other_workspace_project_and_monitor(
+            organization, user
+        )
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 2:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch(
+            "tracer.views.monitor.check_ee_can_create", side_effect=_enforce_limit
+        ):
+            response = auth_client.post(
+                "/tracer/user-alerts/",
+                {
+                    "project": str(other_project.id),
+                    "name": "Non Default Workspace Limit Alert",
+                    "metric_type": "count_of_errors",
+                    "threshold_operator": "greater_than",
+                    "threshold_type": "static",
+                    "critical_threshold_value": 0.15,
+                    "alert_frequency": 60,
+                },
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(other_workspace.id),
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [2]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ).count()
+            == 2
+        )
 
     @pytest.mark.requires_ee
     def test_create_monitor_with_slack_config(self, auth_client, observe_project):
