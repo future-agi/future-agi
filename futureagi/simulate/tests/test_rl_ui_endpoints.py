@@ -1123,6 +1123,56 @@ def test_compare_calls_first_against_last_whatever_a_run_between_them_names(
     for runs in ((between, first, last), (first, last, between)):
         assert compare(*runs)["headline"]["training"]["verdict"] is None
 
+    # The same holds for held-out: each run gets a result scored as its training was.
+    for run, version, rewards in (
+        (first, "futureagi.reward.v2", (0.0, 0.0, 0.0)),
+        (between, "futureagi.reward.v3", (1.0,)),
+        (last, "futureagi.reward.v2", (1.0, 1.0, 1.0)),
+    ):
+        evaluation = RlEvaluation.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            mode=RlEvaluation.Mode.POLICY_ONLY,
+            state=RlEvaluation.State.COMPLETED,
+            checkpoint_id="ckpt-1",
+            env_name="retail",
+            locked_version=lock,
+            target_key=f"lock:{lock.id}",
+            api_key=key,
+            policy_base_url="https://checkpoint.example.com/v1",
+            trials=1,
+            test_tasks=len(rewards),
+            total=len(rewards),
+            graded=len(rewards),
+            passed=int(sum(rewards)),
+            failed=len(rewards) - int(sum(rewards)),
+            training_run=run,
+            request_digest=f"between-{run.name}",
+        )
+        for reward in rewards:
+            session = _make_session(
+                lock,
+                api_key=key,
+                training_run=run,
+                reward=reward,
+                split="test",
+                test_evaluation=evaluation,
+            )
+            RlSession.no_workspace_objects.filter(id=session.id).update(
+                grading={**(session.grading or {}), "reward_definition": version}
+            )
+
+    def held_out_call(*runs):
+        headline = compare(*runs)["headline"]
+        assert headline["basis"] == "held_out"
+        return headline["delta"], headline["verdict"], headline["verdict_reason"]
+
+    assert held_out_call(first, last) == (1.0, "improved", None)
+    assert held_out_call(first, between, last) == (1.0, "improved", None)
+    assert compare(first, between, last)["reward_versions_differ"] is True
+    for runs in ((between, first, last), (first, last, between)):
+        assert held_out_call(*runs)[1:] == (None, "reward_versions_differ")
+
 
 def test_compare_names_the_reward_versions_each_run_was_scored_with(
     signed_in_client, user, lock
