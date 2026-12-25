@@ -23,6 +23,7 @@ import { envTooLargeCopy } from "../lib/envSize";
 import { isBusy, shortDigest } from "../lib/format";
 import { startWaitWords } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
+import { traceRuleOf } from "../lib/observeState";
 import { redeployChanges } from "../lib/redeploy";
 import { replicaFilesNote } from "../lib/replicaFiles";
 import { normalizeScaling, tracesProjectOf } from "../lib/scalingTracing";
@@ -160,7 +161,9 @@ export function DeployReview({
             <Box component="span" sx={mono}>
               {project}
             </Box>
-            {` · ${contentWords(tracing)}`}
+            {traceRuleOf(settings.base)?.noContent
+              ? " · without inputs and outputs, which this server keeps out"
+              : ` · ${contentWords(tracing)}`}
           </>
         ) : (
           "Off"

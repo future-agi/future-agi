@@ -314,6 +314,57 @@ describe("Tracing", () => {
     expect(await screen.findByTestId("tracing-card")).toHaveTextContent(text);
   });
 
+  const CONTENT = "Keep what was asked and answered in the traces";
+  const ruled = (contentRule, observe = {}) => ({
+    ...live,
+    observe: { ...live.observe, ...observe, contentRule },
+  });
+
+  it("says that the server keeps texts out of the traces, and keeps the stored choice", async () => {
+    const deployment = ruled({ content: false, masked: true });
+    expect(deployment.observe.captureContent).toBe(true);
+    const client = await openPage(deployment, "settings", {
+      updateTracing: vi.fn(async () => deployment),
+    });
+    expect(screen.getByTestId("tracing-rule")).toHaveTextContent(
+      "keeps what was asked and answered out of this workspace's traces, whatever you choose here",
+    );
+    const content = screen.getByRole("checkbox", { name: CONTENT });
+    expect(content).not.toBeChecked();
+    expect(content).toBeDisabled();
+    // Nothing was chosen, so there is nothing to save.
+    expect(screen.getByTestId("tracing-save")).toBeDisabled();
+    await change("Trace runs");
+    await userEvent.click(screen.getByTestId("tracing-save"));
+    expect(client.updateTracing).toHaveBeenCalledWith(live.id, {
+      enabled: false,
+      captureContent: false,
+      expectedRevision: 1,
+    });
+  });
+
+  it("says that personal data in the traces is replaced", async () => {
+    await openPage(ruled({ content: true, masked: true }), "settings");
+    expect(screen.getByTestId("tracing-rule")).toHaveTextContent(
+      "Email addresses, phone numbers, card numbers and API keys in traces are replaced",
+    );
+    expect(screen.getByRole("checkbox", { name: CONTENT })).toBeEnabled();
+  });
+
+  it.each([
+    [
+      "the server leaves the texts as they are",
+      { content: true, masked: false },
+    ],
+    ["nothing is sent anywhere", null],
+    ["an older server does not say it", undefined],
+  ])("names no rule when %s", async (_, contentRule) => {
+    await openPage(ruled(contentRule), "settings");
+    expect(screen.getByTestId("tracing-card")).toBeInTheDocument();
+    expect(screen.queryByTestId("tracing-rule")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: CONTENT })).toBeChecked();
+  });
+
   it("tells a member before the change that it is not theirs to make", async () => {
     person.role = "Member";
     await openPage(live, "settings");

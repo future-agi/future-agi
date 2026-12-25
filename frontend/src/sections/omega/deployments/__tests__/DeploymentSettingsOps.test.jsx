@@ -417,6 +417,9 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
 
     // Auto-rollback
     await userEvent.click(screen.getByTestId("auto-rollback-toggle"));
+    expect(screen.getByTestId("settings-auto-rollback")).toHaveTextContent(
+      "Counts while no copy of the version answers. Without a public address the first copy alone counts.",
+    );
     await userEvent.click(screen.getByTestId("auto-rollback-save"));
     await waitFor(() => expect(api.updateAutoRollback).toHaveBeenCalledTimes(1));
 

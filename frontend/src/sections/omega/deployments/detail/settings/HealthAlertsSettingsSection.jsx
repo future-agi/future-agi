@@ -387,6 +387,7 @@ function AutoRollbackCard({ deployment, canManage, onUpdated }) {
           onChange={(e) => setUnhealthySecs(e.target.value)}
           disabled={!canManage || saving}
           inputProps={{ min: 60, max: 1800, "data-testid": "auto-rollback-seconds" }}
+          helperText="Counts while no copy of the version answers. Without a public address the first copy alone counts."
           sx={{ maxWidth: 260 }}
         />
       ) : null}

@@ -99,6 +99,27 @@ export function traceTargetText(deployment) {
   return "This server sends no traces to Observe, so this setting has no effect until an administrator connects it.";
 }
 
+/**
+ * What the administrator of the server lets pass of this workspace's traces,
+ * whatever the setting of the deployment says: null when there is nothing to
+ * say of it, or an older server does not say it.
+ */
+export function traceRuleOf(deployment) {
+  const rule = deployment?.observe?.contentRule;
+  if (!rule) return null;
+  if (rule.content === false)
+    return {
+      noContent: true,
+      text: "The administrator of this server keeps what was asked and answered out of this workspace's traces, whatever you choose here. They show the steps, their names, times and token counts.",
+    };
+  return rule.masked === true
+    ? {
+        noContent: false,
+        text: "Email addresses, phone numbers, card numbers and API keys in traces are replaced before they are sent, for example with [email].",
+      }
+    : null;
+}
+
 /** -> {state, projectId, projectName, reason} */
 export function tracingStateOf(deployment) {
   const observe = deployment?.observe;
