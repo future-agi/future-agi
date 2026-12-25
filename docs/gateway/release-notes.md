@@ -767,17 +767,21 @@ Proof: `TestChatCallIsTheSameInEverySpelling`,
   the same way.
 - A check that redacts or masks changes the text only. The part keeps its type,
   its other fields and their order.
-- PII detection with `keep_non_text_parts` off removes a part that holds an
-  image, audio, a video or a file, as before.
+- On the Responses and Assistants routes, a masking match can run into the text
+  of an image, file or audio part. The rewritten text is then in the first part
+  of the match, and the other part stays with an empty text.
+- PII detection with `keep_non_text_parts` off keeps strings, parts of a text
+  type, and parts with no type that hold a text. Parts of any other type go, as
+  before.
 
 Proof: `TestChecksReadTheTextOfEveryPart`, `TestEveryTextOfAPartIsRead`,
-`TestRemediationKeepsTheFormOfAPart`, `TestAnswerWithARepeatedFieldIsCheckedWhole`.
+`TestRemediationKeepsTheFormOfAPart`, `TestAnswerWithARepeatedFieldIsCheckedWhole`,
+`TestMaskOfTheTextOfAMediaPart`, `TestShapeRulesJudgeTheTextPartsOfAnAnswer`.
 
 **Who notices:** organizations with guardrail checks on chat messages. The text
 of refusals and of other part types is checked in answers too, so a check can
-block or rewrite such an answer. On the Responses and Assistants routes, a call
-is refused when a masking match runs from one part into the text of an image,
-file or audio part, because the rewrite cannot be written there.
+block or rewrite such an answer. Rules on an answer's length and format judge
+its text parts, as before.
 **What to do:** nothing.
 
 ### The guardrails of a voice session last as long as the session
