@@ -196,16 +196,27 @@ func countJSONItems(data []byte) int {
 const unreadRoom = 1000
 
 // unmarshalList is json.Unmarshal into a list that gets its size first. A list
-// that grows while it is read exists twice each time it grows.
-func unmarshalList[T any](data []byte, list *[]T) error {
+// that grows while it is read exists twice each time it grows. checked says that
+// each item is known to be readable. Without it a list inside a list that is
+// itself read twice would be read once more each time.
+func unmarshalList[T any](data []byte, list *[]T, checked bool) error {
 	n := countJSONItems(data)
-	if n > unreadRoom && !readableItems[T](data) {
+	if n > unreadRoom && !checked && !readableItems[T](data) {
 		n = 0
 	}
 	if n > 0 && *list == nil {
 		*list = make([]T, 0, n)
 	}
 	return json.Unmarshal(data, list)
+}
+
+// checkList is the error of json.Unmarshal into a []T, without the list.
+func checkList[T any](data []byte) error {
+	if countJSONItems(data) > 0 && readableItems[T](data) {
+		return nil
+	}
+	var list []T
+	return json.Unmarshal(data, &list)
 }
 
 // readableItems says whether each item of the list in data can be read as a T.
@@ -302,7 +313,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "seed":
 			err = json.Unmarshal(v, &r.Seed)
 		case "tools":
-			err = unmarshalList(v, &r.Tools)
+			err = unmarshalList(v, &r.Tools, false)
 		case "tool_choice":
 			err = json.Unmarshal(v, &r.ToolChoice)
 		case "parallel_tool_calls":
@@ -384,12 +395,14 @@ func decodeMessages(raw json.RawMessage, msgs []Message, keep bool) ([]Message, 
 		return nil, false, json.Unmarshal(trimmed, &msgs)
 	}
 
+	checked := msgs != nil // Clone wrote raw itself
 	if msgs == nil && keep {
 		n := countJSONItems(trimmed)
 		if n > unreadRoom {
 			if _, _, err := decodeMessages(trimmed, nil, false); err != nil {
 				return nil, false, err
 			}
+			checked = true
 		}
 		msgs = make([]Message, 0, n)
 	}
@@ -420,6 +433,12 @@ func decodeMessages(raw json.RawMessage, msgs []Message, keep bool) ([]Message, 
 				}
 				fpos = skipJSONWS(elem, keyEnd)
 				fpos = skipJSONWS(elem, fpos+1) // skip ':'
+				if !keep {
+					switch k {
+					case "content", "thinking_blocks", "annotations", "reasoning_details", "images":
+						k = "" // kept as it came: no error, and nothing to copy
+					}
+				}
 				var valEnd int
 				if k == "content" {
 					walk.edits = walk.edits[:0]
@@ -440,7 +459,11 @@ func decodeMessages(raw json.RawMessage, msgs []Message, keep bool) ([]Message, 
 				case "name":
 					err = json.Unmarshal(val, &msg.Name)
 				case "tool_calls":
-					err = unmarshalList(val, &msg.ToolCalls)
+					if keep {
+						err = unmarshalList(val, &msg.ToolCalls, checked)
+					} else {
+						err = checkList[ToolCall](val)
+					}
 				case "function_call":
 					err = json.Unmarshal(val, &msg.FunctionCall)
 				case "tool_call_id":
