@@ -7359,6 +7359,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     (str(row.get("project_id") or project_id or ""), trace_id)
                 ),
             }
+            if not bounded_export:
+                # The session's id, as the root span stores it: what Topics
+                # keeps a session under. The customer's own name for it is the
+                # ``session.id`` attribute below. The CSV keeps its columns.
+                session = str(row.get("trace_session_id") or "")
+                entry["trace_session_id"] = (
+                    session if session and session != NIL_UUID else None
+                )
 
             # Add eval metrics
             trace_evals = eval_map.get(trace_id, {})

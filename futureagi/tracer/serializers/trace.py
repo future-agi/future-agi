@@ -499,6 +499,9 @@ class TraceListTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serialize
     model = _optional_char()
     provider = _optional_char()
     user_id = _optional_char()
+    # The session's id; the customer's own name for the session is the
+    # ``session.id`` attribute cell.
+    trace_session_id = _optional_char()
     cost = serializers.FloatField(required=False, allow_null=True)
     total_tokens = serializers.IntegerField(required=False, allow_null=True)
     prompt_tokens = serializers.IntegerField(required=False, allow_null=True)
