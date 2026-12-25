@@ -1,0 +1,242 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/cache"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/orgfactory"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+const oneTextKey = "sk-agentcc-one-text"
+
+// oneTextGateway is a gateway with a cache, two providers and an org's checks.
+// received keeps the bodies the providers get.
+type oneTextGateway struct {
+	srv      *Server
+	mu       sync.Mutex
+	received []string
+}
+
+func newOneTextGateway(t *testing.T, checks map[string]*tenant.GuardrailCheck) *oneTextGateway {
+	t.Helper()
+	g := &oneTextGateway{}
+	tries := map[string]int{}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			fmt.Fprint(w, `{"data":[]}`)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var sent struct{ Model string }
+		_ = json.Unmarshal(body, &sent)
+		g.mu.Lock()
+		g.received = append(g.received, string(body))
+		tries[sent.Model]++
+		try := tries[sent.Model]
+		g.mu.Unlock()
+		switch {
+		case sent.Model == "always-busy" || sent.Model == "busy-once" && try == 1:
+			http.Error(w, `{"error":{"message":"busy"}}`, http.StatusServiceUnavailable)
+		case strings.HasPrefix(r.URL.Path, "/v1/threads") || strings.HasPrefix(r.URL.Path, "/v1/vector_stores"):
+			fmt.Fprint(w, `{"id":"t","object":"thread"}`)
+		default:
+			r.Body = io.NopCloser(strings.NewReader(string(body)))
+			(&dialectUpstream{reply: "hello"}).ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "k", Key: oneTextKey, Owner: "o", KeyType: "internal", Metadata: map[string]string{"org_id": "org-one-text"}}}
+	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-5.5", "busy-once", "always-busy"}}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := tenant.NewStore()
+	store.Set("org-one-text", &tenant.OrgConfig{
+		Cache:      &tenant.CacheConfig{Enabled: true},
+		Guardrails: &tenant.GuardrailConfig{PipelineMode: "sequential", TimeoutMs: 5000, Checks: checks},
+		Routing: &tenant.RoutingConfig{
+			FallbackEnabled: true,
+			ModelFallbacks:  map[string][]string{"always-busy": {"gpt-5.5"}},
+			Retry:           &tenant.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: "1ms", MaxDelay: "1ms", OnStatusCodes: []int{http.StatusServiceUnavailable}},
+		},
+	})
+	engine := guardrails.NewEngine(config.GuardrailsConfig{Enabled: true, DefaultTimeout: 5 * time.Second}, nil)
+	keys := auth.NewKeyStore(cfg.Auth)
+	g.srv = New(cfg, "", registry, pipeline.NewEngine(
+		authplugin.New(keys, true),
+		guardrails.NewPlugin(engine, nil, orgfactory.New(nil), nil, store),
+		cacheplugin.NewFromStore(cache.NewStore(100), time.Minute),
+	), keys, engine, nil, nil, testModelDBPtr(), store, nil)
+	g.srv.ready.Store(true)
+	releaseTestServer(t, g.srv)
+	return g
+}
+
+// send returns the answer to body and what the providers got for it.
+func (g *oneTextGateway) send(path, body string) (*httptest.ResponseRecorder, []string) {
+	g.mu.Lock()
+	g.received = nil
+	g.mu.Unlock()
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+oneTextKey)
+	w := httptest.NewRecorder()
+	g.srv.httpServer.Handler.ServeHTTP(w, r)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return w, slices.Clone(g.received)
+}
+
+// oneTextParts are ways to write one part, T its type, and what is sent.
+var oneTextParts = []struct{ part, want string }{
+	{`{"type":"T","text":"one"}`, `{"type":"T","text":"one"}`},
+	{`{"type":"T","text":"one","Text":"two"}`, `{"type":"T","text":"one"}`},
+	{`{"type":"T","TEXT":"two","text":"one"}`, `{"type":"T","text":"one"}`},
+	{`{"type":"T","text":"two","text":"one"}`, `{"type":"T","text":"one"}`},
+	{`{"type":"T","text":"two","te\u0078t":"one"}`, `{"type":"T","te\u0078t":"one"}`},
+	{`{"type":"T","Text":"one"}`, `{"type":"T","text":"one"}`},
+	{`{"type":"T","text":"one","Type":"image"}`, `{"type":"T","text":"one"}`},
+	{`{"type":"image","type":"T","text":"one"}`, `{"type":"T","text":"one"}`},
+	{`{"Type":"T","Text":"one"}`, `{"type":"T","text":"one"}`},
+}
+
+func TestMessagePartHasOneTypeAndOneText(t *testing.T) {
+	g := newOneTextGateway(t, nil)
+	for i, tc := range oneTextParts {
+		for _, way := range []struct {
+			name, path, body, kind string
+			calls                  int
+		}{
+			{"chat", "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":[PART]}]}`, "text", 1},
+			{"chat, from the cache", "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":[PART]}]}`, "text", 0},
+			{"chat stream", "/v1/chat/completions", `{"model":"gpt-5.5","stream":true,"messages":[{"role":"user","name":"s","content":[PART]}]}`, "text", 1},
+			{"chat retry", "/v1/chat/completions", `{"model":"busy-once","messages":[{"role":"user","content":[PART]}]}`, "text", 2},
+			{"chat fallback", "/v1/chat/completions", `{"model":"always-busy","messages":[{"role":"user","name":"f","content":[PART]}]}`, "text", 3},
+			{"responses", "/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","content":[PART]}]}`, "input_text", 1},
+			{"responses stream", "/v1/responses", `{"model":"gpt-5.5","stream":true,"input":[{"role":"user","content":[PART]}]}`, "input_text", 1},
+			{"thread", "/v1/threads", `{"messages":[{"role":"user","content":[PART]}]}`, "text", 1},
+			{"thread message", "/v1/threads/t/messages", `{"role":"user","content":[PART]}`, "text", 1},
+			{"thread run", "/v1/threads/runs", `{"assistant_id":"a","thread":{"messages":[{"role":"user","content":[PART]}]}}`, "text", 1},
+		} {
+			// The number makes each body new, except to the cache.
+			number := fmt.Sprintf(`one %d`, i)
+			fill := func(s string) string {
+				return strings.NewReplacer(`"T"`, `"`+way.kind+`"`, `"one"`, `"`+number+`"`).Replace(s)
+			}
+			if way.name == "chat retry" && i > 0 {
+				continue // the provider is busy for the first call only
+			}
+			part := tc.part
+			if way.name == "chat retry" {
+				part = oneTextParts[1].part
+			}
+			w, sent := g.send(way.path, strings.Replace(way.body, "PART", fill(part), 1))
+			if w.Code != http.StatusOK {
+				t.Errorf("%s, %s: status %d: %s", tc.part, way.name, w.Code, w.Body)
+				continue
+			}
+			if way.calls == 0 && i > 0 {
+				continue // the parts of one text and type are one entry
+			}
+			if len(sent) != way.calls {
+				t.Errorf("%s, %s: %d calls, want %d", tc.part, way.name, len(sent), way.calls)
+			}
+			for _, body := range sent {
+				if want := fill(tc.want); !strings.Contains(body, "["+want+"]") {
+					t.Errorf("%s, %s: sent %s, want the part %s", tc.part, way.name, body, want)
+				}
+			}
+		}
+	}
+}
+
+// Every other field that holds text is sent once, too.
+func TestTextFieldsAreSentOnce(t *testing.T) {
+	g := newOneTextGateway(t, nil)
+	for _, tc := range []struct{ path, body, want string }{
+		{"/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"a"}],"Messages":[{"role":"user","content":"b"}]}`,
+			`{"model":"gpt-5.5","messages":[{"role":"user","content":"a"}]}`},
+		{"/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"c"}],"me\u017f\u017fages":[]}`,
+			`{"model":"gpt-5.5","messages":[{"role":"user","content":"c"}]}`},
+		{"/v1/responses", `{"model":"gpt-5.5","input":"a","Input":"b","Instructions":"c"}`, `{"model":"gpt-5.5","input":"a","instructions":"c"}`},
+		{"/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","Content":"b","content":"a"}]}`, `{"model":"gpt-5.5","input":[{"role":"user","content":"a"}]}`},
+		{"/v1/responses", `{"model":"gpt-5.5","input":"a","prompt":{"id":"p","variables":{"v":{"type":"input_text","Text":"b","text":"a"}}}}`,
+			`{"model":"gpt-5.5","input":"a","prompt":{"id":"p","variables":{"v":{"type":"input_text","text":"a"}}}}`},
+		{"/v1/responses", `{"model":"gpt-5.5","input":"a","tools":[{"type":"function","Name":"g","name":"f","parameters":{"Name":1,"name":2}}]}`,
+			`{"model":"gpt-5.5","input":"a","tools":[{"type":"function","name":"f","parameters":{"Name":1,"name":2}}]}`},
+		{"/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","Content":[{"type":"text","text":"a","Text":"b"}]}]}`,
+			`{"model":"gpt-5.5","messages":[{"role":"user","content":[{"type":"text","text":"a"}]}]}`},
+		{"/v1/responses", `{"model":"gpt-5.5","input":[{"type":"new_item","payload":{"text":"b","text":"a"}}]}`,
+			`{"model":"gpt-5.5","input":[{"type":"new_item","payload":{"text":"a"}}]}`},
+		{"/v1/responses", `{"model":"gpt-5.5","input":"a","prompt":{"id":"p","variables":{"v":"b","v":"a"}}}`,
+			`{"model":"gpt-5.5","input":"a","prompt":{"id":"p","variables":{"v":"a"}}}`},
+		{"/v1/threads/t/runs/r/submit_tool_outputs", `{"tool_outputs":[{"tool_call_id":"c","output":"a","Output":"b"}]}`, `{"tool_outputs":[{"tool_call_id":"c","output":"a"}]}`},
+		{"/v1/vector_stores/v/search", `{"query":"a","Query":"b"}`, `{"query":"a"}`},
+	} {
+		w, sent := g.send(tc.path, tc.body)
+		if w.Code != http.StatusOK || len(sent) != 1 || sent[0] != tc.want {
+			t.Errorf("%s: status %d, sent %s, want %s", tc.body, w.Code, sent, tc.want)
+		}
+	}
+}
+
+// Every check reads a message part in one way, whatever is around it.
+func TestChecksReadMessagePartsOneWay(t *testing.T) {
+	const word = "zebra"
+	check := func(action, remediation string) map[string]*tenant.GuardrailCheck {
+		return map[string]*tenant.GuardrailCheck{"keyword-blocklist": {Enabled: true, Action: action, ConfidenceThreshold: .1,
+			Config: map[string]interface{}{"words": []interface{}{word}, "remediation": remediation}}}
+	}
+	for name, checks := range map[string]map[string]*tenant.GuardrailCheck{
+		"keyword-blocklist": check("block", ""),
+		"input-validation":  {"input-validation": {Enabled: true, Action: "block", ConfidenceThreshold: .1, Config: map[string]interface{}{"deny_patterns": []interface{}{word}}}},
+		"topic-restriction": {"topic-restriction": {Enabled: true, Action: "block", ConfidenceThreshold: .1, Config: map[string]interface{}{
+			"forbidden_topics": []interface{}{map[string]interface{}{"name": "animals", "keywords": []interface{}{word}}}}}},
+		"redact": check("log", "redact"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newOneTextGateway(t, checks)
+			parts := []string{
+				`null,{"type":"text","text":"a zebra"}`, `{"type":"text","text":5},{"type":"text","text":"a zebra"}`,
+				`{"type":"text","text":"a zebra"},{"type":"text","text":{"value":"x"}}`, `{"type":[1],"text":"x"},{"type":"text","text":"a zebra"}`,
+				`{"type":"image_url","image_url":{"url":"https://example.com/a.png"},"text":5},{"type":"text","text":"a zebra"}`, `{"text":"a zebra"}`,
+			}
+			for _, p := range oneTextParts {
+				parts = append(parts, strings.NewReplacer(`"T"`, `"text"`, `"one"`, `"a zebra"`).Replace(p.part))
+			}
+			for i, part := range parts {
+				// The number makes each body new to the cache.
+				part = strings.ReplaceAll(part, "a zebra", fmt.Sprintf("a zebra %d", i))
+				w, sent := g.send("/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":[`+part+`]}]}`)
+				if name == "redact" {
+					if w.Code != http.StatusOK || len(sent) != 1 || strings.Contains(sent[0], word) || !strings.Contains(sent[0], "REDACTED") {
+						t.Errorf("%s: status %d, sent %s", part, w.Code, sent)
+					}
+				} else if w.Code != http.StatusForbidden || len(sent) != 0 {
+					t.Errorf("%s: status %d, sent %s", part, w.Code, sent)
+				}
+			}
+		})
+	}
+}

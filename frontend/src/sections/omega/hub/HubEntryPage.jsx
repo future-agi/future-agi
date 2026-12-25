@@ -260,6 +260,17 @@ export default function HubEntryPage() {
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const [reporting, setReporting] = useState(search.get("report") === "1");
+  // The restore of a removed entry: the private note, and why the last one was
+  // refused. Kept here, because the form is drawn anew after a refusal.
+  const ref = `${publisher}/${name}`;
+  const [restoring, setRestoring] = useState({ of: ref, note: "", refused: "" });
+  const { note, refused } =
+    restoring.of === ref ? restoring : { note: "", refused: "" };
+  const keepRestoring = (part) =>
+    setRestoring((old) => ({
+      ...(old.of === ref ? old : { of: ref, note: "", refused: "" }),
+      ...part,
+    }));
   const entry = useHubEntry(publisher, name);
   const me = useHubMe();
   const data = entry.data;
@@ -324,6 +335,11 @@ export default function HubEntryPage() {
             forPublisher={
               entry.error.tombstone.category === "publisher's request"
             }
+            removedAt={entry.error.tombstone.at || undefined}
+            note={note}
+            onNote={(text) => keepRestoring({ note: text })}
+            refused={refused}
+            onRefused={(text) => keepRestoring({ refused: text })}
           />
         )}
       </HubFrame>
@@ -673,6 +689,7 @@ export default function HubEntryPage() {
       nav={<HubNav />}
     >
       <EntryHeader
+        key={data.ref}
         entry={data}
         version={version}
         signedIn={signedIn}

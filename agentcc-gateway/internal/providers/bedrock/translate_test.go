@@ -3,8 +3,10 @@ package bedrock
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -1991,5 +1993,31 @@ func TestTranslateRequest_ToolResultIsSentAsAUserMessage(t *testing.T) {
 	}
 	if br.Messages[2].Role != "user" || !messageContentHasToolResult(br.Messages[2].Content) {
 		t.Errorf("message[2] = %+v, want a user message holding the tool_result", br.Messages[2])
+	}
+}
+
+// Very many tool results in a row are merged in one pass: what it allocates
+// grows with their number, not with its square.
+func TestTranslateRequest_MergesManyToolMessages(t *testing.T) {
+	const n = 1_000
+	req := &models.ChatCompletionRequest{Model: "claude-3-sonnet"}
+	for i := range n {
+		req.Messages = append(req.Messages, models.Message{Role: "tool", ToolCallID: fmt.Sprintf("call_%d", i), Content: json.RawMessage(`"r"`)})
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	br, _ := translateRequest(req)
+	runtime.ReadMemStats(&after)
+	var blocks []bedrockContentBlock
+	if len(br.Messages) != 1 || json.Unmarshal(br.Messages[0].Content, &blocks) != nil || len(blocks) != n {
+		t.Fatalf("%d messages with %d blocks, want one with %d", len(br.Messages), len(blocks), n)
+	}
+	for i, block := range blocks {
+		if block.Type != "tool_result" || block.ToolUseID != fmt.Sprintf("call_%d", i) {
+			t.Fatalf("block %d is a %s for %s", i, block.Type, block.ToolUseID)
+		}
+	}
+	if used, limit := after.TotalAlloc-before.TotalAlloc, uint64(10_000*n); used > limit {
+		t.Errorf("%d results: %d bytes allocated, want at most %d", n, used, limit)
 	}
 }

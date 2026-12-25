@@ -17,6 +17,7 @@ from django.db import connection
 from rest_framework import serializers
 from structlog.testing import capture_logs
 
+from agentcc.contracts.gateway_admin import MCPProbeResult
 from agentcc.mcp_settings import masked_mcp_settings
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
@@ -32,8 +33,27 @@ URL = "https://tools.example.test/mcp"
 MOVED_URL = "https://moved.example.test/mcp"
 GATEWAY = "/agentcc/gateways/default"
 COMMAND = "agentcc_mcp_migrate_secrets"
+PROBE = "agentcc.services.gateway_admin.mcp_probe.probe"
 SERVER = {"url": URL, "transport": "http"}
 BEARER = {"type": "bearer", "token": TOKEN}
+
+
+def tool_listing(*read_only, writes=(), revision="0" * 64):
+    """The probe's answer for a server with these tools."""
+    tools = [
+        {"name": name, "read_only_hint": name in read_only, "revision": revision}
+        for name in (*read_only, *writes)
+    ]
+    listing = {
+        "ok": True,
+        "latency_ms": 1,
+        "tools": tools,
+        "tool_count": len(tools),
+        "tools_hash": "0" * 64,
+        "era": "auto",
+    }
+    MCPProbeResult.model_validate(listing)
+    return listing
 
 
 class Gateway:
@@ -42,6 +62,7 @@ class Gateway:
     def __init__(self):
         self.configs, self.purges = [], []
         self.down, self.confirms = False, True
+        self.probes, self.listing = [], tool_listing("search", "extract")
 
     def request(self, method, path, json_body=None, **kwargs):
         if self.down:
@@ -49,6 +70,12 @@ class Gateway:
         if method == "PUT":
             self.configs.append(copy.deepcopy(json_body))
         return {}
+
+    def probe(self, org_id, url, **kwargs):
+        if self.down:
+            raise GatewayClientError("gateway unavailable")
+        self.probes.append({"url": url, **kwargs})
+        return copy.deepcopy(self.listing)
 
     def purge(self, org_id, server_id, user_id, *, revision=None):
         self.purges.append((server_id, revision))
@@ -74,6 +101,7 @@ def gateway():
             "agentcc.services.gateway_admin.mcp_credentials.purge",
             side_effect=fake.purge,
         ),
+        patch(PROBE, side_effect=fake.probe),
     ):
         yield fake
 

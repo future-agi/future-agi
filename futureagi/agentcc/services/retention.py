@@ -155,6 +155,48 @@ def resolve_org_gateway_log_retention_days(
     return min(candidates) if candidates else None
 
 
+def request_log_expired(org: Any, started_at: datetime | None) -> bool:
+    """Whether the purge deletes, or has deleted, a log of ``org`` this old."""
+    from agentcc.models import AgentccOrgConfig
+
+    if started_at is None:
+        return False
+    config = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        )
+        .only("privacy")
+        .first()
+    )
+    days = resolve_org_gateway_log_retention_days(
+        str(org.pk), privacy=config.privacy if config else None
+    )
+    return days is not None and started_at < timezone.now() - timedelta(days=days)
+
+
+def add_to_spend_ledger(request_log: Any) -> None:
+    """Add the spend of a request whose log is deleted to ``AgentccSpendLedger``."""
+    with transaction.atomic():
+        _rollup_locked_request_log_rows(
+            [tuple(getattr(request_log, field) for field in _LEDGER_SOURCE_FIELDS)]
+        )
+
+
+# The request log fields that _rollup_locked_request_log_rows reads, in order.
+_LEDGER_SOURCE_FIELDS = (
+    "pk",
+    "organization_id",
+    "started_at",
+    "deleted",
+    "cache_hit",
+    "api_key_id",
+    "metadata",
+    "user_id",
+    "model",
+    "cost",
+)
+
+
 def _rollup_locked_request_log_rows(locked_rows: list[tuple[Any, ...]]) -> None:
     """Upsert billable spend from locked expired logs into ``AgentccSpendLedger``.
 
@@ -268,18 +310,7 @@ def _rollup_and_delete_request_log_batch(batch_ids: list[Any], *, manager: Any) 
             AgentccRequestLog._base_manager.select_for_update(skip_locked=True)
             .filter(pk__in=batch_ids)
             .order_by()
-            .values_list(
-                "pk",
-                "organization_id",
-                "started_at",
-                "deleted",
-                "cache_hit",
-                "api_key_id",
-                "metadata",
-                "user_id",
-                "model",
-                "cost",
-            )
+            .values_list(*_LEDGER_SOURCE_FIELDS)
         )
         if not locked_rows:
             return 0

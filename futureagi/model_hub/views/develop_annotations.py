@@ -9,7 +9,7 @@ import pandas as pd
 import requests
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Case, CharField, Q, Value, When
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -489,9 +489,32 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         except Http404:
             return self._gm.not_found("Label not found or not archived.")
 
+        duplicate_qs = AnnotationsLabels.objects.filter(
+            name__iexact=label.name,
+            type=label.type,
+            deleted=False,
+        ).exclude(pk=label.pk)
+        if label.organization_id is not None:
+            duplicate_qs = duplicate_qs.filter(organization_id=label.organization_id)
+            if label.project_id is None:
+                duplicate_qs = duplicate_qs.filter(project__isnull=True)
+            else:
+                duplicate_qs = duplicate_qs.filter(project_id=label.project_id)
+        if duplicate_qs.exists():
+            return self._gm.bad_request(
+                "A label with this name and type already exists "
+                "in the selected project."
+            )
+
         label.deleted = False
         label.deleted_at = None
-        label.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        try:
+            label.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        except (ValidationError, IntegrityError):
+            return self._gm.bad_request(
+                "A label with this name and type already exists "
+                "in the selected project."
+            )
 
         serializer = self.get_serializer(label)
         return self._gm.success_response(serializer.data)

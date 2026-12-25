@@ -279,8 +279,86 @@ describe("the results of a Python cell", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers an interactive chart or map as a file, and runs nothing of it", async () => {
+    // As plotly, altair and folium write them.
+    const plotly =
+      '<div style="height:100%"><script charset="utf-8" src="https://cdn.plot.ly/plotly-4.4.0.min.js"></script><div class="theirs">Größe</div></div>';
+    const altair =
+      '<div id="altair-viz-1"></div>\n<script type="text/javascript">window.hit = 1</script>';
+    const map =
+      '<div style="width:100%"><span>Make this Notebook Trusted</span><iframe srcdoc="&lt;!DOCTYPE html&gt;&lt;p&gt;map"></iframe></div>';
+    const { container } = await runCell(
+      { text: "Figure({ 'data': [] })", html: plotly },
+      { text: "alt.Chart(...)", html: altair },
+      { text: "<folium.folium.Map at 0x7>", html: map },
+    );
+    expect(screen.getAllByText(/can't show the interactive form/)).toHaveLength(
+      3,
+    );
+    const files = screen.getAllByTestId("code-cell-download");
+    expect(files.map((file) => file.getAttribute("download"))).toEqual([
+      "chart-4-1.html",
+      "chart-4-2.html",
+      "chart-4-3.html",
+    ]);
+    const [type, content] = files[0].getAttribute("href").split(",");
+    // A type that a browser saves and never opens as a page.
+    expect(type).toBe("data:application/octet-stream");
+    expect(decodeURIComponent(content)).toBe(`\uFEFF${plotly}`);
+    expect(container.querySelector(".theirs, script, iframe")).toBeNull();
+    expect(window.hit).toBeUndefined();
+  });
+
+  it("says once how to save a chart that the sandbox does not pass on", async () => {
+    // What is left of one bokeh chart, and of a plotly chart after it.
+    await runCell(
+      {
+        html: '<style>.bk-notebook-logo{}</style><div><a class="bk-notebook-logo"></a><span id="e8">Loading BokehJS ...</span></div>',
+      },
+      { isMainResult: false },
+      { html: '\n<div id="ff" data-root-id="p1008"></div>\n' },
+      { isMainResult: false },
+      { isMainResult: false },
+    );
+    expect(screen.getByTestId("code-cell-result").textContent).toBe(
+      "Loading BokehJS ...",
+    );
+    expect(screen.getByText(/can't show this result/)).toHaveTextContent(
+      'Save it to a file in the code (plotly: fig.write_html("chart.html")',
+    );
+    expect(screen.queryByTestId("code-cell-download")).toBeNull();
+    expect(screen.queryByText("(no output)")).toBeNull();
+  });
+
+  it("adds nothing to a model, a table, or a frame whose file is in the sandbox", async () => {
+    const table = "<table><tr><th>C</th></tr><tr><td>3</td></tr></table>";
+    await runCell(
+      {
+        text: "LinearRegression()",
+        html: `<style></style><div id="sk" class="sk-top-container sk-global">Model${table}</div><script>fold()</script>`,
+      },
+      { text: "   C\n0  3", html: `<div>${table}</div>` },
+      { text: "<IFrame>", html: '<iframe src="figures/1.html"></iframe>' },
+    );
+    expect(screen.getByTestId("code-cell-table")).toBeVisible();
+    expect(
+      screen
+        .getAllByTestId("code-cell-result")
+        .map((result) => result.textContent),
+    ).toEqual(["LinearRegression()", "<IFrame>"]);
+    expect(screen.queryByText(/can't show/)).toBeNull();
+    expect(screen.queryByTestId("code-cell-download")).toBeNull();
+  });
+
+  it("says that only the text of a result fitted into the output limit", async () => {
+    await runCell({ text: "Figure({ 'data': [] })", omitted: ["html"] });
+    expect(
+      screen.getByText(/^Only the text of this result fits/),
+    ).toBeVisible();
+  });
+
   it("says that there is no output when a result has nothing to show", async () => {
-    await runCell(null, "", { text: "" }, { isMainResult: true });
+    await runCell(null, "", { text: "" });
     expect(screen.getByText("(no output)")).toBeInTheDocument();
   });
 

@@ -29,6 +29,7 @@ type bedrockStreamState struct {
 	created                   int64
 	toolCallIndex             int
 	blockIndexToToolCallIndex map[int]int
+	begun                     bool // the model has begun, if only to think, which gives no chunk
 	// cacheReadTokens and cacheWriteTokens are message_start's cache reads
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
@@ -274,6 +275,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		}, false, nil
 
 	case "content_block_delta":
+		s.begun = true
 		if event.Delta == nil {
 			return nil, false, nil
 		}
@@ -321,6 +323,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		return nil, false, nil
 
 	case "content_block_start":
+		s.begun = true
 		if event.Message != nil {
 			return nil, false, nil
 		}

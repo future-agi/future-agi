@@ -263,7 +263,10 @@ export default function ScalingControlsSection({
           value={shown(current.minReplicas ?? scaling.minReplicas)}
           onChange={(e) => update({ minReplicas: numberFrom(e.target.value) })}
           error={Boolean(problems.minReplicas)}
-          helperText={problems.minReplicas || "Always running"}
+          helperText={
+            problems.minReplicas ||
+            (isScaleToZero ? "None while nobody calls it" : "Always running")
+          }
           inputProps={{
             min: 0,
             ...max,

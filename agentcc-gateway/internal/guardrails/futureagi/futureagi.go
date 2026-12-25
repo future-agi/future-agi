@@ -2,7 +2,6 @@ package futureagi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -504,40 +503,11 @@ func extractOutputText(input *guardrails.CheckInput) string {
 	}
 	var parts []string
 	for _, choice := range input.Response.Choices {
-		text := extractContentText(choice.Message.Content)
-		if text != "" {
+		if text, _ := guardrails.ContentText(choice.Message.Content); text != "" {
 			parts = append(parts, text)
 		}
 	}
 	return strings.Join(parts, "\n")
-}
-
-// extractContentText extracts a string from json.RawMessage content.
-// Content can be a JSON string or an array of content parts.
-func extractContentText(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	// Try string first.
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s
-	}
-	// Try array of content parts.
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		return strings.Join(texts, " ")
-	}
-	return ""
 }
 
 // IsFutureAGIConfig returns true if the config map has provider set to "futureagi".

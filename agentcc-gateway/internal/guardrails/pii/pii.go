@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -209,7 +210,7 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 				}
 			}
 			msg := &input.Request.Messages[i]
-			allDetections = g.checkContent(msg, allDetections, reqRem)
+			allDetections = g.checkContent(ctx, msg, allDetections, reqRem)
 			for _, call := range msg.FunctionCalls() {
 				allDetections = g.checkArguments(ctx, call, allDetections, reqRem)
 			}
@@ -225,7 +226,7 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 					Err:     err,
 				}
 			}
-			allDetections = g.checkContent(&input.Response.Choices[i].Message, allDetections, g.remediation)
+			allDetections = g.checkContent(ctx, &input.Response.Choices[i].Message, allDetections, g.remediation)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -241,12 +242,12 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 
 // checkContent adds the matches in msg's content to detections and, with a
 // remediation other than block, rewrites them in it.
-func (g *PIIGuardrail) checkContent(msg *models.Message, detections []Detection, rem Remediation) []Detection {
-	text, ok := extractContentText(msg.Content)
+func (g *PIIGuardrail) checkContent(ctx context.Context, msg *models.Message, detections []Detection, rem Remediation) []Detection {
+	text, ok := guardrails.ContentText(msg.Content)
 	if !ok || text == "" {
 		return detections
 	}
-	found := g.detect(text)
+	found := g.detect(ctx, text)
 	if len(found) == 0 {
 		return detections
 	}
@@ -270,13 +271,13 @@ func (g *PIIGuardrail) checkArguments(ctx context.Context, call *models.Function
 	}
 	if rem == RemediationBlock {
 		for _, t := range guardrails.ArgumentTexts(ctx, call.Arguments) {
-			detections = append(detections, g.detect(t.Text())...)
+			detections = append(detections, g.detect(ctx, t.Text())...)
 		}
 		return detections
 	}
 	rewritten, changed := guardrails.RewriteArguments(ctx, call.Arguments, func(t guardrails.ArgumentText) guardrails.ArgumentText {
 		text := t.Text()
-		found := g.detect(text)
+		found := g.detect(ctx, text)
 		if len(found) == 0 {
 			return t
 		}
@@ -327,21 +328,31 @@ func remediateArgument(t guardrails.ArgumentText, text string, found []Detection
 // replaceRanges is s with each edit's range [Start, End) replaced by its
 // Value. The edits do not overlap.
 func replaceRanges(s string, edits []Detection) string {
-	sort.Slice(edits, func(i, j int) bool { return edits[i].Start > edits[j].Start })
+	sort.Slice(edits, func(i, j int) bool { return edits[i].Start < edits[j].Start })
+	var b strings.Builder
+	kept := 0
 	for _, e := range edits {
-		s = s[:e.Start] + e.Value + s[e.End:]
+		b.WriteString(s[kept:e.Start])
+		b.WriteString(e.Value)
+		kept = e.End
 	}
-	return s
+	b.WriteString(s[kept:])
+	return b.String()
 }
 
-func (g *PIIGuardrail) detect(text string) []Detection {
+// detect is the matches in text. When ctx is done it stops at the next detector,
+// and Check reports the interruption.
+func (g *PIIGuardrail) detect(ctx context.Context, text string) []Detection {
 	var detections []Detection
 	for _, d := range g.detectors {
+		if ctx.Err() != nil {
+			return detections
+		}
 		matches := d.pattern.FindAllStringIndex(text, -1)
+		if d.entityType == "phone" {
+			matches = validPhoneMatches(text, matches)
+		}
 		for _, m := range matches {
-			if d.entityType == "phone" && !isValidPhoneMatch(text, m[0], m[1]) {
-				continue
-			}
 			detections = append(detections, Detection{
 				EntityType: d.entityType,
 				Value:      text[m[0]:m[1]],
@@ -362,39 +373,50 @@ func isASCIIAlphaNum(b byte) bool {
 	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
-// isValidPhoneMatch rejects candidate phone matches embedded inside larger
-// identifiers (UUIDs, git SHAs, hex tokens, version strings, hyphenated/dotted
-// IDs) while preserving standalone and punctuated phone numbers.
-func isValidPhoneMatch(text string, start, end int) bool {
+// validPhoneMatches is matches, the candidate phone matches in text, without
+// those embedded inside larger identifiers (UUIDs, git SHAs, hex tokens, version
+// strings, hyphenated/dotted IDs). Standalone and punctuated phone numbers stay.
+func validPhoneMatches(text string, matches [][]int) [][]int {
+	matches = slices.DeleteFunc(matches, func(m []int) bool { return continuesIdentifier(text, m[0], m[1]) })
+	for _, identifier := range []*regexp.Regexp{uuidSpanPattern, hexTokenPattern} {
+		if len(matches) == 0 {
+			break
+		}
+		// The spans and the matches are both in order, so a span that ends before
+		// one match ends before every later one.
+		spans := identifier.FindAllStringIndex(text, -1)
+		matches = slices.DeleteFunc(matches, func(m []int) bool {
+			for len(spans) > 0 && spans[0][1] <= m[0] {
+				spans = spans[1:]
+			}
+			return len(spans) > 0 && spans[0][0] < m[1]
+		})
+	}
+	return matches
+}
+
+// continuesIdentifier says whether the characters next to text[start:end] make
+// it a part of a longer word, number or hyphenated or dotted ID.
+func continuesIdentifier(text string, start, end int) bool {
 	if start > 0 {
 		prev := text[start-1]
 		if isASCIIAlphaNum(prev) || prev == '_' {
-			return false
+			return true
 		}
 		if (prev == '-' || prev == '.') && start >= 2 && isASCIIAlphaNum(text[start-2]) {
-			return false
+			return true
 		}
 	}
 	if end < len(text) {
 		next := text[end]
 		if isASCIIAlphaNum(next) || next == '_' {
-			return false
+			return true
 		}
 		if (next == '-' || next == '.') && end+1 < len(text) && isASCIIAlphaNum(text[end+1]) {
-			return false
+			return true
 		}
 	}
-	for _, span := range uuidSpanPattern.FindAllStringIndex(text, -1) {
-		if start < span[1] && end > span[0] {
-			return false
-		}
-	}
-	for _, span := range hexTokenPattern.FindAllStringIndex(text, -1) {
-		if start < span[1] && end > span[0] {
-			return false
-		}
-	}
-	return true
+	return false
 }
 
 func (g *PIIGuardrail) buildResult(detections []Detection, rem Remediation) *guardrails.CheckResult {
@@ -431,39 +453,6 @@ func (g *PIIGuardrail) buildResult(detections []Detection, rem Remediation) *gua
 			"detections":     detailList,
 		},
 	}
-}
-
-// extractContentText extracts plain text from a Message's Content field.
-// Content can be a JSON string or an array of content parts.
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-
-	// Try string first.
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-
-	// Try array of content parts.
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-
-	return "", false
 }
 
 func marshalContentString(s string) json.RawMessage {
@@ -546,17 +535,16 @@ func normalizeDetections(detections []Detection) []Detection {
 // Detections that span across adjacent text parts are replaced in the first
 // overlapping part and stripped from subsequent parts.
 //
-// Parts are classified with the same case-insensitive struct decoding that
-// guardrails.ExtractContentText uses, so a part keyed "Text" or "Type" is
-// remediated exactly like the detector scanned it. If the text parts found
-// here do not rebuild scannedText exactly, it returns false and the caller
-// falls back to collapsing the message into one remediated string, so a
+// Parts are read with models.TextParts, as the detector reads them. If the text
+// parts found here do not rebuild scannedText exactly, it returns false and the
+// caller falls back to collapsing the message into one remediated string, so a
 // mismatch can never let detected PII through.
 func remediateMultipartContent(raw json.RawMessage, scannedText string, detections []Detection, rem Remediation, keepNonTextParts bool) (json.RawMessage, bool) {
 	var rawParts []json.RawMessage
 	if err := json.Unmarshal(raw, &rawParts); err != nil {
 		return nil, false
 	}
+	read, _ := models.TextParts(raw)
 
 	type textPartInfo struct {
 		partIdx int
@@ -571,20 +559,11 @@ func remediateMultipartContent(raw json.RawMessage, scannedText string, detectio
 	var textParts []textPartInfo
 	offset := 0
 	for i, rp := range rawParts {
-		// Same decoding rules as guardrails.ExtractContentText: struct field
-		// matching is case-insensitive and the last duplicate key wins.
-		var part struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal(rp, &part); err != nil {
-			continue
-		}
-		if part.Type != "text" {
+		partText := read[i].Text
+		if read[i].Type != "text" && (!read[i].IsText() || partText == "") {
 			continue
 		}
 		isTextPart[i] = true
-		partText := part.Text
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(rp, &fields); err != nil || fields == nil {
 			return nil, false
@@ -613,7 +592,7 @@ func remediateMultipartContent(raw json.RawMessage, scannedText string, detectio
 			continue
 		}
 		if len(textParts) > 0 {
-			offset++ // single space separator matching guardrails.ExtractContentText
+			offset++ // single space separator matching guardrails.ContentText
 		}
 		textParts = append(textParts, textPartInfo{
 			partIdx: i,

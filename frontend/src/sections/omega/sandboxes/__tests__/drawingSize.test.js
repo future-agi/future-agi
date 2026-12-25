@@ -38,7 +38,48 @@ describe("how much there is to draw", () => {
     expect(canBeDrawn(image(30_000, 30_000))).toBe(false);
   });
 
+  it("counts the marks on a line", () => {
+    const mark = '<marker id="m"><path d="M0 0L9 3L0 6z"/></marker>';
+    const drawn = (line) => partsOf(svg(mark + line)) - partsOf(svg(mark));
+    // The line and one mark of 2 parts at its end, however it is written.
+    const once = '<path d="M0 0L5 5L9 9" marker-end="url(#m)"/>';
+    expect(drawn(once)).toBe(3);
+    expect(drawn('<path d="M0 0L5 5" style="marker-end: url(#m)"/>')).toBe(3);
+    const everywhere = [
+      '<path d="M0 0L5 5L9 9" marker-mid="url(#m)"/>',
+      '<path d="M0 0L5 5L9 9" style="fill:red;marker:url(#m)"/>',
+      '<polyline points="0,0 5,5 9,9 2 2" marker-mid="url(#m)"/>',
+    ];
+    for (const line of everywhere)
+      expect(drawn(line)).toBeGreaterThanOrEqual(1 + 3 * 2);
+  });
+
   it.each([
+    [
+      "a chart with 2,000 arrows",
+      `<marker id="m"><path d="M0 0L9 3L0 6z"/></marker>${'<path d="M0 0L5 5" marker-end="url(#m)"/>'.repeat(2000)}`,
+      true,
+    ],
+    [
+      "a long line with marks",
+      `<marker id="m">${"<g/>".repeat(500)}</marker><path d="M0 0${"h1".repeat(500)}" marker-mid="url(#m)"/>`,
+      false,
+    ],
+    [
+      "marks with marks",
+      `<marker id="m0"><path/></marker>${Array.from({ length: 4 }, (_, n) => `<marker id="m${n + 1}"><polyline points="${"1 1 ".repeat(20)}" marker-mid="url(#m${n})"/></marker>`).join("")}`,
+      false,
+    ],
+    [
+      "a group with marks",
+      '<marker id="m"/><g marker-mid="url(#m)"><path/></g>',
+      false,
+    ],
+    [
+      "marks under a name of their own",
+      '<marker id="m"/><path style="--a: url(#m); marker-mid: var(--a)"/>',
+      false,
+    ],
     [
       "a chart with 12,000 dots",
       DOT + '<use xlink:href="#dot" x="1" clip-path="url(#c)"/>'.repeat(12_000),

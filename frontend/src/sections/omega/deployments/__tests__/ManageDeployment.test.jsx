@@ -81,12 +81,14 @@ function engine(detail, answers = {}) {
     if (path === "/workspace/credentials") return [200, { credentials: [] }];
     if (method === "GET" && path === "/workspace/deployments") {
       state.listReads += 1;
-      const { stopped, suspended, deletion } = state.detail || {};
+      const { stopped, suspended, deletion, scale, replicas } =
+        state.detail || {};
+      const row = { stopped, suspended, deletion, scale, replicas };
       return [
         200,
         {
           deployments: state.detail
-            ? [{ ...summaryOf(state.detail), stopped, suspended, deletion }]
+            ? [{ ...summaryOf(state.detail), ...row }]
             : [],
         },
       ];
@@ -315,6 +317,19 @@ describe("Pause and start again", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("it can be changed");
     expect(dialog).not.toHaveTextContent("answers calls again");
+  });
+
+  it("does not call an agent stopped that is still stopping, as its chip says", async () => {
+    const stopped = { at: minutesAgo(0), reason: null, closing: true };
+    const { api } = engine(detailView({ ...PUBLIC, stopped }));
+    openDetail(api);
+    const notice = await screen.findByTestId("hold-notice");
+    expect(notice).toHaveTextContent("greeter is being stopped");
+    expect(notice).toHaveTextContent("may still answer for a moment");
+    expect(notice).not.toHaveTextContent("answers no calls");
+    expect(screen.getByTestId("deployment-live-status")).toHaveTextContent(
+      /^Stopping$/,
+    );
   });
 
   it("says that a stopped agent that is also paused answers no calls", async () => {
@@ -726,6 +741,21 @@ describe("Delete", () => {
     );
   });
 
+  it("does not claim a delete when an open page loses a deployment", async () => {
+    // The server answers the same when only the person's access has changed.
+    const { api, state } = engine(detailView());
+    const { queryClient } = openDetail(api);
+    await screen.findByTestId("manage-menu");
+    state.detail = null;
+    await act(() => queryClient.refetchQueries());
+    const gone = await screen.findByTestId("deployment-gone");
+    expect(gone).toHaveTextContent("greeter is no longer available");
+    expect(gone).toHaveTextContent(
+      "It was deleted, or your access to it changed.",
+    );
+    expect(gone).not.toHaveTextContent("is deleted");
+  });
+
   it("says that it is being deleted, and then that it is deleted", async () => {
     const { api, state } = engine(
       detailView({
@@ -781,12 +811,21 @@ describe("A delete that failed", () => {
   const deployedAgain = {
     liveRevision: 3,
     revisions: [
-      revisionView(3, { status: "live", liveAt: minutesAgo(5) }),
+      revisionView(3, {
+        status: "live",
+        createdAt: minutesAgo(6),
+        liveAt: minutesAgo(5),
+      }),
       revisionView(2),
     ],
   };
   const runs = { deletion };
   const down = { deletion, health: DOWN };
+  const sleeps = {
+    ...down,
+    scale: { min: 0, max: 1 },
+    replicas: [{ state: "stopped" }],
+  };
   const pausedToo = { ...down, suspended: { at: minutesAgo(5) } };
   const failedToo = { status: "failed", revision: 3 };
 
@@ -825,25 +864,25 @@ describe("A delete that failed", () => {
     ],
     [
       "while the agent was asleep",
-      { ...down, scale: { min: 0, max: 1 }, replicas: [{ state: "stopped" }] },
-      /^Asleep$/,
-      "Part of it may be gone already.",
+      sleeps,
+      /^Asleep, may not start$/,
+      "so the next call may not start it. A restart shows",
       ["pause", "restart", "token", "delete"],
-      /1 live · 0 rolling · 0 stopped(?! ·)/,
+      "0 live · 0 rolling · 0 stopped · 1 not fully deleted",
     ],
     [
       "with the agent gone",
       down,
       /^Not fully deleted$/,
-      "It answers no calls, and part of it may be gone",
-      ["delete"],
+      "part of it may be gone already. A restart shows whether it can still run.",
+      ["pause", "restart", "delete"],
       "0 live · 0 rolling · 0 stopped · 1 not fully deleted",
     ],
     [
       "with the agent gone, and a restart that failed too",
       { ...failedToo, deletion, liveRevision: null, health: undefined },
       /^Not fully deleted$/,
-      "It answers no calls, and part of it may be gone",
+      /part of it may be gone already\.(?! A restart)/,
       ["delete"],
       "0 live · 0 rolling · 0 stopped · 1 not fully deleted",
     ],
@@ -915,15 +954,82 @@ describe("A delete that failed", () => {
     expect(strip()).toHaveTextContent(/1 live · 0 rolling · 0 stopped(?! ·)/);
   });
 
-  it("is not over while a new deploy runs", async () => {
+  it.each([
+    ["with the agent gone", down],
+    ["while the agent was asleep", sleeps],
+  ])(
+    "%s: is not over while a new deploy runs, and nothing is live then",
+    async (_, left) => {
+      const state = {
+        ...left,
+        status: "building",
+        operation: { action: "deploy", revision: 3, status: "building" },
+      };
+      const page = openDetail(engine(detailView(state)).api);
+      expect(await screen.findByTestId(LEFT)).toBeInTheDocument();
+      expect(screen.getByTestId("deployment-live-status")).toHaveTextContent(
+        /^Building$/,
+      );
+      expect(screen.getByTestId("live-revision")).toHaveTextContent(
+        "No live revision",
+      );
+      expect(screen.queryByTestId("deployment-replicas")).toBeNull();
+      await userEvent.click(screen.getByRole("tab", { name: "Revisions" }));
+      const rows = await screen.findAllByTestId("revision-status");
+      expect(rows.map((row) => row.textContent)).toContain("Not fully deleted");
+      expect(screen.queryByTestId("rollback")).toBeNull();
+      page.unmount();
+
+      openList(detailView(state));
+      await waitFor(() =>
+        expect(strip()).toHaveTextContent(
+          /0 live · 1 rolling · 0 stopped(?! ·)/,
+        ),
+      );
+      expect(strip()).toHaveTextContent("1 deployment in workspace");
+      expect(screen.getByTestId("deployment-status")).toHaveTextContent(
+        /^Building$/,
+      );
+    },
+  );
+
+  it("still calls an agent live that answers while a new deploy runs", async () => {
     const operation = { action: "deploy", revision: 3, status: "building" };
-    const { api } = engine(
-      detailView({ ...down, status: "building", operation }),
+    openDetail(
+      engine(detailView({ ...runs, status: "building", operation })).api,
     );
-    openDetail(api);
-    expect(await screen.findByTestId(LEFT)).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("deployment-live-status"),
+    ).toHaveTextContent("Live · Update building");
+    expect(screen.getByTestId("live-revision")).toHaveTextContent("Revision 2");
+  });
+
+  it("keeps the note after a restart, which brings back nothing that is gone", async () => {
+    const restarted = [
+      revisionView(2, { status: "live", liveAt: minutesAgo(5) }),
+      revisionView(1),
+    ];
+    openDetail(engine(detailView({ ...runs, revisions: restarted })).api);
+    expect(await screen.findByTestId(LEFT)).toHaveTextContent(
+      "The agent still runs, but part of what belongs to it may be gone",
+    );
     expect(screen.getByTestId("deployment-live-status")).toHaveTextContent(
-      /Update building$/,
+      /^Live · Healthy$/,
+    );
+  });
+
+  it("does not promise before a pause that everything is kept", async () => {
+    const page = openDetail(engine(detailView(runs)).api);
+    const ask = async () => {
+      await userEvent.click(await screen.findByTestId("manage-menu"));
+      await userEvent.click(await screen.findByTestId("manage-pause"));
+      return screen.findByRole("dialog");
+    };
+    expect(await ask()).not.toHaveTextContent("are kept");
+    page.unmount();
+    openDetail(engine(detailView()).api);
+    expect(await ask()).toHaveTextContent(
+      "Its settings, revisions, address and stored runs are kept.",
     );
   });
 
@@ -946,14 +1052,16 @@ describe("A delete that failed", () => {
   it("offers for an agent that is down only what can work, and says why", async () => {
     const { api } = engine(detailView({ ...down, test: { available: true } }));
     openDetail(api, "settings");
-    const why = "It does not run, and a delete of it did not finish.";
-    for (const kind of ["pause", "restart", "token"]) {
-      const button = await screen.findByTestId(`action-${kind}`);
-      expect(button).toBeDisabled();
-      expect(button).toHaveAccessibleDescription(why);
-    }
+    const token = await screen.findByTestId("action-token");
+    expect(token).toBeDisabled();
+    expect(token).toHaveAccessibleDescription(
+      "It does not answer. Restart it first.",
+    );
     expect(screen.getByTestId("deployment-test-endpoint-btn")).toBeDisabled();
-    expect(screen.getByTestId("deployment-redeploy-btn")).toBeDisabled();
+    // The server tries these, and a check can fail while the agent runs.
+    for (const testId of ["action-pause", "action-restart"])
+      expect(screen.getByTestId(testId)).toBeEnabled();
+    expect(screen.getByTestId("deployment-redeploy-btn")).toBeEnabled();
     expect(screen.queryByTestId("deployment-rollback-btn")).toBeNull();
   });
 
@@ -1469,31 +1577,36 @@ describe("Actions from a filtered list", () => {
     ["pause", "live", { suspended: { at: minutesAgo(0) } }],
     // "Live" would keep the row: the revision serves until the restart is over.
     ["restart", "failed", { status: "deploying" }],
-  ])("shows how a %s ends although the row is gone", async (kind, status, to) => {
-    const { api, state } = engine(detailView({ status }));
-    let end;
-    api[kind] = vi.fn(async () => {
-      state.detail = { ...state.detail, ...to };
-      await new Promise((resolve) => {
-        end = resolve;
+  ])(
+    "shows how a %s ends although the row is gone",
+    async (kind, status, to) => {
+      const { api, state } = engine(detailView({ status }));
+      let end;
+      api[kind] = vi.fn(async () => {
+        state.detail = { ...state.detail, ...to };
+        await new Promise((resolve) => {
+          end = resolve;
+        });
+        throw new OmegaError({
+          state: OMEGA_STATE.ERROR,
+          status: 500,
+          message: "It did not finish.",
+        });
       });
-      throw new OmegaError({
-        state: OMEGA_STATE.ERROR,
-        status: 500,
-        message: "It did not finish.",
+      const { queryClient } = renderDeployments(<DeploymentsListPage />, {
+        api,
       });
-    });
-    const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
-    fireEvent.change(await screen.findByTestId("deployments-status-filter"), {
-      target: { value: status },
-    });
-    const dialog = await choose(kind);
-    await userEvent.click(within(dialog).getByTestId(`confirm-${kind}`));
-    await act(() => queryClient.refetchQueries());
-    await screen.findByTestId("deployments-no-results");
-    await act(async () => end());
-    expect(
-      await within(screen.getByRole("dialog")).findByTestId("action-error"),
-    ).toHaveTextContent("It did not finish.");
-  });
+      fireEvent.change(await screen.findByTestId("deployments-status-filter"), {
+        target: { value: status },
+      });
+      const dialog = await choose(kind);
+      await userEvent.click(within(dialog).getByTestId(`confirm-${kind}`));
+      await act(() => queryClient.refetchQueries());
+      await screen.findByTestId("deployments-no-results");
+      await act(async () => end());
+      expect(
+        await within(screen.getByRole("dialog")).findByTestId("action-error"),
+      ).toHaveTextContent("It did not finish.");
+    },
+  );
 });
