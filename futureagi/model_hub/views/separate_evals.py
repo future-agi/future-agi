@@ -2404,7 +2404,11 @@ class CellErrorLocalizerView(APIView):
             eval_explanation = value_infos.get("reason") or ""
 
             input_keys = list(input_data.keys())
-            input_types = _get_input_type(input_data)
+            # Type detection fetches URL inputs, so the request leaves it to the
+            # localizer worker (empty = not detected yet).
+            input_types = (
+                {} if isinstance(input_data, dict) else _get_input_type(input_data)
+            )
             rule_prompt = (
                 (template.config or {}).get("rule_prompt")
                 or template.criteria
