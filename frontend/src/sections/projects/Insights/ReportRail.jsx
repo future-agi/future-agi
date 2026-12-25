@@ -749,7 +749,8 @@ export default function ReportRail({
       component="nav"
       aria-label="Reports"
       sx={{
-        width: RAIL_WIDTH,
+        // On a phone the open list has the page to itself.
+        width: { xs: "100%", md: RAIL_WIDTH },
         flexShrink: 0,
         display: "flex",
         flexDirection: "column",
