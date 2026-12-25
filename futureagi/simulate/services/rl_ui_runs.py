@@ -1558,9 +1558,10 @@ def compare_runs(
     training_versions = [named(c["points"]) for c in compared]
     held_out_versions = [named(_held_out_points(c["held_out_eval"])) for c in compared]
     # Rewards scored under different definitions are not compared: no call is made on
-    # the basis they differ on, training or held-out.
-    training_differs = differ(training_versions)
-    held_out_differs = differ(held_out_versions)
+    # the basis they differ on, training or held-out. The call is first against last, so
+    # a run between them does not hold it back.
+    training_differs = differ([training_versions[0], training_versions[-1]])
+    held_out_differs = differ([held_out_versions[0], held_out_versions[-1]])
 
     def called(differs: bool, *scores) -> dict[str, str | None]:
         if differs:
@@ -1682,7 +1683,8 @@ def compare_runs(
             }
             for idx, c in enumerate(compared)
         ],
-        "reward_versions_differ": training_differs or held_out_differs,
+        "reward_versions_differ": differ(training_versions)
+        or differ(held_out_versions),
         "headline": headline,
         "counts": counts,
         "scenarios": scenarios_out,

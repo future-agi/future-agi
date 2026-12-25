@@ -1088,6 +1088,42 @@ def test_not_scored_leaves_out_attempts_still_being_played(
     assert not_scored() == (2, 2, 2)
 
 
+def test_compare_calls_first_against_last_whatever_a_run_between_them_names(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    first, between, last = (
+        _training_run(env, key, f"between-{name}") for name in ("a", "b", "c")
+    )
+    for run, version, rewards in (
+        (first, "futureagi.reward.v2", (0.0, 0.0, 0.0)),
+        (between, "futureagi.reward.v3", (1.0,)),
+        (last, "futureagi.reward.v2", (1.0, 1.0, 1.0)),
+    ):
+        for reward in rewards:
+            session = _make_session(lock, api_key=key, training_run=run, reward=reward)
+            RlSession.no_workspace_objects.filter(id=session.id).update(
+                grading={**(session.grading or {}), "reward_definition": version}
+            )
+
+    def compare(*runs):
+        refs = ",".join(f"tr_{run.id}" for run in runs)
+        return signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}")).json()
+
+    called = {"delta": 1.0, "verdict": "improved", "verdict_reason": None}
+    assert compare(first, last)["headline"]["training"] == called
+    with_between = compare(first, between, last)
+    assert with_between["headline"]["training"] == called
+    assert with_between["headline"]["verdict"] == "no_held_out"
+    assert with_between["counts"]["better"] == 1
+    # The page still says the three were not all scored under one definition.
+    assert with_between["reward_versions_differ"] is True
+    # The run on the other version, first or last, is still not called.
+    for runs in ((between, first, last), (first, last, between)):
+        assert compare(*runs)["headline"]["training"]["verdict"] is None
+
+
 def test_compare_names_the_reward_versions_each_run_was_scored_with(
     signed_in_client, user, lock
 ):
