@@ -268,6 +268,41 @@ describe("AutoReloadSettingsCard", () => {
     ).toBeChecked();
   });
 
+  it("says that the limit for today is used and keeps the agreement", async () => {
+    const card = { id: "pm_card_4242", last4: "4242" };
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      daily_count_cap: 3,
+      daily_amount_cap_usd: 75,
+      reload_payment_method: card,
+      next_payment_method: card,
+      next_daily_count_cap: 3,
+      idle_reason: "daily_limit_reached",
+    });
+    expect(
+      screen.getByText(/because the limit for today is used/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Charges your card ending in 4242\. At most 3 reloads/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/After you save/)).not.toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Authorize automatic credit reload"),
+    ).toBeChecked();
+
+    // A larger amount raises the limit for the amount, so it may charge today.
+    fireEvent.change(screen.getByLabelText(/Auto-reload amount/), {
+      target: { value: "60" },
+    });
+    expect(
+      screen.getByText(
+        /^Once the limit for a day allows it, a reload charges your card ending in 4242/,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("takes no earlier reload for an agreement to these terms", async () => {
     await showSettings({
       enabled: true,

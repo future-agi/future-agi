@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -210,21 +209,7 @@ func messagesNamesRun(r *http.Request, carrier *models.ChatCompletionRequest) bo
 // metadata (its agent and omega objects) and session_id. The Messages
 // translator drops both, so they are read from the original bytes.
 func messagesAgentCarrier(body []byte) *models.ChatCompletionRequest {
-	var fields struct {
-		Metadata  json.RawMessage `json:"metadata"`
-		SessionID json.RawMessage `json:"session_id"`
-	}
-	if json.Unmarshal(body, &fields) != nil {
-		return nil
-	}
-	extra := map[string]json.RawMessage{}
-	if len(fields.Metadata) > 0 {
-		extra["metadata"] = fields.Metadata
-	}
-	if len(fields.SessionID) > 0 {
-		extra["session_id"] = fields.SessionID
-	}
-	return &models.ChatCompletionRequest{Extra: extra}
+	return capGateCarrier(body)
 }
 
 // messagesSendsCallCap reports whether the request names a per-call limit of

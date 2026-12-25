@@ -59,10 +59,16 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		body = requestview.ResponsesOneKey(body)
 	}
 	var req models.ResponsesRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	err = json.Unmarshal(body, &req)
+	if err == nil { // each value has the right type, also one that is not sent
+		if one := requestview.ResponsesOneKey(body); !bytes.Equal(one, body) {
+			body, req = one, models.ResponsesRequest{}
+			err = json.Unmarshal(body, &req)
+		}
+	}
+	if err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 		return
 	}

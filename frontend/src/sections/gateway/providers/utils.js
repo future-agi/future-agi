@@ -66,3 +66,10 @@ export function parseTimeoutSeconds(value) {
   if (unit === "m") return amount * 60;
   return amount;
 }
+
+// What the server saves for a provider whose Timeout or Max concurrent field
+// is left empty (update-provider in futureagi/agentcc/views/gateway.py).
+export const PROVIDER_FIELD_DEFAULTS = Object.freeze({
+  timeoutSeconds: 60,
+  maxConcurrent: 100,
+});
