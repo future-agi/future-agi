@@ -341,10 +341,10 @@ function countText(config, view) {
   // Both counts compact ("Filtered · 1.3k of 184k sessions"), as the
   // design's count line reads; the filters in words sit in the tooltip.
   if (view.filtered && Number.isFinite(matched) && Number.isFinite(all))
-    return `Filtered · ${compactCount(matched)} of ${units(all)}`;
+    return `Filtered · ${compactCount(matched)} of ${units(all)}${share}`;
   if (view.filtered && view.pending) return "Filtered · Counting…";
   if (!view.filtered && Number.isFinite(all)) return `${units(all)}${share}`;
-  return week && `${week} · last 7 days`;
+  return week && `${week} · last 7 days${share}`;
 }
 
 // The first sort's line: "Sorting the last 30 days · 23% · 8 of 50

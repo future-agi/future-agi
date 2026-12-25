@@ -38,6 +38,7 @@ import {
   orgTopicPath,
   outcomeTopic,
   pointsText,
+  readShare,
   topicsPending,
 } from "./orgOverviewModel";
 
@@ -58,14 +59,6 @@ function weekTip(row) {
   const now = `${formatCount(row.sessions)} ${many} this week`;
   if (row.previous_sessions == null) return now;
   return `${now} · ${formatCount(row.previous_sessions)} last week`;
-}
-
-// "70% of sessions read": a project whose Topics reads a share of its
-// sessions by its setting, so its counts are of those. Null when it reads all.
-function readShare(row) {
-  const rate = row.coverage_rate;
-  if (row.sessions == null || !Number.isFinite(rate) || rate >= 1) return null;
-  return `${formatPercent(rate)} of ${row.unit_label?.many ?? "sessions"} read`;
 }
 
 // A change of a point or more; one the data can't tell from noise is drawn

@@ -1,4 +1,5 @@
 import { useOrgOverview } from "src/sections/topics/explore/live/customize/customizeApi";
+import { readShare } from "./orgOverviewModel";
 
 // Each project's headline measure for its card on the "Pick a project"
 // page: the resolution rate Topics measured over the past week, from the All
@@ -35,7 +36,8 @@ const capitalised = (word) =>
  * whose Topics measured a rate. `total` is what Topics counted over the same
  * week in the project's own unit ({count, label}: "Sessions · 7 days", runs
  * on an agent, calls on a voice project), as its Topics tab and All projects
- * say it; null while its Topics is not live.
+ * say it, with `read` ("70% of sessions read") where it reads a share of
+ * them; null while its Topics is not live.
  */
 export function headlinesFrom(result) {
   const byProject = new Map();
@@ -43,9 +45,14 @@ export function headlinesFrom(result) {
     const text = headlineText(row?.measure?.value);
     if (!row?.project_id || !text) return;
     const many = row.unit_label?.many || "sessions";
+    const read = readShare(row);
     const total =
       row.topics_live && Number.isFinite(row.sessions)
-        ? { count: row.sessions, label: `${capitalised(many)} · 7 days` }
+        ? {
+            count: row.sessions,
+            label: `${capitalised(many)} · 7 days`,
+            ...(read && { read }),
+          }
         : null;
     // The read's window is the past week.
     byProject.set(String(row.project_id), {

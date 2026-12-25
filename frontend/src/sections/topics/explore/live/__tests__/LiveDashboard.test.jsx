@@ -906,6 +906,20 @@ describe("the status line", () => {
     expect(status()).toHaveAccessibleDescription(
       /0 of 184,230 sessions in Past 7D match the filters/,
     );
+    cleanup();
+    // The matches are of the share read, as the count without filters says.
+    setup({
+      entry: `/?cohort=${cohort}`,
+      liveCohorts,
+      config: { coverage_rate: 0.7, coverage: { sessions_sorted: 184230 } },
+    });
+    await waitFor(
+      () =>
+        expect(status()).toHaveTextContent(
+          /^Filtered · 0 of 184k sessions · 70% read$/,
+        ),
+      { timeout: 8000 },
+    );
   });
 
   it("counts the map's matching sessions on the map", async () => {
