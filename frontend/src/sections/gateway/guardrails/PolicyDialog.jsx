@@ -61,7 +61,7 @@ const initial = {
 const REMEDIATION_MONITOR_NOTE =
   "Monitor mode only logs, so content is not redacted.";
 const REMEDIATION_ENFORCE_NOTE =
-  "Pass-through routes such as /v1/responses get the redaction or are refused; native /v1/completions forwards the prompt unchanged.";
+  "Pass-through routes such as /v1/responses and /v1/completions get the redaction or are refused.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")
@@ -111,7 +111,7 @@ const keyOptionLabel = (key) => {
 };
 
 const BLOCK_REFUSED_ROUTES_NOTE =
-  "Not enforceable on plain pass-through content routes (/v1/images/*, /v1/audio/*, /v1/files, /v1/batches, /v1/rerank), which do not run input guardrail checks.";
+  "On the routes for images, rerank, transcription, translation, files and batches, a check set to Block in an Enforce policy refuses every request, even one without a match.";
 
 // The check editor reads `confidence_threshold`; policy checks may store
 // either spelling.
