@@ -957,6 +957,20 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
 **Who notices:** organizations with a check that masks or redacts requests.
 **What to do:** nothing.
 
+### A tool policy that takes a tool out also works after a tool was used
+
+- An organization can have a tool policy that takes single tools out of a request
+  (`strip`). For a Claude model over `/v1/messages`, the request after a tool
+  result was refused with 400 `native_tool_policy_unavailable`, so an agent stopped
+  after its first call. The gateway now finds the call that a result belongs to in
+  the same request and takes the tools out as in the first one.
+- A result whose call is not in the request is refused, as before.
+
+**Who notices:** organizations with a tool policy that takes tools out. **What
+to do:** nothing.
+
+Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`.
+
 ### The action `redact` applies on every route
 
 - `pii-detection`, `secret-detection` and `keyword-blocklist` can take the action
