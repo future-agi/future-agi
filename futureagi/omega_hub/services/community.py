@@ -54,6 +54,15 @@ AFTER_AN_APPEAL = {
 NAMED = 8
 
 
+def listed_entries(publisher: Publisher):
+    """What a visitor of the publisher's page finds."""
+    return Entry.objects.filter(
+        publisher=publisher,
+        status=Entry.Status.LISTED,
+        latest_version__isnull=False,
+    )
+
+
 def _listed(entry: Entry) -> Entry:
     if entry.status != Entry.Status.LISTED:
         raise HubError("OMEGA_HUB_GONE", 410)

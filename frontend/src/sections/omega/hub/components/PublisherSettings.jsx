@@ -8,6 +8,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { HANDLE_RE } from "../constants";
+import { formatBytes } from "../lib/format";
 import {
   EMAIL_UNVERIFIED,
   useCreatePublisher,
@@ -24,6 +25,7 @@ import TierBadge from "./TierBadge";
 // got no answer (dropped, timed out or cancelled) has no HTTP status and no
 // server code, and a gateway error with no reason reads only "Request failed
 // (502)"; for both, the caller's own sentence says what failed instead.
+const AVATAR_MAX = 256 * 1024;
 export const NO_ANSWER =
   "The Hub registry did not answer; try again in a moment.";
 
@@ -234,6 +236,8 @@ export function PublisherProfile({ publisher }) {
   const editButton = useRef(null);
   const firstField = useRef(null);
   const avatarInput = useRef(null);
+  // The size of a picture that was not sent because the server would refuse it.
+  const [tooLarge, setTooLarge] = useState(0);
   useEffect(() => {
     if (editing) firstField.current?.focus();
   }, [editing]);
@@ -316,6 +320,7 @@ export function PublisherProfile({ publisher }) {
             <TierBadge
               tier={publisher.tier}
               verifiedAt={publisher.verifiedAt}
+              entryCount={publisher.entryCount}
             />
           </Box>
           {publisher.bio && (
@@ -402,7 +407,10 @@ export function PublisherProfile({ publisher }) {
             accept="image/png,image/jpeg"
             onChange={(e) => {
               const chosen = e.target.files?.[0];
-              if (chosen) avatar.mutate(chosen);
+              const size = chosen?.size > AVATAR_MAX ? chosen.size : 0;
+              setTooLarge(size);
+              if (size) avatar.reset();
+              else if (chosen) avatar.mutate(chosen);
               e.target.value = "";
             }}
           />
@@ -415,6 +423,11 @@ export function PublisherProfile({ publisher }) {
             </Typography>
           )}
         </Box>
+        {tooLarge > 0 && (
+          <Alert severity="error">
+            {`This picture is ${formatBytes(tooLarge)}; the limit is ${formatBytes(AVATAR_MAX)}. Choose a smaller one.`}
+          </Alert>
+        )}
         {avatar.isError && (
           <Alert severity="error">
             {problemText(
