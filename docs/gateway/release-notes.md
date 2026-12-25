@@ -2839,6 +2839,77 @@ Proof: the `TestDecisionRequestCheck_*` tests in the gateway's server package,
 `TestDecision_*` in its requestview package and
 `TestParseDecisionRequest_RepeatedKeysAreRefused` in its models package.
 
+### A per-model limit in the config file counts every spelling of the model
+
+This is about `per_model` limits under `budgets:` in the gateway's config file.
+Budgets that an organization sets in the console do not change.
+
+- **A model is known by the last part of its name.** A limit on `llama-3`,
+  `meta-llama/llama-3` or `openrouter/meta-llama/llama-3` holds for calls with
+  any of the three names. Before, a limit on a name with two or more slashes
+  never saw the recorded cost, and a call with such a name got past the limit.
+  A Bedrock ARN stays one name as a whole.
+- **Videos count.** Before, a per-model limit in the config file did not see a
+  video whose model was named with its provider, as in `byteplus/<model>`. Now
+  the reserved price and the final cost fill the limit, together with all other
+  calls of the model.
+- **A video without a known price** is refused too once videos and other calls
+  have used the limit up. It still reserves nothing.
+- **After a start, such a call waits like one with the short name.** Until the
+  gateway has read the spend of the period, a call, a video or a fallback gets
+  503 `budget_state_unavailable` when a hard limit applies to its model. This now
+  includes the longer spellings of a model with a limit.
+- **At organization level, the spend that the gateway reads back at a start now
+  counts under every spelling.** Before, spend on `openai/gpt-4o` did not count
+  for a limit on `gpt-4o` after a restart. So such a limit can refuse right after
+  a start. To let calls through again, raise the limit or wait for the next
+  period (a limit with period `total` has no next period: raise it).
+- **Two models with the same last part share a limit.** `maker-a/llama-3` and
+  `maker-b/llama-3` count together, and with a limit on each the lower one holds
+  for both. This was so for names with one slash.
+
+At team, user, key and tag level, a per-model limit still counts from zero after
+a restart, unless Redis holds the spend.
+
+**Who notices:** operators with `per_model` limits in the config file, whose
+limits or callers use names with a slash. Calls that went past such a limit now
+get the refusal that the limit asks for.
+
+**What to do:** check that these limits are as high as you want them, and look
+for two models with the same last part.
+
+**During the update,** when old and new gateways share one Redis:
+
+- They book a model whose name has more than two slashes, and a video whose model
+  has any slash, under two names. The limit counts the larger of the two amounts
+  and not their sum, so it can refuse too late until the period ends (with period
+  `total`, for good). For such a model the current period of the limit can start
+  from zero once.
+- With two slashes, both book the cost under the same name. So what the old
+  gateways booked counts for the limit from the first call. Only the holds of
+  running calls have two names, until those calls end.
+- An old gateway that finishes a video of a new one books the difference between
+  the final cost and the reserved price under the old name. The totals stay
+  right. For that model's limit the reserved price stays until the period ends
+  (with period `total`, for good): the limit refuses too early after a cheaper
+  video, and too late after a dearer one. After a video that an old gateway gives
+  back, it refuses too early.
+
+Going back to an older version has the same effects.
+
+Proof: `TestNodeLimitHoldsForEverySpelling`,
+`TestNodeLimitIsSharedByTheSameLastPart`, `TestNodeLimitKeepsAnArnWhole`,
+`TestAliasCostStaysOnTheLimitItFills`,
+`TestCallsWaitForTheSpendReadBackInEverySpelling`,
+`TestVideosWaitForTheSpendReadBackInEverySpelling`,
+`TestNodeModelLimitCountsSpendReadBackInEverySpelling`,
+`TestNodeLimitHoldsForVideos`,
+`TestUnpricedVideoIsRefusedOnceTheLimitIsUsedUp`,
+`TestNodeLimitCountsSpendUnderAnOlderName`,
+`TestSettlementUsesTheNameOfTheReservation`,
+`TestCrashedReservationIsGivenBackUnderItsOwnName` and
+`TestOrgBudgetModelNamesStayAsTheyWere`.
+
 ### Router availability
 
 Router models (automatic model selection) aren't available with Future AGI credits yet. Choose a specific model.
