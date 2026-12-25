@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -202,18 +203,27 @@ func remainsCase(kind string, n int) (original, sent []byte, before, after []str
 
 var remainsKinds = []string{"one word", "different values", "one word, short messages", "different values, short messages", "one long value"}
 
-// A search for each run takes minutes for these.
+// The limit is far above what these need. It is processor time, so a busy
+// machine does not count.
 func TestRemainingTextIsLookedForInOnePass(t *testing.T) {
+	ctx := context.Background()
+	used := func() time.Duration {
+		var use syscall.Rusage
+		_ = syscall.Getrusage(syscall.RUSAGE_SELF, &use)
+		return time.Duration(use.Utime.Nano())
+	}
 	for _, kind := range remainsKinds {
 		original, sent, before, after := remainsCase(kind, 1<<20)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		start := used()
 		if remains, err := wordsRemain(ctx, original, sent, before, after); remains || err != nil {
 			t.Errorf("%s, words: got %v, %v", kind, remains, err)
 		}
 		if remains, err := removedTextRemains(ctx, sent, before, after); remains != strings.HasPrefix(kind, "one word") || err != nil {
 			t.Errorf("%s, text: got %v, %v", kind, remains, err)
 		}
-		cancel()
+		if took := used() - start; took > 30*time.Second {
+			t.Errorf("%s: took %v of processor time", kind, took)
+		}
 	}
 }
 
