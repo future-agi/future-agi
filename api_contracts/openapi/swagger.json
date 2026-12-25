@@ -394834,6 +394834,12 @@
                     "title": "Total all",
                     "type": "integer"
                 },
+                "all_change": {
+                    "title": "All change",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "days": {
                     "type": "array",
                     "items": {
@@ -397697,6 +397703,24 @@
             },
             "x-nullable": true
         },
+        "TopicNoFeeling": {
+            "required": [
+                "sessions",
+                "share"
+            ],
+            "type": "object",
+            "properties": {
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer"
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
         "TopicTotalsMeasure": {
             "required": [
                 "value",
@@ -397810,6 +397834,9 @@
                 },
                 "no_problem": {
                     "$ref": "#/definitions/TopicNoProblem"
+                },
+                "no_feeling": {
+                    "$ref": "#/definitions/TopicNoFeeling"
                 },
                 "feelings": {
                     "$ref": "#/definitions/TopicFeelings"
@@ -404382,6 +404409,11 @@
                 },
                 "user_id": {
                     "title": "User id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "trace_session_id": {
+                    "title": "Trace session id",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -412647,7 +412679,8 @@
                 "recovered_at",
                 "snapshot_at",
                 "saved_at",
-                "created_at"
+                "created_at",
+                "topic_gone"
             ],
             "type": "object",
             "properties": {
@@ -412742,6 +412775,10 @@
                     "title": "Created at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "topic_gone": {
+                    "title": "Topic gone",
+                    "type": "boolean"
                 }
             }
         },
@@ -413241,6 +413278,7 @@
                 "snapshot_at",
                 "saved_at",
                 "created_at",
+                "topic_gone",
                 "progress",
                 "request",
                 "result",
@@ -413340,6 +413378,10 @@
                     "title": "Created at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "topic_gone": {
+                    "title": "Topic gone",
+                    "type": "boolean"
                 },
                 "progress": {
                     "title": "Progress",

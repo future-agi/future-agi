@@ -85997,6 +85997,8 @@ export interface TopicMapMetaApi {
   min_dots: number;
   total: number;
   total_all: number;
+  /** @minLength 1 */
+  all_change?: string;
   days: string[];
   /** @minLength 1 */
   starts_at?: string;
@@ -86909,6 +86911,11 @@ export interface TopicNoProblemApi {
   share: number;
 }
 
+export interface TopicNoFeelingApi {
+  sessions: number;
+  share: number;
+}
+
 export interface TopicTotalsMeasureApi {
   value: number;
   previous: number;
@@ -86935,6 +86942,7 @@ export interface TopicOverviewApi {
   topics: TopicRowApi[];
   other: TopicOtherApi;
   no_problem: TopicNoProblemApi;
+  no_feeling?: TopicNoFeelingApi;
   feelings: TopicFeelingsApi;
   totals: TopicTotalsApi;
   filters_note: string;
@@ -89588,6 +89596,7 @@ export interface TraceListTableRowApi {
   model?: string | null;
   provider?: string | null;
   user_id?: string | null;
+  trace_session_id?: string;
   cost?: number | null;
   total_tokens?: number | null;
   prompt_tokens?: number | null;
@@ -93070,6 +93079,7 @@ export interface WhyExplanationSummaryApi {
   snapshot_at: string;
   saved_at: string;
   created_at: string;
+  topic_gone: boolean;
 }
 
 export interface WhyExplanationListResultApi {
@@ -93369,6 +93379,7 @@ export interface WhyExplanationDetailApi {
   snapshot_at: string;
   saved_at: string;
   created_at: string;
+  topic_gone: boolean;
   progress: WhyExplanationDetailApiProgress;
   request: WhyExplanationDetailApiRequest;
   result: WhyExplanationDetailApiResult;
