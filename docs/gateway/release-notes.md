@@ -1415,7 +1415,8 @@ Proof: `test_api_key_edits_at_one_moment.py`.
   thread. The tool runner of the Anthropic SDKs then goes on by itself with the
   full conversation. Other code has to send the full conversation without
   `thread`.
-- For Anthropic's own API the field goes through, as before.
+- For Anthropic's own API the field goes through, as before. A `thread` that is
+  neither of type `create` nor `continue` is left out for another API, as before.
 
 **Who notices:** programs that send `thread`, the tool runner of the Anthropic
 SDKs among them. **What to do:** send the full conversation without `thread`;

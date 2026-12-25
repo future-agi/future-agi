@@ -28,6 +28,9 @@ func TestMessagesThreadIsAnsweredAsAnthropicAnswersIt(t *testing.T) {
 		{"continue, another API", "openai/gpt-4o-mini", "openai", more, false, http.StatusBadRequest},
 		{"Claude at Bedrock", "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0", "bedrock", create, false, http.StatusBadRequest},
 		{"null, another API", "openai/gpt-4o-mini", "openai", "null", false, http.StatusOK},
+		{"false, another API", "openai/gpt-4o-mini", "openai", "false", false, http.StatusOK},
+		{"no type, another API", "openai/gpt-4o-mini", "openai", "{}", false, http.StatusOK},
+		{"another type, another API", "openai/gpt-4o-mini", "openai", `{"type":"disabled"}`, true, http.StatusOK},
 		{"create, Anthropic", "anthropic/claude-haiku-4-5", "anthropic", create, false, http.StatusOK},
 		{"continue, Anthropic", "anthropic/claude-haiku-4-5", "anthropic", more, false, http.StatusOK},
 	} {

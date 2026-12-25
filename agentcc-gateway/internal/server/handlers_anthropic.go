@@ -1835,10 +1835,15 @@ func setUsageResponse(rc *models.RequestContext, usage *models.Usage) {
 }
 
 // messagesThreaded reports whether a Messages request asks for a message thread,
-// a new one or one to continue.
+// a new one or one to continue. Another value asks for nothing that Anthropic
+// documents, and is left out for another API as every unknown field is.
 func messagesThreaded(body []byte) bool {
 	var top struct {
 		Thread json.RawMessage `json:"thread"`
 	}
-	return json.Unmarshal(body, &top) == nil && len(top.Thread) > 0 && string(top.Thread) != "null"
+	var thread struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(body, &top) == nil && json.Unmarshal(top.Thread, &thread) == nil &&
+		(thread.Type == "create" || thread.Type == "continue")
 }
