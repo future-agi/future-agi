@@ -85,7 +85,9 @@ var streamedCalls = []streamedCall{
 }
 
 // A rule on the answer reads a call in a stream on each way in: the call of a
-// forbidden tool does not reach the client, and an allowed one does.
+// forbidden tool does not reach the client, and an allowed one does. A call that is cut
+// off is read as far as it came where the provider's own events go to the client. On the
+// first three ways the parts of a name can still be on their way, so it is refused.
 func TestAnswerCheck_ACallInAStreamIsReadOnEachWayIn(t *testing.T) {
 	for _, route := range streamedCalls {
 		for _, text := range []bool{true, false} {
@@ -100,7 +102,7 @@ func TestAnswerCheck_ACallInAStreamIsReadOnEachWayIn(t *testing.T) {
 						}))
 						code, body := g.do(t, route.path, route.body)
 						served := strings.Contains(body, tool)
-						if want := tool == "lookup" && !cut; served != want {
+						if want := tool == "lookup" && (!cut || route.name > "way 3"); served != want {
 							t.Errorf("status %d, the client got the call: %t, want %t; body %.700s", code, served, want, body)
 						}
 					})
@@ -141,13 +143,13 @@ func TestAnswerCheck_FormsOfACallInAStream(t *testing.T) {
 		"a call whole in its start": {"way 4",
 			sse(start, block(0, `{"type":"tool_use","id":"t1","name":"delete_all","input":{"all":true}}`), stop, end), "content_blocked"},
 		"parts without a start": {"way 4",
-			sse(start, input(3, `{"id":7}`), stop, end), "answer_unavailable"},
+			sse(start, input(3, `{"id":7}`), stop, end), "content_blocked"},
 		"the call of a custom tool": {"way 6",
 			sse(`{"type":"response.output_item.added","output_index":0,"item":{"type":"custom_tool_call","id":"i1","call_id":"c1","name":"delete_all","input":""}}`,
 				`{"type":"response.custom_tool_call_input.delta","item_id":"i1","delta":"rows()"}`, fmt.Sprintf(final, custom)), "content_blocked"},
 		"a call only in the last event": {"way 6", sse(fmt.Sprintf(final, custom)), "content_blocked"},
 		"arguments without a start": {"way 6",
-			sse(`{"type":"response.function_call_arguments.delta","item_id":"i9","delta":"{}"}`, fmt.Sprintf(final, "")), "answer_unavailable"},
+			sse(`{"type":"response.function_call_arguments.delta","item_id":"i9","delta":"{}"}`, fmt.Sprintf(final, "")), "content_blocked"},
 		"a call beside a second candidate's": {"way 5",
 			sse(`{"candidates":[{"index":0,"content":{"parts":[{"functionCall":{"name":"lookup","args":{}}}]},"finishReason":"STOP"},{"index":1,"content":{"parts":[{"functionCall":{"name":"delete_all","args":{}}}]},"finishReason":"STOP"}]}`), "content_blocked"},
 	} {

@@ -6,7 +6,20 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
+
+// readStream gives the events of a stream to a, as a relay does.
+func readStream(a *sseAnswer, stream string) {
+	events := streaming.NewEventReader(strings.NewReader(stream))
+	for {
+		ev, err := events.Next()
+		a.read(ev)
+		if err != nil {
+			return
+		}
+	}
+}
 
 func assembledText(t *testing.T, a *sseAnswer) string {
 	t.Helper()
@@ -33,39 +46,34 @@ const anthropicStream = "event: message_start\r\ndata: {\"type\":\"message_start
 	"event: content_block_delta\r\ndata:{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"TABLE users;\"}}\r\n\r\n" +
 	"event: message_delta\r\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9}}\r\n\r\n"
 
-// The relayed bytes split lines anywhere: one byte at a time, CRLF line ends
-// and a data field with no space after the colon still assemble the text.
-// Tool input deltas are not text.
-func TestSSEAnswer_AssemblesTextAcrossAnySplit(t *testing.T) {
-	for _, size := range []int{1, 7, len(anthropicStream)} {
-		a := newSSEAnswer(true, anthropicStreamDecoder())
-		for i := 0; i < len(anthropicStream); i += size {
-			a.Write([]byte(anthropicStream[i:min(i+size, len(anthropicStream))]))
-		}
+// CRLF line ends, a data field with no space after the colon, an event whose data is on
+// several lines, lines that end with CR alone and a last event without a line end still
+// assemble the text. Tool input deltas are not text.
+func TestSSEAnswer_AssemblesTextInEveryFraming(t *testing.T) {
+	for name, stream := range map[string]string{
+		"CRLF":                anthropicStream,
+		"LF":                  strings.ReplaceAll(anthropicStream, "\r\n", "\n"),
+		"CR in each event":    strings.ReplaceAll(strings.ReplaceAll(anthropicStream, "\r\n\r\n", "\n\n"), "\r\n", "\r"),
+		"no line end at last": strings.TrimRight(anthropicStream, "\r\n"),
+		"data on two lines":   strings.ReplaceAll(strings.ReplaceAll(anthropicStream, "\r\n", "\n"), `,"delta":`, ",\ndata: \"delta\":"),
+		"no line in between":  strings.ReplaceAll(strings.ReplaceAll(anthropicStream, "\r\n\r\n", "\n"), "\r\n", "\n") + "\n",
+	} {
+		a := newSSEAnswer(true, newAnthropicEvents)
+		readStream(a, stream)
 		if got := assembledText(t, a); got != "You can run DROP "+"TABLE users;" {
-			t.Errorf("writes of %d bytes assembled %q", size, got)
+			t.Errorf("%s assembled %q", name, got)
+			continue
 		}
 		if a.capture.choices[0].finishReason != "stop" {
-			t.Errorf("finish reason %q, want stop (end_turn)", a.capture.choices[0].finishReason)
+			t.Errorf("%s: finish reason %q, want stop (end_turn)", name, a.capture.choices[0].finishReason)
 		}
-	}
-}
-
-// A line longer than maxSSELineBytes is skipped, and the lines after it are
-// still read.
-func TestSSEAnswer_SkipsAnOverlongLine(t *testing.T) {
-	a := newSSEAnswer(true, anthropicStreamDecoder())
-	a.Write([]byte("data: " + strings.Repeat("x", maxSSELineBytes) + "\n"))
-	a.Write([]byte(`data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"after"}}` + "\n"))
-	if got := assembledText(t, a); got != "after" {
-		t.Errorf("assembled %q, want the line after the overlong one", got)
 	}
 }
 
 // Disabled, it costs nothing and gives the checks nothing.
 func TestSSEAnswer_DisabledIsInert(t *testing.T) {
-	a := newSSEAnswer(false, anthropicStreamDecoder())
-	a.Write([]byte(anthropicStream))
+	a := newSSEAnswer(false, newAnthropicEvents)
+	readStream(a, anthropicStream)
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	a.giveTo(rc)
@@ -77,10 +85,10 @@ func TestSSEAnswer_DisabledIsInert(t *testing.T) {
 // Each Gemini candidate's text lands at its own index; thought summaries are
 // not text.
 func TestGenAIStreamDelta_KeepsCandidatesApart(t *testing.T) {
-	a := newSSEAnswer(true, genaiStreamDecoder())
-	a.Write([]byte(`data: {"candidates":[{"content":{"parts":[{"text":"thinking","thought":true},{"text":"B1 "}]},"index":1},{"content":{"parts":[{"text":"A1 "}]},"index":0}]}` + "\n\n"))
-	a.Write([]byte(`data: {"candidates":[{"content":{"parts":[{"text":"A2"}]},"index":0}]}` + "\n\n"))
-	a.Write([]byte(`data: {"candidates":[{"content":{"parts":[{"text":"B2"}]},"finishReason":"MAX_TOKENS","index":1}]}` + "\n\n"))
+	a := newSSEAnswer(true, newGenAIEvents)
+	readStream(a, `data: {"candidates":[{"content":{"parts":[{"text":"thinking","thought":true},{"text":"B1 "}]},"index":1},{"content":{"parts":[{"text":"A1 "}]},"index":0}]}`+"\n\n")
+	readStream(a, `data: {"candidates":[{"content":{"parts":[{"text":"A2"}]},"index":0}]}`+"\n\n")
+	readStream(a, `data: {"candidates":[{"content":{"parts":[{"text":"B2"}]},"finishReason":"MAX_TOKENS","index":1}]}`+"\n\n")
 	if got := assembledText(t, a); got != "A1 A2|B1 B2" {
 		t.Errorf("assembled %q, want each candidate on its own", got)
 	}
@@ -98,8 +106,8 @@ func TestResponsesStreamDecoder(t *testing.T) {
 			"DROP " + "TABLE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := newSSEAnswer(true, responsesStreamDecoder())
-			a.Write([]byte(tc.stream))
+			a := newSSEAnswer(true, newResponsesEvents)
+			readStream(a, tc.stream)
 			if got := assembledText(t, a); got != tc.want {
 				t.Errorf("assembled %q, want %q", got, tc.want)
 			}
@@ -111,22 +119,22 @@ func TestResponsesStreamDecoder(t *testing.T) {
 // call, in its parts, or in both, and each call by itself.
 func TestStreamedCallsKeepTheirArguments(t *testing.T) {
 	for name, tc := range map[string]struct {
-		decode func([]byte) (models.StreamChunk, bool)
+		reader func(*streamCapture) nativeEvents
 		events []string
 		want   string
 	}{
-		"Messages": {anthropicStreamDecoder(), []string{
+		"Messages": {newAnthropicEvents, []string{
 			`{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"a","input":{}}}`,
 			`{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"x\":"}}`,
 			`{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"1}"}}`,
 			`{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t2","name":"b","input":{"y":2}}}`,
 			`{"type":"message_delta","delta":{"stop_reason":"tool_use"}}`,
 		}, `t1 a {"x":1} | t2 b {"y":2}`},
-		"Gemini": {genaiStreamDecoder(), []string{
+		"Gemini": {newGenAIEvents, []string{
 			`{"candidates":[{"content":{"parts":[{"functionCall":{"id":"t1","name":"a","args":{"x":1}}}]}}]}`,
 			`{"candidates":[{"content":{"parts":[{"functionCall":{"id":"t2","name":"b","args":{"y":2}}}]},"finishReason":"STOP"}]}`,
 		}, `t1 a {"x":1} | t2 b {"y":2}`},
-		"Responses": {responsesStreamDecoder(), []string{
+		"Responses": {newResponsesEvents, []string{
 			`{"type":"response.output_item.added","item":{"type":"function_call","id":"i1","call_id":"t1","name":"a","arguments":""}}`,
 			`{"type":"response.output_item.added","item":{"type":"custom_tool_call","id":"i2","call_id":"t2","name":"b","input":""}}`,
 			`{"type":"response.custom_tool_call_input.delta","item_id":"i2","delta":"y = 2"}`,
@@ -134,15 +142,12 @@ func TestStreamedCallsKeepTheirArguments(t *testing.T) {
 			`{"type":"response.completed","response":{"output":[{"type":"function_call","id":"i1","call_id":"t1","name":"a","arguments":"{\"x\":1}"},{"type":"custom_tool_call","id":"i2","call_id":"t2","name":"b","input":"y = 2"},{"type":"function_call","id":"i3","call_id":"t3","name":"c","arguments":"{}"}]}}`,
 		}, `t1 a {"x":1} | t2 b y = 2 | t3 c {}`},
 	} {
-		capture := newStreamCapture(true)
-		for _, event := range tc.events {
-			if chunk, ok := tc.decode([]byte(event)); ok {
-				capture.observe(chunk)
-			}
-		}
+		a := newSSEAnswer(true, tc.reader)
+		readStream(a, sse(tc.events...))
 		resp := &models.ChatCompletionResponse{}
-		if capture.applyTo(resp); !capture.complete() || len(resp.Choices) != 1 {
-			t.Fatalf("%s: complete %v, choices %+v", name, capture.complete(), resp.Choices)
+		a.events.end()
+		if a.capture.applyTo(resp); !a.complete() || len(resp.Choices) != 1 {
+			t.Fatalf("%s: complete %v, choices %+v", name, a.complete(), resp.Choices)
 		}
 		var got []string
 		for _, call := range resp.Choices[0].Message.ToolCalls {

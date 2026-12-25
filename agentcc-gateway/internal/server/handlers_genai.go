@@ -562,7 +562,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var usage genaifmt.StreamUsageScanner
 	var outputChars int
 	// The text the stream sends, for an output check that reads the answer.
-	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, genaiStreamDecoder())
+	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newGenAIEvents)
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
@@ -692,7 +692,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 				// their credentials removed; the model's chunks are not.
 				ev = redactGenAIRelayedEvent(ev, providerSecrets...)
 			}
-			answer.Write(ev.Raw)
+			answer.read(ev)
 			ttft.Write(ev.Raw)
 			if upstreamErr == nil {
 				outputChars += genaiEventOutputChars(ev.Data())
@@ -702,6 +702,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 				// The upstream's error chunk goes out as it was sent, its
 				// credentials removed, after what the holder holds back.
 				rc.AddError(upstreamErr)
+				held.failedWith(ev.Raw)
 				sentErr = upstreamErr
 				out = append(holder.flush(nil), ev.Raw...)
 			} else {
