@@ -429,7 +429,8 @@ def _designed(
 
     Every item has a subcategory: what fits a category and none of its parts is
     in one that says so. What fits no category is in none. A larger set is
-    designed from an even sample, and the rest is sorted into it."""
+    designed from an even sample, and the rest is sorted into it: without a
+    usable answer to that, there are no designed categories."""
     from ee.agenthub.topics import discover as topics
 
     step = max(1, math.ceil(len(items) / topics.SAMPLE_SIZE))
@@ -461,7 +462,13 @@ def _designed(
             )
     if rest:
         listed = [sub.as_dict() for sub in subs]
-        chosen = classify(rest, listed, context=context, spend=spend)
+        try:
+            chosen = classify(rest, listed, context=context, spend=spend)
+        except InsightModelSetupError:
+            raise
+        except InsightModelError:
+            logger.warning("insight_design_rest_not_sorted", items=len(rest))
+            return None
         above = {top.id: top for top in tops}
         for sub in subs:
             more = [item.key for item in rest if chosen.get(item.key) == sub.id]

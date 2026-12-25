@@ -430,6 +430,36 @@ class TestClustering:
         }
         assert {t.name: len(t.members) for t in tops} == {"Code": 60, "Facts": 30}
 
+    def test_a_large_report_is_clustered_where_its_rest_is_not_sorted(
+        self, designed, monkeypatch
+    ):
+        """One reply that can't be used does not cost the report what was
+        read. A setup that no call can work with still ends it."""
+        from agentic_eval.core.embeddings import serving_client
+        from ee.agenthub.topics import discover
+
+        monkeypatch.setattr(serving_client, "serving_available", lambda: False)
+        monkeypatch.setattr(discover, "SAMPLE_SIZE", 40)
+        monkeypatch.setattr(clustering, "base_cluster_count", lambda n: 2)
+        failure = llm.InsightModelError("No usable answer", unavailable=True)
+
+        def fake_chat(system, prompt, **_):
+            if system == clustering._CLASSIFY_SYSTEM:
+                raise failure
+            inside = prompt.split("Nearby statements")[0]
+            name = "Facts" if "Facts" in inside else "Syntax"
+            return {"name": name, "description": "about"}
+
+        monkeypatch.setattr(clustering, "chat_json", fake_chat)
+        tops, _, info = self.discover({"Syntax": 30, "Facts": 30})
+        assert (info["method"], info["namer"]) == ("tfidf", "builtin")
+        assert len(designed["prompts"]) >= 1
+        assert len({key for top in tops for key in top.members}) == 60
+
+        failure = llm.InsightModelSetupError("No model", llm.MODEL_SETUP)
+        with pytest.raises(llm.InsightModelSetupError):
+            self.discover({"Syntax": 30, "Facts": 30})
+
     def test_the_agents_names_are_asked_for_its_clusters(self, designed, monkeypatch):
         from agentic_eval.core.embeddings import serving_client
 
