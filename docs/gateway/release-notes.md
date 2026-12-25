@@ -7,6 +7,25 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The answer names the settings that a provider is not sent
+
+- Not every provider has a field for every setting of a chat request. Before,
+  Claude, Bedrock, Cohere and Gemini models answered as if a setting that they
+  have no place for had been used. Now `x-agentcc-translation-drops` names each
+  one that was set and left out, for example
+  `seed_unsupported,reasoning_effort_unsupported`. Requests that come in through
+  the Messages or GenAI routes get the names without `_unsupported`.
+- It covers `seed`, `logprobs`, `top_logprobs`, the penalties, `logit_bias`,
+  `prediction`, `web_search_options`, `verbosity`, `service_tier` other than
+  `auto` or `default`, and where the provider does not take them also
+  `reasoning_effort`, `thinking`, `thinking_budget`, a `response_format` of
+  `json_object`, the schema of `json_schema` (Cohere gets plain JSON mode) and
+  `parallel_tool_calls: false`.
+- The names also come with a streamed answer and with one from the response cache,
+  and they are in the request log. A value that asks for nothing, such as a
+  penalty of 0, is not named.
+- What is sent to the providers does not change.
+
 ### An event from a connected app waits while its receiver is away
 
 - The gateway keeps an accepted trigger event and sends it again until the
