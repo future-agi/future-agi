@@ -271,8 +271,7 @@ def erase_project(project_id, *, accept_loss: bool = False) -> int:
     facts = TopicSessionFact._base_manager.filter(project_id=project_id)
     # Oldest first, as the index on a project's starts gives them: their ids
     # are random, so in id order each batch would pass every other project's
-    # readings again, under the lock. Readings of the same hours also go
-    # together, so each hour is marked once or twice, not in every batch.
+    # readings again, under the lock.
     oldest = facts.order_by("started_at", "pk").values_list("pk", flat=True)
     while True:
         with transaction.atomic():
