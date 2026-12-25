@@ -22,6 +22,10 @@ import (
 // a call that a budget counts, and that is logged under another name or without a
 // price, changes nothing.
 type doubts struct {
+	// shared is set when budgets are counted in Redis too. A counter there is raised to
+	// a read that has every log, so an org stays open until there was one.
+	shared bool
+
 	mu    sync.Mutex
 	last  uint64
 	seeds map[uint64]*doubtfulSeed
@@ -170,8 +174,8 @@ func (d *doubts) each(period string, do func(id uint64, seed *doubtfulSeed)) {
 // settle compares the seeds of a period with now, the second read, and returns
 // those that something is known of. It leaves out the orgs that skip names. With
 // held, now has no log that came in after the cut, so what counts twice is known;
-// otherwise it can be more than what shows, unless that is all there can be. Of an org that lost logs since the seed
-// nothing can be told, and it is in unknown.
+// otherwise it can be more than what shows, unless that is all there can be. Of an org
+// that lost logs since the seed nothing can be told, and it is in unknown.
 func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org string) bool, lost lostLogs, held bool) (ids []uint64, unknown []string) {
 	start := logspool.SummaryPeriodStart(now, period, time.Now())
 	d.each(period, func(id uint64, seed *doubtfulSeed) {
@@ -210,7 +214,7 @@ func (d *doubts) settle(period string, now *tenant.SpendSummary, skip func(org s
 				}
 			}
 			seed.twice[org] = twice
-			if held || names[total].since == names[total].cut || allTwice(names, twice) {
+			if held || names[total].since == names[total].cut || !d.shared && allTwice(names, twice) {
 				delete(seed.orgs, org)
 			}
 		}

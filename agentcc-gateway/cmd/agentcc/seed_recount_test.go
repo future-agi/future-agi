@@ -973,14 +973,15 @@ func TestALogAfterTheCutLeavesAnOrgOpenOnlyWhenItCanHideSomething(t *testing.T) 
 			Orgs: map[string]tenant.OrgSpendSummary{recountOrg: {TotalSpend: total}}}
 	}
 	for name, tc := range map[string]struct {
-		now, twice float64
-		open       bool
+		now, twice   float64
+		shared, open bool
 	}{
 		"the read does not have it": {now: 10, twice: 4},
+		"nor the counter in Redis":  {now: 10, twice: 4, shared: true, open: true},
 		"it does":                   {now: 11, twice: 3, open: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var d doubts
+			d := doubts{shared: tc.shared}
 			id := d.begin(spendQuery{period: "monthly"}, logspool.PeriodStart("monthly", time.Now()), summary(10), summary(14),
 				&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: 4}}}, lostLogs{})
 			d.cut("monthly")

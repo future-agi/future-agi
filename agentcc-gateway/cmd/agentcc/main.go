@@ -1166,9 +1166,11 @@ type spendSeeder struct {
 }
 
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool logspool.Spool, spoolKey []byte) *spendSeeder {
+	waiting := newWaitingLogs(spool, spoolKey, longestCall(cfg))
+	waiting.doubts.shared = redisBudgetStore != nil
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
 		redisBudgetStore: redisBudgetStore, ctx: context.Background(),
-		waiting: newWaitingLogs(spool, spoolKey, longestCall(cfg)),
+		waiting: waiting,
 		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{},
 		recountFirst: recountFirst, recountEvery: recountEvery, recountHold: recountHold}
 }

@@ -79,6 +79,7 @@ func (h *history) start(g int) {
 	cfg.Budgets.DefaultPeriod = "monthly"
 	plugin, _ := buildBudgetPlugin(cfg, h.tenants, h.store)
 	s := &spendSeeder{cfg: cfg, tenantStore: h.tenants, budgetPlugin: plugin, redisBudgetStore: h.store, waiting: &waitingLogs{}, recounting: true}
+	s.waiting.doubts.shared = true
 	h.gateways[g] = s
 	h.did("start%d", g)
 	if !h.active {
