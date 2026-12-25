@@ -26,6 +26,7 @@ from omega_hub.services import (
     cache_keys,
     email_verification,
     moderation,
+    names,
     notify,
     refs,
     waiting,
@@ -50,6 +51,24 @@ AFTER_AN_APPEAL = {
     ("entry", "removed"): "Restore the entry on its page.",
     ("entry", "unranked"): "Rank the entry again on its page.",
     ("publisher", "suspended"): f"{UNSUSPEND}.",
+}
+# What undoes a decision that leaves its target public.
+AFTER_A_CHANGE = {
+    "entry.moved": "Move or rename the entry again on its page, to a name that was never used.",
+    "publisher.moved": "Rename the publisher again, to a handle that was never used.",
+    "publisher.unverified": "Verify the publisher on the Publishers page.",
+    "publisher.verification_declined": "Verify the publisher on the Publishers page.",
+}
+# What a maintainer decides about each of these, and tells the publisher with the way to appeal.
+DECISIONS = {
+    "entry": ("entry.removed", "entry.unranked", "entry.moved"),
+    "publisher": (
+        "publisher.suspended",
+        "publisher.moved",
+        "publisher.unverified",
+        "publisher.verification_declined",
+    ),
+    "version": ("version.yanked",),
 }
 # The most entries a next step names one by one.
 NAMED = 8
@@ -213,29 +232,67 @@ def resolve_report(
     return report
 
 
-def _original_actor(target_type: str, target_id: str):
-    """Who made the decision being appealed."""
-    if target_type == "submission":
-        submission = Submission.objects.filter(pk=target_id).first()
-        return submission.decided_by_id if submission else None
-    actions = {
-        "entry": ("entry.removed", "entry.unranked"),
-        "publisher": ("publisher.suspended",),
-        "version": ("version.yanked",),
-    }.get(target_type)
-    if actions is None:
+def _appealed_id(target_type, value: object) -> str:
+    """The id of what an appeal is about. Our mails ask to quote its name, so a name will do too."""
+    if target_type not in ("submission", *DECISIONS):
         raise HubError(
             "OMEGA_HUB_INVALID",
             400,
             "targetType is submission, entry, version or publisher",
         )
-    event = (
-        AuditEvent.objects.filter(
-            target_type=target_type, target_id=str(target_id), action__in=actions
-        )
-        .order_by("-at")
-        .first()
-    )
+    target = str(value or "").strip()
+    if names.is_id(target):
+        return target
+    found: Submission | Entry | Version | Publisher | None = None
+    if target_type == "publisher":
+        found = names.publisher(target)
+    else:
+        match = refs.REF.match(target.removeprefix("hub:"))
+        if match is None or (target_type != "entry" and match.group(3) is None):
+            example = "handle/name" if target_type == "entry" else "handle/name@1.0.0"
+            raise HubError(
+                "OMEGA_HUB_INVALID",
+                400,
+                f"targetId is an id, or the name that our mail quotes, such as {example}",
+            )
+        handle, name, version = match.group(1), match.group(2), match.group(3)
+        if target_type == "submission":
+            owner = names.publisher(handle)
+            if owner is not None:
+                uploads = names.submissions(owner, name, version).order_by(
+                    "-created_at"
+                )
+                found = (
+                    uploads.filter(status=Submission.Status.REJECTED).first()
+                    or uploads.first()
+                )
+        else:
+            entry = names.entry(handle, name)
+            found = entry
+            if entry is not None and target_type == "version":
+                found = entry.versions.filter(version=version).first()
+    if found is None:
+        raise HubError("OMEGA_HUB_NOT_FOUND", 404, f"the Hub has no {target}")
+    return str(found.pk)
+
+
+def _decision(target_type: str, target_id: str) -> AuditEvent | None:
+    """The decision being appealed: the one that still stands, else the newest."""
+    made = AuditEvent.objects.filter(
+        target_type=target_type,
+        target_id=target_id,
+        action__in=DECISIONS[target_type],
+    ).order_by("-at")
+    standing = f"{target_type}.{_state(target_type, target_id)}"
+    return made.filter(action=standing).first() or made.first()
+
+
+def _original_actor(target_type: str, target_id: str):
+    """Who made the decision being appealed."""
+    if target_type == "submission":
+        submission = Submission.objects.filter(pk=target_id).first()
+        return submission.decided_by_id if submission else None
+    event = _decision(target_type, target_id)
     return event.actor_id if event else None
 
 
@@ -272,6 +329,9 @@ def appealed(target_type: str, target_id: str) -> dict:
         step = _version_step(
             Version.objects.select_related("entry__publisher").get(pk=target_id)
         )
+    if step is None and state in ("listed", "active"):
+        event = _decision(target_type, target_id)
+        step = AFTER_A_CHANGE.get(event.action) if event else None
     return {"state": state, "nextStep": step}
 
 
@@ -391,7 +451,8 @@ def record_appeal(user, *, target_type, target_id, outcome, note) -> AuditEvent:
     if outcome not in ("upheld", "granted"):
         raise HubError("OMEGA_HUB_INVALID", 400, "outcome is upheld or granted")
     note = moderation.text(note, "note")
-    original = _original_actor(target_type, str(target_id))
+    target_id = _appealed_id(target_type, target_id)
+    original = _original_actor(target_type, target_id)
     if original is None:
         raise HubError("OMEGA_HUB_NOT_FOUND", 404, "no decision to appeal")
     if original == user.pk:
