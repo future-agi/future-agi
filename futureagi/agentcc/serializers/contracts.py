@@ -242,6 +242,8 @@ class GatewayBatchSummarySerializer(serializers.Serializer):
 
 class GatewayBatchDetailResultSerializer(GatewayBatchSubmitResultSerializer):
     completed_at = serializers.DateTimeField(required=False)
+    expires_at = serializers.DateTimeField(required=False)
+    error_code = serializers.CharField(required=False)
     results = serializers.ListField(child=serializers.JSONField(), required=False)
     summary = GatewayBatchSummarySerializer(required=False)
 

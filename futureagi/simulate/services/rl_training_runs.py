@@ -87,6 +87,15 @@ def resolve_key_workspace(api_key, *, organization=None):
     return None
 
 
+def run_target_key(*, environment_id=None, suite_release_id=None) -> str:
+    """The key a training run is saved under: its environment, else its ready release."""
+    if environment_id is not None:
+        return f"env:{environment_id}"
+    if suite_release_id is not None:
+        return f"release:{suite_release_id}"
+    raise ValueError("environment or suite_release is required")
+
+
 def join_or_create_training_run(
     *,
     organization,
@@ -107,12 +116,10 @@ def join_or_create_training_run(
         if workspace is not None
         else resolve_key_workspace(api_key, organization=organization)
     )
-    if environment is not None:
-        target_key = f"env:{environment.id}"
-    elif suite_release is not None:
-        target_key = f"release:{suite_release.id}"
-    else:
-        raise ValueError("environment or suite_release is required")
+    target_key = run_target_key(
+        environment_id=getattr(environment, "id", None),
+        suite_release_id=getattr(suite_release, "id", None),
+    )
 
     with transaction.atomic():
         ws_key = str(getattr(resolved_workspace, "id", "") or "")
@@ -185,8 +192,11 @@ def join_or_create_training_run(
         )
 
 
-def training_run_of(request, name: str, *, env_name, workspace) -> RlTrainingRun:
-    """The caller's training run of this name, on ``env_name`` when given; 404 if none."""
+def training_run_of(
+    request, name: str, *, env_name=None, workspace=None, target_key: str | None = None
+) -> RlTrainingRun:
+    """The caller's training run of this name, on ``target_key`` or ``env_name`` when given;
+    404 if none."""
     from simulate.services import rl_sessions
 
     qs = rl_sessions.rl_scope(
@@ -196,13 +206,13 @@ def training_run_of(request, name: str, *, env_name, workspace) -> RlTrainingRun
         ).filter(name=name, deleted=False),
         "environment_id",
     )
-    if env_name:
+    if target_key is None and env_name:
         playable = rl_sessions.resolve_playable(request, env_name)
-        target_key = (
-            f"env:{playable.lock.environment_id}"
-            if playable.lock is not None
-            else f"release:{playable.suite_release.id}"
+        target_key = run_target_key(
+            environment_id=getattr(playable.lock, "environment_id", None),
+            suite_release_id=getattr(playable.suite_release, "id", None),
         )
+    if target_key is not None:
         qs = qs.filter(target_key=target_key)
     elif workspace is not None:
         qs = qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))

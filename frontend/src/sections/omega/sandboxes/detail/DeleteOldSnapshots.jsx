@@ -89,8 +89,6 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
       return { ...result, gone: result.gone + now.gone, kept: now.kept };
     },
     {
-      // Without a connection it fails now, and doesn't start by itself later.
-      networkMode: "always",
       onSuccess: (result) => {
         if (isUnfinished(result)) {
           setBefore(({ deleted }) => ({

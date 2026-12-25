@@ -54,7 +54,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "anthropic_messages"
 	rc.RequestHeaders = cloneRequestHeaders(r)
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		slog.Warn("failed to read anthropic request body", "request_id", rc.RequestID,
 			"content_length", r.ContentLength, "error", err)
@@ -530,6 +530,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, failure)
+		shortWaitWhenNextServed(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
 		return
@@ -990,7 +991,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 		rc.ResolvedModel = model
 	}
 	metered := usage.UsageEvidence()
-	if outputChars > 0 && !usage.Finished() {
+	if outputChars > 0 && (metered == nil || !usage.Finished()) {
 		var prompt *int
 		if metered.HasPromptTokens() {
 			prompt = &metered.PromptTokens
@@ -1174,6 +1175,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 	opened, err := h.openRoutedChatStream(streamCtx, rc, provider, orgCfg)
 	if err != nil {
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		writeAnthropicErrorFromError(w, providerFailure(rc, h.attemptLimitError(w, rc, err)))
 		return
 	}

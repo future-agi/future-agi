@@ -1,5 +1,6 @@
 // Package admission computes a hop's worst-case hold without mutating the
-// request or ledger. Credits and the spend guard must use the same estimate.
+// request or ledger. Credits and the spend guard must use the same estimate
+// (credits may then hold for a larger output limit that it also sends).
 package admission
 
 import (

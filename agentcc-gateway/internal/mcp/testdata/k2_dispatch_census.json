@@ -919,6 +919,10 @@
     "count": 1,
     "reason": "Redis circuit breaker Do call for key hold settlement"
   },
+  "internal/redisstate/credits.go|*CreditStore.TopUpMicros|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for idempotent prepaid key credit top-up on the gateway's own Redis, not an MCP HTTP sender; exact function/count only."
+  },
   "internal/redisstate/envelope_nonce.go|*EnvelopeNonceStore.Consume|Do": {
     "count": 1,
     "reason": "Redis client/callback owner, not an MCP HTTP sender: Consume runs one SET NX of a delegated envelope's nonce on the gateway's own Redis; it sends no caller credential to any host. Exact function/count only."

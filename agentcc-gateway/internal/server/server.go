@@ -235,7 +235,7 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled),
 		batch.WithRetention(s.cfg.Batches.Retention(redisClient != nil)),
 	}
-	handler := batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler })
+	handler := batch.RunAsChatRequest(func() http.Handler { return middleware.BodyWaitsForRoom(s.httpServer.Handler) })
 	if redisClient != nil {
 		prefix := s.cfg.Redis.Prefix
 		if prefix == "" {
@@ -332,6 +332,14 @@ func (s *Server) SetKeyRevocationPublisher(pub KeyRevocationPublisher) {
 func (s *Server) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
 	if s.keyHandlers != nil {
 		s.keyHandlers.SetSharedCreatedKeyStore(store)
+	}
+}
+
+// SetKeyCreditStore attaches a shared Redis credit store so managed-key credit
+// top-ups update Redis atomically across replicas.
+func (s *Server) SetKeyCreditStore(store SharedKeyCreditStore) {
+	if s.keyHandlers != nil {
+		s.keyHandlers.SetCreditStore(store)
 	}
 }
 
@@ -658,6 +666,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			delete(rc.Metadata, "authorization")
 		}
 		rc.CustomMetadataKeys = append(rc.CustomMetadataKeys[:0], async.CallerMetadataKeysFromContext(ctx)...)
+		if routing := async.RoutingOptionsFromContext(ctx); routing != nil {
+			rc.Routing = *routing
+		}
 
 		handlers.peekKeyOrgID(rc)
 		orgID, orgCfg := handlers.resolveOrgConfig(rc)
@@ -716,6 +727,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+			handlers.rewriteUpstreamRouting(callRC, provider, callRC.Request)
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
 			resp, err := provider.ChatCompletion(callCtx, callRC.Request)
 			if err != nil {
@@ -1008,6 +1020,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			sharedKeys := redisstate.NewSharedKeyStore(stateRedis, redisPrefix+"created_key:")
 			keyStore.SetSharedKeyLookup(sharedKeys.Lookup)
 			s.keyHandlers.SetSharedCreatedKeyStore(sharedKeys)
+			s.keyHandlers.SetCreditStore(redisstate.NewCreditStore(stateRedis, redisPrefix+"credits:"))
 		}
 		adminRouter.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		adminRouter.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
@@ -1271,7 +1284,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
-	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, sessionStreams.match)(handler)
+	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight, cfg.Server.ReadTimeout, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,

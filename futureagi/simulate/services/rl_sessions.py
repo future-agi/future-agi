@@ -4585,12 +4585,26 @@ _VOICE_RL_REFUSAL = (
 _UNLOCKED_RL_REFUSAL = "This environment has no active lock; lock it to train on it."
 
 
-_LOCK_REFUSAL_CACHE = "rl_access:lock_refusal:"
+# v2: the cached value carries the refusal's code before its message.
+_LOCK_REFUSAL_CACHE = "rl_access:lock_refusal:v2:"
 _LOCK_REFUSAL_SECONDS = 60
 
 
-def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
-    """Cached ``rl_built.refusal`` message for a built lock, or None.
+# The access tab's code for each refusal; one it has no code for reads "other".
+_UNAVAILABLE_REASONS = {
+    "environment_live_site": "live_site",
+    "environment_cua_uncertified": "cua_uncertified",
+    "environment_not_built": "not_built",
+    "environment_compose_unsupported": "compose_unsupported",
+}
+
+
+def _reason_code(refusal: HostedHarnessError) -> str:
+    return _UNAVAILABLE_REASONS.get(refusal.code, "other")
+
+
+def _cached_built_refusal(lock: HarnessLockedVersion) -> tuple[str, str] | None:
+    """Cached ``rl_built.refusal`` (reason code, message) for a built lock, or None.
 
     Caches ``""`` for allowed locks, retryable refusals, and failed reads so
     polling avoids hitting storage repeatedly.
@@ -4598,7 +4612,8 @@ def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
     key = f"{_LOCK_REFUSAL_CACHE}{lock.id}"
     cached = cache.get(key)
     if cached is not None:
-        return cached or None
+        code, _, message = cached.partition("\n")
+        return (code, message) if cached else None
     try:
         refusal = rl_built.refusal(lock)
     except Exception:
@@ -4612,17 +4627,21 @@ def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
     if refusal is not None and refusal.retryable:
         cache.set(key, "", _LOCK_REFUSAL_SECONDS)
         return None
-    message = refusal.message if refusal is not None else ""
-    cache.set(key, message, _LOCK_REFUSAL_SECONDS)
-    return message or None
+    if refusal is None:
+        cache.set(key, "", _LOCK_REFUSAL_SECONDS)
+        return None
+    found = (_reason_code(refusal), refusal.message)
+    cache.set(key, "\n".join(found), _LOCK_REFUSAL_SECONDS)
+    return found
 
 
 def rl_availability(
     environment: HostedHarnessJob,
     lock: HarnessLockedVersion | None,
     cua_refusal: Any,
-) -> tuple[bool, str | None]:
-    """Whether trainer sessions can run on ``environment``, and a plain reason when not.
+) -> tuple[bool, str | None, str | None]:
+    """Whether trainer sessions can run on ``environment``, and when not, a plain reason and
+    its code.
 
     Checks voice modality, CUA refusal, active lock presence, and (for active
     built locks, matching ``_built_locks`` / ``_built_playable``) cached
@@ -4634,15 +4653,15 @@ def rl_availability(
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
     if _resolve_scenario_modality(environment, {}) == "voice":
-        return False, _VOICE_RL_REFUSAL
+        return False, _VOICE_RL_REFUSAL, "voice"
     if cua_refusal is not None:
-        return False, cua_refusal.message
+        return False, cua_refusal.message, _reason_code(cua_refusal)
     if lock is None:
-        return False, _UNLOCKED_RL_REFUSAL
+        return False, _UNLOCKED_RL_REFUSAL, "not_locked"
     if rl_built.is_built(lock):
-        if (reason := _cached_built_refusal(lock)) is not None:
-            return False, reason
-    return True, None
+        if (found := _cached_built_refusal(lock)) is not None:
+            return False, found[1], found[0]
+    return True, None, None
 
 
 def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
@@ -5472,7 +5491,7 @@ def rl_access(
         .first()
     )
     cua_refusal = rl_built.cua_rl_refusal(environment)
-    available, reason = rl_availability(environment, lock, cua_refusal)
+    available, reason, reason_code = rl_availability(environment, lock, cua_refusal)
     body: dict[str, Any] = {
         "environment_id": str(environment.id),
         "locked": lock is not None,
@@ -5481,6 +5500,7 @@ def rl_access(
         "trainer_key": trainer_key_of(environment),
         "rl_available": available,
         "reason": reason,
+        "unavailable_reason": reason_code,
         "sessions": [],
     }
     if lock is None:

@@ -85,6 +85,15 @@ export default function ErrorFeedView() {
   const pageState = deriveFeedPageState({ catalog, feed });
   const rows = useMemo(() => feed.data?.data ?? [], [feed.data]);
   const totalCount = feed.data?.total ?? 0;
+  const clampPageToTotal = useErrorFeedStore((s) => s.clampPageToTotal);
+  const pastEnd =
+    pageState === FEED_PAGE_STATE.FEED &&
+    rows.length === 0 &&
+    totalCount > 0 &&
+    (feed.data?.offset ?? 0) >= totalCount;
+  useEffect(() => {
+    if (pastEnd) clampPageToTotal(totalCount);
+  }, [pastEnd, totalCount, clampPageToTotal]);
 
   const projectOptions = useMemo(
     () => [{ value: "", label: "All Projects" }, ...(catalog.data ?? [])],
@@ -150,7 +159,7 @@ export default function ErrorFeedView() {
 
   const openAlertsSetup = () => {
     const q = new URLSearchParams();
-    if (activeAlertCount === 0) q.set("create", "1");
+    if (canTriage && activeAlertCount === 0) q.set("create", "1");
     if (selectedProject && !String(selectedProject).includes(",")) {
       q.set("project_id", selectedProject);
     }
@@ -158,7 +167,8 @@ export default function ErrorFeedView() {
     navigate(`/dashboard/error-feed/alerts${qs ? `?${qs}` : ""}`);
   };
 
-  const alertsButtonVariant = activeAlertCount === 0 ? "contained" : "outlined";
+  const alertsButtonVariant =
+    canTriage && activeAlertCount === 0 ? "contained" : "outlined";
 
   return (
     <Box
@@ -223,7 +233,7 @@ export default function ErrorFeedView() {
                 startIcon={<Iconify icon="solar:bell-bing-linear" width={14} />}
                 onClick={openAlertsSetup}
                 sx={
-                  activeAlertCount > 0
+                  activeAlertCount > 0 || !canTriage
                     ? { borderColor: "divider", color: "text.primary" }
                     : undefined
                 }
@@ -242,8 +252,10 @@ export default function ErrorFeedView() {
                     />
                     <span>{activeAlertCount} active</span>
                   </Stack>
-                ) : (
+                ) : canTriage ? (
                   "Set up alerts"
+                ) : (
+                  "Alerts"
                 )}
               </Button>
               <Button
@@ -303,7 +315,8 @@ export default function ErrorFeedView() {
         }}
       >
         {/* Unmissable but calm Slack & email alert setup strip when no alerts are active */}
-        {!alertsQuery.isLoading &&
+        {canTriage &&
+          !alertsQuery.isLoading &&
           !alertsQuery.isError &&
           activeAlertCount === 0 &&
           !alertBannerDismissed && (

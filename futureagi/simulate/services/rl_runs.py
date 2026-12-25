@@ -906,17 +906,11 @@ def _episode(
         else None
     )
     policy_calls = call.get("policy_calls")
-    reward_definition = call.get("reward_definition")
     call_metadata = getattr(
         getattr(execution, "call_execution", None), "call_metadata", None
     )
     value, code = receipt_reward(receipt, run=run, call_metadata=call_metadata)
     harness_name, tool_calls_count, stop_reason = rl_harness.episode_harness_info(body)
-    scored_definition = (
-        reward_definition
-        if code == REWARD_DEFINITION_MISMATCH and reward_definition
-        else REWARD_DEFINITION
-    )
     episode.update(
         attempt_number=attempt_number,
         attempt_id=attempt_id,
@@ -930,7 +924,7 @@ def _episode(
             "status": receipt.status,
             "code": code or failure.get("code"),
             "detail": failure.get("message") or body.get("reason"),
-            "reward_definition": scored_definition,
+            "reward_definition": scored_reward_definition(execution),
             "provenance": _provenance(run, task),
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
@@ -1497,11 +1491,15 @@ def _attempt_status(
     return "running", None, None
 
 
-def receipt_reward_definition(execution) -> str | None:
-    """The reward definition an episode's receipt names; none before receipts named one."""
+def scored_reward_definition(execution) -> str:
+    """The definition an episode's reward is scored under: ours, unless its receipt names one
+    this mapping does not know."""
     receipt = getattr(execution, "receipt", None)
     call = (getattr(receipt, "body", None) or {}).get("call")
-    return call.get("reward_definition") if isinstance(call, dict) else None
+    named = call.get("reward_definition") if isinstance(call, dict) else None
+    return (
+        named if named and named not in KNOWN_REWARD_DEFINITIONS else REWARD_DEFINITION
+    )
 
 
 def receipt_failure_reason(execution) -> str | None:
@@ -1558,7 +1556,7 @@ def attempt_rows(
                     "task": execution.source_scenario.scenario_key,
                     "split": run.split,
                     "release": release,
-                    "reward_version": REWARD_DEFINITION,
+                    "reward_version": scored_reward_definition(execution),
                     "status": status,
                     "ended": None,
                     "reward": value,

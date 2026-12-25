@@ -17,7 +17,7 @@ from itertools import chain
 
 import structlog
 from django.db import transaction
-from django.db.models import Case, CharField, Value, When
+from django.db.models import Case, CharField, QuerySet, Value, When
 from django.utils import timezone
 
 from tfc.routers import primary_required
@@ -200,7 +200,14 @@ def _apply_resolved(
     if before == 0:
         result = ReconcileResult(created=created, skipped=tally.skipped)
     else:
-        requeued, dropped = _requeue_and_drop(task, resolved=resolved)
+        delta = not resolved.full_state
+        dropped_removed = (
+            drop_pending_entries(removed_eval_pending(task)) if delta else 0
+        )
+        requeued, dropped = _requeue_and_drop(
+            task, resolved=resolved, scope_to_candidates=delta
+        )
+        dropped += dropped_removed
         requeued += _requeue_spend_skipped(task, resolved=resolved)
         result = ReconcileResult(
             created=created,
@@ -317,6 +324,12 @@ def _live_count(task: EvalTask) -> int:
     return EvalLogger.objects.using("default").filter(eval_task_id=str(task.id)).count()
 
 
+def removed_eval_pending(task: EvalTask) -> QuerySet[EvalLogger]:
+    return EvalLogger.objects.filter(
+        eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+    ).exclude(custom_eval_config_id__in=task.evals.values_list("id", flat=True))
+
+
 def _requeue_and_drop(
     task: EvalTask,
     *,
@@ -345,6 +358,7 @@ def _requeue_and_drop(
             RowType.SPANS: "observation_span_id",
             RowType.TRACES: "trace_id",
             RowType.SESSIONS: "trace_session_id",
+            RowType.VOICE_CALLS: "observation_span_id",
         }[RowType(task.row_type)]
         entries = entries.filter(**{f"{field}__in": candidates})
     for entry in entries.iterator():

@@ -21,7 +21,7 @@ from simulate.models import (
     RlSession,
     RlTrainingRun,
 )
-from simulate.services import rl_credits, rl_sessions
+from simulate.services import rl_credits, rl_runs, rl_sessions
 from simulate.services.harness_versioning import versions
 from simulate.services.harness_versioning.locked_versions import lock_drift
 from simulate.services.harness_versioning.versions import default_pair, move_default
@@ -495,11 +495,14 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     )
     assert no_ho.status_code == 200
     assert no_ho.json()["headline"]["verdict"] == "no_held_out"
+    assert no_ho.json()["headline"]["verdict_reason"] == "no_held_out"
+    assert no_ho.json()["reward_versions_differ"] is False
     # Training 1/4 -> 3/3: 75 points with 4 and 3 scored is a call of its own.
     assert no_ho.json()["headline"]["delta"] == 0.75
     assert no_ho.json()["headline"]["training"] == {
         "delta": 0.75,
         "verdict": "improved",
+        "verdict_reason": None,
     }
     assert no_ho.json()["counts"]["better"] >= 1
     assert no_ho.json()["counts"]["too_few"] >= 1
@@ -563,9 +566,14 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     imp_body = improved.json()
     assert imp_body["headline"]["basis"] == "held_out"
     assert imp_body["headline"]["verdict"] == "improved"
+    assert imp_body["headline"]["verdict_reason"] is None
     assert imp_body["headline"]["delta"] == 0.8
     # The held-out basis no longer hides the training change.
-    assert imp_body["headline"]["training"] == {"delta": 0.75, "verdict": "improved"}
+    assert imp_body["headline"]["training"] == {
+        "delta": 0.75,
+        "verdict": "improved",
+        "verdict_reason": None,
+    }
     assert all(
         s["scenario"] != "secret-test-only-scenario" for s in imp_body["scenarios"]
     )
@@ -588,6 +596,7 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     assert ckpt_cmp.json()["headline"]["training"] == {
         "delta": None,
         "verdict": "not enough to tell",
+        "verdict_reason": "too_few_scored",
     }
 
 
@@ -978,7 +987,13 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     )
     assert cmp_resp.status_code == 200
     cmp_body = cmp_resp.json()
-    assert set(cmp_body.keys()) == {"runs", "headline", "counts", "scenarios"}
+    assert set(cmp_body.keys()) == {
+        "runs",
+        "reward_versions_differ",
+        "headline",
+        "counts",
+        "scenarios",
+    }
     assert set(cmp_body["runs"][0].keys()) == {
         "run_ref",
         "name",
@@ -996,9 +1011,14 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "baseline",
         "delta",
         "verdict",
+        "verdict_reason",
         "training",
     }
-    assert set(cmp_body["headline"]["training"].keys()) == {"delta", "verdict"}
+    assert set(cmp_body["headline"]["training"].keys()) == {
+        "delta",
+        "verdict",
+        "verdict_reason",
+    }
     assert set(cmp_body["counts"].keys()) == {"better", "worse", "same", "too_few"}
     assert len(cmp_body["scenarios"]) >= 1
     assert set(cmp_body["scenarios"][0].keys()) == {"scenario", "title", "by_run"}
@@ -1055,6 +1075,8 @@ def test_not_scored_leaves_out_attempts_still_being_played(
             if r["scenario"] == task
         )
         assert row["attempts"] == tiles["attempts"] == scenario["attempts"]
+        # The dots agree with the number beside them.
+        assert scenario["last_20"].count(None) == scenario["not_scored"]
         return row["not_scored"], tiles["not_scored"], scenario["not_scored"]
 
     assert not_scored() == (1, 1, 1)
@@ -1073,9 +1095,9 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
 
     env = lock.environment
     key = _key(env.organization, env.workspace, user, kind="rl_trainer")
-    v2, same, held_v3, unscored = (
+    v1, v2, same, held_v3, unscored, unscored_too, unnamed = (
         _training_run(env, key, f"versions-{name}")
-        for name in ("v2", "same", "held-v3", "unscored")
+        for name in ("v1", "v2", "same", "held-v3", "unscored", "unscored-too", "old")
     )
 
     def attempt(run, version="futureagi.reward.v2", **kwargs):
@@ -1086,41 +1108,101 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
             weighted_reward=WEIGHTED_REWARD_V1,
         )
 
+    attempt(v1, "futureagi.reward.v1")
+    # Scored before attempts named a definition.
+    _make_session(lock, api_key=key, training_run=unnamed)
     attempt(v2)
     attempt(same)
     attempt(held_v3)
     attempt(unscored, scored=False)
-    held_out = RlEvaluation.no_workspace_objects.create(
-        organization=env.organization,
-        workspace=env.workspace,
-        mode=RlEvaluation.Mode.POLICY_ONLY,
-        state=RlEvaluation.State.COMPLETED,
-        checkpoint_id="ckpt-1",
-        env_name="retail",
-        locked_version=lock,
-        target_key=f"lock:{lock.id}",
-        api_key=key,
-        policy_base_url="https://checkpoint.example.com/v1",
-        trials=1,
-        test_tasks=1,
-        total=1,
-        graded=1,
-        passed=1,
-        failed=0,
-        training_run=held_v3,
-        request_digest="versions",
-    )
-    attempt(held_v3, "futureagi.reward.v3", split="test", test_evaluation=held_out)
+
+    def held_out(run, version):
+        evaluation = RlEvaluation.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            mode=RlEvaluation.Mode.POLICY_ONLY,
+            state=RlEvaluation.State.COMPLETED,
+            checkpoint_id="ckpt-1",
+            env_name="retail",
+            locked_version=lock,
+            target_key=f"lock:{lock.id}",
+            api_key=key,
+            policy_base_url="https://checkpoint.example.com/v1",
+            trials=1,
+            test_tasks=1,
+            total=1,
+            graded=1,
+            passed=1,
+            failed=0,
+            training_run=run,
+            request_digest=f"versions-{run.name}",
+        )
+        attempt(run, version, split="test", test_evaluation=evaluation)
+
+    held_out(held_v3, "futureagi.reward.v3")
+
+    def compare(*runs):
+        refs = ",".join(f"tr_{run.id}" for run in runs)
+        return signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}")).json()
 
     def versions(*runs):
-        refs = ",".join(f"tr_{run.id}" for run in runs)
-        body = signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}")).json()
-        return [run["reward_versions"] for run in body["runs"]]
+        return [run["reward_versions"] for run in compare(*runs)["runs"]]
+
+    # Runs scored under different definitions get no call.
+    no_call = {"verdict": None, "verdict_reason": "reward_versions_differ"}
+    for runs in ((v1, v2), (v1, unscored, v2)):
+        differing = compare(*runs)
+        assert differing["reward_versions_differ"] is True
+        assert differing["headline"]["verdict"] is None
+        assert differing["headline"]["verdict_reason"] == "reward_versions_differ"
+        assert differing["headline"]["training"] == {
+            "delta": differing["headline"]["training"]["delta"],
+            **no_call,
+        }
+        assert set(differing["counts"].values()) == {0}
+    # A run that names no definition differs from none: the usual call is made.
+    for runs in (
+        (v2, same),
+        (unscored, unscored_too),
+        (v2, unscored),
+        (unscored, v2, same),
+        (unnamed, v2),
+        # Training agrees; one run's held-out trials name v3 and the other has none.
+        (v2, held_v3),
+    ):
+        agreeing = compare(*runs)
+        assert agreeing["reward_versions_differ"] is False
+        assert agreeing["headline"]["verdict"] == "no_held_out"
+        assert agreeing["headline"]["training"]["verdict_reason"] == "too_few_scored"
+        assert sum(agreeing["counts"].values()) > 0
+
+    # Held-out trials under v2 and v3 over training under v2 on both: no call on the
+    # held-out change, the usual one on training.
+    held_out(same, "futureagi.reward.v2")
+    by_basis = compare(same, held_v3)
+    assert by_basis["reward_versions_differ"] is True
+    assert by_basis["headline"]["basis"] == "held_out"
+    assert by_basis["headline"]["verdict"] is None
+    assert by_basis["headline"]["verdict_reason"] == "reward_versions_differ"
+    assert by_basis["headline"]["training"] == {
+        "delta": 0.0,
+        "verdict": "not enough to tell",
+        "verdict_reason": "too_few_scored",
+    }
+    assert sum(by_basis["counts"].values()) > 0
 
     assert versions(v2, same) == [["futureagi.reward.v2"], ["futureagi.reward.v2"]]
     assert versions(v2, held_v3, unscored) == [
         ["futureagi.reward.v2"],
         ["futureagi.reward.v2", "futureagi.reward.v3"],
+        [],
+    ]
+    # One run's checkpoints: each one's held-out trials are counted too.
+    by_checkpoint = signed_in_client.get(
+        _ui_url(env.id, f"compare/?checkpoints=ckpt-1,ckpt-2&run=tr_{held_v3.id}")
+    ).json()
+    assert [one["reward_versions"] for one in by_checkpoint["runs"]] == [
+        ["futureagi.reward.v3"],
         [],
     ]
 
@@ -1652,12 +1734,14 @@ def test_compare_large_n_five_point_delta_reads_not_enough_to_tell(
     assert five_body["headline"]["basis"] == "held_out"
     assert five_body["headline"]["delta"] == 0.05
     assert five_body["headline"]["verdict"] == "not enough to tell"
+    assert five_body["headline"]["verdict_reason"] == "change_too_small"
 
     few_resp = signed_in_client.get(
         _ui_url(env.id, f"compare/?runs=tr_{tr_base.id},tr_{tr_two_graded.id}")
     )
     assert few_resp.status_code == 200
     assert few_resp.json()["headline"]["verdict"] == "not enough to tell"
+    assert few_resp.json()["headline"]["verdict_reason"] == "too_few_scored"
 
 
 def test_held_out_start_expired_key_returns_409(signed_in_client, user, lock):
@@ -2120,8 +2204,8 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
     assert tr_ev.training_run is not None
     assert tr_ev.training_run.name == "hosted-tr"
 
-    # 3. Compare and the attempt page name the definition each receipt carries, for
-    # training attempts and for a held-out evaluation played as a hosted run.
+    # 3. A hosted attempt names the definition its reward is scored under, whatever its
+    # receipt names: Compare, the attempt page and the trainer API agree.
     def receipt(job, definition):
         execution = HostedHarnessExecution.no_workspace_objects.filter(job=job).first()
         HostedHarnessReceipt.no_workspace_objects.create(
@@ -2139,7 +2223,7 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
         )
         return execution
 
-    tr_ex = receipt(tr_job, "futureagi.reward.v1")
+    scored_under = rl_runs.REWARD_DEFINITION
     held_job = HostedHarnessJob.no_workspace_objects.get(
         id=_start(trainer, {"checkpoint": "ckpt-held"}).json()["run_id"]
     )
@@ -2151,13 +2235,8 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
         assert compared.status_code == 200
         return [run["reward_versions"] for run in compared.json()["runs"]]
 
-    # The first run's receipt names no definition, so the run lists none.
-    assert versions() == [[], ["futureagi.reward.v1"]]
-    attempt = signed_in_client.get(
-        _ui_url(env.id, f"attempts/e_{tr_ex.call_execution_id}/")
-    )
-    assert attempt.json()["reward_version"] == "futureagi.reward.v1"
-
+    # The labelled run has no scored attempt yet, so it lists none.
+    assert versions() == [[scored_under], []]
     RlEvaluation.no_workspace_objects.filter(id=tr_ev.id).update(
         run=held_job,
         state=RlEvaluation.State.COMPLETED,
@@ -2166,7 +2245,24 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
         graded=1,
         passed=1,
     )
-    assert versions() == [[], ["futureagi.reward.v1", "futureagi.reward.v2"]]
+    # Its held-out evaluation, played as a hosted run, is counted.
+    assert versions() == [[scored_under], [scored_under]]
+
+    tr_ex = receipt(tr_job, "futureagi.reward.v2")
+    attempt = signed_in_client.get(
+        _ui_url(env.id, f"attempts/e_{tr_ex.call_execution_id}/")
+    )
+    episodes = trainer.get(f"/simulate/api/rl/v1/runs/{tr_job.id}/episodes").json()
+    episode = next(
+        one
+        for one in episodes["episodes"]
+        if one["episode_id"] == str(tr_ex.call_execution_id)
+    )
+    assert (
+        attempt.json()["reward_version"]
+        == episode["grading"]["reward_definition"]
+        == scored_under
+    )
 
 
 @pytest.mark.django_db
@@ -2966,13 +3062,21 @@ def test_compare_calls_the_training_change_worse_or_too_few(
     assert went_worse["basis"] == "training"
     assert went_worse["verdict"] == "no_held_out"
     assert went_worse["delta"] == -1.0
-    assert went_worse["training"] == {"delta": -1.0, "verdict": "worse"}
+    assert went_worse["training"] == {
+        "delta": -1.0,
+        "verdict": "worse",
+        "verdict_reason": None,
+    }
 
     too_few = signed_in_client.get(
         _ui_url(env.id, f"compare/?runs=tr_{base.id},tr_{thin.id}")
     ).json()["headline"]
     assert too_few["verdict"] == "no_held_out"
-    assert too_few["training"] == {"delta": -1.0, "verdict": "not enough to tell"}
+    assert too_few["training"] == {
+        "delta": -1.0,
+        "verdict": "not enough to tell",
+        "verdict_reason": "too_few_scored",
+    }
 
 
 def test_runs_list_puts_the_untagged_bucket_first_and_counts_named_runs(

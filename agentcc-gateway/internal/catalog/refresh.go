@@ -222,6 +222,9 @@ type Refresher struct {
 	// time (or will not), so the first crawl picks from the live lists.
 	listed     chan struct{}
 	listedOnce sync.Once
+	// refreshMu runs one RefreshModels at a time. A list fetched before
+	// another refresh stored its own must not replace that newer list.
+	refreshMu sync.Mutex
 }
 
 // NewRefresher returns a refresher of sources into store, registered with
@@ -267,8 +270,10 @@ func (r *Refresher) Run(interval time.Duration) {
 // RefreshModels fetches the providers' model lists (and, for an OpenRouter
 // source, its ZDR list) once, and re-reads each static source. A provider
 // whose fetch or read fails keeps its previous snapshot. onUpdate runs once
-// if any version changed.
+// if any version changed. A refresh waits for the one before it to end.
 func (r *Refresher) RefreshModels(providerIDs ...string) {
+	r.refreshMu.Lock()
+	defer r.refreshMu.Unlock()
 	changed := false
 	for _, id := range providerIDs {
 		src, ok := r.sources[id]

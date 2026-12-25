@@ -1,3 +1,4 @@
+import { useContext, useLayoutEffect } from "react";
 import {
   act,
   cleanup,
@@ -8,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SpanAttachments, { SpanAttachmentsProvider } from "../SpanAttachments";
+import { SpanAttachmentsContext } from "../spanAttachmentsContext";
 import ScreenshotFilmstrip from "../ScreenshotFilmstrip";
 import { resolveAttachments } from "../client";
 import { collectScreenshots } from "../attachmentPlacement";
@@ -448,5 +450,85 @@ describe("computer-use filmstrip (U03)", () => {
     expect(await screen.findByText("Step 3 of 4")).toBeInTheDocument();
     // Screenshots are not repeated as inline images in the list.
     expect(screen.queryByText("Attachments")).toBeNull();
+  });
+});
+
+describe("attachment truncation notes", () => {
+  it("shows the span note only when attachments_truncated is true and omits numbers", () => {
+    const item = spanImage(0);
+    const { rerender } = render(
+      <SpanAttachments projectId={projectId} span={span([item])} />,
+    );
+    expect(
+      screen.queryByText("Not every attachment on this span is shown."),
+    ).toBeNull();
+    expect(
+      screen.queryByText("Not every attachment in this trace is shown."),
+    ).toBeNull();
+
+    rerender(
+      <SpanAttachments
+        projectId={projectId}
+        span={span([item], { attachments_truncated: true })}
+      />,
+    );
+    const note = screen.getByText(
+      "Not every attachment on this span is shown.",
+    );
+    expect(note).toBeInTheDocument();
+    expect(note.textContent).not.toMatch(/\d/);
+  });
+
+  it("shows the span note even when every attachment is placed inline", () => {
+    const item = spanImage(0);
+    const placedSpan = span([item], { attachments_truncated: true });
+    function PlaceAll() {
+      const { place } = useContext(SpanAttachmentsContext);
+      useLayoutEffect(
+        () => place([item.reference.occurrence_id]),
+        [place],
+      );
+      return null;
+    }
+    render(
+      <SpanAttachmentsProvider projectId={projectId} span={placedSpan}>
+        <PlaceAll />
+        <SpanAttachments projectId={projectId} span={placedSpan} />
+      </SpanAttachmentsProvider>,
+    );
+    expect(screen.queryByText("Attachments")).toBeNull();
+    expect(
+      screen.getByText("Not every attachment on this span is shown."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the trace note on both root and non-root spans including empty spans", () => {
+    const rootSpan = span([spanImage(0)], {
+      attachments_trace_truncated: true,
+    });
+    const { rerender } = render(
+      <SpanAttachments projectId={projectId} span={rootSpan} isRootSpan />,
+    );
+    const rootNote = screen.getByText(
+      "Not every attachment in this trace is shown.",
+    );
+    expect(rootNote).toBeInTheDocument();
+    expect(rootNote.textContent).not.toMatch(/\d/);
+
+    const emptyChildSpan = span(undefined, {
+      attachments_trace_truncated: true,
+    });
+    rerender(
+      <SpanAttachments
+        projectId={projectId}
+        span={emptyChildSpan}
+        isRootSpan={false}
+      />,
+    );
+    const childNote = screen.getByText(
+      "Not every attachment in this trace is shown.",
+    );
+    expect(childNote).toBeInTheDocument();
+    expect(childNote.textContent).not.toMatch(/\d/);
   });
 });
