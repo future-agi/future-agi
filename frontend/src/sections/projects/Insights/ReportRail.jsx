@@ -46,6 +46,7 @@ import {
 import {
   formatCount,
   formatPercent,
+  formatWhen,
   relativeTime,
   runOutcome,
   runReadAny,
@@ -555,8 +556,8 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
       {run?.status === "completed" &&
         (inHub ? (
           // Numbers only in the hub ("24 of 24 sessions"); the full line is
-          // its tooltip. Beside them when it ran: two reports made from one
-          // template have the same name.
+          // its tooltip. Beside them the day and time it ran: two reports made
+          // from one template have the same name.
           <Stack direction="row" justifyContent="space-between" gap={1}>
             <Typography
               variant="caption"
@@ -572,7 +573,7 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
               title={when}
               noWrap
             >
-              {relativeTime(run.finished_at || run.created_at)}
+              {formatWhen(run.finished_at || run.created_at)}
             </Typography>
           </Stack>
         ) : (

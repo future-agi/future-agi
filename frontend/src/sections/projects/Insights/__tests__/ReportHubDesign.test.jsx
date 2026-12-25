@@ -47,6 +47,7 @@ import Highlights from "../Highlights";
 import ReportRail from "../ReportRail";
 import { ReportBody, ReportHeader } from "../ReportPage";
 import { buildPreviewIndex, buildRefIndex } from "../insightsCitations";
+import { formatWhen } from "../insightsFormat";
 import { ReportProvider } from "../reportContext";
 import runFixture from "./fixtures/run_sessions_failures.json";
 
@@ -513,11 +514,10 @@ describe("Reports rail in the hub", () => {
     );
     const foot = screen.getByText("100 of 100 sessions");
     expect(foot).toHaveAttribute("title", "100 of 100 sessions analysed");
-    // When it ran tells it from another report of the same name.
-    expect(screen.getByText("Nov 20")).toHaveAttribute(
-      "title",
-      "Last run Nov 20",
-    );
+    // The day and time it ran tell it from another report of the same name.
+    const ran = formatWhen(config.latest_run.finished_at);
+    expect(ran).toMatch(/^Nov \d+, \d+:\d+ [AP]M$/);
+    expect(screen.getByText(ran)).toHaveAttribute("title", "Last run Nov 20");
   });
 
   // A Failures report's card said it had analysed its failing sessions only.
