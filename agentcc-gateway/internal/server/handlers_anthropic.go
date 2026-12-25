@@ -297,6 +297,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	// The per-call cost limit, fitted as chat fits it, on the priced route and
 	// before the pipeline holds credits or any attempt is made.
+	h.noteTarget(rc, provider)
 	if refusal := h.messagesCallCap(ctx, r, rc, body, orgCfg, false); refusal != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
