@@ -2,7 +2,13 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -194,6 +200,23 @@ describe("Findings in the hub", () => {
         "These findings could not be confirmed against the report's statistics",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("says what could not be checked, and is quiet when all was", () => {
+    const checks = (findings, highlights) => ({
+      ...SUMMARY,
+      checks: { status: "incomplete", unchecked: { findings, highlights } },
+    });
+    const open = checks(2, 1);
+    renderWithReport(<Findings summary={open} />, { hub: true, summary: open });
+    expect(
+      screen.getByText(
+        "2 findings and 1 highlight could not be checked in full against the cited examples. What was not checked is left out.",
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+    renderWithReport(<Findings summary={checks(0, 0)} />, { hub: true });
+    expect(screen.queryByText(/could not be checked/)).toBeNull();
   });
 
   it("keeps the Observe layout outside the hub", () => {

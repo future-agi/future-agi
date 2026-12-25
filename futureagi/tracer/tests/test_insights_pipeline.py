@@ -481,9 +481,12 @@ def test_what_does_not_hold_of_an_example_is_not_on_the_reports_front(
     assert finding["detail"] == "The agent asks again for what it was told (#2)."
     assert [cited["ref"] for cited in finding["refs"]] == [2]
     assert written["highlights"] == []
-    assert written["checks"]["status"] == (
-        "complete" if fallen == "untrue" else "incomplete"
-    )
+    # An unanswered check is told as such, and not as a finding given up: the
+    # one that is counted here is the writer's, with a number nobody counted.
+    left = 0 if fallen == "untrue" else 1
+    assert written["checks"]["status"] == ("incomplete" if left else "complete")
+    assert written["checks"]["unchecked"] == {"findings": left, "highlights": left}
+    assert written["dropped_points"] == 1
     verdicts = {(s["ref"], s["place"]): s for s in written["checks"]["statements"]}
     assert verdicts[1, "highlight"]["verdict"] == (
         "untrue" if fallen == "untrue" else "unchecked"
@@ -497,6 +500,37 @@ def test_what_does_not_hold_of_an_example_is_not_on_the_reports_front(
     }
     # Two examples stand on the front: two calls.
     assert run.cost_usd == pytest.approx(0.5)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_report_of_which_nothing_could_be_checked_is_a_partial_one(
+    report, user, model, loaded, monkeypatch
+):
+    """The model answers until the summary is written, then never again. What
+    the categories count stands, and the report says that it is not whole."""
+    from tracer.views.insights import _error_code
+
+    def down(prompt):
+        raise InsightModelError("The analysis model is unavailable.", unavailable=True)
+
+    monkeypatch.setattr(model, "check", down)
+    run, _, _ = run_report(
+        report, user, ids(order=6, human=6, refund=6, stock=6), model=model
+    )
+
+    written = run.result["summary"]
+    assert (run.status, run.result["report_status"]) == ("completed", "partial")
+    assert (written["status"], _error_code(run)) == ("unverified", "summary_unverified")
+    assert run.progress["report_status"] == "partial"
+    assert run.progress["summary_status"] == "unverified"
+    assert written["checks"]["status"] == "failed"
+    assert written["checks"]["unchecked"] == {"findings": 1, "highlights": 1}
+    # The writer's own check of the numbers gave one up, this one none.
+    assert written["dropped_points"] == 1
+    (finding,) = written["findings"]
+    assert (finding["refs"], written["highlights"]) == ([], [])
+    assert re.match(r"\d+ of 24 \(\d+%\) · ", finding["headline"])
+    assert run.result["totals"]["count"] == 24
 
 
 @pytest.mark.django_db(transaction=True)

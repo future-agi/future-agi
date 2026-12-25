@@ -140,6 +140,7 @@ def test_what_holds_stays_as_it_was_written(checker):
     assert out["highlights"] == [{**shown, "summary": "Said it prompts"}]
     assert out["checks"] == {
         "status": "complete",
+        "unchecked": {"findings": 0, "highlights": 0},
         "statements": [
             {"ref": 1, "unit_id": SCRIPT, "place": "finding", "verdict": "holds"},
             {"ref": 1, "unit_id": SCRIPT, "place": "highlight", "verdict": "holds"},
@@ -278,7 +279,10 @@ def test_a_failed_check_never_fails_the_report(monkeypatch):
     out = check([finding("It cited 2014 (#2).", 2)], [highlight(2, "An old source")])
     assert [f["headline"] for f in out["findings"]] == ["4 of 10 (40%) · Untrue Claims"]
     assert out["highlights"] == []
-    assert out["checks"]["status"] == "incomplete"
+    # Nothing was checked, and nothing is said to have been found untrue.
+    assert out["checks"]["status"] == "failed"
+    assert out["checks"]["unchecked"] == {"findings": 1, "highlights": 1}
+    assert out["dropped_points"] == 0
     assert {s["verdict"] for s in out["checks"]["statements"]} == {"unchecked"}
 
     # A finding that names no category leaves the largest's count, so the
@@ -287,10 +291,34 @@ def test_a_failed_check_never_fails_the_report(monkeypatch):
     assert [f["headline"] for f in out["findings"]] == ["6 of 10 (60%) · Short Output"]
 
 
+def test_what_could_not_be_checked_is_told_apart_from_what_is_untrue(checker):
+    """Of #1 there is no text. A finding on it alone, one that also cites #2 and
+    a highlight are open; the finding on #3, which is untrue, is given up."""
+    checker.untrue = {3}
+    checker.says[2] = "In #2 the agent cited a source of 2014"
+    out = check(
+        [
+            finding("It said it would prompt (#1).", 1),
+            finding("It said it would prompt (#1) and cited 2014 (#2).", 1, 2),
+            finding("It stops at 53 titles (#3).", 3, category="short"),
+        ],
+        [highlight(1, "Said it prompts"), highlight(3, "Stops at 53")],
+        contents={"2": TEXTS[ESSAY], "3": TEXTS[TITLES]},
+    )
+    assert out["checks"]["status"] == "incomplete"
+    assert out["checks"]["unchecked"] == {"findings": 2, "highlights": 1}
+    assert out["dropped_points"] == 1
+    assert [f["detail"] for f in out["findings"]] == [
+        "In #2 the agent cited a source of 2014.",
+        "Fewer items than asked for.",
+    ]
+    assert out["highlights"] == []
+
+
 def test_an_example_without_text_is_not_asked_about(checker):
     out = check(highlights=[highlight(2, "An old source")], contents={"2": " "})
     assert checker.asked == {}
-    assert (out["highlights"], out["checks"]["status"]) == ([], "incomplete")
+    assert (out["highlights"], out["checks"]["status"]) == ([], "failed")
 
 
 def test_a_stopped_run_asks_nothing_more(checker):

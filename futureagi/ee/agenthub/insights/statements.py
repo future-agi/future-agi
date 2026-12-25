@@ -17,11 +17,16 @@ wrong on others was not measured.
 * A highlight that doesn't hold is left out.
 * An example that could not be checked (the model failed, or its text is gone)
   is treated as one that doesn't hold: a failed check never fails the report,
-  and nothing it leaves open is shown as if it were known.
+  and nothing it leaves open is shown as if it were known. The findings and
+  highlights this cost something are counted apart from those given up as
+  untrue, for the page to say so.
 
 ``summary["checks"]`` keeps every answer: which example, where it was said,
-whether it holds and, when it doesn't, what was said and why. The Insights
-agent's reports have a verifier of their own and don't come here.
+whether it holds and, when it doesn't, what was said and why. Its ``status`` is
+"incomplete" with a statement left unchecked and "failed" with none checked:
+then the report is a partial one (``pipeline.finish``). ``unchecked`` counts
+the findings and the highlights of which something was left out unchecked. The
+Insights agent's reports have a verifier of their own and don't come here.
 """
 
 from __future__ import annotations
@@ -332,10 +337,11 @@ def _written_again(
 
 def _settled_findings(
     summary, result, examples, numbers: set[str]
-) -> tuple[list[dict], int]:
+) -> tuple[list[dict], int, int]:
     """The findings with those that don't hold written again or replaced by
-    what their category counts, unless another tells of it; and how many were
-    given up."""
+    what their category counts, unless another tells of it; how many were
+    given up; and, apart from those, how many lost their words, or some of
+    them, to an example that could not be checked."""
     categories = {c["id"]: c for c in result["categories"]}
     tops = [
         c
@@ -350,7 +356,7 @@ def _settled_findings(
         if statement.place == FINDING
     }
     settled: list[tuple[dict, bool]] = []
-    given_up = 0
+    given_up = unchecked = 0
     for index, finding in enumerate(summary["findings"]):
         refs = [cited["ref"] for cited in finding["refs"]]
         checked = [answers[index, ref] for ref in refs if (index, ref) in answers]
@@ -358,6 +364,8 @@ def _settled_findings(
         if refs and len(checked) == len(refs) and all(holds):
             settled.append((finding, True))
             continue
+        left_open = any(statement.verdict == UNCHECKED for _, statement in checked)
+        unchecked += left_open
         again = _written_again(finding, checked, numbers)
         if again is not None:
             settled.append((again, True))
@@ -372,7 +380,7 @@ def _settled_findings(
             counted = _counted_finding(largest, total, numbers, finding["severity"])
             settled.append((counted, False))
         # One the writer's own number check had replaced already is the same.
-        given_up += finding != counted
+        given_up += not left_open and finding != counted
     told = {c for f, written in settled if written for c in f["category_ids"]}
     kept = []
     for finding, written in settled:
@@ -381,7 +389,7 @@ def _settled_findings(
                 continue
             told.update(finding["category_ids"])
         kept.append(finding)
-    return kept, given_up
+    return kept, given_up, unchecked
 
 
 def _settled_highlights(summary, examples) -> list[dict]:
@@ -431,7 +439,9 @@ def check_front(
         with ThreadPoolExecutor(max_workers=min(WORKERS, len(examples))) as pool:
             list(pool.map(one, examples.values()))
     numbers = allowed_numbers(result)
-    findings, given_up = _settled_findings(summary, result, examples, numbers)
+    findings, given_up, findings_open = _settled_findings(
+        summary, result, examples, numbers
+    )
     answers = [
         {
             "ref": example.ref,
@@ -447,13 +457,16 @@ def check_front(
         for example in examples.values()
         for statement in example.statements
     ]
-    unchecked = any(answer["verdict"] == UNCHECKED for answer in answers)
+    left_open = [answer for answer in answers if answer["verdict"] == UNCHECKED]
+    status = "complete"
+    if left_open:
+        status = "failed" if len(left_open) == len(answers) else "incomplete"
     logger.info(
         "insight_statements_checked",
         examples=len(examples),
         statements=len(answers),
         untrue=sum(answer["verdict"] == UNTRUE for answer in answers),
-        unchecked=sum(answer["verdict"] == UNCHECKED for answer in answers),
+        unchecked=len(left_open),
     )
     return {
         **summary,
@@ -469,7 +482,11 @@ def check_front(
         ],
         "dropped_points": int(summary.get("dropped_points") or 0) + given_up,
         "checks": {
-            "status": "incomplete" if unchecked else "complete",
+            "status": status,
+            "unchecked": {
+                "findings": findings_open,
+                "highlights": sum(a["place"] == HIGHLIGHT for a in left_open),
+            },
             "statements": answers,
         },
     }

@@ -1240,6 +1240,10 @@ def finish(run_id: str) -> dict:
             # A verifier may complete after rejecting every claim. A title
             # and empty lists are not a successfully written summary.
             summary.update(status="failed", error="empty")
+        elif (summary.get("checks") or {}).get("status") == "failed":
+            # Nothing the writer said of an example could be checked: what is
+            # left of it is what the categories count.
+            summary["status"] = "unverified"
         else:
             summary["status"] = "complete"
         result["summary"] = summary

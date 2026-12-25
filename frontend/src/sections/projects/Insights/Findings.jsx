@@ -11,6 +11,7 @@ import {
   citationBudget,
   normalizeFindings,
   splitFirstSentence,
+  uncheckedParts,
   verificationNote,
 } from "./insightsFindings";
 import { useReport } from "./reportContext";
@@ -466,7 +467,13 @@ export default function Findings({ summary, engine, renderActions }) {
     inHub ? engine : undefined,
   );
   // In the hub what the findings were checked against sits in the method
-  // popover on the meta line. A failed check still shows here, as a warning.
+  // popover on the meta line. A failed check still shows here, as a warning,
+  // and so does what could not be checked: what it said is not on the page.
+  const unchecked = uncheckedParts(summary);
+  const warning = note.checked
+    ? unchecked &&
+      `${unchecked} could not be checked in full against the cited examples. What was not checked is left out.`
+    : note.text;
   if (inHub)
     return (
       <Box
@@ -479,7 +486,7 @@ export default function Findings({ summary, engine, renderActions }) {
             <HubFinding key={index} finding={finding} index={index} />
           ))}
         </Box>
-        {!note.checked && (
+        {warning && (
           <Stack
             direction="row"
             spacing={0.75}
@@ -488,7 +495,7 @@ export default function Findings({ summary, engine, renderActions }) {
           >
             <Iconify icon="solar:danger-triangle-linear" width={13} />
             <Typography variant="caption" color="inherit">
-              {note.text}
+              {warning}
             </Typography>
           </Stack>
         )}
