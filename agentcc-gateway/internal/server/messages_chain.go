@@ -150,24 +150,31 @@ func (c *messagesChain) sentModel(rc *models.RequestContext, p providers.Provide
 }
 
 // refused is a provider's answer with a status that is no success, for the loop to
-// judge as it judges a chat call's.
-func (c *messagesChain) refused(rc *models.RequestContext, status int, answer []byte) *models.APIError {
+// judge: the same error as of a stream that the provider refuses.
+func (c *messagesChain) refused(rc *models.RequestContext, status int, headers http.Header, answer []byte) *models.APIError {
 	if withholdUpstreamError(rc, status, answer) || withholdRemovedRequestSecrets(rc, status) {
 		answer = withheldErrorBody
 	}
-	return anthropicprov.NativeError(status, answer, rc.ProviderSecrets()...)
+	return anthropicprov.NativeError(status, headers, answer, rc.ProviderSecrets()...)
 }
 
-// answered is err, which ended the loop, with the status that the provider gave:
-// a caller of a passed-through call is answered with it (nativeProviderFailure).
-func (c *messagesChain) answered(err error) error {
+// messagesFailure is what the caller of a passed-through /v1/messages call is told of
+// err, which ended it: the provider's own status, and one code for it, whether the call
+// was streamed and whether a chain made it (as withheldNativeFailure tells it of an
+// answer). A text of the provider's that quotes a credential is withheld. A run of a
+// chain says also when it had no time or no provider left (attemptLimitError).
+func (h *Handlers) messagesFailure(w http.ResponseWriter, rc *models.RequestContext, chain *messagesChain, err error) error {
+	err = withheldProviderError(rc, 0, err)
 	var apiErr *models.APIError
-	if c == nil || !errors.As(err, &apiErr) || apiErr.ProviderStatus < http.StatusBadRequest {
-		return err
+	if errors.As(err, &apiErr) && apiErr.ProviderStatus >= http.StatusBadRequest {
+		own := *apiErr
+		own.Status = apiErr.ProviderStatus
+		err = &own
 	}
-	own := *apiErr
-	own.Status = apiErr.ProviderStatus
-	return &own
+	if chain != nil {
+		err = h.attemptLimitError(w, rc, err)
+	}
+	return nativeStreamProviderFailure(rc, err)
 }
 
 // call is one attempt that is not streamed. The answer's text and usage come back
@@ -179,12 +186,12 @@ func (c *messagesChain) call(ctx context.Context, rc *models.RequestContext, p p
 		return nil, err
 	}
 	defer c.h.endNativeAttempt(attempt, capbudget.NativeAborted)
-	answer, status, err := ap.CreateAnthropicMessage(models.WithRemovedErrorSecretsSink(callCtx, rc), body, c.headers)
+	answer, status, answerHeaders, err := ap.CreateAnthropicMessage(models.WithRemovedErrorSecretsSink(callCtx, rc), body, c.headers)
 	if err != nil {
 		return nil, err
 	}
 	if status >= http.StatusMultipleChoices {
-		return nil, c.refused(rc, status, answer)
+		return nil, c.refused(rc, status, answerHeaders, answer)
 	}
 	resp, err := anthropicprov.AnswerFromNative(answer)
 	if err != nil {
@@ -235,7 +242,7 @@ func (c *messagesChain) begin(ctx context.Context, rc *models.RequestContext, p 
 				logUpstreamErrorWithheld(rc, status)
 				answer = withheldErrorBody
 			}
-			errs <- c.refused(rc, status, answer)
+			errs <- c.refused(rc, status, nil, answer)
 			return
 		}
 		var read bytes.Buffer
