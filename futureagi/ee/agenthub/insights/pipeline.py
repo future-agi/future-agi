@@ -1058,7 +1058,7 @@ def _previous_result(run) -> dict | None:
     }
 
 
-def _asks(lens: str, question: str) -> tuple[str, str]:
+def _asks(lens: str, question: str | None) -> tuple[str, str]:
     """What a report asks: its lens, and its question or the lens's own."""
     return lens, question or lens_for(lens).title
 
