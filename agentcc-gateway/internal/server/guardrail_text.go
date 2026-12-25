@@ -152,7 +152,7 @@ func responsesTextView(req *models.ResponsesRequest, selected bool) *models.Chat
 		}
 		// Tool-specific fields supplement the item's own message content.
 		// Only the two function items above historically replace content.
-		role, text := rawString(item.Role), contentText(item.Content)
+		role, text := rawString(item.Role), itemText(item.Content)
 		if role == "" {
 			role = "user"
 		}
@@ -592,17 +592,26 @@ func speechGuardrailRequest(req *models.SpeechRequest) *models.ChatCompletionReq
 	return &models.ChatCompletionRequest{Model: req.Model, Messages: []models.Message{textMessage("user", req.Input)}}
 }
 
-// contentText is the text of a content value: a string, or parts that carry
-// a "text" field (input_text, output_text, text).
-func contentText(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
+// itemText is the text of an input item's content (models.EachText), a text on
+// each line.
+func itemText(content json.RawMessage) string {
+	var texts []string
+	models.EachText(content, func(text string) { texts = append(texts, text) })
+	return strings.Join(texts, "\n")
+}
+
+// answerText is the text field of each part of an answer in the provider's own
+// format. A part's other fields, a tool call's arguments or a search result, are
+// not the answer's text.
+func answerText(content json.RawMessage) string {
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		return text
 	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+	var parts []struct {
+		Text string `json:"text"`
 	}
-	parts, _ := models.TextParts(raw)
+	_ = json.Unmarshal(content, &parts) // a part of another shape has no text
 	texts := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p.Text != "" {
@@ -633,7 +642,7 @@ func anthropicResponseText(body []byte) string {
 	if json.Unmarshal(body, &resp) != nil {
 		return ""
 	}
-	return contentText(resp.Content)
+	return answerText(resp.Content)
 }
 
 // responsesOutputText is the text of each message item in a Responses API
@@ -651,7 +660,7 @@ func responsesOutputText(body []byte) string {
 	var texts []string
 	for _, item := range resp.Output {
 		if item.Type == "message" {
-			if t := contentText(item.Content); t != "" {
+			if t := answerText(item.Content); t != "" {
 				texts = append(texts, t)
 			}
 		}
@@ -673,7 +682,7 @@ func genaiResponseText(body []byte) string {
 	}
 	var texts []string
 	for _, c := range resp.Candidates {
-		if t := contentText(c.Content.Parts); t != "" {
+		if t := answerText(c.Content.Parts); t != "" {
 			texts = append(texts, t)
 		}
 	}

@@ -182,9 +182,10 @@ mcp:
     running ones after the Run guard and the budgets, and holds it while the
     guardrails check its arguments.
   - All workspaces of an organization share `org_rpm` and `max_concurrent`.
-  - They hold for tool calls over MCP. Calls through
-    `/v1/connectors/{serverId}/proxy` are not counted. Tool tests in the platform
-    have the same limits with counts of their own.
+  - They hold for tool calls over MCP and for calls through
+    `/v1/connectors/{serverId}/proxy`, which share the counts. On that route a call
+    over a limit gets 429 with the code `tool_rate_limited` and a `Retry-After`.
+    Tool tests in the platform have the same limits with counts of their own.
   - Keys without an organization share the limits of one.
   - With Redis the minute slides: the calls of the last 60 seconds count, weighted,
     so room comes back little by little. Without Redis each minute starts fresh, so

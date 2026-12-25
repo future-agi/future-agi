@@ -47,10 +47,12 @@ import {
 } from "./fallbackSwitches";
 import { useFallbackConfig } from "./hooks/useFallbackConfig";
 import {
+  useGatewayConfig,
   useProviderHealth,
   useReloadConfig,
 } from "../providers/hooks/useGatewayConfig";
 import { useGatewayContext } from "../context/useGatewayContext";
+import { lowerTimeoutLimits } from "../settings/modelTimeoutLimits";
 import { Glyph } from "../settings/ui";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { dsRadius, dsSize } from "src/theme/ds-tokens";
@@ -551,13 +553,18 @@ const TimeField = ({ label, onChange, error, helperText, ...props }) => (
   />
 );
 
-const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
+const ModelTimeoutsEditor = ({ timeouts, onChange, models, gatewayConfig }) => {
   const [requestRemoval, confirmation] = useFallbackRemoval("Save & apply");
   const readOnly = useContext(ReadOnly);
   const [newModel, setNewModel] = useState("");
   const [newTimeout, setNewTimeout] = useState("");
 
   const entries = Object.entries(timeouts || {});
+  const limits = entries.flatMap(([model, timeout]) =>
+    lowerTimeoutLimits(model, timeout, gatewayConfig).map(
+      (text) => `${model}: ${text}`,
+    ),
+  );
   const newTimeoutError = timeError(newTimeout);
 
   const handleAdd = () => {
@@ -601,6 +608,11 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           No model-specific timeouts. Gateway defaults apply.
         </Typography>
       )}
+      {limits.map((text) => (
+        <Typography key={text} typography="s2" color="warning.dark">
+          {text}
+        </Typography>
+      ))}
       <Stack direction="row" spacing={1} alignItems="flex-start">
         <TextField
           select
@@ -682,6 +694,10 @@ const FallbacksSection = () => {
     failureReason: providerFailureReason,
     refetch: refetchProviders,
   } = useProviderHealth(gatewayId);
+  // Only for hints under the model timeouts: without it they are left out.
+  const { data: gatewayConfig } = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const providerError = providerReadError ?? providerFailureReason ?? null;
   const discoveryPending =
     providersPending || providersLoading || (!providerHealth && !providerError);
@@ -1392,12 +1408,13 @@ const FallbacksSection = () => {
         {/* ---- Model Timeouts ---- */}
         <ConfigSection
           title="Model timeouts"
-          subtitle="Override default timeout per model (e.g. longer for reasoning models)"
+          subtitle="Override default timeout per model (e.g. longer for reasoning models). The shortest limit wins: a provider's own timeout and this gateway's maximum still apply."
           testId="fallbacks-section-timeouts"
         >
           <ModelTimeoutsEditor
             timeouts={modelTimeouts}
             models={availableModels}
+            gatewayConfig={gatewayConfig}
             onChange={(t) => updateDraft("model_timeouts", t)}
           />
         </ConfigSection>

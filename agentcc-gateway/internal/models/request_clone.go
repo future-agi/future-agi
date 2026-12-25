@@ -93,7 +93,7 @@ func cloneContent(content json.RawMessage) json.RawMessage {
 	if content[0] != '[' && content[0] != '{' {
 		return content
 	}
-	content = OneKeyPerField(content, contentPartShape)
+	content = OneKeyPerField(content, ContentPartShape)
 	registerContentCache(content)
 	return content
 }

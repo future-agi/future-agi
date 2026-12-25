@@ -126,8 +126,8 @@ export default function CreateSandboxDrawer({
   const create = useMakeOnce(
     (api, payload, sent) => api.create(payload, sent),
     {
-      sameFormSameKey: true,
-      onMade: (sandbox, here) => {
+      isForm: true,
+      onMade: (sandbox, { here }) => {
         if (here) onCreated(sandbox);
         else
           notify(`${sandbox.name} is ready`, {

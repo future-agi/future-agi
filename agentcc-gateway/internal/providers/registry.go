@@ -282,6 +282,23 @@ func (r *Registry) GetProvider(id string) (Provider, bool) {
 	return p, ok
 }
 
+// ServedByPrefix reports whether a "<provider>/<model>" id goes to the
+// gateway's provider that its first segment names. One that is routed or mapped
+// under its whole name goes where that says (resolveWithRouting).
+func (r *Registry) ServedByPrefix(model string) bool {
+	id, _, ok := strings.Cut(model, "/")
+	if !ok {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if _, ok := r.providers[id]; !ok || (r.router != nil && r.router.TargetCount(model) > 0) {
+		return false
+	}
+	mapped, ok := r.modelMap[model]
+	return !ok || mapped == id
+}
+
 // ProviderIDs returns all registered provider IDs.
 func (r *Registry) ProviderIDs() []string {
 	r.mu.RLock()

@@ -376,8 +376,10 @@ func responsesPart(d *doc, m *message, raw json.RawMessage, at path) error {
 			d.skipMedia(raw)
 		}
 		m.addImage(url)
+		d.mediaText(m, o, at)
 	case "input_file", "input_audio":
 		d.skipMedia(raw) // by id or inline
+		d.mediaText(m, o, at)
 	default:
 		d.pickText(m, raw, at)
 	}

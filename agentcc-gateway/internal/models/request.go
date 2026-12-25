@@ -423,7 +423,7 @@ func decodeMessages(raw json.RawMessage, msgs []Message, keep bool) ([]Message, 
 				var valEnd int
 				if k == "content" {
 					walk.edits = walk.edits[:0]
-					valEnd = walk.value(elem, fpos, contentPartShape)
+					valEnd = walk.value(elem, fpos, ContentPartShape)
 				} else {
 					valEnd = skipJSONValue(elem, fpos)
 				}
@@ -489,7 +489,7 @@ func decodeMessages(raw json.RawMessage, msgs []Message, keep bool) ([]Message, 
 				if err := json.Unmarshal(elem, &msg); err != nil {
 					return nil, false, err
 				}
-				msg.Content = OneKeyPerField(msg.Content, contentPartShape)
+				msg.Content = OneKeyPerField(msg.Content, ContentPartShape)
 			}
 			if keep {
 				if len(msg.Content) > 0 {
