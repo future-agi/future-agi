@@ -31,6 +31,7 @@ import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
   PAUSE_UNAVAILABLE_TEXT,
+  hibernatedText,
   isPauseUnavailable,
   pauseErrorText,
   pauseOffOnDeployment,
@@ -68,6 +69,8 @@ export default function DetailActions({ sandbox, onLeaving }) {
         })
       : notifyError(error);
   const hibernate = useSandboxMutation((api) => api.hibernate(sandbox.id), {
+    onSuccess: () =>
+      enqueueSnackbar(hibernatedText(sandbox.name), { variant: "success" }),
     onError: notifyError,
   });
   const api = useSandboxesApi();

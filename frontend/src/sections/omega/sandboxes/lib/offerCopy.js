@@ -528,7 +528,11 @@ export const PAUSE_HELPER =
  * next step.
  */
 export const PAUSE_UNAVAILABLE_TEXT =
-  "Pausing isn't available on this deployment. Hibernate instead: it stops this sandbox and keeps its files, and Resume starts it again.";
+  "Pausing isn't available on this deployment. Hibernate instead: it ends the programs running in this sandbox and keeps its files, and Resume starts it again.";
+
+/** Said once a sandbox is hibernated: a job that ran in it does not go on. */
+export const hibernatedText = (name) =>
+  `Hibernated ${name}. Programs that ran in it have ended; its files are kept.`;
 
 /** True when EE refused a Pause because the deployment has pause turned off. */
 export function isPauseUnavailable(error) {
