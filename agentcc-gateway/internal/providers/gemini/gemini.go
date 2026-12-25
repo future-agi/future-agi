@@ -34,6 +34,9 @@ type Provider struct {
 	httpClient    *http.Client
 	slots         *admission.Limiter
 	headers       map[string]string
+	// partners serve the models of Vertex AI that are not Gemini
+	// (vertex_partner.go).
+	partners map[vertexAPI]PartnerAdapter
 }
 
 func New(id string, cfg config.ProviderConfig) (*Provider, error) {
@@ -175,7 +178,10 @@ func priceTableName(vertexAI bool) string {
 // UpstreamModelName is the id every translated call sends the host for
 // model (providers.UpstreamModelNamer). The native GenAI pass-through sends
 // the model it is given as it is.
-func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
+func (p *Provider) UpstreamModelName(model string) string {
+	_, name := p.modelTarget(model)
+	return name
+}
 
 // ClientTimeout reports the timeout on this provider's HTTP client. It bounds
 // the whole exchange, a streamed body included, so it is a hard ceiling on any
@@ -272,6 +278,9 @@ func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
+	if req != nil && !p.ServesNativeGenAI(req.Model) {
+		return "", nil
+	}
 	if req == nil || rejectUnsupportedTools(req.Tools, false) != nil {
 		return models.RouteGemini, nil
 	}
@@ -422,6 +431,9 @@ func enforcesSchemas(req *models.ChatCompletionRequest) bool {
 
 // ChatCompletion sends a non-streaming request to Gemini.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	if api, model := p.modelTarget(req.Model); api != vertexGemini {
+		return p.chatPartner(ctx, req, api, model)
+	}
 	if err := RejectUnsupportedTools(req.Tools); err != nil {
 		return nil, err
 	}
@@ -535,6 +547,9 @@ func nextStreamData(scanner *bufio.Scanner) (string, error) {
 
 // StreamChatCompletion sends a streaming request to Gemini.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+	if api, model := p.modelTarget(req.Model); api != vertexGemini {
+		return p.streamPartner(ctx, req, api, model)
+	}
 	// Capture routing fields before returning, not after the goroutine waits
 	// for admission. Nested payloads remain read-only for the call's lifetime.
 	snapshot := *req

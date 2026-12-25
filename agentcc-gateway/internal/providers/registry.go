@@ -223,7 +223,7 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 	case "anthropic":
 		return anthropic.New(name, cfg)
 	case "gemini", "google":
-		return gemini.New(name, cfg)
+		return newGemini(name, cfg)
 	case "bedrock":
 		return bedrock.New(name, cfg)
 	case "cohere":
@@ -247,6 +247,25 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 	default:
 		return nil, fmt.Errorf("unsupported api_format %q (supported: openai, anthropic, gemini, bedrock, cohere, azure, systemone, deepgram, cartesia, twelvelabs)", cfg.APIFormat)
 	}
+}
+
+// newGemini is the adapter for Google's APIs. A Vertex AI provider also gets the
+// adapters for the other models that Vertex AI serves. Without them, for a header
+// they cannot send, it still serves Gemini.
+func newGemini(name string, cfg config.ProviderConfig) (Provider, error) {
+	p, err := gemini.New(name, cfg)
+	if err != nil {
+		return nil, err
+	}
+	err = p.ServePartners(cfg,
+		func(id string, cfg config.ProviderConfig) (gemini.PartnerAdapter, error) {
+			return anthropic.New(id, cfg)
+		},
+		func(id string, cfg config.ProviderConfig) (gemini.PartnerAdapter, error) { return openai.New(id, cfg) })
+	if err != nil {
+		slog.Warn("this Vertex AI provider serves Gemini models only", "provider", name, "error", err)
+	}
+	return p, nil
 }
 
 // APIFormatSystemOne is the api_format of a structured-decision provider.

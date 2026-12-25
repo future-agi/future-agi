@@ -651,6 +651,10 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
+  "internal/providers/gemini/vertex_partner.go|vertexCall.RoundTrip|RoundTrip": {
+    "count": 2,
+    "reason": "The call for a partner model of Vertex AI, over the provider's own transport with the provider's own credential. The second one follows a redirect of it, with every credential taken off."
+  },
   "internal/providers/openai/decisions.go|*Provider.CreateDecision|AuthorizationSet": {
     "count": 1,
     "reason": "c2.6 existing OpenAI Decisions provider credential attachment, not an MCP connector credential; exact function/count only."
