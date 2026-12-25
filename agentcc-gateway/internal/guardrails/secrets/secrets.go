@@ -17,7 +17,7 @@ import (
 type secretDetector struct {
 	secretType string
 	pattern    *regexp.Regexp
-	needs      []string // as in secretPattern
+	needs      []string // see patternNeeds
 }
 
 // canMatch says whether text can hold a match, without running the pattern:
@@ -218,14 +218,15 @@ func uniqueTypes(detections []secretMatch) []string {
 
 func buildDetectors(enabled map[string]bool) []secretDetector {
 	var detectors []secretDetector
-	for secretType, p := range defaultPatterns() {
+	needs := patternNeeds()
+	for secretType, pattern := range defaultPatterns() {
 		if enabled != nil && !enabled[secretType] {
 			continue
 		}
 		detectors = append(detectors, secretDetector{
 			secretType: secretType,
-			pattern:    regexp.MustCompile(p.pattern),
-			needs:      p.needs,
+			pattern:    regexp.MustCompile(pattern),
+			needs:      needs[secretType],
 		})
 	}
 	sort.Slice(detectors, func(i, j int) bool {
@@ -234,33 +235,45 @@ func buildDetectors(enabled map[string]bool) []secretDetector {
 	return detectors
 }
 
-// secretPattern is a pattern and the text that every match of it holds: at
-// least one of needs, letter for letter. With no needs the pattern is run on
-// every text. TestDefaultPatterns_NoMatchWithoutANeed proves the lists.
-type secretPattern struct {
-	pattern string
-	needs   []string
+// defaultPatterns is the pattern of each type of secret. A test of the backend,
+// which has a copy, reads this list as text: a name, and its pattern after it.
+func defaultPatterns() map[string]string {
+	return map[string]string{
+		"aws_access_key": `\bAKIA[0-9A-Z]{16}\b`,
+		"aws_secret_key": `(?i)(?:aws_secret_access_key|secret_key)\s*[=:]\s*[A-Za-z0-9/+=]{40}`,
+		"github_token":   `\b(?:gh[psoartu]_|github_pat_)[A-Za-z0-9_]{36,}\b`,
+		"gitlab_token":   `\bglpat\-[A-Za-z0-9\-]{20,}\b`,
+		"slack_token":    `\bxox[bpsar]\-[A-Za-z0-9\-]+\b`,
+		"stripe_key":     `\b[sp]k_(?:live|test)_[A-Za-z0-9]{20,}\b`,
+		// Modern keys use a URL-safe alphabet; a trailing word boundary would
+		// truncate a valid '-' suffix and leave part of the credential unmatched.
+		"openai_key":        `\bsk-(?:(?:proj-|svcacct-)[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,}\b)`,
+		"private_key":       `-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----`,
+		"connection_string": `(?:mongodb|postgres|postgresql|mysql|redis|amqp)://[^\s]+:[^\s@]+@[^\s]+`,
+		"jwt":               `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`,
+		"password_assign":   `(?i)(?:password|passwd|pwd|secret)\s*[=:]\s*[^\s,;]{8,}`,
+	}
 }
 
-func defaultPatterns() map[string]secretPattern {
+// patternNeeds is, for each pattern, the text that every match of it holds: at
+// least one of these, letter for letter. A pattern without an entry is run on
+// every text. TestDefaultPatterns_NoMatchWithoutANeed proves the lists.
+func patternNeeds() map[string][]string {
 	// A pattern that ignores case also matches letters beside a-z, such as the
 	// long s and the Kelvin sign, so only its separators are certain.
 	separators := []string{"=", ":"}
-	return map[string]secretPattern{
-		"aws_access_key": {`\bAKIA[0-9A-Z]{16}\b`, []string{"AKIA"}},
-		"aws_secret_key": {`(?i)(?:aws_secret_access_key|secret_key)\s*[=:]\s*[A-Za-z0-9/+=]{40}`, separators},
-		"github_token": {`\b(?:gh[psoartu]_|github_pat_)[A-Za-z0-9_]{36,}\b`,
-			[]string{"ghp_", "ghs_", "gho_", "gha_", "ghr_", "ght_", "ghu_", "github_pat_"}},
-		"gitlab_token": {`\bglpat\-[A-Za-z0-9\-]{20,}\b`, []string{"glpat-"}},
-		"slack_token":  {`\bxox[bpsar]\-[A-Za-z0-9\-]+\b`, []string{"xoxb-", "xoxp-", "xoxs-", "xoxa-", "xoxr-"}},
-		"stripe_key":   {`\b[sp]k_(?:live|test)_[A-Za-z0-9]{20,}\b`, []string{"k_live_", "k_test_"}},
-		// Modern keys use a URL-safe alphabet; a trailing word boundary would
-		// truncate a valid '-' suffix and leave part of the credential unmatched.
-		"openai_key":        {`\bsk-(?:(?:proj-|svcacct-)[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,}\b)`, []string{"sk-"}},
-		"private_key":       {`-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----`, []string{"-----BEGIN"}},
-		"connection_string": {`(?:mongodb|postgres|postgresql|mysql|redis|amqp)://[^\s]+:[^\s@]+@[^\s]+`, []string{"://"}},
-		"jwt":               {`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`, []string{"eyJ"}},
-		"password_assign":   {`(?i)(?:password|passwd|pwd|secret)\s*[=:]\s*[^\s,;]{8,}`, separators},
+	return map[string][]string{
+		"aws_access_key":    {"AKIA"},
+		"aws_secret_key":    separators,
+		"github_token":      {"ghp_", "ghs_", "gho_", "gha_", "ghr_", "ght_", "ghu_", "github_pat_"},
+		"gitlab_token":      {"glpat-"},
+		"slack_token":       {"xoxb-", "xoxp-", "xoxs-", "xoxa-", "xoxr-"},
+		"stripe_key":        {"k_live_", "k_test_"},
+		"openai_key":        {"sk-"},
+		"private_key":       {"-----BEGIN"},
+		"connection_string": {"://"},
+		"jwt":               {"eyJ"},
+		"password_assign":   separators,
 	}
 }
 

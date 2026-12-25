@@ -112,20 +112,27 @@ func matchesAnother(in *syntax.Inst, letters []rune) bool {
 // is wanted: without it, or with a longer one in its place, the walk finds a
 // text that the search would miss.
 func TestDefaultPatterns_NoMatchWithoutANeed(t *testing.T) {
-	for name, p := range defaultPatterns() {
-		if len(p.needs) == 0 {
+	patterns, allNeeds := defaultPatterns(), patternNeeds()
+	for name := range allNeeds {
+		if patterns[name] == "" {
+			t.Errorf("%s: needs of no pattern", name)
+		}
+	}
+	for name, pattern := range patterns {
+		needs := allNeeds[name]
+		if len(needs) == 0 {
 			t.Errorf("%s: no needs, so its pattern runs on every text", name)
 		}
-		if text, ok := matchWithout(t, p.pattern, p.needs); ok {
-			t.Errorf("%s: it can match %q, which holds none of %q", name, text, p.needs)
+		if text, ok := matchWithout(t, pattern, needs); ok {
+			t.Errorf("%s: it can match %q, which holds none of %q", name, text, needs)
 		}
-		for i, need := range p.needs {
-			if _, ok := matchWithout(t, p.pattern, slices.Delete(slices.Clone(p.needs), i, i+1)); !ok {
+		for i, need := range needs {
+			if _, ok := matchWithout(t, pattern, slices.Delete(slices.Clone(needs), i, i+1)); !ok {
 				t.Errorf("%s: %q is not wanted", name, need)
 			}
-			longer := slices.Clone(p.needs)
+			longer := slices.Clone(needs)
 			longer[i] = need + "\x00"
-			if _, ok := matchWithout(t, p.pattern, longer); !ok {
+			if _, ok := matchWithout(t, pattern, longer); !ok {
 				t.Errorf("%s: the walk takes %q, which no match holds, for a need", name, longer[i])
 			}
 		}
@@ -135,7 +142,7 @@ func TestDefaultPatterns_NoMatchWithoutANeed(t *testing.T) {
 		"password_assign": {"password", "PASSWORD", "passwd", "PASSWD", "pwd", "PWD", "secret", "SECRET"},
 		"aws_secret_key":  {"key", "KEY", "Key"},
 	} {
-		if _, ok := matchWithout(t, defaultPatterns()[name].pattern, words); !ok {
+		if _, ok := matchWithout(t, patterns[name], words); !ok {
 			t.Errorf("%s: the walk takes %q for its needs", name, words)
 		}
 	}
