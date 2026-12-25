@@ -865,10 +865,12 @@ func mustMarshal(v interface{}) string {
 }
 
 // askedModelID is the id Bedrock is asked for: model without the provider's name
-// in front. An ARN has a slash of its own and is an id as it stands. Routing
-// goes by UpstreamModelName, which cuts that one too (see orgModelFor).
+// in front. An ARN has a slash of its own and is an id as it stands, but for the one
+// of a Claude itself: what stands behind its slash is the model's plain id, which
+// InvokeModel takes. Routing goes by UpstreamModelName, which cuts that one too (see
+// orgModelFor).
 func askedModelID(model string) string {
-	if strings.HasPrefix(model, "arn:") {
+	if strings.HasPrefix(model, "arn:") && !strings.Contains(model, ":foundation-model/anthropic.") {
 		return model
 	}
 	return resolveModelName(model)

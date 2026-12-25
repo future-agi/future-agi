@@ -2028,6 +2028,10 @@ func TestAskedModelID(t *testing.T) {
 	for model, want := range map[string]string{
 		profile: profile, "bedrock/" + profile: profile,
 		"bedrock/amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0", "amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0",
+		// The ARN of a Claude itself: InvokeModel is asked for its plain id, as before.
+		"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0":         "anthropic.claude-3-5-sonnet-20240620-v1:0",
+		"arn:aws-us-gov:bedrock:us-gov-west-1::foundation-model/anthropic.claude-3-haiku-20240307-v1:0": "anthropic.claude-3-haiku-20240307-v1:0",
+		"arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0":                              "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0",
 	} {
 		if got := askedModelID(model); got != want {
 			t.Errorf("askedModelID(%q) = %q, want %q", model, got, want)

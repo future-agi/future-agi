@@ -666,9 +666,12 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
   `openai.gpt-oss-120b-1:0`. Before, only ids that began with `us.`, `eu.`,
   `ap.` or `global.` and ARNs were. The others got a request in Claude's form,
   which Bedrock refuses.
-- Claude models are asked as before.
+- Claude models are asked as before, and so is a name that an organization gives its
+  model itself, such as `my.model` or `prod.claude-sonnet-4-5`: only the makers that
+  Bedrock has count.
 - An ARN is asked for as it stands when the request names it without `bedrock/`
-  in front. Before, only its last part was sent.
+  in front. Before, only its last part was sent. The ARN of a Claude itself
+  (`foundation-model/anthropic.…`) is asked for as before.
 
 **Who notices:** callers of Nova, Llama, Mistral, gpt-oss and other models at
 Bedrock. **What to do:** nothing.

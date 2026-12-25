@@ -31,7 +31,7 @@ func TestIsInferenceProfile(t *testing.T) {
 
 // The body InvokeModel gets is Claude's, so only a Claude goes there, and every
 // other family goes to Converse, with or without a region in front of its id. A
-// name that is no id of Bedrock's stays where it was.
+// name that an entry gives its model itself stays where it was, also with a dot.
 // The profiles that went to Converse before still do.
 func TestEveryFamilyButClaudeUsesConverse(t *testing.T) {
 	for id, want := range map[string]bool{
@@ -42,6 +42,15 @@ func TestEveryFamilyButClaudeUsesConverse(t *testing.T) {
 		"claude-3-sonnet":               false,
 		"test-model":                    false,
 		"my-model-v1.5":                 false,
+		"my.model":                      false,
+		"claude.sonnet":                 false,
+		"prod.claude-sonnet-4-5":        false,
+		"team.eu.claude":                false,
+		"prod.openai.gpt":               false,
+		"llama3.1":                      false,
+		"moonshotai.kimi-k2-thinking":   true,
+		"us.writer.palmyra-x4-v1:0":     true,
+		"google.gemma-3-12b-it":         true,
 		"zai.glm-4.7":                   true,
 		"qwen.qwen3-coder-30b-a3b-v1:0": true,
 		"us.anthropic.claude-3-5-sonnet-20240620-v1:0":                    true,

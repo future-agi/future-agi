@@ -20,21 +20,22 @@ import (
 // usesConverse reports whether modelID is asked through Bedrock's Converse
 // API, whose body is the same for every family of models. InvokeModel takes the
 // body of the model's own maker, and the one this adapter writes is Claude's,
-// so every other family goes to Converse, whatever region its id begins with
-// (amazon.nova-pro-v1:0, apac.amazon.nova-pro-v1:0, openai.gpt-oss-120b-1:0).
-// The inference profiles go there for every family.
+// so every other family that Bedrock has goes to Converse, whatever region its id
+// begins with (amazon.nova-pro-v1:0, apac.amazon.nova-pro-v1:0,
+// openai.gpt-oss-120b-1:0). The inference profiles go there for every family.
 func usesConverse(modelID string) bool {
 	if isInferenceProfile(modelID) {
 		return true
 	}
-	id := foundationModelID.FindStringSubmatch(modelID)
-	return id != nil && id[1] != "anthropic"
+	return otherFamilyID.MatchString(modelID)
 }
 
-// foundationModelID is an id of Bedrock's own, "[<region>.]<maker>.<model>". An
-// entry behind another address can name its models freely; such a name says
-// nothing about the family.
-var foundationModelID = regexp.MustCompile(`^(?:[a-z]+(?:-gov)?\.)?([a-z0-9]+)\.[a-z]`)
+// otherFamilyID is Bedrock's own id of a model that writes text and is not Claude,
+// "[<region>.]<maker>.<model>". An entry can name its models freely (my.model,
+// prod.claude-sonnet-4-5), so only the makers that Bedrock has count. The name of
+// any other says nothing about the family, and it is asked as a Claude is.
+var otherFamilyID = regexp.MustCompile(`^(?:(?:[a-z]{2}(?:-gov)?|apac|global)\.)?` +
+	`(?:ai21|amazon|cohere|deepseek|google|meta|minimax|mistral|moonshot|moonshotai|nvidia|openai|qwen|writer|xai|zai)\.[a-z]`)
 
 func isInferenceProfile(modelID string) bool {
 	return strings.HasPrefix(modelID, "arn:") ||
