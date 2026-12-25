@@ -11,7 +11,8 @@ vi.stubGlobal("localStorage", {
   setItem: (key, value) => storedValues.set(key, String(value)),
 });
 
-const { getMock, gridState, routeState, storeState, validated } = vi.hoisted(
+const { getMock, gridState, routeState, storeListeners, storeState, validated } =
+  vi.hoisted(
   () => {
     const validated = [
       {
@@ -31,6 +32,7 @@ const { getMock, gridState, routeState, storeState, validated } = vi.hoisted(
       gridState: { props: null, api: null },
       routeState: { observeId: "proj-1" },
       validated,
+      storeListeners: new Set(),
       storeState: {
         setGridApi: vi.fn(),
         searchQuery: "",
@@ -72,18 +74,18 @@ vi.mock("ag-grid-react", async () => {
 vi.mock("src/styles/clean-data-table.css", () => ({}));
 vi.mock("../Store/usersStore", async () => {
   const { useSyncExternalStore } = await import("react");
-  const listeners = new Set();
   const subscribe = (listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
+    storeListeners.add(listener);
+    return () => storeListeners.delete(listener);
   };
   storeState.setFilters.mockImplementation((filters) => {
     storeState.filters = filters;
-    listeners.forEach((listener) => listener());
+    storeListeners.forEach((listener) => listener());
   });
   const useUsersStore = () => {
-    // A Zustand filter update must reach React.memo without changing props.
+    // Zustand filter or column updates must reach React.memo without changing props.
     useSyncExternalStore(subscribe, () => storeState.filters);
+    useSyncExternalStore(subscribe, () => storeState.columns);
     return storeState;
   };
   useUsersStore.setState = vi.fn();
@@ -2080,7 +2082,7 @@ describe("UsersGrid deterministic pagination", () => {
       setSearchState: vi.fn(),
       cellHeight: "Short",
     };
-    const { rerender } = render(<UsersGrid {...props} />);
+    render(<UsersGrid {...props} />);
     await readPage(makeGridParams({ startRow: 0, endRow: 25 }));
     await readPage(makeGridParams({ startRow: 25, endRow: 50 }));
 
@@ -2088,14 +2090,16 @@ describe("UsersGrid deterministic pagination", () => {
     expect(getMock).toHaveBeenCalledTimes(2);
 
     // Reorder the exact same visible columns (total_cost first).
-    storeState.columns = [
-      initialCols[1],
-      initialCols[0],
-      initialCols[2],
-      initialCols[3],
-      initialCols[4],
-    ];
-    rerender(<UsersGrid {...props} />);
+    act(() => {
+      storeState.columns = [
+        initialCols[1],
+        initialCols[0],
+        initialCols[2],
+        initialCols[3],
+        initialCols[4],
+      ];
+      storeListeners.forEach((listener) => listener());
+    });
 
     expect(gridState.props.serverSideDatasource).toBe(datasourceBefore);
     expect(getMock).toHaveBeenCalledTimes(2);
@@ -2124,16 +2128,18 @@ describe("UsersGrid deterministic pagination", () => {
       setSearchState: vi.fn(),
       cellHeight: "Short",
     };
-    const { rerender } = render(<UsersGrid {...props} />);
+    render(<UsersGrid {...props} />);
     await readPage(makeGridParams());
     const datasourceBefore = gridState.props.serverSideDatasource;
 
-    storeState.columns = [
-      initialCols[0],
-      { ...initialCols[1], isVisible: false },
-      initialCols[2],
-    ];
-    rerender(<UsersGrid {...props} />);
+    act(() => {
+      storeState.columns = [
+        initialCols[0],
+        { ...initialCols[1], isVisible: false },
+        initialCols[2],
+      ];
+      storeListeners.forEach((listener) => listener());
+    });
 
     expect(gridState.props.serverSideDatasource).not.toBe(datasourceBefore);
     await readPage(makeGridParams());
