@@ -333,3 +333,33 @@ func TestParsedContentStrictTextAndDuplicateKeys(t *testing.T) {
 		}
 	}
 }
+
+// The summary says where in the content the base64 of each PDF is.
+func TestParsedContentSaysWhereAPDFIs(t *testing.T) {
+	first, second := "JVBERi0x"+strings.Repeat("A", 40), "JVBERi0x\\/"+strings.Repeat("B", 100_000)
+	for name, tc := range map[string]struct {
+		content string
+		want    []string // of each part, "" for one that is no PDF inside the request
+	}{
+		"spaces, and two files after a long text": {
+			" \n[ {\"type\":\"text\",\"text\":\"" + strings.Repeat("é, ] JVBERi", 1_000) + "\"} ,\t{\"type\": \"file\", \"file\": {\"filename\":\"JVBERi\", \"file_data\": \"data:application/pdf;base64," + first + "\"}}\n," +
+				`{"type":"file","file":{"file_data":"` + second + `","filename":"b.pdf"}} ] `,
+			[]string{"", first, second},
+		},
+		"the same file twice": {`[{"type":"file","file":{"file_data":"` + first + `"}},{"type":"file","file":{"file_data":"` + first + `"}}]`, []string{first, first}},
+		"a source":            {`["no part",{"source":{"type":"base64","media_type":"application/pdf","data":"` + first + `"},"type":"document"}]`, []string{"", first}},
+		"an image_url":        {`[{"type":"image_url","image_url":{"url":"data:application/pdf;base64,` + first + `"}}]`, []string{first}},
+		"a link":              {`[{"type":"file","file":{"file_data":"https://a.test/a.pdf"}}]`, []string{""}},
+	} {
+		parts, end := (Message{Content: json.RawMessage(tc.content)}).ParsedContent().Parts, 0
+		if len(parts) != len(tc.want) {
+			t.Fatalf("%s: %d parts, want %d", name, len(parts), len(tc.want))
+		}
+		for i, part := range parts {
+			if got := tc.content[part.PDFStart:part.PDFEnd]; got != tc.want[i] || (part.InlinePDF > 0) != (got != "") || got != "" && part.PDFStart < end {
+				t.Errorf("%s, part %d: %.40q at %d, want %.40q", name, i, got, part.PDFStart, tc.want[i])
+			}
+			end = max(end, part.PDFEnd)
+		}
+	}
+}
