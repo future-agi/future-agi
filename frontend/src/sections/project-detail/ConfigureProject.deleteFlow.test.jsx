@@ -77,7 +77,7 @@ describe("ConfigureProject delete confirmation flow", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "delete-project" }));
 
     expect(onParentClose).not.toHaveBeenCalled();
     expect(screen.getByTestId("delete-project-dialog")).toBeInTheDocument();
