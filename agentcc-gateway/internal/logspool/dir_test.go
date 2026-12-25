@@ -712,7 +712,7 @@ func TestUnsureBatches(t *testing.T) {
 			}
 			unsure("all were dropped")
 			if store, ok := s.(*Store); ok {
-				if n, err := store.client.Redis().Exists(ctx, store.uKey()).Result(); err != nil || n != 0 {
+				if n, err := store.client.Redis().Exists(ctx, store.kKey()).Result(); err != nil || n != 0 {
 					t.Errorf("the marks stay in Redis: %d, %v", n, err)
 				}
 			}

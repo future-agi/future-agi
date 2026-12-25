@@ -2876,6 +2876,9 @@ workspace.
   of these. The counters that several gateways share in Redis are never lowered.
   So a budget that is set after the calls, or one with another period than the
   default one, can be too strict until its period ends, as before.
+- With Redis the gateways can be updated one after the other, also while the
+  control plane is down. Logs that one of the earlier version stored count as such
+  that the control plane may have already: a budget that was there before stays right.
 - With Redis a killed gateway still loses the logs that it had not sent yet,
   usually those of the last seconds, as before.
 - The copy has no request or answer body and no headers, so a log that comes
@@ -2889,7 +2892,8 @@ workspace.
   organizations share. When that is full, the oldest are dropped, and the
   gateway's log says so. After a restart, the spend of dropped logs counts
   against budgets of the default period only. A full disk drops none that are
-  there already.
+  there already; new ones then wait in memory only, and a restart while the
+  control plane is down forgets their spend.
 - A batch that the control plane refuses with 400 or 413 no longer holds the
   others up: it is sent in parts. Only a log that the control plane calls
   malformed on its own (`invalid_log_batch`) is given up, with one error in the
@@ -2913,6 +2917,7 @@ Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
 `TestCallsThatAreLoggedOtherwiseStayCounted`,
 `TestEachReadInDoubtIsCorrectedOnItsOwn`,
 `TestALateOrgStopsCountingTwice`, `TestASharedCounterHasEveryCall`,
+`TestAnUpdateDuringAnOutageLeavesTheCounterInRedisRight`,
 `TestWaitingLogsGoAlthoughTheSpendCannotBeRead`,
 `TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp`,
 `TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp`,

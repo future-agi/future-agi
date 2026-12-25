@@ -786,6 +786,69 @@ func TestTwoGatewaysThatStartInAnOutageKeepOneBudget(t *testing.T) {
 	}
 }
 
+// The gateways are replaced by those of this version during an outage. Logs that an older
+// one stored had arrived, which it did not note. The counter in Redis has their calls
+// already, and stays as it is.
+func TestAnUpdateDuringAnOutageLeavesTheCounterInRedisRight(t *testing.T) {
+	const limit, recorded, waiting = 100, 10, 40
+	for _, settingsFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("settings first %v", settingsFirst), func(t *testing.T) {
+			c, prefix := seedRedis(t)
+			arrived := calls(waiting, "waiting", paidCall{})
+			plane := newLoggedCalls(t, append(calls(recorded, "earlier", paidCall{}), arrived...)...)
+			plane.status = http.StatusServiceUnavailable
+			store := redisstate.NewBudgetStore(c, prefix+"budget:")
+			store.RecordSpend(recountOrg, "org", "", "monthly", "m-1", recorded+waiting)
+			shared := func(when string, want float64) {
+				t.Helper()
+				if got, _, _ := store.GetSpend(recountOrg, "org", "", "monthly"); got != want {
+					t.Errorf("%s, Redis counts %v, want %v", when, got, want)
+				}
+			}
+			var gateways []*recountGateway
+			for range 2 {
+				known := blocking(limit, "monthly")
+				if settingsFirst {
+					known = &tenant.BudgetsConfig{}
+				}
+				g := newRecountGatewayWith(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: known}, store,
+					func(logspool.Spool) logspool.Spool { return logspool.NewStore(c, prefix, "monthly", 0) })
+				if len(gateways) == 0 {
+					g.wait(false, arrived...)
+					c.Redis().Del(context.Background(), prefix+"logspool:v1:k") // an older gateway does not write it
+				} else {
+					g.key = gateways[0].key
+					g.seeder.waiting.key = g.key
+					g.flusher.SetSpool(g.spool, g.key)
+				}
+				if settingsFirst {
+					g.seeder.budgetPlugin.RequireSpendSeed()
+					g.changed(recountOrg, blocking(limit, "monthly"))
+				}
+				g.seeder.run()
+				shared("after a start", recorded+waiting)
+				gateways = append(gateways, g)
+			}
+			plane.set(func() { plane.status = 0 })
+			for _, g := range gateways {
+				g.settled()
+			}
+			through := 0
+			for i, refused := 0, 0; refused < 2; i++ {
+				if gateways[i%2].call(paidCall{id: fmt.Sprint("new-", i)}) {
+					through, refused = through+1, 0
+				} else {
+					refused++
+				}
+			}
+			if through != limit-recorded-waiting {
+				t.Errorf("%d calls are let through, want %d", through, limit-recorded-waiting)
+			}
+			shared("in the end", limit)
+		})
+	}
+}
+
 // A budget is set while logs are in doubt, and calls go on during the second read, also
 // when that takes longer than their logs are held. The counter of an org and that of a
 // user have all of them in the end.

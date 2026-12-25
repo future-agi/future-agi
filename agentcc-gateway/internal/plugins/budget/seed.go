@@ -191,7 +191,7 @@ func orgBudgetPeriods(budgets *tenant.BudgetsConfig, blocking bool) []string {
 // SeedOrgFromSummary applies a current-period spend summary as a floor on the
 // org's matching in-memory and Redis budget counters. Logs in doubt count in memory
 // only, where they can be taken back. While the start-up seed still has to read the
-// org's spend, the counters in Redis wait for that.
+// org's spend, its counters of the default period in Redis wait for that.
 func (p *Plugin) SeedOrgFromSummary(orgID string, summary *tenant.SpendSummary) bool {
 	return p.seedOrgFrom(orgID, summary, false)
 }
@@ -225,7 +225,9 @@ func (p *Plugin) seedOrgFrom(orgID string, summary *tenant.SpendSummary, starts 
 		shared = redisSpend{unlessThere: &all, floor: &spend}
 	case starts:
 		shared.floor = &all
-	case !p.seedHeld(orgID, summary.Period): // else the start is still to come
+	case !p.SeedsEveryOrgIn(summary.Period) || !p.seedHeld(orgID, summary.Period):
+		// A new counter of the default period waits for the start's read, which puts
+		// the logs in doubt only into one that is not there.
 		shared.floor = &spend
 	}
 	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, spend, shared)

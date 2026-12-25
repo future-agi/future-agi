@@ -34,8 +34,9 @@ type Batch struct {
 	MAC   string      `json:"mac"`
 	// Unsure is set when the webhook may have some of the batch: it is being
 	// sent, a send of it got no answer, or the gateway was killed before it knew
-	// one. The mark is kept beside the batch: an older replica would take a batch
-	// with a field it does not know for a damaged one.
+	// one, or a replica of an older version stored it, which does not say. That is
+	// kept beside the batch: an older replica would take a batch with a field it does
+	// not know for a damaged one.
 	Unsure bool `json:"-"`
 }
 

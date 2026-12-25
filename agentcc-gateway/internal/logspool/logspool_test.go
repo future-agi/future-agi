@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -406,5 +407,75 @@ func TestPutReturnsEvictedBatchesAndRecords(t *testing.T) {
 	}
 	if gone, err := s2.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 0 {
 		t.Fatalf("evicting events-only batch = %+v, %v; want one batch without records", gone, err)
+	}
+}
+
+// putAsBefore stores a batch with the commands of a gateway of the version before the
+// one that notes which batches the webhook does not have.
+func putAsBefore(t *testing.T, s *Store, b *Batch) {
+	t.Helper()
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := json.Marshal(metaOf(s.period, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, rdb := context.Background(), s.client.Redis()
+	for _, err := range []error{
+		rdb.HSet(ctx, s.bKey(), b.ID, raw).Err(),
+		rdb.HSet(ctx, s.sKey(), b.ID, m).Err(),
+		rdb.ZAdd(ctx, s.tKey(), redis.Z{Score: float64(b.SpooledAt.UnixMilli()), Member: b.ID}).Err(),
+		rdb.IncrBy(ctx, s.bytesKey(), int64(len(raw))).Err(),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Nobody says of a batch from an older gateway whether the webhook has it, so it is in
+// doubt until a gateway of this version has sent it in vain.
+func TestABatchThatAnOlderGatewayStoredIsInDoubt(t *testing.T) {
+	s, rdb := testStore(t, "monthly", DefaultMaxBytes)
+	ctx := context.Background()
+	older, own := batch(t, entry("org-a", "older", 3, time.Now())), batch(t, entry("org-a", "own", 1, time.Now()))
+	putAsBefore(t, s, older)
+	putBatch(t, s, own)
+	want := func(when string, sure, inDoubt float64, ids ...string) {
+		t.Helper()
+		if got, err := s.Unsure(ctx); err != nil || !slices.Equal(got, ids) {
+			t.Errorf("%s: %v are in doubt (%v), want %v", when, got, err, ids)
+		}
+		raw, err := s.Snapshot(ctx, nil, testKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x, doubt := raw.Parts("org-a", "monthly", PeriodStart("monthly", time.Now()))
+		if total(x, "org-a") != sure || total(doubt, "org-a") != inDoubt {
+			t.Errorf("%s: %v is spent for sure and %v in doubt, want %v and %v", when, total(x, "org-a"), total(doubt, "org-a"), sure, inDoubt)
+		}
+	}
+	want("at first", 1, 3, older.ID)
+	read, err := s.Read(ctx, []string{older.ID, own.ID})
+	if err != nil || len(read) != 2 || !read[0].Batch.Unsure || read[1].Batch.Unsure {
+		t.Fatalf("read as %+v, %v", read, err)
+	}
+
+	l := lease(t, s)
+	older.Attempts, older.Unsure = 1, false
+	older.Seal(testKey)
+	if err := l.Update(ctx, older); err != nil {
+		t.Fatal(err)
+	}
+	want("sent in vain", 4, 0)
+
+	// An older gateway delivers batches and leaves their ids in the set.
+	rdb.SAdd(ctx, s.kKey(), "gone-1", "gone-2", "gone-3")
+	last := batch(t, entry("org-a", "last", 1, time.Now()))
+	putBatch(t, s, last)
+	if ids, _ := rdb.SMembers(ctx, s.kKey()).Result(); len(ids) != 3 || slices.Contains(ids, "gone-1") {
+		t.Errorf("the set has %v, want the three batches that wait", ids)
 	}
 }
