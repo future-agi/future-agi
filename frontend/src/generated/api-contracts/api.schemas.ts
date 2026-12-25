@@ -8871,6 +8871,14 @@ export interface OrgConfigActivationApi {
   from_version: number | null;
 }
 
+/**
+ * The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.
+ */
+export interface OrgConfigGuardrailChangeApi {
+  at: string;
+  by: string | null;
+}
+
 export type OrgConfigVersionApiGuardrails = { [key: string]: unknown };
 
 export type OrgConfigVersionApiRouting = { [key: string]: unknown };
@@ -8936,6 +8944,7 @@ export interface OrgConfigVersionApi {
   readonly updated_at?: string;
   readonly created_by_name?: string | null;
   last_activation?: OrgConfigActivationApi | null;
+  last_guardrail_change?: OrgConfigGuardrailChangeApi | null;
 }
 
 export interface OrgConfigListResponseApi {

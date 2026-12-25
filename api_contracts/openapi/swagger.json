@@ -198792,6 +198792,29 @@
             },
             "x-nullable": true
         },
+        "OrgConfigGuardrailChange": {
+            "description": "The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.",
+            "required": [
+                "at",
+                "by"
+            ],
+            "type": "object",
+            "properties": {
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "title": "By",
+                    "description": "Who it was, by the same rule as last_activation.by.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "OrgConfigVersion": {
             "type": "object",
             "properties": {
@@ -198922,6 +198945,9 @@
                 },
                 "last_activation": {
                     "$ref": "#/definitions/OrgConfigActivation"
+                },
+                "last_guardrail_change": {
+                    "$ref": "#/definitions/OrgConfigGuardrailChange"
                 }
             }
         },
