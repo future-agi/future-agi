@@ -1462,3 +1462,61 @@ it("keeps the editor's inline loading shell while the dashboard is loading", () 
   ).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
 });
+
+describe("saved WidgetEditor granularity preservation", () => {
+  it.each([
+    ["7D", "hour"],
+    ["3M", "day"],
+    ["6h", "hour"],
+    ["30m", "hour"],
+  ])(
+    "preserves saved %s/%s granularity on reopen without overwriting it",
+    async (preset, granularity) => {
+      const reopened = await captureReopen(
+        {
+          ...queryWith(TRACES),
+          time_range: { preset },
+          granularity,
+        },
+        "line",
+      );
+      expect(reopened.granularity).toBe(granularity);
+    },
+  );
+
+  it("keeps saved 7D/hour granularity when saving without changing preset", async () => {
+    await captureReopen(
+      {
+        ...queryWith(TRACES),
+        time_range: { preset: "7D" },
+        granularity: "hour",
+      },
+      "line",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.write.mutateAsync).toHaveBeenCalled());
+    const savedConfig =
+      h.write.mutateAsync.mock.lastCall[0].data.query_config;
+    expect(savedConfig.granularity).toBe("hour");
+  });
+
+  it("applies preset default granularity when the user picks a different preset pill", async () => {
+    await captureReopen(
+      {
+        ...queryWith(TRACES),
+        time_range: { preset: "7D" },
+        granularity: "hour",
+      },
+      "line",
+    );
+    const beforeCalls = h.query.mutate.mock.calls.length;
+    fireEvent.click(screen.getByText("30m"));
+    await waitFor(
+      () =>
+        expect(h.query.mutate.mock.calls.length).toBeGreaterThan(beforeCalls),
+      { timeout: 2500 },
+    );
+    const nextConfig = h.query.mutate.mock.lastCall[0].queryConfig;
+    expect(nextConfig.granularity).toBe("minute");
+  });
+});
