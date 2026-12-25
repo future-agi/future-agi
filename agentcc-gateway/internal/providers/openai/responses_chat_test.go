@@ -833,6 +833,39 @@ func TestStreamViaResponsesFailsOnACallItemOnlyInTheFinalResponse(t *testing.T) 
 	}
 }
 
+// Such an item before the first part of the answer is an error at once: another provider
+// can still take the call. After a part went out, the stream waits for the usage that the
+// response ends with, and says the same when the provider breaks it off before that.
+func TestStreamViaResponsesSaysWhichItemItCannotCarry(t *testing.T) {
+	added := responsesStreamEvent{Type: "response.output_item.added", Item: &responsesOutputItem{Type: "web_search_call"}}
+	early := responsesStreamConverter{}
+	if _, err := early.convert(&added); err == nil || !early.done {
+		t.Errorf("before the answer: %v, done %t; want an error at once", err, early.done)
+	}
+	ts := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) {
+		sse(w, `{"type":"response.output_text.delta","delta":"Hi"}`, `{"type":"response.output_item.added","output_index":1,"item":{"id":"ws_1","type":"web_search_call"}}`)
+	})
+	defer ts.Close()
+	chunks, err := collect(newTestProvider(t, ts.URL).StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra")))
+	if err == nil || !strings.Contains(err.Error(), "web_search_call") || len(chunks) == 0 {
+		t.Errorf("a stream that breaks off: %d chunks, %v; want an error naming web_search_call", len(chunks), err)
+	}
+}
+
+// A usage that is no usage does not cost the answer beside it.
+func TestAUsageInAnotherFormKeepsTheAnswer(t *testing.T) {
+	for _, usage := range []string{`[]`, `"none"`, `{"input_tokens":[1]}`, `{"input_tokens_details":[]}`} {
+		var resp responsesResponse
+		if err := json.Unmarshal([]byte(`{"id":"resp_1","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Hi"}]}],"usage":`+usage+`}`), &resp); err != nil {
+			t.Errorf("%s: %v", usage, err)
+			continue
+		}
+		if chat, err := resp.toChat(); err != nil || string(chat.Choices[0].Message.Content) != `"Hi"` || !chat.Usage.NeedsTokenEstimate() {
+			t.Errorf("%s: %+v, %v", usage, chat, err)
+		}
+	}
+}
+
 // An allowed_tools choice over function tools moves to the Responses shape.
 func TestToResponsesRequestTranslatesAllowedTools(t *testing.T) {
 	req := toolTurnRequest("gpt-5.6-terra")

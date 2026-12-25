@@ -108,28 +108,36 @@ func TestCallOverTheResponsesAPICostsTheTokensItReports(t *testing.T) {
 	}
 }
 
+// budgetedKeyAt is a gateway with one key that has a budget, and an organization's own
+// provider key at upstream.
+func budgetedKeyAt(t *testing.T, upstream *httptest.Server) (*Server, *ks.Spend) {
+	t.Helper()
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "one", Key: budgetStreamKey, KeyType: "internal", Metadata: map[string]string{
+		"org_id": budgetStreamOrg, "scopes": "mcp,models", "budget_limit_usd": "2", "budget_period": "monthly"}}}
+	entry := atOpenAI(upstream)
+	entry.Models = []string{"gpt-5.5", "gpt-5.6-sol"}
+	cfg.Providers["openai"] = entry
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, prices, spend := auth.NewKeyStore(cfg.Auth), testModelDBPtr(), ks.NewSpend(nil)
+	engine := pipeline.NewEngine(authplugin.New(keys, true), costplugin.New(true, prices.Load, nil, nil), keyscopeplugin.New(keys, spend))
+	srv := New(cfg, "", registry, engine, keys, nil, nil, metrics.NewRegistry(), prices, nil, nil)
+	releaseTestServer(t, srv)
+	srv.ready.Store(true)
+	return srv, spend
+}
+
 // The budget of a gateway key counts such a call in full, streamed or not, also on the
 // organization's own provider key: the call after the one that used it up is refused.
 func TestCallOverTheResponsesAPICountsInTheKeysBudget(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream %t", stream), func(t *testing.T) {
 			upstream, overResponses, _ := reportingOpenAI(t, 100_000, 100_000)
-			cfg := config.DefaultConfig()
-			cfg.Auth.Enabled = true
-			cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "one", Key: budgetStreamKey, KeyType: "internal", Metadata: map[string]string{
-				"org_id": budgetStreamOrg, "scopes": "mcp,models", "budget_limit_usd": "2", "budget_period": "monthly"}}}
-			entry := atOpenAI(upstream)
-			entry.Models = []string{"gpt-5.5"}
-			cfg.Providers["openai"] = entry
-			registry, err := providers.NewRegistry(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			keys, prices, spend := auth.NewKeyStore(cfg.Auth), testModelDBPtr(), ks.NewSpend(nil)
-			engine := pipeline.NewEngine(authplugin.New(keys, true), costplugin.New(true, prices.Load, nil, nil), keyscopeplugin.New(keys, spend))
-			srv := New(cfg, "", registry, engine, keys, nil, nil, metrics.NewRegistry(), prices, nil, nil)
-			releaseTestServer(t, srv)
-			srv.ready.Store(true)
+			srv, spend := budgetedKeyAt(t, upstream)
 
 			body := fmt.Sprintf(`{"model":"gpt-5.5","stream":%t,"reasoning_effort":"low","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"}}]}`, stream)
 			if w := postAs(srv, budgetStreamKey, "/v1/chat/completions", body); w.Code != http.StatusOK || overResponses.Load() != 1 {
@@ -150,12 +158,22 @@ func TestCallOverTheResponsesAPICountsInTheKeysBudget(t *testing.T) {
 // nothing, whatever it says.
 func TestFailedStreamOverTheResponsesAPICostsTheTokensItReports(t *testing.T) {
 	const failed = `{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"server_error","message":"broken"},"usage":{"input_tokens":1200,"output_tokens":400,"output_tokens_details":{"reasoning_tokens":398},"total_tokens":1600}}}`
+	const text = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n"
+	const refused = "data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"c\",\"type\":\"computer_call\"}}\n\n"
+	completed := func(output string) string {
+		return `{"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[` + output + `],"usage":{"input_tokens":1200,"output_tokens":400,"total_tokens":1600}}}`
+	}
 	for name, tc := range map[string]struct {
-		text string
-		want int64
+		text, last string
+		want       int64
 	}{
-		"after a part of the answer": {"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n", 16800},
-		"at once":                    {"", 0},
+		"after a part of the answer":           {text, failed, 16800},
+		"at once":                              {"", failed, 0},
+		"an item no chat answer can carry":     {text + refused, completed(""), 16800},
+		"such an item, and the response fails": {text + refused, failed, 16800},
+		"such an item at once":                 {refused, completed(""), 0},
+		"such an item in the last event only":  {text, completed(`{"id":"c","type":"computer_call"}`), 16800},
+		"text after such an item goes nowhere": {text + refused + strings.Replace(text, "hello", "goodbye", 1), completed(""), 16800},
 	} {
 		for surface, tool := range map[string]string{"/v1/chat/completions": `{"type":"function","function":{"name":"f"}}`, "/v1/messages": `{"name":"f","input_schema":{"type":"object"}}`} {
 			t.Run(name+surface, func(t *testing.T) {
@@ -163,7 +181,7 @@ func TestFailedStreamOverTheResponsesAPICostsTheTokensItReports(t *testing.T) {
 					_, _ = io.Copy(io.Discard, r.Body)
 					if strings.HasSuffix(r.URL.Path, "/responses") {
 						w.Header().Set("Content-Type", "text/event-stream")
-						fmt.Fprintf(w, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n%sdata: %s\n\n", tc.text, failed)
+						fmt.Fprintf(w, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n%sdata: %s\n\n", tc.text, tc.last)
 					}
 				}))
 				defer upstream.Close()
@@ -177,10 +195,38 @@ func TestFailedStreamOverTheResponsesAPICostsTheTokensItReports(t *testing.T) {
 				g.ledger.SetMicros("org-m", auth.USDToMicros(1))
 				w := postAs(g.srv, managedOrgKey, surface, `{"model":"openai/gpt-6-sol","stream":true,"max_tokens":4096,"messages":[{"role":"user","content":"hi"}],"tools":[`+tool+`]}`)
 				spent, held := settledAccount(t, g)
-				if spent != tc.want || held != 0 || !strings.Contains(w.Body.String(), "error") {
+				if spent != tc.want || held != 0 || !strings.Contains(w.Body.String(), "error") || strings.Contains(w.Body.String(), "goodbye") {
 					t.Errorf("charged %d, held %d, want %d; %d %s", spent, held, tc.want, w.Code, w.Body.String())
 				}
 			})
 		}
+	}
+}
+
+// On an organization's own key the tokens that the provider wrote to its cache are
+// recorded at their own price, streamed or not.
+func TestCacheWritesCostTheSameStreamedOrNot(t *testing.T) {
+	const usage = `"usage":{"prompt_tokens":100000,"completion_tokens":300,"total_tokens":100300,"prompt_tokens_details":{"cached_tokens":20000,"cache_write_tokens":50000}}`
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream %t", stream), func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"c\",\"model\":\"m\",\"choices\":[],%s}\n\ndata: [DONE]\n\n", usage)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],%s}`, usage)
+			}))
+			defer upstream.Close()
+			srv, spend := budgetedKeyAt(t, upstream)
+			if w := postAs(srv, budgetStreamKey, "/v1/chat/completions", fmt.Sprintf(`{"model":"gpt-5.6-sol","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)); w.Code != http.StatusOK {
+				t.Fatalf("%d %s", w.Code, w.Body.String())
+			}
+			if spent := keySpent(spend, "cfg_1", "2"); spent != 481_500 {
+				t.Errorf("recorded %d micros, want 481500", spent)
+			}
+		})
 	}
 }

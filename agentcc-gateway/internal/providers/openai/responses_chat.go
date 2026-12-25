@@ -212,6 +212,9 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 	if ctx.Err() != nil {
 		return nil
 	}
+	if conv.refused != nil {
+		return conv.refused
+	}
 	if err := scanner.Err(); err != nil {
 		return common.ReadError(err, 0, "responses stream read")
 	}
@@ -874,17 +877,28 @@ type responsesOutputItem struct {
 }
 
 type responsesUsage struct {
-	InputTokens        *int `json:"input_tokens"`
-	OutputTokens       *int `json:"output_tokens"`
-	TotalTokens        int  `json:"total_tokens"`
+	InputTokens        models.ReportedCount `json:"input_tokens"`
+	OutputTokens       models.ReportedCount `json:"output_tokens"`
+	TotalTokens        models.ReportedCount `json:"total_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens int `json:"cached_tokens"`
-		// CacheWriteTokens is nil for a model that does not report it.
-		CacheWriteTokens *int `json:"cache_write_tokens,omitempty"`
+		CachedTokens models.ReportedCount `json:"cached_tokens"`
+		// CacheWriteTokens is no count for a model that does not report it.
+		CacheWriteTokens models.ReportedCount `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails *struct {
-		ReasoningTokens int `json:"reasoning_tokens"`
+		ReasoningTokens models.ReportedCount `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
+}
+
+// UnmarshalJSON never fails: a usage of another form reports nothing, and does not cost
+// the answer.
+func (u *responsesUsage) UnmarshalJSON(data []byte) error {
+	type plain responsesUsage
+	var read plain
+	if json.Unmarshal(data, &read) == nil {
+		*u = responsesUsage(read)
+	}
+	return nil
 }
 
 // toChat translates a Responses API response into a chat completion. An output
@@ -959,25 +973,24 @@ func (u *responsesUsage) toChat() *models.Usage {
 	if u == nil {
 		return nil
 	}
-	// NewUsage keeps that the provider reported these counts. Without that they are
+	// ReportedUsage keeps that the provider reported these counts. Without that they are
 	// taken for missing, and an estimate from the visible text replaces them.
-	usage := models.NewUsage(u.InputTokens, u.OutputTokens)
-	if u.TotalTokens != 0 {
-		usage.TotalTokens = u.TotalTokens
-	}
-	if u.InputTokensDetails != nil {
-		b, _ := json.Marshal(u.InputTokensDetails)
+	usage := models.ReportedUsage(u.InputTokens, u.OutputTokens, u.TotalTokens)
+	if details := u.InputTokensDetails; details != nil {
+		b, _ := json.Marshal(struct {
+			CachedTokens     int  `json:"cached_tokens"`
+			CacheWriteTokens *int `json:"cache_write_tokens,omitempty"`
+		}{details.CachedTokens.Int(), details.CacheWriteTokens.Pointer()})
 		raw := json.RawMessage(b)
 		usage.PromptTokensDetails = &raw
-		usage.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens
-		if written := u.InputTokensDetails.CacheWriteTokens; written != nil {
-			usage.PromptDetails.CacheWriteTokens = *written
-		}
+		usage.PromptDetails.CachedTokens = details.CachedTokens.Int()
+		usage.PromptDetails.CacheWriteTokens = details.CacheWriteTokens.Int()
 	}
 	if u.OutputTokensDetails != nil {
-		raw := json.RawMessage(fmt.Sprintf(`{"reasoning_tokens":%d}`, u.OutputTokensDetails.ReasoningTokens))
+		reasoning := u.OutputTokensDetails.ReasoningTokens.Int()
+		raw := json.RawMessage(fmt.Sprintf(`{"reasoning_tokens":%d}`, reasoning))
 		usage.CompletionTokensDetails = &raw
-		usage.CompletionDetails.ReasoningTokens = u.OutputTokensDetails.ReasoningTokens
+		usage.CompletionDetails.ReasoningTokens = reasoning
 	}
 	return usage
 }
@@ -1008,6 +1021,9 @@ type responsesStreamConverter struct {
 	toolIndex map[string]int
 	done      bool
 	answered  bool // a part of the answer went out
+	// refused is the error of an item that a chat answer cannot carry. It ends the
+	// stream when the response has told what it used.
+	refused *models.APIError
 	// secrets are the credentials the request was sent with, removed exactly
 	// from a failed response's message.
 	secrets []string
@@ -1024,9 +1040,26 @@ func (c *responsesStreamConverter) chunk(delta models.Delta, finish *string) mod
 	}
 }
 
+// withUse is err with what the response used until then, which is what the call costs,
+// once the caller got a part of it. A call that failed before that can go to another
+// provider.
+func (c *responsesStreamConverter) withUse(err *models.APIError, resp *responsesResponse) *models.APIError {
+	if c.answered && resp != nil && resp.Usage != nil {
+		err.BillingEvidence = &models.ProviderBillingEvidence{Generation: models.GenerationEvidence{ID: resp.ID}, Usage: resp.Usage.toChat()}
+	}
+	return err
+}
+
 // convert translates one event. It returns the error a failed response ends
 // with, and sets done after the terminal event.
 func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.StreamChunk, *models.APIError) {
+	if c.refused != nil {
+		switch ev.Type {
+		case "response.completed", "response.incomplete", "response.failed", "error":
+		default:
+			return nil, nil // nothing more goes out
+		}
+	}
 	switch ev.Type {
 	case "response.created":
 		if ev.Response != nil {
@@ -1048,6 +1081,9 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 			return nil, nil
 		}
 		if err := checkOutputItem(ev.Item.Type); err != nil {
+			if c.refused = err; c.answered {
+				return nil, nil
+			}
 			c.done = true
 			return nil, err
 		}
@@ -1082,12 +1118,15 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 		if resp == nil {
 			resp = &responsesResponse{}
 		}
+		if c.refused != nil {
+			return nil, c.withUse(c.refused, resp)
+		}
 		// The final response lists every output item, including any the
 		// stream never announced with output_item.added.
 		var out []models.StreamChunk
 		for _, item := range resp.Output {
 			if err := checkOutputItem(item.Type); err != nil {
-				return nil, err
+				return nil, c.withUse(err, resp)
 			}
 			// A function call the stream never announced is carried here,
 			// as the non-streaming answer carries it.
@@ -1124,14 +1163,10 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 		if ev.Response != nil && ev.Response.Error != nil {
 			msg = common.RedactProviderText(ev.Response.Error.Message, c.secrets...)
 		}
-		failure := models.ErrUpstreamProvider(http.StatusBadGateway, msg)
-		// What the response used until then is what the call costs, once the caller got a
-		// part of it. A call that failed before that can go to another provider.
-		if c.answered && ev.Response != nil && ev.Response.Usage != nil {
-			failure.BillingEvidence = &models.ProviderBillingEvidence{
-				Generation: models.GenerationEvidence{ID: ev.Response.ID}, Usage: ev.Response.Usage.toChat()}
+		if c.refused != nil {
+			return nil, c.withUse(c.refused, ev.Response)
 		}
-		return nil, failure
+		return nil, c.withUse(models.ErrUpstreamProvider(http.StatusBadGateway, msg), ev.Response)
 
 	case "error":
 		c.done = true
