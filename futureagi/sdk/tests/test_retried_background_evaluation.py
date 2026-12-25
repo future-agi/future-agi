@@ -141,17 +141,22 @@ def test_a_first_try_that_had_sent_its_usage_is_not_counted_twice(
     assert len(cost_rows()) == 1
 
 
+@pytest.mark.parametrize("remembered", [True, False])
 def test_a_jev_run_keeps_its_id(
-    evaluation, cost_rows, emitted, standalone_eval_result, monkeypatch
+    evaluation, cost_rows, emitted, standalone_eval_result, monkeypatch, remembered
 ):
+    """The id is the evaluation's own, whether or not a retry finds the cost row."""
     jev = Mock(return_value=True)
     monkeypatch.setattr(evaluations, "_emit_jev_usage", jev)
+    if not remembered:
+        monkeypatch.setattr(evaluations, "_keep_cost_row", lambda *_a: None)
 
     _first_try(evaluation, Mock(return_value=standalone_eval_result))
     _retry(evaluation, standalone_eval_result)
 
     first, second = (call.kwargs["run_id"] for call in jev.call_args_list)
-    assert first == second == str(cost_rows()[0].log_id)
+    assert first == second
+    assert len(cost_rows()) == 1
 
 
 def test_the_parts_of_a_composite_keep_their_ids(evaluation, monkeypatch):

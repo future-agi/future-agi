@@ -494,6 +494,8 @@ def _keep_cost_row(evaluation_id: str | None, api_call_log_row: Any) -> None:
 def _kept_cost_row(evaluation_id: str | None) -> Any:
     """The cost row an earlier try of a stored evaluation made, or None. The
     worker of that try may have ended before the evaluation did."""
+    if not evaluation_id:
+        return None
     from model_hub.models.evaluation import Evaluation
 
     try:
@@ -960,10 +962,11 @@ def run_billed_eval(
                 and not _emit_jev_usage(
                     evaluator,
                     org_id=str(organization.id),
-                    run_id=(
+                    run_id=event_id
+                    or (
                         str(api_call_log_row.log_id)
                         if api_call_log_row
-                        else evaluation_id or str(uuid.uuid4())
+                        else str(uuid.uuid4())
                     ),
                 )
             ):
