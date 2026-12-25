@@ -431,7 +431,7 @@ class TestEvalTaskCreateAPI:
     def test_create_rejects_malformed_filter_entries(
         self, auth_client, project, custom_eval_config
     ):
-        """Non-object entries in task filters return 400 with the shape message."""
+        """Non-object entries in task filters return 400 with validation error."""
         response = auth_client.post(
             "/tracer/eval-task/",
             {
@@ -446,7 +446,7 @@ class TestEvalTaskCreateAPI:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Task filters must be lists of objects." in response.content.decode()
+        assert "Filter item must be an object." in response.content.decode()
 
     @pytest.mark.parametrize("bad_column_id", ["other_project", "not-a-uuid"])
     def test_create_eval_task_helper_rejects_unmatchable_filter_eval_metric(
