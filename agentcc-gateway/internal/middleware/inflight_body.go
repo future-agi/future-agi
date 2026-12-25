@@ -324,13 +324,16 @@ func (b *bodyBudgetTracker) tryAdd(w *waitingBody) bool {
 // onlyWaitingBodies says whether w is in memory and no body but those that wait
 // holds a part of the budget, so that w can use the rest of it.
 func (b *bodyBudgetTracker) onlyWaitingBodies(w *waitingBody) bool {
+	if w.own <= 0 || w.own+w.n > b.mostOfOneRequest() {
+		return false
+	}
 	running := b.total - w.own
 	for _, o := range b.waiting {
 		if o != w {
 			running -= o.own
 		}
 	}
-	return w.own > 0 && running <= 0 && w.own+w.n <= b.mostOfOneRequest()
+	return running <= 0
 }
 
 func (b *bodyBudgetTracker) fits(w *waitingBody) bool {
@@ -379,13 +382,15 @@ func (b *bodyBudgetTracker) release(org bodyTenant, n int64) {
 			b.byOrg[org.key] = rem
 		}
 	}
-	b.waiting = slices.DeleteFunc(b.waiting, func(w *waitingBody) bool {
+	for i := 0; i < len(b.waiting); {
+		w := b.waiting[i]
 		if !b.tryAdd(w) {
-			return false
+			i++
+			continue
 		}
+		b.waiting = slices.Delete(b.waiting, i, i+1) // tryAdd reads the list
 		close(w.fits)
-		return true
-	})
+	}
 }
 
 type inFlightBodyReader struct {

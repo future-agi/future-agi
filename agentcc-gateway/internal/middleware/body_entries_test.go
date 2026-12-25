@@ -306,3 +306,29 @@ func TestNormalTextsNeedNoRoomForEntries(t *testing.T) {
 		t.Errorf("the entries count for %d bytes, more than the %d planned for the body", memory, planned)
 	}
 }
+
+// When one body that waits for its entries gets the rest of the budget, it runs: no
+// other one starts beside it.
+func TestOnlyOneBodyGetsTheRestForItsEntries(t *testing.T) {
+	b := &bodyBudgetTracker{totalLimit: 100, byOrg: map[string]int64{}}
+	wait := func(name string, own, n int64) *waitingBody {
+		b.total += own
+		w := &waitingBody{org: bodyTenant{key: name}, own: own, n: n, fits: make(chan struct{})}
+		b.waiting = append(b.waiting, w)
+		return w
+	}
+	b.total = 10 // a call that runs
+	first, second, third := wait("a", 5, 60), wait("b", 70, 50), wait("c", 5, 100)
+	b.release(bodyTenant{key: "running"}, 10)
+	started := 0
+	for _, w := range []*waitingBody{first, second, third} {
+		select {
+		case <-w.fits:
+			started++
+		default:
+		}
+	}
+	if started != 1 || len(b.waiting) != 2 {
+		t.Errorf("%d bodies started and %d wait, want 1 and 2", started, len(b.waiting))
+	}
+}
