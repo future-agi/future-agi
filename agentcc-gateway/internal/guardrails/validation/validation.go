@@ -2,7 +2,6 @@ package validation
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
@@ -254,45 +253,19 @@ func extractAllTexts(input *guardrails.CheckInput) []string {
 	var texts []string
 	if input.Request != nil {
 		for _, m := range input.Request.Messages {
-			if t, ok := extractContentText(m.Content); ok {
+			if t, ok := guardrails.ContentText(m.Content); ok {
 				texts = append(texts, t)
 			}
 		}
 	}
 	if input.Response != nil {
 		for _, c := range input.Response.Choices {
-			if t, ok := extractContentText(c.Message.Content); ok {
+			if t, ok := guardrails.ContentText(c.Message.Content); ok {
 				texts = append(texts, t)
 			}
 		}
 	}
 	return texts
-}
-
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-	return "", false
 }
 
 func parseIntConfig(cfg map[string]interface{}, key string) int {

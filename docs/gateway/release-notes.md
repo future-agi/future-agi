@@ -653,6 +653,20 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### All guardrail checks read a message part in one way
+
+- The checks of a chat message, and the rewrite of its text, now use the same
+  reader.
+- The gateway sends each text field once and in its documented spelling. This
+  also holds for Responses, assistants, threads and runs, and for the search in a
+  vector store. A request in the documented form is sent as before.
+
+Proof: `TestMessagePartHasOneTypeAndOneText`, `TestTextFieldsAreSentOnce`,
+`TestOneKeyKeepsWhatTheViewReads`.
+
+**Who notices:** nobody with requests in the documented form.
+**What to do:** nothing.
+
 ### The guardrails of a voice session last as long as the session
 
 - A voice session, such as one on `/deepgram/v1/listen` or
