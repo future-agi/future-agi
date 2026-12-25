@@ -181,7 +181,6 @@ FULL_POINTS = 6000
 FOCUS_NEIGHBOURS = 3
 KICK_SECONDS = 3600
 SUMMARY_CHARS = 160
-SHORT_NAME_CHARS = 28
 EDGE_RMS = 1.6
 RADIUS_RMS = 1.25
 RADIUS_MIN, RADIUS_MAX = 0.6, 4.0
@@ -261,14 +260,6 @@ def plan_dots(
             return spp, q_this, q_last
         index += 1
         spp = SPP_STEPS[index]
-
-
-def short_name(name: str) -> str:
-    name = (name or "").strip()
-    if len(name) <= SHORT_NAME_CHARS:
-        return name
-    cut = name[:SHORT_NAME_CHARS].rsplit(" ", 1)[0].rstrip(" ,·:-")
-    return f"{cut or name[:SHORT_NAME_CHARS]}…"
 
 
 def short_summary(text: str | None, chars: int = SUMMARY_CHARS) -> str:
@@ -2871,8 +2862,8 @@ def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0
     ref = getattr(topic, "origin_ref", None) if topic else None
     ref = ref if isinstance(ref, dict) else {}
     # A short name given when the group was named ("Said done, was pending"),
-    # else the name cut at a word.
-    shortened = str(ref.get("short_name") or "").strip() or short_name(name)
+    # else its name in full, as every grouping's labels and links have it.
+    shortened = str(ref.get("short_name") or "").strip() or name
     since = since_label(seen.of(topic.id), day0, days) if new else None
     return {
         "id": cid,

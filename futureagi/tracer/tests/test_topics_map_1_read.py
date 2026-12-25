@@ -23,7 +23,6 @@ from tracer.services.topics.map_read import (
     plan_dots,
     quota,
     sessions_per_point,
-    short_name,
 )
 
 NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
@@ -76,14 +75,6 @@ def test_a_small_read_caps_its_dots_past_the_last_step():
     assert sum(last.values()) < sum(q_last.values())
     # Within the room, the quotas stay as they are.
     assert _cap_quotas({"a": 5}, {"a": 2}, 100) == ({"a": 5}, {"a": 2})
-
-
-def test_short_names_cut_at_a_word():
-    assert short_name("Refund status") == "Refund status"
-    cut = short_name("Asked about the refund status of an order placed abroad")
-    assert cut.endswith("…")
-    assert len(cut) <= 29
-    assert not cut[:-1].endswith(" ")
 
 
 def _c(
@@ -222,7 +213,7 @@ def test_the_short_answer_names_the_value_nearly_all_of_it_carries():
 def test_the_answer_writes_a_long_name_in_full():
     name = "Ignored Explicit Instructions and Constraints"
     group = _c("ignored", 139, share=0.36)
-    group.update(name=name, short_name=map_read.short_name(name))
+    group.update(name=name, short_name="Ignored instructions")
     assert answer("short", [group], UNITS)["text"] == f"{name} · 139 sessions"
     assert answer("did", [group], UNITS)["text"] == f"{name} · 139 sessions"
 
@@ -879,6 +870,41 @@ def test_a_user_who_showed_no_feeling_is_not_drawn_as_other(live_project):
     # A filter matches among what is drawn.
     matched = model_for(live_project, "feel", unit_ids={"f-000", "s-000", "n-000"})
     assert matched["meta"]["matched"] == 2
+
+
+@pytest.mark.django_db
+def test_what_the_ai_did_writes_its_names_in_full(live_project):
+    """On the map and in its Show me links, as What users want does, unless a
+    group was given a short name of its own."""
+    from tracer.tests._topics import topic
+
+    long = "Declined or Redirected the Request"
+    declined = topic(live_project, long, lens="did")
+    said_done = topic(
+        live_project,
+        "Said done while the tool said pending",
+        lens="did",
+        origin_ref={"short_name": "Said done, was pending"},
+    )
+    layout(live_project, "did")
+    group(
+        live_project,
+        "did",
+        declined,
+        12,
+        prefix="d",
+        outcomes=("unresolved",),
+        no_tool=True,
+    )
+    group(live_project, "did", said_done, 8, prefix="s", centre=(5.0, 5.0))
+
+    result = model_for(live_project, "did")
+
+    names = {c["name"]: c["short_name"] for c in result["clusters"]}
+    assert names[long] == long
+    given = "Said done, was pending"
+    assert names["Said done while the tool said pending"] == given
+    assert [link["label"] for link in result["meta"]["highlights"]] == [long]
 
 
 @pytest.mark.django_db
