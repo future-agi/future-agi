@@ -11,9 +11,10 @@ wrong on others was not measured.
 
 * A finding of which all holds stays as written. One that says something
   untrue of an example loses the sentence that does; the other examples that
-  sentence names are told by a sentence the check gives for each. With no
-  example left, what its category counts takes its place, as it does for a
-  finding that cites no example, which can't be checked.
+  sentence names are told by a sentence the check gives for each. Of its action
+  the fixes stay that answer an example it still cites. With no example left,
+  what its category counts takes its place, as it does for a finding that cites
+  no example, which can't be checked.
 * A highlight that doesn't hold is left out.
 * An example that could not be checked (the model failed, or its text is gone)
   is treated as one that doesn't hold: a failed check never fails the report,
@@ -70,6 +71,8 @@ HIGHLIGHT = "highlight"
 _NOUNS = {"traces": "request", "sessions": "conversation", "users": "user"}
 _REF = re.compile(r"#(\d+)")
 _CITED_IN_BRACKETS = re.compile(r"\s*\([^()]*#\d[^()]*\)")
+# Where one fix of a finding's action ends and the next starts.
+_NEXT_FIX = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 
 
 @dataclass
@@ -289,11 +292,18 @@ def _own_sentence(example: Example, statement: Statement, numbers: set[str]) -> 
 
 
 def _still_advised(action: str, cited: set[int]) -> str:
-    """A finding's action without the examples it no longer cites."""
-    if {int(n) for n in _REF.findall(action)} <= cited:
-        return action
-    action = _CITED_IN_BRACKETS.sub("", action)
-    return "" if _REF.search(action) else action
+    """The action of a finding that lost an example: only its fixes that answer
+    an example still ``cited``, which stands in brackets after each
+    (``summary.action_text``). One that names none, or several fixes run
+    together before one bracket, may be what the lost example called for."""
+    kept = []
+    for fix in _NEXT_FIX.split(action):
+        brackets = "".join(_CITED_IN_BRACKETS.findall(fix))
+        answers = {int(n) for n in _REF.findall(brackets)}
+        words = _CITED_IN_BRACKETS.sub("", fix)
+        if answers & cited and ";" not in words and not _REF.search(words):
+            kept.append(fix)
+    return " ".join(kept)
 
 
 def _written_again(
@@ -444,6 +454,10 @@ def check_front(
     findings, given_up, findings_open = _settled_findings(
         summary, result, examples, numbers
     )
+    # Which examples each fix of an action answers was asked for this check.
+    findings = [
+        {**f, "action": _CITED_IN_BRACKETS.sub("", f["action"])} for f in findings
+    ]
     answers = [
         {
             "ref": example.ref,

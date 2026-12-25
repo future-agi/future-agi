@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from ee.agenthub.insights import billing, llm, statements
+from ee.agenthub.insights import billing, llm, statements, summary
 
 SCRIPT = "sess-1"
 ESSAY = "sess-2"
@@ -219,6 +219,56 @@ def test_a_finding_keeps_its_own_words_where_they_hold(checker, detail, left, ci
     assert out["detail"] == left
     assert [entry["ref"] for entry in out["refs"]] == cited
     assert out["action"] == "Check claims first"
+
+
+# A finding whose example on a model's versions was taken out went on to advise
+# "stop asserting knowledge-cutoff claims".
+@pytest.mark.parametrize(
+    ("action", "left", "whole"),
+    [
+        (
+            [
+                {"fix": "Check sources, e.g. dates", "answers": [2]},
+                {"fix": "stop saying it prompts.", "answers": ["#1"]},
+            ],
+            "Check sources, e.g. dates.",
+            "Check sources, e.g. dates. Stop saying it prompts.",
+        ),
+        # One that a standing example calls for too stays. The finding cites no
+        # #3, so that is not read for it.
+        (
+            [{"fix": "Verify; then answer", "answers": [1, 2, 3]}],
+            "Verify, then answer.",
+            "Verify, then answer.",
+        ),
+        # What names no example may be what the lost one called for.
+        (
+            [{"fix": "Stop saying it prompts"}, {"fix": "Date it", "answers": [2]}],
+            "Date it.",
+            "Stop saying it prompts. Date it.",
+        ),
+        (["Check sources"], "", "Check sources."),
+        # Plain text: which fix answers which example can't be told.
+        (
+            "Check sources; stop saying it prompts (#1, #2)",
+            "",
+            "Check sources; stop saying it prompts",
+        ),
+        ("Do as in #1 (#2)", "", "Do as in #1"),
+        (None, "", ""),
+    ],
+)
+def test_an_examples_advice_goes_with_it(checker, action, left, whole):
+    told = finding("It cites what is too old (#2). It says it prompts (#1).", 1, 2)
+    told["action"] = summary.action_text(action, told["detail"])
+    assert "#3" not in told["action"]
+    (kept,) = check([told])["findings"]
+    assert (kept["detail"], kept["action"]) == (told["detail"], whole)
+
+    checker.asked.clear()
+    checker.untrue = {1}
+    (out,) = check([told])["findings"]
+    assert (out["detail"], out["action"]) == ("It cites what is too old (#2).", left)
 
 
 def test_a_finding_of_which_nothing_holds_leaves_its_categorys_count(checker):

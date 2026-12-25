@@ -124,6 +124,31 @@ def short_title(value) -> str:
     return " ".join(words) if 0 < len(words) <= SHORT_TITLE_WORDS else ""
 
 
+def action_text(action, said: str) -> str:
+    """A finding's action in words: its fixes, each a sentence that ends with
+    the examples that call for it ("Check sources (#2, #5)."), so that the check
+    of the examples can tell whose fix goes with one that falls
+    (``statements``). Only examples the finding itself cites in what is
+    ``said`` count, when it cites any: each one more is a conversation to
+    check. An action written as plain text stays as it is."""
+    if not isinstance(action, list):
+        return " ".join(str(action or "").split())
+    cited = re.findall(r"#(\d+)", said)
+    sentences = []
+    for entry in action:
+        entry = entry if isinstance(entry, dict) else {"fix": entry}
+        fix = " ".join(str(entry.get("fix") or "").replace(";", ",").split())
+        fix = fix.rstrip(" .,")
+        answers = re.findall(
+            r"\d+", " ".join(map(str, model_list(entry.get("answers"))))
+        )
+        numbers = [f"#{n}" for n in answers if not cited or n in cited]
+        called_for = f" ({', '.join(numbers)})" if numbers else ""
+        if fix:
+            sentences.append(f"{fix[0].upper()}{fix[1:]}{called_for}.")
+    return " ".join(sentences)
+
+
 def _notable_text(note: dict) -> str:
     if note["kind"] == "rate":
         return (
@@ -384,8 +409,10 @@ def write_summary(
         + '\n\nReturn {"title": "the report question, phrased crisply", '
         f'"findings": [up to {MAX_POINTS} {{"headline": "{HEADLINE_RULE}", '
         '"detail": "one or two sentences on how it '
-        'happens, citing examples as #n", "action": "imperative fix, at most 120 '
-        'characters", "severity": "high|medium|low", "category_ids": ["..."]}}], '
+        'happens, citing examples as #n", "action": [at most 2 {"fix": '
+        '"imperative, at most 60 characters", "answers": [the n of each cited '
+        "example that calls for it]}], "
+        '"severity": "high|medium|low", "category_ids": ["..."]}], '
         f'"highlights": [up to {MAX_HIGHLIGHTS} {{"ref": n, "title": "at most 90 '
         'characters, what happened", "short_title": "the same in at most '
         f'{SHORT_TITLE_WORDS} words, e.g. Offer repeated, cancel ignored", '
@@ -414,13 +441,13 @@ def write_summary(
             continue
         headline = " ".join(str(point.get("headline", "")).split())
         detail = " ".join(str(point.get("detail", "")).split())
-        action = " ".join(str(point.get("action", "")).split())
         if not headline:  # older shape: one "text" field
             headline = " ".join(str(point.get("text", "")).split())
         headline, detail = as_shown(headline), as_shown(detail)
         text = " ".join(p for p in (headline, detail) if p)
         if not text:
             continue
+        action = action_text(point.get("action"), text)
         severity = (
             point.get("severity")
             if point.get("severity") in ("high", "medium", "low")
