@@ -20,6 +20,7 @@ import SandboxIcon from "../components/SandboxIcon";
 import { TERMINAL_FIELD_ID, TERMINAL_ID } from "../lib/terminalPlace";
 import { openSandboxPtySession } from "../lib/channelClient";
 import { END_WAIT_MS, GAVE_UP } from "../lib/execOutput";
+import { sandboxErrorText } from "../lib/offerCopy";
 import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
@@ -351,7 +352,7 @@ export default function InteractiveTerminal({
         .then(async (result) => {
           // A connection that breaks after the end changes nothing.
           if (result?.ok === false && !exit) {
-            appendLine("stderr", result.message);
+            appendLine("stderr", sandboxErrorText(result));
             return;
           }
           if (!exit) {

@@ -503,9 +503,20 @@ export function isSandboxesOff(error) {
   );
 }
 
+/**
+ * 402: the organization has no credit left, or its account is on hold. The
+ * server's sentence says which; an older server sends only a code word.
+ */
+export const isOutOfCredit = (error) => error?.status === 402;
+const outOfCreditText = (error) =>
+  /\s/.test(error.message || "")
+    ? error.message
+    : "Your organization has no credit left, so nothing was started. An owner can add credit or choose a plan.";
+
 /** The message for a failed create, resume or restore, in words that fit it. */
 export function sandboxErrorText(error) {
   if (!error) return null;
+  if (isOutOfCredit(error)) return outOfCreditText(error);
   if (
     error.code === SANDBOXES_UNAVAILABLE &&
     NETWORK_ON_REASONS.has(error.reason)
@@ -604,7 +615,7 @@ export function pauseErrorText(error, state) {
 
 /** The message for a failed Resume: the running-sandbox limit gets its own words. */
 export function resumeErrorText(error) {
-  if (error?.code === "quota_exceeded") {
+  if (error?.code === "quota_exceeded" && !isOutOfCredit(error)) {
     return "You're at your running-sandbox limit. Stop or hibernate another sandbox, then resume this one.";
   }
   return sandboxErrorText(error);

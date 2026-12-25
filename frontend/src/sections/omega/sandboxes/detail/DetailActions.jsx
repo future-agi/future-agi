@@ -32,6 +32,7 @@ import {
   PAUSE_HELPER,
   PAUSE_UNAVAILABLE_TEXT,
   hibernatedText,
+  isOutOfCredit,
   isPauseUnavailable,
   pauseErrorText,
   pauseOffOnDeployment,
@@ -40,6 +41,7 @@ import {
   sandboxErrorText,
 } from "../lib/offerCopy";
 import { mayResume, sandboxState } from "../lib/format";
+import { usePlanPath } from "../lib/usePlanPath";
 
 /**
  * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
@@ -57,8 +59,13 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const { enqueueSnackbar } = useSnackbar();
   const [confirming, setConfirming] = useState(false);
   const notifyLink = useLinkNotice();
-  const notifyError = (error) =>
-    enqueueSnackbar(sandboxErrorText(error), { variant: "error" });
+  const planPath = usePlanPath();
+  /** Out of credit: with the way to more, for who may take it. */
+  const notifyRefusal = (text, error) =>
+    isOutOfCredit(error) && planPath
+      ? notifyLink(text, { link: "See plans", to: planPath, variant: "error" })
+      : enqueueSnackbar(text, { variant: "error" });
+  const notifyError = (error) => notifyRefusal(sandboxErrorText(error), error);
   /** It may have worked all the same: say so, and lead to where it shows. */
   const notifyNotMade = (error, { what, where, link, to }) =>
     isUnanswered(error)
@@ -93,8 +100,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
     },
   });
   const resume = useSandboxMutation((client) => client.resume(sandbox.id), {
-    onError: (error) =>
-      enqueueSnackbar(resumeErrorText(error), { variant: "error" }),
+    onError: (error) => notifyRefusal(resumeErrorText(error), error),
   });
   const fork = useMakeOnce(
     (client, input, sent) => client.fork(sandbox.id, input, sent),
