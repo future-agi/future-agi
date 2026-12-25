@@ -183,9 +183,7 @@ def test_what_the_intake_would_answer_is_told_without_a_trace(
     )
 
     def told(event):
-        result = usage_ingest.check_event(
-            event, credential=credential, received_at=NOW
-        )
+        result = usage_ingest.check_event(event, credential=credential, received_at=NOW)
         return result.status, result.reason
 
     event = _memory(organization, workspace)

@@ -90,7 +90,5 @@ class UsageEventIngestView(APIView):
                 status=503,
             )
         except usage_ingest.CatalogMissing as missing:
-            return Response(
-                error_body("unavailable", str(missing.detail)), status=503
-            )
+            return Response(error_body("unavailable", str(missing.detail)), status=503)
         return Response({"results": [r.as_json() for r in results]})
