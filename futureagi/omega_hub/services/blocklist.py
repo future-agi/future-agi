@@ -7,10 +7,11 @@ import json
 import re
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from omega_hub.errors import HubError
-from omega_hub.models import BlockedDigest, Entry
+from omega_hub.models import BlockedDigest, Entry, Version
 from omega_hub.services import audit, cache_keys
 
 SCHEMA = "omega-hub-blocklist/v1"
@@ -144,6 +145,27 @@ def is_blocked(
     return bool(digest and active.filter(digest=digest).exists()) or bool(
         bundle_sha256 and active.filter(bundle_sha256=bundle_sha256).exists()
     )
+
+
+def blocked_besides(entries: list[Entry]) -> set:
+    """The keys of the entries with files on the blocklist for another reason than the removal of
+    one of `entries`: a restore of them all would leave these public with blocked files."""
+    files = list(
+        Version.objects.filter(entry__in=entries).values_list(
+            "entry_id", "digest", "bundle_sha256"
+        )
+    )
+    active = (
+        BlockedDigest.objects.filter(lifted_at__isnull=True)
+        .exclude(entry__in=entries)
+        .filter(
+            Q(digest__in={digest for _, digest, _ in files if digest})
+            | Q(bundle_sha256__in={bundle for _, _, bundle in files if bundle})
+        )
+        .values_list("digest", "bundle_sha256")
+    )
+    blocked = {value for row in active for value in row if value}
+    return {entry for entry, *values in files if blocked.intersection(values)}
 
 
 def build_document() -> dict:
