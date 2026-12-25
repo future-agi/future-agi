@@ -70,6 +70,13 @@ func (c *lineCaller) done(names ...string) {
 	}
 }
 
+// order is the bodies that had their turn so far.
+func (c *lineCaller) order() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.turns)
+}
+
 func (c *lineCaller) check(turns, left string) {
 	c.t.Helper()
 	c.mu.Lock()
@@ -123,7 +130,7 @@ func TestBodyLineTurnGoesToTheLeastWork(t *testing.T) {
 			c.send(t.Context(), fmt.Sprint("b", i), 40<<10)
 		}
 		for i := range 11 {
-			c.done(c.turns[i])
+			c.done(c.order()[i])
 		}
 		c.check("a0 b1 a1 b2 b3 a2 b4 b5 a3 b6 b7", "")
 		c.empty()
@@ -143,7 +150,7 @@ func TestBodyLineAPauseSavesNoTurns(t *testing.T) {
 			c.send(t.Context(), fmt.Sprint("b", i), 1<<20)
 		}
 		for i := range 9 {
-			c.done(c.turns[i])
+			c.done(c.order()[i])
 		}
 		c.check("a0 b1 a1 b2 a2 b3 a3 b4 a4", "")
 		c.empty()
@@ -176,15 +183,15 @@ func TestBodyLineSlowBodiesCostTheirTime(t *testing.T) {
 		for i := 1; i <= 4; i++ {
 			c.send(t.Context(), fmt.Sprint("b", i), 1<<20)
 		}
-		for i := 0; len(c.turns) < 9; i++ {
-			if c.turns[i][0] == 'a' {
+		for i := 0; len(c.order()) < 9; i++ {
+			if name := c.order()[i]; name[0] == 'a' {
 				time.Sleep(c.line.Hold)
 				synctest.Wait()
 			} else {
-				c.done(c.turns[i])
+				c.done(name)
 			}
 		}
-		if got := strings.Join(c.turns[:6], " "); got != "a0 b1 b2 b3 b4 a1" {
+		if got := strings.Join(c.order()[:6], " "); got != "a0 b1 b2 b3 b4 a1" {
 			t.Errorf("turns = %q, want those of b after the first slow body of a", got)
 		}
 		time.Sleep(time.Minute)
@@ -261,8 +268,8 @@ func TestBodyLineFullLineMakesRoom(t *testing.T) {
 				t.Errorf("%s has %d bodies in the line, want a third", name, tenant.waiting)
 			}
 		}
-		for i := 0; i < len(c.turns); i++ {
-			c.done(c.turns[i])
+		for i := 0; i < len(c.order()); i++ {
+			c.done(c.order()[i])
 		}
 		c.empty()
 	})
@@ -281,8 +288,8 @@ func TestBodyLineBackendKeepsHalf(t *testing.T) {
 			c.send(t.Context(), fmt.Sprint(string(rune('a'+i)), 1), largeBody)
 		}
 		c.check("a0", "k8 k7 k6 k5 f1 g1")
-		for i := 0; i < len(c.turns); i++ {
-			c.done(c.turns[i])
+		for i := 0; i < len(c.order()); i++ {
+			c.done(c.order()[i])
 		}
 		c.empty()
 	})
@@ -302,19 +309,19 @@ func TestBodyLineBackendGetsHalfOfTheTurns(t *testing.T) {
 		}
 		c.done("z0")
 		for i := 1; i <= 32; i++ {
-			c.done(c.turns[i])
+			c.done(c.order()[i])
 		}
 		ofBackend := 0
-		for _, name := range c.turns[1:33] {
+		for _, name := range c.order()[1:33] {
 			if name[0] == 'k' {
 				ofBackend++
 			}
 		}
 		if ofBackend < 14 || ofBackend > 18 {
-			t.Errorf("the backend had %d of 32 turns, want about half: %v", ofBackend, c.turns)
+			t.Errorf("the backend had %d of 32 turns, want about half: %v", ofBackend, c.order())
 		}
-		for i := 33; i < len(c.turns); i++ {
-			c.done(c.turns[i])
+		for i := 33; i < len(c.order()); i++ {
+			c.done(c.order()[i])
 		}
 		c.empty()
 	})
@@ -432,7 +439,7 @@ func TestBodyLineSlowBodyDoesNotBlock(t *testing.T) {
 		for _, name := range []string{"b1", "b2", "b3"} {
 			c.send(t.Context(), name, largeBody)
 		}
-		time.Sleep(time.Second - time.Millisecond)
+		time.Sleep(c.line.Hold - time.Millisecond)
 		c.check("a0", "")
 		time.Sleep(time.Millisecond)
 		synctest.Wait()
