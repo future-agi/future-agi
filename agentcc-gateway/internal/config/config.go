@@ -1117,7 +1117,7 @@ type ServerConfig struct {
 	// maxOrgInFlightBodyBytesSet: the file or the environment gave it.
 	maxOrgInFlightBodyBytesSet bool
 	// MaxWaitingBodies is how many large request bodies of model calls wait for
-	// their turn to be decoded, for up to 10 s, and at most two thirds of
+	// their turn to be decoded, for up to 10 s, and at most half of
 	// MaxInFlightCeiling. As many as the CPUs less one, at least one, are decoded at
 	// once, so that the checks of the other calls stay fast. The next one gets 503
 	// with Retry-After: 1, or takes the place of an organization that has more
@@ -2097,8 +2097,8 @@ func DefaultRedisPoolSize() int {
 	return max(runtime.GOMAXPROCS(0)*16, 64)
 }
 
-// DefaultMaxWaitingBodies is the default of server.max_waiting_bodies: a burst of
-// this many is served in turn. The room in memory limits the larger ones before.
+// DefaultMaxWaitingBodies is the default of server.max_waiting_bodies. The
+// room in memory allows fewer of the larger ones.
 const DefaultMaxWaitingBodies = 512
 
 func DefaultMaxInFlight() int {

@@ -62,11 +62,11 @@ type lineBody struct {
 }
 
 // NewBodyLine returns a line that lets places bodies be decoded at once while at
-// most maxWaiting wait. A third of the maxInFlight requests that the gateway takes
-// stays free for other calls.
+// most maxWaiting wait. Half of the maxInFlight requests that the gateway takes
+// stays free for calls that do not wait here.
 func NewBodyLine(places, maxWaiting, maxInFlight int) *BodyLine {
 	if maxInFlight > 0 {
-		maxWaiting = max(min(maxWaiting, maxInFlight*2/3), 1)
+		maxWaiting = max(min(maxWaiting, maxInFlight/2), 1)
 	}
 	return &BodyLine{Wait: 10 * time.Second, Hold: time.Second / 4, places: places, maxWaiting: maxWaiting, tenants: make(map[string]*lineTenant)}
 }

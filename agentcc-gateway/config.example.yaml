@@ -26,7 +26,7 @@ server:
   # limit. A value of your own, for example 64 MiB:
   # max_org_in_flight_body_bytes: 67108864
   # How many bodies over 16 KiB of model calls wait until it is their turn to be
-  # decoded, for up to 10 s, and at most two thirds of the most requests that it
+  # decoded, for up to 10 s, and at most half of the most requests that it
   # takes at once: max_in_flight when set, else 1.5 times its default. The gateway
   # decodes one fewer than it has CPUs at once, at least one, so that the checks of
   # all other calls stay fast. The next body gets 503 server_overloaded with
