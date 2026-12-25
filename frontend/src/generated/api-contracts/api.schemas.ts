@@ -5568,8 +5568,6 @@ export const GatewayMCPStatusResultApiDeploymentProfile = {
 
 export interface GatewayMCPFeaturesApi {
   approvals?: boolean;
-  /** Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say. */
-  approval_store?: boolean;
   /** Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks). */
   virtual_servers: boolean;
   catalog?: boolean;

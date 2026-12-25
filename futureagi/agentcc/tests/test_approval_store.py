@@ -247,18 +247,28 @@ class TestWhatTheConsoleReads:
         # A page polls the status, so the answer is kept for a minute.
         assert gateway.asked == 1
 
-    @pytest.mark.parametrize("reason", [None, "gateway_unreachable"])
+    @pytest.mark.parametrize(
+        ("caps", "asked"),
+        [
+            # MCP is on, and the gateway is too old to name its ledger.
+            ({"mcp_enabled": True}, 1),
+            # There are no approvals without MCP, so nothing is asked.
+            ({"mcp_enabled": False}, 0),
+            ({}, 0),
+            ({"reason": "gateway_unreachable"}, 0),
+        ],
+    )
     def test_status_leaves_it_out_when_the_gateway_does_not_say(
-        self, gateway, auth_client, reason
+        self, gateway, auth_client, caps, asked
     ):
         gateway.says = {"status": "ready"}
         with patch(
             "agentcc.views.gateway.probe_gateway_runtime_capabilities",
-            return_value={"reason": reason} if reason else {},
+            return_value=caps,
         ):
             response = auth_client.get(STATUS)
         assert "approval_store" not in response.json()["result"]["features"]
-        assert gateway.asked == (0 if reason else 1)
+        assert gateway.asked == asked
 
     @pytest.mark.parametrize(
         ("ledger", "words"),

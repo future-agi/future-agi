@@ -3652,7 +3652,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             },
         }
         caps = probe_gateway_runtime_capabilities()
-        if caps.get("reason") != "gateway_unreachable":
+        # Approvals are part of MCP: a gateway with MCP off, down or too old to
+        # say has none, so it is not asked for their store.
+        if caps.get("mcp_enabled") is True:
             store = approval_store()
             if store is not None:
                 payload["features"]["approval_store"] = store

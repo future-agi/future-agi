@@ -190812,11 +190812,6 @@
                     "title": "Approvals",
                     "type": "boolean"
                 },
-                "approval_store": {
-                    "title": "Approval store",
-                    "description": "Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say.",
-                    "type": "boolean"
-                },
                 "virtual_servers": {
                     "title": "Virtual servers",
                     "description": "Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks).",
