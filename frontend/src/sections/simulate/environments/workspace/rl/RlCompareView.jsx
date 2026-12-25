@@ -168,6 +168,9 @@ export default function RlCompareView({
           <RlCompareTable
             runs={data.runs}
             counts={data.counts}
+            comparable={
+              data.headline.training.verdictReason !== "reward_versions_differ"
+            }
             scenarios={data.scenarios}
           />
         ) : (

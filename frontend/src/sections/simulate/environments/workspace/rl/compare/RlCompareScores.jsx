@@ -35,33 +35,24 @@ function Side({ rate }) {
 }
 Side.propTypes = { rate: PropTypes.number };
 
-const NOT_ENOUGH = "not enough to tell";
-const SMALLEST_CALLED_CHANGE = 0.1;
-const FEWEST_SCORES_CALLED = 3;
-const verdictKey = ({ delta, verdict, fewestScored }) =>
-  verdict === NOT_ENOUGH &&
-  delta != null &&
-  Math.abs(delta) < SMALLEST_CALLED_CHANGE &&
-  fewestScored >= FEWEST_SCORES_CALLED
-    ? "changeTooSmall"
-    : verdict;
+const callOf = ({ verdict, verdictReason }) =>
+  verdictReason ??
+  (verdict === "not enough to tell" ? "too_few_scored" : verdict);
 
-// A row's change: "+N pts" coloured by the API's call (green improved, red worse), or
-// "not enough to tell" when that is the call or there is no change to show.
-function Change({ delta = null, verdict = null, fewestScored }) {
-  if (delta == null || verdict === NOT_ENOUGH) {
+function Change({ delta = null, call = null }) {
+  const uncalled =
+    COPY.uncalled[call] ?? (delta == null && COPY.uncalled.too_few_scored);
+  if (uncalled) {
     return (
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        {verdictKey({ delta, verdict, fewestScored }) === "changeTooSmall"
-          ? COPY.changeTooSmall
-          : COPY.notEnough}
+        {uncalled}
       </Typography>
     );
   }
   const color =
-    verdict === "improved"
+    call === "improved"
       ? "status.success.fg"
-      : verdict === "worse"
+      : call === "worse"
         ? "status.danger.fg"
         : "text.primary";
   return (
@@ -79,8 +70,7 @@ function Change({ delta = null, verdict = null, fewestScored }) {
 }
 Change.propTypes = {
   delta: PropTypes.number,
-  verdict: PropTypes.string,
-  fewestScored: PropTypes.number,
+  call: PropTypes.string,
 };
 
 const frame = {
@@ -134,9 +124,9 @@ export default function RlCompareScores({ data = null }) {
     held_out: onHeldOut ? headline : null,
   };
   const line = onHeldOut
-    ? COPY.verdicts.heldOut[verdictKey(headline)]
+    ? COPY.verdicts.heldOut[callOf(headline)]
     : headline.basis === "training"
-      ? COPY.verdicts.training[verdictKey(headline.training)]
+      ? COPY.verdicts.training[callOf(headline.training)]
       : null;
   return (
     <Stack spacing={1} sx={frame}>
@@ -171,8 +161,7 @@ export default function RlCompareScores({ data = null }) {
               <Change
                 key={`${key}-change`}
                 delta={changes[key].delta}
-                verdict={changes[key].verdict}
-                fewestScored={changes[key].fewestScored}
+                call={callOf(changes[key])}
               />
             ) : (
               <Box key={`${key}-change`} />
@@ -203,10 +192,11 @@ RlCompareScores.propTypes = {
       basis: PropTypes.string,
       delta: PropTypes.number,
       verdict: PropTypes.string,
+      verdictReason: PropTypes.string,
       training: PropTypes.shape({
         delta: PropTypes.number,
         verdict: PropTypes.string,
-        fewestScored: PropTypes.number,
+        verdictReason: PropTypes.string,
       }).isRequired,
     }).isRequired,
   }),

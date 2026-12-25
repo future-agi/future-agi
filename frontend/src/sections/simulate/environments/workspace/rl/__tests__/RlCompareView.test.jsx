@@ -119,35 +119,62 @@ describe("RlCompareView", () => {
   });
 
   it.each([
-    [0.096, 3, "Training score change is under 10 points, too small to tell"],
-    [0.096, 2, "Not enough training scores to tell"],
-    [0.3, 2, "Not enough training scores to tell"],
-  ])(
-    "says why a %s change on %s scores gets no call",
-    (delta, fewestScored, line) => {
-      const { data, ...read } = comparing(12, 1);
-      const training = { delta, verdict: "not enough to tell", fewestScored };
-      reads.compare = {
-        ...read,
-        data: { ...data, headline: { ...data.headline, training } },
-      };
-      renderView();
-      expect(screen.getByText(line)).toBeInTheDocument();
-    },
-  );
-
-  it("doesn't blame size for a held-out change whose score count isn't sent", () => {
+    [
+      "held_out",
+      "change_too_small",
+      "Held-out score change is too small to tell",
+    ],
+    ["held_out", "too_few_scored", "Not enough held-out scores to tell"],
+    ["training", "too_few_scored", "Not enough training scores to tell"],
+  ])("says why there is no call on %s: %s", (basis, verdictReason, line) => {
     const { data, ...read } = comparing(4, 2);
+    const uncalled = {
+      delta: 0.3,
+      verdict: "not enough to tell",
+      verdictReason,
+    };
     const headline = {
       ...data.headline,
-      delta: 0.04,
-      verdict: "not enough to tell",
+      ...(basis === "held_out" && uncalled),
+      basis,
+      training: basis === "training" ? uncalled : data.headline.training,
     };
     reads.compare = { ...read, data: { ...data, headline } };
     renderView();
+    expect(screen.getByText(line)).toBeInTheDocument();
+  });
+
+  it("holds back only the side whose reward versions differ", () => {
+    const differ = { verdict: null, verdict_reason: "reward_versions_differ" };
+    const improved = { delta: 0.16, verdict: "improved", verdict_reason: null };
+    const body = compareBody([4, 2].map(runK), "full");
+    const compareWith = (headline) => {
+      reads.compare = {
+        ...comparing(4, 2),
+        data: compareFromApi({
+          ...body,
+          reward_versions_differ: true,
+          headline: { ...body.headline, ...headline },
+        }),
+      };
+      return renderView();
+    };
+
+    const { unmount } = compareWith({ ...differ, training: improved });
     expect(
-      screen.getByText("Not enough held-out scores to tell"),
+      screen.getByText("Held-out scores can't be compared"),
     ).toBeInTheDocument();
+    expect(scoreRow("Held-out score")).toMatch(/not comparable$/);
+    expect(scoreRow("Training score")).toMatch(/\+16 pts$/);
+    expect(screen.getByText(/^\d+ changed vs/)).toBeInTheDocument();
+    unmount();
+
+    compareWith({ training: { delta: 0.16, ...differ } });
+    expect(
+      screen.getByText("Better on held-out scenarios"),
+    ).toBeInTheDocument();
+    expect(scoreRow("Training score")).toMatch(/not comparable$/);
+    expect(screen.queryByText(/changed vs/)).toBeNull();
   });
 
   it("colours a worse held-out change red", () => {
@@ -183,26 +210,18 @@ describe("RlCompareView", () => {
   });
 
   it.each([
-    [
-      [["v2"], ["v1"], ["v2"]],
-      [/%baseline · reward v2$/, /% · reward v1$/, /% · reward v2$/],
-    ],
-    [
-      [["v1", "v2"], ["v1"], []],
-      [/%baseline · reward v1, v2$/, /% · reward v1$/, /%$/],
-    ],
-    [
-      [["v1"], ["v1"], ["v1"]],
-      [/%baseline$/, /%$/, /%$/],
-    ],
+    [true, [/%baseline · reward v1, v2$/, /% · reward v1$/, /%$/]],
+    [false, [/%baseline$/, /%$/, /%$/]],
   ])(
-    "names each run's reward version only when they differ: %j",
-    (sent, shown) => {
+    "names each run's reward versions only when compare/ says they differ: %s",
+    (differ, shown) => {
+      const sent = [["v1", "v2"], ["v1"], []];
       const body = compareBody([7, 4, 2].map(runK), "full");
       reads.compare = {
         ...comparing(7, 4, 2),
         data: compareFromApi({
           ...body,
+          reward_versions_differ: differ,
           runs: body.runs.map((run, index) => ({
             ...run,
             reward_versions: sent[index].map((v) => `futureagi.reward.${v}`),
