@@ -163,6 +163,10 @@ SIGN_IN = (
     "not connected: the organization's account is not signed in;"
     " an Owner or Admin signs it in"
 )
+SIGN_IN_AGAIN = (
+    "not connected: the organization's account must be signed in again;"
+    " an Owner or Admin signs it in"
+)
 CONNECT = "Connect your account for this server to use its tools."
 EGRESS = "egress refused: a loopback address, which is never reachable"
 
@@ -180,6 +184,7 @@ EGRESS = "egress refused: a loopback address, which is never reachable"
         f"connect {AT}: failed",
         "refused by the gateway (connector_disabled)",
         SIGN_IN,
+        SIGN_IN_AGAIN,
         CONNECT,
         'config_invalid: server "docs": transport "ws" is not http or sse',
     ],
@@ -232,6 +237,8 @@ def test_the_gateways_own_words_are_shown_as_they_are(text):
             f"initialize {AT}: failed",
         ),
         (f"{CONNECT} [auth_required]", CONNECT),
+        ("mcp upstream token refused: needs_reauth", SIGN_IN_AGAIN),
+        (f"mcp upstream token refused: {KEY}", f"connect {AT}: failed"),
         ('built-in server "docs" is not registered', f"connect {AT}: failed"),
         (SAID, f"connect {AT}: failed"),
         (f"JSON-RPC error {KEY}", f"connect {AT}: failed"),
