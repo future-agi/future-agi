@@ -116,9 +116,6 @@ func TestCreditChatCallIsTheSameInEverySpelling(t *testing.T) {
 			Error struct{ Code, Param, Message string }
 		}
 		_ = json.Unmarshal(w.Body.Bytes(), &refusal)
-		g.managed.mu.Lock()
-		sent := g.managed.body
-		g.managed.mu.Unlock()
-		return fmt.Sprintf("%d %v held %d charged %d sent %s", w.Code, refusal.Error, held, g.account(t, "org-m").SpentMicros-before, sent)
+		return fmt.Sprintf("%d %v held %d charged %d sent %s", w.Code, refusal.Error, held, g.account(t, "org-m").SpentMicros-before, g.managed.lastBody())
 	})
 }
