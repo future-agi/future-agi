@@ -268,6 +268,26 @@ def blocked_besides(entries: list[Entry]) -> set:
     }
 
 
+def versions_of(rows: list[BlockedDigest]) -> dict:
+    """The version that each block is about, by the key of the block. One that was set by hand only
+    has the files."""
+    bare = [row for row in rows if row.version_id is None]
+    files = {
+        value for row in bare for value in (row.digest, row.bundle_sha256) if value
+    }
+    by_file = {}
+    for version in Version.objects.select_related("entry__publisher").filter(
+        Q(digest__in=files) | Q(bundle_sha256__in=files)
+    ):
+        by_file[version.digest] = by_file[version.bundle_sha256] = version
+    found = {row.pk: row.version for row in rows if row.version is not None}
+    for row in bare:
+        same = by_file.get(row.digest or "") or by_file.get(row.bundle_sha256 or "")
+        if same is not None:
+            found[row.pk] = same
+    return found
+
+
 def reason_against(version: Version) -> str | None:
     """The public category of the newest block on the files of a version."""
     rows = _active_on([(version.digest, version.bundle_sha256)])

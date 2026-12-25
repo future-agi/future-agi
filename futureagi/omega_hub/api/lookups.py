@@ -10,11 +10,23 @@ from omega_hub.permissions import is_maintainer, scoped_org_id
 from omega_hub.services import blocklist, refs
 
 
+def _blocked_whole(entry: Entry) -> str | None:
+    """Why nothing is left of a listed entry: the files of all its versions are blocked."""
+    if entry.status != Entry.Status.LISTED or entry.latest_version_id is not None:
+        return None
+    versions = entry.versions.order_by("-semver_key")
+    if versions.exclude(status=Version.Status.REMOVED).exists():
+        return None
+    newest = versions.first()
+    return blocklist.reason_against(newest) if newest is not None else None
+
+
 def live_entry(handle: str, name: str, request=None) -> Entry:
     """With the request of the entry's page, a maintainer also reads what a restore leaves off."""
     entry = refs.entry_or_moved(handle, name)
-    if entry.status != Entry.Status.LISTED:
-        extra = tombstone(entry)
+    blocked = _blocked_whole(entry)
+    if entry.status != Entry.Status.LISTED or blocked is not None:
+        extra = tombstone(entry, blocked)
         if request is not None and is_maintainer(
             viewer(request), bound_org_id=scoped_org_id(request)
         ):
