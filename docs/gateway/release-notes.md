@@ -589,6 +589,32 @@ not apply to a request that sends its own `models`: such a caller sets
 `on_status_codes` in `x-agentcc-config`. Check the request log for refused
 keys.
 
+### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
+
+- `/v1/responses` failover checks the key's access groups on the model of each
+  routing target (`model_override`), with and without streaming. Chat already
+  did. A target that the groups do not hold is never called.
+- A target that the access groups refuse no longer counts toward
+  `routing.failover.max_attempts`. A request can now see more real provider
+  calls than before, up to that limit.
+- When the access groups refuse every target, the caller gets a 403
+  `permission_denied` that gives the key's access as the reason. Chat gave a
+  503 `all_providers_unavailable` before. If an allowed target is only down
+  for now, the answer stays a 503.
+- A streaming chat request with its own `models[]` moves on to the next model
+  when the key may use no target, as a non-streaming one does.
+
+Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
+`TestFailoverRefusalIsNotTheAnswerWhileAnAllowedTargetIsDown`,
+`TestFailoverTargetsAreHeldToTheKeysAccessGroups`,
+`TestFailoverServesTheRequestedModelUnderItsOtherName`,
+`TestFailoverReachesATargetTheAccessGroupsHold`,
+`TestChatFallsBackWhenTheKeyMayUseNoTarget`.
+
+**Who notices:** a key with access groups whose model has routing targets with
+a `model_override`. **What to do:** if the key may use a target, add the
+target's model to one of the key's groups.
+
 ### A provider's status follows your own requests
 
 - Status on Gateway > Providers, and `status` on
@@ -627,32 +653,6 @@ Proof: `test_status_follows_the_share_of_failed_requests`,
 
 **Who notices:** a program that reads `status` or `healthy` of a provider.
 **What to do:** nothing, unless it expects a failing provider to read `healthy`.
-
-### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
-
-- `/v1/responses` failover checks the key's access groups on the model of each
-  routing target (`model_override`), with and without streaming. Chat already
-  did. A target that the groups do not hold is never called.
-- A target that the access groups refuse no longer counts toward
-  `routing.failover.max_attempts`. A request can now see more real provider
-  calls than before, up to that limit.
-- When the access groups refuse every target, the caller gets a 403
-  `permission_denied` that gives the key's access as the reason. Chat gave a
-  503 `all_providers_unavailable` before. If an allowed target is only down
-  for now, the answer stays a 503.
-- A streaming chat request with its own `models[]` moves on to the next model
-  when the key may use no target, as a non-streaming one does.
-
-Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
-`TestFailoverRefusalIsNotTheAnswerWhileAnAllowedTargetIsDown`,
-`TestFailoverTargetsAreHeldToTheKeysAccessGroups`,
-`TestFailoverServesTheRequestedModelUnderItsOtherName`,
-`TestFailoverReachesATargetTheAccessGroupsHold`,
-`TestChatFallsBackWhenTheKeyMayUseNoTarget`.
-
-**Who notices:** a key with access groups whose model has routing targets with
-a `model_override`. **What to do:** if the key may use a target, add the
-target's model to one of the key's groups.
 
 ### Connected accounts: a failed test names the provider's reason
 
