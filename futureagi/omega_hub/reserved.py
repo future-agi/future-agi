@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 
@@ -36,16 +35,16 @@ def _as_seen(value: str) -> str:
     return normalise(plain).translate(LOOKS_LIKE)
 
 
-def _runs(parts: list[str]) -> Iterator[str]:
-    """Each part, and each run of neighbouring parts written together."""
+def _status_word(parts: list[str]) -> str | None:
+    """The status word in these parts, as it is written there: one part, or neighbouring ones that
+    make the word when they are written together."""
+    listed = _lists()["seen"]
+    seen = [_as_seen(part) for part in parts]
     for first in range(len(parts)):
-        for last in range(first, len(parts)):
-            yield "".join(parts[first : last + 1])
-
-
-def _has_status_word(parts: list[str]) -> bool:
-    seen = _lists()["seen"]
-    return any(run in seen for run in _runs([_as_seen(part) for part in parts]))
+        for end in range(first + 1, len(parts) + 1):
+            if "".join(seen[first:end]) in listed:
+                return " ".join(parts[first:end])
+    return None
 
 
 @lru_cache(maxsize=1)
@@ -63,7 +62,7 @@ def is_reserved_handle(handle: str) -> bool:
     """A reserved route/brand handle, or a status word as one or several hyphen parts."""
     if handle in _lists()["handles"]:
         return True
-    return _has_status_word([part for part in handle.split("-") if part])
+    return _status_word([part for part in handle.split("-") if part]) is not None
 
 
 def tag_is_reserved(tag: str) -> bool:
@@ -72,10 +71,10 @@ def tag_is_reserved(tag: str) -> bool:
     return word in lists["status"] or word in lists["tag"]
 
 
-def display_name_is_reserved(display_name: str, handle: str | None = None) -> bool:
-    """A status word as a word (or the whole name, normalised) in a display name. future-agi is exempt."""
+def reserved_word_in(display_name: str, handle: str | None = None) -> str | None:
+    """The status word in a display name, as it is written there. future-agi is exempt."""
     if handle == OFFICIAL_HANDLE:
-        return False
-    return _has_status_word(
+        return None
+    return _status_word(
         [word for word in re.split(r"[\s,.;:!?/()_-]+", display_name) if word]
     )

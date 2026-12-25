@@ -24,8 +24,9 @@ Without the prefix the guard refuses the command and nothing runs. The commands 
 `omega_hub_storage`, `omega_hub_outbox`, `omega_hub_retention`, `omega_hub_rules_notify`,
 `omega_hub_maintainer`, `omega_hub_ensure_official_publisher` and `omega_hub_import_official`.
 
-`omega_hub_reserved_handles` only reads and needs no prefix. It lists the publishers whose handle is
-reserved today, for example because a word was added to the list. Rename one on the Hub if need be.
+`omega_hub_reserved_handles` only reads and needs no prefix. It lists the publishers whose handle or
+display name is reserved today, for example because a word was added to the list. Rename a handle on
+the Hub if need be. A display name stays until its owner changes it.
 
 ### Bootstrap the Official publisher
 

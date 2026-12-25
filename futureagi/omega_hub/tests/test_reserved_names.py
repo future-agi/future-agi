@@ -76,8 +76,8 @@ def test_a_rename_cannot_take_one_either(world):
     ],
 )
 def test_a_display_name_that_looks_like_one_is_refused(name):
-    assert reserved.display_name_is_reserved(name, "c-test")
-    assert not reserved.display_name_is_reserved(name, reserved.OFFICIAL_HANDLE)
+    assert reserved.reserved_word_in(name, "c-test")
+    assert not reserved.reserved_word_in(name, reserved.OFFICIAL_HANDLE)
 
 
 def test_other_display_names_stay_free():
@@ -87,17 +87,44 @@ def test_other_display_names_stay_free():
         "Tides & Co",
         "\u041e\u043a\u0435\u0430\u043d",
     ):
-        assert not reserved.display_name_is_reserved(name, "c-test")
+        assert not reserved.reserved_word_in(name, "c-test")
 
 
-def test_the_command_lists_older_handles_and_changes_nothing(world):
-    Publisher.objects.filter(pk=world.c_pub.pk).update(handle="future-agi-maps")
+def _settings(world, name, bio):
+    fields = {"displayName": name, "bio": bio, "website": "", "githubLogin": ""}
+    return world.c.patch("/omega-hub/v1/publishers/c-test", fields, format="json")
+
+
+def test_an_older_name_stays_and_its_owner_can_save_the_other_fields(world):
+    """The settings page sends the name along, also when only the bio was changed."""
+    name = "Peer-Reviewed Boat Notes"
+    Publisher.objects.filter(pk=world.c_pub.pk).update(display_name=name)
+    saved = _settings(world, name, "Tides and winds.")
+    assert saved.status_code == 200, saved.content
+    row = Publisher.objects.get(pk=world.c_pub.pk)
+    assert (row.display_name, row.bio) == (name, "Tides and winds.")
+    changed = _settings(world, "Reviewed Boat Notes", "New.")
+    assert changed.status_code == 400
+    assert changed.json()["error"]["message"] == (
+        'The display name uses the reserved word "Reviewed".'
+    )
+
+
+def test_the_command_lists_older_names_and_changes_nothing(world):
+    Publisher.objects.filter(pk=world.c_pub.pk).update(
+        handle="future-agi-maps", display_name="Staff-Pick Tides"
+    )
     before = list(Publisher.objects.order_by("pk").values()), AuditEvent.objects.count()
     out = StringIO()
     call_command("omega_hub_reserved_handles", stdout=out)
     lines = out.getvalue().splitlines()
     assert lines[0].startswith("future-agi-maps  user  community  entries=0  since=")
-    assert lines[1:] == ["1 publisher(s) with a reserved handle"]
+    assert lines[0].endswith(
+        "reserved: handle, display name 'Staff-Pick Tides' (Staff Pick)"
+    )
+    assert lines[1:] == [
+        "1 publisher(s) with a reserved handle, 1 with a reserved display name"
+    ]
     assert before == (
         list(Publisher.objects.order_by("pk").values()),
         AuditEvent.objects.count(),
