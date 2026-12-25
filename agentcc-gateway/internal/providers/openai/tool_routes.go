@@ -30,8 +30,9 @@ const (
 //   - guides/latest-model (GPT-6 Astra): GPT-6 Astra, GPT-6.1 Sol and GPT-6.1 Terra
 //     take tools on the Responses API only, GPT-6 Sol and GPT-6 Luna on chat
 //     completions only with "none";
-//   - the changelog and the guides of GPT-6.2 and GPT-6.3 Astra: tools need the
-//     Responses API.
+//   - guides/deployment-checklist: "GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, and
+//     GPT-6.1 Terra require Responses for tool calling";
+//   - the pages of GPT-5.4 Pro and GPT-5.5 Pro: chat completions do not serve them.
 //
 // A family is a name and every name that goes on after it with "-": a date, a size,
 // "-pro".
@@ -39,6 +40,8 @@ var toolRoutes = []struct {
 	family string
 	route  toolRoute
 }{
+	{"gpt-5.4-pro", toolsOnResponses}, // before its family: the first match counts
+	{"gpt-5.5-pro", toolsOnResponses},
 	{"gpt-5.4", toolsWithoutEffort},
 	{"gpt-5.5", toolsWithoutEffort},
 	{"gpt-5.6", toolsOnlyWithNone},

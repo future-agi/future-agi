@@ -19,6 +19,7 @@ func TestToolRouteOfEachModel(t *testing.T) {
 		// Never on chat completions.
 		{"gpt-6-astra gpt-6.1-sol gpt-6.1-terra gpt-6.2-sol gpt-6.2-astra gpt-6.3-astra", responses, responses, responses},
 		{"gpt-6.2-sol-pro gpt-6.1-terra-2026-10-01 openai/gpt-6.3-astra acme/openai/gpt-6.2-astra GPT-6.1-Sol", responses, responses, responses},
+		{"gpt-5.4-pro gpt-5.5-pro gpt-5.5-pro-2026-04-23 openai/gpt-5.4-pro", responses, responses, responses},
 		// Not in the table: a GPT-6 or later name goes where OpenAI's guides send tools.
 		{"gpt-6 gpt-6-cyber gpt-6.4-sol gpt-6.10 gpt-7 gpt-7-luna-2027-05-01 gpt-10.1-sol", responses, responses, responses},
 		// Only with "none".
@@ -57,12 +58,19 @@ func TestToolsOnResponsesKeepTheEffort(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"type":"custom","custom":{"name":"run_sql"}}`), &custom); err != nil {
 		t.Fatal(err)
 	}
-	for model, advised := range map[string]bool{"gpt-6.2-sol": false, "gpt-6-sol": true} {
-		req := toolTurnRequest(model)
+	for model, want := range map[string]struct {
+		reason  string
+		advised bool
+	}{
+		"gpt-6.2-sol": {"a model that takes them only over the Responses API", false},
+		"gpt-6-sol":   {"a model that takes them with reasoning only over the Responses API", true},
+		"gpt-5.5":     {"a model that takes them beside a reasoning effort only over the Responses API", true},
+	} {
+		req := withEffort(model, `"low"`)
 		req.Tools = append(req.Tools, custom)
 		_, err := toResponsesRequest(req, false)
-		if err == nil || strings.Contains(err.Message, `reasoning_effort to "none"`) != advised {
-			t.Errorf("%s: %v, want the advice to send none: %v", model, err, advised)
+		if err == nil || !strings.Contains(err.Message, want.reason) || strings.Contains(err.Message, `reasoning_effort to "none"`) != want.advised {
+			t.Errorf("%s: %v, want the reason %q and the advice to send none: %v", model, err, want.reason, want.advised)
 		}
 	}
 }
