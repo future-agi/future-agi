@@ -243,6 +243,7 @@ func TestTextPartsOnly(t *testing.T) {
 		`[{"type":"text","text":"a"},{"type":"new","title":"b"},{"type":"refusal","refusal":"c"}]`: {`[{"type":"text","text":"a"}]`, "b", "c"},
 		`[{"text":"a","title":"abc"}]`:                                                             {`[{"type":"text","text":"a"}]`, "abc"}, // as long as before
 		`[{"type":"text","type":"new","text":"a"},"b"]`:                                            {``, "a", "b"},
+		`{"type":"text","text":"a"}`:                                                               {``, "a"},
 		`{"type":"new","title":"b"}`:                                                               {``, "b"},
 		`[{"type":"text","text":{"value":"a"}},{"text":""}]`:                                       {`[{"text":""}]`, "a"},
 	} {

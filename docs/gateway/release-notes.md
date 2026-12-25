@@ -814,13 +814,13 @@ Proof: `TestChatCallIsTheSameInEverySpelling`,
 - A chat message's content is a string, a list of parts, or one part. The
   checks read the text of every part, in requests and in answers. Of an image,
   audio, a video or a file they read the `text` field, not the data, the link or
-  the file name. The Responses and Assistants routes read these parts in
+  the file name (native `/v1/messages`: not that field either). The Responses and Assistants routes read these parts in
   the same way.
 - A check that redacts or masks changes the text only. The part keeps its type,
   its other fields and their order.
-- On the Responses and Assistants routes, a masking match can run into the text
-  of an image, file or audio part. The rewritten text is then in the first part
-  of the match, and the other part stays with an empty text.
+- On the Responses and Assistants routes, a masking rewrite can join the texts of
+  several parts. The rewritten text is then in the first part, and an image, file
+  or audio part stays with an empty text.
 - PII detection with `keep_non_text_parts` off keeps strings, parts of a text
   type, and parts with no type that hold a text. Parts of any other type go, as
   before.

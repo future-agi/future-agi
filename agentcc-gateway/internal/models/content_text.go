@@ -278,14 +278,15 @@ func WithoutRefusals(raw json.RawMessage) (content json.RawMessage, texts []stri
 // TextPartsOnly is raw, a message's content, with only its text parts, those of
 // the type text or of no type that have a text field, nil when there is none, and
 // the other texts of the content. A part of no type with other texts is left as
-// a text part.
+// a text part. A content that is one part and no list has no text part.
 func TextPartsOnly(raw json.RawMessage) (content json.RawMessage, texts []string) {
+	onePart := bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{"))
 	content = mapParts(raw, func(part json.RawMessage) json.RawMessage {
 		var own []string
 		EachText(part, func(text string) { own = append(own, text) })
 		w := contentWalk{raw: part}
 		var plain json.RawMessage
-		if part[0] == '{' {
+		if part[0] == '{' && !onePart {
 			if typ := w.partType(0); typ == "text" || typ == "" {
 				plain = w.plainText(0)
 			}
