@@ -4,7 +4,8 @@ or classify into a saved one.
 Discovery: vectorise each unit's lens sentence (MiniLM embeddings when model
 serving is up, TF-IDF otherwise), k-means into base clusters (k ~ sqrt(n)),
 name each cluster with the thinking model against its nearest outside items,
-then have the thinking model organise the clusters into top-level categories.
+sort every item with the fast model into the named cluster it fits, then have
+the thinking model organise the clusters into top-level categories.
 Classification: the fast model sorts units into a saved taxonomy, leaving
 "none" for anything that does not fit so new categories can still emerge.
 """
@@ -36,6 +37,8 @@ NAMING_INSIDE = 24
 NAMING_OUTSIDE = 10
 CLASSIFY_BATCH = 20
 NONE = "none"
+# The name of a cluster whose statements share no theme.
+MIXED = "Mixed"
 
 
 @dataclass
@@ -145,7 +148,7 @@ def name_cluster(
         + "\n".join(f"- {t}" for t in outside or ["(none)"])
         + '\n\nReturn {"name": "...", "description": "one or two sentences '
         'saying what belongs here and what does not"}. If the statements share '
-        'no clear theme, use the name "Mixed".'
+        f'no clear theme, use the name "{MIXED}".'
     )
     raw = chat_json(_NAME_SYSTEM, prompt, tier=THINKING, max_tokens=300, spend=spend)
     # A reply that isn't an object names nothing: the cluster is "Unnamed"
@@ -353,13 +356,48 @@ def _tops_from(
     return tops
 
 
+def _sorted_again(
+    subs: list[Node],
+    items: list[Item],
+    vectors: np.ndarray,
+    context: str,
+    spend: Spend,
+) -> list[Node]:
+    """The named clusters with each item in the one it fits (``classify``).
+    Clusters hold what is worded alike, so one named after most of its items
+    also holds some that belong in another. An item that fits none stays where
+    it was. A cluster the namer found no theme in (MIXED) is no category: what
+    fits none of the others goes to the nearest. A cluster left empty goes."""
+    named = [sub for sub in subs if sub.name.lower() != MIXED.lower()]
+    if len(named) < 2:
+        return subs
+    chosen = classify(
+        items, [sub.as_dict() for sub in named], context=context, spend=spend
+    )
+    by_id = {sub.id: sub for sub in named}
+    was_in = {key: sub for sub in subs for key in sub.members}
+    row = {item.key: index for index, item in enumerate(items)}
+    centroids = np.stack(
+        [vectors[[row[key] for key in sub.members]].mean(axis=0) for sub in named]
+    )
+    for sub in named:
+        sub.members = []
+    for item in items:
+        fits = by_id.get(chosen.get(item.key, NONE)) or was_in[item.key]
+        if fits.id not in by_id:
+            fits = named[int(np.argmax(centroids @ vectors[row[item.key]]))]
+        fits.members.append(item.key)
+    return [sub for sub in named if sub.members]
+
+
 def discover(
     items: list[Item], *, context: str, spend: Spend, namer=None
 ) -> tuple[list[Node], list[Node], dict]:
     """Return (top-level categories, subcategories, info) for the items.
 
     ``namer(clusters, target_top_count)`` names and organises the clusters
-    (the Insights agent); without one, the built-in model calls do it."""
+    (the Insights agent); without one, the built-in model calls do it, and
+    the fast model then sorts each item into the named cluster it fits."""
     if not items:
         return [], [], {"method": "none", "k": 0}
     vectors, method = vectorise([item.text for item in items])
@@ -390,6 +428,8 @@ def discover(
         by_name[name.lower()] = node
         cluster_to_sub[f"c{index}"] = node
         subs.append(node)
+    if namer is None:
+        subs = _sorted_again(subs, items, vectors, context, spend)
     info = {
         "method": method,
         "k": len(groups),
