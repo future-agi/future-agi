@@ -145,7 +145,7 @@ func (r *StartupRestore) claimWithPeriodWithRestoreState(orgID string) (string, 
 		r.pending = nil
 	}
 	budgets := orgCfg.Budgets
-	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend, sharedSpend{floor: &spend}) }, true
+	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend, redisSpend{floor: &spend}) }, true
 }
 
 // OrgBudgetPeriods returns the distinct canonical periods configured on an
@@ -219,10 +219,10 @@ func (p *Plugin) seedOrgFrom(orgID string, summary *tenant.SpendSummary, starts 
 	}
 	p.SeedDoubt(orgID, summary)
 	spend, all := summary.Certain().Orgs[orgID], summary.Orgs[orgID]
-	var shared sharedSpend
+	var shared redisSpend
 	switch {
 	case starts && p.SeedsEveryOrgIn(summary.Period):
-		shared = sharedSpend{unlessThere: &all, floor: &spend}
+		shared = redisSpend{unlessThere: &all, floor: &spend}
 	case starts:
 		shared.floor = &all
 	case !p.seedHeld(orgID, summary.Period): // else the start is still to come
@@ -284,13 +284,13 @@ func sameRestoreBudgets(a, b *tenant.BudgetsConfig) bool {
 	return maps.EqualFunc(a.Users, b.Users, sameLevel) && maps.EqualFunc(a.Keys, b.Keys, sameLevel)
 }
 
-// sharedSpend is what a seed puts into an org's counters in Redis, that all gateways
+// redisSpend is what a seed puts into an org's counters in Redis, that all gateways
 // share: into those that are not there yet, and as a floor.
-type sharedSpend struct{ unlessThere, floor *tenant.OrgSpendSummary }
+type redisSpend struct{ unlessThere, floor *tenant.OrgSpendSummary }
 
 // seedOrgSpend applies spend as a floor on the org's counters in memory, and shared on
 // those in Redis.
-func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summaryPeriod string, now time.Time, spend tenant.OrgSpendSummary, shared sharedSpend) {
+func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summaryPeriod string, now time.Time, spend tenant.OrgSpendSummary, shared redisSpend) {
 	if budgets == nil || !budgets.Enabled {
 		return
 	}
