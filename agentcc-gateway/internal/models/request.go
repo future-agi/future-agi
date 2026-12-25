@@ -241,7 +241,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "messages":
 			var msgs []Message
 			var hasUnknown bool
-			msgs, hasUnknown, err = decodeMessagesWithWireCheck(v)
+			msgs, hasUnknown, err = decodeMessagesWithWireCheck(v, nil)
 			if err == nil {
 				r.Messages = msgs
 				r.HasUnknownMessageFields = hasUnknown
@@ -342,7 +342,10 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
+// decodeMessagesWithWireCheck adds the messages of raw to msgs, or to a new list
+// of their number when msgs is nil. It also says whether one has a field that
+// HasUnknownMessageFields is about.
+func decodeMessagesWithWireCheck(raw json.RawMessage, msgs []Message) ([]Message, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if bytes.Equal(trimmed, []byte("null")) {
 		return nil, false, nil
@@ -352,7 +355,9 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 		return nil, false, json.Unmarshal(trimmed, &msgs)
 	}
 
-	msgs := make([]Message, 0, countJSONItems(trimmed))
+	if msgs == nil {
+		msgs = make([]Message, 0, countJSONItems(trimmed))
+	}
 	var walk keyWalk
 	hasUnknown := false
 	pos := skipJSONWS(trimmed, 1)

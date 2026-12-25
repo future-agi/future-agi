@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"math/rand/v2"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -25,7 +27,8 @@ var cloneTexts = []string{"", "user", "a plain text", "naïve 日本語 🙂", "
 var cloneContents = []string{
 	``, `null`, `""`, `"plain"`, `"日本語"`, `"<b>"`, `"a&b"`, `"\u003cb\u003e"`, "\"a\u2028b\"", "\"a\u2029b\"", "\"\xff\"",
 	` "space before"`, `"space after" `, `"half`, `half"`, `"`, `"a"b"`, "\"raw\nbreak\"", `"\q"`, `1`, `{}`, `[]`, `[{}]`, `{"a": [1, 2]}`,
-	`[{"type":"text","text":"a"}]`, `[ {"type":"text", "text":"first","text":"second"} ]`, `[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]`,
+	`[{"type":"text","text":"a"}]`, `[ {"type":"text", "text":"first","text":"second"} ]`, `[{"Type":"text","TEXT":"spelled"}]`, `{"type":"text","Text":"a","text":"b"}`,
+	strings.Repeat("[", maxJSONNestingDepth-3) + strings.Repeat("]", maxJSONNestingDepth-3), strings.Repeat("[", maxJSONNestingDepth-2) + strings.Repeat("]", maxJSONNestingDepth-2), `[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]`,
 }
 
 func randomMessage(r *rand.Rand) Message {
@@ -102,7 +105,7 @@ func TestCloneEqualsTheCopyThroughJSON(t *testing.T) {
 			continue
 		}
 		for _, m := range req.Messages {
-			if m.onlyText() {
+			if m.onlyContent() {
 				direct++
 			}
 		}
@@ -234,19 +237,75 @@ func TestCloneCopiesEveryField(t *testing.T) {
 	}
 }
 
-func BenchmarkCloneTextChat(b *testing.B) {
+// The lists of a request can be long, whatever its messages hold.
+var cloneLists = map[string]func(i int) Message{
+	"text":       func(int) Message { return Message{Role: "user", Content: json.RawMessage(`"a"`)} },
+	"escaped":    func(int) Message { return Message{Role: "user", Content: json.RawMessage(`"<"`)} },
+	"name":       func(int) Message { return Message{Role: "user", Name: "bob", Content: json.RawMessage(`"a"`)} },
+	"no content": func(int) Message { return Message{} },
+	"null":       func(int) Message { return Message{Role: "assistant", Content: json.RawMessage(`null`)} },
+	"no parts":   func(int) Message { return Message{Role: "user", Content: json.RawMessage(`[]`)} },
+	"parts": func(int) Message {
+		return Message{Role: "user", Content: json.RawMessage(`[{"type":"text", "text":"a"}]`)}
+	},
+	"tool results": func(int) Message { return Message{Role: "tool", ToolCallID: "c", Content: json.RawMessage(`"a"`)} },
+	"tool calls": func(int) Message {
+		return Message{Role: "assistant", ToolCalls: []ToolCall{{ID: "c", Type: "function", Function: FunctionCall{Name: "f", Arguments: "{}"}}}}
+	},
+	"text and tool results in turn": func(i int) Message {
+		if i%2 == 0 {
+			return Message{Role: "user", Content: json.RawMessage(`"a"`)}
+		}
+		return Message{Role: "tool", ToolCallID: "c", Content: json.RawMessage(`"a"`)}
+	},
+	"first text, then tool results": func(i int) Message {
+		if i < 10000 {
+			return Message{Role: "user", Content: json.RawMessage(`"a"`)}
+		}
+		return Message{Role: "tool", ToolCallID: "c", Content: json.RawMessage(`"a"`)}
+	},
+}
+
+func cloneList(message func(int) Message) *ChatCompletionRequest {
 	req := &ChatCompletionRequest{Model: "m"}
-	for range 500 {
-		req.Messages = append(req.Messages, Message{Role: "user", Content: json.RawMessage(`"a message of an ordinary length in an ordinary chat, with a few words"`)})
+	for i := range 20000 {
+		req.Messages = append(req.Messages, message(i))
 	}
-	for name, clone := range map[string]func(*ChatCompletionRequest) (*ChatCompletionRequest, error){"json": viaJSON, "clone": (*ChatCompletionRequest).Clone} {
-		b.Run(name, func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
-				if _, err := clone(req); err != nil {
-					b.Fatal(err)
+	return req
+}
+
+func TestCloneOfALongListTakesLessThanJSON(t *testing.T) {
+	allocated := func(f func() (*ChatCompletionRequest, error)) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := f(); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	for name, message := range cloneLists {
+		req := cloneList(message)
+		clone, throughJSON := allocated(req.Clone), allocated(func() (*ChatCompletionRequest, error) { return viaJSON(req) })
+		t.Logf("%-30s %6.1f MB, through JSON %6.1f MB", name, float64(clone)/1e6, float64(throughJSON)/1e6)
+		if clone > throughJSON {
+			t.Errorf("%s: the copy allocates %d bytes, through JSON %d", name, clone, throughJSON)
+		}
+	}
+}
+
+func BenchmarkClone(b *testing.B) {
+	for name, message := range cloneLists {
+		req := cloneList(message)
+		for way, clone := range map[string]func(*ChatCompletionRequest) (*ChatCompletionRequest, error){"json": viaJSON, "clone": (*ChatCompletionRequest).Clone} {
+			b.Run(name+"/"+way, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := clone(req); err != nil {
+						b.Fatal(err)
+					}
 				}
-			}
-		})
+			})
+		}
 	}
 }

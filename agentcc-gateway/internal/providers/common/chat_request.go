@@ -8,7 +8,9 @@ import (
 
 // ChatRequestForUpstream makes a per-dispatch copy of the request. The messages
 // and tool calls are copied only when one of them changes. Otherwise the copy
-// shares them with req, and its reader must not write into them.
+// shares them with req while it is sent. Nobody writes into a list that is
+// shared: a check that rewrites the request does so on a copy, and then gives
+// the request that new list.
 // OpenRouter continuation fields belong only to an OpenRouter-type instance,
 // never to another upstream that happens to use the same wire format.
 // Keep the canonical transcript intact for retries/fallbacks back to OpenRouter.

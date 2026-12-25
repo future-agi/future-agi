@@ -1,7 +1,6 @@
 package models
 
 import (
-	"bytes"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -9,24 +8,19 @@ import (
 )
 
 // Clone is a copy of the request that shares no memory with it: the request as
-// encoding and decoding it gives it. A message that holds only text is copied
-// directly, because decoding a long list builds it several times over. All other
-// messages and fields go through JSON, so a new field cannot be forgotten here.
+// encoding and decoding it gives it. A message with nothing but a role, a name
+// and content is copied directly, because decoding a long list needs many times
+// its memory. Each other message and all other fields go through JSON, so a new
+// field cannot be forgotten here.
 func (r *ChatCompletionRequest) Clone() (*ChatCompletionRequest, error) {
 	if r == nil {
 		return nil, nil
 	}
-	encoded := *r
-	direct := !r.extraMessages()
-	if direct && r.Messages != nil {
-		encoded.Messages = []Message{}
-		for _, m := range r.Messages {
-			if !m.onlyText() {
-				encoded.Messages = append(encoded.Messages, m)
-			}
-		}
+	rest, separate := *r, !r.extraMessages()
+	if separate {
+		rest.Messages = nil
 	}
-	data, err := json.Marshal(&encoded)
+	data, err := json.Marshal(&rest)
 	if err != nil {
 		return nil, err
 	}
@@ -34,20 +28,34 @@ func (r *ChatCompletionRequest) Clone() (*ChatCompletionRequest, error) {
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, err
 	}
-	if !direct || len(encoded.Messages) == len(r.Messages) {
+	if !separate || r.Messages == nil {
 		return &out, nil
 	}
-	decoded := out.Messages
-	out.Messages = make([]Message, len(r.Messages))
-	for i, m := range r.Messages {
-		if !m.onlyText() {
-			out.Messages[i], decoded = decoded[0], decoded[1:]
+	out.Messages = make([]Message, 0, len(r.Messages))
+	for i := 0; i < len(r.Messages); {
+		if m := r.Messages[i]; m.onlyContent() {
+			out.Messages = append(out.Messages, Message{Role: m.Role, Name: m.Name, Content: cloneContent(m.Content)})
+			i++
 			continue
 		}
-		out.Messages[i] = Message{Role: m.Role, Name: m.Name}
-		if len(m.Content) > 0 {
-			out.Messages[i].Content = bytes.Clone(m.Content)
+		// A few at a time, because their JSON is in memory too.
+		end := i + 1
+		for end < len(r.Messages) && end-i < 100 && !r.Messages[end].onlyContent() {
+			end++
 		}
+		data, err := json.Marshal(r.Messages[i:end])
+		if err != nil {
+			return nil, err
+		}
+		if err := checkJSONDepth(data, maxJSONNestingDepth-1); err != nil {
+			return nil, err
+		}
+		messages, hasUnknown, err := decodeMessagesWithWireCheck(data, out.Messages)
+		if err != nil {
+			return nil, err
+		}
+		out.Messages, i = messages, end
+		out.HasUnknownMessageFields = out.HasUnknownMessageFields || hasUnknown
 	}
 	return &out, nil
 }
@@ -63,19 +71,29 @@ func (r *ChatCompletionRequest) extraMessages() bool {
 	return false
 }
 
-// onlyText says whether m has nothing but a role, a name and a string as
-// content, all of which encoding and decoding leaves as they are.
-func (m Message) onlyText() bool {
-	if !utf8.ValidString(m.Role) || !utf8.ValidString(m.Name) || len(m.Content) > 0 && !encodesAsIs(m.Content) {
+// onlyContent says whether m has nothing but a role, a name and content, and
+// encoding and decoding it would give the same text.
+func (m Message) onlyContent() bool {
+	if !utf8.ValidString(m.Role) || !utf8.ValidString(m.Name) || len(m.Content) > 0 && !json.Valid(m.Content) ||
+		checkJSONDepth(m.Content, maxJSONNestingDepth-3) != nil { // it is in a message, in the list, in the request
 		return false
 	}
 	m.Role, m.Name, m.Content = "", "", nil
 	return reflect.ValueOf(&m).Elem().IsZero()
 }
 
-// encodesAsIs says whether raw is a JSON string that encoding/json writes back
-// byte for byte: without space around it, and without a character it escapes.
-func encodesAsIs(raw json.RawMessage) bool {
-	return raw[0] == '"' && raw[len(raw)-1] == '"' && json.Valid(raw) &&
-		!bytes.ContainsAny(raw, "<>&") && !bytes.Contains(raw, []byte("\u2028")) && !bytes.Contains(raw, []byte("\u2029"))
+// cloneContent is a copy of a message's content, which is valid JSON, with the
+// bytes that encoding and decoding the message gives it: a request view takes a
+// content with other bytes for one that a check rewrote.
+func cloneContent(content json.RawMessage) json.RawMessage {
+	if len(content) == 0 {
+		return nil
+	}
+	content, _ = json.Marshal(content)
+	if content[0] != '[' && content[0] != '{' {
+		return content
+	}
+	content = OneKeyPerField(content, contentPartShape)
+	registerContentCache(content)
+	return content
 }
