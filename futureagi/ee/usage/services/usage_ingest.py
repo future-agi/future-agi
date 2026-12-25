@@ -142,6 +142,14 @@ def derive_org_event_id(
     )
 
 
+def _earlier_event_ids(org_id: Any, client_event_id: uuid.UUID) -> list[uuid.UUID]:
+    """Ids under which a row of this event can have been stored before
+    ``derive_org_event_id``: the producer's own, and that of the billing service's
+    summary ingest."""
+    summary = f"fagi:v2:usage:caller:{org_id}:{client_event_id}:"
+    return [client_event_id, uuid.uuid5(uuid.NAMESPACE_URL, summary)]
+
+
 def storage_event_id_for_event(item: dict[str, Any]) -> uuid.UUID:
     """Derive the org-bound storage UUIDv5 for a schema-valid event dict."""
     return derive_org_event_id(
@@ -478,11 +486,12 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
     period = ok["occurred"].strftime("%Y-%m")
     storage_event_id = ok.get("storage_event_id", ok["event_id"])
     if storage_event_id != ok["event_id"]:
-        # Pre-deploy rows were keyed by the raw client event_id; check the
-        # caller's own org first so retries inside the 35-day lateness window
-        # are deduplicated without allowing cross-org event_id squatting.
+        # Rows from before have another id; check the caller's own org first so
+        # retries inside the 35-day lateness window are deduplicated without
+        # allowing cross-org event_id squatting.
         legacy = UsageEventLog.objects.filter(
-            event_id=ok["event_id"], organization=ok["org"]
+            event_id__in=_earlier_event_ids(ok["org"].pk, ok["event_id"]),
+            organization=ok["org"],
         ).first()
         if legacy is not None:
             legacy_record = UsageEventRecord.objects.filter(event=legacy).first()
@@ -604,7 +613,10 @@ def check_event(
             received_at=received_at or timezone.now(),
         )
         stored = UsageEventLog.objects.filter(
-            event_id__in=[ok["storage_event_id"], ok["event_id"]],
+            event_id__in=[
+                ok["storage_event_id"],
+                *_earlier_event_ids(ok["org"].pk, ok["event_id"]),
+            ],
             organization=ok["org"],
         ).first()
         if stored is None:

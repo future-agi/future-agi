@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 
 import ee.usage
 from ee.usage.models.billing_ledger import UsageEventRecord, UsageEventRefusal
+from ee.usage.models.usage import UsageEventLog
 from ee.usage.services import rating, usage_ingest
 from ee.usage.tests.ledger_support import CATALOG_DIR, v1_event, with_catalog
 
@@ -232,3 +233,43 @@ def test_without_a_catalog_the_producer_keeps_its_events(
 
     catalog.write_text(text)
     assert [r["status"] for r in send().json()["results"]] == ["accepted"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("by", ["the producer", "the summary ingest"])
+def test_an_event_stored_under_an_earlier_id_is_known(
+    with_memory, organization, workspace, by
+):
+    credential, _token = usage_ingest.create_service_credential(
+        "hosted",
+        systems=["ee_daemon"],
+        products=["platform"],
+        bindings=[(organization, workspace.pk)],
+    )
+    event = _memory(organization, workspace)
+    name = f"fagi:v2:usage:caller:{organization.pk}:{event['event_id']}:"
+    earlier = {
+        "the producer": event["event_id"],
+        "the summary ingest": usage_ingest.derive_event_id(name),
+    }[by]
+    UsageEventLog.objects.create(
+        event_id=earlier,
+        organization=organization,
+        event_type=event["event_type"],
+        dimension=event["dimension"],
+        amount_raw=2,
+        amount_display=2,
+        period="2026-11",
+        timestamp=NOW,
+    )
+
+    def statuses(item):
+        (result,) = usage_ingest.ingest_events(
+            [item], credential=credential, received_at=NOW
+        )
+        told = usage_ingest.check_event(item, credential=credential, received_at=NOW)
+        return told.status, result.status
+
+    assert statuses(event) == ("duplicate", "duplicate")
+    assert statuses(event | {"quantity": "9"}) == ("refused", "refused")
+    assert UsageEventLog.objects.count() == 1
