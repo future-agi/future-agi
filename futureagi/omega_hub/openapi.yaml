@@ -2488,6 +2488,30 @@ components:
           type: string
         bundleBytes:
           type: integer
+        start:
+          type:
+            - object
+            - "null"
+          description: How the downloaded files start with plain Node; null when the version names no command
+          properties:
+            node:
+              type: string
+              description: The oldest Node that works
+            checkout:
+              type: boolean
+              description: Whether the files need a checkout of Omega; then there is no command
+            packages:
+              type: array
+              description: What to give to npm install first
+              items:
+                type: string
+            chromium:
+              type: boolean
+              description: Whether Playwright has to fetch its Chromium first
+            run:
+              type:
+                - string
+                - "null"
         capabilities:
           type: object
           properties:
