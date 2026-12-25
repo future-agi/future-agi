@@ -374,6 +374,9 @@ const NULLABLE_FIELDS_ONLY = {
   EvalBindingSummary: ["name", "avg_score"],
   // A template reports no total when none of its bindings has anything graded.
   EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
+  // A version nobody put back into use, or a person the reader may not see named.
+  OrgConfigVersion: ["created_by_name", "last_activation"],
+  OrgConfigActivation: ["by", "from_version"],
   // A run with no optimiser analysis yet returns { response: null, status: "completed" }.
   OptimiserAnalysisResultPayload: ["response"],
 };
