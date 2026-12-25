@@ -499,14 +499,14 @@ def test_readings_a_start_would_not_read_again_are_kept(observe_project, monkeyp
     assert not any(_topics_rows(observe_project).values())
 
 
-def test_a_project_with_no_credits_left_is_kept(observe_project, monkeypatch):
-    """A start is refused once the month's credits are used up, so what was
-    read stays. Basic reading uses none."""
+def test_a_project_with_too_few_credits_left_is_kept(observe_project, monkeypatch):
+    """A start reads what the credits left cover, so with too few of them what
+    was read stays. Basic reading uses none."""
     from tracer.models.topics import TopicConfig
 
     config = _made_by_topics(observe_project)
     held = _topics_rows(observe_project)
-    monkeypatch.setattr(erasure, "_credits_used_up", lambda project_id: True)
+    monkeypatch.setattr(erasure, "_credits_short", lambda project_id, sessions: True)
 
     with pytest.raises(CommandError, match="AI credits.*accept-loss"):
         _erase_project(observe_project)
@@ -536,6 +536,12 @@ def test_the_days_a_start_reads_are_the_ones_counted():
     from tfc.temporal.topics import enable
 
     assert erasure.READ_AGAIN_DAYS == enable.WINDOW_DAYS
+
+
+def test_the_credits_a_start_asks_for_are_the_ones_checked():
+    from tfc.temporal.topics import enable
+
+    assert (erasure.FIRST_SAMPLE, erasure.BATCH) == (enable.SAMPLE_SIZE, enable.BATCH)
 
 
 def test_topics_erase_is_an_operator_command():

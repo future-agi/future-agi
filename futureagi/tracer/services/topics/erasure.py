@@ -27,6 +27,10 @@ logger = structlog.get_logger(__name__)
 CHUNK = 200
 # The days a start reads of a project (tfc.temporal.topics.enable.WINDOW_DAYS).
 READ_AGAIN_DAYS = 30
+# The sessions a start needs AI credits for before it finds the topics, and then
+# before each batch (enable.SAMPLE_SIZE and enable.BATCH).
+FIRST_SAMPLE = 500
+BATCH = 50
 _REVIEW_KEYS = ("session_id", "unit_id")
 _EVIDENCE_KEYS = ("unit_id",)
 
@@ -196,10 +200,10 @@ class NotReadAgain(ValueError):
     """Turning Topics on again would not read back what would be erased."""
 
 
-def _credits_used_up(project_id) -> bool:
-    """Whether a start would be refused for AI credits now, as turning Topics
-    on asks it (``cap_reached``): also when billing can't answer. False where
-    nothing is billed."""
+def _credits_short(project_id, sessions: int) -> bool:
+    """Whether the AI credits left do not cover this many sessions, asked as
+    a start asks it (``cap_reached``): also when billing can't answer. False
+    where nothing is billed."""
     try:
         from ee.agenthub.topics import billing
     except ImportError:
@@ -208,7 +212,9 @@ def _credits_used_up(project_id) -> bool:
 
     project = Project._base_manager.select_related("organization").get(pk=project_id)
     try:
-        return bool(billing.cap_reached(project.organization, project))
+        return bool(
+            billing.cap_reached(project.organization, project, n_units=sessions)
+        )
     except Exception:  # noqa: BLE001 - unknown is not enough to erase on
         logger.exception("topics_erasure_cap_unread", project_id=str(project_id))
         return True
@@ -217,8 +223,9 @@ def _credits_used_up(project_id) -> bool:
 def _check_read_again(project_id) -> None:
     """NotReadAgain unless a start would read about as many of the project's
     last 30 days as Topics holds of them: a start reads at most
-    BACKFILL_MAX_UNITS sessions, however many came in day by day, and none
-    once the month's AI credits are used up."""
+    BACKFILL_MAX_UNITS sessions, however many came in day by day, and stops
+    for good where the AI credits left do not cover its first sample or the
+    next batch."""
     from tracer.models.topics import TopicConfig, TopicSessionFact
     from tracer.services.topics.setup_preview import BACKFILL_MAX_UNITS
 
@@ -233,10 +240,14 @@ def _check_read_again(project_id) -> None:
             "newest week first. The rest would not be read again."
         )
     config = TopicConfig._base_manager.filter(project_id=project_id).first()
-    if held and not (config and config.basic_only) and _credits_used_up(project_id):
+    if not held or (config and config.basic_only):
+        return
+    needed = max(FIRST_SAMPLE, held + BATCH)
+    if _credits_short(project_id, needed):
         raise NotReadAgain(
-            "This month's AI credits for Topics are used up or could not be "
-            "checked, so turning it on would read nothing until there are more."
+            f"Topics holds {held:,} readings of the last {READ_AGAIN_DAYS} days, "
+            f"and reading them again needs AI credits for {needed:,} sessions. "
+            "There are fewer left, or they could not be checked."
         )
 
 
