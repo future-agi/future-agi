@@ -136,6 +136,8 @@ func startGateway(t *testing.T, shutdownTimeout time.Duration, hangWebhook bool)
   host: 127.0.0.1
   port: %d
   shutdown_timeout: %s
+auth:
+  enabled: false
 providers:
   openai:
     base_url: %s
