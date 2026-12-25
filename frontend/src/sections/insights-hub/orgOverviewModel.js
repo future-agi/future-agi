@@ -23,6 +23,16 @@ export function changeText(now, before, { filtered = false } = {}) {
 }
 
 /**
+ * "70% of sessions read": a project whose Topics reads a share of its
+ * sessions by its setting, so its counts are of those. Null when it reads all.
+ */
+export function readShare(row) {
+  const rate = row.coverage_rate;
+  if (row.sessions == null || !Number.isFinite(rate) || rate >= 1) return null;
+  return `${formatPercent(rate)} of ${row.unit_label?.many ?? "sessions"} read`;
+}
+
+/**
  * What All projects shows under its filters, from the full read (`full`)
  * and the counts read sent beside it (`counts`), each a query's state:
  * - the full read, once it is in (it always wins);

@@ -393,7 +393,8 @@ const MAP_DETAIL = {
   want: (one) => `Groups every ${one} by what the user came to do`,
   short: (one, many) =>
     `Groups ${many} by the way the AI fell short; ${many} with no problem are left out`,
-  feel: (one) => `Groups every ${one} by how the user felt at the end`,
+  feel: (one, many) =>
+    `Groups ${many} by the feeling the user showed; ${many} with none are left out`,
 };
 
 /**
@@ -722,10 +723,33 @@ export function otherRow(source, { split = null, basic = false } = {}) {
   };
 }
 
+/**
+ * On How users feel, the sessions in no topic because the user showed no
+ * feeling, as a row of their own after Other. Null on any other grouping, and
+ * when there are none.
+ */
+export function noFeelingRow(source, lensId) {
+  const none = lensId === "feel" ? source?.no_feeling : null;
+  if (!(none?.sessions > 0)) return null;
+  const units = source.unit_label?.many || "sessions";
+  return {
+    id: "no-feeling",
+    name: "Showed no feeling",
+    sessions: none.sessions,
+    share: none.share,
+    tip: `In these ${units} nothing the user wrote showed a feeling, so there is nothing to sort`,
+    outcomes: null,
+    measure: { value: null, previous: null, delta: null },
+    cells: [],
+  };
+}
+
 /** What the Other row holds, for its tooltip. */
 export function otherTip(lensId, units = "sessions") {
   if (lensId === "short")
     return `In these ${units} the AI fell short in a way none of the topics is`;
+  if (lensId === "feel")
+    return `In these ${units} the user showed a feeling that fits none of the topics`;
   return `These ${units} are in none of the topics: not like enough to any of them, or in a hidden one`;
 }
 
@@ -1099,9 +1123,10 @@ const CSV_OUTCOMES = [
   ["unresolved", "Unresolved"],
 ];
 
-/** The list as a CSV: its rows, then Other when the page shows one. */
-export function liveCsv(model, topics, other = null) {
-  const rows = other ? [...topics, other] : topics;
+/** The list as a CSV: its rows, then Other and those who showed no feeling
+ * where the page shows them. */
+export function liveCsv(model, topics, other = null, noFeeling = null) {
+  const rows = [...topics, other, noFeeling].filter(Boolean);
   const { measure, splits = [] } = model;
   const suffix = { pct: " %", usd: " USD", ms: " ms" }[measure.unit] ?? "";
   // Rates in whole percents, as the page shows them (61, not 60.99).

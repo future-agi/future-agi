@@ -218,6 +218,14 @@ describe("Split view", () => {
       expect(rest()).toHaveTextContent(/^No problem, or in no topic/);
     });
 
+    it("say they may have shown no feeling on How users feel", () => {
+      view({
+        breakdown: withRest,
+        lens: { id: "feel", name: "How users feel" },
+      });
+      expect(rest()).toHaveTextContent(/^Showed no feeling, or in no topic/);
+    });
+
     it("are left out while a search is for topics, and when there are none", () => {
       view({ breakdown: withRest, withOther: false });
       expect(rest()).toBeNull();

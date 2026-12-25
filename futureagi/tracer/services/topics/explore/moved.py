@@ -90,6 +90,9 @@ THIS_TOPIC = "This topic"
 # The sessions in none of Where AI falls short's topics: most had no problem,
 # the others fell short in a way none of the topics is.
 NO_PROBLEM = "No problem, or in no topic"
+# Those of How users feel, whose rows show with What users want off: most
+# showed no feeling.
+NO_FEELING = "Showed no feeling, or in no topic"
 OTHER = "Other"
 # A day's start step when the compare window has no label of its own: the
 # same day a week before, as analytics.compare_window names it. Previous 30
@@ -292,19 +295,20 @@ def project_value(project, config, window, unit_ids, measure_id) -> float | None
 
 def _row(key, n, value, measured, info, *, row_lens: str, sub: bool) -> dict:
     if key is None:
-        no_problem = row_lens == SHORT and not sub
+        unsorted = {SHORT: NO_PROBLEM, "feel": NO_FEELING}.get(row_lens)
+        nothing = None if sub else unsorted
         return {
             "key": None,
             "topic_id": None,
-            "name": NO_PROBLEM if no_problem else OTHER,
+            "name": nothing or OTHER,
             "n": n,
             "v": value,
             "measured": measured,
             "hidden": False,
             "sorting": False,
             "expected_handoff": False,
-            "np": no_problem,
-            "is_other": not no_problem,
+            "np": nothing is not None,
+            "is_other": nothing is None,
         }
     info = info or {}
     status = info.get("status") or "active"

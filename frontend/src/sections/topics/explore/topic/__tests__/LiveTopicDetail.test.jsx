@@ -2958,6 +2958,34 @@ describe("live topic conversations", () => {
     });
   });
 
+  // Three sub-topics held 63 of a topic's 90 sessions, and nothing said so.
+  it("says how many of the topic's sessions are in no sub-topic", () => {
+    const sub = (id, sessions) => ({
+      id,
+      name: id,
+      sessions,
+      outcomes: { resolved: sessions },
+      measure: { value: 1 },
+      worse: false,
+    });
+    const card = (sessions, extra = {}) => {
+      cleanup();
+      h.detail.mockReturnValue({
+        data: detail({
+          topic: { sessions },
+          subtopics: [sub("a", 33), sub("b", 16), sub("c", 14)],
+          ...extra,
+        }),
+      });
+      mount();
+      return screen.getByRole("region", { name: "Sub-topics" });
+    };
+    expect(card(90)).toHaveTextContent("27 sessions are in none of them");
+    const runs = { unit_label: { one: "run", many: "runs" } };
+    expect(card(64, runs)).toHaveTextContent("1 run is in none of them");
+    expect(card(63)).not.toHaveTextContent("in none of them");
+  });
+
   it("opens a sub-topic's sessions as Topic › sub-topic, red when worse", () => {
     const TID = "8f3a51c2-0000-4000-8000-000000000001";
     const SID = "8f3a51c2-0000-4000-8000-000000000002";

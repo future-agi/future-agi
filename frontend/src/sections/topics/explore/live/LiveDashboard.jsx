@@ -80,6 +80,7 @@ import {
   rankedHighlights,
   strongChange,
   liveCsv,
+  noFeelingRow,
   otherRow,
   otherTip,
   mapGroupings,
@@ -340,10 +341,10 @@ function countText(config, view) {
   // Both counts compact ("Filtered · 1.3k of 184k sessions"), as the
   // design's count line reads; the filters in words sit in the tooltip.
   if (view.filtered && Number.isFinite(matched) && Number.isFinite(all))
-    return `Filtered · ${compactCount(matched)} of ${units(all)}`;
+    return `Filtered · ${compactCount(matched)} of ${units(all)}${share}`;
   if (view.filtered && view.pending) return "Filtered · Counting…";
   if (!view.filtered && Number.isFinite(all)) return `${units(all)}${share}`;
-  return week && `${week} · last 7 days`;
+  return week && `${week} · last 7 days${share}`;
 }
 
 // The first sort's line: "Sorting the last 30 days · 23% · 8 of 50
@@ -1264,19 +1265,23 @@ function ReadyDashboard({
   );
   // The sessions in none of the topics, as the list's last row; a search is
   // for topics, so it leaves them out. On Where AI falls short a split's own
-  // row holds those with no problem too, so its values are not Other's.
+  // row holds those with no problem too, and on How users feel those who
+  // showed no feeling, so its values are not Other's.
   const other = topicQuery(query)
     ? null
     : otherRow(source, {
-        split: lensId === "short" ? null : breakdown,
+        split: ["short", "feel"].includes(lensId) ? null : breakdown,
         basic,
       });
+  const noFeeling = topicQuery(query) ? null : noFeelingRow(source, lensId);
   // Topics in scope, none with a session: the page says so rather than
-  // list every topic at 0, unless the sessions are all in no topic or had no
-  // problem. Filters that match no session say so too, with or without topic
-  // rows.
+  // list every topic at 0, unless the sessions are all in no topic, had no
+  // problem or showed no feeling. Filters that match no session say so too,
+  // with or without topic rows.
   const uncounted =
-    (source?.other?.sessions ?? 0) + (source?.no_problem?.sessions ?? 0);
+    (source?.other?.sessions ?? 0) +
+    (source?.no_problem?.sessions ?? 0) +
+    (source?.no_feeling?.sessions ?? 0);
   const noSessions =
     (topics.length > 0 && !topics.some((t) => t.sessions > 0) && !uncounted) ||
     (filters.length > 0 && source?.totals?.matched_sessions === 0);
@@ -1629,7 +1634,7 @@ function ReadyDashboard({
       lensId,
       lens?.name,
     );
-    saveCsv(liveCsv(model, shown, other), fileName);
+    saveCsv(liveCsv(model, shown, other, noFeeling), fileName);
     enqueueSnackbar(
       `Exported ${formatCount(shown.length)} topics to ${fileName} in your downloads.`,
       { variant: "success" },
@@ -1981,6 +1986,7 @@ function ReadyDashboard({
               noProblem={
                 !query && lensId === "short" ? source?.no_problem : null
               }
+              noFeeling={noFeeling}
               crossScope={crossable ? crossScope : null}
               projectId={projectId}
               tableSort={tableSort}

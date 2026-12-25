@@ -67,12 +67,15 @@ export function splitRows(breakdown, topics, measure) {
 /**
  * The split's sessions in none of the topics, as one more entry, or null when
  * it has none. It is no topic: it opens nothing and no value of it is called
- * out. On Where AI falls short most of them had no problem.
+ * out. On Where AI falls short most of them had no problem, and on How users
+ * feel most showed no feeling.
  */
 export function restRow(breakdown, lensId, measure) {
   const row = breakdown?.other;
   if (!(row?.sessions > 0)) return null;
-  const name = lensId === "short" ? "No problem, or in no topic" : "Other";
+  let name = "Other";
+  if (lensId === "short") name = "No problem, or in no topic";
+  if (lensId === "feel") name = "Showed no feeling, or in no topic";
   const topic = { id: "other", name, is_other: true };
   return entryOf(row, topic, valuesOf(breakdown), measure);
 }

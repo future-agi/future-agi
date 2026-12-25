@@ -22,6 +22,7 @@ import {
   overviewCall,
   viewMenu,
   newTopicDays,
+  noFeelingRow,
   opensSavedWhy,
   otherRow,
   rankedHighlights,
@@ -491,6 +492,24 @@ describe("live Topics", () => {
     // None of them, or a read that doesn't say: no row.
     expect(otherRow({ other: { sessions: 0 } })).toBeNull();
     expect(otherRow({})).toBeNull();
+  });
+
+  it("names those who showed no feeling in the CSV, after Other", () => {
+    const source = {
+      other: { sessions: 3, label: "Other", share: 0.004, measure: null },
+      no_feeling: { sessions: 778, share: 0.964 },
+    };
+    const none = noFeelingRow(source, "feel");
+    const model = { measure: overview.measure, splits: [] };
+    const lines = liveCsv(model, [], otherRow(source), none).split("\n");
+    expect(lines.slice(1)).toEqual([
+      '"Other",3,0,,,,,,,',
+      '"Showed no feeling",778,96,,,,,,,',
+    ]);
+    // Another grouping, none of them, or a read that doesn't say: no row.
+    expect(noFeelingRow(source, "want")).toBeNull();
+    expect(noFeelingRow({ no_feeling: { sessions: 0 } }, "feel")).toBeNull();
+    expect(noFeelingRow({}, "feel")).toBeNull();
   });
 
   it("calls no change strong that the server can't tell from noise", () => {

@@ -180,6 +180,31 @@ OtherTableRow.propTypes = {
   feel: PropTypes.bool,
 };
 
+/** The sessions that have nothing to sort ({sessions, share}), counted. */
+function NothingToSortTableRow({ name, tip, counted, testId }) {
+  const quiet = { ...right, color: "text.secondary" };
+  return (
+    <TableRow data-testid={testId} sx={{ height: ROW_HEIGHT.default }}>
+      <TableCell>
+        <Tooltip title={tip ?? ""} arrow describeChild placement="top-start">
+          <Typography component="span" variant="s1" color="text.secondary">
+            {name}
+          </Typography>
+        </Tooltip>
+      </TableCell>
+      <TableCell sx={quiet}>{formatCount(counted.sessions)}</TableCell>
+      <TableCell sx={quiet}>{formatPercent(counted.share)}</TableCell>
+      <TableCell colSpan={6} />
+    </TableRow>
+  );
+}
+NothingToSortTableRow.propTypes = {
+  name: PropTypes.string.isRequired,
+  tip: PropTypes.string,
+  counted: PropTypes.object.isRequired,
+  testId: PropTypes.string.isRequired,
+};
+
 export default function LiveTopicTable({
   model,
   topics,
@@ -191,6 +216,7 @@ export default function LiveTopicTable({
   other = null,
   otherNote = "",
   noProblem = null,
+  noFeeling = null,
   sort: heldSort,
   onSort,
   feel = false,
@@ -443,9 +469,9 @@ export default function LiveTopicTable({
               </TableRow>
             );
           })}
-          {/* The sessions in none of the topics, then (where it falls short)
-              those with no problem, so the rows add up to every session, as
-              the bars' last rows do. */}
+          {/* The sessions in none of the topics, then those with no problem
+              (where it falls short) or no feeling shown (how users feel), so
+              the rows add up to every session, as the bars' last rows do. */}
           {other && (
             <OtherTableRow
               row={other}
@@ -456,23 +482,19 @@ export default function LiveTopicTable({
             />
           )}
           {noProblem?.sessions > 0 && (
-            <TableRow
-              data-testid="no-problem-table-row"
-              sx={{ height: ROW_HEIGHT.default }}
-            >
-              <TableCell>
-                <Typography variant="s1" color="text.secondary">
-                  No problem found
-                </Typography>
-              </TableCell>
-              <TableCell sx={{ ...right, color: "text.secondary" }}>
-                {formatCount(noProblem.sessions)}
-              </TableCell>
-              <TableCell sx={{ ...right, color: "text.secondary" }}>
-                {formatPercent(noProblem.share)}
-              </TableCell>
-              <TableCell colSpan={6} />
-            </TableRow>
+            <NothingToSortTableRow
+              testId="no-problem-table-row"
+              name="No problem found"
+              counted={noProblem}
+            />
+          )}
+          {noFeeling && (
+            <NothingToSortTableRow
+              testId="no-feeling-table-row"
+              name={noFeeling.name}
+              tip={noFeeling.tip}
+              counted={noFeeling}
+            />
           )}
         </TableBody>
       </Table>
@@ -492,6 +514,8 @@ LiveTopicTable.propTypes = {
   otherNote: PropTypes.string,
   // Where it falls short: {sessions, share} that went fine.
   noProblem: PropTypes.object,
+  // How users feel: those whose user showed no feeling (noFeelingRow).
+  noFeeling: PropTypes.object,
   // The header sort {key, direction, label} when the page holds it, and
   // where a header click sends the next one.
   sort: PropTypes.object,

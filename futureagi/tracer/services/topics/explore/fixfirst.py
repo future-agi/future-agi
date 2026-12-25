@@ -128,6 +128,9 @@ def lost_of(row: dict) -> tuple[int, int, int]:
 def item_for(row: dict, kind: str, *, unit_many: str) -> dict:
     fix, chip, action = KIND[kind]
     chips = [chip]
+    if kind == "volume" and int(row.get("sessions") or 0) < analytics.MIN_N:
+        # Served as well as the project, and not big: neither chip is true.
+        chips = []
     if "silent_failure" in (row.get("chips") or []):
         chips.append("silent_failure")
         action = {"id": "ask", "label": f"Ask these {unit_many}"}

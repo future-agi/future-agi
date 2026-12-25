@@ -176,6 +176,12 @@ export default function MapCard({
             {`${formatCount(matched)} of ${formatCount(meta.total)} ${many} match the filters · ${weekWords(end)}. The others are faded, and still counted in the number beside each name.`}
           </Typography>
         )}
+        {/* Most users show no feeling: that map draws the few who did. */}
+        {drawable && grouping === "feel" && meta.caption && (
+          <Typography variant="s1" color="text.secondary">
+            {meta.caption}
+          </Typography>
+        )}
         {drawable && meta.filter_note && (
           <Typography variant="s1" color="text.secondary">
             {meta.filter_note}

@@ -1525,6 +1525,11 @@ function ScopedTopic({
       sparkline: entries.map((d) => ({ date: d.date, value: d.sessions })),
     },
   ];
+  // The topic's sessions its sub-topics leave out: the read lists every
+  // sub-topic, over the same days.
+  const inNoSub =
+    topic.sessions -
+    (data.subtopics ?? []).reduce((sum, sub) => sum + sub.sessions, 0);
   const parts = {
     time:
       dailyResolution.length > 1 ? (
@@ -1671,6 +1676,13 @@ function ScopedTopic({
             </Tooltip>
           );
         })}
+        {inNoSub > 0 && (
+          <Box sx={{ ...subtitle, px: 0.5, pt: 0.5 }}>
+            {inNoSub === 1
+              ? `1 ${data.unit_label?.one || "session"} is in none of them`
+              : `${formatCount(inNoSub)} ${units} are in none of them`}
+          </Box>
+        )}
       </Stack>
     ),
     bd: (

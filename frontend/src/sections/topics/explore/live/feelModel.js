@@ -16,18 +16,22 @@ export const FEELINGS = [
   {
     id: "satisfied",
     label: "Satisfied",
-    meaning: "thanked the agent or left happy",
+    meaning: "gave thanks or praise, or said it worked",
   },
-  { id: "neutral", label: "Neutral", meaning: "no clear feeling either way" },
+  {
+    id: "neutral",
+    label: "Neutral",
+    meaning: "nothing they wrote shows a feeling",
+  },
   {
     id: "confused",
     label: "Confused",
-    meaning: "asked what the agent meant, or repeated themselves",
+    meaning: "said they don't follow, or that the answer makes no sense",
   },
   {
     id: "frustrated",
     label: "Frustrated",
-    meaning: "complained, swore, or gave up angry",
+    meaning: "complained, said it is wrong, or asked again in annoyance",
   },
 ];
 const FEELING_COLOURS = {
@@ -41,9 +45,11 @@ export const feelingColour = (theme, id) =>
   FEELING_COLOURS[id](theme.palette.status);
 
 // Who decides how a session ended, the intro of "What the colours mean"
-// for outcomes and feelings alike (overview.js:557).
+// (overview.js:557), and how the user felt: from their own words alone.
 export const colourIntro = (one = "session") =>
   `When a ${one} ends, Topics reads the whole conversation and its tool results and picks one ending. Nobody labels them by hand. Open any conversation to see why it got its colour.`;
+export const feelIntro = (one = "session") =>
+  `When a ${one} ends, Topics reads what the user wrote and picks one feeling from their own words alone. Nobody labels them by hand. Open any conversation to see why it got its colour.`;
 
 // The feel picture's measures, in the design's order (overview.js:2087).
 export const FEEL_SHARES = [
@@ -137,7 +143,7 @@ export function feelHow(
     line = ` The dashed line is the average across ${pool} (${formatPercent(average)} ${word}).`;
   else if (known)
     line = ` Across ${pool}, ${formatPercent(average)} ended ${word}.`;
-  return `Each bar is a kind of request; colour is how the user felt at the end. ${order}.${line} Feelings are read from wording and behaviour, never asked. Click a bar to open that request; click the top bar to open a feeling.`;
+  return `Each bar is a kind of request; colour is how the user felt at the end. ${order}.${line} Feelings are read from the user's own words only; Neutral means they showed none. Click a bar to open that request; click the top bar to open a feeling.`;
 }
 
 /** The share the address asks for, else Frustrated share. */

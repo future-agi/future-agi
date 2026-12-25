@@ -1,5 +1,5 @@
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -751,6 +751,131 @@ describe("live conversation map", () => {
       within(panel).getByRole("heading", { name: "Prompt v2.4 part" }),
     ).toBeInTheDocument();
   });
+
+  // On the first real sessions the only Show me link, clicked after another
+  // group, left 16 of the part's 42 dots on the screen round an empty circle.
+  it.each(["3D", "2D"])(
+    "keeps most of a wide group on the map in %s, click after click",
+    (dim) => {
+      const frame = { width: 1198, height: 457 };
+      const observers = new Set();
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(callback) {
+            this.callback = callback;
+          }
+
+          observe() {
+            observers.add(this.callback);
+          }
+
+          disconnect() {
+            observers.delete(this.callback);
+          }
+        },
+      );
+      // Flights are cuts, so the camera is where it ends at once.
+      vi.stubGlobal("matchMedia", (query) => ({
+        matches: query.includes("reduce"),
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+      const box = (key, value) =>
+        vi.spyOn(HTMLElement.prototype, key, "get").mockImplementation(value);
+      const spies = [
+        box("clientWidth", () => frame.width),
+        box("clientHeight", () => frame.height),
+      ];
+      onTestFinished(() => {
+        spies.forEach((spy) => spy.mockRestore());
+        vi.unstubAllGlobals();
+      });
+      // Forty dots from end to end of the map, and as deep as it is wide.
+      const wide = Array.from({ length: 40 }, (_, i) => ({
+        ...dots("Wide", 1, 0)[0],
+        id: `wide-${i}`,
+        x: 9 * Math.cos(i * 2.4) * Math.sqrt(i / 40),
+        y: 5 * Math.sin(i * 2.4) * Math.sqrt(i / 40),
+        z: 8 * Math.cos(i * 1.7),
+        lobe_id: i % 2 ? "Wide:fail" : null,
+      }));
+      const lobe = { id: "Wide:fail", name: "Broken code", size: 20 };
+      const spread = semanticCloud(
+        {
+          ...payload,
+          meta: {
+            ...payload.meta,
+            highlights: [
+              {
+                id: "h1",
+                kind: "lobe",
+                label: "Wide: failing part",
+                cluster_id: "Wide",
+                lobe_id: "Wide:fail",
+              },
+            ],
+          },
+          clusters: [
+            ...payload.clusters,
+            cluster("Wide", {
+              size: 40,
+              radius: 4,
+              lobes: [{ ...lobe, radius: 4, scattered: true }],
+            }),
+          ],
+          points: [...payload.points, ...wide],
+        },
+        7,
+      );
+      view({ model: spread, shown: spread.groups.map((g) => g.topic) });
+      const narrow = (width) => {
+        frame.width = width;
+        act(() => observers.forEach((resized) => resized()));
+      };
+      const onMap = () => {
+        const all = [...document.querySelectorAll('g[data-kind="topic"]')].map(
+          (group) =>
+            [...group.querySelectorAll("path")].flatMap((path) => [
+              ...(path.getAttribute("d") ?? "").matchAll(
+                /M(-?[\d.]+),(-?[\d.]+)h0\.01/g,
+              ),
+            ]),
+        );
+        const own = all.find((found) => found.length === 40);
+        const inside = own.filter(
+          ([, x, y]) =>
+            Number(x) >= 0 &&
+            Number(x) <= frame.width &&
+            Number(y) >= 0 &&
+            Number(y) <= frame.height,
+        );
+        return inside.length / own.length;
+      };
+      fireEvent.click(screen.getByRole("button", { name: dim }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+      );
+      // Its panel opens beside the map and narrows it.
+      narrow(886);
+      const showMe = { name: "Wide: failing part" };
+      for (let i = 0; i < 3; i += 1) {
+        fireEvent.click(screen.getByRole("button", showMe));
+        expect(onMap()).toBeGreaterThanOrEqual(0.75);
+      }
+      // A map narrowed after the flight frames the group again, until the
+      // person moves it.
+      narrow(560);
+      expect(onMap()).toBeGreaterThanOrEqual(0.75);
+      const map = screen.getByRole("group", { name: "Conversation map" });
+      for (let i = 0; i < 6; i += 1) fireEvent.keyDown(map, { key: "+" });
+      expect(onMap()).toBeLessThan(0.75);
+      narrow(886);
+      expect(onMap()).toBeLessThan(0.75);
+    },
+  );
 
   it("hides Other from ⋯ and keeps 2D after a remount", () => {
     const keep = () =>

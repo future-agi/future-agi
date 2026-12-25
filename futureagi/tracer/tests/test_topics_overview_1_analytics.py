@@ -656,6 +656,32 @@ def test_on_short_other_fell_short_in_a_way_no_topic_is(observe_project):
     assert other["outcomes"] is None and other["measure"] is None
 
 
+def test_on_feel_a_user_who_showed_no_feeling_is_not_other(observe_project):
+    """In no topic there because there is nothing to sort: a row of their
+    own. Other is who showed a feeling no topic holds, and the rows are every
+    session, those the lens holds no row of too."""
+    live(observe_project)
+    angry = topic(observe_project, "Agent ignores feedback", lens="feel")
+    many(observe_project, angry, 2, 1, lens="feel", feeling="frustrated")
+    many(observe_project, None, 5, 3, lens="feel", feeling="neutral")
+    fact(observe_project, None, lens="feel", feeling="")
+    fact(observe_project, None, lens="feel", feeling="confused")
+    # Read in another embedding model, so the lens holds no row of them.
+    fact(observe_project, None, feeling="satisfied")
+    fact(observe_project, None, feeling="neutral")
+    result = overview(observe_project, lens="feel")
+    assert result["no_feeling"] == {"sessions": 7, "share": pytest.approx(7 / 11)}
+    other = result["other"]
+    assert other["sessions"] == 2 and other["share"] == pytest.approx(2 / 11)
+    felt = {"satisfied": 1, "neutral": 0, "confused": 1, "frustrated": 0}
+    assert other["feelings"] == felt
+    # Not told apart from those who showed none: said to be unknown.
+    assert other["outcomes"] is None and other["measure"] is None
+    listed = sum(row["sessions"] for row in result["topics"])
+    assert listed + 7 + 2 == result["totals"]["sessions"] == 11
+    assert overview(observe_project)["no_feeling"] is None
+
+
 def test_a_hidden_topic_counts_under_the_lens_own_other_topic(observe_project):
     """Hide says "Its N sessions now show under Other": with an Other topic
     on the list, a hidden topic's sessions and the unsorted ones count in

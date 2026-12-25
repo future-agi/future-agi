@@ -183,6 +183,8 @@ ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "fro
 
 SIGNAL_KEYS = measures.SIGNALS
 FEELING_KEYS = measures.FEELINGS
+# The feelings a user's words can show; neutral is none.
+FELT = tuple(feeling for feeling in FEELING_KEYS if feeling != "neutral")
 SORTS = ("sessions", "unresolved", "measure", "change", "name", "position")
 
 
@@ -2491,6 +2493,7 @@ def other_row(
     matched: int,
     unplaced: int = 0,
     clean: int = 0,
+    felt: dict | None = None,
 ) -> dict:
     """The window's units in none of the listed topics, as a row beside them,
     so that the rows add up to every unit: unsorted or in a hidden topic
@@ -2501,7 +2504,8 @@ def other_row(
     Where it falls short, most of them had no problem and have a row of their
     own (``clean``): what is left fell short in a way none of the topics is.
     Their outcomes and measure can't be told from the others' here, so the row
-    holds none."""
+    holds none. The same on How users feel, where most of them showed no
+    feeling: the row counts those who showed one (``felt``, ``felt_in_none``)."""
     group = now.get(None) or {}
     units = int(group.get("n") or 0) + unplaced
     row: dict = {
@@ -2517,6 +2521,10 @@ def other_row(
     if lens == "short":
         units = max(0, units - clean)
         return {**row, "sessions": units, "share": _ratio(units, matched) or 0.0}
+    if felt is not None and sum(felt.values()) < units:
+        row.update(sessions=sum(felt.values()), feelings=felt)
+        row["share"] = _ratio(row["sessions"], matched) or 0.0
+        return row
     if group:
         row.update(
             users=int(group["users"]) if group.get("users") is not None else None,
@@ -2526,6 +2534,20 @@ def other_row(
             cost=_cost(group),
         )
     return row
+
+
+def felt_in_none(now: dict, feelings: dict, unplaced: int) -> dict:
+    """Of the units in none of How users feel's topics, those whose words
+    showed a feeling, by feeling: the grouped read's (``topic_aggregates``'
+    None group) and, of the ``unplaced`` the lens holds no row of, what the
+    window's own counts (``feelings``) hold past every group's."""
+    group = now.get(None) or {}
+    felt = {f: int(group.get(f"f_{f}") or 0) for f in FELT}
+    if unplaced:
+        for feeling in FELT:
+            held = sum(int(g.get(f"f_{feeling}") or 0) for g in now.values())
+            felt[feeling] += max(0, int(feelings.get(feeling) or 0) - held)
+    return {f: felt.get(f, 0) for f in FEELING_KEYS}
 
 
 def _lens_sorting(config, lens: str) -> dict | None:
@@ -3145,6 +3167,16 @@ def _overview_body(
     if sorting is None and not any(_is_other(row) for row in rows):
         placed = sum(int(group.get("n") or 0) for group in now.values())
         unplaced = max(0, matched - placed)
+    felt = None
+    no_feeling = None
+    if lens == "feel":
+        # A user who showed no feeling is in no topic because there is nothing
+        # to sort: they have a row of their own, and Other counts the rest, as
+        # on the map (``map_read._felt``).
+        felt = felt_in_none(now, totals["feelings"], unplaced)
+        in_none = int((now.get(None) or {}).get("n") or 0) + unplaced
+        none = max(0, in_none - sum(felt.values()))
+        no_feeling = {"sessions": none, "share": _ratio(none, matched) or 0.0}
     other = other_row(
         lens,
         now,
@@ -3153,6 +3185,7 @@ def _overview_body(
         matched=matched,
         unplaced=unplaced,
         clean=totals["clean"],
+        felt=felt,
     )
     no_problem = None
     if lens == "short":
@@ -3224,6 +3257,7 @@ def _overview_body(
         "topics": rows,
         "other": other,
         "no_problem": no_problem,
+        "no_feeling": no_feeling,
         "feelings": feelings,
         "totals": {
             "sessions": all_units,
@@ -3582,6 +3616,7 @@ def bridge_overview(
             "share": _ratio(len(grouped.get(None, [])), matched) or 0.0,
         },
         "no_problem": None,
+        "no_feeling": None,
         "feelings": None,
         "totals": {
             "sessions": len(facts),

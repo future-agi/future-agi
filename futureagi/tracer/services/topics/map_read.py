@@ -181,7 +181,6 @@ FULL_POINTS = 6000
 FOCUS_NEIGHBOURS = 3
 KICK_SECONDS = 3600
 SUMMARY_CHARS = 160
-SHORT_NAME_CHARS = 28
 EDGE_RMS = 1.6
 RADIUS_RMS = 1.25
 RADIUS_MIN, RADIUS_MAX = 0.6, 4.0
@@ -198,6 +197,9 @@ PARTS_TOP = 3
 GREW = 1.5
 NO_TOOL_SHARE = 0.6
 WANT_MIN_SHARE = 0.01
+# Fewer units than this are too few to call a request's rate bad (as the
+# Topics list judges one, ``analytics.MIN_N``).
+WANT_MIN_UNITS = 30
 ASSIGN_MIN_SIM = {"hash-v1": 0.30, "*": 0.55}
 POINT_FIELDS = (
     "unit_id",
@@ -261,14 +263,6 @@ def plan_dots(
             return spp, q_this, q_last
         index += 1
         spp = SPP_STEPS[index]
-
-
-def short_name(name: str) -> str:
-    name = (name or "").strip()
-    if len(name) <= SHORT_NAME_CHARS:
-        return name
-    cut = name[:SHORT_NAME_CHARS].rsplit(" ", 1)[0].rstrip(" ,·:-")
-    return f"{cut or name[:SHORT_NAME_CHARS]}…"
 
 
 def short_summary(text: str | None, chars: int = SUMMARY_CHARS) -> str:
@@ -1435,16 +1429,22 @@ STANDOUT_DOTS = 6
 STANDOUT_LIFT_CAP = 6.0
 
 
-def _standouts(this_points: list[dict], keys: list[str]) -> dict[str, dict]:
+def _standouts(
+    this_points: list[dict], keys: list[str], *, sessions: bool = True
+) -> dict[str, dict]:
     """cluster_id → the attribute value that stands out most in the group
     against the whole week's dots, ``{key, v, v_label, share}``, for
     the groups that have one (mapdata.js topAttrsOf "more" rows, best score
-    (min(lift, 6) - 1) × share first). One pass over the dots."""
-    label_of: Callable[[str, Any], str] | None
+    (min(lift, 6) - 1) × share first). ``v_label`` says the property with its
+    value (``map_lobes.said_value``); a value it has no words for is passed
+    over. ``sessions``: a dot is a session, whose turn number is its last
+    turn's. One pass over the dots."""
     try:
-        from tracer.services.topics.map_lobes import _value_label as label_of
+        from tracer.services.topics.map_explain import value_key
+        from tracer.services.topics.map_lobes import said_value
     except ImportError:
-        label_of = None
+        return {}
+    raw_of: dict[tuple[str, str], Any] = {}
     weight_all = 0.0
     weight_of: Counter = Counter()
     dots_of: Counter = Counter()
@@ -1464,7 +1464,8 @@ def _standouts(this_points: list[dict], keys: list[str]) -> dict[str, dict]:
             value = attrs.get(key)
             if value is None or isinstance(value, dict | list):
                 continue
-            pair = (key, str(value))
+            pair = (key, value_key(value))
+            raw_of.setdefault(pair, value)
             value_all[pair] += w  # type: ignore[assignment]
             value_of[cid][pair] += w  # type: ignore[assignment]
             dots_with[cid][pair] += 1
@@ -1498,17 +1499,40 @@ def _standouts(this_points: list[dict], keys: list[str]) -> dict[str, dict]:
             ):
                 continue
             score = (min(lift, STANDOUT_LIFT_CAP) - 1) * share
-            if best is None or score > best_score:
-                best, best_score = (pair, share), score
+            if best is not None and score <= best_score:
+                continue
+            # Turns numbered from 0 say one less than how many there were.
+            key = pair[0]
+            from_one = sessions and (key, "0") not in value_all
+            words = said_value(key, raw_of[pair], counts_turns=from_one)
+            if words:
+                best, best_score = (pair, words, share), score
         if best is not None:
-            (key, value), share = best
+            (key, value), words, share = best
             out[cid] = {
                 "key": key,
                 "v": value,
-                "v_label": label_of(key, value) if label_of else value,
+                "v_label": words,
                 "share": round(share, 4),
             }
     return out
+
+
+def _lead_words(lobes: list[dict]) -> str | None:
+    """ "95% in Spanish": the value nearly all of a group carries
+    (``map_lobes``' whole part), with its property; None where it has no such
+    part, or no plain words for it. A part named after a topic of the paired
+    grouping is that topic's name."""
+    whole = next((lobe for lobe in lobes if lobe.get("whole")), None)
+    lead = ((whole or {}).get("top_attrs") or [{}])[0]
+    if not whole or not whole.get("whole_share") or not lead.get("v_label"):
+        return None
+    words = lead["v_label"]
+    if lead.get("key") not in LENS_LABEL:
+        from tracer.services.topics.map_lobes import said_value
+
+        words = said_value(lead.get("key"), lead.get("v"))
+    return f"{_pct(whole['whole_share'])}% {words}" if words else None
 
 
 def answer(
@@ -1528,18 +1552,22 @@ def answer(
         return None
     largest = max(live, key=lambda c: (c["size"], c["id"]))
     named = [c for c in live if c["kind"] not in ("other", "emerging")]
+    more = ""
     if lens == "want":
-        candidates = [c for c in named if c["share"] >= WANT_MIN_SHARE]
+        candidates = [
+            c
+            for c in named
+            if c["share"] >= WANT_MIN_SHARE and c["size"] >= WANT_MIN_UNITS
+        ]
         suggested = sum(1 for c in clusters if c["kind"] == "emerging")
+        more = f" · {suggested} suggested" if suggested else ""
         if candidates:
             worst = max(
                 candidates,
                 key=lambda c: (c["outcome_mix"]["unresolved"] / c["size"], c["size"]),
             )
             bad = f"{_pct(worst['outcome_mix']['unresolved'] / worst['size'])}% unresolved"
-            text = f"{worst['name']} · {bad}"
-            if suggested:
-                text += f" · {suggested} suggested"
+            text = f"{worst['name']} · {bad}{more}"
             return {"text": text, "bad": bad, "cluster_id": worst["id"]}
     elif lens == "short":
         failing = [c for c in named if c.get("lobes")]
@@ -1553,19 +1581,17 @@ def answer(
         # it carries, else the request it mostly came from ("Repeated the
         # same answer · 23% Return an item").
         standout = (standouts or {}).get(pick["id"]) or {}
-        wholes = [lobe for lobe in pick.get("lobes") or [] if lobe.get("whole")]
-        whole: dict = wholes[0] if wholes else {}
-        lead = (whole.get("top_attrs") or [{}])[0]
+        lead = _lead_words(pick.get("lobes") or [])
         if standout.get("v_label") and standout.get("share"):
             bad = f"{_pct(standout['share'])}% {standout['v_label']}"
-        elif lead.get("v_label") and whole.get("whole_share"):
-            bad = f"{_pct(whole['whole_share'])}% {lead['v_label']}"
+        elif lead:
+            bad = lead
         elif pick["links"]:
             link = pick["links"][0]
             bad = f"{_pct(link['share'])}% {link['name']}"
         else:
             bad = f"{_fmt(pick['size'])} {many}"
-        text = f"{pick['short_name'] or pick['name']} · {bad}"
+        text = f"{pick['name']} · {bad}"
         times = pick["size"] / pick["prev_size"] if pick["prev_size"] else 0
         if times >= GREW and not pick["flags"].get("part_before"):
             text += f" · {round(pick['size'] / pick['prev_size'], 1)}x last week"
@@ -1596,7 +1622,7 @@ def answer(
             return {"text": text, "bad": bad, "cluster_id": top["id"]}
     pick = max(named, key=lambda c: c["size"]) if named else largest
     return {
-        "text": f"{pick['short_name'] or pick['name']} · {_fmt(pick['size'])} {many}",
+        "text": f"{pick['name']} · {_fmt(pick['size'])} {many}{more}",
         "bad": None,
         "cluster_id": pick["id"],
     }
@@ -2719,7 +2745,11 @@ def _build(
         meta["matched"] = base.filter(
             started_at__gte=this_start, unit_id__in=list(unit_ids)
         ).count()
-    standouts = _standouts(this_points, keys) if lens == "short" else None
+    standouts = (
+        _standouts(this_points, keys, sessions=unit == "sessions")
+        if lens == "short"
+        else None
+    )
     quiet = (
         _quiet_failures(project, clusters, (this_start, end), resolve)
         if lens == "did"
@@ -2839,8 +2869,8 @@ def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0
     ref = getattr(topic, "origin_ref", None) if topic else None
     ref = ref if isinstance(ref, dict) else {}
     # A short name given when the group was named ("Said done, was pending"),
-    # else the name cut at a word.
-    shortened = str(ref.get("short_name") or "").strip() or short_name(name)
+    # else its name in full, as every grouping's labels and links have it.
+    shortened = str(ref.get("short_name") or "").strip() or name
     since = since_label(seen.of(topic.id), day0, days) if new else None
     return {
         "id": cid,

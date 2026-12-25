@@ -906,6 +906,20 @@ describe("the status line", () => {
     expect(status()).toHaveAccessibleDescription(
       /0 of 184,230 sessions in Past 7D match the filters/,
     );
+    cleanup();
+    // The matches are of the share read, as the count without filters says.
+    setup({
+      entry: `/?cohort=${cohort}`,
+      liveCohorts,
+      config: { coverage_rate: 0.7, coverage: { sessions_sorted: 184230 } },
+    });
+    await waitFor(
+      () =>
+        expect(status()).toHaveTextContent(
+          /^Filtered · 0 of 184k sessions · 70% read$/,
+        ),
+      { timeout: 8000 },
+    );
   });
 
   it("counts the map's matching sessions on the map", async () => {
@@ -1781,9 +1795,69 @@ describe("How users feel, by request", () => {
     );
     const meaning = await screen.findByTestId("feel-legend-meaning");
     expect(meaning).toHaveTextContent(
-      "Satisfied: thanked the agent or left happy.",
+      "Satisfied: gave thanks or praise, or said it worked.",
+    );
+    expect(meaning).toHaveTextContent(
+      "Neutral: nothing they wrote shows a feeling.",
     );
     expect(screen.queryByTestId("ended-badly-meaning")).toBeNull();
+  });
+
+  // The first real run: 778 of 807 users showed no feeling, and the table
+  // called them Other.
+  it("gives who showed no feeling a row of their own in the Table", async () => {
+    const felt = {
+      satisfied: 1,
+      neutral: 0,
+      confused: 0,
+      frustrated: 2,
+    };
+    const none = {
+      ...overviewOf([feelTopic("angry", "Frustrated", 26)], {
+        sessions: 807,
+        matched_sessions: 807,
+      }),
+      other: {
+        ...{ sessions: 3, label: "Other", share: 0.004, feelings: felt },
+        ...{ users: null, outcomes: null, measure: null, cost: null },
+      },
+      no_feeling: { sessions: 778, share: 0.964 },
+      feelings: { satisfied: 1, neutral: 778, confused: 0, frustrated: 28 },
+    };
+    serve({ overview: () => ok(none) });
+    setup({ entry: "/?lens=feel&view=table", config: feelConfig });
+    const row = await screen.findByTestId("no-feeling-table-row", undefined, {
+      timeout: 8000,
+    });
+    const texts = (from) =>
+      within(from)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent)
+        .slice(0, 3);
+    expect(texts(row)).toEqual(["Showed no feeling", "778", "96%"]);
+    const other = screen.getByTestId("other-table-row");
+    expect(texts(other).slice(0, 2)).toEqual(["Other", "3"]);
+    fireEvent.mouseOver(within(other).getByText("Other"));
+    expect(
+      await screen.findByText(
+        "In these sessions the user showed a feeling that fits none of the topics",
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+    // Nobody showed one: the sessions are there, and the page says so.
+    const topic = { ...feelTopic("angry", "Frustrated", 0), outcomes: null };
+    serve({
+      overview: () =>
+        ok({ ...none, topics: [topic], other: { ...none.other, sessions: 0 } }),
+    });
+    setup({ entry: "/?lens=feel&view=table", config: feelConfig });
+    expect(
+      await screen.findByTestId("no-feeling-table-row", undefined, {
+        timeout: 8000,
+      }),
+    ).toBeVisible();
+    expect(screen.queryByTestId("other-table-row")).toBeNull();
+    expect(screen.queryByText("No sessions in this period")).toBeNull();
   });
 
   it("draws every session by feeling, then each request split by feeling with its share", async () => {
@@ -1800,7 +1874,7 @@ describe("How users feel, by request", () => {
     });
     // 10 points above the 20% average.
     expect(within(refunds).getByTestId("feel-call-out")).toHaveTextContent(
-      "↑10",
+      "+10 vs avg",
     );
     const track = within(picture).getByRole("link", {
       name: "Track an order: 10% frustrated",
@@ -1962,13 +2036,13 @@ describe("How users feel, by request", () => {
     fireEvent.click(
       within(picture).getByRole("button", { name: "What the colours mean" }),
     );
-    // In the design's words (overview.js:554-557).
+    // A feeling is read from the user's own words, and said so.
     const meaning = await screen.findByTestId("feel-legend-meaning");
     expect(meaning).toHaveTextContent(
-      "Topics reads the whole conversation and its tool results and picks one ending.",
+      "Topics reads what the user wrote and picks one feeling from their own words alone.",
     );
     expect(meaning).toHaveTextContent(
-      "Frustrated: complained, swore, or gave up angry.",
+      "Frustrated: complained, said it is wrong, or asked again in annoyance.",
     );
     expect(meaning).not.toHaveTextContent("Ended badly");
     expect(meaning).not.toHaveTextContent("Resolved");

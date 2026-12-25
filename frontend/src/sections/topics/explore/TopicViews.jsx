@@ -189,15 +189,15 @@ OtherRow.propTypes = {
 };
 
 /**
- * Under the bars of Where AI falls short: the sessions with no problem,
- * a hatched grey bar on the same scale ("No problem · 72%").
+ * Under the bars: the sessions that have nothing to sort, a hatched grey bar
+ * on the same scale. Where AI falls short, those with no problem ("No
+ * problem · 72%"); on How users feel, those whose user showed no feeling.
  */
-function NoProblemRow({ noProblem, max, units, grid }) {
-  const tip = `These ${units} went fine, so they are not on this tab`;
+function NothingToSortRow({ name, tip, counted, max, grid, testId }) {
   return (
     <Tooltip title={tip} arrow describeChild placement="top-start">
       <Box
-        data-testid="no-problem-row"
+        data-testid={testId}
         sx={{
           ...grid,
           py: 1,
@@ -208,14 +208,16 @@ function NoProblemRow({ noProblem, max, units, grid }) {
           borderColor: "divider",
         }}
       >
-        <span>No problem · {formatPercent(noProblem.share)}</span>
-        <Box sx={right}>{compactCount(noProblem.sessions)}</Box>
+        <span>
+          {name} · {formatPercent(counted.share)}
+        </span>
+        <Box sx={right}>{compactCount(counted.sessions)}</Box>
         <Box className="topic-bar">
           <Box
             sx={{
               height: 12,
               borderRadius: "3px",
-              width: `${Math.min(100, (100 * noProblem.sessions) / (max || 1))}%`,
+              width: `${Math.min(100, (100 * counted.sessions) / (max || 1))}%`,
               backgroundImage: stripes,
             }}
           />
@@ -225,11 +227,14 @@ function NoProblemRow({ noProblem, max, units, grid }) {
     </Tooltip>
   );
 }
-NoProblemRow.propTypes = {
-  noProblem: PropTypes.object.isRequired,
+NothingToSortRow.propTypes = {
+  name: PropTypes.string.isRequired,
+  tip: PropTypes.string.isRequired,
+  // {sessions, share} of them.
+  counted: PropTypes.object.isRequired,
   max: PropTypes.number,
-  units: PropTypes.string,
   grid: PropTypes.object.isRequired,
+  testId: PropTypes.string.isRequired,
 };
 
 /**
@@ -355,6 +360,7 @@ function TopicGrid({
   other = null,
   otherNote = "",
   noProblem = null,
+  noFeeling = null,
   tableSort,
   onTableSort,
   feel = false,
@@ -450,6 +456,7 @@ function TopicGrid({
         other={other}
         otherNote={otherNote}
         noProblem={noProblem}
+        noFeeling={noFeeling}
         sort={tableSort}
         onSort={onTableSort}
         feel={feel}
@@ -819,10 +826,22 @@ function TopicGrid({
           />
         )}
         {!empty && bars && live && noProblem?.sessions > 0 && (
-          <NoProblemRow
-            noProblem={noProblem}
+          <NothingToSortRow
+            testId="no-problem-row"
+            name="No problem"
+            tip={`These ${model.unit_label?.many || "sessions"} went fine, so they are not on this tab`}
+            counted={noProblem}
             max={max}
-            units={model.unit_label?.many || "sessions"}
+            grid={grid}
+          />
+        )}
+        {!empty && bars && live && noFeeling && (
+          <NothingToSortRow
+            testId="no-feeling-row"
+            name={noFeeling.name}
+            tip={noFeeling.tip}
+            counted={noFeeling}
+            max={max}
             grid={grid}
           />
         )}
@@ -848,6 +867,8 @@ TopicGrid.propTypes = {
   // Where AI falls short: {sessions, share} with no problem, drawn under
   // the bars.
   noProblem: PropTypes.object,
+  // How users feel: those whose user showed no feeling (noFeelingRow).
+  noFeeling: PropTypes.object,
   // Live Table: the header sort ({key, direction, label}) the page holds,
   // so its Sort button names it, and where a header click sends it.
   tableSort: PropTypes.object,

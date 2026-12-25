@@ -18,6 +18,7 @@ in the paired lens.
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -74,6 +75,14 @@ KEY_LABEL = {
     "provider": "Provider",
     "environment": "Environment",
 }
+# Values that say nothing was recorded, a text too long to name a value by,
+# and a number or text that is an id or a time (``said_value``).
+SAYS_NOTHING = frozenset(
+    {"", "-", "n/a", "nil", "none", "not set", "null", OTHER, "undefined", "unknown"}
+)
+SAID_CHARS = 40
+SAID_NUMBER = 1_000_000_000
+_ID_LIKE = re.compile(r"[0-9a-fA-F-]{16,}|\d{10,}")
 
 REGIONS = ("worked", "failed_quietly", "loops", "dead_ends", "hand_over")
 BEHAVIOUR_ORDER = ("failed_quietly", "dead_ends", "loops", "hand_over")
@@ -168,6 +177,47 @@ def _value_label(key: str, value) -> str:
     if key.startswith("annotation."):
         return f"{key[len('annotation.') :]}: {value}"
     return str(value)
+
+
+def said_value(key: str, value, *, counts_turns: bool = False) -> str | None:
+    """A value with its property in words, as it reads after a share: "63% in
+    Spanish", "40% on gpt-4o", "71% Prompt v2.4", "55% with retries: 3", "20%
+    with returning customer: no". A session's own turn number is the turn it
+    ended on (``counts_turns``: numbered from 1). None where no plain words
+    fit: nothing recorded ("", "unknown"), a long text, an id or a time."""
+    key = str(key)
+    label = _key_label(key)
+    word = (label[:1].lower() + label[1:]).removeprefix("is ")
+    if not any(letter.isalpha() for letter in word):
+        return None
+    tail = key.rsplit(".", 1)[-1]
+    if isinstance(value, bool):
+        return f"with {word}: {'yes' if value else 'no'}"
+    if isinstance(value, int | float):
+        if abs(value) >= SAID_NUMBER:
+            return None
+        number = int(value) if float(value).is_integer() else round(value, 2)
+        if counts_turns and tail == "turn_number" and value >= 1:
+            return f"ended after {'one turn' if number == 1 else f'{number} turns'}"
+        return f"with {word}: {number}"
+    text = " ".join(str(value).split())
+    if text.casefold() in SAYS_NOTHING or len(text) > SAID_CHARS:
+        return None
+    if _ID_LIKE.fullmatch(text):
+        return None
+    if key == "environment":
+        return f"in {text}"
+    if not key.startswith("annotation.") and _value_label(key, text) != text:
+        return _value_label(key, text)
+    if tail == "model":
+        return f"on {text}"
+    # A name ("Spanish"), not a code ("es", "pt-BR").
+    if tail == "language" and len(text) > 3 and text[:4].isalpha():
+        return f"in {text}"
+    if tail in ("country", "city"):
+        return f"from {text}"
+    text = {"true": "yes", "false": "no"}.get(text.casefold(), text)
+    return f"with {word}: {text}"
 
 
 def _part_name(key: str, value) -> str:

@@ -1256,7 +1256,7 @@ def _cards_body(
             "silent",
             tid,
             (rate - base) * n_of(tid),
-            title=f"{row['name']}: no errors logged",
+            title=f"{row['name']}: users struggle, no error logged",
             tooltip=(
                 f"{_pct(rate)} of users {SIGNAL_WORDS[signal]} ({_pct(base)} overall). "
                 "Error Feed shows nothing."

@@ -202,6 +202,23 @@ describe("the map's Explore card", () => {
     expect(screen.getByText(note)).toBeVisible();
   });
 
+  // The card said "29 sessions" on a page of 807.
+  it("says how many showed no feeling, on How users feel", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    const caption = "778 of 807 sessions showed no feeling, not drawn";
+    reads.map = {
+      data: { ...payload, meta: { ...payload.meta, lens: "feel", caption } },
+      isLoading: false,
+      isError: false,
+    };
+    card({ lens: "feel" });
+    expect(screen.getByText(caption)).toBeVisible();
+    cleanup();
+    // Another grouping's caption belongs to the full map.
+    card({ lens: "want" });
+    expect(screen.queryByText(caption)).toBeNull();
+  });
+
   it("names its seven days where the page shows another period", () => {
     vi.stubGlobal("IntersectionObserver", OnScreen);
     reads.map = { data: payload, isLoading: false, isError: false };
@@ -241,7 +258,7 @@ describe("the map's Explore card", () => {
     expect(items.map((item) => item.textContent)).toEqual([
       "What users wantEvery session, grouped by what the user came to do",
       "Where AI falls shortOnly sessions where something went wrong",
-      "How users feelEvery session, grouped by how the user felt at the end",
+      "How users feelOnly sessions where the user showed a feeling",
       "What the AI didEvery session, grouped by the agent's own steps: tools, retries, hand-oversNew",
     ]);
     reads.map = {

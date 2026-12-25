@@ -282,6 +282,34 @@ describe("live topics table", () => {
     expect(none).toHaveTextContent("52k");
   });
 
+  it("puts who showed no feeling under How users feel", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>
+          <Results
+            topics={topics}
+            model={{ measure, splits: [], source: "live" }}
+            view="bars"
+            lens={{ id: "feel", name: "How users feel" }}
+            topicPath={(t) => `/topics/${t.id}`}
+            onOpen={vi.fn()}
+            handoffs={{ live: true, busy: false, whyOn: false }}
+            noFeeling={{
+              name: "Showed no feeling",
+              tip: "Nothing to sort",
+              sessions: 52000,
+              share: 0.72,
+            }}
+          />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    const none = screen.getByTestId("no-feeling-row");
+    expect(none).toHaveTextContent("Showed no feeling · 72%");
+    expect(none).toHaveTextContent("52k");
+    expect(screen.queryByTestId("no-problem-row")).toBeNull();
+  });
+
   it("adds the No problem found row to the table, so the rows add up", () => {
     render(
       <ThemeProvider theme={theme}>
@@ -685,13 +713,16 @@ describe("live topics table", () => {
       fireEvent.click(key);
       const meaning = await screen.findByTestId("feel-legend-meaning");
       expect(meaning).toHaveTextContent(
-        "When a session ends, Topics reads the whole conversation and its tool results and picks one ending.",
+        "When a session ends, Topics reads what the user wrote and picks one feeling from their own words alone.",
       );
       expect(meaning).toHaveTextContent(
-        "Satisfied: thanked the agent or left happy.",
+        "Satisfied: gave thanks or praise, or said it worked.",
       );
       expect(meaning).toHaveTextContent(
-        "Frustrated: complained, swore, or gave up angry.",
+        "Neutral: nothing they wrote shows a feeling.",
+      );
+      expect(meaning).toHaveTextContent(
+        "Frustrated: complained, said it is wrong, or asked again in annoyance.",
       );
       expect(meaning).not.toHaveTextContent("Resolved");
       expect(screen.queryByTestId("ended-badly-meaning")).toBeNull();

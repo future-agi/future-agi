@@ -362,7 +362,8 @@ export default function LiveFeelView({
                         color: "status.danger.fg",
                       }}
                     >
-                      {`${share.feeling === "satisfied" ? "↓" : "↑"}${row.callOut}`}
+                      {/* No arrow: those are changes since last week. */}
+                      {`${share.feeling === "satisfied" ? "−" : "+"}${row.callOut} vs avg`}
                     </Box>
                   </Tooltip>
                 )}

@@ -165,6 +165,14 @@ describe("the feel picture's sort and heading", () => {
     expect(feelHow(FRUSTRATED, "name", 0.13)).toContain("A to Z.");
   });
 
+  it("says a feeling comes from the user's words and Neutral is none", () => {
+    const how = feelHow(FRUSTRATED, "measure", 0.13);
+    expect(how).toContain(
+      "Feelings are read from the user's own words only; Neutral means they showed none.",
+    );
+    expect(how).not.toContain("behaviour");
+  });
+
   it("names the sessions an average is of when some have no feeling", () => {
     expect(feelPool(506, 506, "calls")).toEqual({
       label: "All 506 calls",

@@ -23,7 +23,6 @@ from tracer.services.topics.map_read import (
     plan_dots,
     quota,
     sessions_per_point,
-    short_name,
 )
 
 NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
@@ -76,14 +75,6 @@ def test_a_small_read_caps_its_dots_past_the_last_step():
     assert sum(last.values()) < sum(q_last.values())
     # Within the room, the quotas stay as they are.
     assert _cap_quotas({"a": 5}, {"a": 2}, 100) == ({"a": 5}, {"a": 2})
-
-
-def test_short_names_cut_at_a_word():
-    assert short_name("Refund status") == "Refund status"
-    cut = short_name("Asked about the refund status of an order placed abroad")
-    assert cut.endswith("…")
-    assert len(cut) <= 29
-    assert not cut[:-1].endswith(" ")
 
 
 def _c(
@@ -177,6 +168,16 @@ def test_the_want_answer_names_the_worst_topic():
         "bad": "34% unresolved",
         "cluster_id": "refund",
     }
+    # 7 of 23 are too few to call bad: the worst of those with enough is
+    # named, and with none of them only the biggest.
+    few = _c("access", 23, share=0.03)
+    few["outcome_mix"].update(resolved=16, unresolved=7)
+    assert answer("want", [*clusters, few], UNITS) == result
+    assert answer("want", [few], UNITS) == {
+        "text": "Access · 23 sessions",
+        "bad": None,
+        "cluster_id": "access",
+    }
 
 
 def test_the_short_answer_prefers_a_failing_part_and_growth():
@@ -209,8 +210,22 @@ def test_the_short_answer_names_the_value_nearly_all_of_it_carries():
     }
     clusters = [_c("misheard", 100, share=0.2, lobes=[whole])]
     result = answer("short", clusters, UNITS)
-    assert result["text"] == "Misheard · 95% Spanish"
-    assert result["bad"] == "95% Spanish"
+    assert result["text"] == "Misheard · 95% in Spanish"
+    assert result["bad"] == "95% in Spanish"
+    # A part named after a request is that request's name.
+    whole["top_attrs"] = [{"key": "want", "v": "x", "v_label": "Refund status"}]
+    assert answer("short", clusters, UNITS)["bad"] == "95% Refund status"
+    # A value no plain words fit is left out: the line counts the group.
+    whole["top_attrs"] = [{"key": "channel", "v": "unknown", "v_label": "unknown"}]
+    assert answer("short", clusters, UNITS)["bad"] == "100 sessions"
+
+
+def test_the_answer_writes_a_long_name_in_full():
+    name = "Ignored Explicit Instructions and Constraints"
+    group = _c("ignored", 139, share=0.36)
+    group.update(name=name, short_name="Ignored instructions")
+    assert answer("short", [group], UNITS)["text"] == f"{name} · 139 sessions"
+    assert answer("did", [group], UNITS)["text"] == f"{name} · 139 sessions"
 
 
 def test_the_short_answer_leads_with_the_groups_stand_out_value():
@@ -246,6 +261,55 @@ def test_a_stand_out_value_is_one_clearly_more_common_in_the_group():
     assert set(found) == {"loop"}
     assert found["loop"]["v"] == "v2.4"
     assert found["loop"]["share"] == 0.9
+
+
+@pytest.mark.parametrize(
+    "key, value, other, sessions, words",
+    [
+        ("turn_number", 1, 4, True, "ended after one turn"),
+        ("turn_number", 3.0, 1, True, "ended after 3 turns"),
+        # Turns numbered from 0, and a run's own place in its conversation.
+        ("turn_number", 1, 0, True, "with turn number: 1"),
+        ("turn_number", 1, 4, False, "with turn number: 1"),
+        ("shop.returning_customer", True, False, True, "with returning customer: yes"),
+        ("shop.returning_customer", False, True, True, "with returning customer: no"),
+        ("language", "English", "Spanish", True, "in English"),
+        ("prompt_version", "v2.4", "v2.3", True, "Prompt v2.4"),
+    ],
+)
+def test_a_stand_out_value_is_said_with_its_property(
+    key, value, other, sessions, words
+):
+    def dot(cid, held, i):
+        return {"id": f"{cid}{i}", "cluster_id": cid, "attrs": {key: held}}
+
+    dots = [dot("loop", value if i < 18 else other, i) for i in range(20)]
+    dots += [dot("even", value if i < 54 else other, i) for i in range(180)]
+    found = map_read._standouts(dots, [key], sessions=sessions)
+    assert found["loop"]["v_label"] == words
+    result = answer("short", [_c("loop", 20)], UNITS, found)
+    assert result["text"] == f"Loop · 90% {words}"
+
+
+def test_a_value_with_no_plain_words_never_leads():
+    """A blank stands out most in the group; the language, with less of a
+    lead, is said instead, and with nothing else to say no value is."""
+
+    def dot(cid, blank, language, i):
+        attrs = {"channel": blank, "language": language}
+        return {"id": f"{cid}{i}", "cluster_id": cid, "attrs": attrs}
+
+    dots = [
+        dot("loop", "" if i < 19 else "web", "Spanish" if i < 15 else "English", i)
+        for i in range(20)
+    ]
+    dots += [
+        dot("even", "" if i < 9 else "web", "Spanish" if i < 45 else "English", i)
+        for i in range(180)
+    ]
+    found = map_read._standouts(dots, ["channel", "language"])
+    assert found["loop"]["v_label"] == "in Spanish"
+    assert "loop" not in map_read._standouts(dots, ["channel"])
 
 
 def test_the_feel_answer_names_the_largest_feeling_and_its_top_request():
@@ -775,6 +839,7 @@ def test_a_user_who_showed_no_feeling_is_not_drawn_as_other(live_project):
     """Most users show no feeling in their words and are in no topic because
     of it. The map draws those who did, and says how many it leaves out; a
     feeling's share stays of every session."""
+    from tracer.services.topics import analytics
     from tracer.tests._topics import topic
 
     frustrated = topic(live_project, "Ignored what I said", lens="feel")
@@ -800,9 +865,56 @@ def test_a_user_who_showed_no_feeling_is_not_drawn_as_other(live_project):
     assert meta["caption"] == "14 of 20 sessions showed no feeling, not drawn"
     held = next(c for c in result["clusters"] if c["id"] == str(frustrated.id))
     assert held["share"] == 0.2
+    # As the Topics list counts them.
+    listed = analytics.overview(
+        live_project,
+        "feel",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+    )
+    assert (listed["no_feeling"]["sessions"], listed["other"]["sessions"]) == (14, 2)
     # A filter matches among what is drawn.
     matched = model_for(live_project, "feel", unit_ids={"f-000", "s-000", "n-000"})
     assert matched["meta"]["matched"] == 2
+
+
+@pytest.mark.django_db
+def test_what_the_ai_did_writes_its_names_in_full(live_project):
+    """On the map and in its Show me links, as What users want does, unless a
+    group was given a short name of its own."""
+    from tracer.tests._topics import topic
+
+    long = "Declined or Redirected the Request"
+    declined = topic(live_project, long, lens="did")
+    said_done = topic(
+        live_project,
+        "Said done while the tool said pending",
+        lens="did",
+        origin_ref={"short_name": "Said done, was pending"},
+    )
+    layout(live_project, "did")
+    group(
+        live_project,
+        "did",
+        declined,
+        12,
+        prefix="d",
+        outcomes=("unresolved",),
+        no_tool=True,
+    )
+    group(live_project, "did", said_done, 8, prefix="s", centre=(5.0, 5.0))
+
+    result = model_for(live_project, "did")
+
+    names = {c["name"]: c["short_name"] for c in result["clusters"]}
+    assert names[long] == long
+    given = "Said done, was pending"
+    assert names["Said done while the tool said pending"] == given
+    assert [link["label"] for link in result["meta"]["highlights"]] == [long]
 
 
 @pytest.mark.django_db
