@@ -12,7 +12,7 @@ from omega_hub import conf, reserved
 from omega_hub.errors import HubError
 from omega_hub.models import CheckJob, Entry, Publisher, Submission
 from omega_hub.services import audit, refs, storage, storage_provision
-from omega_hub.services.states import REPLACEABLE, move
+from omega_hub.services.states import ANSWERED, REPLACEABLE, move
 
 MAX_RAW_BYTES = 2 * 1024 * 1024
 MAX_OPEN_CHECKS = 3
@@ -205,13 +205,28 @@ def receive(
 
 
 @transaction.atomic
-def withdraw(user, submission: Submission) -> Submission:
+def withdraw(user, submission: Submission, seen: object = None) -> Submission:
+    """`seen` is the state on the page that the person decided on. An answer that came since then is
+    not withdrawn unread: its reason and its notes leave the page with the upload."""
     from omega_hub.permissions import can_act_for_publisher
 
+    # Read again and held, as a decision does it, so that only one of the two goes through.
+    submission = (
+        Submission.objects.select_for_update(of=("self",))
+        .select_related("publisher", "submitted_by")
+        .get(pk=submission.pk)
+    )
     if submission.submitted_by_id != user.pk and not can_act_for_publisher(
         user, submission.publisher
     ):
         raise HubError("OMEGA_HUB_NOT_PUBLISHER_OWNER", 403)
+    if seen and seen != submission.status and submission.status in ANSWERED:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "This upload has an answer that you have not seen yet. "
+            "Read what the page says now before you withdraw it.",
+        )
     move(submission, Submission.Status.WITHDRAWN, reason="Withdrawn.")
     submission.check_jobs.filter(
         status__in=(CheckJob.Status.QUEUED, CheckJob.Status.RUNNING)

@@ -901,7 +901,7 @@ paths:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/submissions/{submissionId}/withdraw:
     post:
-      summary: Withdraw (received, checking, in_review or check_error)
+      summary: Withdraw an upload that is not approved, rejected or replaced
       tags:
         - publishing
       security:
@@ -916,6 +916,16 @@ paths:
                 type: object
         default:
           $ref: "#/components/responses/Error"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seenStatus:
+                  type: string
+                  description: The state the person saw; 409 when checks failed or changes were asked for since then
       parameters:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/entries/{publisher}/{name}/like:
