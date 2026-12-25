@@ -356,13 +356,33 @@ describe("Tracing", () => {
   ])(
     "says that personal data in the traces is replaced, and whom to ask: %s",
     async (change, shown) => {
-      await openPage(ruled({ content: true, masked: true, change }), "settings");
+      const kinds = ["email", "phone", "card", "api-key"];
+      await openPage(
+        ruled({ content: true, masked: true, kinds, change }),
+        "settings",
+      );
       expect(screen.getByTestId("tracing-rule").textContent).toBe(
-        `Email addresses, phone numbers, card numbers and API keys in traces are replaced before they are sent, for example with [email].${shown && ` ${shown}`}`,
+        `In traces, email addresses, phone numbers, card numbers and API keys are replaced before they are sent, for example with [email].${shown && ` ${shown}`}`,
       );
       expect(screen.getByRole("checkbox", { name: CONTENT })).toBeEnabled();
     },
   );
+
+  it.each([
+    [["card"], "In traces, card numbers are replaced", "with [card]."],
+    [
+      ["phone", "own"],
+      "In traces, phone numbers and what this server's own rules find are replaced",
+      "with [phone].",
+    ],
+    [["own"], "what this server's own rules find is replaced", "[masked]."],
+    [undefined, "Personal data that the server finds in traces", "are sent."],
+  ])("names only what is replaced: %s", async (kinds, begins, ends) => {
+    await openPage(ruled({ content: true, masked: true, kinds }), "settings");
+    const text = screen.getByTestId("tracing-rule").textContent;
+    expect(text).toContain(begins);
+    expect(text.endsWith(ends)).toBe(true);
+  });
 
   it.each([
     [

@@ -103,8 +103,28 @@ export function traceTargetText(deployment) {
 
 const TEXTS_KEPT_OUT =
   "What was asked and answered is kept out of this workspace's traces, whatever you choose here. They show the steps, their names, times and token counts.";
-const TEXTS_MASKED =
-  "Email addresses, phone numbers, card numbers and API keys in traces are replaced before they are sent, for example with [email].";
+const MASKED_KINDS = {
+  email: "email addresses",
+  phone: "phone numbers",
+  card: "card numbers",
+  "api-key": "API keys",
+  own: "what this server's own rules find",
+};
+
+/** What is replaced in the traces: only the kinds that the server names. */
+function maskedText(kinds) {
+  const known = (Array.isArray(kinds) ? kinds : []).filter(
+    (kind) => MASKED_KINDS[kind],
+  );
+  if (!known.length)
+    return "Personal data that the server finds in traces is replaced before they are sent.";
+  const words = known.map((kind) => MASKED_KINDS[kind]);
+  const last = words.pop();
+  const what = words.length ? `${words.join(", ")} and ${last}` : last;
+  const verb = known.length === 1 && known[0] === "own" ? "is" : "are";
+  const label = known[0] === "own" ? "[masked]" : `[${known[0]}]`;
+  return `In traces, ${what} ${verb} replaced before they are sent, for example with ${label}.`;
+}
 
 /**
  * What the server lets pass of this workspace's traces, whatever the setting of
@@ -122,7 +142,7 @@ export function traceRuleOf(deployment) {
       : "";
   return {
     noContent,
-    text: `${noContent ? TEXTS_KEPT_OUT : TEXTS_MASKED}${change}`,
+    text: `${noContent ? TEXTS_KEPT_OUT : maskedText(rule.kinds)}${change}`,
   };
 }
 
