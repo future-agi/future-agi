@@ -353,6 +353,32 @@ def test_answer_barely_moved_under_one_and_a_half_points():
     assert out["text"] == "Resolution ↓0.8 · barely moved · Cancel subscription"
 
 
+def test_answer_names_only_topics_that_moved_the_number_its_way():
+    """A topic that rose is not named as what the fall came from, however
+    large its step."""
+
+    def text(*steps, start=0.381, end=0.343):
+        out = moved.answer_for(
+            "compare",
+            named(*steps),
+            start,
+            end,
+            label="Resolution rate",
+            unit="pct",
+            hib=True,
+        )
+        return out["text"]
+
+    steps = (("Essays", 5.2), ("Code", -5.0), ("Explanations", -4.6), ("Drafts", 3.9))
+    assert text(*steps) == "Resolution ↓3.8 · Code + Explanations"
+    assert text(*steps, start=0.343, end=0.381) == "Resolution ↑3.8 · Essays + Drafts"
+    # Only the small steps folded away went its way: none to name.
+    assert text(("Essays", 5.2)) == "Resolution ↓3.8"
+    assert text(("Essays", 5.2), ("Code", -0.3), end=0.375) == (
+        "Resolution ↓0.6 · barely moved · Code"
+    )
+
+
 def test_answer_drops_the_second_name_past_eight_words():
     out = moved.answer_for(
         "compare",

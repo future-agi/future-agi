@@ -779,13 +779,15 @@ def answer_for(
         return {"text": text, "value": d, "tone": tone}
 
     noun = re.sub(r"\s+rate$", "", label, flags=re.IGNORECASE)
-    t1 = named[0]["name"] if named else None
-    t2 = named[1]["name"] if len(named) > 1 else None
+    # Only a topic that moved the number the way it went is named beside it:
+    # one that went the other way held it back.
+    drove = [s for s in named if d * s["value"] > 0]
+    t1 = drove[0]["name"] if drove else None
+    t2 = drove[1]["name"] if len(drove) > 1 else None
     if t1 and t2 and _words(f"{noun} {t1} {t2}") > 8:
         t2 = None
     if d == 0:
-        text = f"{noun} · no change" + (f" · {t1}" if t1 else "")
-        return {"text": text, "value": 0.0, "tone": "neutral"}
+        return {"text": f"{noun} · no change", "value": 0.0, "tone": "neutral"}
     glyph = _delta_text(d, unit)
     if unit == "pct" and abs(d) * 100 < 1.5:
         text = f"{noun} {glyph} · barely moved" + (f" · {t1}" if t1 else "")
