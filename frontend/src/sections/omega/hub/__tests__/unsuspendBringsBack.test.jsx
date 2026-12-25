@@ -23,8 +23,8 @@ const maker = (removedBySuspension, tooLateToBringBack = []) => ({
 });
 const posted = () => calls.find((call) => call.method === "post")?.data;
 
-async function pressUnsuspend(names, tooLate) {
-  let current = maker(names, tooLate);
+async function pressUnsuspend(names, tooLate, blockedFromComingBack) {
+  let current = { ...maker(names, tooLate), blockedFromComingBack };
   respond([
     ["get", "/omega-hub/v1/me", me],
     ["get", BASE, () => [current]],
@@ -65,6 +65,24 @@ describe("Suspend", () => {
 });
 
 describe("Unsuspend", () => {
+  it.each([
+    [["first-agent"], ["notes-plugin"], true],
+    [[], ["notes-plugin"], undefined],
+  ])(
+    "names an entry whose files are blocked, beside %j",
+    async (names, blocked, asked) => {
+      await pressUnsuspend(names, [], blocked);
+      const box = await screen.findByRole("dialog");
+      expect(box).toHaveTextContent(
+        "One entry stays removed, because its files are on the blocklist: notes-plugin. Lift the block first, or restore it on its page later.",
+      );
+      expect(within(box).queryAllByRole("checkbox")).toHaveLength(names.length);
+      fireEvent.click(within(box).getByRole("button", { name: /Unsuspend/ }));
+      await waitFor(() => expect(posted()).toBeDefined());
+      expect(posted().restoreEntries).toBe(asked);
+    },
+  );
+
   it("names the removed entries and brings them back by default", async () => {
     await pressUnsuspend(["first-agent", "notes-plugin"]);
     const box = await screen.findByRole("dialog");

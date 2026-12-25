@@ -317,14 +317,19 @@ class ReviewPublishersView(MaintainerView):
     @staticmethod
     def _row(publisher) -> dict:
         removed = moderation.removed_by_suspension(publisher)
-        names = [moderation.called(entry, publisher) for entry in removed]
+        blocked = blocklist.blocked_besides(removed)
+        names = [
+            (moderation.called(entry, publisher), entry.pk in blocked)
+            for entry in removed
+        ]
         gone = moderation.files_may_be_gone(publisher)
         return {
             **owned(publisher),
             "verificationRequest": publisher.verification_request,
             # What an unsuspend can bring back, and what it no longer can.
-            "removedBySuspension": [] if gone else names,
-            "tooLateToBringBack": names if gone else [],
+            "removedBySuspension": [n for n, off in names if not off and not gone],
+            "blockedFromComingBack": [n for n, off in names if off and not gone],
+            "tooLateToBringBack": [n for n, _ in names if gone],
         }
 
 

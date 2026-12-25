@@ -79,6 +79,19 @@ async function readBody(response) {
   return response.ok ? MALFORMED_BODY : text;
 }
 
+/** Ends as soon as nobody wants the answer any more. */
+const unlessAborted = (promise, signal) =>
+  signal
+    ? new Promise((resolve, reject) => {
+        const stop = () => reject(abortError());
+        if (signal.aborted) stop();
+        signal.addEventListener("abort", stop, { once: true });
+        promise
+          .then(resolve, reject)
+          .finally(() => signal.removeEventListener("abort", stop));
+      })
+    : promise;
+
 function isRetrySafe(method, headers) {
   return (
     method === "GET" ||
@@ -142,7 +155,10 @@ export function createOmegaClient({
     for (;;) {
       let assertion;
       try {
-        assertion = await mintAssertion();
+        assertion = await unlessAborted(
+          mintAssertion({ changes: method !== "GET" }),
+          rest.signal,
+        );
       } catch (error) {
         if (error instanceof OmegaError)
           return { ok: false, ...fieldsOf(error) };

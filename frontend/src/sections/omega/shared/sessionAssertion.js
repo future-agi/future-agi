@@ -94,19 +94,33 @@ function mintFailure({ status, body, headers }) {
 }
 
 /**
- * @param {{ post?: (url: string, body: object) => Promise<{ data: object }>, now?: () => number }} [deps]
- * @returns {() => Promise<{ token: string, expiresAt: number }>}
+ * How long a request waits for its key. On a line that went dead without a
+ * word it could wait for minutes, and an action that `changes` something would
+ * then start by itself when the line is back. A browser that knows it is
+ * offline fails sooner; it still tries, because Omega can run on this very
+ * machine. Reading may start late, so it waits longer for a slow sign-in.
+ */
+function keyTimeout(changes) {
+  if (!changes) return 60_000;
+  return globalThis.navigator?.onLine === false ? 5_000 : 20_000;
+}
+
+/**
+ * @param {{ post?: (url: string, body: object, config: object) => Promise<{ data: object }>, now?: () => number }} [deps]
+ * @returns {(request?: { changes?: boolean }) => Promise<{ token: string, expiresAt: number }>}
  */
 export function createAssertionMinter({
-  post = (url, body) => axios.post(url, body),
+  post = (url, body, config) => axios.post(url, body, config),
   now = () => Date.now(),
 } = {}) {
-  return async function mintAssertion() {
+  return async function mintAssertion({ changes = false } = {}) {
     let response;
     try {
-      response = await post(SESSION_EXCHANGE_PATH, {
-        audience: OMEGA_AUDIENCE,
-      });
+      response = await post(
+        SESSION_EXCHANGE_PATH,
+        { audience: OMEGA_AUDIENCE },
+        { timeout: keyTimeout(changes) },
+      );
     } catch (error) {
       throw mintFailure(exchangeAnswer(error));
     }
