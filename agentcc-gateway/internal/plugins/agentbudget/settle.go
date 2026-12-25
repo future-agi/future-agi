@@ -105,11 +105,12 @@ func callCost(rc *models.RequestContext) int64 {
 	return sum
 }
 
-// anySent reports whether any of attempts was sent: a skipped attempt never
-// was, and never carries the request's charge.
+// anySent reports whether any of attempts was sent: a skipped attempt and one
+// of a provider that could not be set up never were, and never carry the
+// request's charge.
 func anySent(attempts []models.Attempt) bool {
 	for i := range attempts {
-		if attempts[i].Outcome != models.OutcomeSkipped {
+		if attempts[i].Outcome != models.OutcomeSkipped && !attempts[i].NotSent {
 			return true
 		}
 	}

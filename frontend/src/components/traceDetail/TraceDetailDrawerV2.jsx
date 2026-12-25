@@ -41,7 +41,6 @@ import { TraceCustomDisplayCard } from "src/sections/projects/LLMTracing/TraceCu
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
-import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
 import {
   useGetSavedViews,
   useCreateSavedView,
@@ -861,13 +860,6 @@ const TraceDetailDrawerV2 = ({
     setShowAgentGraph(DEFAULT_VIEW_CONFIG.showAgentGraph);
   }, []);
 
-  // "Save as new view…" opens the personal save popover. Sharing stays a
-  // separate, explicit confirmation — nothing here publishes a view.
-  const handleSaveAsNewView = useCallback(() => {
-    if (readOnly) return;
-    useTabStore.getState().requestSaveAsNew();
-  }, [readOnly]);
-
   // Create new view from current config (called from "+" button or filter save)
   // Save View popover state
   const [saveViewAnchor, setSaveViewAnchor] = useState(null);
@@ -1547,7 +1539,6 @@ const TraceDetailDrawerV2 = ({
             showAgentGraph={showAgentGraph}
             onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
             onResetView={handleResetView}
-            onSaveAsNewView={handleSaveAsNewView}
             hideSetDefault={readOnly}
           />
         )}
@@ -2270,6 +2261,9 @@ const TraceDetailDrawerV2 = ({
             anchorEl={tagsAnchorEl}
             open={Boolean(tagsAnchorEl)}
             onClose={() => setTagsAnchorEl(null)}
+            onSuccess={() => {
+              refreshParentGrid?.();
+            }}
             traceId={traceId}
             spanId={selectedSpanId}
             projectId={projectId}

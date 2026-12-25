@@ -269,6 +269,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			_ = currentEvent // Event type is also embedded in the JSON data.
 
 			chunk, done, err := state.parseSSELine(currentEvent, data)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				var apiErr *models.APIError
 				if errors.As(err, &apiErr) {

@@ -757,3 +757,83 @@ def test_child_of_parent_in_other_trace_is_attached_to_root(observe_project):
 
     child = _span_row("child-in-two")
     assert child["parent_span_id"] == "root-trace-two"
+
+
+def test_event_for_deleted_trace_is_skipped(observe_project):
+    from tracer.views.trace import _soft_delete_trace_tree
+
+    _upsert(
+        observe_project,
+        {
+            "id": "del-trace",
+            "name": "initial",
+            "observations": [_obs("del-obs", name="initial", text="hello")],
+        },
+    )
+    trace = Trace.no_workspace_objects.get(
+        project=observe_project, external_id="del-trace"
+    )
+    _soft_delete_trace_tree([trace])
+
+    before_obs = _span_row("del-obs")
+    before_root = _span_row("root-del-trace")
+
+    result = _upsert(
+        observe_project,
+        {
+            "id": "del-trace",
+            "name": "late-update",
+            "observations": [_obs("del-obs", name="late", text="late")],
+        },
+    )
+
+    assert result == (None, 0, 0)
+    traces = list(
+        Trace.all_objects.filter(project=observe_project, external_id="del-trace")
+    )
+    assert len(traces) == 1 and traces[0].deleted is True
+    assert _span_row("del-obs") == before_obs
+    assert _span_row("root-del-trace") == before_root
+    assert (
+        ObservationSpan.all_objects.values_list("deleted", flat=True).get(id="del-obs")
+        is True
+    )
+    assert (
+        ObservationSpan.all_objects.values_list("deleted", flat=True).get(
+            id="root-del-trace"
+        )
+        is True
+    )
+
+
+def test_score_only_event_for_deleted_trace_is_skipped(observe_project):
+    from tracer.views.trace import _soft_delete_trace_tree
+
+    _upsert(
+        observe_project,
+        {
+            "id": "del-score-trace",
+            "observations": [_obs("del-score-obs", name="initial", text="hello")],
+        },
+    )
+    trace = Trace.no_workspace_objects.get(
+        project=observe_project, external_id="del-score-trace"
+    )
+    _soft_delete_trace_tree([trace])
+
+    result = _upsert(
+        observe_project,
+        {
+            "id": "del-score-trace",
+            "scores": [
+                {
+                    "id": "late-score",
+                    "name": "quality",
+                    "value": 0.9,
+                }
+            ],
+        },
+    )
+
+    assert result == (None, 0, 0)
+    assert not EvalLogger.all_objects.filter(eval_id="late-score").exists()

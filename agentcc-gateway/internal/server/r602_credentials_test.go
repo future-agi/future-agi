@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -15,6 +16,13 @@ func TestR602PerOrgAttemptIdentity(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%t", surface, stream), func(t *testing.T) {
 				g, l, _ := r601Gateway(t)
 				g.srv.handlers.managedUpstreamKeyMode = "per_org"
+				// The start message must not call a setting unused that decides
+				// which key the provider receives below.
+				keyMode := config.DefaultConfig()
+				keyMode.Managed.UpstreamKeyMode = "per_org"
+				if unused := keyMode.UnappliedSettings(); len(unused) != 0 {
+					t.Errorf("start message names %v", unused)
+				}
 				for _, token := range []string{"synthetic-org-key-before", "synthetic-org-key-after"} {
 					cfg := managedOptIn()
 					cfg.ManagedModels.UpstreamKeys = map[string]*tenant.ManagedUpstreamKey{"openrouter": {APIKey: token, KeyHash: "management-hash-not-the-credential-fingerprint"}}

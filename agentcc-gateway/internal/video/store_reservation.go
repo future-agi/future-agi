@@ -18,6 +18,7 @@ type reservationIntent struct {
 	At             time.Time
 	Micros         int64
 	Scopes         []BudgetReservation
+	BudgetModel    string `json:",omitempty"`
 }
 
 func (s *RedisStore) reservationKey(id string) string { return s.opts.Prefix + "reservation:" + id }
@@ -61,7 +62,7 @@ func (s *RedisStore) reserveAccept(ctx context.Context, j *VideoJob) (rollback, 
 		rollback, err = reserve(s.opts, j)
 		return rollback, noop, "", err
 	}
-	intent := reservationIntent{j.ID, j.OrgID, j.Model, j.CreatedAt, j.ReservedMicros, j.Reservations}
+	intent := reservationIntent{j.ID, j.OrgID, j.Model, j.CreatedAt, j.ReservedMicros, j.Reservations, j.BudgetModel}
 	data, err := json.Marshal(intent)
 	if err != nil {
 		return nil, nil, "", err
@@ -87,7 +88,7 @@ func (s *RedisStore) reserveAccept(ctx context.Context, j *VideoJob) (rollback, 
 	}
 	reserver := b.WithReservation("video-reserve:"+j.ID, j.CreatedAt, s.reservationGuard(j.ID), token)
 	for _, scope := range j.Reservations {
-		_, allowed, ok := reserver.CheckAndRecordSpend(scope.BudgetOrg(j.OrgID), scope.Level, scope.Key, scope.Period, j.Model, float64(j.ReservedMicros)/1e6, scope.Limit, scope.ModelLimit)
+		_, allowed, ok := reserver.CheckAndRecordSpend(scope.BudgetOrg(j.OrgID), scope.Level, scope.Key, scope.Period, scope.BookedModel(j.Model, j.BudgetModel), float64(j.ReservedMicros)/1e6, scope.Limit, scope.ModelLimit)
 		if !ok {
 			return nil, nil, "", errors.Join(ErrStoreUnavailable, rollback())
 		}
@@ -118,7 +119,7 @@ func (s *RedisStore) recoverReservation(ctx context.Context, id string, b *redis
 			return errors.Join(ErrCompensationFailed, e)
 		}
 		if applied {
-			if _, ok := refund.RecordSpend(scope.BudgetOrg(r.Org), scope.Level, scope.Key, scope.Period, r.Model, -float64(r.Micros)/1e6); !ok {
+			if _, ok := refund.RecordSpend(scope.BudgetOrg(r.Org), scope.Level, scope.Key, scope.Period, scope.BookedModel(r.Model, r.BudgetModel), -float64(r.Micros)/1e6); !ok {
 				return ErrCompensationFailed
 			}
 		}

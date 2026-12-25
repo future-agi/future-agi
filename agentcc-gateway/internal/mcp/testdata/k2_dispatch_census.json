@@ -15,6 +15,10 @@
     "count": 1,
     "reason": "Redis client/callback owner, not an MCP HTTP sender: warnEvictableGrantCounters runs one CONFIG GET maxmemory-policy on the gateway's own budget Redis at start-up to warn when grant counters can be evicted; it sends no caller, provider or platform credential to any host. Exact function/count only."
   },
+  "cmd/agentcc/wiring_quota.go|newQuotaPlugin|NewClient": {
+    "count": 1,
+    "reason": "Redis client constructor, not an HTTP or MCP sender: newQuotaPlugin opens the Redis of redis.quota_url, whose address and password are the operator's, to read usage pauses and free request counts by organization id; it carries no caller, provider or platform credential. Exact function/count only."
+  },
   "cmd/credit-reconciler/main.go|run|NewClient": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
@@ -918,6 +922,10 @@
   "internal/redisstate/credits.go|*CreditStore.SettleKeyHold|Do": {
     "count": 1,
     "reason": "Redis circuit breaker Do call for key hold settlement"
+  },
+  "internal/redisstate/credits.go|*CreditStore.TopUpMicros|Do": {
+    "count": 1,
+    "reason": "Redis circuit breaker Do call for idempotent prepaid key credit top-up on the gateway's own Redis, not an MCP HTTP sender; exact function/count only."
   },
   "internal/redisstate/envelope_nonce.go|*EnvelopeNonceStore.Consume|Do": {
     "count": 1,

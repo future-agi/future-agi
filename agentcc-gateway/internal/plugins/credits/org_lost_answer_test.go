@@ -37,8 +37,9 @@ func orgHeld(t *testing.T, p *Plugin) int64 {
 	return a.HeldMicros
 }
 
-// One call holds 15,782 micros: 10 input and 1,000 output tokens.
-const orgHold = 15_782
+// The attempt that runs holds the most that it can cost, 625 input and 1,000
+// output tokens. An ended one keeps its estimate, 10 input and 1,000 output tokens.
+const orgHold, orgEstimate = 17_719, 15_782
 
 func orgCall(p *Plugin, id string) (*models.RequestContext, int) {
 	rc := managedRequest(id, 1_000)
@@ -59,12 +60,13 @@ func TestFallbackHopSentTwiceIsHeldOnce(t *testing.T) {
 	if !ok || err != nil || proxy.picked() != 1 {
 		t.Fatalf("hop %v, %v, %d connections broken", ok, err, proxy.picked())
 	}
-	if got := orgHeld(t, p); got != 2*orgHold {
-		t.Errorf("%d held for two attempts, want %d", got, 2*orgHold)
+	const both = orgEstimate + orgHold
+	if got := orgHeld(t, p); got != both {
+		t.Errorf("%d held for two attempts, want %d", got, both)
 	}
 	other, status := orgCall(p, "req-2")
 	if status != http.StatusOK {
-		t.Errorf("another call: HTTP %d with %d free for a hold of %d", status, 50_000-2*orgHold, orgHold)
+		t.Errorf("another call: HTTP %d with %d free for an estimate of %d", status, 50_000-both, orgEstimate)
 	}
 	other.Release()
 	rc.Release()
@@ -86,18 +88,19 @@ func TestOrgHoldWithALostAnswerEndsWithItsCall(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		pick string
+		held int64
 		hold func(p *Plugin, rc *models.RequestContext) bool
 	}{
-		{"the first attempt", "new", func(p *Plugin, rc *models.RequestContext) bool {
+		{"the first attempt", "new", orgHold, func(p *Plugin, rc *models.RequestContext) bool {
 			res := p.ProcessRequest(context.Background(), rc)
 			return res.Error != nil && res.Error.Status == http.StatusServiceUnavailable
 		}},
 		// The attempts before it ran on the org's own key and held nothing.
-		{"a fallback hop", "add", func(p *Plugin, rc *models.RequestContext) bool {
+		{"a fallback hop", "add", orgHold, func(p *Plugin, rc *models.RequestContext) bool {
 			ok, err := p.ReserveAdd(rc, rc.Provider, rc.Request.Model)
 			return !ok && err != nil
 		}},
-		{"an owned attempt", "req-1.1", func(p *Plugin, rc *models.RequestContext) bool {
+		{"an owned attempt", "req-1.1", orgEstimate, func(p *Plugin, rc *models.RequestContext) bool {
 			rc.Billing.OwnedRequired = true
 			res := p.ProcessRequest(context.Background(), rc)
 			return res.Error != nil && res.Error.Status == http.StatusServiceUnavailable
@@ -107,7 +110,7 @@ func TestOrgHoldWithALostAnswerEndsWithItsCall(t *testing.T) {
 			p, proxy := newLossyOrg(t, 20_000)
 			proxy.set(carries(tc.pick), loseAnswer, 1)
 			rc := managedRequest("req-1", 1_000)
-			if refused := tc.hold(p, rc); !refused || proxy.picked() != 1 || orgHeld(t, p) != orgHold {
+			if refused := tc.hold(p, rc); !refused || proxy.picked() != 1 || orgHeld(t, p) != tc.held {
 				t.Fatalf("refused %v, %d answers lost, %d held", refused, proxy.picked(), orgHeld(t, p))
 			}
 			rc.Release()
@@ -287,7 +290,7 @@ func TestLostHopHoldIsNotTheNextHops(t *testing.T) {
 				if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
 					t.Fatal(res.Error)
 				}
-				want += orgHold
+				want = orgHold + 2*orgEstimate // each hop uses what the first attempt held above its estimate
 			}
 			proxy.set(isOrgHold("add"), loseAnswer, 1)
 			if ok, err := p.ReserveAdd(rc, rc.Provider, rc.Request.Model); ok || err == nil || proxy.picked() != 1 {

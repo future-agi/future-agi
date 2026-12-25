@@ -215,7 +215,7 @@ describe("AutoReloadSettingsCard", () => {
       default_payment_method_id: null,
     });
 
-    expect(screen.getByText(/Add a card, then turn it on/)).toBeInTheDocument();
+    expect(screen.getByText(/Choose a default card or add one/)).toBeInTheDocument();
     expect(screen.queryByText(/your default card/)).not.toBeInTheDocument();
   });
 
@@ -266,6 +266,151 @@ describe("AutoReloadSettingsCard", () => {
     expect(
       screen.getByLabelText("Authorize automatic credit reload"),
     ).toBeChecked();
+  });
+
+  it("says that the limit for today is used and keeps the agreement", async () => {
+    const card = { id: "pm_card_4242", last4: "4242" };
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      daily_count_cap: 3,
+      daily_amount_cap_usd: 75,
+      reload_payment_method: card,
+      next_payment_method: card,
+      next_daily_count_cap: 3,
+      idle_reason: "daily_limit_reached",
+    });
+    expect(
+      screen.getByText(/because the limit for today is used/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Charges your card ending in 4242\. At most 3 reloads/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/After you save/)).not.toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Authorize automatic credit reload"),
+    ).toBeChecked();
+
+    // A larger amount raises the limit for the amount, so it may charge today.
+    fireEvent.change(screen.getByLabelText(/Auto-reload amount/), {
+      target: { value: "60" },
+    });
+    expect(
+      screen.getByText(
+        /^Once the limit for a day allows it, a reload charges your card ending in 4242/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("takes no earlier reload for an agreement to these terms", async () => {
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      daily_count_cap: 3,
+      daily_amount_cap_usd: 75,
+      reload_payment_method: null, // it was agreed to elsewhere
+      next_payment_method: { id: "pm_card_4242", last4: "4242" },
+      next_daily_count_cap: 3,
+    });
+    expect(screen.getByText("Enabled")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Authorize automatic credit reload"),
+    ).not.toBeChecked();
+    expect(screen.getByText(/At most 3 reloads/)).toHaveTextContent(
+      /^After you save, a reload charges your card ending in 4242\. At most/,
+    );
+  });
+
+  it("names the card and the limits before the first agreement", async () => {
+    await showSettings({
+      next_payment_method: { id: "pm_card_4242", last4: "4242" },
+      next_daily_count_cap: 3,
+      next_daily_amount_cap_usd: null,
+    });
+    expect(screen.queryByText(/After you save/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Enable automatic credit reload"));
+    expect(
+      screen.getByText(
+        "After you save, a reload charges your card ending in 4242. At most 3 reloads and $75.00 a day.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says that the daily limit follows an amount that is typed", async () => {
+    const card = { id: "pm_card_4242", last4: "4242" };
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      daily_count_cap: 3,
+      daily_amount_cap_usd: 75,
+      reload_payment_method: card,
+      next_payment_method: card,
+      next_daily_count_cap: 3,
+      next_daily_amount_cap_usd: null,
+    });
+    expect(screen.queryByText(/After you save/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Auto-reload amount/), {
+      target: { value: "60" },
+    });
+    expect(
+      screen.getByText(/After you save.* At most 3 reloads and \$180\.00 a day/),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["marketplace_billed", "Once reloads can run again"],
+    ["receivable_open", "Once reloads can run again"],
+    ["reload_unsettled", "Once reloads can run again"],
+    ["consent_actor_not_admin", "After you save"],
+  ])("promises no more than a save can do: %s", async (reason, from) => {
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      reload_payment_method: { id: "pm_card_4242", last4: "4242" },
+      next_payment_method: { id: "pm_card_4242", last4: "4242" },
+      next_daily_count_cap: 3,
+      idle_reason: reason,
+    });
+    expect(
+      screen.getByText(/a reload charges your card ending in 4242/),
+    ).toHaveTextContent(new RegExp(`^${from}, a reload charges`));
+  });
+
+  it("does not ask for a card when nobody could say which are saved", async () => {
+    mockPut.mockResolvedValue(MOCK_AUTO_RELOAD_OFF);
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      has_payment_method: true,
+      payment_method_unread: true,
+      default_payment_method_id: null,
+      reload_payment_method: { id: "pm_card_4242" },
+    });
+    expect(
+      screen.getByText(/Your saved card could not be read/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Add a default payment method/),
+    ).not.toBeInTheDocument();
+    const save = screen.getByRole("button", {
+      name: /Save auto-reload settings/i,
+    });
+    expect(save).toBeDisabled();
+
+    // Turning it off needs no card.
+    fireEvent.click(screen.getByLabelText("Enable automatic credit reload"));
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(mockPut).toHaveBeenCalledWith(
+        "/usage/v2/auto-reload/",
+        expect.objectContaining({ enabled: false }),
+      ),
+    );
   });
 
   it("asks for a new agreement before the new default card is charged", async () => {

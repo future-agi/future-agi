@@ -131,7 +131,11 @@ function restartFailed(detail, seq) {
 }
 
 const ROTATION = "token_rotation";
-const NOT_REPLACED = Object.freeze({ replaced: false, worksUntil: null });
+const NOT_REPLACED = Object.freeze({
+  replaced: false,
+  worksUntil: null,
+  byOther: false,
+});
 const REPLACED = Object.freeze({ replaced: true, worksUntil: null });
 
 /**
@@ -143,24 +147,30 @@ const REPLACED = Object.freeze({ replaced: true, worksUntil: null });
  * A change that failed left the held token in use, or not: the record does not
  * say which. Without a live revision a new token is no change of its own, so
  * nothing here tells of it.
+ *
+ * `byOther`: the server says that somebody else than `by`, who made the held
+ * one, made the newest.
  */
-function replacementOf(detail, seq) {
+function replacementOf(detail, { seq, by }) {
   if (seq === null) return NOT_REPLACED;
   const { operation, history, previousTokenExpiresAt: until } = detail;
   const isNewer = (entry) => entry?.action === ROTATION && entry.seq > seq;
   const running = isNewer(operation) && isBusy(operation.status);
-  const ended = (history ?? [])
-    .filter(isNewer)
-    .sort((a, b) => a.seq - b.seq)
-    .map((entry) => entry.outcome === "live");
+  const newer = (history ?? []).filter(isNewer).sort((a, b) => a.seq - b.seq);
+  const ended = newer.map((entry) => entry.outcome === "live");
   const went = ended.filter(Boolean).length;
   // Until it is over, a change with a period for the earlier token keeps the
   // current one. One without ends it at once.
-  if (running && !until) return REPLACED;
+  const maker = (running ? operation : newer.filter((_, i) => ended[i]).at(-1))
+    ?.by;
+  const byOther = Boolean(by && maker && maker !== by);
+  if (running && !until) return { ...REPLACED, byOther };
   if (went > 1 || (went === 1 && (!until || running || !ended.at(-1))))
-    return REPLACED;
+    return { ...REPLACED, byOther };
   if (ended.length > went) return { ...NOT_REPLACED, doubtful: true };
-  return went === 1 ? { replaced: false, worksUntil: until } : NOT_REPLACED;
+  return went === 1
+    ? { replaced: false, worksUntil: until, byOther }
+    : NOT_REPLACED;
 }
 
 /**
@@ -178,7 +188,7 @@ export function keepAccessToken(detail, owner, session = sessionEpoch) {
     // A replaced token never comes back, whatever an older answer says.
     if (!entry || entry.replaced) return rest;
     if (restartFailed(rest, entry.restart)) change(rest.id, { unused: true });
-    else change(rest.id, replacementOf(rest, entry.seq));
+    else change(rest.id, replacementOf(rest, entry));
     return rest;
   }
   const userId = known(owner?.userId);
@@ -192,10 +202,12 @@ export function keepAccessToken(detail, owner, session = sessionEpoch) {
       userId,
       organizationId,
       seq: rest.operation?.seq ?? null,
+      by: rest.operation?.by ?? null,
       restart: pendingRestart(rest),
       saved: false,
       hidden: false,
       doubtful: false,
+      asked: false,
       unused: false,
       ...NOT_REPLACED,
     }),
@@ -209,7 +221,9 @@ export function keepAccessToken(detail, owner, session = sessionEpoch) {
  * it, in the organization they made it in: the token, and whether it was
  * copied (`saved`), put away (`hidden`), may have been replaced (`doubtful`),
  * was replaced (`replaced`), works only until a time (`worksUntil`), or never
- * came into use (`unused`). Null for anyone else.
+ * came into use (`unused`); whether the person asked for a new one here
+ * without getting it (`asked`), and whether the newer one is somebody else's
+ * (`byOther`). Null for anyone else.
  */
 export function accessTokenEntry(id, owner) {
   const entry = held.get(id);
@@ -245,9 +259,12 @@ export function hideSavedAccessToken(id) {
   if (held.get(id)?.saved) hideAccessToken(id);
 }
 
-/** A new token was asked for and no answer came: this one may be replaced. */
+/**
+ * A new token was asked for here and no answer came: this one may be replaced,
+ * and then most likely by the token that did not reach this page.
+ */
 export function doubtAccessToken(id) {
-  change(id, { doubtful: true });
+  change(id, { doubtful: true, asked: true });
 }
 
 export function forgetAccessToken(id) {

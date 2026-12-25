@@ -427,9 +427,9 @@ def _label_rows(queryset, label):
     rows = list(
         queryset.filter(label=label)
         .order_by()
-        .values_list("value", "created_at", "trace_id", "observation_span_id")[
-            : SCORE_ANALYTICS_MAX_ROWS + 1
-        ]
+        .values_list(
+            "value", "created_at", "trace_id", "observation_span_id", "source_type"
+        )[: SCORE_ANALYTICS_MAX_ROWS + 1]
     )
     if len(rows) > SCORE_ANALYTICS_MAX_ROWS:
         raise ScoreAnalyticsReadBoundExceeded(
@@ -524,17 +524,17 @@ def per_item(label, rows):
     """One value per scored item: the mean of numeric answers, or the majority
     single-choice answer (a tie, or no single-choice answer, leaves it out).
 
-    Items are keyed ``("trace", trace_id)`` or ``("span", span_id)``. A span
-    score carries no trace id (``Score.clean()``) and traces live in
-    ClickHouse, so span scores pair with span scores and trace scores with
+    Items are keyed ``("trace", trace_id)`` or ``("span", span_id)``. Span
+    scores also carry their trace id as a lookup field, so the key comes from
+    ``source_type``. Span scores pair with span scores and trace scores with
     trace scores, never with each other. Session scores are not compared."""
     kind = kind_of(label.type)
     grouped = defaultdict(list)
-    for value, _, trace_id, span_id in rows:
-        if trace_id is not None:
-            key = ("trace", str(trace_id))
-        elif span_id is not None:
+    for value, _, trace_id, span_id, source_type in rows:
+        if source_type == "observation_span" and span_id is not None:
             key = ("span", str(span_id))
+        elif source_type == "trace" and trace_id is not None:
+            key = ("trace", str(trace_id))
         else:
             continue
         if kind == "numeric":

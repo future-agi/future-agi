@@ -23,9 +23,18 @@ export function splitGatewayUsage(statement, requestCosts) {
           .filter((group) => group.name === OWN_KEY_LABEL)
           .reduce((sum, group) => sum + micros(group.total_cost), 0)
       : null;
+  // A request without a stored log is counted without who paid for it, so its
+  // cost is in no billing mode. Then the own-key amount is that of the stored
+  // logs, and with none of them it is unknown.
+  const withoutLog =
+    ownKey === null ? 0 : Number(requestCosts.unstored_requests) || 0;
+  const ownKeyKnown =
+    withoutLog <= 0 ||
+    requestCosts?.breakdown?.some((group) => group.name === OWN_KEY_LABEL);
   return {
     managedSpend: spend === null ? null : spend / 1e6,
     managedRequests: requests,
-    ownKeyCost: ownKey === null ? null : ownKey / 1e6,
+    ownKeyCost: ownKey === null || !ownKeyKnown ? null : ownKey / 1e6,
+    requestsWithoutLog: Math.max(withoutLog, 0),
   };
 }

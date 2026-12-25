@@ -13,6 +13,7 @@ import subprocess
 import threading
 import urllib.request
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from types import SimpleNamespace
@@ -34,9 +35,12 @@ from agentcc.mcp_settings import (
     masked_mcp_settings,
     mcp_with_saved_credentials,
 )
+from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services import connector_catalog
 from agentcc.services import managed_connector_catalog as managed_svc
 from agentcc.services.config_push import OrgConfigRejected, validate_org_config
+from agentcc.tests.test_mcp_console_server_token import PROBE, tool_listing
 from agentcc.views import connector_catalog as catalog_views
 from agentcc.views.connector_catalog import ConnectorAddView, ConnectorCatalogAppView
 from agentcc.views.gateway import AgentccGatewayViewSet
@@ -176,8 +180,75 @@ def _make_tavily_and_brave_bundle(tmp_path: Path) -> Path:
         ],
     }
     path = tmp_path / "catalog.json"
-    path.write_text(json.dumps(bundle))
+    write_catalog(path, bundle["apps"])
     return path
+
+
+@contextmanager
+def _gateway_takes_it(listing=None):
+    """A gateway that lists ``listing``, or two tools, and takes every config."""
+    with (
+        patch("agentcc.services.config_push.push_org_config", return_value=True),
+        patch(PROBE, return_value=listing or tool_listing("search", "extract")),
+    ):
+        yield
+
+
+def _with_labels(auth: dict) -> dict:
+    if "credentialParts" not in auth:
+        return auth
+    labels = {"label": "API key", "help": "", "helpUrl": "https://docs.example.com/"}
+    return {
+        **auth,
+        "credentialParts": [{**labels, **part} for part in auth["credentialParts"]],
+    }
+
+
+def write_catalog(path: Path, apps: list[dict]) -> None:
+    """``apps``, each with its providers, in the packaged catalog's format."""
+    app_records, provider_records = [], []
+    for app in apps:
+        record = {key: value for key, value in app.items() if key != "providers"}
+        default = record.pop("default_provider", app["providers"][0]["id"])
+        app_records.append(
+            {
+                "defaultProvider": default,
+                "description": "",
+                "vendor": {"name": app["name"], "domains": []},
+                "eeCategory": "other",
+                "group": "other",
+                "categories": [],
+                "docsUrl": "https://docs.example.com/",
+                "lifecycle": {"status": "active"},
+                **record,
+            }
+        )
+        provider_records += [
+            {
+                "app": app["id"],
+                "accountModes": ["agent"],
+                "tools": {"defaultPosture": "ask", "source": "upstream_mcp"},
+                "quality": {"owner": "connectors", "tier": "listed"},
+                "publisher": "futureagi" if provider["kind"] == "rest" else "vendor",
+                "hosted": True,
+                "trusted": False,
+                "vendorStatus": {"label": "unknown"},
+                "pricing": {"model": "vendor_plan"},
+                **provider,
+                "auth": _with_labels(provider["auth"]),
+            }
+            for provider in app["providers"]
+        ]
+    document = {
+        "schema": connector_catalog.BUNDLE_SCHEMA,
+        "version": "1.0.0",
+        "sha256": "test-sha-managed",
+        "sourceCommit": "test-commit",
+        "apps": app_records,
+        "providers": provider_records,
+        "platforms": [],
+    }
+    path.write_text(json.dumps(document))
 
 
 def _configure_test_catalog(tmp_path: Path, monkeypatch) -> Path:
@@ -260,11 +331,11 @@ def test_connector_add_uses_effective_default_provider(tmp_path, monkeypatch):
     _configure_test_catalog(tmp_path, monkeypatch)
 
     org, user = _make_org_and_admin()
-    persisted: list[tuple[str, dict]] = []
+    added: list[str] = []
 
-    def _fake_persist(_org, *, server_id, server_entry, actor, change_description):
-        persisted.append((server_id, dict(server_entry)))
-        return SimpleNamespace(version=len(persisted)), True
+    def _add(_org, app_id, *, provider_id, **_kwargs):
+        added.append(provider_id)
+        return {"app": app_id, "provider": provider_id, "gateway_synced": True}
 
     # 1. Managed channel unset -> card effective default_provider falls back to tavily-key.
     monkeypatch.delenv("AGENTCC_MCP_DJANGO_BASE_URL", raising=False)
@@ -274,9 +345,7 @@ def test_connector_add_uses_effective_default_provider(tmp_path, monkeypatch):
     rf = APIRequestFactory()
     with (
         patch.object(catalog_views, "_org_catalog_servers_by_app", return_value={}),
-        patch.object(
-            catalog_views, "_persist_org_mcp_server", side_effect=_fake_persist
-        ),
+        patch.object(connector_catalog, "add_connector", side_effect=_add),
     ):
         get_req = rf.get("/agentcc/connectors/catalog/tavily/")
         force_authenticate(get_req, user=user)
@@ -305,9 +374,7 @@ def test_connector_add_uses_effective_default_provider(tmp_path, monkeypatch):
 
     with (
         patch.object(catalog_views, "_org_catalog_servers_by_app", return_value={}),
-        patch.object(
-            catalog_views, "_persist_org_mcp_server", side_effect=_fake_persist
-        ),
+        patch.object(connector_catalog, "add_connector", side_effect=_add),
     ):
         add_req2 = rf.post(
             "/agentcc/connectors/apps/tavily/add/", data={}, format="json"
@@ -476,8 +543,7 @@ def test_generic_mcp_write_routes_refuse_managed_flags_and_url_tampering(
         return req
 
     with (
-        patch("agentcc.services.config_push.push_org_config", return_value=True),
-        patch("agentcc.views.connector_catalog.push_org_config", return_value=True),
+        _gateway_takes_it(),
         patch.object(
             AgentccOrgConfigViewSet, "_push_config_to_gateway", return_value=True
         ),
@@ -842,7 +908,7 @@ def test_byok_api_key_add_persists_credential_and_masks_on_read(tmp_path, monkey
     org, user = _create_db_org_and_owner("byok")
     rf = APIRequestFactory()
 
-    with patch("agentcc.views.connector_catalog.push_org_config", return_value=True):
+    with _gateway_takes_it():
         # Invalid credential (control char) -> 400
         bad_req = rf.post(
             "/agentcc/connectors/apps/tavily/add/",
@@ -857,7 +923,7 @@ def test_byok_api_key_add_persists_credential_and_masks_on_read(tmp_path, monkey
         bad_resp = ConnectorAddView.as_view()(bad_req, app_id="tavily")
         assert bad_resp.status_code == 400, bad_resp.data
 
-        # Valid BYOK API key -> 201 and stored in DB under credential.secret
+        # Valid BYOK API key -> 201, stored in the credential vault
         req = rf.post(
             "/agentcc/connectors/apps/tavily/add/",
             data={
@@ -878,20 +944,23 @@ def test_byok_api_key_add_persists_credential_and_masks_on_read(tmp_path, monkey
         organization=org, is_active=True, deleted=False
     )
     entry = saved.mcp["servers"]["tavily"]
+    row = AgentccMCPCredential.objects.get(organization=org, status="active")
     assert entry["credential"] == {
         "mode": "shared",
+        "credential_id": str(row.pk),
         "state": "active",
-        "secret": {
-            "type": "api_key",
-            "in": "query",
-            "name": "tavilyApiKey",
-            "value": "tvly-byok-user-secret-777",
-        },
     }
     # Validates cleanly against gateway contract
     validate_org_config(saved)
 
-    # Masking hides credential.secret.value on read; restore keeps it only for same URL
+    # Masking hides a credential.secret.value an older version still holds;
+    # restore keeps it only for same URL
+    entry["credential"]["secret"] = {
+        "type": "api_key",
+        "in": "query",
+        "name": "tavilyApiKey",
+        "value": "tvly-byok-user-secret-777",
+    }
     masked = masked_mcp_settings(saved.mcp)
     assert masked["servers"]["tavily"]["credential"]["secret"]["value"] == (
         MCP_CREDENTIAL_PLACEHOLDER
@@ -919,7 +988,7 @@ def test_connector_add_duplicate_conflict_409_and_delete_removal(tmp_path, monke
     org, user = _create_db_org_and_owner("dupdel")
     rf = APIRequestFactory()
 
-    with patch("agentcc.views.connector_catalog.push_org_config", return_value=True):
+    with _gateway_takes_it():
         # First add -> 201
         r1 = rf.post("/agentcc/connectors/apps/tavily/add/", data={}, format="json")
         force_authenticate(r1, user=user)
@@ -940,7 +1009,7 @@ def test_connector_add_duplicate_conflict_409_and_delete_removal(tmp_path, monke
         r2.organization = org
         resp2 = ConnectorAddView.as_view()(r2, app_id="tavily")
         assert resp2.status_code == 409, resp2.data
-        assert resp2.data["code"] == "connector_already_connected"
+        assert resp2.data["code"] == "connector_already_added"
 
         # Existing managed server untouched
         active = AgentccOrgConfig.no_workspace_objects.get(
@@ -962,7 +1031,7 @@ def test_connector_add_duplicate_conflict_409_and_delete_removal(tmp_path, monke
             organization=org, is_active=True, deleted=False
         )
         assert "tavily" not in after_del.mcp["servers"]
-        assert "tavily" not in after_del.mcp["virtual_servers"]["default"]["members"]
+        assert "tavily" not in after_del.mcp["virtual_servers"]
 
         # Second DELETE -> 404
         d2 = rf.delete("/agentcc/connectors/apps/tavily/add/")
@@ -990,12 +1059,11 @@ def test_connector_add_calls_validate_org_config_before_saving(tmp_path, monkeyp
     rf = APIRequestFactory()
 
     with (
-        patch.object(
-            catalog_views,
-            "validate_org_config",
+        _gateway_takes_it(),
+        patch(
+            "agentcc.services.config_push.validate_org_config",
             side_effect=OrgConfigRejected("rejected by gateway contract"),
         ) as mock_validate,
-        patch("agentcc.views.connector_catalog.push_org_config", return_value=True),
     ):
         req = rf.post("/agentcc/connectors/apps/tavily/add/", data={}, format="json")
         force_authenticate(req, user=user)
@@ -1091,9 +1159,9 @@ def test_real_django_add_gateway_probe_call_and_ledger_tavily_and_brave_search(
         org_id = str(org.id)
 
         rf = APIRequestFactory()
-        with patch(
-            "agentcc.views.connector_catalog.push_org_config", return_value=True
-        ):
+        # No revision: the gateway below pins the tools as it first lists them.
+        listing = tool_listing("tavily_search", "web_search", revision="")
+        with _gateway_takes_it(listing):
             for app_id in ("tavily", "brave-search"):
                 req = rf.post(
                     f"/agentcc/connectors/apps/{app_id}/add/",

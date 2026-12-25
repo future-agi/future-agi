@@ -356,6 +356,108 @@ class TestFetchVapiLogs:
         mock_requests_get.assert_called_once()
         assert len(result) == 50
 
+    @patch("tracer.services.observability_providers.requests.get")
+    def test_paginates_backwards_on_newest_first_vapi_calls(
+        self, mock_requests_get, vapi_connection
+    ):
+        """Walks backwards via createdAtLt while keeping the updatedAt window fixed."""
+        from datetime import UTC, datetime, timedelta
+
+        from tracer.services.observability_providers import (
+            VAPI_PAGE_LIMIT,
+            ObservabilityService,
+        )
+
+        start = datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC)
+        end = datetime(2025, 1, 2, 0, 0, 0, tzinfo=UTC)
+        total_calls = VAPI_PAGE_LIMIT + 50
+        # Newest first, matching Vapi GET /call default ordering.
+        newest_first = [
+            {
+                "id": f"call-{idx}",
+                "createdAt": (start + timedelta(minutes=total_calls - idx))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "updatedAt": (start + timedelta(minutes=total_calls - idx, seconds=30))
+                .isoformat()
+                .replace("+00:00", "Z"),
+            }
+            for idx in range(total_calls)
+        ]
+
+        mock_resp1 = Mock()
+        mock_resp1.json.return_value = newest_first[:VAPI_PAGE_LIMIT]
+        mock_resp1.raise_for_status = Mock()
+
+        mock_resp2 = Mock()
+        mock_resp2.json.return_value = newest_first[VAPI_PAGE_LIMIT:]
+        mock_resp2.raise_for_status = Mock()
+
+        mock_requests_get.side_effect = [mock_resp1, mock_resp2]
+
+        result = ObservabilityService.get_call_logs(
+            vapi_connection, start_time=start, end_time=end
+        )
+
+        assert mock_requests_get.call_count == 2
+        assert len(result) == total_calls
+        second_params = mock_requests_get.call_args_list[1].kwargs["params"]
+        assert second_params["updatedAtGt"] == start.isoformat()
+        assert second_params["updatedAtLe"] == end.isoformat()
+        assert (
+            second_params["createdAtLt"]
+            == newest_first[VAPI_PAGE_LIMIT - 1]["createdAt"]
+        )
+
+    @patch("tracer.services.observability_providers.requests.get")
+    def test_paginates_backwards_with_updated_at_when_created_at_absent(
+        self, mock_requests_get, vapi_connection
+    ):
+        """Falls back to oldest updatedAtLt when calls omit createdAt."""
+        from datetime import UTC, datetime, timedelta
+
+        from tracer.services.observability_providers import (
+            VAPI_PAGE_LIMIT,
+            ObservabilityService,
+        )
+
+        start = datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC)
+        end = datetime(2025, 1, 2, 0, 0, 0, tzinfo=UTC)
+        total_calls = VAPI_PAGE_LIMIT + 25
+        newest_first = [
+            {
+                "id": f"call-{idx}",
+                "updatedAt": (start + timedelta(minutes=total_calls - idx))
+                .isoformat()
+                .replace("+00:00", "Z"),
+            }
+            for idx in range(total_calls)
+        ]
+
+        mock_resp1 = Mock()
+        mock_resp1.json.return_value = newest_first[:VAPI_PAGE_LIMIT]
+        mock_resp1.raise_for_status = Mock()
+
+        mock_resp2 = Mock()
+        mock_resp2.json.return_value = newest_first[VAPI_PAGE_LIMIT:]
+        mock_resp2.raise_for_status = Mock()
+
+        mock_requests_get.side_effect = [mock_resp1, mock_resp2]
+
+        result = ObservabilityService.get_call_logs(
+            vapi_connection, start_time=start, end_time=end
+        )
+
+        assert mock_requests_get.call_count == 2
+        assert len(result) == total_calls
+        second_params = mock_requests_get.call_args_list[1].kwargs["params"]
+        assert second_params["updatedAtGt"] == start.isoformat()
+        assert "updatedAtLe" not in second_params
+        assert (
+            second_params["updatedAtLt"]
+            == newest_first[VAPI_PAGE_LIMIT - 1]["updatedAt"]
+        )
+
 
 def _end(hours: int = 0):
     """An aware UTC end_time, offset by ``hours`` (positive = later)."""
@@ -3174,6 +3276,104 @@ class TestFetchElevenLabsLogs:
         call_kwargs = mock_requests_get.call_args
         # ElevenLabs uses xi-api-key header
         assert "valid-eleven-labs-key" in str(call_kwargs)
+
+    @patch("tracer.services.observability_providers.requests.get")
+    @patch.object(
+        __import__(
+            "tracer.services.observability_providers", fromlist=["ObservabilityService"]
+        ).ObservabilityService,
+        "_get_agent_definition",
+    )
+    def test_list_eleven_labs_conversations_follows_cursor(
+        self, mock_get_agent, mock_requests_get
+    ):
+        from tracer.services.observability_providers import ObservabilityService
+
+        mock_agent = Mock()
+        mock_agent.api_key = "valid-eleven-labs-key"
+        mock_agent.assistant_id = "agent-123"
+        mock_get_agent.return_value = mock_agent
+
+        resp1 = Mock()
+        resp1.raise_for_status = Mock()
+        resp1.json.return_value = {
+            "conversations": [{"conversation_id": "c1", "start_time_unix_secs": 100}],
+            "has_more": True,
+            "next_cursor": "c2",
+        }
+        resp2 = Mock()
+        resp2.raise_for_status = Mock()
+        resp2.json.return_value = {
+            "conversations": [{"conversation_id": "c2", "start_time_unix_secs": 200}],
+            "has_more": False,
+            "next_cursor": None,
+        }
+        mock_requests_get.side_effect = [resp1, resp2]
+
+        mock_provider = Mock()
+        mock_provider.id = "eleven-labs-provider-123"
+
+        result = ObservabilityService._list_eleven_labs_conversations(mock_provider)
+
+        assert [c["conversation_id"] for c in result] == ["c1", "c2"]
+        assert mock_requests_get.call_count == 2
+        second_params = mock_requests_get.call_args_list[1].kwargs["params"]
+        assert second_params["cursor"] == "c2"
+        assert second_params["page_size"] == 100
+        assert second_params["sort_direction"] == "asc"
+
+    @patch("tracer.services.observability_providers.requests.get")
+    @patch.object(
+        __import__(
+            "tracer.services.observability_providers", fromlist=["ObservabilityService"]
+        ).ObservabilityService,
+        "_get_agent_definition",
+    )
+    def test_list_eleven_labs_newest_first_response_keeps_watermark(
+        self, mock_get_agent, mock_requests_get
+    ):
+        from tracer.services.observability_providers import (
+            PULL_PROVIDER_MAX_PAGES,
+            ObservabilityService,
+            ProviderFetchTruncated,
+        )
+
+        mock_agent = Mock()
+        mock_agent.api_key = "valid-eleven-labs-key"
+        mock_agent.assistant_id = "agent-123"
+        mock_get_agent.return_value = mock_agent
+
+        def make_page(idx):
+            resp = Mock()
+            resp.raise_for_status = Mock()
+            resp.json.return_value = {
+                "conversations": [
+                    {
+                        "conversation_id": f"c-{idx}-0",
+                        "start_time_unix_secs": 5000 - idx * 10,
+                    },
+                    {
+                        "conversation_id": f"c-{idx}-1",
+                        "start_time_unix_secs": 4999 - idx * 10,
+                    },
+                ],
+                "has_more": True,
+                "next_cursor": f"cur-{idx + 1}",
+            }
+            return resp
+
+        mock_requests_get.side_effect = [
+            make_page(i) for i in range(PULL_PROVIDER_MAX_PAGES)
+        ]
+
+        mock_provider = Mock()
+        mock_provider.id = "eleven-labs-provider-123"
+
+        with pytest.raises(ProviderFetchTruncated) as exc_info:
+            ObservabilityService._list_eleven_labs_conversations(mock_provider)
+
+        assert exc_info.value.resume_at is None
+        assert len(exc_info.value.logs) == PULL_PROVIDER_MAX_PAGES * 2
 
 
 # ============================================================================

@@ -25,6 +25,7 @@ vi.mock("./hooks/useFallbackConfig", () => ({
   }),
 }));
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: undefined }),
   useProviderHealth: () => ({
     data: {
       providers: [{ name: "fixture", models: ["primary", "secondary"] }],

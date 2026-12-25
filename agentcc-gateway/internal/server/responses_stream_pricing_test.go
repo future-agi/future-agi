@@ -69,6 +69,9 @@ func startResponsesUpstream(t *testing.T) *responsesUpstream {
 		}
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &req)
+		var named map[string]json.RawMessage // as OpenAI reads a body: by exact names
+		_ = json.Unmarshal(raw, &named)
+		req.Stream, req.Background = string(named["stream"]) == "true", string(named["background"]) == "true"
 		message := `{"type":"message","id":"msg_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"hi","annotations":[]}]}`
 		// A response whose last event is over the line limit the gateway
 		// reads its usage within (as a response.completed carrying base64
@@ -283,9 +286,9 @@ func TestResponsesStream_IsPricedFromItsFinalUsage(t *testing.T) {
 	}
 }
 
-// A background response's usage never passes through the gateway: the
-// response goes on after its stream (or after the queued answer), and its
-// usage is read back from the provider, never here. So a background request
+// A background response's usage may never reach the gateway: the response goes
+// on after its stream (or after the queued answer), and its usage is known only
+// when a client reads the final answer. So a background request
 // paid from prepaid credit is refused before the provider is called, streamed
 // or not. A BYOK key's background request is still sent.
 func TestResponsesBackground_PaidFromPrepaidCreditIsRefusedBeforeTheProvider(t *testing.T) {

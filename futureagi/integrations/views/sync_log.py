@@ -130,7 +130,7 @@ class SyncLogViewSet(BaseModelViewSetMixin, ReadOnlyModelViewSet):
                 deleted=False,
             )
             .select_related("connection")
-            .order_by("-started_at")
+            .order_by("-started_at", "-id")
         )
 
         query_data = getattr(self.request, "validated_query_data", {})
