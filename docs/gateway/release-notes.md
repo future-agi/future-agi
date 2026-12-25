@@ -540,6 +540,22 @@ Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
 **Who notices:** a gateway with many large chat requests at the same time.
 **What to do:** nothing.
 
+### Requests with long lists take less memory
+
+- A request with a long list of messages, tools, tool calls, Responses input
+  items or texts to embed needs less memory. The gateway gives each list its size
+  before it reads it, and it does not copy a list only to read it.
+- A check that needs a copy of the request gets it with less memory, too.
+- What the provider gets, and what each check finds, stays the same.
+
+Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInput`,
+`TestCloneOfALongListTakesLessThanJSON`,
+`TestChatRequestForUpstreamSharesOnlyAnUnchangedList`,
+`TestUserTurnWithToolResultsBetweenBlocks`.
+
+**Who notices:** a gateway with many requests with long lists at the same time.
+**What to do:** nothing.
+
 ### Calls to Bedrock with many tool results in a row are prepared faster
 
 - The gateway puts the tool results that follow each other into one message for

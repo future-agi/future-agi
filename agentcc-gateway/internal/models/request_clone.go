@@ -83,12 +83,12 @@ func (m Message) onlyContent() bool {
 }
 
 // cloneContent is a copy of a message's content, which is valid JSON, with the
-// bytes that encoding and decoding the message gives it: a request view takes a
-// content with other bytes for one that a check rewrote.
+// bytes that encoding and decoding the message gives it.
 func cloneContent(content json.RawMessage) json.RawMessage {
 	if len(content) == 0 {
 		return nil
 	}
+	// Not the original bytes: the views compare bytes with what they were built from.
 	content, _ = json.Marshal(content)
 	if content[0] != '[' && content[0] != '{' {
 		return content

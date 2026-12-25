@@ -343,8 +343,8 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 }
 
 // decodeMessagesWithWireCheck adds the messages of raw to msgs, or to a new list
-// of their number when msgs is nil. It also says whether one has a field that
-// HasUnknownMessageFields is about.
+// of their number when msgs is nil, as it is for a body. Clone gives it the list
+// that it fills. The bool is for HasUnknownMessageFields.
 func decodeMessagesWithWireCheck(raw json.RawMessage, msgs []Message) ([]Message, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if bytes.Equal(trimmed, []byte("null")) {
