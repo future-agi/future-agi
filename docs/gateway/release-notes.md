@@ -905,8 +905,9 @@ keys.
 - **Can change what a call costs.** `reasoning_effort` of a chat request is now
   sent to Claude as `output_config.effort`, directly and on Bedrock. It was left
   out before, so every call ran at the model's own level. `low` and `minimal`
-  make shorter and cheaper answers, `xhigh` and `max` longer ones; `max_tokens`
-  is the limit as before.
+  make shorter and cheaper answers, `xhigh` and `max` longer ones. `high` is what
+  most models do by themselves; Opus 5.5 and Haiku 5.5 run at `medium`, so `high`
+  costs more there. `max_tokens` is the limit as before.
 - It goes to the models that have an effort: Opus 4.5 and later, Sonnet 4.6 and
   later, Haiku 5.5 and later, Fable and Mythos. On Bedrock Opus 4.5 is left out.
   For another model, for `none`, and for a level that the model does not have,
