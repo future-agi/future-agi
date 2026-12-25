@@ -275,3 +275,46 @@ func WithoutMedia(raw json.RawMessage) json.RawMessage {
 	}
 	return append(out, ']')
 }
+
+// WithoutRefusals is raw, a message's content, without its refusal parts, nil
+// when no other part is left, and their texts. It is raw itself, and nil, when
+// it has none.
+func WithoutRefusals(raw json.RawMessage) (content json.RawMessage, refusals []string) {
+	pos := skipJSONWS(raw, 0)
+	if pos == len(raw) || raw[pos] != '[' && raw[pos] != '{' || !json.Valid(raw) {
+		return raw, nil
+	}
+	w := contentWalk{raw: raw}
+	isRefusal := func(pos int) bool { return raw[pos] == '{' && string(w.partType(pos)) == "refusal" }
+	read := func(part json.RawMessage) {
+		text, _ := ContentText(part)
+		refusals = append(refusals, text)
+	}
+	if raw[pos] == '{' {
+		if !isRefusal(pos) {
+			return raw, nil
+		}
+		read(raw)
+		return nil, refusals
+	}
+	out := json.RawMessage{'['}
+	for pos = skipJSONWS(raw, pos+1); raw[pos] != ']'; pos = nextJSONMember(raw, pos) {
+		start := pos
+		pos = skipJSONValue(raw, pos)
+		if isRefusal(start) {
+			read(raw[start:pos])
+			continue
+		}
+		if len(out) > 1 {
+			out = append(out, ',')
+		}
+		out = append(out, raw[start:pos]...)
+	}
+	switch {
+	case refusals == nil:
+		return raw, nil
+	case len(out) == 1:
+		return nil, refusals
+	}
+	return append(out, ']'), refusals
+}

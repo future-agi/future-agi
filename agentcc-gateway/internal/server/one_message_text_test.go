@@ -39,6 +39,11 @@ type oneTextGateway struct {
 
 func newOneTextGateway(t *testing.T, checks map[string]*tenant.GuardrailCheck) *oneTextGateway {
 	t.Helper()
+	return newOneTextGatewayWith(t, &tenant.GuardrailConfig{PipelineMode: "sequential", TimeoutMs: 5000, Checks: checks}, orgfactory.New(nil))
+}
+
+func newOneTextGatewayWith(t *testing.T, checks *tenant.GuardrailConfig, factory guardrails.DynamicFactory) *oneTextGateway {
+	t.Helper()
 	g := &oneTextGateway{}
 	tries := map[string]int{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +82,7 @@ func newOneTextGateway(t *testing.T, checks map[string]*tenant.GuardrailCheck) *
 	store := tenant.NewStore()
 	store.Set("org-one-text", &tenant.OrgConfig{
 		Cache:      &tenant.CacheConfig{Enabled: true},
-		Guardrails: &tenant.GuardrailConfig{PipelineMode: "sequential", TimeoutMs: 5000, Checks: checks},
+		Guardrails: checks,
 		Routing: &tenant.RoutingConfig{
 			FallbackEnabled: true,
 			ModelFallbacks:  map[string][]string{"always-busy": {"gpt-5.5"}},
@@ -88,7 +93,7 @@ func newOneTextGateway(t *testing.T, checks map[string]*tenant.GuardrailCheck) *
 	keys := auth.NewKeyStore(cfg.Auth)
 	g.srv = New(cfg, "", registry, pipeline.NewEngine(
 		authplugin.New(keys, true),
-		guardrails.NewPlugin(engine, nil, orgfactory.New(nil), nil, store),
+		guardrails.NewPlugin(engine, nil, factory, nil, store),
 		cacheplugin.NewFromStore(cache.NewStore(100), time.Minute),
 	), keys, engine, nil, nil, testModelDBPtr(), store, nil)
 	g.srv.ready.Store(true)
@@ -345,6 +350,58 @@ func TestAnswerWithARepeatedFieldIsCheckedWhole(t *testing.T) {
 			if got := string(answer.Choices[0].Message.Content); got != "["+want+"]" {
 				t.Errorf("%s, %s: got %s", part, remediation, got)
 			}
+		}
+	}
+}
+
+// mailCountCheck is pii-detection that also keeps how often each request it
+// reads holds the mail address.
+type mailCountCheck struct {
+	guardrails.Guardrail
+	mu    *sync.Mutex
+	times *[]int
+}
+
+func (c mailCountCheck) Check(ctx context.Context, in *guardrails.CheckInput) *guardrails.CheckResult {
+	read, _ := json.Marshal(in.Request)
+	c.mu.Lock()
+	*c.times = append(*c.times, strings.Count(string(read), "bob@example.com"))
+	c.mu.Unlock()
+	return c.Guardrail.Check(ctx, in)
+}
+
+func TestOrgAndKeyChecksReadTheTextOfAFileOnce(t *testing.T) {
+	const body = `{"model":"gpt-5.5","input":[{"role":"user","content":[{"type":"input_file","file_id":"f","filename":"n","text":"to bob@example.com"},{"type":"input_text","text":"b"}]}]}`
+	for _, remediation := range []string{"block", "redact"} {
+		action := map[string]string{"block": "block", "redact": "log"}[remediation]
+		checks := map[string]*tenant.GuardrailCheck{"pii-detection": {Enabled: true, Action: action, ConfidenceThreshold: .1,
+			Config: map[string]interface{}{"entities": []interface{}{"email"}, "remediation": remediation}}}
+		for name, cfg := range map[string]*tenant.GuardrailConfig{
+			"organization": {PipelineMode: "sequential", TimeoutMs: 5000, Checks: checks},
+			"key policy":   {KeyPolicies: []*tenant.KeyGuardrailPolicy{{ID: "p", Name: "p", Mode: "enforce", Priority: 1, KeyIDs: []string{"cfg_1"}, Checks: checks}}},
+		} {
+			t.Run(name+", "+remediation, func(t *testing.T) {
+				var mu sync.Mutex
+				var times []int
+				g := newOneTextGatewayWith(t, cfg, func(_ string, c map[string]interface{}) guardrails.Guardrail {
+					return mailCountCheck{pii.New(c), &mu, &times}
+				})
+				w, sent := g.send("/v1/responses", body)
+				mu.Lock()
+				defer mu.Unlock()
+				if len(times) == 0 || slices.ContainsFunc(times, func(n int) bool { return n != 1 }) {
+					t.Errorf("the checks read the text %v times, want once each", times)
+				}
+				if remediation == "block" {
+					if w.Code != http.StatusForbidden || len(sent) != 0 {
+						t.Errorf("status %d, sent %s", w.Code, sent)
+					}
+					return
+				}
+				if want := strings.Replace(body, "bob@example.com", "[REDACTED:email]", 1); w.Code != http.StatusOK || len(sent) != 1 || sent[0] != want {
+					t.Errorf("status %d %s, sent %s, want %s", w.Code, w.Body, sent, want)
+				}
+			})
 		}
 	}
 }

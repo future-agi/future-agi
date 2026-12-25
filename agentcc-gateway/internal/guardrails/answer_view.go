@@ -169,13 +169,16 @@ func answerInputFor(ctx context.Context, g Guardrail, input *CheckInput) *CheckI
 	return &cp
 }
 
-// refusals are the texts of the answer's refusals, in choice order.
+// refusals are the texts of the answer's refusals, in choice order: each
+// choice's refusal field, then its content's refusal parts.
 func (v *answerView) refusals() []string {
 	var out []string
 	for _, c := range v.resp.Choices[:v.ownCount()] {
 		if r := c.Message.Refusal; r != nil && *r != "" {
 			out = append(out, *r)
 		}
+		_, parts := models.WithoutRefusals(c.Message.Content)
+		out = append(out, parts...)
 	}
 	return out
 }
@@ -183,15 +186,18 @@ func (v *answerView) refusals() []string {
 // withoutRefusals is the answer without its refusals, as production (which
 // kept no refusal) gave it to the checks, and how many refusals it leaves
 // out: the answer's own choices, each with its refusal left out of a copy
-// (the answer keeps it) and its content kept, and the transcripts the view
+// (the answer keeps it) and its other content kept, and the transcripts the view
 // adds. When dropEmpty is set (a shape check), a choice that carries a
 // refusal and no content is left out too, with its transcript. The view
 // itself, and 0, when no choice carries a refusal.
 func (v *answerView) withoutRefusals(dropEmpty bool) (*models.ChatCompletionResponse, int) {
-	refused := func(c models.Choice) bool { return c.Message.Refusal != nil && *c.Message.Refusal != "" }
+	own := v.resp.Choices[:v.ownCount()]
+	refused, contents := make([]bool, len(own)), make([]json.RawMessage, len(own))
 	withheld := 0
-	for _, c := range v.resp.Choices[:v.ownCount()] {
-		if refused(c) {
+	for i, c := range own {
+		content, parts := models.WithoutRefusals(c.Message.Content)
+		refused[i], contents[i] = len(parts) > 0 || c.Message.Refusal != nil && *c.Message.Refusal != "", content
+		if refused[i] {
 			withheld++
 		}
 	}
@@ -200,13 +206,13 @@ func (v *answerView) withoutRefusals(dropEmpty bool) (*models.ChatCompletionResp
 	}
 	out := *v.resp
 	out.Choices = nil
-	kept := make(map[int]bool, v.ownCount())
-	for i, c := range v.resp.Choices[:v.ownCount()] {
-		if refused(c) {
-			if dropEmpty && !hasContent(c.Message.Content) {
+	kept := make(map[int]bool, len(own))
+	for i, c := range own {
+		if refused[i] {
+			if dropEmpty && !hasContent(contents[i]) {
 				continue
 			}
-			c.Message.Refusal = nil // c is a copy: the answer keeps its refusal
+			c.Message.Refusal, c.Message.Content = nil, contents[i] // c is a copy: the answer keeps its refusal
 		}
 		kept[i] = true
 		out.Choices = append(out.Choices, c)

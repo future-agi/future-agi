@@ -234,6 +234,19 @@ func TestWithoutMedia(t *testing.T) {
 	}
 }
 
+func TestWithoutRefusals(t *testing.T) {
+	for _, tc := range []struct{ in, want, refusals string }{
+		{`"a"`, `"a"`, ""}, {``, ``, ""}, {`null`, `null`, ""}, {`[{"type":"text","text":"a"}]`, `[{"type":"text","text":"a"}]`, ""},
+		{`[{"type":"refusal","refusal":"a"}]`, ``, "a"}, {`{"type":"refusal","text":"a"}`, ``, "a"},
+		{`["a", {"type":"refusal","refusal":"b"}, {"type":"text","refusal":"c"}, {"Type":"refusal","Refusal":"d"}]`, `["a",{"type":"text","refusal":"c"}]`, "b|d"},
+	} {
+		got, refusals := WithoutRefusals(json.RawMessage(tc.in))
+		if string(got) != tc.want || strings.Join(refusals, "|") != tc.refusals {
+			t.Errorf("%s: got %s and %q, want %s and %q", tc.in, got, refusals, tc.want, tc.refusals)
+		}
+	}
+}
+
 // Whatever the form and the spelling of a part, the text that a message is sent
 // with is the text that is read and rewritten.
 func TestEveryTextOfAPartIsRead(t *testing.T) {
