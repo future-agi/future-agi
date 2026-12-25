@@ -762,7 +762,9 @@ the text of `error.message`. **What to do:** match `upstream_status` instead.
   answer as the check left it.
 
 Proof: `TestAnswerChecksRunToTheirEndWhenTheClientLeaves`,
-`TestAnswerChecksEndWithTheRequestsDeadline`.
+`TestAnswerChecksEndWithTheRequestsDeadline`,
+`TestAnswerChecks_AClientThatLeavesMakesNoDifference`,
+`TestAnswerChecks_ClientsThatLeaveKeepTheirPlace`.
 
 **Who notices:** nobody who waits for the answer. **What to do:** nothing.
 

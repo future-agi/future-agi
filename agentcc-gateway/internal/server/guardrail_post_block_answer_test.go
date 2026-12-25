@@ -253,6 +253,8 @@ type postBlockSetup struct {
 	priced bool
 	// checkTimeout overrides the 2s test guardrail DefaultTimeout when > 0.
 	checkTimeout time.Duration
+	// maxInFlight is how many requests may run at once, when > 0.
+	maxInFlight int
 }
 
 type postBlockGateway struct {
@@ -267,6 +269,9 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 	g := &postBlockGateway{logs: startPostBlockLogSink(t)}
 
 	cfg := config.DefaultConfig()
+	if s.maxInFlight > 0 {
+		cfg.Server.MaxInFlight, cfg.Server.MaxInFlightPerOrg = s.maxInFlight, -1
+	}
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "post-block", Key: postBlockKey, Owner: "o", KeyType: "byok",
 		Metadata: map[string]string{"org_id": postBlockOrg}},
