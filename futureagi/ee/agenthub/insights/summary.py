@@ -101,10 +101,13 @@ def _rate_counts(stats: dict) -> list[tuple[int, str]]:
     ]
 
 
-def _outcome_counts(stats: dict) -> str:
+def _outcome_counts(stats: dict, totals: dict) -> str:
     """The category line's outcome counts ("Of them: 13 unresolved or
-    abandoned, 9 with an agent failure."), or nothing when it has neither."""
-    parts = [f"{n} {words}" for n, words in _rate_counts(stats)]
+    abandoned, 9 with an agent failure."), or nothing when it has neither. A
+    rate that is 100% for the whole report (each unit of one on failures holds
+    a failure) says nothing of a category, so its count is not given."""
+    telling = {k: v for k, v in stats.items() if k == "count" or totals.get(k) != 1}
+    parts = [f"{n} {words}" for n, words in _rate_counts(telling)]
     return f" Of them: {', '.join(parts)}." if parts else ""
 
 
@@ -336,12 +339,13 @@ def write_summary(
     # What fitted no category has no theme to write of.
     categories = [c for c in result["categories"] if c.get("status") != UNMATCHED]
     tops = [c for c in categories if c["level"] == 1]
+    totals = result["totals"]
     lines = []
     for top in sorted(tops, key=lambda c: -c["stats"]["count"]):
         stats = top["stats"]
         line = (
             f"[{top['id']}] {top['name']}: {stats['count']} {noun} ({_pct(stats['share'])})"
-            f"{_by_users(stats['users'], by_users)}.{_outcome_counts(stats)} "
+            f"{_by_users(stats['users'], by_users)}.{_outcome_counts(stats, totals)} "
             f"{top['description']}"
         )
         for note in top.get("notable", [])[:3]:
@@ -355,7 +359,7 @@ def write_summary(
             sline = (
                 f"    [{sub['id']}] {sub['name']}: {sstats['count']} {noun} "
                 f"({_pct(sstats['share'])}){_by_users(sstats['users'], by_users)}."
-                f"{_outcome_counts(sstats)}"
+                f"{_outcome_counts(sstats, totals)}"
             )
             for note in sub.get("notable", [])[:2]:
                 sline += f" Notable: {_notable_text(note)}."
@@ -369,7 +373,6 @@ def write_summary(
             words = " ".join(quote["quote"].split())[:EXAMPLE_QUOTE_CHARS]
             line += f' Quote: "{words}"'
         example_lines.append(line)
-    totals = result["totals"]
     prompt = (
         f"Report question: {question}\nAgent: {agent_description or 'an AI application'}\n"
         f"Analysed {totals['count']} {noun}{_from_users(totals['users'], by_users)} "

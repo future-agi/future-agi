@@ -63,6 +63,31 @@ def test_the_model_is_asked_for_number_first_headlines(monkeypatch):
     assert "and nothing of line breaks or indentation" in asked[0]
 
 
+# "All 11 involved an agent failure", of a report that holds only failures.
+def test_a_count_that_is_everythings_is_not_given(monkeypatch):
+    (category,) = RESULT["categories"]
+    failures = {
+        **RESULT,
+        "totals": {**RESULT["totals"], "failure_rate": 1.0, "unresolved_rate": 0.2},
+        "categories": [
+            {**category, "stats": {**category["stats"], "failure_rate": 1.0}},
+            {
+                **category,
+                "id": "late",
+                "name": "Late refund",
+                "level": 2,
+                "parent_id": "refund",
+                "stats": {**category["stats"], "count": 8, "failure_rate": 1.0},
+            },
+        ],
+    }
+    _, asked = _write(monkeypatch, {"findings": []}, result=failures)
+    assert "with an agent failure" not in asked[0]
+    # What tells one category from another is.
+    assert "Refund status: 24 conversations (34%), 20 users. Of them: 13 " in asked[0]
+    assert "Of them: 4 unresolved or abandoned." in asked[0]
+
+
 def test_a_number_first_headline_from_a_categorys_counts_is_kept(monkeypatch):
     out, _ = _write(
         monkeypatch,
