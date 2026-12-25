@@ -672,6 +672,41 @@ Proof: `TestTranslateRequest_MergesManyToolMessages`,
 **Who notices:** agents that call many tools in one turn with a model on Bedrock.
 **What to do:** nothing.
 
+### Claude Code works with failover, retries, fallbacks and routing strategies
+
+- `/v1/messages` refused a request with beta headers, thinking, cache marks,
+  Anthropic's own tools or a picture in a tool result with 400
+  `messages_routing_translation_unsupported` when the organization had failover,
+  retries, a fallback chain or a routing strategy. Claude Code sends such requests
+  all the time, so none of its calls worked there.
+  The tool runner of Anthropic's SDKs, which sends a beta header, did not work there
+  either.
+- A request like that now goes to the provider as it was written, and the retries,
+  the failover and the fallback chain run around it. Every provider it is tried
+  at gets it unchanged but for the model's name, with that provider's own key. The
+  answer goes back as it came.
+- It is tried only at providers that speak the Messages API. A model of another
+  provider in the chain is passed over, because the request would lose what makes
+  it special. A plain request is translated as before and can go to any provider.
+- When no provider answers, the caller gets the provider's error with its own
+  status, such as 529.
+- Holds, limits and access rules apply to every hop as on chat, and only the call
+  that was answered is charged. Checks that mask text do so before the first try.
+  An organization's own maximum for a call (`managed_models.max_call_cost_usd`)
+  is not applied to it, as to every request that goes out as written. A request
+  with a maximum of its own is refused, also as before.
+
+**Who notices:** people who use Claude Code, or another client of Anthropic's API,
+in an organization with one of these settings. **What to do:** nothing. For a
+fallback, put a second Claude model or a second provider with the Messages API in
+the chain.
+
+Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
+`TestClaudeCodeRequestGetsTheErrorWhenAllFail`,
+`TestClaudeCodeRequestIsChargedForTheCallThatAnswered`,
+`TestClaudeCodeRequestIsSentAsAMaskingCheckLeftIt`,
+`TestClaudeCodeStreamThatItsCallerLeftIsNoFaultOfTheProvider`.
+
 ### Failover and fallback models follow the provider's own status
 
 - With no status list set, a request now also moves to the next provider or

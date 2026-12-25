@@ -224,7 +224,8 @@ type okLogProbe struct {
 	mu       sync.Mutex
 	model    string
 	meta     map[string]string
-	attempts []string // "<provider> <model>"
+	attempts []string      // "<provider> <model>"
+	usage    *models.Usage // of the latest attempt
 }
 
 func (p *okLogProbe) Name() string      { return "ownkey-probe" }
@@ -243,7 +244,7 @@ func (p *okLogProbe) ProcessResponse(_ context.Context, rc *models.RequestContex
 	}
 	p.attempts = nil
 	for _, a := range rc.AttemptsSnapshot() {
-		p.attempts = append(p.attempts, a.Provider+" "+a.Model)
+		p.attempts, p.usage = append(p.attempts, a.Provider+" "+a.Model), a.Usage
 	}
 	return pipeline.ResultContinue()
 }

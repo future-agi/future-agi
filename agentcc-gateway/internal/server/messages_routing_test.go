@@ -210,26 +210,6 @@ func TestMessagesRoutingProviderFailover(t *testing.T) {
 	}
 }
 
-func TestMessagesRoutingNativeHeadersRefused(t *testing.T) {
-	srv, up := messagesRoutingGateway(t, true, `{"model_fallbacks":{"org-model":["org-model-2"]}}`)
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"org-model","max_tokens":32,"messages":[{"role":"user","content":"hello"}]}`))
-	req.Header.Set("x-api-key", r7CustA)
-	req.Header.Set("anthropic-beta", "synthetic-native-feature")
-	w := httptest.NewRecorder()
-	srv.httpServer.Handler.ServeHTTP(w, req)
-	if w.Code != 400 || len(up.snapshot()) != 0 {
-		t.Fatalf("beta header silently dropped: %d %s, calls %v", w.Code, w.Body, up.snapshot())
-	}
-}
-
-func TestMessagesRoutingNativeOnlyRefusedNotDropped(t *testing.T) {
-	srv, up := messagesRoutingGateway(t, true, `{"model_fallbacks":{"org-model":["org-model-2"]}}`)
-	w := messagesRoutingCall(srv, r7CustA, "org-model", false, `,"thinking":{"type":"enabled","budget_tokens":1024}`)
-	if w.Code != 400 || !strings.Contains(w.Body.String(), "native-only") || len(up.snapshot()) != 0 {
-		t.Fatalf("native-only request silently changed: %d %s, calls %v", w.Code, w.Body, up.snapshot())
-	}
-}
-
 // A chain saved for "org-model" leaves a call for "alpha/org-model" on the
 // pass-through: the provider gets the body as written and the caller its answer,
 // also where the canonical path would change one of them without a word.
@@ -353,16 +333,17 @@ func TestMessagesFallbackFollowsTheModelsOwnTimeout(t *testing.T) {
 	const limits = `"model_timeouts":{"org-model":"150ms"}`
 	for _, tt := range []struct {
 		name, format, model, routing string
-		header                       string
+		header, extra                string
 		calls                        int
 	}{
-		{"plain name", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", 2},
-		{"full name", "anthropic", "alpha/org-model", `{"model_fallbacks":{"alpha/org-model":["org-model-2"]},` + limits + `}`, "", 2},
-		{"full name in another case", "anthropic", "Alpha/org-model", `{"model_fallbacks":{"alpha/org-model":["org-model-2"]},` + limits + `}`, "", 2},
-		{"a provider of another format", "openai", "alpha/org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", 2},
-		{"no chain", "openai", "org-model", `{` + limits + `}`, "", 1},
-		{"pass-through", "anthropic", "alpha/org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", 1},
-		{"the caller's own time", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]}}`, "150ms", 1},
+		{"plain name", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
+		{"full name", "anthropic", "alpha/org-model", `{"model_fallbacks":{"alpha/org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
+		{"full name in another case", "anthropic", "Alpha/org-model", `{"model_fallbacks":{"alpha/org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
+		{"a provider of another format", "openai", "alpha/org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
+		{"no chain", "openai", "org-model", `{` + limits + `}`, "", "", 1},
+		{"pass-through", "anthropic", "alpha/org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", "", 1},
+		{"the caller's own time", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]}}`, "150ms", "", 1},
+		{"as written, with a chain", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", `,"thinking":{"type":"adaptive"}`, 2},
 	} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%v", tt.name, stream), func(t *testing.T) {
@@ -399,7 +380,7 @@ func TestMessagesFallbackFollowsTheModelsOwnTimeout(t *testing.T) {
 					cfg.Providers["alpha"] = p
 				})
 				r7Push(t, srv, r7OrgA, `{"providers":{"alpha":{"api_key":"org-alpha-key","api_format":"`+tt.format+`","models":["org-model","org-model-2"],"enabled":true}},"routing":`+tt.routing+`}`)
-				body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}],"max_tokens":32,"stream":%v}`, tt.model, stream)
+				body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}],"max_tokens":32,"stream":%v%s}`, tt.model, stream, tt.extra)
 				req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 				req.Header.Set("x-api-key", r7CustA)
 				req.Header.Set("Content-Type", "application/json")

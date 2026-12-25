@@ -11,9 +11,10 @@ import (
 	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
-// messagesRoutingChain reports whether native pass-through would skip a chain
-// that chat runs. These requests use canonical attempts and Messages rendering;
-// a single native call keeps its lossless pass-through (including beta fields).
+// messagesRoutingChain reports whether a single pass-through call would skip a
+// chain that chat runs. Such a request uses canonical attempts and Messages
+// rendering, or messagesChain where the translation would lose a part of it; a
+// single native call keeps its lossless pass-through (including beta fields).
 // So does one whose only chain is that of the model without its provider: the
 // canonical path changes what the provider and the caller get, and a chain saved
 // under another name is no reason to do that to a call the provider answers.
@@ -29,7 +30,7 @@ func (h *Handlers) messagesRoutingChain(rc *models.RequestContext, orgCfg *tenan
 
 func messagesRoutingTranslationUnsupported() *models.APIError {
 	return models.ErrBadRequest("messages_routing_translation_unsupported",
-		"This Messages request contains native-only fields that cannot be preserved by the configured routing chain. Use a canonical-compatible Messages request or a route without automatic routing, retries or fallbacks.")
+		"This Messages request contains native-only fields that cannot be sent to the provider of this model. Use a canonical-compatible Messages request, or a model of a provider that speaks the Messages API.")
 }
 
 // messagesToolResultTranslationError applies the translator's text-only nested
@@ -62,7 +63,7 @@ func messagesToolResultTranslationError(body []byte) *models.APIError {
 			if block.Type == "tool_result" && block.Content != nil && !messagesRoutableContent(block.Content, true) {
 				if messagesToolResultHasMedia(block.Content) {
 					return models.ErrBadRequest(anthropicfmt.CodeToolResultMediaUnsupported,
-						"Images or other media inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks), or put the image in a user content block outside tool_result.")
+						"Images or other media inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model, or put the image in a user content block outside tool_result.")
 				}
 				return messagesRoutingTranslationUnsupported()
 			}
@@ -87,7 +88,7 @@ func messagesDocumentTranslationError(content json.RawMessage) *models.APIError 
 		switch block.Type {
 		case "search_result":
 			return models.ErrBadRequest("messages_document_unsupported",
-				"search_result blocks can't be sent to this model's provider through /v1/messages. Put the text of the result in a text block, or use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks).")
+				"search_result blocks can't be sent to this model's provider through /v1/messages. Put the text of the result in a text block, or use an Anthropic model.")
 		case "document":
 			var source struct {
 				Type string `json:"type"`
@@ -96,7 +97,7 @@ func messagesDocumentTranslationError(content json.RawMessage) *models.APIError 
 			_ = json.Unmarshal(block.Source, &source)
 			if source.Type != "base64" && source.Type != "text" {
 				return models.ErrBadRequest("messages_document_unsupported",
-					"This document can't be sent to this model's provider through /v1/messages: its source must be base64 or text. Send the document's content as text, or as base64 if the model reads files, or use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks).")
+					"This document can't be sent to this model's provider through /v1/messages: its source must be base64 or text. Send the document's content as text, or as base64 if the model reads files, or use an Anthropic model.")
 			}
 			if source.Type == "text" && source.Data == "" {
 				return models.ErrBadRequest("messages_document_unsupported",
@@ -127,12 +128,12 @@ func messagesToolResultHasMedia(raw json.RawMessage) bool {
 	return false
 }
 
-// messagesRoutedTranslationError refuses native-only semantics before sending
-// a native request through the cross-provider routing chain. The canonical
-// translator intentionally supports a subset of Messages; it cannot preserve
-// thinking signatures, server tools, beta fields or every content-block type.
-// Without a chain those bytes still take the native pass-through. Do not turn
-// a configured chain off to accommodate them, or silently discard them.
+// messagesRoutedTranslationError names what the canonical translator cannot carry
+// of a request to a provider that speaks the Messages API: thinking signatures,
+// server tools, beta fields, cache marks, many a content block. The translator
+// supports a subset of Messages on purpose. Such a request is not translated, with
+// or without a routing chain (messagesNeedsPassThrough, messagesChain): neither the
+// chain nor any of these may be dropped silently.
 func messagesRoutedTranslationError(body []byte) *models.APIError {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(body, &top) != nil {
@@ -236,4 +237,18 @@ func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 		}
 	}
 	return true
+}
+
+// messagesNativeHeaders reports whether a Messages request has version or beta
+// headers that only Anthropic's own API reads.
+func messagesNativeHeaders(headers map[string]string) bool {
+	version := headers["anthropic-version"]
+	return headers["anthropic-beta"] != "" || version != "" && version != "2023-06-01"
+}
+
+// messagesNeedsPassThrough reports whether the translation would lose something of
+// a Messages request to a provider that speaks this API: it refuses such a request
+// (messagesRoutedTranslationError, messagesToolResultTranslationError).
+func messagesNeedsPassThrough(body []byte, headers map[string]string) bool {
+	return messagesNativeHeaders(headers) || messagesRoutedTranslationError(body) != nil || messagesToolResultTranslationError(body) != nil
 }
