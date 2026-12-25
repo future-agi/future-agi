@@ -635,6 +635,20 @@ describe("live topic page header", () => {
     expect(h.why).toHaveBeenCalled();
   });
 
+  it("says beside a topic's sessions what all sessions did", () => {
+    const busier = metrics.map((cell) =>
+      cell.id === "sessions" ? { ...cell, hint: "all sessions +65%" } : cell,
+    );
+    h.detail.mockReturnValue({ data: detail({ metrics: busier }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    // Its own change, and right beside it theirs.
+    expect(strip).toHaveTextContent(/\+6%\s*all sessions \+65%/);
+    expect(within(strip).getByText("all sessions +65%")).toBeVisible();
+    // Another cell's hint stays in its tooltip.
+    expect(within(strip).queryByText("3% of this topic")).toBeNull();
+  });
+
   it("offers a new explanation when none is saved", () => {
     h.detail.mockReturnValue({ data: detail({ topic: { why: null } }) });
     mount();

@@ -194,8 +194,14 @@ def test_the_short_answer_prefers_a_failing_part_and_growth():
             links=[refund],
         ),
     ]
+    # Twice last week says so only where that is growth (``_flag_growth``).
+    result = answer("short", clusters, UNITS)
+    assert result["text"] == "Lobed · 40% Refund status"
+    clusters[1]["flags"]["grew"] = True
     result = answer("short", clusters, UNITS)
     assert result["text"] == "Lobed · 40% Refund status · 2.0x last week"
+    result = answer("short", clusters, UNITS, all_change="all sessions +20%")
+    assert result["text"].endswith(" · 2.0x last week · all sessions +20%")
     assert result["bad"] == "40% Refund status"
     assert result["cluster_id"] == "lobed"
 
@@ -581,30 +587,64 @@ def test_no_did_topics_is_sorting(live_project, monkeypatch):
 def test_a_group_grew_only_against_a_last_week_that_is_held(
     live_project, no_map_lobes, first, grew
 ):
-    """20 sessions a week after 6 is growth, unless the project's sessions
+    """60 sessions a week after 30 is growth, unless the project's sessions
     begin partway through the week before: then it says that only a part of
     that week is there, for the map's badge and its panel."""
     from tracer.tests._topics import topic
 
     refunds = topic(live_project, "Said done", lens="short")
     layout(live_project, "short")
-    group(live_project, "short", refunds, 20, prefix="r")
-    group(live_project, "short", refunds, 6, prefix="r-last", days_ago=10)
+    group(live_project, "short", refunds, 60, prefix="r")
+    group(live_project, "short", refunds, 30, prefix="r-last", days_ago=10)
+    for i in range(170):
+        # The sessions that fell short in no topic: as many in both weeks.
+        fact(live_project, f"other-{i}", NOW - timedelta(days=1))
+        fact(live_project, f"other-last-{i}", NOW - timedelta(days=10))
     if first > 14:
         group(live_project, "short", refunds, 1, prefix="r-old", days_ago=first)
 
     result = model_for(live_project, "short")
 
     (cluster,) = result["clusters"]
-    assert (cluster["prev_size"], cluster["size"]) == (6, 20)
+    assert (cluster["prev_size"], cluster["size"]) == (30, 60)
     assert cluster["flags"]["grew"] is grew
     assert cluster["flags"]["part_before"] is not grew
     assert ("last week" in result["meta"]["answer"]["text"]) is grew
     # The panel's words for its change.
     change = map_explain._change(cluster)
-    assert change == ({"label": "+233%", "dir": "up"} if grew else None)
-    fewer = map_explain._change({**cluster, "size": 3})
+    assert change == ({"label": "+100%", "dir": "up"} if grew else None)
+    fewer = map_explain._change({**cluster, "size": 15})
     assert fewer == {"label": "−50%", "dir": "down"}
+    # All sessions rose 15% (200 to 230), which a part of a week can't say.
+    said = result["meta"]["all_change"]
+    assert said == ("all sessions +15%" if grew else None)
+
+
+@pytest.mark.django_db
+def test_a_group_that_rose_with_all_sessions_did_not_grow(live_project, no_map_lobes):
+    """As the Topics list's Grew chip: twice as many sessions, while there are
+    twice as many of every kind."""
+    from tracer.tests._topics import topic
+
+    broke = topic(live_project, "Said done", lens="short")
+    slow = topic(live_project, "Too slow", lens="short")
+    layout(live_project, "short")
+    for owner, prefix, before, now in ((broke, "b", 40, 80), (slow, "s", 40, 160)):
+        group(live_project, "short", owner, now, prefix=prefix)
+        group(live_project, "short", owner, before, prefix=f"{prefix}-l", days_ago=10)
+        group(live_project, "short", owner, 1, prefix=f"{prefix}-old", days_ago=20)
+    for i in range(80):
+        fact(live_project, f"other-{i}", NOW - timedelta(days=1))
+        fact(live_project, f"other-last-{i}", NOW - timedelta(days=10))
+
+    result = model_for(live_project, "short")
+
+    grew = {c["name"]: c["flags"]["grew"] for c in result["clusters"]}
+    assert grew == {"Said done": False, "Too slow": True}
+    assert result["meta"]["all_change"] == "all sessions +100%"
+    assert result["meta"]["answer"]["text"] == (
+        "Too slow · 100% Other · 4.0x last week · all sessions +100%"
+    )
 
 
 @pytest.mark.django_db

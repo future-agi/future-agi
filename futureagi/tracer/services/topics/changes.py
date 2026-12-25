@@ -35,6 +35,7 @@ from tracer.services.topics import (
     analytics,
     first_seen,
     freshness,
+    growth,
     measures,
     pg_memory,
     stats,
@@ -48,7 +49,6 @@ CARDS_CACHE_S = analytics.OVERVIEW_CACHE_S
 CARDS_CACHE_PREFIX = "topics-changes:v2"
 MIN_N = 30
 DROP_POINTS = 0.03  # overview.js:1369
-COUNT_RATIO = 1.5  # new
 UNMET_NO_TOOL = 0.5  # new
 UNMET_ENDED_BADLY = 0.5  # new
 COST_RESOLUTION = 0.85  # overview.js:660
@@ -56,8 +56,6 @@ COST_SHARE = 0.10
 COST_GUARD = 0.02
 PEAK_MIN_N = 30  # new (the prototype's 200 is demo scale)
 PEAK_LIFT = 1.6  # overview.js:1392
-VOLUME_CHANGE = 0.15  # overview.js:1407
-VOLUME_MIN_PREV = 30  # new
 UNRESOLVED_SHARE = 0.2  # overview.js:1414
 MIX_SHARE = 0.10  # overview.js:1374
 CONCENTRATION_GAP = -0.08
@@ -959,7 +957,12 @@ def _cards_body(
             1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
         )
     # Every topic has more than in a part of the period before.
-    growth = seen.tells_growth(compared)
+    whole = seen.tells_growth(compared)
+    # Whether each topic grew or is fading, as its row's chips say it, and
+    # what all units did meanwhile, said beside a topic's own change.
+    volume_of = context["volume"]
+    all_words = growth.all_words(context["all_change"], words["many"])
+    meanwhile = f", {all_words}" if all_words else ""
     project_rates = context.get("base_rates") or analytics.project_rates(now)
     goal_before = goal_before_words(window, compared)
 
@@ -1024,7 +1027,7 @@ def _cards_body(
         if lens == "short":
             per = n_of(tid) / days
             prev_per = n_of(tid, prev) / prev_days if prev else None
-            if prev_per is not None and prev_per < per and not growth:
+            if prev_per is not None and prev_per < per and not whole:
                 # No level to go back to, and no change to show.
                 prev_per = None
             goal: float | None = count_goal(per, prev_per)
@@ -1089,9 +1092,8 @@ def _cards_body(
         name = row["name"]
         if lens == "short":
             per, prev_per = n / days, (n0 / prev_days if n0 else 0)
-            if n0 < MIN_N or not prev_per or per < prev_per * COUNT_RATIO:
-                continue
-            if not growth:
+            # It grew, and its own count is up: the title says how many times.
+            if volume_of.get(tid) != growth.GROWN or not 0 < prev_per < per:
                 continue
             ratio = per / prev_per
             add(
@@ -1101,7 +1103,8 @@ def _cards_body(
                 title=f"{name}: {ratio:.1f}×".replace(".0×", "×"),
                 tooltip=(
                     f"{fmt(per, measures.COUNT)} {words['many']} a day {this_period}, "
-                    f"against {fmt(prev_per, measures.COUNT)} {period_before}."
+                    f"against {fmt(prev_per, measures.COUNT)} {period_before}"
+                    f"{meanwhile}."
                 ),
                 value={
                     "now": per,
@@ -1318,22 +1321,23 @@ def _cards_body(
                 volume=False,
             )
 
-    # Volume: the biggest change in units. A compare longer than the window
-    # (the 30 days before a week) is counted at the window's length.
+    # Volume: the biggest change in units, of the topics that grew or are
+    # fading and whose own count went that way (the card's title says it). A
+    # compare longer than the window (the 30 days before a week) is counted
+    # at the window's length.
     scale = analytics.count_scale(compared)
     volume = []
     for tid in by_id:
         n, n0_raw = n_of(tid), n_of(tid, prev)
-        if n0_raw < VOLUME_MIN_PREV:
-            continue
         n0 = round(n0_raw * scale) if scale != 1 else n0_raw
         if not n0:
             continue
         r = (n - n0) / n0
-        if abs(r) >= VOLUME_CHANGE and (r < 0 or growth):
+        if volume_of.get(tid) == (growth.GROWN if r > 0 else growth.FADING) and r:
             volume.append((abs(r), tid, r, n, n0))
     volume.sort(key=lambda v: (-v[0], v[1]))
     for _, tid, r, n, n0 in volume[:1]:
+        kind = "grew" if r > 0 else "fewer"
         add(
             "volume",
             tid,
@@ -1341,12 +1345,12 @@ def _cards_body(
             title=f"{by_id[tid]['name']} {'up' if r > 0 else 'down'} {_pct(abs(r))} {this_period}",
             tooltip=(
                 f"{fmt(n, measures.COUNT)} {words['many']} {this_period} against "
-                f"{fmt(n0, measures.COUNT)} {period_before}."
+                f"{fmt(n0, measures.COUNT)} {period_before}{meanwhile}."
             ),
             value={"now": n, "before": n0, "unit": measures.COUNT, "delta": n - n0},
             volume=True,
-            chip="grew" if r > 0 else "fewer",
-            card_kind="grew" if r > 0 else "fewer",
+            chip=kind,
+            card_kind=kind,
         )
 
     # The topics that end unresolved most, of those with as many units as every
@@ -1592,7 +1596,7 @@ def _cards_body(
             and not analytics._is_other(row)
             and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
             and bad
-            and not _improved(row, hib, fr)
+            and not _improved(row, hib, volume_of.get(card["topic_id"]), fr)
         )
         if eligible and hero_id is None:
             hero_id = card_id
@@ -1615,14 +1619,15 @@ def _cards_body(
     return {"hero_id": hero_id, "cards": out}
 
 
-def _improved(row: dict, hib: bool, fr: dict | None = None) -> bool:
+def _improved(
+    row: dict, hib: bool, volume: str | None = None, fr: dict | None = None
+) -> bool:
     """Whether the topic clearly moved the right way this period. On a frame
-    that counts (Where AI falls short) the count is the story: its units a
-    day fell to two thirds or fewer. Otherwise its measure changed
-    significantly, and not for the worse."""
+    that counts (Where AI falls short) the count is the story: it is fading
+    (``growth``). Otherwise its measure changed significantly, and not for
+    the worse."""
     if fr and fr.get("count"):
-        per, prev_per = fr.get("per"), fr.get("prev_per")
-        return bool(prev_per) and per is not None and per * COUNT_RATIO <= prev_per
+        return volume == growth.FADING
     measure = row.get("measure") or {}
     delta = measure.get("delta")
     return (

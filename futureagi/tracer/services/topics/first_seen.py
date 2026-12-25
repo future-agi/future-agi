@@ -36,8 +36,7 @@ from django.db.models.functions import Least
 BEFORE = timedelta(days=6)
 # How much of the period before the lens has to hold for more sessions than in
 # it to be growth. Against seven eighths a topic as busy as ever reads a seventh
-# up, less than a card, a chip or the map calls out (``changes.VOLUME_CHANGE``
-# is the least of them).
+# up, less than a card, a chip or the map calls out (``growth.GREW``).
 WHOLE = 7 / 8
 
 

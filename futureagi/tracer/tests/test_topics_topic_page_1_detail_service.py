@@ -1456,12 +1456,22 @@ def test_auto_picks_skip_model_and_provider(observe_project, config, monkeypatch
         ),
         (
             {
-                "topic": {"chips": []},
+                "topic": {"chips": ["grew"]},
                 "lens": {"id": "want"},
                 "metrics": [{"id": "sessions", "delta": 0.4}],
                 "concentration": [{"values": [{"worse": True}]}],
             },
             "default",
+        ),
+        (
+            # Up with all sessions, which is not growth.
+            {
+                "topic": {"chips": []},
+                "lens": {"id": "want"},
+                "metrics": [{"id": "sessions", "delta": 0.4}],
+                "concentration": [{"values": [{"worse": True}]}],
+            },
+            "concentrated",
         ),
         ({"topic": {}, "lens": {"id": "want"}}, "default"),
     ],

@@ -47,24 +47,21 @@ export function nextWindow(start, dayCount) {
   return start >= Math.max(0, dayCount - WEEK) ? null : start + 1;
 }
 
-// When a group Grew, as the Topics list's chip has it (analytics.py,
-// VOLUME_CHANGE and MIN_N): by 30% or more, on 30 or more the week before.
-const GREW_SHARE = 0.3;
-const GREW_MIN_BEFORE = 30;
-
 /**
- * With Compare on, a group that grew says so, by the rule of the list's Grew
- * chip, and Other how much it shrank as suggestions were split out of it.
- * Against a part of last week (`part_before`) no group grew: every one has
- * more than in a part.
+ * With Compare on, a group that grew says so, and Other how much it shrank
+ * as suggestions were split out of it. The server says which grew
+ * (`flags.grew`), by the rule of the Topics list's Grew chip: against all
+ * sessions. The badge writes the group's own change, where it is up.
  */
 export function compareBadge(topic) {
   const { size, prevSize, flags } = topic;
   if (flags?.new || !Number.isFinite(size) || !(prevSize > 0)) return null;
   const change = (size - prevSize) / prevSize;
-  const grew = change >= GREW_SHARE && prevSize >= GREW_MIN_BEFORE;
-  if (topic.kind !== "other" && grew && !flags?.part_before)
-    return { text: `Grew +${Math.round(change * 100)}%`, up: true };
+  if (topic.kind !== "other" && flags?.grew)
+    return {
+      text: change > 0 ? `Grew +${Math.round(change * 100)}%` : "Grew",
+      up: true,
+    };
   if (topic.kind === "other" && change <= -0.1)
     return { text: `−${Math.round(-change * 100)}%`, up: false };
   return null;

@@ -204,6 +204,9 @@ class TopicMapMetaSerializer(serializers.Serializer):
     min_dots = serializers.IntegerField()
     total = serializers.IntegerField()
     total_all = serializers.IntegerField()
+    # Additive: "all sessions +65%", where every unit together moved by a tenth
+    # or more against last week; null where they held.
+    all_change = serializers.CharField(allow_null=True, required=False)
     days = serializers.ListField(child=serializers.CharField())
     # Additive: when the first of the days begins (each is 24 hours from it).
     starts_at = serializers.CharField(required=False)

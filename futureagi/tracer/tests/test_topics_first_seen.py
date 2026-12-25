@@ -161,18 +161,10 @@ def test_nothing_is_new_in_a_project_that_only_just_began(project, days, said):
     assert out["answer"]["text"] == said
 
 
-@pytest.mark.parametrize(
-    "first_seen, kind, said",
-    [
-        (at(days=40), "grow", "Gift cards is back"),
-        (at(days=2), "steady", "Too little of last week to compare with"),
-        (None, "steady", "Too little of last week to compare with"),
-    ],
-)
-def test_a_topic_is_back_only_when_it_was_there_before(first_seen, kind, said):
-    """With too little of last week held, a topic with no session in it is back
-    when it was first seen before this week, and nothing is said of one that
-    was not, or whose first session is not known."""
+@pytest.mark.parametrize("first_seen", [at(days=40), at(days=2), None])
+def test_nothing_is_said_of_a_topic_absent_from_a_part_of_last_week(first_seen):
+    """With too little of last week held, a topic with no session in it did not
+    grow, whenever it was first seen."""
     out = trends.shape_trends(
         {"gift": [0] * 12 + [15, 15], "refunds": [0] * 4 + [1] * 10},
         {
@@ -186,8 +178,8 @@ def test_a_topic_is_back_only_when_it_was_there_before(first_seen, kind, said):
         comparable=False,
     )
     item = next(i for i in out["items"] if i["topic_id"] == "gift")
-    assert item["kind"] == kind and item["rising_bad"] is (kind == "grow")
-    assert out["answer"]["text"] == said
+    assert item["kind"] == "steady" and item["rising_bad"] is False
+    assert out["answer"]["text"] == "Too little of last week to compare with"
 
 
 def test_a_topic_as_busy_as_ever_does_not_grow_out_of_a_part_of_last_week(project):
@@ -264,6 +256,8 @@ def test_a_baseline_set_against_the_days_it_holds_tells_growth(
     refunds = topic(project, "Refunds", first_seen_at=NOW)
     sessions(project, refunds, range(7), each=each)
     sessions(project, refunds, range(7, 16), each=12)
+    # The rest of the sessions, as many every day.
+    sessions(project, None, range(16), each=30)
     assert rows(project, compare="prev30")["Refunds"]["chips"] == chips
     kinds = [c["kind"] for c in cards_of(project, compare="prev30")]
     assert kinds == ([card] if card else [])
@@ -347,7 +341,7 @@ def test_a_day_needs_a_day_before_it(project):
     assert rows(project, window=day)["Gift cards"]["chips"] == ["new"]
 
 
-def test_a_topic_quiet_last_week_is_back_not_new(project):
+def test_a_topic_quiet_last_week_is_not_new(project):
     refunds = topic(project, "Refunds", first_seen_at=NOW)
     parcel = topic(project, "Lost parcel", first_seen_at=NOW)
     sessions(project, refunds, range(24))
@@ -356,8 +350,10 @@ def test_a_topic_quiet_last_week_is_back_not_new(project):
     out, items = trends_of(project)
     item = items["Lost parcel"]
     assert (item["last_week"], item["this_week"]) == (0, 24)
-    assert item["kind"] == "grow" and item["pct_change"] is None
-    assert out["answer"]["text"] == "Lost parcel is back"
+    assert item["kind"] == "steady" and item["pct_change"] is None
+    assert out["answer"]["text"] == (
+        "No topic moved more than the rest · all sessions +343%"
+    )
     # Nor does What moved, beside it, call its step one.
     steps = moved.compute(
         project,

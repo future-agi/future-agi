@@ -80,16 +80,19 @@ def test_the_buckets_are_24_hours_back_from_the_window_end():
     assert labels[-1] == date(2026, 12, 9)
 
 
-def test_trend_kind_uses_five_percent_and_the_poisson_floor():
+def test_trend_kind_is_the_topics_lists_rule():
     assert trend_kind(10, 0) == "new"
-    # +40% and +400 ≥ max(20, 2·√1000 ≈ 63): growing.
-    assert trend_kind(1400, 1000) == "grow"
-    # +5% but only +50 < 63: steady.
-    assert trend_kind(1050, 1000) == "steady"
-    # Below 20 sessions either way stays steady even at +50%.
-    assert trend_kind(15, 10) == "steady"
+    # 30% either way, on 30 sessions or more last week.
+    assert trend_kind(1300, 1000) == "grow"
+    assert trend_kind(1290, 1000) == "steady"
     assert trend_kind(700, 1000) == "fade"
-    assert trend_kind(980, 1000) == "steady"
+    assert trend_kind(710, 1000) == "steady"
+    assert trend_kind(60, 29) == "steady"
+    # Against every session of the two weeks.
+    assert trend_kind(1900, 1000, units=(1650, 1000)) == "steady"
+    assert trend_kind(1000, 1000, units=(1650, 1000)) == "fade"
+    # More than in the part of last week that is held is no growth.
+    assert trend_kind(1300, 1000, whole=False) == "steady"
 
 
 def test_shape_orders_new_grow_fade_steady_then_size_of_change():
@@ -483,6 +486,13 @@ def test_a_filter_is_read_over_the_week_before_too(observe_project, monkeypatch)
             f = _fact(project, uuid.uuid4(), END - timedelta(days=days_ago))
             _assign(project, "want", f, refund)
             if i < n:
+                kept[name].append(f.unit_id)
+        # The filters' other sessions, as many in both weeks: Refund status
+        # grew against those, not against the ones the filters leave out.
+        for i in range(90):
+            f = _fact(project, uuid.uuid4(), END - timedelta(days=days_ago))
+            _assign(project, "want", f, None)
+            if i < 60:
                 kept[name].append(f.unit_id)
     filters = [{"column_id": "country", "filter_config": {"filter_value": "China"}}]
     asked = []

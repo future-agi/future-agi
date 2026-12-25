@@ -16,6 +16,8 @@ from typing import Any, cast
 
 import structlog
 
+from tracer.services.topics import growth
+
 logger = structlog.get_logger(__name__)
 
 TITLE = "New, growing or fading"
@@ -43,11 +45,6 @@ UNRESOLVED_OUTCOMES = ("unresolved", "abandoned")
 
 # Trend kinds, in the order the card lists them.
 KIND_ORDER = {"new": 0, "grow": 1, "fade": 2, "steady": 3}
-# A topic moves when it changed 5% or more and by more than its own noise:
-# max(20, 2·sqrt(last week)), a Poisson floor in place of the prototype's
-# fixed 150/100 (explore.js:1173).
-MOVE_SHARE = 0.05
-MOVE_FLOOR = 20
 
 
 # --------------------------------------------------------------------------
@@ -393,21 +390,25 @@ def result(
 # --------------------------------------------------------------------------
 
 
-def trend_kind(this_week: int, last_week: int, is_new: bool | None = None) -> str:
-    """new | grow | fade | steady. ``is_new`` None: when the topic was first
-    seen is not known, so one with nothing last week is taken for new."""
+def trend_kind(
+    this_week: int,
+    last_week: int,
+    is_new: bool | None = None,
+    *,
+    units: tuple[int, int] = (1, 1),
+    whole: bool = True,
+) -> str:
+    """new | grow | fade | steady: growing and fading by the rule of the
+    Topics list's chips (``growth``), against ``units``, every unit of this
+    week and of last week. ``is_new`` None: when the topic was first seen is
+    not known, so one with nothing last week is taken for new. ``whole``:
+    whether last week is held (``growth.kind``)."""
     if is_new or (is_new is None and not last_week):
         return "new"
-    if not last_week:
-        # Seen before, quiet last week: back rather than new.
-        return "grow" if this_week >= MOVE_FLOOR else "steady"
-    change = (this_week - last_week) / last_week
-    floor = max(MOVE_FLOOR, 2 * math.sqrt(last_week))
-    if change >= MOVE_SHARE and this_week - last_week >= floor:
+    found = growth.kind(this_week, last_week, *units, whole=whole)
+    if found == growth.GROWN:
         return "grow"
-    if change <= -MOVE_SHARE and last_week - this_week >= floor:
-        return "fade"
-    return "steady"
+    return "fade" if found == growth.FADING else "steady"
 
 
 def shape_trends(
@@ -419,6 +420,9 @@ def shape_trends(
     *,
     new_since: datetime | None = None,
     comparable: bool = True,
+    whole: bool = True,
+    units: tuple[int, int] = (1, 1),
+    many: str = "sessions",
     starts_at: datetime | None = None,
     sample: dict | None = None,
     before_read: bool = True,
@@ -430,8 +434,10 @@ def shape_trends(
     not known is new when it has none last week. With no volume at all in the
     first 7 days (a report sample of one week) there is no last week to
     compare, so no topic is called new or moving; with too little of that week
-    (``comparable`` False), none is called new or growing, nor back when its
-    first session is of this week, or not known, and no change has a size.
+    (``comparable`` False), none is called new or growing and no change has a
+    size; nor growing where a part of it is missing (``whole`` False).
+    ``units`` counts every unit, called ``many``, of this week and of last
+    week: a topic grows and fades against those.
     ``before_read`` False: the filters could not be read for last week."""
     short = row_lens_id == SHORT
     has_before = any(sum((d or [])[:WEEK]) for d in per_topic_daily.values())
@@ -446,14 +452,16 @@ def shape_trends(
         is_new = first_seen >= new_since if new_since and first_seen else None
         if not has_before:
             kind = "steady"
-        elif comparable:
-            kind = trend_kind(this_week, last_week, is_new)
         else:
             # More than in the part of last week that is held is no growth, and
             # nothing in it says nothing; fewer than in it is fewer all the same.
-            kind = trend_kind(this_week, last_week, False)
-            if kind == "grow" and (last_week or is_new is not False):
-                kind = "steady"
+            kind = trend_kind(
+                this_week,
+                last_week,
+                is_new if comparable else False,
+                units=units,
+                whole=comparable and whole,
+            )
         items.append(
             {
                 "topic_id": tid,
@@ -528,16 +536,19 @@ def shape_trends(
         bits.append([strong(by_kind["new"][0]["name"]), " new"])
     grower = by_kind["grow"][0] if by_kind["grow"] else None
     if grower:
-        change = (
-            "is back"
-            if grower["pct_change"] is None
-            else f"+{round_half(grower['pct_change'] * 100)}%"
-        )
+        # Its own change, which is a fall where every other unit fell further.
+        own = round_half(grower["pct_change"] * 100)
+        change = f"{'−' if own < 0 else '+'}{abs(own)}%"
         bits.append(
             [strong(grower["name"]), " ", strong(change, "bad" if short else None)]
         )
     if by_kind["fade"] and len(bits) < 2:
         bits.append([strong(by_kind["fade"][0]["name"]), " fading"])
+    # What every unit did meanwhile, beside the topics' own changes.
+    all_change = growth.all_change(*units) if comparable and whole else None
+    meanwhile = growth.all_words(all_change, many)
+    if bits and meanwhile:
+        bits.append([meanwhile])
     if bits:
         parts: list = []
         for i, bit in enumerate(bits):
@@ -552,13 +563,12 @@ def shape_trends(
         )
         state = "ok"
     else:
-        answer_ = answer(
-            [
-                "Every topic about as busy as last week"
-                if comparable
-                else "Too little of last week to compare with"
-            ]
-        )
+        held = "Every topic about as busy as last week"
+        if not comparable:
+            held = "Too little of last week to compare with"
+        elif all_change is not None:
+            held = f"No topic moved more than the rest · {meanwhile}"
+        answer_ = answer([held])
         state = "weak"
     return result(
         title=TITLE,
@@ -610,10 +620,17 @@ def _bridge_trends(project, rl: str, lens_label: str, params, unit_ids) -> dict:
     days = series_days((None, latest + timedelta(microseconds=1)))
     position = {d: i for i, d in enumerate(days)}
     daily: dict[str, list[int]] = {}
+    this_week = last_week = 0
     for at, fact in dated:
         tid = str(fact.get("topic_id")) if fact.get("topic_id") is not None else None
         i = position.get(at.date())
-        if tid in names and i is not None:
+        if i is None:
+            continue
+        if i < WEEK:
+            last_week += 1
+        else:
+            this_week += 1
+        if tid in names:
             daily.setdefault(tid, [0] * DAYS)[i] += 1
     topics = {tid: {"name": name, "first_seen_at": None} for tid, name in names.items()}
     return shape_trends(
@@ -622,6 +639,7 @@ def _bridge_trends(project, rl: str, lens_label: str, params, unit_ids) -> dict:
         days,
         rl,
         lens_label,
+        units=(this_week, last_week),
         sample={"n": len(facts), "run_id": str(run.id)},
     )
 
@@ -651,13 +669,14 @@ def compute(
     from django.db.models import Count, F
     from django.db.models.functions import TruncDate
 
-    from tracer.services.topics import first_seen, store
+    from tracer.services.topics import analytics, first_seen, store
 
     shift, keys, days = window_buckets(window)
     # window_buckets has already read window[1] as a date or datetime.
     end = cast(datetime, as_utc(window[1]))
     first = day_start(keys[0]) + shift
-    unit = unit_of(topic_config(project))
+    config = topic_config(project)
+    unit = unit_of(config)
     kept, before_read = units_from(project, unit, params, unit_ids, window, first)
     # Grouped by the UTC date of (start - shift): one bucket per 24 hours
     # ending at the window's end, in the same single grouped query.
@@ -682,7 +701,13 @@ def compute(
     if only:
         topics = {tid: row for tid, row in topics.items() if tid == only}
     week = (end - timedelta(days=WEEK), end)
+    before = (first, week[0])
     seen = first_seen.read(project, rl, topics)
+    # Every unit of the two weeks, in a topic or not, under the same filters.
+    this_week, last_week = (
+        int(analytics.unit_counts(project, unit, span, kept)["_units"] or 0)
+        for span in (week, before)
+    )
     return shape_trends(
         daily,
         {tid: {**row, "first_seen_at": seen.of(tid)} for tid, row in topics.items()},
@@ -691,6 +716,9 @@ def compute(
         lens_label,
         new_since=week[0],
         comparable=seen.comparable(week),
+        whole=seen.tells_growth({"start": before[0], "end": before[1]}),
+        units=(this_week, last_week),
+        many=unit_label(project, config)["many"],
         starts_at=first,
         before_read=before_read,
     )

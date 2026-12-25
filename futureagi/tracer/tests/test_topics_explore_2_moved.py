@@ -113,6 +113,8 @@ def fakes(monkeypatch):
         matched=[],
         base=0.8,
         seen=Seen(at={"c": WEEK[0]}, history=PRIOR[0] - timedelta(days=30)),
+        # Every session of the window before, and of the week.
+        units=(2000, 2000),
     )
 
     def gather(project, config, row_lens, window, unit_ids, measure_id, topic_id=None):
@@ -155,6 +157,11 @@ def fakes(monkeypatch):
     monkeypatch.setattr(moved, "load_topic", lambda project, topic_id: state.topic)
     monkeypatch.setattr(moved, "load_seen", lambda project, lens, ids: state.seen)
     monkeypatch.setattr(moved, "gather_rows", gather)
+    monkeypatch.setattr(
+        moved,
+        "all_units",
+        lambda project, unit, window, ids: state.units[window == WEEK],
+    )
     monkeypatch.setattr(
         moved, "project_value", lambda project, config, window, unit_ids, m: state.base
     )
@@ -650,7 +657,25 @@ def test_topic_on_short_counts_sessions(fakes):
     fakes.rows = {WEEK: fakes.rows[PRIOR], PRIOR: fakes.rows[WEEK]}
     out = run(lens="short", topic_id="t-short", measure_id="ended_badly")
     assert out["answer"]["text"].startswith("440 → 350 sessions (−20%)")
-    assert out["answer"]["tone"] == "good"
+    assert out["answer"]["tone"] == "neutral"
+
+
+def test_a_count_is_coloured_where_the_topic_grew_against_all_sessions(fakes):
+    fakes.topic = SimpleNamespace(id="t-short", lens="short", status="active")
+    fakes.rows = {WEEK: [row("s1", 150, 0.2)], PRIOR: [row("s1", 100, 0.2)]}
+
+    def answer():
+        return run(lens="short", topic_id="t-short", measure_id="ended_badly")["answer"]
+
+    assert answer()["tone"] == "bad"
+    assert answer()["text"].startswith("100 → 150 sessions (+50%)")
+    # Every session rose as much: no larger a part of them.
+    fakes.units = (2000, 3000)
+    assert answer()["tone"] == "neutral"
+    assert "(+50%, all sessions +50%)" in answer()["text"]
+    fakes.rows = {WEEK: fakes.rows[PRIOR], PRIOR: fakes.rows[WEEK]}
+    fakes.units = (2000, 2000)
+    assert answer()["tone"] == "good"
 
 
 def test_a_count_is_set_against_the_days_the_30_hold(fakes, monkeypatch):
@@ -659,6 +684,8 @@ def test_a_count_is_set_against_the_days_the_30_hold(fakes, monkeypatch):
     fakes.topic = SimpleNamespace(id="t-short", lens="short", status="active")
     fakes.rows = {WEEK: [row("s1", 84, 0.2)], month: [row("s1", 108, 0.2)]}
     fakes.seen = Seen(history=WEEK[0] - timedelta(days=9))
+    # 2,000 sessions every day of the nine, and of the week.
+    fakes.units = (18_000, 14_000)
     monkeypatch.setattr(
         moved.analytics,
         "compare_window",

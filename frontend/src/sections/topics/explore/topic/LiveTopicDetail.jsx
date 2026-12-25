@@ -1407,14 +1407,28 @@ function ScopedTopic({
       value: metric(cell.value, cell.unit),
       tooltip: cell.hint || undefined,
       hint: change ? (
-        <ChangeChip
-          change={change}
-          to={explained}
-          state={whyState}
-          why={cell.why}
-          onStart={create ? () => startWhy(create) : null}
-          unfilteredUnits={cohort ? units : null}
-        />
+        <>
+          <ChangeChip
+            change={change}
+            to={explained}
+            state={whyState}
+            why={cell.why}
+            onStart={create ? () => startWhy(create) : null}
+            unfilteredUnits={cohort ? units : null}
+          />
+          {/* What every session together did meanwhile, beside the topic's
+              own change: "all sessions +65%". */}
+          {cell.id === "sessions" && cell.hint && (
+            <Typography
+              component="span"
+              variant="s3"
+              color="text.secondary"
+              sx={{ ml: 0.75, whiteSpace: "nowrap" }}
+            >
+              {cell.hint}
+            </Typography>
+          )}
+        </>
       ) : undefined,
     };
   });

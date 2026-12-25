@@ -1323,6 +1323,8 @@ export function MapView({
         theme,
         unit: meta.unit_label?.many,
         compare: Boolean(ghostDays),
+        // Said of this week against last, so not beside other rings.
+        allChange: thisWeek && !release ? meta.all_change : null,
       })
     : [];
   // A topic page's legend keeps the one word its map needs.

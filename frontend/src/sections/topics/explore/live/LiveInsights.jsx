@@ -103,7 +103,7 @@ const VIEW_HOW = {
   moved:
     "Each bar is one topic's share of the change, from the number before to the number now. Red was served worse, green better, grey is more or fewer asking.",
   trends:
-    "One small chart per topic: 14 days of volume, last week in grey and this week in colour.",
+    "One small chart per topic: 14 days of volume, last week in grey and this week in colour. Growing or fading: 30% or more, compared with all sessions.",
   hurt: "Each row is one group of a topic against the rest of that topic: the bar is the group, the tick everyone else. Only clear gaps are listed.",
   evals: "Each topic: what your eval says against what users got.",
   fixfirst:
@@ -1891,7 +1891,7 @@ FixAction.propTypes = {
 const FIX_WHY = {
   new: "First seen in this period",
   no_tool: "Users ask for it, but the agent has no tool that can do it",
-  got_worse: "Its number dropped 5 points or more, or it grew 1.5x",
+  got_worse: "Its measure got worse than in the period before",
   always_low: "Below the project average every week: not a new drop",
   high_volume: "Served about as well as average; it is here because it is big",
 };

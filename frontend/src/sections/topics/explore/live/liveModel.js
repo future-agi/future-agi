@@ -838,8 +838,8 @@ export const CHIP_TIPS = {
   expected_handoff: "Handing these to a person is expected",
   costs_most: "The biggest spend of any topic this period",
   concentrated: "Most of the problem sits in one group, such as one version",
-  grew: "Came up more often than in the period before",
-  fewer: "Came up less often than in the period before",
+  grew: "Up 30% or more on the period before, compared with all sessions",
+  fewer: "Down 30% or more on the period before, compared with all sessions",
   always_low: "Below the project average every week: not a new drop",
   high_volume: "Served about as well as average; it is here because it is big",
   expected_here: "Handing over to a person is expected here",
@@ -853,6 +853,10 @@ const UNIT_TIPS = {
   sorting: (many) => `Still sorting past ${many} into this topic`,
   unsorted: (many) =>
     `Topics couldn't match this topic to your ${many} here, so it holds none: its words alone can't be compared with them. Add it again from example ${many}, or remove it.`,
+  grew: (many) =>
+    `Up 30% or more on the period before, compared with all ${many}`,
+  fewer: (many) =>
+    `Down 30% or more on the period before, compared with all ${many}`,
 };
 
 /** A chip's tip, naming the project's units (`many`: "runs", "calls"). */
