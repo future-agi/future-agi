@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -28,7 +30,15 @@ import (
 func TestWorstCaseAdmissionParity(t *testing.T) {
 	path := os.Getenv("HOLD_CATALOGUE")
 	if path == "" {
-		t.Skip("set HOLD_CATALOGUE to the same-variant Go export")
+		if raceEnabled || testing.Short() {
+			t.Skip("set HOLD_CATALOGUE to the same-variant Go export")
+		}
+		path = filepath.Join(t.TempDir(), "catalogue.json")
+		cmd := exec.Command("go", "test", "-count=1", "../plugins/credits", "-run", "^TestWorstCaseCatalogueExport$")
+		cmd.Env = append(os.Environ(), "HOLD_EXPORT="+path, "GIT_NO_LAZY_FETCH=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generating hold export: %v\n%s", err, out)
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -47,6 +57,7 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 			Modalities   []string `json:"modalities"`
 			ProviderOnly string   `json:"provider_only"`
 			GoMicros     int64    `json:"go_micros"`
+			HoldMicros   int64    `json:"hold_micros"`
 			Endpoints    []struct {
 				Ref          models.EndpointRef `json:"ref"`
 				ExplicitFree bool               `json:"explicit_free"`
@@ -187,8 +198,12 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 			if result := g.credits.ProcessRequest(context.Background(), rc); result.Error != nil {
 				t.Fatalf("actual credit admission refused: %v", result.Error)
 			}
-			if !rc.Billing.Reserved || rc.Billing.HoldMicros != row.GoMicros {
-				t.Fatalf("actual hold=%d exported=%d reserved=%t", rc.Billing.HoldMicros, row.GoMicros, rc.Billing.Reserved)
+			wantHold := row.HoldMicros
+			if wantHold == 0 {
+				wantHold = row.GoMicros
+			}
+			if !rc.Billing.Reserved || rc.Billing.HoldMicros != wantHold {
+				t.Fatalf("actual hold=%d exported=%d (base=%d) reserved=%t", rc.Billing.HoldMicros, wantHold, row.GoMicros, rc.Billing.Reserved)
 			}
 			if maxRows[row.Model] == i {
 				before := g.managed.calls()
