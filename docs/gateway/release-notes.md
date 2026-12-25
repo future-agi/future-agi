@@ -30,6 +30,30 @@ no test is not listed here as a feature.
   `response_json_schema_unsupported`.
 - What is sent to the providers does not change.
 
+### The schema of an answer reaches every provider that takes one
+
+- A schema that a client asked its answer to follow was lost on the way to some
+  providers, and the answer came back as free text or as JSON of any shape. Now
+  it is sent:
+  - `output_config.format` (and the earlier `output_format`) of a Messages client
+    whose model is not a Claude model reached natively,
+  - `responseJsonSchema` of a Gemini client whose model is served by another
+    provider. Its `responseSchema` is now written as JSON Schema first, with
+    lower-case type names and the properties in the order of `propertyOrdering`;
+    before, other providers refused the upper-case names,
+  - `json_schema` for Cohere, when Cohere takes it: without tools, with an object
+    at the top, at least one required field in every object, and without limits
+    on numbers, lengths and lists. Any other schema gets JSON mode as before, and
+    the answer names `json_schema_unsupported`.
+- A `json_schema` with `additionalProperties`, `$ref`, `const` or a list of types
+  was refused by Gemini. The gateway now sends such a schema in
+  `responseJsonSchema`. A schema that worked before is sent as before.
+- What to look for: a Messages or Gemini client that asks for a schema from a
+  model without structured output now gets the refusal that a chat client gets,
+  and so does one whose organization switched Response Schema off for the model.
+  The schema counts as input tokens. Two requests that differ only in the schema
+  no longer share a cached answer.
+
 ### An event from a connected app waits while its receiver is away
 
 - The gateway keeps an accepted trigger event and sends it again until the
