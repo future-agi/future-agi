@@ -70,6 +70,7 @@ from agentcc.permissions import (
     IsOrgGatewayAdmin,
     is_gateway_admin,
 )
+from agentcc.request_log_scope import reads_organization_request_logs
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -817,19 +818,33 @@ def _providers_in_scope(request, providers):
 
 
 def _request_logs_in_scope(request, org, since):
-    """24h request logs ``request`` may read, matching ``AgentccRequestLogViewSet``."""
+    """24h request logs ``request`` may read, for the numbers of a provider."""
     queryset = AgentccRequestLog.no_workspace_objects.filter(
         organization=org,
         deleted=False,
         started_at__gte=since,
     )
+    return _rows_in_scope(request, org, queryset)
+
+
+def _rows_in_scope(request, org, queryset):
+    """``queryset``, rows of ``org`` with a workspace or none, as ``request`` reads them.
+
+    The gateway stores the logs and the counters with no workspace. An Owner or Admin
+    reads such rows whichever workspace is selected, as on the Logs page
+    (``reads_organization_request_logs``), and with them those of that workspace.
+    Anyone else reads the selected workspace; the default one has the others too.
+    """
     if reads_no_workspace_rows(request):
         return queryset.none()
     workspace = getattr(request, "workspace", None)
     if workspace is not None:
         if getattr(workspace, "organization_id", None) not in (None, org.id):
             return queryset.none()
-        return queryset.filter(workspace_q(workspace, "workspace", AgentccRequestLog))
+        rows = workspace_q(workspace, "workspace", queryset.model)
+        if reads_organization_request_logs(request):
+            rows |= Q(workspace__isnull=True)
+        return queryset.filter(rows)
     return queryset
 
 
@@ -840,16 +855,7 @@ def _metric_buckets_in_scope(request, org, since):
         deleted=False,
         bucket_start__gte=since,
     )
-    if reads_no_workspace_rows(request):
-        return queryset.none()
-    workspace = getattr(request, "workspace", None)
-    if workspace is not None:
-        if getattr(workspace, "organization_id", None) not in (None, org.id):
-            return queryset.none()
-        return queryset.filter(
-            workspace_q(workspace, "workspace", AgentccRequestMetricBucket)
-        )
-    return queryset
+    return _rows_in_scope(request, org, queryset)
 
 
 def _provider_bucket_stats_rows(request, org, since, recent) -> list[dict[str, Any]]:
@@ -933,10 +939,10 @@ def _summarize_provider_stats(
 ) -> dict[str, Any]:
     """Aggregate 24h request-log buckets belonging to one provider row.
 
-    A workspace-owned provider counts only its own workspace's requests (plus
-    legacy null-workspace requests when that workspace is a default workspace).
-    An organization-level provider counts every in-scope request the caller may
-    read.
+    A workspace-owned provider counts its own workspace's requests and those stored
+    with no workspace, as the gateway stores them all: a provider's name is unique in
+    its organization, so a request that names it was its own. An organization-level
+    provider counts every in-scope request the caller may read.
     """
     req_count = 0
     latency_sum = 0
@@ -950,9 +956,8 @@ def _summarize_provider_stats(
     for row in buckets:
         row_ws_id = row["workspace_id"]
         if cred_workspace_id is not None:
-            matches_cred_ws = row_ws_id == cred_workspace_id or (
-                cred_is_default
-                and (row_ws_id is None or row_ws_id in default_workspace_ids)
+            matches_cred_ws = row_ws_id in (None, cred_workspace_id) or (
+                cred_is_default and row_ws_id in default_workspace_ids
             )
             if not matches_cred_ws:
                 continue
