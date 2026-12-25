@@ -84,7 +84,7 @@ func (h *history) start(g int) {
 	if !h.active {
 		return // seedSummary leaves out an org without budgets
 	}
-	all := h.count(func(l *historyLog) bool { return l.recorded || l.waiting })
+	all := h.count(func(l *historyLog) bool { return l.recorded }) + h.count(func(l *historyLog) bool { return l.waiting })
 	if h.period != "monthly" || !h.there {
 		h.floor, h.there = max(h.floor, all), true
 	}
@@ -105,8 +105,10 @@ func (h *history) start(g int) {
 	}
 }
 
-// reseed reads the org's spend for its settings, as orgReseeder does.
+// reseed reads the org's spend for its settings, as orgReseeder does: what is recorded
+// counts at once.
 func (h *history) reseed(s *spendSeeder) {
+	s.budgetPlugin.SeedOrgFromSummary(recountOrg, h.summary(h.count(func(l *historyLog) bool { return l.recorded })))
 	var summary *tenant.SpendSummary
 	s.budgetPlugin.ReseedOrg(recountOrg, "", func(string) *tenant.SpendSummary { summary = h.read(s); return summary })
 	s.seededInDoubt(summary)

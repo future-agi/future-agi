@@ -145,7 +145,7 @@ func (r *StartupRestore) claimWithPeriodWithRestoreState(orgID string) (string, 
 		r.pending = nil
 	}
 	budgets := orgCfg.Budgets
-	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend, nil) }, true
+	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend, sharedSpend{floor: &spend}) }, true
 }
 
 // OrgBudgetPeriods returns the distinct canonical periods configured on an
@@ -190,7 +190,8 @@ func orgBudgetPeriods(budgets *tenant.BudgetsConfig, blocking bool) []string {
 
 // SeedOrgFromSummary applies a current-period spend summary as a floor on the
 // org's matching in-memory and Redis budget counters. Logs in doubt count in memory
-// only, where they can be taken back.
+// only, where they can be taken back. While the start-up seed still has to read the
+// org's spend, the counters in Redis wait for that.
 func (p *Plugin) SeedOrgFromSummary(orgID string, summary *tenant.SpendSummary) bool {
 	return p.seedOrgFrom(orgID, summary, false)
 }
@@ -217,12 +218,17 @@ func (p *Plugin) seedOrgFrom(orgID string, summary *tenant.SpendSummary, starts 
 		return false
 	}
 	p.SeedDoubt(orgID, summary)
-	var all *tenant.OrgSpendSummary
-	if starts {
-		spend := summary.Orgs[orgID]
-		all = &spend
+	spend, all := summary.Certain().Orgs[orgID], summary.Orgs[orgID]
+	var shared sharedSpend
+	switch {
+	case starts && p.SeedsEveryOrgIn(summary.Period):
+		shared = sharedSpend{unlessThere: &all, floor: &spend}
+	case starts:
+		shared.floor = &all
+	case !p.seedHeld(orgID, summary.Period): // else the start is still to come
+		shared.floor = &spend
 	}
-	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, summary.Certain().Orgs[orgID], all)
+	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, spend, shared)
 	return true
 }
 
@@ -278,10 +284,13 @@ func sameRestoreBudgets(a, b *tenant.BudgetsConfig) bool {
 	return maps.EqualFunc(a.Users, b.Users, sameLevel) && maps.EqualFunc(a.Keys, b.Keys, sameLevel)
 }
 
-// seedOrgSpend applies spend as a floor on the org's counters. At a start, all has the
-// logs in doubt too, for the counters in Redis: one of the default period gets them
-// when it is new, and one of another period as a floor.
-func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summaryPeriod string, now time.Time, spend tenant.OrgSpendSummary, all *tenant.OrgSpendSummary) {
+// sharedSpend is what a seed puts into an org's counters in Redis, that all gateways
+// share: into those that are not there yet, and as a floor.
+type sharedSpend struct{ unlessThere, floor *tenant.OrgSpendSummary }
+
+// seedOrgSpend applies spend as a floor on the org's counters in memory, and shared on
+// those in Redis.
+func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summaryPeriod string, now time.Time, spend tenant.OrgSpendSummary, shared sharedSpend) {
 	if budgets == nil || !budgets.Enabled {
 		return
 	}
@@ -300,17 +309,16 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 		}
 	})
 	if seeder, ok := p.redisBudget.(spendSeeder); ok {
-		seedWith := func(seed func(org, level, key, period string, at time.Time, total float64, models map[string]float64) bool, spend tenant.OrgSpendSummary) {
-			eachBudgetSpend(budgets, summaryPeriod, spend, func(level, key, period string, _, total float64, models map[string]float64) {
-				seed(orgID, level, redisKeyPart(key), period, now, total, models)
+		if shared.unlessThere != nil {
+			eachBudgetSpend(budgets, summaryPeriod, *shared.unlessThere, func(level, key, period string, _, total float64, models map[string]float64) {
+				seeder.SeedSpendAt(orgID, level, redisKeyPart(key), period, now, total, models)
 			})
 		}
-		if all != nil && p.SeedsEveryOrgIn(summaryPeriod) {
-			seedWith(seeder.SeedSpendAt, *all)
-		} else if all != nil {
-			seedWith(seeder.SeedSpendFloorAt, *all)
+		if shared.floor != nil {
+			eachBudgetSpend(budgets, summaryPeriod, *shared.floor, func(level, key, period string, _, total float64, models map[string]float64) {
+				seeder.SeedSpendFloorAt(orgID, level, redisKeyPart(key), period, now, total, models)
+			})
 		}
-		seedWith(seeder.SeedSpendFloorAt, spend)
 	}
 
 	slog.Info("org spend seeded", "org_id", orgID, "total", spend.TotalSpend)
