@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -99,10 +101,10 @@ func maskPolicyGateway(t *testing.T, name string, check tenant.GuardrailCheck, g
 // A key policy's check with a remediation of its own rewrites the texts of a
 // request on every route, whatever else the request holds, and leaves the rest.
 func TestKeyPolicyRemediation_MasksWhateverTheRequestHolds(t *testing.T) {
-	const ssn = "123-45-6789"
-	checks := []struct{ name, remediation, mask string }{
-		{"pii-detection", "mask", "***"}, {"pii-detection", "redact", "[REDACTED:ssn]"}, {"pii-detection", "hash", "[SHA:"},
-		{"keyword-blocklist", "mask", ""},
+	const ssn, key = "123-45-6789", "AKIA" + "QZ7RT2MWX5VB3KNP"
+	checks := []struct{ name, match, remediation, mask string }{
+		{"pii-detection", ssn, "mask", "***"}, {"pii-detection", ssn, "redact", "[REDACTED:ssn]"}, {"pii-detection", ssn, "hash", "[SHA:"},
+		{"keyword-blocklist", ssn, "mask", ""}, {"secret-detection", key, "mask", "***"},
 	}
 	for _, r := range maskRoutes {
 		for _, c := range checks {
@@ -113,18 +115,21 @@ func TestKeyPolicyRemediation_MasksWhateverTheRequestHolds(t *testing.T) {
 						t.Run(name, func(t *testing.T) {
 							cfg := map[string]any{"remediation": c.remediation, "keep_non_text_parts": true, "words": []any{ssn}}
 							var check guardrails.Guardrail = pii.New(cfg)
-							if c.name == "keyword-blocklist" {
+							switch c.name {
+							case "keyword-blocklist":
 								check = blocklist.New(cfg)
+							case "secret-detection":
+								check = secrets.New(cfg)
 							}
 							g := maskPolicyGateway(t, c.name, tenant.GuardrailCheck{Action: action, Config: cfg}, check, postBlockSetup{})
-							sf, keeps := r.request(part, "my number is "+ssn, stream)
+							sf, keeps := r.request(part, "my number is "+c.match, stream)
 							code, body := g.send(t, postBlockKey, sf, "", nil)
 							if code != http.StatusOK || g.providerCalls() != 1 {
 								t.Fatalf("status %d, provider calls %d, want 200 and 1: %s", code, g.providerCalls(), body)
 							}
 							sent := g.calls.bodies[0]
-							if strings.Contains(sent, ssn) || !strings.Contains(sent, "my number is "+c.mask) || !strings.Contains(sent, keeps) {
-								t.Errorf("sent %s, want the number as %s and %q kept", sent, c.mask, keeps)
+							if strings.Contains(sent, c.match) || !strings.Contains(sent, "my number is "+c.mask) || !strings.Contains(sent, keeps) {
+								t.Errorf("sent %s, want the match as %s and %q kept", sent, c.mask, keeps)
 							}
 						})
 					}
@@ -184,23 +189,53 @@ func TestKeyPolicyRemediation_FailureIsTheSameWhateverTheRequestHolds(t *testing
 // With the action block, a request with a match is refused, and so is one that
 // holds more than text, before the provider is called.
 func TestKeyPolicyRemediation_BlockRefuses(t *testing.T) {
-	const ssn = "123-45-6789"
+	const ssn, key = "123-45-6789", "AKIA" + "QZ7RT2MWX5VB3KNP"
 	cfg := map[string]any{"remediation": "mask", "words": []any{ssn}}
-	for name, g := range map[string]guardrails.Guardrail{"pii-detection": pii.New(cfg), "keyword-blocklist": blocklist.New(cfg)} {
+	for _, c := range []struct {
+		name, match string
+		g           guardrails.Guardrail
+	}{{"pii-detection", ssn, pii.New(cfg)}, {"keyword-blocklist", ssn, blocklist.New(cfg)}, {"secret-detection", key, secrets.New(cfg)}} {
 		for _, r := range maskRoutes {
 			for _, part := range maskRouteParts {
-				for _, text := range []string{"my number is " + ssn, "hello"} {
+				for _, text := range []string{"my number is " + c.match, "hello"} {
 					if part == "text only" && text == "hello" {
 						continue // nothing to refuse
 					}
-					t.Run(strings.Join([]string{name, r.name, part, text}, " / "), func(t *testing.T) {
-						gw := maskPolicyGateway(t, name, tenant.GuardrailCheck{Action: "block", Config: cfg}, g, postBlockSetup{})
+					t.Run(strings.Join([]string{c.name, r.name, part, text}, " / "), func(t *testing.T) {
+						gw := maskPolicyGateway(t, c.name, tenant.GuardrailCheck{Action: "block", Config: cfg}, c.g, postBlockSetup{})
 						sf, _ := r.request(part, text, false)
 						if code, body := gw.send(t, postBlockKey, sf, "", nil); code != http.StatusForbidden || gw.providerCalls() != 0 {
 							t.Errorf("status %d, provider calls %d, want 403 and 0: %s", code, gw.providerCalls(), body)
 						}
 					})
 				}
+			}
+		}
+	}
+}
+
+// A tool call's arguments nested deeper than the checks read them are refused
+// under a check that masks, as under an organization's check, and are masked at
+// the deepest level the checks read.
+func TestKeyPolicyRemediation_DeeplyNestedArgumentsAreRefused(t *testing.T) {
+	cfg := map[string]any{"remediation": "mask"}
+	for _, sf := range append(slices.Clone(deepArgumentSurfaces), r7iDeepArgumentSurfaces...) {
+		for _, failOpen := range []bool{false, true} {
+			for _, depth := range []int{64, deepArgDepth(sf.format)} {
+				t.Run(fmt.Sprintf("%s / %d levels / fail_open %v", sf.name, depth, failOpen), func(t *testing.T) {
+					g := maskPolicyGateway(t, "pii-detection", tenant.GuardrailCheck{Action: "log", Config: cfg}, pii.New(cfg), postBlockSetup{failOpen: failOpen})
+					code, body := g.send(t, postBlockKey, otherAPISurface{path: sf.path, body: func(string) string { return sf.body(depth) }}, "", nil)
+					if depth > 64 {
+						if code != http.StatusForbidden || g.providerCalls() != 0 || !strings.Contains(body, "nested more than 64 levels") {
+							t.Errorf("status %d, provider calls %d, want 403 and 0: %s", code, g.providerCalls(), body)
+						}
+						if results := fmt.Sprint(g.entry(t)["guardrail_results"]); !strings.Contains(results, "policy_id:p") {
+							t.Errorf("results %s do not name the policy", results)
+						}
+					} else if code != http.StatusOK || g.providerCalls() != 1 || strings.Contains(g.calls.bodies[0], requestCheckSSN) {
+						t.Errorf("status %d, provider calls %d, want 200 and the number masked: %s", code, g.providerCalls(), body)
+					}
+				})
 			}
 		}
 	}

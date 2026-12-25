@@ -890,6 +890,9 @@ stop a request.
 - A check of a key policy that masks now does so on every chat request. This is for
   `pii-detection`, `keyword-blocklist` and `secret-detection` with a `remediation` of
   their own and an action other than `block`.
+- With a check of a key policy that masks, a tool call whose arguments are nested
+  more than 64 levels deep gets 403 `request_unavailable`, as with an organization
+  check.
 - When such a check fails or times out, `fail_open` decides, as on other chat
   requests: off, the request gets 503 `guardrail_unavailable`; on, it goes on and the
   log records the failure.
@@ -898,7 +901,8 @@ stop a request.
 
 Proof: `TestKeyPolicyRemediation_MasksWhateverTheRequestHolds`,
 `TestKeyPolicyRemediation_FailureIsTheSameWhateverTheRequestHolds`,
-`TestKeyPolicyRemediation_BlockRefuses`.
+`TestKeyPolicyRemediation_BlockRefuses`,
+`TestKeyPolicyRemediation_DeeplyNestedArgumentsAreRefused`.
 
 **Who notices:** organizations with such a key policy. **What to do:** turn
 `keep_non_text_parts` on where images must reach the model.
