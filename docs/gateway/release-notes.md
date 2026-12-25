@@ -9,14 +9,18 @@ no test is not listed here as a feature.
 
 ### Tokens from a provider's prompt cache are counted and told
 
-- **Changes what a call costs.** Amazon Bedrock's Converse API counts the tokens
-  that it read from its prompt cache or wrote to it apart from the other input.
-  The gateway took the other input for all of it, so these tokens were missing
-  from the answer's usage, from the request log and from the price. They are now
-  counted in the prompt tokens and told apart, reads at the price for cache reads
-  and writes at the price for cache writes, one-hour writes included. It concerns
-  models that are called through an inference profile, for example
-  `us.anthropic.claude-…`; the InvokeModel route was right.
+- **Some calls cost more than before.** Amazon Bedrock's Converse API counts the
+  tokens that it read from its prompt cache or wrote to it apart from the other
+  input. The gateway took the other input for all of it, so these tokens were
+  missing from the answer's usage, from the request log and from the price,
+  although Amazon bills them. They are now counted in the prompt tokens and told
+  apart: reads at the price for cache reads, writes at the price for cache
+  writes, one-hour writes included.
+- Who notices: calls through an inference profile (`us.…`, `eu.…`, an ARN) to
+  models that cache long prompts by themselves, such as OpenAI's models on
+  Bedrock. Claude caches only what is marked for it, and the gateway sends no
+  marks over Converse yet; Amazon Nova does not report its own caching. The
+  InvokeModel route was right before. Past calls are not charged again.
 - Cohere's `cached_tokens` are told as `cached_tokens` of the prompt. They cost
   the price for cache reads when the model has one, and the ordinary one if not.
 - A Gemini client whose request is served by another provider now sees the cached
