@@ -39,18 +39,20 @@ func TestDeepSeekGetsTheReasoningOfEveryTurn(t *testing.T) {
 		{"calls in the history only", deepseek, `{"model":"m","messages":[` + user + `,` + called + `,` + result + `]}`, []string{" "}, []string{"null"}},
 		{"by type, behind a proxy", config.ProviderConfig{BaseURL: "https://proxy.example/v1", Type: "deepseek"}, `{"model":"m",` + tools + `"messages":[` + user + `,` + said + `,` + user + `]}`,
 			[]string{" "}, []string{`"It is 21 C."`}},
-		{"deepseek", config.ProviderConfig{BaseURL: "https://proxy.example/v1"}, `{"model":"m",` + tools + `"messages":[` + user + `,` + said + `,` + user + `]}`,
-			[]string{" "}, []string{`"It is 21 C."`}},
+		{"behind another address, as it is", config.ProviderConfig{BaseURL: "https://proxy.example/v1"}, `{"model":"m",` + tools + `"messages":[` + user + `,` + said + `,` + user + `]}`,
+			[]string{"-"}, []string{`"It is 21 C."`}},
 		{"thinking is off", deepseek, `{"model":"m","thinking":{"type":"disabled"},` + tools + `"messages":[` + user + `,` + called + `,` + result + `,` + thought + `,` + user + `]}`,
-			[]string{"-", "I know it now."}, []string{"null", `"It is 21 C."`}},
-		{"no effort", deepseek, `{"model":"m","reasoning_effort":"none",` + tools + `"messages":[` + user + `,` + called + `,` + result + `]}`, []string{"-"}, []string{"null"}},
+			[]string{"-", "I know it now."}, []string{"", `"It is 21 C."`}},
+		{"no effort", deepseek, `{"model":"m","reasoning_effort":"none",` + tools + `"messages":[` + user + `,` + called + `,` + result + `]}`, []string{"-"}, []string{""}},
+		{"no effort beside thinking", deepseek, `{"model":"m","thinking":{"type":"enabled"},"reasoning_effort":"none",` + tools + `"messages":[` + user + `,` + called + `,` + result + `]}`, []string{" "}, []string{"null"}},
+		{"no effort, thinking null", deepseek, `{"model":"m","thinking":null,"reasoning_effort":"none",` + tools + `"messages":[` + user + `,` + called + `,` + result + `]}`, []string{"-"}, []string{""}},
 		{"some effort", deepseek, `{"model":"m","reasoning_effort":"low",` + tools + `"messages":[` + user + `,` + called + `,` + result + `]}`, []string{" "}, []string{"null"}},
 		{"without tools", deepseek, `{"model":"m","messages":[` + user + `,` + said + `,` + user + `]}`, []string{"-"}, []string{`"It is 21 C."`}},
 		{"another upstream", config.ProviderConfig{BaseURL: "https://api.groq.com/openai/v1"}, `{"model":"m",` + tools + `"messages":[` + user + `,` + called + `,` + result + `]}`,
 			[]string{"-"}, []string{""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := New(tc.name, tc.cfg) // the case "deepseek" is known by the entry's id
+			p, err := New("deepseek", tc.cfg) // the id says nothing about the address
 			if err != nil {
 				t.Fatal(err)
 			}
