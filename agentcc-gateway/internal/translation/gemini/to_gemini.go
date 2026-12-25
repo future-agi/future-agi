@@ -34,24 +34,7 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 
 		// tool_calls → functionCall parts (after any text).
 		for _, tc := range msg.ToolCalls {
-			var args json.RawMessage
-			if tc.Function.Arguments != "" {
-				// Validate / re-marshal the arguments so they're proper JSON.
-				var parsed interface{}
-				if err := json.Unmarshal([]byte(tc.Function.Arguments), &parsed); err == nil {
-					args, _ = json.Marshal(parsed)
-				} else {
-					args = json.RawMessage(`{}`)
-				}
-			} else {
-				args = json.RawMessage(`{}`)
-			}
-			parts = append(parts, geminiPart{
-				FunctionCall: &geminiFunctionCall{
-					Name: tc.Function.Name,
-					Args: args,
-				},
-			})
+			parts = append(parts, functionCallPart(tc.ID, tc.Function.Name, tc.Function.Arguments))
 		}
 
 		candidate := geminiCandidate{
@@ -73,6 +56,16 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 	}
 
 	return json.Marshal(gr)
+}
+
+// functionCallPart is a call in Gemini's form. The client gets the call's id, so that it
+// can answer several calls in any order.
+func functionCallPart(id, name, arguments string) geminiPart {
+	args := json.RawMessage(arguments)
+	if !json.Valid(args) {
+		args = json.RawMessage(`{}`)
+	}
+	return geminiPart{FunctionCall: &geminiFunctionCall{ID: id, Name: name, Args: args}}
 }
 
 // mapFinishReasonToGemini reverses the OpenAI→Gemini mapping for finish_reason.

@@ -67,11 +67,14 @@ type geminiFileData struct {
 }
 
 type geminiFunctionCall struct {
+	// ID is optional. A functionResponse with the same id answers this call.
+	ID   string          `json:"id,omitempty"`
 	Name string          `json:"name"`
 	Args json.RawMessage `json:"args"`
 }
 
 type geminiFuncResponse struct {
+	ID       string          `json:"id,omitempty"`
 	Name     string          `json:"name"`
 	Response json.RawMessage `json:"response"`
 	Parts    []geminiPart    `json:"parts,omitempty"`

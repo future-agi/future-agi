@@ -117,24 +117,14 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 	}
 
 	// ── 1. Pre-assign per-call IDs ────────────────────────────────────────────
-	// Gemini's functionCall/functionResponse parts carry only a name — no
-	// correlation ID. OpenAI canonical requires a unique tool_call_id per call.
-	// If the model calls the same function twice, keying a map by name collapses
-	// the pair into a single ID (both calls get the same id, both responses
-	// bind to it) and the conversation becomes ambiguous downstream.
-	//
-	// Pre-assign IDs in call-order, grouped by name. Translation then consumes
-	// calls and responses in order via per-name cursors: the Nth functionCall
-	// for a given name pairs with the Nth functionResponse for that name.
-	callIDsByName := make(map[string][]string)
-	callSeq := 0
+	// OpenAI canonical requires a unique tool_call_id per call, and a Gemini client
+	// need not give its calls an id. See callIDs for how a response finds its call.
+	ids := newCallIDs()
 	var collectCallIDs func(parts []geminiPart)
 	collectCallIDs = func(parts []geminiPart) {
 		for _, part := range parts {
 			if part.FunctionCall != nil {
-				name := part.FunctionCall.Name
-				callIDsByName[name] = append(callIDsByName[name], deterministicToolCallID(name, callSeq))
-				callSeq++
+				ids.add(part.FunctionCall)
 			}
 			if part.FunctionResponse != nil && len(part.FunctionResponse.Parts) > 0 {
 				collectCallIDs(part.FunctionResponse.Parts)
@@ -147,13 +137,11 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 	for _, content := range req.Contents {
 		collectCallIDs(content.Parts)
 	}
-	callCursor := make(map[string]int) // name → next unclaimed call index
-	respCursor := make(map[string]int) // name → next unclaimed response index
 
 	// ── 2. systemInstruction → role:"system" at index 0 ──────────────────────
 	if system != nil {
 		if nativeInspect {
-			msgs, _ := translateContent(*system, "system", true, callIDsByName, callCursor, respCursor)
+			msgs, _ := translateContent(*system, "system", true, ids)
 			out.Messages = append(out.Messages, msgs...)
 		} else {
 			text := flattenPartsText(system.Parts)
@@ -169,7 +157,7 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 
 	// ── 3. Convert contents[] ────────────────────────────────────────────────
 	for _, content := range req.Contents {
-		msgs, partDrops := translateContent(content, "", nativeInspect, callIDsByName, callCursor, respCursor)
+		msgs, partDrops := translateContent(content, "", nativeInspect, ids)
 		drops = append(drops, partDrops...)
 		out.Messages = append(out.Messages, msgs...)
 	}
@@ -648,9 +636,7 @@ func translateContent(
 	content geminiContent,
 	roleOverride string,
 	nativeInspect bool,
-	callIDsByName map[string][]string,
-	callCursor map[string]int,
-	respCursor map[string]int,
+	ids *callIDs,
 ) ([]models.Message, []string) {
 	var drops []string
 
@@ -732,7 +718,7 @@ func translateContent(
 
 		if part.FunctionCall != nil {
 			name := part.FunctionCall.Name
-			id := nextCallID(callIDsByName, callCursor, name)
+			id := ids.next(name)
 			args := string(part.FunctionCall.Args)
 			if args == "" || args == "null" {
 				args = "{}"
@@ -748,7 +734,7 @@ func translateContent(
 		}
 
 		if part.FunctionResponse != nil {
-			id := nextCallID(callIDsByName, respCursor, part.FunctionResponse.Name)
+			id := ids.answered(part.FunctionResponse)
 			respStr := responseToString(part.FunctionResponse.Response)
 			contentBytes, _ := json.Marshal(respStr)
 			toolMsgs = append(toolMsgs, models.Message{
@@ -758,7 +744,7 @@ func translateContent(
 				Content:    json.RawMessage(contentBytes),
 			})
 			if nativeInspect && len(part.FunctionResponse.Parts) > 0 {
-				nested, _ := translateContent(geminiContent{Parts: part.FunctionResponse.Parts}, "tool", true, callIDsByName, callCursor, respCursor)
+				nested, _ := translateContent(geminiContent{Parts: part.FunctionResponse.Parts}, "tool", true, ids)
 				toolMsgs = append(toolMsgs, nested...)
 			}
 		}
@@ -851,16 +837,56 @@ func deterministicToolCallID(name string, seq int) string {
 	return fmt.Sprintf("call_%x", sum[:12])
 }
 
-// nextCallID returns the next unclaimed call ID for the given function name,
-// advancing the cursor. Falls back to a deterministic ID if the pre-computed
-// list is exhausted (defensive: a functionResponse without a matching call).
-func nextCallID(callIDsByName map[string][]string, cursor map[string]int, name string) string {
-	idx := cursor[name]
-	cursor[name] = idx + 1
-	if ids, ok := callIDsByName[name]; ok && idx < len(ids) {
-		return ids[idx]
+// callIDs gives each function call of a request its tool call id, and each function
+// response the id of the call it answers. A response with an id answers the call that the
+// client gave the same id. Without one, the Nth response for a function answers its Nth
+// call that is still open.
+type callIDs struct {
+	byName    map[string][]string // of each function, in the order of its calls
+	given     map[string][]string // of the calls that the client gave this id
+	calls     map[string]int      // calls of each function translated so far
+	responses map[string]int      // responses of each function so far
+	seq       int
+	closed    map[string]bool // the calls that have their response
+}
+
+func newCallIDs() *callIDs {
+	return &callIDs{byName: map[string][]string{}, given: map[string][]string{}, calls: map[string]int{}, responses: map[string]int{}, closed: map[string]bool{}}
+}
+
+func (c *callIDs) add(call *geminiFunctionCall) {
+	id := deterministicToolCallID(call.Name, c.seq)
+	c.seq++
+	c.byName[call.Name] = append(c.byName[call.Name], id)
+	if call.ID != "" {
+		c.given[call.ID] = append(c.given[call.ID], id)
 	}
-	return deterministicToolCallID("orphan_"+name, idx)
+}
+
+// next returns the id of the next call of the function name.
+func (c *callIDs) next(name string) string {
+	n := c.calls[name]
+	c.calls[name]++
+	if ids := c.byName[name]; n < len(ids) {
+		return ids[n]
+	}
+	return deterministicToolCallID("orphan_"+name, n)
+}
+
+// answered returns the id of the call that response answers, and one of its own when
+// there is no such call.
+func (c *callIDs) answered(response *geminiFuncResponse) string {
+	n := c.responses[response.Name]
+	c.responses[response.Name]++
+	for _, ids := range [][]string{c.given[response.ID], c.byName[response.Name]} {
+		for _, id := range ids {
+			if !c.closed[id] {
+				c.closed[id] = true
+				return id
+			}
+		}
+	}
+	return deterministicToolCallID("orphan_"+response.Name, n)
 }
 
 // flattenPartsText concatenates the Text fields of all parts.
