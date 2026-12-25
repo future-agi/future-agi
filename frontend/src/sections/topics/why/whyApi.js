@@ -4317,11 +4317,13 @@ export function versionSplit(result) {
  * number, a live topic's and a number over all topics of a grouping (Ask
  * reads it as the whole project's). Not for a report sample's topic, which
  * lives in its report run that Ask does not read, nor for a topic asked
- * inside filters, which would reach Ask whole.
+ * inside filters, which would reach Ask whole, nor for one that is no longer
+ * in the project.
  */
 export function asksAboutChange(explanation) {
   const metric = explanation?.request?.metric;
   if (metric?.type !== "topic_measure") return true;
+  if (explanation.topic_gone) return false;
   if (Number(explanation.request?.scope?.filter_count) > 0) return false;
   return Boolean(explainedTopic(explanation)) || isAllTopicsMetric(metric);
 }

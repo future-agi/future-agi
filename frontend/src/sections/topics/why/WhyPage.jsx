@@ -238,15 +238,17 @@ function lensCrumb(lensId, lensName, projectId) {
 // The crumbs after the first: what the explanation is about. A topic's
 // explanation names the topic and opens its page as "Inside this topic"
 // does: on the saved run it was read from, or live over the same measure
-// and days; under Topics its lens comes first, as on the topic's own page.
+// and days (one no longer in the project has no page, and is named alone);
+// under Topics its lens comes first, as on the topic's own page.
 // Any other one names its number when opened from the project's changes,
 // and else goes to them.
 function subjectCrumbs(explanation, observeId, { root, lens = null }) {
   if (isTopic(explanation)) {
     const metric = explanation.request.metric;
     const projectId = explanation.project_id ?? observeId;
+    const named = isText(metric.lens) && isText(metric.topic_id);
     const topicPath =
-      projectId && isText(metric.lens) && isText(metric.topic_id)
+      projectId && named && !explanation.topic_gone
         ? paths.dashboard.insightsHub.topic(
             projectId,
             metric.lens,

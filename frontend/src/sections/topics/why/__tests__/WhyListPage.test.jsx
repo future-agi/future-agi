@@ -625,6 +625,18 @@ describe("The list of change explanations", () => {
     expect(within(noise).queryByTestId("why-row-still-true")).toBeNull();
   });
 
+  it("says when a card's topic is no longer in the project", async () => {
+    const [first, ...rest] = ROWS;
+    listed([{ ...first, topic_gone: true }, ...rest]);
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const [gone, still] = rowsIn("Moved your numbers");
+    expect(within(gone).getByTestId("why-row-topic-gone")).toHaveTextContent(
+      "Topic removed",
+    );
+    expect(within(still).queryByTestId("why-row-topic-gone")).toBeNull();
+  });
+
   it("says a noise verdict on the card only where no group title says it", async () => {
     // Saved over days that ended before the two weeks the line names.
     const oldNoise = row({

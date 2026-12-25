@@ -332,12 +332,13 @@ function filteredRequest(request) {
  * measure, higherIsBetter, name }`, or null. Only a live topic's measure
  * read in percent, over all its units, which way is better known: Topics'
  * alerts read a rate's share of the units of the last 24 hours. A report's
- * sample (`run_id`) is not watched.
+ * sample (`run_id`) is not watched, nor one no longer in the project.
  */
 export function topicMonitorFor(explanation) {
   const request = explanation?.request;
   const metric = request?.metric;
   if (metric?.type !== "topic_measure" || isText(metric.run_id)) return null;
+  if (explanation.topic_gone) return null;
   if (!isText(metric.id) || !isText(metric.topic_id) || !isText(metric.lens)) {
     return null;
   }

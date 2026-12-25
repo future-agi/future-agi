@@ -2022,6 +2022,27 @@ describe("The breadcrumb", () => {
     expect(screen.queryByRole("link", { name: "What changed" })).toBeNull();
   });
 
+  it("links nowhere to a topic that is no longer in the project", () => {
+    const topicLinks = () =>
+      screen
+        .queryAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+        .filter((href) => href.includes("refund-status"));
+    state.query = loaded(topicExplanation());
+    renderPage();
+    expect(topicLinks()).not.toEqual([]);
+    cleanup();
+    state.query = loaded({ ...topicExplanation(), topic_gone: true });
+    renderPage();
+    expect(topicLinks()).toEqual([]);
+    // It is still named, and its explanation still read.
+    expect(crumbs()).toEqual(["Reports", "Refund status"]);
+    expect(
+      screen.getByRole("region", { name: "Topic evidence" }),
+    ).toHaveTextContent("This topic is no longer in the project.");
+    expect(screen.queryByRole("link", { name: "Open topic" })).toBeNull();
+  });
+
   it("keeps a report sample's topic crumb on its saved run", () => {
     state.query = loaded(topicExplanation({ run_id: "r1" }));
     renderPage();

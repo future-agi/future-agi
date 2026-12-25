@@ -108,7 +108,8 @@ function ShownScopeMenus({ explanation, projectId, onAddMarker, children }) {
   const topic = explanation.request?.metric?.type === "topic_measure";
   // Topics' settings are read only for a topic's explanation.
   const topicReads = useTopicReadsOn(topic ? projectId : undefined);
-  if (topic && !topicReads) {
+  // Nor does a topic that is no longer in the project take a new question.
+  if (topic && (!topicReads || explanation.topic_gone)) {
     return (
       <FixedTopicControls explanation={explanation}>
         {children}

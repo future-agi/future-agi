@@ -2362,6 +2362,11 @@ describe("the hand-off seeds", () => {
     expect(asked({ ...topic, topic_id: "refund" }, { filter_count: 2 })).toBe(
       false,
     );
+    // Nor one that is no longer in the project.
+    const metric = { ...topic, topic_id: "refund" };
+    expect(asksAboutChange({ request: { metric }, topic_gone: true })).toBe(
+      false,
+    );
   });
 
   it("asks normal ups and downs about the day the page checked", () => {
