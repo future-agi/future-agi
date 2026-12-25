@@ -182,11 +182,7 @@ const RoutingConfigView = ({ config, gatewayId }) => {
           enqueueSnackbar("Routing config updated", { variant: "success" });
           setDirty(false);
         },
-        onError: () => {
-          enqueueSnackbar("Failed to update routing config", {
-            variant: "error",
-          });
-        },
+        // useUpdateConfig toasts a failed save with the server's reason.
       },
     );
   };

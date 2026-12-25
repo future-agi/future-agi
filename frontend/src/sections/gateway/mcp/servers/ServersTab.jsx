@@ -187,10 +187,8 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
           setConfirmRemove(false);
           if (openId === serverId) setOpenId(null);
         },
-        onError: () => {
-          enqueueSnackbar("Failed to remove server", { variant: "error" });
-          setConfirmRemove(false);
-        },
+        // useRemoveMCPServer toasts the failure with the server's reason.
+        onError: () => setConfirmRemove(false),
       },
     );
   };

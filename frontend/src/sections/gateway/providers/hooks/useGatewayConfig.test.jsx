@@ -433,3 +433,128 @@ describe("duplicate provider save", () => {
     );
   });
 });
+
+describe("failed save toast", () => {
+  // The app-wide handler from src/app.jsx, so a second toast would show.
+  const appClient = () =>
+    new QueryClient({
+      mutationCache: new MutationCache({ onError: handleError }),
+      defaultOptions: { mutations: { retry: false } },
+    });
+
+  const failSave = async (useHook, variables, error) => {
+    enqueueSnackbar.mockReset();
+    post.mockReset();
+    post.mockRejectedValue(error);
+    const client = appClient();
+    const { result } = renderHook(() => useHook(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await act(async () => {
+      result.current.mutate(variables);
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+  };
+
+  // R-LIT classified (API copy): a refused save's 400 names the field.
+  const REFUSED =
+    "The gateway cannot accept this config. routing.strategy: Input should be 'round_robin' or 'weighted'";
+  const refusal = () =>
+    Object.assign(new Error(REFUSED), {
+      statusCode: 400,
+      message: REFUSED,
+      result: REFUSED,
+    });
+
+  it.each([
+    ["useUpdateConfig", useUpdateConfig, { gatewayId: "gw-1", config: {} }],
+    [
+      "useUpdateGuardrail",
+      useUpdateGuardrail,
+      { gatewayId: "gw-1", name: "pii", config: {} },
+    ],
+    ["useRemoveBudget", useRemoveBudget, { gatewayId: "gw-1", level: "org" }],
+  ])(
+    "%s shows the server's reason once, without the app-wide toast",
+    async (_, useHook, variables) => {
+      await failSave(useHook, variables, refusal());
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(REFUSED, {
+        variant: "error",
+      });
+    },
+  );
+
+  it.each([
+    [
+      "useUpdateConfig",
+      useUpdateConfig,
+      { gatewayId: "gw-1", config: {} },
+      "Could not save the config. Try again.",
+    ],
+    [
+      "useUpdateGuardrail",
+      useUpdateGuardrail,
+      { gatewayId: "gw-1", name: "pii", config: {} },
+      "Could not save the guardrail. Try again.",
+    ],
+    [
+      "useRemoveBudget",
+      useRemoveBudget,
+      { gatewayId: "gw-1", level: "org" },
+      "Could not remove the budget. Try again.",
+    ],
+  ])(
+    "%s falls back to its own sentence when the server gives no reason",
+    async (_, useHook, variables, fallback) => {
+      // A 500 with no message it is safe to show.
+      await failSave(
+        useHook,
+        variables,
+        Object.assign(new Error("Request failed"), { statusCode: 500 }),
+      );
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(fallback, {
+        variant: "error",
+      });
+    },
+  );
+
+  it("shows a save the gateway did not apply as one warning, not an error", async () => {
+    enqueueSnackbar.mockReset();
+    post.mockReset();
+    get.mockResolvedValue({ data: { result: {} } });
+    post.mockResolvedValue({
+      data: {
+        result: { gateway_synced: false, gateway_warning: "gateway is down" },
+      },
+    });
+    const client = appClient();
+    const { result } = renderHook(() => useUpdateConfig(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await act(async () => {
+      result.current.mutate({ gatewayId: "gw-1", config: {} });
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Saved, but the gateway did not apply it: gateway is down",
+      { variant: "warning" },
+    );
+  });
+
+  it("leaves a hook without errorToast to its callers and the app-wide handler", async () => {
+    await failSave(
+      useRemoveProvider,
+      { gatewayId: "gw-1", name: "x" },
+      refusal(),
+    );
+    // Only the app-wide handler's toast.
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+  });
+});

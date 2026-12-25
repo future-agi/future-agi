@@ -589,6 +589,43 @@ describe("Alerts", () => {
     });
   });
 
+  it("says a deleted channel leaves the rules that notify it", async () => {
+    const user = userEvent.setup();
+    renderAt("/dashboard/gateway/monitoring/channels");
+    await deleteRow(user, "ops-webhook");
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "It is removed from the 2 rules that notify it, which keep sending to their other channels.",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete channel" }),
+    );
+    // Only the channels are sent: the server takes the name out of every
+    // rule in the same write, so a cached rule list cannot undo a newer edit.
+    const [variables, handlers] = mutate.mock.calls[0];
+    expect(variables).toEqual({
+      gatewayId: "default",
+      config: { alerting: { channels: [CONFIG.alerting.channels[1]] } },
+    });
+    // A failed save is toasted once, by useUpdateConfig, with the server's
+    // reason; the page adds no fixed toast of its own.
+    expect(handlers.onError).toBeUndefined();
+    handlers.onSuccess({ gateway_synced: true });
+    expect(snack).toHaveBeenCalledWith(
+      'Channel "ops-webhook" deleted and removed from 2 rules',
+      { variant: "success" },
+    );
+  });
+
+  it("says no rule notifies an unused channel", async () => {
+    const user = userEvent.setup();
+    renderAt("/dashboard/gateway/monitoring/channels");
+    await deleteRow(user, "oncall");
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "No rule notifies this channel. This cannot be undone.",
+    );
+  });
+
   it.each(["rules", "channels"])(
     "shows a failed config read once with Retry on %s",
     async (tab) => {

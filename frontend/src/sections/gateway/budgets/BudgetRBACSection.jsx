@@ -705,9 +705,7 @@ export default function BudgetRBACSection() {
               { allowPermissionDenied: true },
             ),
           );
-          enqueueSnackbar("Failed to remove the budget", {
-            variant: "error",
-          });
+          // useRemoveBudget toasts the failure with the server's reason.
         },
         // The write hook awaits its config refresh before settling. Never
         // keep a level excluded after that mutation: it may be created again.

@@ -1,8 +1,9 @@
-"""Editing and test-sending one alert channel.
+"""Editing, deleting and test-sending one alert channel.
 
 Gateway > Monitoring > Channels edits a channel in place: its name, type, URL
 and headers. A URL or header value sent back masked keeps the stored one, and
-a rename follows into the rules that notify the channel. Send test asks the
+a rename follows into the rules that notify the channel, as a delete does:
+the deleted name leaves every rule in the same write. Send test asks the
 gateway to deliver one sample alert through the saved channel and reports
 the destination's answer.
 """
@@ -22,6 +23,7 @@ from agentcc.services.alert_channels import (
     edit_alert_channel,
     find_alert_channel,
     send_channel_test,
+    without_removed_channels,
 )
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_secrets import (
@@ -258,6 +260,64 @@ def test_name_keyed_channels_are_renamed_in_place():
 
 
 @pytest.mark.unit
+def test_a_deleted_channel_leaves_every_rule_that_notified_it():
+    stored = _alerting()
+    saved = {**stored, "channels": [stored["channels"][1]]}
+
+    cleaned = without_removed_channels(stored, saved)
+
+    assert [r["channels"] for r in cleaned["rules"]] == [
+        [],
+        ["audit-log"],
+        ["audit-log"],
+    ]
+    # Neither the stored section nor the one being saved changes in place.
+    assert stored["rules"][0]["channels"] == ["teams"]
+    assert saved["rules"][1]["channels"] == ["audit-log", "teams"]
+
+
+@pytest.mark.unit
+def test_a_save_that_deletes_no_channel_keeps_the_rules_as_sent():
+    stored = _alerting()
+    # A rule naming a channel that never existed is left for validation.
+    saved = {
+        **stored,
+        "rules": [{"name": "x", "metric": "error_count", "channels": ["ghost"]}],
+    }
+    assert without_removed_channels(stored, saved) is saved
+    assert without_removed_channels(None, saved) is saved
+    assert without_removed_channels(stored, None) is None
+
+
+@pytest.mark.unit
+def test_name_keyed_channels_and_rules_lose_a_deleted_channel():
+    stored = {
+        "channels": {
+            "teams": {"type": "webhook", "url": TEAMS_URL},
+            "audit-log": {"type": "log"},
+        },
+        "rules": {
+            "errors": {"metric": "error_count", "channels": ["teams", "audit-log"]},
+        },
+    }
+    saved = {**stored, "channels": {"audit-log": {"type": "log"}}}
+
+    cleaned = without_removed_channels(stored, saved)
+
+    assert cleaned["rules"]["errors"]["channels"] == ["audit-log"]
+
+
+@pytest.mark.unit
+def test_removing_every_channel_empties_every_rule():
+    stored = _alerting()
+    saved = {key: value for key, value in stored.items() if key != "channels"}
+
+    cleaned = without_removed_channels(stored, saved)
+
+    assert all(rule["channels"] == [] for rule in cleaned["rules"])
+
+
+@pytest.mark.unit
 def test_channel_test_result_keeps_only_expected_fields():
     assert channel_test_result(
         "teams",
@@ -405,6 +465,59 @@ def test_update_alert_channel_endpoint_renames_and_keeps_secrets(
     assert active.alerting["channels"][0]["url"] == TEAMS_URL
     assert active.alerting["channels"][0]["headers"] == {"X-Api-Key": "k-123"}
     assert active.alerting["rules"][1]["channels"] == ["audit-log", "teams-oncall"]
+
+
+@pytest.mark.django_db
+def test_deleting_a_channel_through_update_config_removes_it_from_rules(
+    auth_client, organization, stored_alerting, public_dns
+):
+    # The Monitoring page deletes a channel by saving the channels without it.
+    down = MagicMock()
+    down.health_check.side_effect = GatewayClientError("down")
+    with patch("agentcc.views.gateway.get_gateway_client", return_value=down):
+        shown = auth_client.get("/agentcc/gateways/default/config/")
+    channels = shown.json()["result"]["alerting"]["channels"]
+
+    with patch(
+        "agentcc.views.gateway.AgentccGatewayViewSet._push_current_config",
+        return_value=True,
+    ) as push:
+        resp = auth_client.post(
+            "/agentcc/gateways/default/update-config/",
+            {"alerting": {"channels": [c for c in channels if c["name"] != "teams"]}},
+            format="json",
+        )
+
+    assert resp.status_code == 200, resp.content
+    push.assert_called_once()
+    active = _active(organization)
+    assert active.version == 2
+    assert [c["name"] for c in active.alerting["channels"]] == ["audit-log"]
+    assert [r["channels"] for r in active.alerting["rules"]] == [
+        [],
+        ["audit-log"],
+        ["audit-log"],
+    ]
+
+
+@pytest.mark.django_db
+def test_update_config_that_keeps_every_channel_leaves_rules_alone(
+    auth_client, organization, stored_alerting, public_dns
+):
+    with patch(
+        "agentcc.views.gateway.AgentccGatewayViewSet._push_current_config",
+        return_value=True,
+    ):
+        resp = auth_client.post(
+            "/agentcc/gateways/default/update-config/",
+            {"alerting": {"enabled": False}},
+            format="json",
+        )
+
+    assert resp.status_code == 200, resp.content
+    active = _active(organization)
+    assert active.version == 2
+    assert active.alerting["rules"] == _alerting()["rules"]
 
 
 @pytest.mark.django_db

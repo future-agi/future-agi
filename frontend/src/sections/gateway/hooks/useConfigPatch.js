@@ -2,10 +2,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { isEqual } from "lodash";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import {
-  getSafeActionErrorMessage,
-  getUpgradeRequiredMessage,
-} from "src/utils/errorUtils";
 
 import { STORED_ONLY_CHECKS } from "../constants/storedOnlyChecks";
 import {
@@ -19,6 +15,7 @@ import {
 import {
   asRequestError,
   refreshGatewayConfig,
+  saveErrorMessage,
 } from "../providers/hooks/useGatewayConfig";
 
 // Every caller reports a missing plan or license itself (saveErrorMessage).
@@ -409,20 +406,8 @@ export function guardrailsForSave(edited, saved) {
   return next;
 }
 
-// A timed-out save carries its own actionable message (see asRequestError);
-// anything else goes through the app's safe-message filter.
-export function saveErrorMessage(err, fallback) {
-  // The axios interceptor rejects with this typed API envelope directly.
-  // Preserve the server's actionable refusal through the same length,
-  // status and infrastructure-detail filters as every other validation error.
-  if (err?.code === "guardrail_name_ambiguous") {
-    return getSafeActionErrorMessage({ ...err, result: err.message }, fallback);
-  }
-  if (err?.cause) return err.message;
-  return (
-    getUpgradeRequiredMessage(err) || getSafeActionErrorMessage(err, fallback)
-  );
-}
+// What a failed save says; one definition, beside the shared save hook.
+export { saveErrorMessage };
 
 export function postConfigPatch(gatewayId, config, action) {
   return axios

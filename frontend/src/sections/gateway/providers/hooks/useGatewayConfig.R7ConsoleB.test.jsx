@@ -77,6 +77,14 @@ function wrapper({ children }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
+// The hooks that toast a failed save themselves (useGatewayConfigWrite's
+// errorToast), with the server's reason.
+const TOASTS_FAILED_SAVE = new Set([
+  "useUpdateGuardrail",
+  "useRemoveBudget",
+  "useUpdateConfig",
+]);
+
 const HOOKS = [
   [
     "useUpdateProvider",
@@ -205,7 +213,13 @@ describe("NG-34: useGatewayConfig writes on gateway_synced:false", () => {
       await waitFor(() => expect(onError).toHaveBeenCalled());
       expect(onError.mock.calls[0][0]).toMatchObject({ result: "Bad config" });
       expect(onSuccess).not.toHaveBeenCalled();
-      expect(snackbars).toEqual([]);
+      // A hook with a shared error toast shows the server's reason once; the
+      // others leave the failure to their callers.
+      expect(snackbars).toEqual(
+        TOASTS_FAILED_SAVE.has(_name)
+          ? [{ message: "Bad config", options: { variant: "error" } }]
+          : [],
+      );
     },
   );
 

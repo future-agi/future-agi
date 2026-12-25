@@ -149,7 +149,13 @@ describe("NG-34: MCP writes on gateway_synced:false", () => {
       const onError = vi.fn();
       result.current.mutate(vars, { onError });
       await waitFor(() => expect(onError).toHaveBeenCalled());
-      expect(snackbars).toEqual([]);
+      // Removing a server toasts the server's reason once, from the hook;
+      // the other writes leave the failure to their callers.
+      expect(snackbars).toEqual(
+        _name === "useRemoveMCPServer"
+          ? [{ message: "bad server", options: { variant: "error" } }]
+          : [],
+      );
     },
   );
 

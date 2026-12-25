@@ -1,7 +1,12 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { renderHook } from "src/utils/test-utils";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { handleError } from "src/utils/queryErrorHandler";
 import { act, waitFor } from "@testing-library/react";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import {
@@ -10,7 +15,13 @@ import {
   useUpdateMCPServer,
 } from "./useMCPConfig";
 
-const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+const { post, get, enqueueSnackbar } = vi.hoisted(() => ({
+  post: vi.fn(),
+  get: vi.fn(),
+  enqueueSnackbar: vi.fn(),
+}));
+
+vi.mock("notistack", () => ({ enqueueSnackbar }));
 
 vi.mock("src/utils/axios", () => ({
   default: { post, get },
@@ -87,4 +98,49 @@ describe("MCP config mutations", () => {
       expect(versionSeenOnSuccess).toBe(2);
     },
   );
+});
+
+describe("removing a server that the server refuses", () => {
+  const run = async (error) => {
+    enqueueSnackbar.mockReset();
+    post.mockReset();
+    post.mockRejectedValue(error);
+    // The app-wide handler from src/app.jsx, so a second toast would show.
+    const client = new QueryClient({
+      mutationCache: new MutationCache({ onError: handleError }),
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const { result } = renderHook(() => useRemoveMCPServer(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await act(async () => {
+      result.current.mutate({ gatewayId: "gw-1", serverId: "search" });
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+  };
+
+  it("shows the server's reason once", async () => {
+    // R-LIT classified (API copy): a refused remove names its reason.
+    const reason = "MCP server 'search' is used by the key policy 'support'.";
+    await run(
+      Object.assign(new Error(reason), {
+        statusCode: 400,
+        message: reason,
+        result: reason,
+      }),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(reason, { variant: "error" });
+  });
+
+  it("falls back to a fixed sentence when the server gives no reason", async () => {
+    await run(Object.assign(new Error("Network Error"), { statusCode: 502 }));
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Could not remove the server. Try again.",
+      { variant: "error" },
+    );
+  });
 });

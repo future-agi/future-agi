@@ -162,11 +162,7 @@ const CreateChannelDialog = ({
           reportAlertingSaved(result, `Channel "${trimmedName}" created`);
           handleClose();
         },
-        onError: () => {
-          enqueueSnackbar("The channel could not be created", {
-            variant: "error",
-          });
-        },
+        // useUpdateConfig toasts a failed save with the server's reason.
       },
     );
   };

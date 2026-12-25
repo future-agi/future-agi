@@ -160,6 +160,7 @@ from agentcc.services import mcp_admin
 from agentcc.services.alert_channels import (
     edit_alert_channel,
     send_stored_channel_test,
+    without_removed_channels,
 )
 from agentcc.services.budget_validation import (
     budget_keys_validation_error,
@@ -1748,6 +1749,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             value, lookups=lookups, submitted=False
                         )
                     elif field == "alerting":
+                        # A channel this save deletes leaves its rules too.
+                        value = without_removed_channels(existing, value)
                         reason = alerting_settings_error(value, lookups=lookups)
                         reason = reason or alert_rule_windows_error(value)
                     elif field == "budgets":
