@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -99,11 +100,19 @@ func TestChatCallIsTheSameInEverySpelling(t *testing.T) {
 func TestCreditChatCallIsTheSameInEverySpelling(t *testing.T) {
 	g := newLimitGateway(t, managedOptIn())
 	g.grant(t, "org-m", plentyMicros)
-	var sent []byte
+	var (
+		sentMu sync.Mutex
+		sent   []byte
+	)
 	next := g.managed.Server.Config.Handler
 	g.managed.Server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sent, _ = io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(sent))
+		if r.Method == http.MethodPost {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			sentMu.Lock()
+			sent = body
+			sentMu.Unlock()
+		}
 		next.ServeHTTP(w, r)
 	})
 	var held int64
@@ -116,13 +125,19 @@ func TestCreditChatCallIsTheSameInEverySpelling(t *testing.T) {
 		"temperature", "top_p", "n", "stop", "max_tokens", "presence_penalty", "frequency_penalty", "logit_bias", "user", "seed",
 		"tools", "tool_choice", "parallel_tool_calls", "response_format", "metadata", "usage", "top_k", "repetition_penalty", "extra_body",
 	}, func(fields string) string {
-		sent, held = nil, 0
+		sentMu.Lock()
+		sent = nil
+		sentMu.Unlock()
+		held = 0
 		before := g.account(t, "org-m").SpentMicros
 		w := g.chat(t, limitBody(limitModel, fields, false), nil)
 		var refusal struct {
 			Error struct{ Code, Param, Message string }
 		}
 		_ = json.Unmarshal(w.Body.Bytes(), &refusal)
-		return fmt.Sprintf("%d %v held %d charged %d sent %s", w.Code, refusal.Error, held, g.account(t, "org-m").SpentMicros-before, sent)
+		sentMu.Lock()
+		gotSent := sent
+		sentMu.Unlock()
+		return fmt.Sprintf("%d %v held %d charged %d sent %s", w.Code, refusal.Error, held, g.account(t, "org-m").SpentMicros-before, gotSent)
 	})
 }
