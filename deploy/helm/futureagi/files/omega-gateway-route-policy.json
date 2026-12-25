@@ -101,6 +101,7 @@
     "POST /workspace/learning/agents/{id}/lessons/{id}/revert",
     "POST /workspace/learning/agents/{id}/pause",
     "POST /workspace/otlp/test",
+    "POST /workspace/teammates/slack/link",
     "PUT /workspace/approval-settings",
     "PUT /workspace/deployments/{deployment}/metrics/push",
     "PUT /workspace/deployments/{deployment}/observe",

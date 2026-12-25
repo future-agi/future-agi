@@ -61,8 +61,8 @@ func atHoldStreamStart(ctx context.Context, g *managedTestGateway, surface strin
 }
 
 // A managed stream start the request's deadline cuts after the upstream has
-// the call and before it answers anything settles at its hold on both
-// surfaces: one spend at the hold, cost source catalog_max, the dispatch
+// the call and before it answers anything settles at its estimate on both
+// surfaces: one spend of that, cost source catalog_max, the dispatch
 // marker, the window once.
 func TestManagedStreamStartSentWithoutAnswerSettlesAtHold(t *testing.T) {
 	for _, surface := range managedSurfaces {
@@ -80,13 +80,13 @@ func TestManagedStreamStartSentWithoutAnswerSettlesAtHold(t *testing.T) {
 			if g.managed.calls() != 1 {
 				t.Fatalf("upstream calls = %d, want 1", g.managed.calls())
 			}
-			assertSettledAtHold(t, g, probe, held.Load())
+			assertUnansweredCharge(t, g, probe, held.Load(), unansweredCharge(surface))
 		})
 	}
 }
 
 // A managed stream start whose connection drops once the upstream has
-// accepted it, before any model output or usage, settles at its hold on both
+// accepted it, before any model output or usage, settles at its estimate on both
 // surfaces: the upstream had the request, and what it used is unknown.
 func TestManagedStreamStartDroppedAfterSendSettlesAtHold(t *testing.T) {
 	for _, surface := range managedSurfaces {
@@ -104,11 +104,11 @@ func TestManagedStreamStartDroppedAfterSendSettlesAtHold(t *testing.T) {
 				t.Fatalf("status=%d spent=%d held=%d calls=%d records=%v body=%s; want one 502 settled once", status, spent, held, g.managed.calls(), recs, body)
 			}
 			rec := recs[0]
-			if rec["kind"] != "spend" || rec["billed_micros"] != rec["hold_micros"] || rec["hold_micros"] == "0" || rec["cost_source"] != "catalog_max" || rec["usage_estimated"] != "1" {
-				t.Fatalf("settlement = %v, want one spend at the start's own hold, catalog_max", rec)
+			if rec["kind"] != "spend" || rec["billed_micros"] != strconv.FormatInt(unansweredCharge(surface), 10) || rec["cost_source"] != "catalog_max" || rec["usage_estimated"] != "1" {
+				t.Fatalf("settlement = %v, want one spend of %d, catalog_max", rec, unansweredCharge(surface))
 			}
 			if billed := rec["billed_micros"]; strconv.FormatInt(spent, 10) != billed || spent <= 0 {
-				t.Fatalf("account spent = %d, want the hold %s", spent, billed)
+				t.Fatalf("account spent = %d, want the charge %s", spent, billed)
 			}
 		})
 	}

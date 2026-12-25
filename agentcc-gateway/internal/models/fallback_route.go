@@ -5,8 +5,9 @@ import "slices"
 // FallbackRoute is the identity a chat request's model fallback plan is
 // resolved for: requested, the name the request is routed under; hop, the
 // model its first attempt is routed with; inherit, the name a configured chain
-// is inherited under when requested has no entry; and, when the request sent
-// its own models[], that list less requested and hop.
+// is inherited under when requested has no entry; plain, the model named
+// without its provider, whose chain covers a request that names both; and,
+// when the request sent its own models[], that list less requested and hop.
 //
 // Routing fixes a request's route once, when it has chosen the first attempt
 // and before admission judges it (RequestContext.FixFallbackRoute), and every
@@ -20,16 +21,18 @@ type FallbackRoute struct {
 	requested string
 	hop       string
 	inherit   string
+	plain     string
 	declares  bool
 	declared  []string
 }
 
 // NewFallbackRoute is a route for a request named requested whose first
 // attempt is routed with hop, and whose configured chains are inherited under
-// inherit. declares reports whether the request sent its own models[];
-// declared is that list less the request's own identities, possibly empty.
-func NewFallbackRoute(requested, hop, inherit string, declares bool, declared []string) FallbackRoute {
-	r := FallbackRoute{routed: true, requested: requested, hop: hop, inherit: inherit, declares: declares}
+// inherit and then under plain ("" when it has none). declares reports whether
+// the request sent its own models[]; declared is that list less the request's
+// own identities, possibly empty.
+func NewFallbackRoute(requested, hop, inherit, plain string, declares bool, declared []string) FallbackRoute {
+	r := FallbackRoute{routed: true, requested: requested, hop: hop, inherit: inherit, plain: plain, declares: declares}
 	if declares {
 		r.declared = make([]string, len(declared))
 		copy(r.declared, declared)
@@ -50,6 +53,17 @@ func (r FallbackRoute) Hop() string { return r.hop }
 // Inherit is the name a configured chain is inherited under when the
 // requested name has no entry of its own.
 func (r FallbackRoute) Inherit() string { return r.inherit }
+
+// Plain is the model named without its provider, "gpt-4o" of "openai/gpt-4o":
+// the last name a configured chain is looked up under. It is "" when the
+// request names no provider.
+func (r FallbackRoute) Plain() string { return r.plain }
+
+// WithoutPlain is r without the name Plain returns.
+func (r FallbackRoute) WithoutPlain() FallbackRoute {
+	r.plain = ""
+	return r
+}
 
 // Declares reports whether the request sent its own models[].
 func (r FallbackRoute) Declares() bool { return r.declares }

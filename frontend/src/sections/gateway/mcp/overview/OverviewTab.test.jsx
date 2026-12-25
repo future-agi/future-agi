@@ -29,6 +29,8 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   return { ...actual, default: { ...actual.default, get: api.get } };
 });
 
+const toolsUrl = "/agentcc/gateways/gw-1/mcp-tools/";
+
 const STATUS = {
   enabled: true,
   features: { tool_call_explorer: true, virtual_servers: true },
@@ -52,11 +54,18 @@ const STATUS = {
   ],
 };
 
+const TOOLS = [
+  { name: "find_account", server_id: "crm-tools" },
+  { name: "delete_customer_data", server_id: "crm-tools" },
+  { name: "open_ticket", server_id: "support-tools" },
+];
+
 beforeEach(() => {
   api.admin = true;
   api.state = {
     mcp: DEMO_MCP,
     status: STATUS,
+    tools: TOOLS,
     calls: {
       next: null,
       results: [
@@ -81,6 +90,7 @@ beforeEach(() => {
     if (url === "/agentcc/gateways/gw-1/mcp-status/") {
       return { data: { result: api.state.status } };
     }
+    if (url === toolsUrl) return { data: { result: api.state.tools } };
     if (url === MCP_API.toolCalls) return { data: api.state.calls };
     throw new Error(`unexpected GET ${url}`);
   });
@@ -108,6 +118,33 @@ describe("OverviewTab recovery and setup", () => {
         name: "Try loading server configuration again",
       }),
     ).toBeNull();
+  });
+
+  it("says that a Member's count holds only their own calls", async () => {
+    api.admin = false;
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    expect(
+      await screen.findByTestId("mcp-kpi-Your tool calls, last 24 h"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("mcp-kpi-Tool calls, last 24 h")).toBeNull();
+  });
+
+  it("opens the Call log, not Analytics, from the recent tool calls", async () => {
+    const Address = () => {
+      const { pathname, search } = useLocation();
+      return <output aria-label="Address">{pathname + search}</output>;
+    };
+    renderMcp(
+      <>
+        <OverviewTab gatewayId="gw-1" />
+        <Address />
+      </>,
+    );
+    await screen.findByText("delete_customer_data");
+    fireEvent.click(screen.getByText("View all"));
+    expect(screen.getByLabelText("Address")).toHaveTextContent(
+      "/dashboard/gateway/mcp?tab=calls&sub=log",
+    );
   });
 
   it("retries calls independently and never reports a failed read as zero history", async () => {
@@ -247,15 +284,91 @@ describe("OverviewTab", () => {
     renderMcp(<OverviewTab gatewayId="gw-1" />);
     const servers = await screen.findByTestId("mcp-kpi-Servers");
     expect(await within(servers).findByText("1 of 2")).toBeInTheDocument();
-    expect(
-      within(screen.getByTestId("mcp-kpi-Tools")).getByText("6"),
-    ).toBeInTheDocument();
+    const tools = within(screen.getByTestId("mcp-kpi-Tools"));
+    expect(await tools.findByText("3")).toBeInTheDocument();
+    expect(tools.getByText("from 2 servers")).toBeInTheDocument();
     expect(
       within(screen.getByTestId("mcp-kpi-Virtual servers")).getByText("1"),
     ).toBeInTheDocument();
     const calls = await screen.findByTestId("mcp-kpi-Tool calls, last 24 h");
     expect(await within(calls).findByText("2")).toBeInTheDocument();
     expect(within(calls).getByText("1 not successful")).toBeInTheDocument();
+  });
+
+  // What the status API answers for a server today: that it is configured,
+  // without its health or a tool count.
+  it("counts the live tools of a server whose status says only that it is configured", async () => {
+    api.state.status = {
+      ...STATUS,
+      tools: 0,
+      servers: [
+        { id: "crm-tools", status: "configured" },
+        { id: "support-tools", status: "configured" },
+      ],
+    };
+    api.state.tools = TOOLS.slice(0, 1);
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    const servers = await screen.findByTestId("mcp-kpi-Servers");
+    expect(await within(servers).findByText("2")).toBeInTheDocument();
+    expect(within(servers).getByText("configured")).toBeInTheDocument();
+    const tools = within(screen.getByTestId("mcp-kpi-Tools"));
+    expect(await tools.findByText("1")).toBeInTheDocument();
+    expect(tools.getByText("from 1 server")).toBeInTheDocument();
+    expect(await screen.findByText(/ · 1 tool$/)).toBeInTheDocument();
+    expect(screen.getByText(/ · 0 tools$/)).toBeInTheDocument();
+    expect(screen.queryByText(/null/)).toBeNull();
+  });
+
+  it("says the tool count is unknown when the tool list cannot be read", async () => {
+    api.state.status = {
+      ...STATUS,
+      servers: [{ id: "crm-tools", status: "configured" }],
+    };
+    api.state.errors = [toolsUrl];
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    const tools = within(await screen.findByTestId("mcp-kpi-Tools"));
+    expect(await tools.findByText("Unknown")).toBeInTheDocument();
+    expect(screen.queryByText(/null| tools?$/)).toBeNull();
+  });
+
+  it("counts the servers that are turned on and names the ones reported broken", async () => {
+    const server = (name, enabled = true) => ({
+      url: `http://demo-upstream:8080/${name}`,
+      enabled,
+    });
+    api.state.mcp = {
+      ...DEMO_MCP,
+      servers: { a: server("a"), b: server("b"), off: server("off", false) },
+    };
+    const report = (...servers) => {
+      api.state.status = { ...STATUS, servers };
+    };
+    const tile = async (value, hint) => {
+      const { unmount } = renderMcp(<OverviewTab gatewayId="gw-1" />);
+      const servers = await screen.findByTestId("mcp-kpi-Servers");
+      expect(await within(servers).findByText(value)).toBeInTheDocument();
+      expect(within(servers).getByText(hint)).toBeInTheDocument();
+      unmount();
+    };
+    report({ id: "a", status: "configured" }, { id: "b", healthy: false });
+    await tile("2", "configured, 1 unhealthy");
+    report({ id: "a", healthy: true }, { id: "b", healthy: false });
+    await tile("1 of 2", "healthy");
+    api.state.mcp = { ...DEMO_MCP, servers: { off: server("off", false) } };
+    await tile("1", "disabled");
+  });
+
+  it("does not ask for the tools of a gateway that cannot be reached", async () => {
+    api.state.status = { ...STATUS, reason: "gateway_unreachable" };
+    const { client } = renderMcp(<OverviewTab gatewayId="gw-1" />);
+    const tools = within(await screen.findByTestId("mcp-kpi-Tools"));
+    expect(await tools.findByText("Unknown")).toBeInTheDocument();
+    expect(api.get.mock.calls.map(([url]) => url)).not.toContain(toolsUrl);
+    // The tile says that the count is unknown, so no message pops up as well.
+    const query = client
+      .getQueryCache()
+      .find({ queryKey: ["agentcc-mcp-tools", "gw-1"] });
+    expect(query.meta).toEqual({ errorHandled: true });
   });
 
   it("reports no virtual servers without promising future availability", async () => {
@@ -327,9 +440,10 @@ describe("OverviewTab long names", () => {
   });
 });
 
-// The status read gives the server health and the tool count. While it
-// fails, the page says those are unknown, the banner's word, rather than
-// counts nobody read; a status that was read keeps its counts.
+// The status read gives the server health and says whether the gateway can be
+// reached. While it fails, the page says health and tool counts are unknown,
+// the banner's word, rather than counts nobody read; a status that was read
+// keeps its counts.
 describe("OverviewTab while the MCP status cannot be read", () => {
   const statusUrl = "/agentcc/gateways/gw-1/mcp-status/";
   const oneServer = {
@@ -346,8 +460,7 @@ describe("OverviewTab while the MCP status cannot be read", () => {
     );
     expect(tile("Servers").queryByText("0 of 1")).toBeNull();
     expect(tile("Tools").getByText("Unknown")).toBeInTheDocument();
-    expect(tile("Tools").queryByText("0")).toBeNull();
-    expect(tile("Tools").queryByText("0 resources, 0 prompts")).toBeNull();
+    expect(tile("Tools").queryByText("3")).toBeNull();
     expect(screen.getByText("Status unknown")).toBeInTheDocument();
     expect(screen.queryByText("Not connected")).toBeNull();
   });
@@ -373,6 +486,7 @@ describe("OverviewTab while the MCP status cannot be read", () => {
 
   it("keeps the counts and Not connected when the status is read and no server is healthy", async () => {
     api.state.mcp = oneServer;
+    api.state.tools = [];
     api.state.status = {
       enabled: true,
       tools: 0,
@@ -385,10 +499,8 @@ describe("OverviewTab while the MCP status cannot be read", () => {
       expect(tile("Servers").getByText("0 of 1")).toBeInTheDocument(),
     );
     expect(tile("Servers").getByText("healthy")).toBeInTheDocument();
-    expect(tile("Tools").getByText("0")).toBeInTheDocument();
-    expect(
-      tile("Tools").getByText("0 resources, 0 prompts"),
-    ).toBeInTheDocument();
+    expect(await tile("Tools").findByText("0")).toBeInTheDocument();
+    expect(tile("Tools").getByText("from 0 servers")).toBeInTheDocument();
     expect(screen.getByText("Not connected")).toBeInTheDocument();
     expect(screen.queryByText("Status unknown")).toBeNull();
     expect(screen.queryByText("Unknown")).toBeNull();

@@ -55,7 +55,13 @@ func chargeEvidenceGateway(t *testing.T, cfg *config.Config) *Server {
 
 func runChargeBatch(t *testing.T, srv *Server, model string) (batchChargeWire, string) {
 	t.Helper()
-	p := batch.NewProcessor(batch.RunAsChatRequest(func() http.Handler { return srv.httpServer.Handler }))
+	return runChargeBatchOn(t, srv.httpServer.Handler, model)
+}
+
+// runChargeBatchOn runs a batch of one request for model on handler.
+func runChargeBatchOn(t *testing.T, handler http.Handler, model string) (batchChargeWire, string) {
+	t.Helper()
+	p := batch.NewProcessor(batch.RunAsChatRequest(func() http.Handler { return handler }))
 	defer p.Stop()
 	b := p.Submit([]*models.ChatCompletionRequest{{
 		Model: model, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"batch charge"`)}},

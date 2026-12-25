@@ -16,12 +16,15 @@ const SEE_THROUGH = 5;
 
 /** What is shown another way than its elements say, so it can't be counted. */
 const DECLARES = /<!ENTITY|<!ATTLIST|<\?xml-stylesheet/i;
-const REFERS_IN_STYLE = /url\(|\\|filter|@import/i;
+const REFERS_IN_STYLE = /url\(|\\|filter|@import|path\(/i;
 const CANT_COUNT =
   /^(?:filter|foreignobject|feimage|link|set|animate(?:motion|transform|color)?)$/;
 /** Elements that take over what their `href` names. */
 const TAKES_OVER =
   /^(?:use|pattern|textpath|lineargradient|radialgradient|clippath|mask)$/;
+/** The elements that can carry marks: arrow heads, or a sign at every point. */
+const LINE = /^(?:path|line|polyline|polygon)$/;
+const AT_THE_ENDS = /^marker-(?:start|end)$/;
 const PICTURE = /^data:image\/(?:png|jpe?g);base64,/i;
 const XLINK = "http://www.w3.org/1999/xlink";
 
@@ -34,12 +37,27 @@ const idOf = (reference) => {
   }
 };
 
+/** At least as many as the line has points: each takes a number or a letter. */
+function pointsOf(line) {
+  const [d, points, style] = ["d", "points", "style"].map(
+    (attribute) => line.getAttribute(attribute) ?? "",
+  );
+  const shape = `${d} ${points} ${/path\(/i.test(style) ? style : ""}`;
+  return 2 + (shape.match(/[a-z]|\d*\.?\d+/gi)?.length ?? 0);
+}
+
+/** The name in "fill: red; mask: ", the text in front of a reference. */
+function lastProperty(text) {
+  const colon = text.lastIndexOf(":");
+  return text.slice(text.lastIndexOf(";", colon) + 1, colon).trim();
+}
+
 /**
- * The ids an element refers to and what its look adds, or null when that can't
- * be told.
+ * What an element refers to, as [id, how many times it is drawn], and what its
+ * look adds, or null when that can't be told.
  */
 function looksOf(element, name) {
-  const ids = [];
+  const uses = [];
   let extra = 0;
   for (const { name: attribute, localName, value } of element.attributes) {
     if (/^(?:data|aria)-/.test(attribute)) continue;
@@ -55,17 +73,27 @@ function looksOf(element, name) {
         (isStyle && /(?:^|[;\s])opacity/i.test(value)))
     )
       extra += SEE_THROUGH;
-    for (const rest of value.split(/url\(/i).slice(1)) {
-      const named = rest.split(")", 1)[0].replace(/["']/g, "").trim();
+    const texts = value.split(/url\(/i);
+    for (let n = 1; n < texts.length; n += 1) {
+      const named = texts[n].split(")", 1)[0].replace(/["']/g, "").trim();
       if (!named.startsWith("#")) return null;
-      ids.push(idOf(named));
+      const property = isStyle ? lastProperty(texts[n - 1]) : localName;
+      // It can stand for anything, anywhere inside.
+      if (property.startsWith("--")) return null;
+      let times = 1;
+      if (/marker/i.test(property)) {
+        // On a group it is for every line inside.
+        if (!LINE.test(name)) return null;
+        if (!AT_THE_ENDS.test(property)) times = pointsOf(element);
+      }
+      uses.push([idOf(named), times]);
     }
     if (localName === "href" && TAKES_OVER.test(name)) {
       if (/^\s*data:/i.test(value)) return null;
-      if (value.trim().startsWith("#")) ids.push(idOf(value));
+      if (value.trim().startsWith("#")) uses.push([idOf(value), 1]);
     }
   }
-  return { ids, extra };
+  return { uses, extra };
 }
 
 /** A picture inside the drawing counts by its pixels. */
@@ -111,8 +139,8 @@ export function partsOf(svg) {
     for (const { value } of element.attributes) letters += value.length;
     let parts = 1 + Math.floor(letters / 100) + looks.extra;
     if (name === "image") parts += partsOfImage(element);
-    for (const id of looks.ids)
-      if (byId.has(id)) parts += count(byId.get(id), depth + 1);
+    for (const [id, times] of looks.uses)
+      if (byId.has(id)) parts += times * count(byId.get(id), depth + 1);
     let child = element.firstElementChild;
     const times = CUTS.test(name) ? CUT_TIMES : 1;
     while (child && parts <= MOST_PARTS) {

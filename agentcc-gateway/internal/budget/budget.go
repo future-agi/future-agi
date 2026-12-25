@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"math"
@@ -16,8 +17,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-const defaultBudgetHoldTTL = 5 * time.Minute
-
 // Tracker manages hierarchical budget tracking across org, team, user, key, and tag levels.
 // Thread-safe: each budget level has its own mutex, and reserveMu serializes
 // multi-level atomic pre-flight reservations.
@@ -27,7 +26,7 @@ type Tracker struct {
 	defaultPeriod string
 	reserveMu     sync.Mutex
 	holdSeq       atomic.Uint64
-	holdTTL       time.Duration
+	maxCallTime   time.Duration // SetMaxCallTime
 
 	org   *levelBudget
 	teams map[string]*levelBudget
@@ -36,24 +35,17 @@ type Tracker struct {
 	tags  map[string]*levelBudget
 }
 
-// SetHoldTTL configures the TTL applied to shared cross-replica budget holds.
-func (t *Tracker) SetHoldTTL(ttl time.Duration) {
-	t.holdTTL = ttl
-}
-
-func (t *Tracker) holdTTLDuration() time.Duration {
-	if t.holdTTL > 0 {
-		return t.holdTTL
-	}
-	return defaultBudgetHoldTTL
-}
+// SetMaxCallTime gives the tracker the longest that a call may run, for the shared
+// holds of calls without a deadline; set it before the gateway serves.
+func (t *Tracker) SetMaxCallTime(d time.Duration) { t.maxCallTime = d }
 
 // levelBudget pairs a budget configuration with a runtime counter.
 type levelBudget struct {
 	period   string
 	limit    float64
 	hard     bool
-	perModel map[string]float64
+	perModel map[string]float64 // by NodeModel
+	asNamed  map[string]float64 // the same limits by CanonicalModel, for bookingModel
 	counter  counter
 }
 
@@ -203,12 +195,12 @@ func newLevelBudget(lc config.BudgetLevelConfig, defaultPeriod string) *levelBud
 	if lc.Hard != nil {
 		hard = *lc.Hard
 	}
-	perModel := CanonicalPerModel(lc.PerModel)
 	return &levelBudget{
 		period:   period,
 		limit:    lc.Limit,
 		hard:     hard,
-		perModel: perModel,
+		perModel: perModelBy(NodeModel, lc.PerModel),
+		asNamed:  CanonicalPerModel(lc.PerModel),
 		counter: counter{
 			modelSpend: make(map[string]float64),
 			heldModel:  make(map[string]float64),
@@ -222,17 +214,18 @@ func newLevelBudget(lc config.BudgetLevelConfig, defaultPeriod string) *levelBud
 // cannot bypass hard caps. Callers must call Reservation.Release() on completion,
 // cancellation, or error.
 func (t *Tracker) ReserveBudget(team, user, keyName, model string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
-	return t.ReserveBudgetUsersRouted(team, []string{user}, keyName, model, "", tags, estimatedCost)
+	return t.ReserveBudgetUsersRouted(context.Background(), team, []string{user}, keyName, model, "", tags, estimatedCost)
 }
 
 // ReserveBudgetUsersRouted is ReserveBudget for a request with several users,
 // which a routing override may have sent to routed in place of requested, as in
 // RecordSpendUsersRouted. The per-model limits of both names must have room.
 // Each level holds the estimate once, under the model it will book the call
-// under (BookingModel) unless a fallback serves it. In a shared ledger that
+// under (bookingModel) unless a fallback serves it. In a shared ledger that
 // model's limit is checked in one step with the hold; the other name's limit is
-// only read, and the call's cost is never booked there.
-func (t *Tracker) ReserveBudgetUsersRouted(team string, users []string, keyName, requested, routed string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
+// only read, and the call's cost is never booked there. A hold in a shared ledger
+// lives as long as the call under ctx may run (HoldTTL).
+func (t *Tracker) ReserveBudgetUsersRouted(ctx context.Context, team string, users []string, keyName, requested, routed string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
 	callModels := distinctModels(requested, routed)
 	invalidEstimate := math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) || estimatedCost < 0
 	if invalidEstimate {
@@ -325,7 +318,7 @@ func (t *Tracker) ReserveBudgetUsersRouted(team string, users []string, keyName,
 		}
 		t.evaluateLevel(lb, tgt.level, tgt.key, callModels, now, total, modelSpend, estimatedCost, &result)
 		if lb.hard {
-			holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: BookingModel(lb.perModel, requested, routed)})
+			holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: lb.bookingModel(requested, routed)})
 		}
 	}
 
@@ -340,7 +333,7 @@ func (t *Tracker) ReserveBudgetUsersRouted(team string, users []string, keyName,
 	if dh, ok := t.durable.(GlobalBudgetHoldBackend); ok {
 		durableHolder = dh
 		holdID := fmt.Sprintf("bh-%d-%d", now.UnixNano(), t.holdSeq.Add(1))
-		ttl := t.holdTTLDuration()
+		ttl := HoldTTL(ctx, t.maxCallTime)
 		for _, h := range holds {
 			k := h.key
 			if h.level == "org" {
@@ -647,7 +640,7 @@ func (t *Tracker) RecordSpendUsers(team string, users []string, keyName, model s
 // RecordSpendUsersRouted is RecordSpendUsers for a request a routing
 // override sent to routed in place of requested, the model it named
 // (OME-1005; routed is "" when no override renamed it). Each level books the
-// per-model spend under BookingModel's choice for its per-model caps; the
+// per-model spend under bookingModel's choice for its per-model caps; the
 // total is charged once either way.
 func (t *Tracker) RecordSpendUsersRouted(team string, users []string, keyName, requested, routed string, tags map[string]string, cost float64) {
 	if cost <= 0 {
@@ -659,7 +652,7 @@ func (t *Tracker) RecordSpendUsersRouted(team string, users []string, keyName, r
 		if lb == nil {
 			return
 		}
-		t.recordLevel(lb, level, key, BookingModel(lb.perModel, requested, routed), cost, now)
+		t.recordLevel(lb, level, key, lb.bookingModel(requested, routed), cost, now)
 	}
 
 	record(t.org, "org", "")
@@ -705,6 +698,18 @@ func BookingModel(perModel map[string]float64, requested, routed string) string 
 		return reqC
 	}
 	return routC
+}
+
+// bookingModel is the name (NodeModel) this level holds and books a request
+// under: BookingModel's choice with one name per model. Where the names with
+// only their provider stripped choose requested, that choice stays, so its cap
+// still fills when routed is also capped and one of the two has a longer path.
+func (lb *levelBudget) bookingModel(requested, routed string) string {
+	req := NodeModel(requested)
+	if NodeModel(BookingModel(lb.asNamed, requested, routed)) == req {
+		return req
+	}
+	return BookingModel(lb.perModel, req, NodeModel(routed))
 }
 
 func (t *Tracker) recordLevel(lb *levelBudget, level, key, model string, cost float64, now time.Time) {
@@ -812,11 +817,31 @@ func CanonicalModel(model string) string {
 	return model
 }
 
-// distinctModels are the distinct canonical ids of the names a call goes by.
+// NodeModel is the name the node's own budgets (budgets: in the config file)
+// keep a model under: the last part of its id, so that a limit, a call and a
+// recorded spend meet however much of the path each of them gives. Bedrock ARNs
+// stay whole.
+func NodeModel(model string) string {
+	if strings.Contains(model, "arn:") {
+		return model
+	}
+	return model[strings.LastIndex(model, "/")+1:]
+}
+
+// byNodeModel adds up spend per model by NodeModel.
+func byNodeModel(spend map[string]float64) map[string]float64 {
+	out := make(map[string]float64, len(spend))
+	for m, s := range spend {
+		out[NodeModel(m)] += s
+	}
+	return out
+}
+
+// distinctModels are the distinct node names (NodeModel) a call goes by.
 func distinctModels(names ...string) []string {
 	var out []string
 	for _, name := range names {
-		if cm := CanonicalModel(name); cm != "" && !slices.Contains(out, cm) {
+		if cm := NodeModel(name); cm != "" && !slices.Contains(out, cm) {
 			out = append(out, cm)
 		}
 	}
@@ -826,9 +851,13 @@ func distinctModels(names ...string) []string {
 // CanonicalPerModel returns a copy of per-model limits keyed by canonical model
 // id, keeping the lower positive limit when multiple keys collapse to one id.
 func CanonicalPerModel(in map[string]float64) map[string]float64 {
+	return perModelBy(CanonicalModel, in)
+}
+
+func perModelBy(name func(string) string, in map[string]float64) map[string]float64 {
 	out := make(map[string]float64, len(in))
 	for m, v := range in {
-		c := CanonicalModel(m)
+		c := name(m)
 		if cur, ok := out[c]; ok && cur > 0 && (v <= 0 || cur <= v) {
 			continue
 		}

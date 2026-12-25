@@ -9,6 +9,7 @@
 
 import { observeSettingOf } from "../api/deploymentsApi";
 import { liveRevisionOf } from "./format";
+import { isHostOnly } from "./reach";
 import {
   DEFAULT_TRACING,
   defaultScalingFor,
@@ -42,6 +43,7 @@ export function redeployBase(detail) {
     observe: detail.observe,
     limits: detail.limits,
     replicaFiles: detail.replicaFiles,
+    hostOnly: isHostOnly(detail),
   };
 }
 
@@ -233,6 +235,19 @@ const scalingChanged = ({ scaling, start }) =>
   !same(limits(normalizeScaling(scaling)), limits(start.savedScaling));
 const tracingChanged = ({ tracing, start }) =>
   !same(observeSettingOf(tracing), observeSettingOf(start.tracing));
+
+/**
+ * `{ from, to }` when a request that sends `scaling` lowers the maximum that
+ * the deployment has now, else null: replicas that keep conversations and runs
+ * are switched off then. `current` is the deployment as it was read last: the
+ * maximum can be another one than when the review opened.
+ */
+export function loweredMaximum(scaling, current) {
+  if (!scaling || !current?.scaling) return null;
+  const from = normalizeScaling(current.scaling).maxReplicas;
+  const to = scaling.maxReplicas;
+  return to < from ? { from, to } : null;
+}
 
 /**
  * What the wizard hands to `api.create`, and what "Show as code" shows: one

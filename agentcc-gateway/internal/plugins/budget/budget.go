@@ -376,7 +376,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 
 		// Through an alias, the model named is held to its own per-model
 		// budget too (OME-1005): both must pass.
-		result, hold := p.tracker.ReserveBudgetUsersRouted(id.team, id.users, id.keyName, rc.Model, id.model, id.tags, est)
+		result, hold := p.tracker.ReserveBudgetUsersRouted(ctx, id.team, id.users, id.keyName, rc.Model, id.model, id.tags, est)
 		if requested := rc.Model; requested != id.model && requested != "" {
 			result = asRequested(result, id.model, requested)
 		}
@@ -741,7 +741,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 // routed, never the routed target, as the other OME-1005 refusals do
 // (OME-1057). BlockedBy, read only by the audit log, keeps the routed name.
 func asRequested(r budgetpkg.CheckResult, routed, requested string) budgetpkg.CheckResult {
-	name := budgetpkg.CanonicalModel(routed)
+	name := budgetpkg.NodeModel(routed)
 	if r.Allowed || !strings.HasSuffix(r.BlockedBy, ":model:"+name) {
 		return r
 	}

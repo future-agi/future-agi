@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,10 +98,16 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req scheduledSubmitRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var body json.RawMessage
+	err := json.NewDecoder(r.Body).Decode(&body)
+	if err == nil {
+		err = json.Unmarshal(body, &req)
+	}
+	if err != nil {
 		models.WriteError(w, bodyReadRefusal(err, "invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
+	req.Request = bytes.Clone(models.FieldValue(body, "request")) // as the metadata rule reads it
 
 	if len(req.Request) == 0 {
 		models.WriteError(w, models.ErrBadRequest("missing_request", "request field is required"))

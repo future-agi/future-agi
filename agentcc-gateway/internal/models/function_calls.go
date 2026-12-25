@@ -68,9 +68,9 @@ func (d *Delta) CallBytes() int {
 // each of its legacy functions as a function tool with only its name. A
 // function that writes its name more than once, in any letter case, is listed
 // under each name, because the gateway does not know which one its provider
-// reads. For the same reason tools and functions are read under a key in any
-// letter case: the gateway forwards such a key as it came. ok is false when
-// one of them cannot be read; tools then holds the rest.
+// reads. tools and functions are read under a key in any letter case, because
+// the Extra of another route's request may hold one as it came. ok is false
+// when one of them cannot be read; tools then holds the rest.
 func (r *ChatCompletionRequest) OfferedTools() (tools []Tool, ok bool) {
 	tools, ok = r.Tools, true
 	for _, key := range slices.Sorted(maps.Keys(r.Extra)) {

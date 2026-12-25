@@ -192,6 +192,7 @@ export default function SettingsStep({
   plan,
   replicaLimit,
   replicaFiles,
+  hostOnly = false,
   grandfatheredMaxReplicas,
   nameLocked,
   existing,
@@ -309,6 +310,7 @@ export default function SettingsStep({
         limit={replicaLimit}
         grandfatheredMaxReplicas={grandfatheredMaxReplicas}
         replicaFiles={replicaFiles}
+        hostOnly={hostOnly}
         problems={checks.scalingProblems}
         onChange={handleScalingChange}
       />
@@ -389,6 +391,8 @@ SettingsStep.propTypes = {
   replicaLimit: PropTypes.number,
   /** What the server says about files (lib/replicaFiles.js). */
   replicaFiles: PropTypes.object,
+  /** The deployment that gets a new version has no public address. */
+  hostOnly: PropTypes.bool,
   grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,

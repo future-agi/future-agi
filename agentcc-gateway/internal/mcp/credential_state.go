@@ -1,5 +1,7 @@
 package mcp
 
+const credentialRequiredMessage = "Connect your account for this server to use its tools."
+
 // CredentialRequired is the existing MC.3 in-band authentication refusal.
 // It carries identifiers and lifecycle reasons only, never a credential value.
 func CredentialRequired(serverID, reason string) *Denial {
@@ -12,7 +14,7 @@ func CredentialRequired(serverID, reason string) *Denial {
 	}
 	return &Denial{
 		Type: "auth_required", Code: "auth_required",
-		Message:  "Connect your account for this server to use its tools.",
+		Message:  credentialRequiredMessage,
 		Metadata: map[string]any{"server_id": serverID, "reason": reason},
 	}
 }

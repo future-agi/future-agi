@@ -16,8 +16,8 @@ import (
 // response carries its usage in its body. A stream carries it in its last
 // event: response.completed, or response.incomplete or response.failed for a
 // response that stopped early, each with the whole response object, usage
-// included. A background response is answered later, and its usage never
-// passes through the gateway at all.
+// included. A background response is answered later: the GET that reads its
+// final answer first books its usage (bookBackgroundAnswer).
 
 // responsesUsage is the model and usage of a Responses API response object:
 // a non-streamed response's body, or the response a stream's last event
@@ -352,7 +352,7 @@ func errUsageUnavailable() *models.APIError {
 		Status: http.StatusBadRequest,
 		Type:   models.ErrTypeInvalidRequest,
 		Code:   "usage_unavailable",
-		Message: "a background response's usage does not pass through the gateway, so it cannot be billed to " +
+		Message: "a background response's usage is known only when its answer is read, so it cannot be billed to " +
 			"this key's prepaid credit; send the request without background",
 	}
 }

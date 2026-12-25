@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.db import transaction
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from omega_hub.errors import HubError
@@ -62,6 +63,8 @@ def _locked(version: Version) -> Version:
 def yank_version(user, version: Version, reason, *, by_maintainer: bool) -> Version:
     reason = text(reason, "reason", 4, 500)
     version = _locked(version)
+    if version.status == Version.Status.YANKED:
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, "This version is already yanked.")
     if version.status != Version.Status.APPROVED:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, f"version is {version.status}")
     version.status = Version.Status.YANKED
@@ -248,23 +251,28 @@ def remove_entry(
 
 
 @transaction.atomic
-def restore_entry(user, entry: Entry, note) -> Entry:
+def restore_entry(user, entry: Entry, note, *, removed_at: str | None = None) -> Entry:
     """Undo a removal: the entry is again what it was. One that its publisher had unlisted before
-    stays unlisted, and only a second restore, of the unlisted entry, makes it public."""
+    stays unlisted, and only a second restore, of the unlisted entry, makes it public. `removed_at`
+    is the time on the page the maintainer decided on, so nobody takes that second step unseen."""
     note = text(note, "note")
     entry = locked_entry(entry)
     if entry.status == Entry.Status.LISTED:
-        raise HubError("OMEGA_HUB_BAD_STATE", 409, "the entry is listed")
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, "This entry is on the Hub already.")
+    if removed_at and (
+        entry.removed_at is None or removed_at != entry.removed_at.isoformat()
+    ):
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "This entry has changed since you opened its page. "
+            "Look at what the page says now before you restore it.",
+        )
     if entry.publisher.suspended_at is not None:
         raise HubError(
             "OMEGA_HUB_PUBLISHER_SUSPENDED", 409, "unsuspend the publisher first"
         )
-    removal = _last_removals([entry]).get(str(entry.pk))
-    unlisted = (
-        entry.status == Entry.Status.REMOVED
-        and removal is not None
-        and _was_unlisted(entry, removal)
-    )
+    unlisted = unlisted_before(entry)
     for version in entry.versions.all():
         version.status = (
             Version.Status.YANKED if version.yanked_at else Version.Status.APPROVED
@@ -275,17 +283,21 @@ def restore_entry(user, entry: Entry, note) -> Entry:
     entry.removed_at = None
     entry.save()
     refresh_entry(entry)
+    if unlisted:
+        entry.status = Entry.Status.UNLISTED
+        entry.removed_category = "publisher's request"
+        entry.removed_at = _unlisted_at(entry)
+        entry.save()
+        cache_keys.invalidate_listing()
     audit.record(
         "entry.restored",
         target_type="entry",
         target_id=entry.pk,
         actor=user,
         publisher=entry.publisher,
-        data={"ref": entry.ref},
+        data={"ref": entry.ref, "status": str(entry.status)},
     )
     blocklist.lift_entry(entry, user)
-    if unlisted:
-        entry = unlist_entry(user, entry, "unlisted before the removal")
     return entry
 
 
@@ -309,10 +321,11 @@ def suspend_publisher(user, publisher: Publisher, note) -> Publisher:
         publisher=publisher,
         data={"handle": publisher.handle},
     )
-    for entry in Entry.objects.filter(publisher=publisher).exclude(
-        status=Entry.Status.REMOVED
-    ):
-        remove_entry(user, entry, SUSPENSION_CATEGORY, note, suspended=publisher)
+    # All of them locked first: whoever changes one finishes, and what they did is seen here.
+    entries = Entry.objects.select_for_update().filter(publisher=publisher)
+    for entry in entries.order_by("pk"):
+        if entry.status != Entry.Status.REMOVED:
+            remove_entry(user, entry, SUSPENSION_CATEGORY, note, suspended=publisher)
     tokens.revoke_all_for_publisher(publisher, user)
     notify.moderation(
         "publisher suspended",
@@ -339,20 +352,33 @@ def _last_removals(entries: list[Entry]) -> dict[str, AuditEvent]:
     return {row.target_id: row for row in rows}
 
 
-def removed_by_suspension(publisher: Publisher) -> list[Entry]:
-    """The entries that this suspension removed. One that was removed for its own reason is not
-    among them, whenever that was."""
-    if publisher.suspended_at is None:
-        return []
-    entries = list(
+def _removed_since(publisher: Publisher, since: datetime) -> QuerySet[Entry]:
+    """The removed entries of the publisher, and those that a suspension of it removed before a
+    maintainer moved them to another publisher. While that one is suspended itself, its entries
+    cannot come back, so they are left out."""
+    marked = AuditEvent.objects.filter(
+        action="entry.removed", at__gte=since, data__suspended=str(publisher.pk)
+    ).values_list("target_id", flat=True)
+    moved = Q(pk__in=list(marked), publisher__suspended_at__isnull=True)
+    return (
         Entry.objects.select_related("publisher")
-        .filter(
-            publisher=publisher,
-            status=Entry.Status.REMOVED,
-            removed_at__gte=publisher.suspended_at,
-        )
+        .filter(Q(publisher=publisher) | moved)
+        .filter(status=Entry.Status.REMOVED, removed_at__gte=since)
         .order_by("name")
     )
+
+
+def called(entry: Entry, publisher: Publisher) -> str:
+    """An entry in a list about this publisher: its name, or its whole reference elsewhere."""
+    return entry.name if entry.publisher_id == publisher.pk else entry.ref
+
+
+def removed_by_suspension(publisher: Publisher) -> list[Entry]:
+    """The entries that this suspension removed, wherever they are now. One that was removed for
+    its own reason is not among them, whenever that was."""
+    if publisher.suspended_at is None:
+        return []
+    entries = list(_removed_since(publisher, publisher.suspended_at))
     removals = _last_removals(entries)
 
     def ours(entry: Entry) -> bool:
@@ -376,11 +402,7 @@ def left_by_suspension(publisher: Publisher) -> list[Entry]:
     """The entries that an earlier suspension removed, that nobody restored, and whose files are
     still kept."""
     since = timezone.now() - timedelta(days=REMOVED_DAYS)
-    entries = list(
-        Entry.objects.filter(
-            publisher=publisher, status=Entry.Status.REMOVED, removed_at__gt=since
-        ).order_by("name")
-    )
+    entries = list(_removed_since(publisher, since))
     removals = _last_removals(entries)
     return [
         entry
@@ -388,6 +410,25 @@ def left_by_suspension(publisher: Publisher) -> list[Entry]:
         if (removal := removals.get(str(entry.pk)))
         and (removal.data or {}).get("suspended") == str(publisher.pk)
     ]
+
+
+def unlisted_before(entry: Entry) -> bool:
+    """Whether a removed entry was off the Hub already, because its publisher wanted that."""
+    if entry.status != Entry.Status.REMOVED:
+        return False
+    removal = _last_removals([entry]).get(str(entry.pk))
+    return removal is not None and _was_unlisted(entry, removal)
+
+
+def _unlisted_at(entry: Entry) -> datetime:
+    """When the publisher took the entry off the Hub. Until now a restore wrote such a row as well,
+    with one of these notes and in the name of the maintainer."""
+    again = ("unlisted before the removal", "unlisted before the suspension")
+    rows = AuditEvent.objects.filter(
+        target_type="entry", target_id=str(entry.pk), action="entry.unlisted"
+    ).exclude(data__note__in=again)
+    row = rows.order_by("-at").first()
+    return row.at if row is not None else timezone.now()
 
 
 def _was_unlisted(entry: Entry, removal: AuditEvent) -> bool:
@@ -405,17 +446,45 @@ def _was_unlisted(entry: Entry, removal: AuditEvent) -> bool:
     )
 
 
+def _held_for_the_end(publisher: Publisher) -> tuple[Publisher, list[Entry]]:
+    """The suspended publisher, and what its suspension removed, both locked. Publishers first, then
+    entries, each by key: the order of a suspension, a rename and a move. Whoever changed one of them
+    finishes first, so the list is read again under the locks."""
+    seen = Publisher.objects.get(pk=publisher.pk)
+    entries = removed_by_suspension(seen)
+    publishers = {seen.pk, *(entry.publisher_id for entry in entries)}
+    held = {
+        row.pk: row
+        for row in Publisher.objects.select_for_update(no_key=True)
+        .filter(pk__in=publishers)
+        .order_by("pk")
+    }
+    keys = [entry.pk for entry in entries]
+    locked = {
+        row.pk
+        for row in Entry.objects.select_for_update().filter(pk__in=keys).order_by("pk")
+    }
+    publisher = held[seen.pk]
+    if publisher.suspended_at is None or publisher.suspended_at != seen.suspended_at:
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, "not suspended")
+    return publisher, [
+        entry for entry in removed_by_suspension(publisher) if entry.pk in locked
+    ]
+
+
 @transaction.atomic
 def unsuspend_publisher(
     user, publisher: Publisher, note, *, restore_entries: bool = False
 ) -> Publisher:
     note = text(note, "note")
-    publisher = locked_publisher(publisher)
-    if publisher.suspended_at is None:
-        raise HubError("OMEGA_HUB_BAD_STATE", 409, "not suspended")
-    entries = removed_by_suspension(publisher)
+    publisher, entries = _held_for_the_end(publisher)
     gone = files_may_be_gone(publisher)
-    restore_entries = restore_entries and not gone
+    blocked = blocklist.blocked_besides(entries)
+    back = [
+        entry
+        for entry in entries
+        if restore_entries and not gone and entry.pk not in blocked
+    ]
     publisher.suspended_at, publisher.suspended_reason = None, ""
     publisher.save()
     audit.record(
@@ -427,18 +496,20 @@ def unsuspend_publisher(
         data={
             "handle": publisher.handle,
             "entriesRemoved": len(entries),
-            "entriesRestored": len(entries) if restore_entries else 0,
+            "entriesRestored": len(back),
         },
     )
-    if restore_entries:
-        for entry in entries:
-            restore_entry(user, entry, note)
-    refs = [entry.ref for entry in entries]
+    for entry in back:
+        restore_entry(user, entry, note)
+    # The email is about the publisher's own entries, not about one that belongs to another now.
+    own = [entry for entry in entries if entry.publisher_id == publisher.pk]
+    restored = [entry.ref for entry in own if entry in back]
+    left = [entry.ref for entry in own if entry not in back]
     notify.unsuspended(
         publisher,
-        restored=refs if restore_entries else [],
-        removed=[] if restore_entries or gone else refs,
-        gone=refs if gone else [],
+        restored=restored,
+        removed=[] if gone else left,
+        gone=left if gone else [],
         days=REMOVED_DAYS,
     )
     return publisher

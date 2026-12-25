@@ -26,9 +26,11 @@ export function useSwitchover(deployment, revision, pending) {
   const keep = offered && wanted;
 
   let sentence;
-  if (mode === SWITCHOVER.CONTINUOUS)
+  if (mode === SWITCHOVER.DOWN)
+    sentence = `The agent answers calls again once revision ${revision} has started.`;
+  else if (mode === SWITCHOVER.CONTINUOUS)
     sentence =
-      "New conversations and runs keep getting answers: more than one copy is running, and they are replaced one at a time.";
+      "New conversations and runs keep getting answers: more than one copy is running, and they are replaced one at a time. Calls of LangGraph clients, A2A, MCP and your own routes wait while the first one is replaced.";
   else if (keep)
     sentence =
       revision === deployment.liveRevision

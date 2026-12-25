@@ -17,7 +17,7 @@ function handle(method) {
     const path = String(url).split("?")[0];
     const config = method === "get" || method === "delete" ? dataOrConfig : maybeConfig;
     const data = method === "get" || method === "delete" ? undefined : dataOrConfig;
-    calls.push({ method, path, data, params: config?.params });
+    calls.push({ method, path, data, params: config?.params, config });
     const route = table.find(
       ([m, match]) => m === method && (match instanceof RegExp ? match.test(path) : match === path),
     );

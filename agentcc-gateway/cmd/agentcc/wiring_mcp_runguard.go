@@ -14,8 +14,8 @@ import (
 //   - run stops from the run budget's scopes, the agentbudget plugin's
 //     store on this gateway's Redis (none without Redis: no stop recorded);
 //   - the run's envelope tool-call count on the shared tool-call store the
-//     MCP tool budgets use, under redis.prefix (refusing, never
-//     replica-local, without Redis).
+//     MCP tool budgets use, under redis.prefix (without Redis refusing,
+//     unless this is the only gateway: toolCallCounts).
 //
 // A run state that cannot be read fails as a model call's does: closed
 // unless the org sets budgets.fail_mode=open.
@@ -25,7 +25,7 @@ func initMCPRunGuard(d *wiringDeps, deps *mcp.Deps) error {
 	}
 	deps.RunGuard = mcp.NewRunGuard(mcp.RunGuardConfig{
 		States:    runBudgetStates(d),
-		Calls:     redisstate.NewToolCallBudgetStore(d.redis),
+		Calls:     toolCallCounts(d, redisstate.NewToolCallBudgetStore(d.redis)),
 		KeyPrefix: redisKeyPrefix(d.cfg),
 	})
 	return nil

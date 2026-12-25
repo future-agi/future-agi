@@ -8,7 +8,6 @@ import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 
-import { isGatewayControlHidden } from "../shell/page-status";
 import {
   isVolumeRouteMissing,
   requestLogQueryParams,
@@ -18,6 +17,7 @@ import {
 import { READ_TIMEOUT_CODE } from "../analytics/analyticsPageError";
 import EventTime from "../components/EventTime";
 import {
+  drawnVolume,
   volumeSeries,
   volumeTitle,
   volumeTitleParts,
@@ -41,6 +41,8 @@ import {
 // read is one quiet line, never a toast next to the table.
 
 const CHART_HEIGHT = 88;
+// The smallest part a bar draws, of the tallest bar: 2 to 3 px of the plot.
+const SMALLEST_PART = 0.08;
 
 function LegendItem({ color, label }) {
   return (
@@ -66,10 +68,9 @@ LegendItem.propTypes = {
 
 export default function RequestVolumeStrip({ filters, now }) {
   const theme = useTheme();
-  const volumeHidden = isGatewayControlHidden("requestLogVolume");
   const { startedAfter, startedBefore } = filters;
   const oldest = useOldestRequestTime(filters, {
-    enabled: !volumeHidden && !startedAfter,
+    enabled: !startedAfter,
   });
   const waiting = !startedAfter && oldest.isLoading;
   const none = !startedAfter && !oldest.isLoading && oldest.data === null;
@@ -92,10 +93,15 @@ export default function RequestVolumeStrip({ filters, now }) {
     refetch,
   } = useRequestVolume(
     filters,
-    { start: range.start, end: range.end, granularity: range.granularity },
+    {
+      start: range.start,
+      end: range.end,
+      granularity: range.granularity,
+      openEnd: range.openEnd,
+    },
     {
       meta: { errorHandled: true },
-      enabled: !volumeHidden && !waiting && !none,
+      enabled: !waiting && !none,
     },
   );
 
@@ -116,13 +122,14 @@ export default function RequestVolumeStrip({ filters, now }) {
   const displayed = data ?? retained?.data;
   const displayedRange = data != null ? range : retained?.range || range;
   const volume = useMemo(() => volumeSeries(displayed?.series), [displayed]);
+  const drawn = useMemo(() => drawnVolume(volume, SMALLEST_PART), [volume]);
   const title = volumeTitle(displayedRange, displayed);
   const titleParts = volumeTitleParts(displayedRange, displayed);
   const okColor = theme.palette.info.main;
   const errorColor = theme.palette.error.main;
   const refusedColor = theme.palette.warning.main;
   const hasRefused = volume.refusedTotal > 0;
-  const buckets = volume.ok.length;
+  const wideBars = volume.ok.length <= 60;
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(displayedRange.granularity, displayed);
 
@@ -143,17 +150,14 @@ export default function RequestVolumeStrip({ filters, now }) {
       plotOptions: {
         bar: {
           columnWidth: "70%",
-          borderRadius: buckets <= 60 ? 4 : 0,
+          borderRadius: wideBars ? 4 : 0,
           borderRadiusApplication: "end",
           borderRadiusWhenStacked: "last",
         },
       },
-      // A 2 px gap in the surface colour between stacked segments.
-      stroke: {
-        show: true,
-        width: 2,
-        colors: [theme.palette.background.paper],
-      },
+      // No gap between the parts of a bar: it is drawn over them, and hides a
+      // part that is no higher than the gap.
+      stroke: { show: false, width: 0 },
       dataLabels: { enabled: false },
       legend: { show: false },
       grid: {
@@ -183,9 +187,16 @@ export default function RequestVolumeStrip({ filters, now }) {
         shared: true,
         intersect: false,
         x: localTimeTooltip({ day, utc }),
+        // The counts, not the heights the bars are drawn with.
+        y: {
+          formatter: (_, { seriesIndex, dataPointIndex, w }) =>
+            w.config.series[seriesIndex].data[
+              dataPointIndex
+            ].count.toLocaleString(),
+        },
       },
     }),
-    [theme, okColor, errorColor, refusedColor, hasRefused, buckets, day, utc],
+    [theme, okColor, errorColor, refusedColor, hasRefused, wideBars, day, utc],
   );
 
   const retryButton = (
@@ -203,6 +214,10 @@ export default function RequestVolumeStrip({ filters, now }) {
   );
 
   const readError = error ?? oldest.error;
+  // The API refuses a window with too many bars, and would refuse it again.
+  const windowTooLong =
+    readError?.statusCode === 400 &&
+    /choose a shorter window/i.test(readError.message);
   let body;
   if (none) {
     body = (
@@ -214,8 +229,8 @@ export default function RequestVolumeStrip({ filters, now }) {
     body = <Skeleton variant="rounded" height={CHART_HEIGHT} />;
   } else if ((isError || oldest.isError) && !displayed) {
     body = (
-      <Alert severity="error" action={retryButton}>
-        {readError?.code === READ_TIMEOUT_CODE
+      <Alert severity="error" action={windowTooLong ? null : retryButton}>
+        {windowTooLong || readError?.code === READ_TIMEOUT_CODE
           ? readError.message
           : "Request volume could not be loaded."}
       </Alert>
@@ -237,16 +252,16 @@ export default function RequestVolumeStrip({ filters, now }) {
           height={CHART_HEIGHT}
           options={options}
           series={[
-            { name: "OK", data: volume.ok },
-            { name: "Errors", data: volume.errors },
-            ...(hasRefused ? [{ name: "Refused", data: volume.refused }] : []),
+            { name: "OK", data: drawn.ok },
+            { name: "Errors", data: drawn.errors },
+            ...(hasRefused ? [{ name: "Refused", data: drawn.refused }] : []),
           ]}
         />
       </Box>
     );
   }
 
-  if (volumeHidden || (isError && isVolumeRouteMissing(error) && !displayed)) {
+  if (isError && isVolumeRouteMissing(error) && !displayed) {
     return null;
   }
 
@@ -275,11 +290,16 @@ export default function RequestVolumeStrip({ filters, now }) {
       >
         <Typography typography="s2" color="text.primary">
           {titleParts.text}
-          {titleParts.from && <EventTime value={titleParts.from} />}
+          {titleParts.from && (
+            <EventTime
+              value={titleParts.from}
+              showDate={Boolean(titleParts.to)}
+            />
+          )}
           {titleParts.to && (
             <>
               {" to "}
-              <EventTime value={titleParts.to} />
+              <EventTime value={titleParts.to} showDate />
             </>
           )}
           {utc && (

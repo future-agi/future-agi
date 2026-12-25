@@ -54,7 +54,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "anthropic_messages"
 	rc.RequestHeaders = cloneRequestHeaders(r)
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		slog.Warn("failed to read anthropic request body", "request_id", rc.RequestID,
 			"content_length", r.ContentLength, "error", err)
@@ -281,7 +281,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	rc.Request = canonicalReq
 	// The route is chosen: fix the identity the request's fallback plan is
 	// judged for and dispatched on (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel); v != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 		return
@@ -359,7 +359,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	// Counting sends the prompt upstream too. Apply chat's eligibility rules,
 	// but render every refusal in this endpoint's Anthropic envelope, just as
 	// the unknown-model path above does.
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel); v != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 		return

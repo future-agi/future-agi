@@ -200,6 +200,9 @@ type text struct {
 	// part is the array element that holds this text and nothing else the
 	// checks read (a text block or part), nil when there is none.
 	part path
+	// canEmpty: with no part, the text can be left empty where it is (one that
+	// walk reads).
+	canEmpty bool
 	// fixed, when set, says what the text is: a label the body keeps as it
 	// is (a decision question's id, name or type), which the checks read
 	// but whose rewrite cannot be written (ApplyChecks refuses it).
@@ -479,18 +482,8 @@ func field(o map[string]json.RawMessage, keys ...string) (json.RawMessage, strin
 	return nil, ""
 }
 
-// textKeys are the fields that hold text the model reads in the blocks and
-// items of the providers' APIs: a text, a title, and a tool's output
-// (output, content, a command's stdout and stderr, a code interpreter's
-// logs, a changed file's lines). Fields that hold ids, URLs or encoded data
-// are not among them.
-var textKeys = map[string]bool{
-	"text": true, "title": true, "output": true, "content": true,
-	"stdout": true, "stderr": true, "logs": true, "lines": true,
-}
-
-// pickText adds to m every string under a text field (textKeys) in raw, at
-// any depth, and each string of a list under one, for a block or item of a
+// pickText adds to m every string under a text field (models.TextField) in
+// raw, at any depth, and each string of a list under one, for a block or item of a
 // type the reader does not know or does not read field by field: text the
 // provider may read is read rather than skipped. Values under "input" and
 // "arguments" (a tool call's arguments) are not text the provider reads as
@@ -503,6 +496,12 @@ func (d *doc) pickText(m *message, raw json.RawMessage, at path) {
 	w.pick(raw)
 }
 
+// mediaText adds to m the text field of o, an image, file or audio part at at.
+func (d *doc) mediaText(m *message, o map[string]json.RawMessage, at path) {
+	w := &walk{d: d, m: m, root: at, steps: []step{{key: "text", isKey: true}}}
+	w.member("text", o["text"], len(at)+1)
+}
+
 // walk is pickText's walk from root: where it is below root (steps), kept
 // as keys and indices and made a path only for a text it reads.
 type walk struct {
@@ -510,6 +509,9 @@ type walk struct {
 	m     *message
 	root  path
 	steps []step
+	// inText: the walk is in the value of a text or refusal field, where
+	// value holds text too (models.TextField).
+	inText bool
 }
 
 // step is one element of a path below a walk's root: a key, or an index.
@@ -577,16 +579,19 @@ func (w *walk) pick(raw json.RawMessage) {
 // string under a text field is a text, and so is each string of a list
 // under one.
 func (w *walk) member(k string, v json.RawMessage, depth int) {
-	if textKeys[k] {
+	field, within := models.TextField([]byte(k), w.inText)
+	defer func(inText bool) { w.inText = inText }(w.inText)
+	w.inText = within
+	if field != "" {
 		if s, ok := asString(v); ok {
-			w.m.addText(text{at: w.at(), value: s})
+			w.m.addText(text{at: w.at(), value: s, canEmpty: true})
 			return
 		}
 		if first(v) == '[' && depth < MaxDepth {
 			if list, ok := w.d.array(v); ok {
 				for j, e := range list {
 					if s, ok := asString(e); ok {
-						w.m.addText(text{at: w.at(j), value: s})
+						w.m.addText(text{at: w.at(j), value: s, canEmpty: true})
 						continue
 					}
 					w.steps = append(w.steps, step{index: j})

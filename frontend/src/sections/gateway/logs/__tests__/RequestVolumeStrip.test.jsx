@@ -15,10 +15,6 @@ const oldest = vi.hoisted(() => ({
   calls: [],
   result: { isLoading: false, data: "2026-10-20T09:38:06.404Z" },
 }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayControlHidden: () => false,
-}));
 vi.mock("../hooks/useRequestLogs", async (importOriginal) => ({
   ...(await importOriginal()),
   useOldestRequestTime: (filters, options) => {
@@ -237,6 +233,59 @@ describe("Logs request volume strip", () => {
     usage.result = { isLoading: false, isError: true, error, data: undefined };
     render(<RequestVolumeStrip filters={{}} />);
     expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
+  it("says that a window is too long, and does not offer to try it again", () => {
+    const message =
+      "This window has 4,376 day buckets; a chart takes at most 2,000. Choose a shorter window or a larger bucket size.";
+    const error = { statusCode: 400, message };
+    usage.result = { isLoading: false, isError: true, error, data: undefined };
+    render(
+      <RequestVolumeStrip
+        filters={{ startedAfter: "2014-01-01T00:00:00.000Z" }}
+      />,
+    );
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  // A gap in the background colour hid every part no higher than itself: a day
+  // with 120 errors in 3,000 requests was all blue.
+  it("shows a small share of errors, with its true count on hover", () => {
+    usage.result.data = {
+      granularity: "hour",
+      series: Array.from({ length: 24 }, (_, i) => ({
+        bucket: new Date(Date.UTC(2026, 9, 21, i)).toISOString(),
+        request_count: 1250,
+        error_count: 5,
+      })),
+    };
+    render(<RequestVolumeStrip filters={{}} />);
+    const { options, series } = charts.props;
+    expect(options.stroke).toEqual({ show: false, width: 0 });
+    expect(series[1].data[0].y).toBe(1250 * 0.08);
+    expect(series[0].data[0].y + series[1].data[0].y).toBe(1250);
+    const read = (seriesIndex) =>
+      options.tooltip.y.formatter(series[seriesIndex].data[0].y, {
+        seriesIndex,
+        dataPointIndex: 0,
+        w: { config: { series } },
+      });
+    expect([read(0), read(1)]).toEqual(["1,245", "5"]);
+  });
+
+  it("names the day at both ends of a window that ends today", () => {
+    render(
+      <RequestVolumeStrip
+        filters={{ startedAfter: "2026-10-21T08:00:00.000Z" }}
+      />,
+    );
+    const times = [...document.querySelectorAll("time")];
+    expect(times.map((time) => time.textContent)).toEqual([
+      expect.stringMatching(/^Oct 2\d, \d\d:\d\d [AP]M$/),
+      expect.stringMatching(/^Oct 2\d, \d\d:\d\d [AP]M$/),
+    ]);
   });
 
   it("says so when the window has no requests", () => {
