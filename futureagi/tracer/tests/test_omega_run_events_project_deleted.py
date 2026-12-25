@@ -24,6 +24,7 @@ def test_live_link_excludes_soft_deleted_project_and_recovers_after_relink():
         name="deploy/alpha",
         organization=org,
         workspace=ws,
+        model_type="GenerativeLLM",
         trace_type="observe",
         deleted=False,
     )
@@ -31,6 +32,7 @@ def test_live_link_excludes_soft_deleted_project_and_recovers_after_relink():
         name="deploy/alpha-v2",
         organization=org,
         workspace=ws,
+        model_type="GenerativeLLM",
         trace_type="observe",
         deleted=False,
     )
