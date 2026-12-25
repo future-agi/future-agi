@@ -137,6 +137,7 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 	for _, content := range req.Contents {
 		collectCallIDs(content.Parts)
 	}
+	countTogether(req.Contents)
 
 	// ── 2. systemInstruction → role:"system" at index 0 ──────────────────────
 	if system != nil {
@@ -156,8 +157,10 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 	}
 
 	// ── 3. Convert contents[] ────────────────────────────────────────────────
-	for _, content := range req.Contents {
-		ids.turn++
+	for i, content := range req.Contents {
+		if i == 0 || content.Role != "model" || req.Contents[i-1].Role != "model" {
+			ids.turn++ // contents of the model that follow each other are one turn
+		}
 		msgs, partDrops := translateContent(content, "", nativeInspect, ids)
 		drops = append(drops, partDrops...)
 		out.Messages = append(out.Messages, msgs...)
@@ -841,15 +844,24 @@ func deterministicToolCallID(name string, seq int) string {
 // callIDs gives each function call of a request its tool call id, and each function
 // response the id of the call it answers. A response with an id answers a call of its
 // function before it that the client gave the same id. Servers use an id again, in a later
-// turn or for two calls of one turn: then it is the latest turn that has an open call with
-// this id, and there the first one. Any other response answers the first call of its
-// function that is still open.
+// turn or for two calls of one turn. Then the responses with this id that come before the
+// next call with it answer as many open calls, those of the latest turns, in the order of
+// the calls. Any other response answers the first call of its function that is still open.
 type callIDs struct {
 	byName    map[string]*namedCalls
 	given     map[givenID][]*turnCalls // of all functions, for a response without a name
 	responses map[string]int           // responses of each function so far
 	seq       int
 	turn      int
+	// batches are the calls for the responses with this key that still come
+	// (geminiFuncResponse.together).
+	batches map[responseKey][]*assignedCall
+}
+
+// responseKey is what a response says about its call.
+type responseKey struct {
+	name string
+	id   givenID
 }
 
 // namedCalls are the calls of one function, in their order.
@@ -872,7 +884,32 @@ type turnCalls struct {
 }
 
 func newCallIDs() *callIDs {
-	return &callIDs{byName: map[string]*namedCalls{}, given: map[givenID][]*turnCalls{}, responses: map[string]int{}}
+	return &callIDs{byName: map[string]*namedCalls{}, given: map[givenID][]*turnCalls{}, responses: map[string]int{}, batches: map[responseKey][]*assignedCall{}}
+}
+
+// countTogether tells each response with an id how many responses that say the same come
+// from it on, itself included, before the next call with this id.
+func countTogether(contents []geminiContent) {
+	counts := map[responseKey]int{}
+	var count func(parts []geminiPart)
+	count = func(parts []geminiPart) {
+		for _, part := range slices.Backward(parts) {
+			if response := part.FunctionResponse; response != nil {
+				count(response.Parts)
+				if key := (responseKey{response.Name, response.ID}); response.ID != "" {
+					counts[key]++
+					response.together = counts[key]
+				}
+			}
+			if call := part.FunctionCall; call != nil && call.ID != "" {
+				delete(counts, responseKey{call.Name, call.ID})
+				delete(counts, responseKey{"", call.ID})
+			}
+		}
+	}
+	for _, content := range slices.Backward(contents) {
+		count(content.Parts)
+	}
 }
 
 func (c *callIDs) add(call *geminiFunctionCall) {
@@ -917,7 +954,22 @@ func (c *callIDs) answered(response *geminiFuncResponse) string {
 		given = named.given
 	}
 	if response.ID != "" && (named != nil || response.Name == "") {
-		if call := latestOpen(given, response.ID); call != nil {
+		key := responseKey{response.Name, response.ID}
+		calls, begun := c.batches[key]
+		if !begun {
+			calls = latestOpen(given, response.ID, response.together)
+		}
+		for len(calls) > 0 && calls[0].answered {
+			calls = calls[1:]
+		}
+		var call *assignedCall
+		if len(calls) > 0 {
+			call, calls = calls[0], calls[1:]
+		}
+		if c.batches[key] = calls; response.together <= 1 {
+			delete(c.batches, key)
+		}
+		if call != nil {
 			call.answered = true
 			return call.id
 		}
@@ -933,25 +985,31 @@ func (c *callIDs) answered(response *geminiFuncResponse) string {
 	return deterministicToolCallID("orphan_"+response.Name, n)
 }
 
-// latestOpen returns the call with the given id that has no response yet: the first one of
-// the latest turn that has one. It drops the calls that it passes, so all responses of a
-// request together look at each call once.
-func latestOpen(given map[givenID][]*turnCalls, id givenID) *assignedCall {
+// latestOpen takes up to n calls with the given id that have no response yet, those of the
+// latest turns, and of the last turn that it needs the first ones. They are in the order in
+// which they were made. It drops the calls that it passes, so all responses of a request
+// together look at each call once.
+func latestOpen(given map[givenID][]*turnCalls, id givenID, n int) []*assignedCall {
 	turns := given[id]
-	for len(turns) > 0 {
+	var taken [][]*assignedCall // the latest turn first
+	for len(turns) > 0 && n > 0 {
 		last := turns[len(turns)-1]
-		for len(last.calls) > 0 {
-			call := last.calls[0]
-			last.calls = last.calls[1:]
-			if !call.answered {
-				given[id] = turns
-				return call
+		var open []*assignedCall
+		for len(last.calls) > 0 && n > 0 {
+			if call := last.calls[0]; !call.answered {
+				open = append(open, call)
+				n--
 			}
+			last.calls = last.calls[1:]
 		}
-		turns = turns[:len(turns)-1]
+		taken = append(taken, open)
+		if len(last.calls) == 0 {
+			turns = turns[:len(turns)-1]
+		}
 	}
 	given[id] = turns
-	return nil
+	slices.Reverse(taken)
+	return slices.Concat(taken...)
 }
 
 // flattenPartsText concatenates the Text fields of all parts.

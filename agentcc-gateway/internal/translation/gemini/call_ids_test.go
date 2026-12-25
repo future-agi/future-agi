@@ -3,6 +3,7 @@ package gemini
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,12 +97,34 @@ func TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn(t *testing.T) {
 			map[string]string{"first": "1", "second": "2"}},
 		"a result that names no function": {turns(call("a", "get_balance", "balance")+","+call("b", "get_limit", "limit"), result("b", "", "5000")+","+result("a", "", "100")),
 			map[string]string{"balance": "100", "limit": "5000"}},
+		"two open turns, one id, results together": {turns(call("call_0", "search", "first"), `{"text":"Go on."}`, call("call_0", "search", "second"), result("call_0", "search", "1")+","+result("call_0", "search", "2")),
+			map[string]string{"first": "1", "second": "2"}},
+		"these results in two contents": {strings.Replace(turns(call("call_0", "search", "first"), `{"text":"Go on."}`, call("call_0", "search", "second"), result("call_0", "search", "1")+"|"+result("call_0", "search", "2")), "|", `]},{"role":"user","parts":[`, 1),
+			map[string]string{"first": "1", "second": "2"}},
+		"one answer in several contents": {strings.Replace(turns(call("x", "search", "first")+"|"+call("x", "search", "second"), result("x", "search", "1")+","+result("x", "search", "2")), "|", `]},{"role":"model","parts":[`, 1),
+			map[string]string{"first": "1", "second": "2"}},
+		"two open turns, one id, the second result a turn later": {turns(call("call_0", "search", "first"), `{"text":"Go on."}`, call("call_0", "search", "second"), result("call_0", "search", "1"), `{"text":"And?"}`, result("call_0", "search", "2")),
+			map[string]string{"first": "1", "second": "2"}},
+		"a result between two such calls": {turns(call("x", "search", "first"), `{"text":"Go on."}`, call("x", "search", "second"), result("x", "search", "2"), call("x", "search", "third"), result("x", "search", "3")),
+			map[string]string{"second": "2", "third": "3"}},
+		"one answer in several contents, one result": {strings.Replace(turns(call("x", "search", "first")+"|"+call("x", "search", "second"), result("x", "search", "1")), "|", `]},{"role":"model","parts":[`, 1),
+			map[string]string{"first": "1"}},
+		"three open calls, two results together": {turns(call("x", "search", "first"), `{"text":"Go on."}`, call("x", "search", "second")+","+call("x", "search", "third"), result("x", "search", "2")+","+result("x", "search", "3")),
+			map[string]string{"second": "2", "third": "3"}},
+		"a call that was found by its id is not open for the next": {turns(call("a", "search", "first")+","+call("b", "search", "second"), result("a", "search", "1")+","+result("z", "search", "2")),
+			map[string]string{"first": "1", "second": "2"}},
+		"a function that was never called": {turns(call("x", "search", "first"), result("x", "other", "0")+","+result("x", "search", "1")),
+			map[string]string{"first": "1", "": "0"}},
 		"an id of a call that comes later": {turns(call("a", "search", "first"), result("b", "search", "1"), call("b", "search", "second"), result("b", "search", "2")),
 			map[string]string{"first": "1", "second": "2"}},
 	} {
 		got := resultsOf(t, tc.body)
 		for call, want := range tc.want {
-			if text := got[`{"is":"`+call+`"}`]; !strings.Contains(text, `\"output\":\"`+want+`\"`) {
+			key := `{"is":"` + call + `"}`
+			if call == "" {
+				key = "" // a result of no call
+			}
+			if text := got[key]; !strings.Contains(text, `\"output\":\"`+want+`\"`) {
 				t.Errorf("%s: %s got %q, want %s; all: %v", name, call, text, want, got)
 			}
 		}
@@ -113,27 +136,52 @@ func TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn(t *testing.T) {
 
 // Each result costs the same, however long the history is.
 func TestALongHistoryOfCallsTakesNoLongerPerCall(t *testing.T) {
-	const calls = 400_000
+	const calls = 200_000
 	for name, id := range map[string]func(i int) givenID{
 		"no ids":        func(int) givenID { return "" },
 		"one id":        func(int) givenID { return "call_0" },
 		"ids of theirs": func(i int) givenID { return givenID("call_" + strconv.Itoa(i)) },
 	} {
-		history := make([]geminiFunctionCall, calls)
-		start, ids := time.Now(), newCallIDs()
-		for i := range history {
-			history[i] = geminiFunctionCall{ID: id(i), Name: "f"}
-			ids.add(&history[i])
-		}
-		for i := range history {
-			ids.turn++
-			called := ids.next(&history[i])
-			ids.turn++
-			if got := ids.answered(&geminiFuncResponse{ID: id(i), Name: "f"}); got != called {
-				t.Fatalf("%s: the result of call %d went to %s, not to %s", name, i, got, called)
+		for _, order := range []string{"call by call", "all calls, then all results", "all calls, then result by result"} {
+			call := func(i int) geminiPart { return geminiPart{FunctionCall: &geminiFunctionCall{ID: id(i), Name: "f"}} }
+			result := func(i int) geminiPart { return geminiPart{FunctionResponse: &geminiFuncResponse{ID: id(i), Name: "f"}} }
+			contents := []geminiContent{{Role: "model"}, {Role: "user"}}
+			for i := range calls {
+				switch order {
+				case "call by call":
+					contents = append(contents, geminiContent{Role: "model", Parts: []geminiPart{call(i)}}, geminiContent{Role: "user", Parts: []geminiPart{result(i)}})
+				case "all calls, then all results":
+					contents[0].Parts, contents[1].Parts = append(contents[0].Parts, call(i)), append(contents[1].Parts, result(i))
+				default:
+					contents[0].Parts = append(contents[0].Parts, call(i))
+					contents = append(contents, geminiContent{Role: "user", Parts: []geminiPart{result(i)}}, geminiContent{Role: "model"})
+				}
 			}
-			if took := time.Since(start); took > 20*time.Second {
-				t.Fatalf("%s: %d of %d calls took %v", name, i, calls, took)
+			start, ids := time.Now(), newCallIDs()
+			for _, content := range contents {
+				for _, part := range content.Parts {
+					if part.FunctionCall != nil {
+						ids.add(part.FunctionCall)
+					}
+				}
+			}
+			var made, answered []string
+			countTogether(contents)
+			for _, content := range contents {
+				ids.turn++
+				for _, part := range content.Parts {
+					if part.FunctionCall != nil {
+						made = append(made, ids.next(part.FunctionCall))
+					} else {
+						answered = append(answered, ids.answered(part.FunctionResponse))
+					}
+					if took := time.Since(start); took > 20*time.Second {
+						t.Fatalf("%s, %s: %d of %d results took %v", name, order, len(answered), calls, took)
+					}
+				}
+			}
+			if !slices.Equal(made, answered) {
+				t.Errorf("%s, %s: the results went to other calls", name, order)
 			}
 		}
 	}

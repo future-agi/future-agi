@@ -202,6 +202,15 @@ type geminiFunctionCall struct {
 	Args json.RawMessage `json:"args"`
 }
 
+// arguments are those of a call that Gemini made, as JSON. It leaves out args when there
+// are none.
+func (c *geminiFunctionCall) arguments() string {
+	if len(c.Args) == 0 || string(c.Args) == "null" {
+		return "{}"
+	}
+	return string(c.Args)
+}
+
 type geminiFuncResponse struct {
 	Name     string          `json:"name"`
 	Response json.RawMessage `json:"response"`
@@ -1126,7 +1135,7 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 					Type: "function",
 					Function: models.FunctionCall{
 						Name:      part.FunctionCall.Name,
-						Arguments: string(part.FunctionCall.Args),
+						Arguments: part.FunctionCall.arguments(),
 					},
 				})
 			}

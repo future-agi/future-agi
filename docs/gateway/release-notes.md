@@ -3382,7 +3382,8 @@ budgets and toward limits on tokens per minute.
   the `stop_reason` of a filtered answer is `refusal`, not `stop_sequence`. An answer
   that filled the context window, and one of Gemini that the token limit cut after a
   call, read `length`. A rule on the answer reads a call that is whole although the
-  limit ended the answer. Gemini clients of Anthropic and Bedrock models get `SAFETY`
+  limit ended the answer. With such a rule that blocks, a streamed answer that the
+  provider stopped after a call, by a refusal or a guardrail of its own, ends in an error. Gemini clients of Anthropic and Bedrock models get `SAFETY`
   and `MAX_TOKENS` for such answers, not `STOP`. The helpers `parse()` and `stream()` of
   OpenAI's client raise their own error for them, where they returned the answer.
 

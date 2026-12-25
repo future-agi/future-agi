@@ -76,7 +76,7 @@ func giveChecksTheAnswer(rc *models.RequestContext, answer *models.ChatCompletio
 // assembled it, on rc.Response, after the handler set the stream's usage
 // there. A stream that sent no text leaves rc as it is.
 func giveChecksTheStreamedAnswer(rc *models.RequestContext, capture *streamCapture) {
-	if !capture.hasText() {
+	if !capture.hasText() && !capture.hasMoreThanText() {
 		return
 	}
 	if rc.Response == nil {

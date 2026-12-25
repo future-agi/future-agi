@@ -89,6 +89,9 @@ type geminiFunctionCall struct {
 }
 
 type geminiFuncResponse struct {
+	// together is how many responses with this name and id come from this one on, before
+	// the next such call (countTogether).
+	together int
 	ID       givenID         `json:"id,omitempty"`
 	Name     string          `json:"name"`
 	Response json.RawMessage `json:"response"`

@@ -143,7 +143,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 					Type:  "function",
 					Function: &models.FunctionCallDelta{
 						Name:      part.FunctionCall.Name,
-						Arguments: string(part.FunctionCall.Args),
+						Arguments: part.FunctionCall.arguments(),
 					},
 				})
 				s.toolCallIdx++
