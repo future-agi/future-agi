@@ -2375,16 +2375,23 @@ give the cache.
   scheduled requests, async jobs and fallbacks. A GPT-6 or later name that the
   gateway does not know yet goes there too.
 - On that way `stop`, `seed`, `logprobs`, `top_logprobs`, the penalties,
-  `logit_bias` and `n` above 1 are left out, and `x-agentcc-translation-drops`
-  names them. Custom tools beside function tools are refused with a 400.
-- This is for providers at `api.openai.com`. Azure OpenAI has the same limits, and
+  `logit_bias`, `n` above 1, `prediction` and `web_search_options` are left out,
+  and `x-agentcc-translation-drops` names them. Custom tools beside function tools
+  are refused with a 400.
+- The tokens that such a call writes to the prompt cache are counted and priced as
+  on chat completions, also for GPT-5.6. Before, they were taken for ordinary input,
+  so the cost of these calls was recorded too low. The answer names them in
+  `prompt_tokens_details.cache_write_tokens`.
+- This is for providers at `api.openai.com` and OpenAI's regional hosts, such as
+  `eu.api.openai.com`. Azure OpenAI has the same limits, and
   the gateway still sends its chat requests to chat completions there.
 
 Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 `TestToolsWithAReasoningEffortReachAnEndpointThatTakesThem`.
 
 **Who notices:** callers that use tools with these models: their requests are
-answered. **What to do:** nothing.
+answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
+to its true amount, also in budgets. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 
