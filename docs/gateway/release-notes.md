@@ -918,6 +918,28 @@ requests. **What to do:** use `redact` only where a refusal is right for audio,
 documents and realtime sessions. Turn `fail_open` on where a failed check must not
 stop a request.
 
+### A check of a key policy that masks does so on every chat request
+
+- A check of a key policy that masks now does so on every chat request. This is for
+  `pii-detection`, `keyword-blocklist` and `secret-detection` with a `remediation` of
+  their own and an action other than `block`.
+- With a check of a key policy that masks, a tool call whose arguments are nested
+  more than 64 levels deep gets 403 `request_unavailable`, as with an organization
+  check.
+- When such a check fails or times out, `fail_open` decides, as on other chat
+  requests: off, the request gets 503 `guardrail_unavailable`; on, it goes on and the
+  log records the failure.
+- As in an organization check, an image, audio or a file beside a text that is masked stays
+  in a chat message only with `keep_non_text_parts` on.
+
+Proof: `TestKeyPolicyRemediation_MasksWhateverTheRequestHolds`,
+`TestKeyPolicyRemediation_FailureIsTheSameWhateverTheRequestHolds`,
+`TestKeyPolicyRemediation_BlockRefuses`,
+`TestKeyPolicyRemediation_DeeplyNestedArgumentsAreRefused`.
+
+**Who notices:** organizations with such a key policy. **What to do:** turn
+`keep_non_text_parts` on where images must reach the model.
+
 ### All guardrail checks read a message part in one way
 
 - The checks of a chat message, and the rewrite of its text, now use the same
