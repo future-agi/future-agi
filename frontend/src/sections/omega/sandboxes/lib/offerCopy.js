@@ -508,19 +508,43 @@ export function isSandboxesOff(error) {
 }
 
 /**
- * 402: the organization has no credit left, or its account is on hold. The
- * server's sentence says which; an older server sends only a code word.
+ * 402: billing lets no sandbox start. The server's sentence says why; an older
+ * server sends only a code word, as `reason` or as the message itself.
  */
-export const isOutOfCredit = (error) => error?.status === 402;
-const outOfCreditText = (error) =>
-  /\s/.test(error.message || "")
-    ? error.message
-    : "Your organization has no credit left, so nothing was started. An owner can add credit or choose a plan.";
+export const isRefusedByBilling = (error) => error?.status === 402;
+const billingWord = (error) =>
+  [error.reason, error.message].find((text) =>
+    /^[a-z][a-z0-9_]*$/.test(text || ""),
+  );
+const CREDIT_USED_UP = "insufficient_credits";
+const PLAN_WITHOUT_SANDBOXES = "sandbox_concurrency_zero";
+// What the server says when it has no sentence for its reason.
+const SAYS_NO_CREDIT = /\binsufficient\b.*\bcredit/i;
+
+function billingText(error) {
+  const word = billingWord(error);
+  if (/\s/.test(error.message || "")) {
+    const isWrong =
+      word && word !== CREDIT_USED_UP && SAYS_NO_CREDIT.test(error.message);
+    if (!isWrong) return error.message;
+  }
+  return word === CREDIT_USED_UP
+    ? "Your organization has no credit left, so nothing was started. An owner can add credit or choose a plan."
+    : "Nothing was started: billing does not allow it at the moment. An owner can look under Billing.";
+}
+
+/** Whether another plan or more credit helps; an account on hold needs Billing. */
+export function isForPlans(error) {
+  const word = billingWord(error);
+  return word
+    ? [CREDIT_USED_UP, PLAN_WITHOUT_SANDBOXES].includes(word)
+    : SAYS_NO_CREDIT.test(error.message || "");
+}
 
 /** The message for a failed create, resume or restore, in words that fit it. */
 export function sandboxErrorText(error) {
   if (!error) return null;
-  if (isOutOfCredit(error)) return outOfCreditText(error);
+  if (isRefusedByBilling(error)) return billingText(error);
   if (
     error.code === SANDBOXES_UNAVAILABLE &&
     NETWORK_ON_REASONS.has(error.reason)
@@ -619,7 +643,7 @@ export function pauseErrorText(error, state) {
 
 /** The message for a failed Resume: the running-sandbox limit gets its own words. */
 export function resumeErrorText(error) {
-  if (error?.code === "quota_exceeded" && !isOutOfCredit(error)) {
+  if (error?.code === "quota_exceeded" && !isRefusedByBilling(error)) {
     return "You're at your running-sandbox limit. Stop or hibernate another sandbox, then resume this one.";
   }
   return sandboxErrorText(error);
