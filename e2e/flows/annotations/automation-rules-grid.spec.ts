@@ -35,8 +35,8 @@ const TRIGGER_LABEL = 'Manually';
 // not the stored value (automation-rules-tab.jsx:74-79).
 const SOURCE_VALUE = 'dataset_row';
 const TRIGGER_VALUE = 'manual';
-// automation-rules-tab.jsx:126: a rule that never ran.
-const NEVER = 'Never';
+// automation-rules-tab.jsx, LastTriggeredCellRenderer: a rule without a completed run.
+const NEVER = 'No completed run yet';
 // automation-rules-tab.jsx:425-426: the delete confirmation's title and copy.
 const DELETE_TITLE = 'Delete Automation Rule';
 const deleteCopy = (name: string) =>
@@ -87,7 +87,7 @@ test('ANNOT-E2E-009: queue managers add, switch off and on, and delete an automa
       'sign in through the sign-in page, click Annotations in the sidebar (it opens on its Queues tab), search the queue list for the minted queue name, open the queue and click the Rules tab',
       'see the Automation Rules header, Add Rule, and the empty state No automation rules configured. / Create a rule to automatically add items to this queue.',
       'click Add Rule, type the minted rule name, choose Source type Dataset Row and the minted dataset, leave Trigger at Manually, and click Create Rule',
-      'see exactly one row: the minted name, source Dataset Row, the Enabled switch on, Trigger Manually, Triggers 0 and Last Triggered Never',
+      'see exactly one row: the minted name, source Dataset Row, the Enabled switch on, Trigger Manually, Triggers 0 and Last Triggered No completed run yet',
       'turn the row\'s Enabled switch off and see the switch off and Run Now disabled',
       'turn it back on and see the switch on and Run Now enabled',
       'click the row\'s delete control, see the Delete Automation Rule confirmation naming the rule, and click Delete',
@@ -97,7 +97,7 @@ test('ANNOT-E2E-009: queue managers add, switch off and on, and delete an automa
       'before any rule exists, PG model_hub_automationrule has no row (deleted or not) for the minted queue, the rules list API the tab calls returns count 0, and the tab shows the empty state',
       'Create Rule sends exactly one POST to /model-hub/annotation-queues/<queue>/automation-rules/ with the dialog\'s body (the minted name, source_type dataset_row, trigger_frequency manual, conditions scoped to the minted dataset, enabled true) and gets 201',
       'PG model_hub_automationrule then holds exactly one row for the queue, with the minted name, dataset_row, manual, enabled, the actor\'s organization and user, not deleted, trigger_count 0 and never triggered',
-      'the rules list API returns exactly that rule, and the grid shows exactly one row reading its name, Dataset Row, Manually, 0 and Never, with the Enabled switch on',
+      'the rules list API returns exactly that rule, and the grid shows exactly one row reading its name, Dataset Row, Manually, 0 and No completed run yet, with the Enabled switch on',
       'turning Enabled off sends exactly one PATCH {enabled: false} to the rule and turning it on sends exactly one PATCH {enabled: true}; after each, PG enabled matches and every other column except updated_at is unchanged, and the row\'s switch and Run Now follow',
       'confirming Delete sends exactly one DELETE to the rule and gets 204; PG soft-deletes the row (deleted true, deleted_at set, row kept), the list API returns count 0, and the tab shows the empty state again, also after a reload',
       'the browser never POSTs to the rule\'s evaluate/ endpoint, and the queue gains no items in PG model_hub_queueitem',
