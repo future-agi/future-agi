@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -261,6 +262,8 @@ type postBlockGateway struct {
 	srv     *Server
 	flusher *loggingplugin.LogFlusher
 	logs    *postBlockLogSink
+
+	clientLimit time.Duration // how long doAs waits for an answer: 5 s when zero
 }
 
 func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
@@ -425,7 +428,7 @@ func (g *postBlockGateway) doAs(t *testing.T, key, path, body string, headers ma
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(req.Context(), cmp.Or(g.clientLimit, 5*time.Second))
 	defer cancel()
 	w := httptest.NewRecorder()
 	g.srv.httpServer.Handler.ServeHTTP(w, req.WithContext(ctx))

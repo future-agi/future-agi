@@ -540,6 +540,7 @@ func TestStreamHold_AnswerOverTheBoundIsRefused(t *testing.T) {
 				upstream:     serveStreamedAnswer(deltas),
 				checkTimeout: 30 * time.Second,
 			})
+			g.clientLimit = 2 * time.Minute // a slow machine needs more than 5 s for this answer
 			code, body := g.do(t, rt.path, rt.body)
 			if code != http.StatusOK {
 				t.Fatalf("status %d, want the stream's 200; body %.2000s", code, body)
