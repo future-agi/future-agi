@@ -395,8 +395,9 @@ describe("ExamplePanel", () => {
       ]),
     });
 
-    const renderInHub = (data, context) => {
+    const renderInHub = (data, context, read) => {
       useRunUnit.mockReturnValue({ data, isLoading: false, isError: false });
+      if (read) useRunUnit.mockImplementation(read);
       return render(
         <ThemeProvider theme={theme}>
           <InsightsHubContext.Provider
@@ -440,6 +441,28 @@ describe("ExamplePanel", () => {
       ]);
       fireEvent.click(links[0]);
       expect(context.openExample).toHaveBeenCalledWith("sess_b");
+    });
+
+    it("names a cited example the report says nothing of by its user's words", () => {
+      const label = "Can I still change the date?";
+      const read = [];
+      renderInHub(categorised(), cited(), (_runId, unitId, options) => {
+        if (options.content) return { data: categorised() };
+        if (options.enabled) read.push(unitId);
+        return {
+          data: options.enabled ? { unit_id: unitId, label } : undefined,
+        };
+      });
+      const more = screen.getByRole("navigation", {
+        name: "More from this category",
+      });
+      const links = within(more).getAllByRole("button");
+      expect(links.map((link) => link.textContent)).toEqual([
+        "#4Refund claimed, tool declined",
+        `#6${label}`,
+      ]);
+      // One the report has words for is not read.
+      expect(new Set(read)).toEqual(new Set(["sess_d"]));
     });
 
     it("shows the example's id under a label named for the unit", () => {

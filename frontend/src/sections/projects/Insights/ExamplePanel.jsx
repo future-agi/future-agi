@@ -14,10 +14,10 @@ import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
-import { EvidenceQuote } from "./Citation";
+import { CitedLine, EvidenceQuote } from "./Citation";
 import SideDrawer from "src/components/side-drawer";
 import { useCitedImage, useRunUnit } from "./insightsApi";
-import { citedInCategory, citedLine, refForUnit } from "./insightsCitations";
+import { citedInCategory, refForUnit } from "./insightsCitations";
 import { categoriesFor } from "./insightsDistribution";
 import {
   evidenceRanges,
@@ -725,7 +725,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                           component="span"
                           sx={{ minWidth: 0, overflowWrap: "anywhere" }}
                         >
-                          {citedLine(report.previews, other.unitId)}
+                          <CitedLine unitId={other.unitId} />
                         </Typography>
                       </ButtonBase>
                     ))}
