@@ -574,6 +574,16 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                   <Typography variant="body2" sx={{ typography: "m3" }}>
                     {data.lens_answer}
                   </Typography>
+                  {/* Only what a finding or a highlight says is checked
+                      against the whole text. */}
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: "block", mt: 0.5 }}
+                  >
+                    One AI reading, not checked again: read the {noun} before
+                    you act on it.
+                  </Typography>
                 </Box>
               )}
 

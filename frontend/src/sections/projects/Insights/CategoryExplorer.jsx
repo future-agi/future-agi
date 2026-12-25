@@ -1300,7 +1300,7 @@ export default function CategoryExplorer({
           </ToggleButtonGroup>
           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
             {view === "summaries"
-              ? "Click a row to read it with its evidence"
+              ? "Each is one AI reading, not checked again. Click a row to read it with its evidence"
               : "Click a row to open it in Observe"}
           </Typography>
           <Tooltip

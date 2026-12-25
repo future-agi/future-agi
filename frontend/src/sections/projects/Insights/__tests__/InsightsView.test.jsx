@@ -1377,6 +1377,17 @@ describe("InsightsView", () => {
     );
   });
 
+  it("says that what a category's list says of each is one reading", async () => {
+    mocks.enriched = true;
+    renderAt(`?report=${CONFIG_ID}&category=a55e9078defc`);
+    const said = /^Each is one AI reading, not checked again\./;
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    // The other list shows the raw rows, which no model wrote.
+    const lists = screen.getByRole("group", { name: "Show" });
+    fireEvent.click(within(lists).getAllByRole("button")[1]);
+    expect(screen.queryByText(said)).toBeNull();
+  });
+
   it("marks the evidence inside the example's content", async () => {
     mocks.enriched = true;
     const unitId = "5b2ca31b-3453-52f3-a646-a8801b377c16";

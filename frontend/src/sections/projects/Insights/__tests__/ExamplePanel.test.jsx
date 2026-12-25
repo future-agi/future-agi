@@ -149,6 +149,22 @@ describe("ExamplePanel", () => {
     expect(box.scrollTop).toBe(23 * 100 - 48);
   });
 
+  // Only what a finding or a highlight says of an example is checked against
+  // its whole text.
+  it("says that the answer for one example is a single reading", () => {
+    const said = "One AI reading, not checked again: read the session before";
+    const { unmount } = renderPanel(
+      unit({ lens_answer: "Agent said the export was running." }),
+    );
+    expect(
+      screen.getByText("Agent said the export was running."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(said, { exact: false })).toBeInTheDocument();
+    unmount();
+    renderPanel(unit());
+    expect(screen.queryByText(said, { exact: false })).toBeNull();
+  });
+
   it("says nothing is highlighted when no quote is found in the content", () => {
     renderPanel(
       unit({
