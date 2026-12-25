@@ -1950,10 +1950,9 @@ def apply_kept_api_key_headers(org: Organization, mcp, stored, *, actor: User | 
     """
     if not isinstance(mcp, dict) or not isinstance(mcp.get("servers"), dict):
         return mcp
-    stored_servers = (
-        stored.get("servers")
-        if isinstance(stored, dict) and isinstance(stored.get("servers"), dict)
-        else {}
+    raw_stored_servers = stored.get("servers") if isinstance(stored, dict) else None
+    stored_servers: dict[str, Any] = (
+        raw_stored_servers if isinstance(raw_stored_servers, dict) else {}
     )
     updated_servers: dict[str, Any] | None = None
     for server_id, entry in mcp["servers"].items():
@@ -1962,10 +1961,13 @@ def apply_kept_api_key_headers(org: Organization, mcp, stored, *, actor: User | 
         header = _sent_header(entry.get("auth"))
         if not header:
             continue
-        stored_entry = stored_servers.get(server_id)
-        stored_entry = stored_entry if isinstance(stored_entry, dict) else {}
-        credential = (
-            entry.get("credential") if isinstance(entry.get("credential"), dict) else {}
+        raw_stored_entry = stored_servers.get(server_id)
+        stored_entry: dict[str, Any] = (
+            raw_stored_entry if isinstance(raw_stored_entry, dict) else {}
+        )
+        raw_credential = entry.get("credential")
+        credential: dict[str, Any] = (
+            raw_credential if isinstance(raw_credential, dict) else {}
         )
         shared = active_shared(org.pk, server_id)
         referenced = (
