@@ -28,6 +28,7 @@ import {
   howChecks,
   mixModel,
   oddsTiles,
+  undrawnNote,
   verdictSentence,
   waterfallModel,
 } from "./whyApi";
@@ -154,6 +155,7 @@ export default function Hero({
   // called one stands on the page, as the title still shows their numbers.
   const sentence = verdictSentence(explanation);
   const told = chanceChangeOf(saved) ? sentence : "";
+  const undrawn = undrawnNote(explanation);
   // How sure and the checks as a finished re-score proves them.
   const proved = rescoredResult(explanation) ?? result;
   const sure = confidenceLine(proved, sources);
@@ -279,6 +281,16 @@ export default function Hero({
           }
           rulers={rulers}
         />
+        {undrawn && (
+          <Typography
+            variant="s3"
+            component="p"
+            data-testid="why-undrawn"
+            sx={{ m: 0, color: "text.tertiary" }}
+          >
+            {undrawn}
+          </Typography>
+        )}
         {/* Under "All changes (N)", at the marker row's right end: what its
             count leaves out, or why it has none. */}
         <PartialNote

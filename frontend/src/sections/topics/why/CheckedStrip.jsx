@@ -12,12 +12,12 @@ import Iconify from "src/components/iconify";
 import {
   CONNECT_WORD,
   LANE_WORD,
-  POSSIBLE,
   STATE,
   STATE_ORDER,
   STATE_WORD,
   chipName,
   groupSources,
+  stateWord,
 } from "./whyApi";
 
 // The "Checked" strip: every place the change could come from, one chip per
@@ -119,7 +119,7 @@ StateGlyph.propTypes = {
 };
 
 // The one-line legend in the strip's ⓘ: a mark and one word per state.
-function Legend({ worse }) {
+function Legend({ worse, unreal = false }) {
   return (
     <Box>
       <Typography variant="s1" component="p" sx={{ mb: 0.75 }}>
@@ -135,7 +135,7 @@ function Legend({ worse }) {
             <StateGlyph state={state} worse={worse} />
             <Typography variant="s3">
               {state === STATE.NOT_TESTED
-                ? `${POSSIBLE}, or not checked`
+                ? `${stateWord(state, true, unreal)}, or not checked`
                 : STATE_WORD[state]}
             </Typography>
           </Stack>
@@ -145,7 +145,7 @@ function Legend({ worse }) {
   );
 }
 
-Legend.propTypes = { worse: PropTypes.bool };
+Legend.propTypes = { worse: PropTypes.bool, unreal: PropTypes.bool };
 
 // A chip's words: its lane, then "Connect" in the link colour when the lane
 // has no data source.
@@ -241,6 +241,7 @@ export default function CheckedStrip({
                       source.state,
                       voice,
                       Boolean(source.eventId),
+                      source.unreal,
                     )}
                     aria-haspopup="dialog"
                     aria-expanded={openLane === source.lane}
@@ -270,7 +271,11 @@ export default function CheckedStrip({
           </Stack>
         ))}
       </Stack>
-      <Tooltip title={<Legend worse={worse} />} describeChild arrow>
+      <Tooltip
+        title={<Legend worse={worse} unreal={sources[0]?.unreal} />}
+        describeChild
+        arrow
+      >
         <IconButton
           size="small"
           aria-label="What the marks mean"
@@ -289,6 +294,7 @@ CheckedStrip.propTypes = {
     PropTypes.shape({
       lane: PropTypes.string.isRequired,
       state: PropTypes.oneOf(STATE_ORDER).isRequired,
+      unreal: PropTypes.bool,
     }),
   ).isRequired,
   /**

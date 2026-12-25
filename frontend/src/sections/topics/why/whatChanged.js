@@ -540,7 +540,7 @@ export function eventRoles(snapshots, hidden = null) {
     namedChanges(result).forEach(({ id, state, lane }) => {
       const role = {
         state,
-        word: stateWord(state, true),
+        word: stateWord(state, true, result?.verdict?.kind === "noise"),
         explanationId: String(explanation.id),
         // A folded release shows in the lane of the change it is.
         ...(lane ? { lane } : {}),
