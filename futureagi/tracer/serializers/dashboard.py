@@ -447,6 +447,12 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         if "query_config" in data:
             data["query_config"] = stored_dashboard_query_for_read(data["query_config"])
+        shown = self.context.get("sql_widgets") or {}
+        if str(instance.id) not in shown:
+            from tracer.sql_workbench.service import live_sql_widget_presentation
+
+            shown = live_sql_widget_presentation([instance])
+        data["name"], data["chart_config"] = shown[str(instance.id)]
         return data
 
     def validate_width(self, value):
@@ -563,8 +569,16 @@ class DashboardDetailSerializer(serializers.ModelSerializer):
         ]
 
     def get_widgets(self, obj):
-        widgets = obj.widgets.filter(deleted=False).order_by("position", "created_at")
-        return DashboardWidgetSerializer(widgets, many=True).data
+        from tracer.sql_workbench.service import live_sql_widget_presentation
+
+        widgets = list(
+            obj.widgets.filter(deleted=False).order_by("position", "created_at")
+        )
+        context = {
+            **self.context,
+            "sql_widgets": live_sql_widget_presentation(widgets),
+        }
+        return DashboardWidgetSerializer(widgets, many=True, context=context).data
 
 
 class DashboardCreateUpdateSerializer(serializers.ModelSerializer):

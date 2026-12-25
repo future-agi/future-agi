@@ -6545,12 +6545,15 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         except Http404:
             return self._gm.not_found("Dashboard not found.")
 
-        widgets = instance.widgets.filter(deleted=False).order_by(
-            "position", "created_at"
+        from tracer.sql_workbench.service import live_sql_widget_presentation
+
+        widgets = list(
+            instance.widgets.filter(deleted=False).order_by("position", "created_at")
         )
+        shown = live_sql_widget_presentation(widgets)
         exported_widgets = [
             {
-                "name": widget.name,
+                "name": shown[str(widget.id)][0],
                 "description": widget.description,
                 "position": widget.position,
                 "width": widget.width,
@@ -6558,7 +6561,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 "query_config": stored_dashboard_query_for_read(
                     deepcopy(widget.query_config or {})
                 ),
-                "chart_config": deepcopy(widget.chart_config or {}),
+                "chart_config": deepcopy(shown[str(widget.id)][1] or {}),
             }
             for widget in widgets
         ]
@@ -6642,6 +6645,15 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             dashboard__workspace=self.request.workspace,
             dashboard__deleted=False,
         )
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if getattr(self, "action", None) == "list":
+            from tracer.sql_workbench.service import live_sql_widget_presentation
+
+            widgets = list(self.get_queryset().select_related("dashboard__workspace"))
+            context["sql_widgets"] = live_sql_widget_presentation(widgets)
+        return context
 
     def _get_trace_query_timeout_ms(self, trace_config):
         return DashboardViewSet._get_trace_query_timeout_ms(self, trace_config)
