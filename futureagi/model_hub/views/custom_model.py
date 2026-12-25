@@ -505,6 +505,8 @@ class CustomAIModelCreateView(APIView):
                         key_config=config_copy,
                         user=request.user,
                         deleted=False,
+                        match_pattern=data.get("match_pattern", ""),
+                        match_priority=data.get("match_priority", 0),
                     )
             except (IntegrityError, ValidationError):
                 if _org_model_name_exists(request, model_name):
@@ -761,13 +763,16 @@ class DeleteCustomAIModelView(APIView):
                 # SECURITY: Only delete models belonging to user's organization
                 models_qs = write_queryset.filter(id=model_id)
                 previous = models_qs.values_list(
-                    "organization_id", "workspace_id", "user_model_id"
+                    "organization_id", "workspace_id", "user_model_id", "match_pattern"
                 ).first()
                 if previous and models_qs.update(
                     deleted=True, user_model_id=self._gm.generate_random_text()
                 ):
                     # QuerySet.update bypasses save().
-                    invalidate_custom_model_pricing_cache(*previous)
+                    org_id, workspace_id, name, pattern = previous
+                    invalidate_custom_model_pricing_cache(
+                        org_id, workspace_id, name, pattern=bool(pattern)
+                    )
 
             return self._gm.success_response("AI model deleted successfully")
 
@@ -808,6 +813,8 @@ class EditCustomModel(APIView):
                     if not model.provider.startswith("custom_")
                     else "custom"
                 ),
+                "match_pattern": model.match_pattern,
+                "match_priority": model.match_priority,
             }
             # Try to get API key if it exists (may not exist for all models)
             api_keys = (
@@ -931,6 +938,10 @@ class EditCustomModel(APIView):
                 model.input_token_cost = input_token_cost
             if output_token_cost is not None:
                 model.output_token_cost = output_token_cost
+            if "match_pattern" in data:
+                model.match_pattern = data["match_pattern"]
+            if "match_priority" in data:
+                model.match_priority = data["match_priority"]
             if config_json:
                 model.key_config = config_json
             elif key:

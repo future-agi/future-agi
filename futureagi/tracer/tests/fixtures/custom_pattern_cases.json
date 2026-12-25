@@ -1,0 +1,98 @@
+[
+  {
+    "name": "pattern prices an uncovered name",
+    "rows": [{"user_model_id": "acme-model-1", "match_pattern": "acme-*", "match_priority": 0, "input": 1}],
+    "model": "acme-model-2",
+    "expected": 1
+  },
+  {
+    "name": "no pattern covers the name",
+    "rows": [{"user_model_id": "acme-model-1", "match_pattern": "acme-*", "match_priority": 0, "input": 1}],
+    "model": "other-model",
+    "expected": null
+  },
+  {
+    "name": "exact name beats a higher-priority pattern",
+    "rows": [
+      {"user_model_id": "wide", "match_pattern": "acme-*", "match_priority": 9, "input": 1},
+      {"user_model_id": "acme-model-2", "match_pattern": "", "match_priority": 0, "input": 2}
+    ],
+    "model": "acme-model-2",
+    "expected": 2
+  },
+  {
+    "name": "higher priority beats a longer prefix",
+    "rows": [
+      {"user_model_id": "wide", "match_pattern": "acme-*", "match_priority": 5, "input": 1},
+      {"user_model_id": "narrow", "match_pattern": "acme-pro-*", "match_priority": 0, "input": 2}
+    ],
+    "model": "acme-pro-x",
+    "expected": 1
+  },
+  {
+    "name": "equal priority: longer literal prefix wins",
+    "rows": [
+      {"user_model_id": "wide", "match_pattern": "acme-*", "match_priority": 0, "input": 1},
+      {"user_model_id": "narrow", "match_pattern": "acme-pro-*", "match_priority": 0, "input": 2}
+    ],
+    "model": "acme-pro-x",
+    "expected": 2
+  },
+  {
+    "name": "equal priority and prefix: older row wins",
+    "rows": [
+      {"user_model_id": "older", "match_pattern": "acme-*", "match_priority": 0, "input": 1},
+      {"user_model_id": "newer", "match_pattern": "acme-*-v2", "match_priority": 0, "input": 2}
+    ],
+    "model": "acme-foo-v2",
+    "expected": 1
+  },
+  {
+    "name": "wildcard in the middle",
+    "rows": [{"user_model_id": "org-row", "match_pattern": "org/*/v*", "match_priority": 0, "input": 1}],
+    "model": "org/team/v3",
+    "expected": 1
+  },
+  {
+    "name": "matching is case-sensitive",
+    "rows": [{"user_model_id": "upper", "match_pattern": "Acme-*", "match_priority": 0, "input": 1}],
+    "model": "acme-1",
+    "expected": null
+  },
+  {
+    "name": "percent is literal",
+    "rows": [{"user_model_id": "pct", "match_pattern": "a%b*", "match_priority": 0, "input": 1}],
+    "model": "axxb1",
+    "expected": null
+  },
+  {
+    "name": "percent matches itself",
+    "rows": [{"user_model_id": "pct", "match_pattern": "a%b*", "match_priority": 0, "input": 1}],
+    "model": "a%b1",
+    "expected": 1
+  },
+  {
+    "name": "underscore is literal",
+    "rows": [{"user_model_id": "und", "match_pattern": "a_b*", "match_priority": 0, "input": 1}],
+    "model": "axb1",
+    "expected": null
+  },
+  {
+    "name": "underscore matches itself",
+    "rows": [{"user_model_id": "und", "match_pattern": "a_b*", "match_priority": 0, "input": 1}],
+    "model": "a_b1",
+    "expected": 1
+  },
+  {
+    "name": "backslash is literal",
+    "rows": [{"user_model_id": "bs", "match_pattern": "a\\b*", "match_priority": 0, "input": 1}],
+    "model": "a\\bc",
+    "expected": 1
+  },
+  {
+    "name": "backslash does not escape the next character",
+    "rows": [{"user_model_id": "bs", "match_pattern": "a\\b*", "match_priority": 0, "input": 1}],
+    "model": "abc",
+    "expected": null
+  }
+]

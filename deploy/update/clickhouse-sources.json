@@ -438,6 +438,11 @@
       "sha256": "0b5e67e14d3e3f489ccf370cea039fbda6a1e5cd0edee26e2b1bd22c4c0c9233"
     },
     {
+      "pattern": "fi-collector/pkg/pricing/custom_pattern_test.go",
+      "reason": "Inspected testing.T disposable PostgreSQL fixture, not a shipping entrypoint: the test skips unless OBS_TEST_PG_DSN is set, runs CREATE DATABASE for a throwaway per-test database on that PostgreSQL, creates minimal accounts_workspace and model_hub_customaimodel tables inside it through pgx to price the shared futureagi/tracer/tests/fixtures/custom_pattern_cases.json cases, and runs DROP DATABASE ... WITH (FORCE) in t.Cleanup. Nothing is sent to ClickHouse. Only this exact test blob is excluded.",
+      "sha256": "0278383104775957c13931e99ad9dfe30c4629c833675ddde2624e236a1577b1"
+    },
+    {
       "pattern": "futureagi/conftest.py",
       "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup. Re-pinned after the owned session mode: FI_OWNED_SESSION_TESTS=1 refuses pytest -n, runs the owned-database preflight instead of the ClickHouse schema apply, and skips the legacy MV drop and score tenant column fixtures; without it the five owned session modules are left uncollected. It adds no statement and changes none. Re-pinned again after a session fixture that imports the URL conf before the first test; it has no ClickHouse statement.",
       "sha256": "1629f46bfb5f5efc9add305e848c7f34e2e95597a26dc827ce0a983e94d33cd6"

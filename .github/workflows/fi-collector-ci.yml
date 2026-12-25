@@ -30,6 +30,7 @@ on:
       - "futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py"
       - "futureagi/tracer/tests/fixtures/trajectory_contract/**"
       - "futureagi/ee/usage/tests/fixtures/collector_observe_add.json"
+      - "futureagi/tracer/tests/fixtures/custom_pattern_cases.json"
       # Read by go test (pkg/auth) and mounted by benchmark/ci-compose.yml.
       - "futureagi/tracer/utils/helper.py"
       - "futureagi/.ci/clickhouse-storage-policy.xml"
@@ -60,6 +61,7 @@ on:
       - "futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py"
       - "futureagi/tracer/tests/fixtures/trajectory_contract/**"
       - "futureagi/ee/usage/tests/fixtures/collector_observe_add.json"
+      - "futureagi/tracer/tests/fixtures/custom_pattern_cases.json"
       - "futureagi/tracer/utils/helper.py"
       - "futureagi/.ci/clickhouse-storage-policy.xml"
       # The collector's pricing schedule is a copy of this file; go test checks it.
@@ -171,6 +173,7 @@ jobs:
             'futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py'
             'futureagi/tracer/tests/fixtures/trajectory_contract/**'
             'futureagi/ee/usage/tests/fixtures/collector_observe_add.json'
+            'futureagi/tracer/tests/fixtures/custom_pattern_cases.json'
             'futureagi/tracer/utils/helper.py'
             'futureagi/.ci/clickhouse-storage-policy.xml'
             'agentcc-gateway/internal/modeldb/price_schedule.json'
@@ -294,7 +297,7 @@ jobs:
           set -o pipefail
           go test -race -count=1 -p 1 -timeout 8m -json \
             -run '^(TestClickHouse|TestLiveTrajectory|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack|TestValidateKey|TestRoutingColumnCheckSeesBothColumns|TestRoutingColumnStateIsSharedThroughNew|TestEnsureSimulationProject)' \
-            ./cmd/fi-observed-catalog-backfill ./pkg/server ./pkg/auth \
+            ./cmd/fi-observed-catalog-backfill ./pkg/server ./pkg/auth ./pkg/pricing \
             | tee "$RUNNER_TEMP/observed-integration.jsonl"
       - name: The proof check fails on a skipped required test
         run: |
@@ -307,8 +310,9 @@ jobs:
       - name: Require executed integration proofs, not skipped tests
         run: |
           python3 fi-collector/test/observed-catalog/check_integration_proofs.py "$RUNNER_TEMP/observed-integration.jsonl" \
-            --packages fi-collector/cmd/fi-observed-catalog-backfill fi-collector/pkg/server fi-collector/pkg/auth \
+            --packages fi-collector/cmd/fi-observed-catalog-backfill fi-collector/pkg/server fi-collector/pkg/auth fi-collector/pkg/pricing \
             --require \
+              TestPostgresCustomPricingPatternCases \
               TestClickHouseStringParametersRoundTrip \
               TestClickHouseMigratedStringOverflowBackfill \
               TestClickHouseSourceKeysetAndPhysicalVersions \

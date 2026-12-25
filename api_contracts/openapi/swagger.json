@@ -223869,6 +223869,18 @@
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
+                },
                 "deleted": {
                     "title": "Deleted",
                     "type": "boolean"
@@ -223960,6 +223972,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
@@ -224033,7 +224057,9 @@
         "CustomAIModelEditResult": {
             "required": [
                 "model_name",
-                "model_provider"
+                "model_provider",
+                "match_pattern",
+                "match_priority"
             ],
             "type": "object",
             "properties": {
@@ -224064,6 +224090,14 @@
                 "config_json": {
                     "title": "Config json",
                     "type": "object"
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string"
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer"
                 }
             }
         },
@@ -224117,6 +224151,18 @@
                     "title": "Key",
                     "type": "string",
                     "x-nullable": true
+                },
+                "match_pattern": {
+                    "title": "Match pattern",
+                    "type": "string",
+                    "pattern": "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+                    "maxLength": 200
+                },
+                "match_priority": {
+                    "title": "Match priority",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": -2147483648
                 }
             }
         },
