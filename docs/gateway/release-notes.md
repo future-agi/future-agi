@@ -129,6 +129,17 @@ Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
 the backend may only reach listed hosts, allow `huggingface.co` beside
 `router.huggingface.co`, or the key is saved without this check.
 
+### Perplexity's chat completions and Responses at their own addresses
+
+- On `api.perplexity.ai`, chat completions go to `/chat/completions` and every
+  other API to its address with `/v1`, whatever `api_path_prefix` says. Before,
+  one prefix counted for all of them, and none was right: with `/v1`, which
+  `type: perplexity` sets, each chat call was answered 404, and with an empty one,
+  which the dashboard sets, each call to `/v1/responses` was.
+- Nothing has to be changed. An `api_path_prefix: ""` that was set for this can
+  stay or go. A `base_url` of another host, or with a path of its own on this
+  one, keeps its prefix.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -637,6 +648,38 @@ wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
 
+### A key check no longer waits behind large requests
+
+- The gateway decodes only a few large request bodies at once: one fewer than it
+  has CPUs, and at least one. The others wait for their turn, so the checks that
+  every call needs stay fast. This is for bodies over 16 KiB of chat completions,
+  completions, responses, messages and embeddings.
+- The next turn goes to the organization whose bodies cost least so far, by their
+  size or their time. A body that takes longer than a quarter of a second lets the
+  next one in.
+- A body waits up to 10 seconds, then it gets `503 server_overloaded` with
+  `Retry-After: 1`. At most 512 wait, and at most half of the most requests that
+  the gateway takes at once. When all these places are taken, an
+  organization with fewer waiting bodies gets the place of the newest one of the
+  organization with the most.
+- A batch item waits until `server.max_request_timeout` instead.
+- `server.max_waiting_bodies` (`AGENTCC_MAX_WAITING_BODIES`) sets the 512. `0` or
+  a negative value turns this off.
+
+Proof: `TestBodyLineTurnGoesToTheLeastWork`,
+`TestBodyLineFullLineMakesRoom`,
+`TestBodyLineSlowBodyDoesNotBlock`,
+`TestBodyLineSlowBodiesCostTheirTime`,
+`TestBodyLineHowTheWaitEnds`,
+`TestBodyLineWhoWaits`,
+`TestBodyLineIsFreeWhileTheProviderWorks`,
+`TestBodyLineBatchItemWaits`,
+`TestBodyLineShutdown`.
+
+**Who notices:** callers that send many large requests at the same time: some
+wait, and some get this 503.
+**What to do:** nothing. If you see that 503 often, give the gateway more CPU.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the
@@ -766,6 +809,34 @@ and calls it as `provider/model`: a longer one now gives the call its time, and
 a shorter one ends it sooner, with its retries and a stream that is silent for
 that long. On `/v1/messages` such a timeout ends the whole call, so no fallback
 follows it. **What to do:** nothing, or save another timeout for the whole id.
+
+### A Gemini client can name every model of the gateway
+
+- `/v1beta/models/<provider>/<model>:<action>` also takes a model whose own name
+  has slashes, such as `groq/openai/gpt-oss-120b` or
+  `openrouter/anthropic/claude-sonnet-5.5`. Before, the answer was 404
+  `Unknown endpoint`. This holds for `generateContent` and
+  `streamGenerateContent`, and for `countTokens` and `embedContent` at a
+  provider in the Gemini format; other providers do not serve these two, as
+  before.
+- A key with access groups can use such a name when its groups allow it and the
+  provider lists the model. The rule is now the one of `/v1/chat/completions`:
+  a listed name that a conditional route sends to another provider is refused
+  with 403 on both.
+- A model name with a colon, such as `openai/gpt-oss-20b:free`, is held to the
+  metadata a key must send, as every other name is.
+- Some Gemini SDKs, the Vercel AI SDK among them, take a model name with a slash
+  for a whole path and leave out `models/`. The 404 now says so: write
+  `models/groq/openai/gpt-oss-120b`.
+
+**Who notices:** programs on a Gemini SDK that name a model with its provider,
+and keys that must send metadata and call a model with a colon in its name from
+such a program: without the metadata they now get 400 `metadata_required`.
+**What to do:** with the Vercel AI SDK, write `models/` in front of such a name;
+with such a key, send the metadata.
+
+Proof: `TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`, `TestGenAISlashNameIsHeldToChatsRules`,
+`TestGenAIListedNameSentToAnotherProviderIsHeldToChatsRules`, `TestDXUnknownEndpointHintsAtBaseURL`.
 
 ### A fallback chain covers the model named with its provider
 
@@ -1416,6 +1487,26 @@ correct the value that the message names.
 Proof: `test_api_key_edits_at_one_moment.py`.
 
 **Who notices:** scripts that change keys. **What to do:** nothing.
+
+### `/v1/messages`: a message thread for a model of another provider is refused
+
+- Anthropic's API can keep a conversation (`thread`), and a client then sends only
+  the new messages. The gateway left the field out for a model that is not served
+  over Anthropic's API, so the second turn reached the model without the first
+  one, and a tool result without its call was refused by the provider.
+- Such a request now gets 400 with `error.details.error_code`
+  `thread_unsupported_request`, as Anthropic answers a request that it cannot
+  thread. The tool runner of the Anthropic SDKs then goes on by itself with the
+  full conversation. Other code has to send the full conversation without
+  `thread`.
+- For Anthropic's own API the field goes through, as before. A `thread` that is
+  neither of type `create` nor `continue` is left out for another API, as before.
+
+**Who notices:** programs that send `thread`, the tool runner of the Anthropic
+SDKs among them. **What to do:** send the full conversation without `thread`;
+the tool runner does it by itself.
+
+Proof: `TestMessagesThreadIsAnsweredAsAnthropicAnswersIt`.
 
 ### Provider lock and data policy: a call goes to a provider they allow
 
@@ -3550,6 +3641,20 @@ warning `the org configs are very large` comes first, at 100 MiB. **What to
 do:** look for the ERROR line `the org configs are too large to load`, which
 names the size, the limit and the setting. Then raise the setting together with
 the gateway's memory, or make the configs smaller.
+
+### Cohere chat calls count the units that Cohere bills
+
+Cohere tells two counts for a chat call: the units that it bills, and all tokens, with
+those that it adds itself and does not charge for. The gateway counted all tokens. It
+counts the billed units now, streamed or not: in the cost, on managed credits, in budgets
+and token limits, and in the `usage` of the answer. A call never counts more than before.
+Where Cohere names no billed units, all tokens count, as before.
+
+Proof: `TestCohereCallsCountTheUnitsThatCohereBills`,
+`TestCohereCallsOnCreditsAreChargedByTheUnits`.
+
+**Who notices:** everybody who calls a Cohere chat model: the calls cost less, most of all
+short ones with tools. Amounts of the past stay as they are. **What to do:** nothing.
 
 ### Try a tool runs your organization's tools
 
