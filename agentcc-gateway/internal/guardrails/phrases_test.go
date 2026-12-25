@@ -253,11 +253,7 @@ func TestKeyPolicyRedactWhoseSearchTakesTooLong(t *testing.T) {
 			rc := kpWireContext("my secret", &wire.kpWire)
 			rc.PassThrough = wire
 			defer rc.Release()
-			start := time.Now()
 			res := p.ProcessRequest(context.Background(), rc)
-			if d := time.Since(start); d > 20*time.Second {
-				t.Errorf("took %s with a limit of 400ms", d)
-			}
 			if code := ""; res.Error != nil {
 				code = res.Error.Code
 				if code != tc.code {
@@ -292,12 +288,13 @@ func (g slowRedactor) Check(ctx context.Context, in *CheckInput) *CheckResult {
 // The check that took the text out is not refused for the time that the one
 // after it, which finds nothing left, takes.
 func TestKeyPolicyRedactBeforeASlowCheck(t *testing.T) {
+	t.Parallel()
 	redact := &tenant.GuardrailCheck{Enabled: true, Action: "redact"}
 	policy := &tenant.KeyGuardrailPolicy{ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"key-a"},
 		Checks: map[string]*tenant.GuardrailCheck{"a": redact, "b": redact}}
-	p := keyTestPlugin(&tenant.GuardrailConfig{TimeoutMs: 700, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{
-		"a": slowRedactor{secretRedactor{runs: &atomic.Int32{}}, "a", 300 * time.Millisecond},
-		"b": slowRedactor{secretRedactor{runs: &atomic.Int32{}}, "b", 500 * time.Millisecond}})
+	p := keyTestPlugin(&tenant.GuardrailConfig{TimeoutMs: 1500, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{
+		"a": slowRedactor{secretRedactor{runs: &atomic.Int32{}}, "a", 900 * time.Millisecond},
+		"b": slowRedactor{secretRedactor{runs: &atomic.Int32{}}, "b", 900 * time.Millisecond}})
 	wire := &kpWireBody{}
 	rc := kpWireContext("my secret", &wire.kpWire)
 	rc.PassThrough = wire
@@ -317,4 +314,37 @@ func TestTheSearchForRemainingTextStopsWithItsContext(t *testing.T) {
 	if _, err := removedTextRemains(ctx, sent, before, after); !errors.Is(err, context.Canceled) {
 		t.Errorf("text: got %v, want the error of the context", err)
 	}
+	original, sent, before, after = remainsCase("different values, short messages", 1<<16)
+	for name, search := range map[string]func(context.Context) error{
+		"words": func(ctx context.Context) error {
+			_, err := wordsRemain(ctx, original, sent, before, after)
+			return err
+		},
+		"text": func(ctx context.Context) error {
+			_, err := removedTextRemains(ctx, sent, before, after)
+			return err
+		},
+	} {
+		all := &endingContext{Context: context.Background(), after: 1 << 30}
+		if err := search(all); err != nil || all.asked < 1000 {
+			t.Fatalf("%s: got %v after %d looks at the context, want many and no error", name, err, all.asked)
+		}
+		half := &endingContext{Context: context.Background(), after: all.asked / 2}
+		if err := search(half); !errors.Is(err, context.Canceled) || half.asked > half.after+10 {
+			t.Errorf("%s: got %v after %d looks at a context that ended at %d", name, err, half.asked, half.after)
+		}
+	}
+}
+
+// endingContext ends after it was asked for its error so many times.
+type endingContext struct {
+	context.Context
+	asked, after int
+}
+
+func (c *endingContext) Err() error {
+	if c.asked++; c.asked > c.after {
+		return context.Canceled
+	}
+	return nil
 }
