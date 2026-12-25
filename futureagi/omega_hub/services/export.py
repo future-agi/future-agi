@@ -17,7 +17,7 @@ from omega_hub import conf, rules
 from omega_hub.api.serializers.cards import picks_this_week, remix_ref
 from omega_hub.api.serializers.publishers import avatar_url
 from omega_hub.models import Entry, EntryRedirect, Pick, Publisher, Version
-from omega_hub.services import cache_keys, counts
+from omega_hub.services import cache_keys, counts, starting
 from omega_hub.services.search import publisher_totals
 
 SCHEMA = "omega-hub-registry/v1"
@@ -79,7 +79,7 @@ def _entry(entry: Entry, stats: dict, pick) -> dict:
             "bundleSha256": latest.bundle_sha256,
             "publishedAt": latest.approved_at.isoformat(),
             "approvedAt": latest.approved_at.isoformat(),
-            "capabilities": latest.capabilities,
+            "capabilities": starting.capabilities(latest),
             "checkSummary": latest.check_summary,
             "disclosure": latest.disclosure,
             "rulesVersion": latest.rules_version,

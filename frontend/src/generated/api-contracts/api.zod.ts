@@ -84709,6 +84709,12 @@ export const OmegaHubV1ReviewEntriesRestoreCreateBody = zod.object({
     .describe(
       "The time in the tombstone the maintainer read; 409 when the entry has changed since",
     ),
+  blockedVersions: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others",
+    ),
 });
 
 export const OmegaHubV1ReviewEntriesUnrankCreateParams = zod.object({
@@ -84984,9 +84990,14 @@ export const OmegaHubV1SubmissionsWithdrawCreateParams = zod.object({
   submission_id: zod.string(),
 });
 
-export const OmegaHubV1SubmissionsWithdrawCreateBody = zod
-  .looseObject({})
-  .describe("No body: send nothing, or {}.");
+export const OmegaHubV1SubmissionsWithdrawCreateBody = zod.object({
+  seenStatus: zod
+    .string()
+    .optional()
+    .describe(
+      "The state the person saw; 409 when checks failed or changes were asked for since then",
+    ),
+});
 
 export const OmegaRolloutAdminAuditListQueryParams = zod.object({
   product: zod

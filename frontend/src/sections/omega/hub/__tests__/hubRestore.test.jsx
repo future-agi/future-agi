@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { capabilitiesAnswer } from "src/sections/omega/shell/__tests__/rollout-answer";
@@ -15,13 +15,14 @@ vi.mock("src/config-global", () => ({ HOST_API: "http://localhost:8000" }));
 
 const ENTRY = "/omega-hub/v1/entries/future-agi/first-agent";
 const RESTORE = "/omega-hub/v1/review/entries/future-agi/first-agent/restore";
-const gone = (category, at = "2026-10-14T09:00:00Z") =>
+const gone = (category, at = "2026-10-14T09:00:00Z", more = {}) =>
   Object.assign(new Error("gone"), {
     error: { code: "OMEGA_HUB_GONE", message: "Removed" },
     tombstone: {
       ref: "future-agi/first-agent",
       category,
       at,
+      ...more,
     },
     statusCode: 410,
   });
@@ -43,7 +44,8 @@ function serve(...states) {
     ],
     [
       "get",
-      ENTRY,
+      // The former name leads to the same answer.
+      /^\/omega-hub\/v1\/entries\/future-agi\/(first-agent|old-name)$/,
       () => {
         if (states[at] === "removed") throw gone("breaks Hub rules", seen[0]);
         if (states[at] === "unlisted") throw gone("publisher's request", seen[1]);
@@ -55,10 +57,10 @@ function serve(...states) {
     ["get", /^\/omega-hub\/v1\/publishers\//, official.publisher],
   ]);
 }
-const open = () =>
+const open = (name = "first-agent") =>
   renderAt(<HubEntryPage />, {
     path: "/dashboard/hub/:publisher/:name/:tab?",
-    at: "/dashboard/hub/future-agi/first-agent",
+    at: `/dashboard/hub/future-agi/${name}`,
   });
 const restore = async () => {
   fireEvent.change(
@@ -122,6 +124,61 @@ describe("a maintainer restores an entry on its page", () => {
     });
     // The page's own reading comes after it and takes the new answer.
     expect(reads.length).toBeGreaterThan(1);
+  });
+
+  it.each([
+    [
+      ["1.0.0"],
+      false,
+      "The files of 1.0.0 are on the blocklist for another reason. This version stays off the Hub.",
+    ],
+    [
+      ["1.0.0", "1.1.0"],
+      false,
+      "The files of 1.0.0, 1.1.0 are on the blocklist for another reason. These versions stay off the Hub.",
+    ],
+    [
+      ["1.0.0"],
+      true,
+      "The files of every version are on the blocklist for another reason, so there is nothing to restore.",
+    ],
+  ])("names %j before the restore, all blocked: %s", async (blockedVersions, allBlocked, text) => {
+    respond([
+      ["get", "/api/capabilities/", capabilitiesAnswer({ parts: [] })],
+      ["get", "/omega-hub/v1/me", meMaintainer],
+      ["post", RESTORE, { ref: "future-agi/first-agent", status: "listed" }],
+      [
+        "get",
+        ENTRY,
+        () => {
+          throw gone("breaks Hub rules", undefined, { blockedVersions, allBlocked });
+        },
+      ],
+    ]);
+    open();
+    const box = await screen.findByTestId("hub-restore-blocked");
+    expect(box).toHaveTextContent(`${text} If the block is wrong, lift it on the Blocklist page first.`);
+    expect(within(box).getByRole("link")).toHaveAttribute("href", "/dashboard/hub/review/blocklist");
+    await restore();
+    const posted = () => calls.find(({ method }) => method === "post")?.data;
+    if (allBlocked) {
+      expect(screen.getByTestId("hub-restore-button")).toBeDisabled();
+      expect(posted()).toBeUndefined();
+    } else await waitFor(() => expect(posted()?.blockedVersions).toEqual(blockedVersions));
+  });
+
+  it("an old address of a removed entry goes to the present one, where the restore works", async () => {
+    serve("removed", "listed");
+    open("old-name");
+    await restore();
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({ method: "post", path: RESTORE }),
+      ),
+    );
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/dashboard/hub/future-agi/first-agent",
+    );
   });
 
   it("reads the page again when somebody else was faster, and says so", async () => {

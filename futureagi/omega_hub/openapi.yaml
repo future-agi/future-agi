@@ -901,7 +901,7 @@ paths:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/submissions/{submissionId}/withdraw:
     post:
-      summary: Withdraw (received, checking, in_review or check_error)
+      summary: Withdraw an upload that is not approved, rejected or replaced
       tags:
         - publishing
       security:
@@ -916,6 +916,16 @@ paths:
                 type: object
         default:
           $ref: "#/components/responses/Error"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seenStatus:
+                  type: string
+                  description: The state the person saw; 409 when checks failed or changes were asked for since then
       parameters:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/entries/{publisher}/{name}/like:
@@ -1410,6 +1420,11 @@ paths:
                 removedAt:
                   type: string
                   description: The time in the tombstone the maintainer read; 409 when the entry has changed since
+                blockedVersions:
+                  type: array
+                  description: The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others
+                  items:
+                    type: string
               required:
                 - note
   /omega-hub/v1/review/entries/{publisher}/{name}/unrank:
@@ -1975,6 +1990,13 @@ paths:
         - name: action
           in: query
           required: false
+          description: An action or a part of one, such as review.approved or removed
+          schema:
+            type: string
+        - name: about
+          in: query
+          required: false
+          description: An entry (publisher/name), a version (publisher/name@1.0.0), a publisher, a person's email or an id
           schema:
             type: string
         - $ref: "#/components/parameters/page"
@@ -2269,6 +2291,14 @@ components:
                     type:
                       - string
                       - "null"
+                  blockedVersions:
+                    type: array
+                    description: For a maintainer, the versions that a restore leaves off the Hub because their files are blocked
+                    items:
+                      type: string
+                  allBlocked:
+                    type: boolean
+                    description: For a maintainer, whether no version is left to restore
   schemas:
     Error:
       type: object
@@ -2458,6 +2488,30 @@ components:
           type: string
         bundleBytes:
           type: integer
+        start:
+          type:
+            - object
+            - "null"
+          description: How the downloaded files start with plain Node; null when the version names no command
+          properties:
+            node:
+              type: string
+              description: The oldest Node that works
+            checkout:
+              type: boolean
+              description: Whether the files need a checkout of Omega; then there is no command
+            packages:
+              type: array
+              description: What to give to npm install first
+              items:
+                type: string
+            chromium:
+              type: boolean
+              description: Whether Playwright has to fetch its Chromium first
+            run:
+              type:
+                - string
+                - "null"
         capabilities:
           type: object
           properties:

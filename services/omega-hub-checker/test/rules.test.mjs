@@ -95,6 +95,18 @@ test("dependency rules D1-D3", () => {
   assert.deepEqual(dependencyFindings(fixture("good")), []);
 });
 
+test("nothing steers what npm installs beside the dependencies", () => {
+  const pkg = (value) => dependencyFindings(new Map([["package.json", Buffer.from(JSON.stringify(value))]]));
+  for (const field of ["overrides", "workspaces", "bundleDependencies", "bundledDependencies"]) {
+    assert.deepEqual(rulesOf(pkg({ type: "module", [field]: {} })), ["D1"], field);
+  }
+  assert.deepEqual(pkg({ private: true, type: "module" }), []);
+  for (const lock of ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"]) {
+    const found = dependencyFindings(new Map([[lock, Buffer.from("https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz")]]));
+    assert.deepEqual(rulesOf(found), ["D3"], lock);
+  }
+});
+
 test("licence: allowlist and a LICENSE file that disagrees", () => {
   const files = fixture("curl-probe");
   assert.deepEqual(licenceFindings(manifestOf(files), files), []);

@@ -132,17 +132,18 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 
 // holdBound holds the most that the call can cost with an answer of output
 // tokens (admission.CreditBound), or est when the balance is too small for
-// that: no call that est admits is refused for its bound. An owned request keeps
-// est, because its ledger charges the whole hold for a call without an answer.
+// that: no call that est admits is refused for its bound. Such an uncovered call
+// waits only for another one of its org. An owned request keeps est, because its
+// ledger charges the whole hold for a call without an answer.
 func (p *Plugin) holdBound(rc *models.RequestContext, model string, est admission.Estimate, raised func(admission.Estimate, int) admission.Estimate, output int, mode billing.ReserveMode) (*models.APIError, error) {
 	if rc.Billing.OwnedRequired || rc.Billing.OwnedRequest {
-		return p.hold(rc, model, est, mode)
+		return p.hold(rc, model, est, est.Micros, mode)
 	}
 	bound := raised(est, output)
 	if bound.Micros <= est.Micros {
-		return p.hold(rc, model, est, mode)
+		return p.hold(rc, model, est, est.Micros, mode)
 	}
-	refused, err := p.hold(rc, model, bound, mode)
+	refused, err := p.hold(rc, model, bound, bound.Micros, mode)
 	if err == nil && refused == nil {
 		rc.Billing.AttemptExcessMicros = bound.Micros - est.Micros
 		rc.Billing.HoldExcessMicros += rc.Billing.AttemptExcessMicros
@@ -150,7 +151,11 @@ func (p *Plugin) holdBound(rc *models.RequestContext, model string, est admissio
 	if err != nil || refused == nil || refused.Status != http.StatusPaymentRequired {
 		return refused, err
 	}
-	refused, err = p.hold(rc, model, est, mode)
+	uncovered := billing.ReserveNewUncovered
+	if mode == billing.ReserveAdd {
+		uncovered = billing.ReserveAddUncovered
+	}
+	refused, err = p.hold(rc, model, est, bound.Micros, uncovered)
 	if err == nil && refused == nil && rc.Billing.CreditsRemainingMicros != nil {
 		slog.Info("managed credits: the balance does not cover the most this call can cost",
 			"request_id", rc.RequestID, "model", model, "bound_micros", bound.Micros, "hold_micros", est.Micros,

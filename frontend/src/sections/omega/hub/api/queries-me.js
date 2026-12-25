@@ -131,10 +131,17 @@ export function useUploadSubmission() {
   );
 }
 
+// Called with the status on the page. Refused when an answer came since then:
+// the page reads the upload again and shows it.
 export function useWithdraw(id) {
+  const client = useQueryClient();
   return useHubMutation(
-    () => hubPost(hubApi.withdraw(id)),
+    (seenStatus) => hubPost(hubApi.withdraw(id), { seenStatus }),
     [meKeys.submission(id), ["omega-hub", "submissions"]],
+    (error) =>
+      error?.status === 409
+        ? client.invalidateQueries({ queryKey: meKeys.submission(id) })
+        : undefined,
   );
 }
 

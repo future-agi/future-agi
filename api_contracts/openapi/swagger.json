@@ -98444,6 +98444,13 @@
                                 "removedAt": {
                                     "description": "The time in the tombstone the maintainer read; 409 when the entry has changed since",
                                     "type": "string"
+                                },
+                                "blockedVersions": {
+                                    "description": "The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -99663,11 +99670,15 @@
                     {
                         "name": "data",
                         "in": "body",
-                        "required": false,
+                        "required": true,
                         "schema": {
-                            "description": "No body: send nothing, or {}.",
                             "type": "object",
-                            "properties": {}
+                            "properties": {
+                                "seenStatus": {
+                                    "description": "The state the person saw; 409 when checks failed or changes were asked for since then",
+                                    "type": "string"
+                                }
+                            }
                         }
                     }
                 ],

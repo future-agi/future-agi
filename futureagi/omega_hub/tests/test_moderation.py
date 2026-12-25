@@ -277,7 +277,7 @@ def test_reserved_display_name_and_tags(world):
     assert reserved.tag_is_reserved("community") and not reserved.tag_is_reserved(
         "weather"
     )
-    assert not reserved.display_name_is_reserved("Future AGI Official", "future-agi")
+    assert not reserved.reserved_word_in("Future AGI Official", "future-agi")
 
 
 def test_reserved_json_is_vendored_byte_for_byte_into_the_checker():
@@ -527,7 +527,7 @@ def test_the_step_for_an_entry_names_another_block_on_its_files(world):
     BlockedDigest.objects.create(digest=version.digest, category="security issue")
     blocked = (
         "The files of notes-plugin are on the blocklist for another reason. "
-        "Lift the block if it is wrong, or yank the blocked version after the restore."
+        "Lift the block if it is wrong. Otherwise a restore leaves the blocked version off the Hub."
     )
     assert _appeal(world.a, "entry", entry) == (
         "removed",

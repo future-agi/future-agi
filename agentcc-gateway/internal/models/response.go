@@ -719,6 +719,22 @@ func (u *Usage) CachedTokens() int {
 	return details.CachedTokens
 }
 
+// CacheWriteTokens is prompt_tokens_details.cache_write_tokens: the part of PromptTokens
+// written to the provider's prompt cache, or 0 if not reported.
+func (u *Usage) CacheWriteTokens() int {
+	if u == nil {
+		return 0
+	}
+	if u.PromptDetails.CacheWriteTokens > 0 || u.PromptTokensDetails == nil {
+		return u.PromptDetails.CacheWriteTokens
+	}
+	var details PromptTokensDetails
+	if json.Unmarshal(*u.PromptTokensDetails, &details) != nil {
+		return 0
+	}
+	return details.CacheWriteTokens
+}
+
 // CachedTokensDetails is a prompt_tokens_details block stating cached tokens,
 // or nil when there are none.
 func CachedTokensDetails(cachedTokens int) *json.RawMessage {

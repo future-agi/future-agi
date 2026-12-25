@@ -266,7 +266,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return pipeline.ResultContinue()
 	}
 	if p.orgLedger != nil && isManaged(rc) {
-		if apiErr := p.reserve(rc); apiErr != nil {
+		if apiErr := p.reserve(ctx, rc); apiErr != nil {
 			return pipeline.ResultError(apiErr)
 		}
 	}

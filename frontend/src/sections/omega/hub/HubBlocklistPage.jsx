@@ -100,7 +100,7 @@ export default function HubBlocklistPage() {
         content={
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
             <Typography typography="s2" sx={{ overflowWrap: "anywhere" }}>
-              {`${lifting ? blockName(lifting) : ""} may be installed and run again. To stop it once more, block it again.`}
+              {`${lifting ? blockName(lifting) : ""} may be installed and run again. A version that a restore left off the Hub because of this block comes back. To stop it once more, block it again.`}
             </Typography>
             {lift.isError && (
               <Alert severity="error">{problemText(lift.error, `The block was not lifted. ${NO_ANSWER}`)}</Alert>

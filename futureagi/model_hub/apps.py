@@ -35,6 +35,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
         "admin_staff_without_authenticator",
         "omega_hub_maintainer",
+        # Lists Hub publishers whose handle is reserved today; writes nothing.
+        "omega_hub_reserved_handles",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",

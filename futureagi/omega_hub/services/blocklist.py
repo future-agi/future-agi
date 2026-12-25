@@ -125,7 +125,7 @@ def freed_by(entries: list[Entry]) -> list[str]:
     return sorted(entry.ref for entry in found)
 
 
-def lift_entries(entries: list[Entry], user) -> None:
+def lift_entries(entries: list[Entry], user) -> list[BlockedDigest]:
     """Lift what the removals of these entries put on the blocklist, and what was forgotten there on
     the same files with another entry. The rows are locked by key, so that two restores which need
     the same ones wait for each other."""
@@ -138,7 +138,7 @@ def lift_entries(entries: list[Entry], user) -> None:
         .order_by("pk")
     )
     if not rows:
-        return
+        return []
     BlockedDigest.objects.filter(pk__in=[row.pk for row in rows]).update(
         lifted_at=timezone.now(), lifted_by=user
     )
@@ -169,6 +169,7 @@ def lift_entries(entries: list[Entry], user) -> None:
             data=data,
         )
     cache_keys.invalidate_blocklist()
+    return rows
 
 
 @transaction.atomic
@@ -265,6 +266,12 @@ def blocked_besides(entries: list[Entry]) -> set:
         for version in blocked_versions(entries)
         if version.yanked_at is None
     }
+
+
+def reason_against(version: Version) -> str | None:
+    """The public category of the newest block on the files of a version."""
+    rows = _active_on([(version.digest, version.bundle_sha256)])
+    return rows.order_by("-added_at").values_list("category", flat=True).first()
 
 
 def build_document() -> dict:

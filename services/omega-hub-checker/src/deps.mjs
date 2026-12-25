@@ -1,10 +1,11 @@
-/** Step 5, dependencies (SPEC §4.2 row 5): D1 only @omega/*, D2 no install scripts, D3 no other registry. */
+/** Step 5, dependencies (SPEC §4.2 row 5): D1 only @omega/*, D2 no install scripts, D3 no other registry and no lock file. */
 import { block } from "./findings.mjs";
 
 const FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
 const SCRIPTS = ["preinstall", "install", "postinstall", "prepare"];
 const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"];
-const URL = /https?:\/\/[^\s"'`,)]+/g;
+/** With one of these in package.json npm fetches packages that nobody sees among the dependencies. */
+const STEERS = ["overrides", "workspaces", "bundleDependencies", "bundledDependencies"];
 
 export function dependencyFindings(files) {
   const out = [];
@@ -23,19 +24,15 @@ export function dependencyFindings(files) {
           if (!name.startsWith("@omega/")) out.push(block("dependencies", "D1", rel, `${field} names ${name}; entries depend only on @omega/* packages`, { fix: `remove ${name}` }));
         }
       }
+      for (const field of STEERS) {
+        if (pkg?.[field] !== undefined) out.push(block("dependencies", "D1", rel, `${field} changes which packages npm installs`, { fix: `remove ${field}` }));
+      }
       for (const script of SCRIPTS) {
         if (pkg?.scripts?.[script] !== undefined) out.push(block("dependencies", "D2", rel, `a ${script} script runs at install time`, { fix: `remove scripts.${script}` }));
       }
     }
     if (base === ".npmrc" || base === ".yarnrc" || base === ".yarnrc.yml") out.push(block("dependencies", "D3", rel, `${base} can point installs at another registry`, { fix: "delete it" }));
-    if (LOCKFILES.includes(base)) {
-      for (const [url] of data.toString("utf8").matchAll(URL)) {
-        if (!/^https:\/\/registry\.(npmjs\.org|yarnpkg\.com)\//.test(url)) {
-          out.push(block("dependencies", "D3", rel, `the lockfile names ${new globalThis.URL(url).host}, not npmjs`, { fix: "delete the lockfile" }));
-          break;
-        }
-      }
-    }
+    if (LOCKFILES.includes(base)) out.push(block("dependencies", "D3", rel, `${base} pins packages that no review sees`, { fix: "delete it" }));
   }
   return out;
 }

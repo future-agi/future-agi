@@ -899,7 +899,7 @@ describe("a cell that prints to both outputs in turn", () => {
     await last().start();
     await last().end({ executionCount: 1, truncated: true });
     expect(screen.getByTestId("code-cell-note")).toHaveTextContent(
-      "Output was truncated at the sandbox output limit. A chart or result that came after that is missing too",
+      "Output was truncated at the sandbox output limit. A chart or result that came after that may be missing too",
     );
   });
 
