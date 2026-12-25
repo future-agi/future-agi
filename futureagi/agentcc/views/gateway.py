@@ -48,7 +48,6 @@ from agentcc.mcp_features import (
 )
 from agentcc.mcp_release_gates import route_unavailable
 from agentcc.mcp_settings import (
-    MCP_CREDENTIAL_PLACEHOLDER,
     MCPCredentialNotKept,
     MCPTextRefused,
     masked_mcp_settings,
@@ -184,6 +183,7 @@ from agentcc.services.config_push import (
     resolve_org_log_storage_mode,
     validate_org_config,
 )
+from agentcc.services.config_sync_receipts import collect_sync_warnings
 from agentcc.services.connector_virtual_bundles import virtual_servers_enabled
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
@@ -227,7 +227,10 @@ from agentcc.services.mcp_credentials import (
     MCPCredentialError,
     console_server_entry,
     revoke_server_credentials,
+    sent_servers,
+    vault_sent_tokens,
     vault_write,
+    without_kept_secret,
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -330,20 +333,6 @@ GUARDRAIL_SETTINGS_REFUSED = (
     "guardrails: fail_open must be true or false and pipeline_mode parallel "
     "or sequential, each sent under one spelling."
 )
-
-
-def _without_kept_secret(entry, sent):
-    """``entry`` without each ``auth`` value that ``sent`` has as the placeholder
-    a read shows: the vault keeps the stored one when none is sent."""
-    auth, sent_auth = entry.get("auth"), sent.get("auth")
-    if not isinstance(auth, dict) or not isinstance(sent_auth, dict):
-        return entry
-    kept = {
-        key: value
-        for key, value in auth.items()
-        if sent_auth.get(key) != MCP_CREDENTIAL_PLACEHOLDER
-    }
-    return {**entry, "auth": kept}
 
 
 class _ServerNotFound(SettingsRefused):
@@ -1661,6 +1650,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     submitted_secrets=submitted_guardrail_secrets,
                 )
 
+            mcp_servers = sent_servers(config_patch.get("mcp"))
+
             def _updater(cfg: AgentccOrgConfig) -> None:
                 # One deadline for every lookup this update makes, and the
                 # lookup slots of this organization and the user who saves.
@@ -1681,7 +1672,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = guardrail_secret_reference_error(value)
                         if reason:
                             raise SettingsRefused(reason)
-                    submitted = value
+                    submitted = shown = value
                     # The merged section holds everything the request sends,
                     # and is checked whole, as a stored value: an entry it
                     # leaves turned off is not checked, so nothing stored in
@@ -1700,7 +1691,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             # Likewise a stored A2A, cache, alerting or audit
                             # credential the patch leaves out.
                             base = mask_org_config_secrets(field, existing)
-                        value = _deep_merge(base, value)
+                        value = shown = _deep_merge(base, value)
                     if field == "mcp":
                         # URLs and headers first: the token and key rule
                         # compares the URL as saved.
@@ -1792,6 +1783,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             raise SettingsRefused(
                                 str(detail[0] if isinstance(detail, list) else detail)
                             ) from None
+                        value = vault_sent_tokens(
+                            org,
+                            value,
+                            existing,
+                            sent=submitted,
+                            shown=shown,
+                            actor=request.user,
+                        )
+                        # As remove-mcp-server does.
+                        for server_id in sent_servers(existing):
+                            if mcp_servers.get(server_id, "") is None:
+                                revoke_server_credentials(org, server_id)
                     if field == "guardrails":
                         # The key policies the request sends, checked as the
                         # key-policy API checks them. After the merged
@@ -1815,6 +1818,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 create_ui_guardrails=bool(edited_guardrail_names),
                 expected_version=expected_version,
                 expected_sections=tuple(config_patch),
+                lock_credentials=bool(mcp_servers),
             )
             data = {"version": new_config.version, "gateway_synced": synced}
             if not synced:
@@ -1822,7 +1826,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             return self._gm.success_response(data)
         except (MissingEvalId, MissingGuardrailCredentials, InvalidKeyPolicy) as e:
             return self._gm.bad_request(e.detail)
-        except (MCPCredentialNotKept, MCPTextRefused) as e:
+        except (MCPCredentialError, MCPCredentialNotKept, MCPTextRefused) as e:
             # Worded from field paths only, never a value.
             return self._gm.bad_request(str(e))
         except ActiveVersionConflictError:
@@ -3828,7 +3832,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 servers[server_id] = console_server_entry(
                     org,
                     server_id,
-                    _without_kept_secret(entry, server_config),
+                    without_kept_secret(entry, server_config),
                     saved,
                     actor=request.user,
                 )
@@ -4096,8 +4100,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         create_ui_guardrails=False,
         expected_version=None,
         expected_sections=(),
+        lock_credentials=False,
     ):
-        with transaction.atomic():
+        with collect_sync_warnings() as warnings, transaction.atomic():
+            if lock_credentials:
+                # The credential vault's lock, before the console saves' own.
+                lock_org(org.pk)
             lock_org_payload(org.id)
             ui_policy = None
             ui_policy_created = False
@@ -4169,8 +4177,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             require_licence_to_turn_on(active_config, new_config)
             new_config.save()
 
+        # After the commit: the removal of a replaced token has run then.
         synced = self._push_current_config(org, new_config)
-        return new_config, synced
+        return new_config, synced and is_gateway_synced(warnings)
 
     def _update_mcp_servers(self, org, updater_fn, *, user, desc):
         """Save MCP servers as the credential vault's own config write: a new
