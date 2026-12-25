@@ -3,7 +3,6 @@ package cohere
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -47,7 +46,8 @@ type cohereToolFunction struct {
 }
 
 type cohereRespFormat struct {
-	Type string `json:"type"`
+	Type       string          `json:"type"`
+	JSONSchema json.RawMessage `json:"json_schema,omitempty"`
 }
 
 type cohereResponse struct {
@@ -180,16 +180,14 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 		}
 	}
 
-	// Response format.
-	// Cohere v2 only supports "text" and "json_object". If the client sends
-	// "json_schema", translate to "json_object" as best effort.
+	// Response format. Cohere takes a schema as part of "json_object". One that
+	// it would refuse is left out, which ChatRouteDrops names, and the model is
+	// held to JSON only.
 	if req.ResponseFormat != nil {
-		rfType := req.ResponseFormat.Type
-		if rfType == "json_schema" {
-			slog.Warn("cohere: json_schema not supported, falling back to json_object")
-			rfType = "json_object"
+		cr.ResponseFormat = &cohereRespFormat{Type: req.ResponseFormat.Type}
+		if req.ResponseFormat.Type == "json_schema" {
+			cr.ResponseFormat = &cohereRespFormat{Type: "json_object", JSONSchema: models.CohereAnswerSchema(req)}
 		}
-		cr.ResponseFormat = &cohereRespFormat{Type: rfType}
 	}
 
 	return cr

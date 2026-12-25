@@ -35,8 +35,9 @@ var chatParams = []chatParam{
 	{"response_format", func(r *ChatCompletionRequest) bool {
 		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_object"
 	}},
+	// Only Cohere's list has this one: some schemas are sent, some are not.
 	{"json_schema", func(r *ChatCompletionRequest) bool {
-		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_schema"
+		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_schema" && CohereAnswerSchema(r) == nil
 	}},
 	{"reasoning_effort", extraSet("reasoning_effort")},
 	{"thinking", extraSet("thinking")},
