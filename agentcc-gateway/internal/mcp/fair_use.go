@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 
@@ -83,6 +84,28 @@ type placeKeeper interface {
 // Enter takes the call's place among the organization's running calls.
 func (f *FairUse) Enter(cc *CallContext) (func(), *Denial) {
 	return f.enter(cc, f.limits.Load().MaxConcurrent)
+}
+
+// AdmitRequest counts a request that p sends to a tool server outside MCP: it
+// takes one of the same calls a minute and one of the same places as a tool call.
+// done ends it, and gives the call back when nothing was sent.
+func (f *FairUse) AdmitRequest(ctx context.Context, p Principal) (done func(sent bool), d *Denial) {
+	cc, limits := &CallContext{ctx: ctx, Principal: p}, *f.limits.Load()
+	giveBack, d := f.count(cc, limits)
+	if d != nil {
+		return nil, d
+	}
+	leave, d := f.enter(cc, limits.MaxConcurrent)
+	if d != nil {
+		giveBack()
+		return nil, d
+	}
+	return func(sent bool) {
+		leave()
+		if !sent {
+			giveBack()
+		}
+	}, nil
 }
 
 // sharedKey is the counter that an organization's calls share. The tool tests of

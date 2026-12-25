@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -389,4 +390,57 @@ func TestFairUseRefusedPlaceIsRecordedAsRateLimit(t *testing.T) {
 
 	requireInBandRefusalCode(t, h.call(t, "up_ok", nil), "tool_rate_limited")
 	requireRefusalRecord(t, h.sink, "metadata", "rate_limit", "tool_rate_limited")
+}
+
+// A request that is sent to a tool server outside MCP takes from the same limits.
+func TestFairUseCountsARequestOutsideMCP(t *testing.T) {
+	ask := func(f *FairUse, org, key string) (func(bool), *Denial) {
+		return f.AdmitRequest(context.Background(), fairUseCall(org, key).Principal)
+	}
+	t.Run("one minute with the tool calls", func(t *testing.T) {
+		f := newFairUse(t, FairUseLimits{OrgRPM: 2}, noRateLimit{})
+		requireAdmitted(t, f, fairUseCall("a", "k1"))()
+		done, d := ask(f, "a", "k2")
+		if d != nil {
+			t.Fatal(d)
+		}
+		done(true)
+		requireFairUseRefusal(t, f, fairUseCall("a", "k3"), "org")
+		if _, d := ask(f, "a", "k2"); d == nil || d.Code != "tool_rate_limited" {
+			t.Fatalf("the third call of the minute: %v, want tool_rate_limited", d)
+		}
+		if _, d := ask(f, "b", "k9"); d != nil {
+			t.Fatalf("another organization: %v", d)
+		}
+	})
+	t.Run("one that was not sent does not count", func(t *testing.T) {
+		f := newFairUse(t, FairUseLimits{KeyRPM: 1}, noRateLimit{})
+		for range 3 {
+			done, d := ask(f, "a", "k1")
+			if d != nil {
+				t.Fatal(d)
+			}
+			done(false)
+		}
+		requireAdmitted(t, f, fairUseCall("a", "k1"))()
+		requireFairUseRefusal(t, f, fairUseCall("a", "k1"), "key:k1")
+	})
+	t.Run("one place with the tool calls", func(t *testing.T) {
+		f := newFairUse(t, FairUseLimits{OrgRPM: 3, MaxConcurrent: 1}, noRateLimit{})
+		done, d := ask(f, "a", "k1")
+		if d != nil {
+			t.Fatal(d)
+		}
+		requireFairUseRefusal(t, f, fairUseCall("a", "k2"), "concurrency")
+		done(true)
+		leave := requireAdmitted(t, f, fairUseCall("a", "k2"))
+		if _, d := ask(f, "a", "k1"); d == nil {
+			t.Fatal("a second request ran beside the one place")
+		}
+		leave()
+		// The refused ones gave their minute back: this is the third of three.
+		if _, d := ask(f, "a", "k1"); d != nil {
+			t.Fatal(d)
+		}
+	})
 }
