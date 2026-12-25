@@ -97,7 +97,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// the stream's reader with firstChunkLatency.
 		started := time.Now()
 		markScheduledDispatch(callCtx)
-		candidateChunks, candidateErrCh := dispatchStreamChatCompletion(attemptCtx, rc, callProvider, &request)
+		candidateChunks, candidateErrCh := h.dispatchStreamChatCompletion(attemptCtx, rc, callProvider, &request)
 		if candidateChunks == nil {
 			attemptCancel()
 			err := models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")

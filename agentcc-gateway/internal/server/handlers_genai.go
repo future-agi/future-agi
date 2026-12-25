@@ -346,7 +346,6 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = action == "streamGenerateContent"
 	canonicalReq.TranslatedFrom = "google"
-	h.leaveOutWhatTheModelLacks(rc, canonicalReq, orgCfg)
 
 	switch action {
 	case "generateContent":
@@ -944,7 +943,9 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	var canonicalResp *models.ChatCompletionResponse
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
-		canonicalResp, callErr = translatedChatCompletion(ctx, provider, canonicalReq)
+		canonicalResp, callErr = h.sendChat(ctx, rc, provider, canonicalReq, func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+			return translatedChatCompletion(ctx, provider, req)
+		})
 		if callErr != nil {
 			return callErr
 		}
@@ -1069,7 +1070,9 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		ttft.begin()
-		rawChunkCh, errCh = translatedStreamChatCompletion(ctx, provider, canonicalReq)
+		rawChunkCh, errCh = h.sendStream(ctx, rc, provider, canonicalReq, func(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+			return translatedStreamChatCompletion(ctx, provider, req)
+		})
 		if rawChunkCh == nil {
 			return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
 		}
@@ -1085,6 +1088,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		}
 		if startErr == nil {
 			ttft.record(rc)
+			noteRouteDrops(nil, rc, provider, canonicalReq) // the start says in which form it was sent
 		}
 		if startErr != nil {
 			if isServerShutdown(ctx) {

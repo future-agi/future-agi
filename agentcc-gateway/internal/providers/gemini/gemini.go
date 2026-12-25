@@ -276,6 +276,13 @@ func (p *Provider) releaseSemaphore() {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// AddsParts reports whether a schema goes out in another field than before
+// (server/added_parts.go).
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+	schema := models.AnswerSchema(req.ResponseFormat)
+	return schema != nil && !genaifmt.FitsResponseSchema(schema)
+}
+
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
 	if req != nil && !p.ServesNativeGenAI(req.Model) {

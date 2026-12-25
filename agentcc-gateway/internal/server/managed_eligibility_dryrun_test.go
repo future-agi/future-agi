@@ -371,8 +371,8 @@ func TestManagedEligibilityDryRunHasZeroSideEffects(t *testing.T) {
 	g.srv.handlers.routeRefused(context.Background(), rc, models.ErrForbidden("probe"))
 	provider, _ := g.srv.handlers.registry.GetProvider("openrouter")
 	g.srv.handlers.callChat(context.Background(), rc, provider, "openrouter", models.AttemptPrimary, nil)
-	dispatchChatCompletion(context.Background(), rc, provider, rc.Request)
-	chunks, errs := dispatchStreamChatCompletion(context.Background(), rc, provider, rc.Request)
+	(&Handlers{}).dispatchChatCompletion(context.Background(), rc, provider, rc.Request)
+	chunks, errs := (&Handlers{}).dispatchStreamChatCompletion(context.Background(), rc, provider, rc.Request)
 	if _, open := <-chunks; open {
 		t.Fatal("dry-run produced an upstream chunk")
 	}

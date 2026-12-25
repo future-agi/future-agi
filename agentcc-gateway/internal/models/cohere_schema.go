@@ -14,7 +14,7 @@ import (
 // https://docs.cohere.com/docs/structured-outputs-json#unsupported-schema-features
 // https://docs.cohere.com/reference/chat (response_format)
 func CohereAnswerSchema(req *ChatCompletionRequest) json.RawMessage {
-	if req == nil || req.ResponseFormat == nil || req.ResponseFormat.Type != "json_schema" || len(req.Tools) > 0 {
+	if req == nil || req.AsBefore || req.ResponseFormat == nil || req.ResponseFormat.Type != "json_schema" || len(req.Tools) > 0 {
 		return nil
 	}
 	raw := AnswerSchema(req.ResponseFormat)

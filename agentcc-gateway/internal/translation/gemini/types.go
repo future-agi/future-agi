@@ -264,6 +264,16 @@ func (cfg *geminiGenerationConfig) answerSchema() json.RawMessage {
 	return nil
 }
 
+// formatBefore is the format that went out before the schema was rewritten or,
+// for a responseJsonSchema, was carried over at all.
+func (cfg *geminiGenerationConfig) formatBefore() *models.ResponseFormat {
+	if len(cfg.ResponseSchema) == 0 {
+		return &models.ResponseFormat{Type: "json_object"}
+	}
+	schema, _ := json.Marshal(map[string]json.RawMessage{"name": json.RawMessage(`"response"`), "schema": cfg.ResponseSchema})
+	return &models.ResponseFormat{Type: "json_schema", JSONSchema: schema}
+}
+
 func isSet(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }
 
 // safetySettings is read under either spelling, and refused under both.

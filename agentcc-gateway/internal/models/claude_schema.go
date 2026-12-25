@@ -44,7 +44,7 @@ func claudeAnswerSchema(req *ChatCompletionRequest, read claudeSchema) json.RawM
 		return nil
 	}
 	raw := AnswerSchema(req.ResponseFormat)
-	if raw == nil || req.TranslatedFrom == "" {
+	if raw == nil || req.TranslatedFrom == "" || req.AsBefore {
 		return raw
 	}
 	read.uses = map[string][]string{"": nil}
@@ -65,8 +65,8 @@ func claudeAnswerSchema(req *ChatCompletionRequest, read claudeSchema) json.RawM
 // schema. Claude takes one from 4.5 on, and Nova none, as its cards say:
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html
 func LacksAnswerSchemas(model string) bool {
-	if strings.Contains(model, "amazon.nova-") || strings.Contains(model, "claude-3") {
-		return true
+	if strings.Contains(model, "amazon.nova-") || strings.Contains(model, "claude-3") || strings.Contains(model, "claude-4-") {
+		return true // the older names have the version before the family
 	}
 	family, version := claudeVersion(model)
 	return (family == "opus" || family == "sonnet" || family == "haiku") && version < 405
@@ -116,7 +116,7 @@ func (l *claudeSchema) close(schema *Value, depth int) bool {
 	if !schema.IsObject() || depth > 32 {
 		return false
 	}
-	var kind string
+	var object bool
 	var properties, required []string
 	var closed bool
 	// The draft that a schema is written in says nothing about the answer.
@@ -132,12 +132,15 @@ func (l *claudeSchema) close(schema *Value, depth int) bool {
 		case "const":
 			ok = ok && !isNested(value)
 		case "type":
-			var single bool
-			if kind, single = value.Text(); !single {
-				_, several := value.Texts()
+			kinds, several := value.Texts()
+			if kind, single := value.Text(); single {
+				kinds = []string{kind}
+			} else {
 				ok = ok && several
 				l.unions++
 			}
+			object = slices.Contains(kinds, "object")
+			ok = ok && !slices.ContainsFunc(kinds, func(kind string) bool { return !slices.Contains(jsonTypes, kind) })
 		case "properties", "$defs", "definitions":
 			ok = ok && value.IsObject()
 			within := l.within
@@ -184,7 +187,7 @@ func (l *claudeSchema) close(schema *Value, depth int) bool {
 			return false
 		}
 	}
-	if kind == "object" {
+	if object {
 		// An object that names no fields may have any; closed, it would have none.
 		if len(properties) == 0 {
 			return false
@@ -209,5 +212,7 @@ func (l *claudeSchema) close(schema *Value, depth int) bool {
 var besideChoice = []string{"anyOf", "title", "description", "default", "$defs", "definitions"}
 
 func isNested(value *Value) bool { return value.IsObject() || value.IsList() }
+
+var jsonTypes = []string{"object", "array", "string", "integer", "number", "boolean", "null"}
 
 var claudeFormats = []string{"date-time", "time", "date", "duration", "email", "hostname", "uri", "ipv4", "ipv6", "uuid"}

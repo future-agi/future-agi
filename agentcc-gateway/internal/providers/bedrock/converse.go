@@ -737,11 +737,43 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 // Converse API rejects object schemas missing this field. Callers ship
 // OpenAI-shape json_schema (where the field is optional) and we normalize here.
 func ensureObjectAdditionalPropertiesFalse(raw json.RawMessage) json.RawMessage {
-	schema := models.ReadSchema(raw)
-	if schema == nil || !closeObjects(schema) {
+	if schema := models.ReadSchema(raw); schema != nil {
+		if !closeObjects(schema) {
+			return raw
+		}
+		return schema.JSON()
+	}
+	// Larger or deeper than what is read with the order of its fields.
+	var node any
+	if json.Unmarshal(raw, &node) != nil {
 		return raw
 	}
-	return schema.JSON()
+	added := false
+	out, err := json.Marshal(walkSchemaAddObjectAP(node, &added))
+	if err != nil || !added {
+		return raw
+	}
+	return out
+}
+
+func walkSchemaAddObjectAP(n any, added *bool) any {
+	switch v := n.(type) {
+	case map[string]any:
+		if t, ok := v["type"].(string); ok && t == "object" {
+			if _, has := v["additionalProperties"]; !has {
+				v["additionalProperties"] = false
+				*added = true
+			}
+		}
+		for k, vv := range v {
+			v[k] = walkSchemaAddObjectAP(vv, added)
+		}
+	case []any:
+		for i, x := range v {
+			v[i] = walkSchemaAddObjectAP(x, added)
+		}
+	}
+	return n
 }
 
 func closeObjects(node *models.Value) (added bool) {

@@ -26,6 +26,9 @@ const (
 	// minAPIVersionMaxCompletionTokens is the first Azure api-version that accepts
 	// max_completion_tokens. Earlier ones reject it.
 	minAPIVersionMaxCompletionTokens = "2024-09-01"
+	// minAPIVersionSchemas is the first that takes the schema of an answer:
+	// https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/structured-outputs
+	minAPIVersionSchemas = "2024-08-01-preview"
 )
 
 // Provider implements the Provider interface for Azure OpenAI.
@@ -164,6 +167,9 @@ func (p *Provider) normalizeMaxTokens(req *models.ChatCompletionRequest) {
 	}
 	req.MaxTokens = nil
 }
+
+// TakesAnswerSchemas is false for an api-version from before structured outputs.
+func (p *Provider) TakesAnswerSchemas() bool { return p.apiVersion >= minAPIVersionSchemas }
 
 // supportsMaxCompletionTokens reports whether an Azure api-version accepts
 // max_completion_tokens. Azure api-versions are date-ordered strings, so a

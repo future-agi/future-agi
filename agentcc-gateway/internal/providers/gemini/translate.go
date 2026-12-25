@@ -609,7 +609,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 				if json.Unmarshal(schema, &schemaWrapper) == nil && len(schemaWrapper.Schema) > 0 {
 					schema = schemaWrapper.Schema
 				}
-				if genaifmt.FitsResponseSchema(schema) {
+				if req.AsBefore || genaifmt.FitsResponseSchema(schema) {
 					gc.ResponseSchema = schema
 				} else {
 					gc.ResponseJSONSchema = genaifmt.AnswerJSONSchema(schema)

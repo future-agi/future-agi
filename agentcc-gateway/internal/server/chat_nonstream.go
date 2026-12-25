@@ -262,7 +262,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	var sent dispatchTrace
 	started := time.Now()
 	markScheduledDispatch(ctx)
-	resp, err := dispatchChatCompletion(sent.trace(attemptCtx), rc, p, rc.Request)
+	resp, err := h.dispatchChatCompletion(sent.trace(attemptCtx), rc, p, rc.Request)
 	if err != nil {
 		if routing.IsGatewayToolRefusal(err) {
 			recordScheduledToolRefusal(ctx, err)
