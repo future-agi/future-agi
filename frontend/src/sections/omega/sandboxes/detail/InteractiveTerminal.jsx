@@ -778,7 +778,6 @@ export default function InteractiveTerminal({
         <Alert
           severity="warning"
           data-testid="terminal-lost"
-          sx={{ borderRadius: 0 }}
           action={
             <Button
               size="small"
