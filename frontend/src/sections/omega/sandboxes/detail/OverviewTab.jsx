@@ -12,7 +12,12 @@ import { useSnackbar } from "notistack";
 import { RouterLink } from "src/routes/components";
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 
-import { sandboxKeys, useSandboxMutation, useScope } from "../api/queries";
+import {
+  sandboxKeys,
+  useSandboxMutation,
+  useSandboxNetworkPolicy,
+  useScope,
+} from "../api/queries";
 import Section, { Facts } from "../components/Section";
 import { ttlOptions } from "../lib/createForm";
 import {
@@ -27,6 +32,7 @@ import {
   timeAgo,
 } from "../lib/format";
 import { agentHref, runHref, sandboxPath } from "../lib/links";
+import { policyText } from "../lib/networkPolicy";
 import { sandboxLabels } from "../list/listView";
 import { timeLimits } from "../lib/runOptions";
 import useNow from "../lib/useNow";
@@ -48,6 +54,26 @@ function templateName(caps, id) {
 function sizeLabel(caps, id) {
   return caps?.sizes?.find((size) => size.id === id)?.label || id;
 }
+
+/** What the sandbox may reach, as the server keeps it: never more than that is said. */
+function NetworkFact({ sandbox }) {
+  const on = sandbox.network === "full";
+  const policy = useSandboxNetworkPolicy(sandbox.id, on);
+  if (!on) return networkLabel(sandbox.network);
+  const text = policyText(policy.data);
+  if (text) {
+    return (
+      <Box component="span" sx={{ overflowWrap: "anywhere" }}>
+        {text}
+      </Box>
+    );
+  }
+  return policy.isError
+    ? "On. Which addresses it may reach could not be read."
+    : networkLabel(sandbox.network);
+}
+
+NetworkFact.propTypes = { sandbox: PropTypes.object.isRequired };
 
 function IdleTimeout({ sandbox, caps }) {
   const [editing, setEditing] = useState(false);
@@ -313,7 +339,7 @@ export default function OverviewTab({ sandbox, caps }) {
               },
               {
                 label: "Network",
-                value: networkLabel(sandbox.network),
+                value: <NetworkFact sandbox={sandbox} />,
                 testId: "overview-network",
               },
               ...(timeLimits(caps)

@@ -169,9 +169,10 @@ export function runtimeLabel(kind) {
   return RUNTIME_LABELS[kind] || kind || EMPTY;
 }
 
+/** With the network on, what it may reach is in its policy (./networkPolicy.js). */
 const NETWORK_LABELS = {
   none: "Off",
-  full: "Policy-controlled",
+  full: "On",
   host: "Host network",
 };
 

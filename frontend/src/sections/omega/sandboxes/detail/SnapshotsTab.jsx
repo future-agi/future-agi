@@ -22,7 +22,11 @@ import {
   snapshotTaken,
   useMakeOnce,
 } from "../api/makeOnce";
-import { useSandboxMutation, useSnapshots } from "../api/queries";
+import {
+  useSandboxMutation,
+  useSandboxNetworkPolicy,
+  useSnapshots,
+} from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
 import SandboxErrorState from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
@@ -30,8 +34,14 @@ import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
 import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
 import { sandboxPath } from "../lib/links";
+import {
+  carriedPolicy,
+  networkRefusalText,
+  policyText,
+} from "../lib/networkPolicy";
 import { sandboxErrorText } from "../lib/offerCopy";
 import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
+import { isRouteRefusedByGateway } from "../lib/routeCapabilities";
 import DeleteOldSnapshots from "./DeleteOldSnapshots";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
 import useStartOnce from "./useStartOnce";
@@ -81,8 +91,23 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
       },
     },
   );
+  // The server gives a restored sandbox its own default network, so what this
+  // one may reach is sent along. A server without network policies has no list
+  // to lose; any other failed read holds the restore, or a list would be lost
+  // without a word.
+  const network = useSandboxNetworkPolicy(
+    sandbox.id,
+    sandbox.network === "full",
+  );
+  const noPolicies =
+    network.error?.status === 404 || isRouteRefusedByGateway(network.error);
+  const unread = network.isError && !noPolicies;
+  const reaches = policyText(network.data);
   const submit = () =>
-    restore.press(name.trim() ? { name: name.trim() } : {});
+    restore.press({
+      ...(name.trim() ? { name: name.trim() } : {}),
+      ...carriedPolicy(network.data),
+    });
   return (
     <ClosableDialog
       open
@@ -99,6 +124,34 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
           &apos;s image and its limits.
           {` ${snapshot.statement}`}
         </Typography>
+        {reaches && (
+          <Typography
+            typography="s1"
+            color="text.secondary"
+            data-testid="restore-network"
+          >
+            Network: {reaches}
+          </Typography>
+        )}
+        {unread && (
+          <Typography
+            typography="s2"
+            color="error.main"
+            data-testid="restore-network-unread"
+          >
+            Which addresses {sandbox.name} may reach could not be read, so the
+            new sandbox can&apos;t be given the same.{" "}
+            <Button
+              size="small"
+              onClick={() => network.refetch()}
+              disabled={network.isFetching}
+              sx={{ minWidth: 0, p: 0 }}
+              data-testid="restore-network-again"
+            >
+              Try again
+            </Button>
+          </Typography>
+        )}
         <TextField
           size="small"
           label="Name"
@@ -112,10 +165,11 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
             color={isMade(restore.error) ? "text.secondary" : "error.main"}
             data-testid="restore-error"
           >
-            {makeErrorText(restore.error, {
-              what: "The new sandbox",
-              where: "the list of sandboxes",
-            })}
+            {networkRefusalText(restore.error) ??
+              makeErrorText(restore.error, {
+                what: "The new sandbox",
+                where: "the list of sandboxes",
+              })}
           </Typography>
         )}
       </DialogContent>
@@ -126,6 +180,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
         <LoadingButton
           variant="contained"
           loading={restore.isPending}
+          disabled={network.isLoading || unread}
           onClick={submit}
           data-testid="restore-confirm"
         >

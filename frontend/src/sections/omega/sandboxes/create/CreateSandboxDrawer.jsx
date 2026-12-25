@@ -28,6 +28,7 @@ import {
   validateForm,
 } from "../lib/createForm";
 import { sandboxPath, sandboxSettingsHref } from "../lib/links";
+import { networkRefusalText, networkSummary } from "../lib/networkPolicy";
 import { CREATE_BLOCKED_LINE } from "../lib/offerCopy";
 import CreateBlockedPanel from "./CreateBlockedPanel";
 import CreateSandboxForm from "./CreateSandboxForm";
@@ -309,10 +310,11 @@ export default function CreateSandboxDrawer({
               sx={{ mb: 1.5 }}
               data-testid="create-error"
             >
-              {makeErrorText(create.error, {
-                what: "The sandbox",
-                where: "the list of sandboxes",
-              })}
+              {networkRefusalText(create.error) ??
+                makeErrorText(create.error, {
+                  what: "The sandbox",
+                  where: "the list of sandboxes",
+                })}
             </Alert>
           )}
           <Box
@@ -388,9 +390,7 @@ function summary(form, caps) {
     const size = findSize(caps, form.size);
     if (size) parts.push(`${size.label}, ${sizeSummary(size)}`);
   }
-  parts.push(
-    form.network === "full" ? "network policy-controlled" : "network off",
-  );
+  parts.push(networkSummary(form));
   return parts.join(" · ");
 }
 
