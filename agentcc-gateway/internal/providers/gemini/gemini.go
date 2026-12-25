@@ -984,3 +984,11 @@ func (p *Provider) Close() error {
 	p.httpClient.CloseIdleConnections()
 	return nil
 }
+
+// OutputLimitVendor implements providers.OutputLimitVendor.
+func (p *Provider) OutputLimitVendor() string {
+	if googleVertexEndpoint(p.baseURL) {
+		return "google"
+	}
+	return common.VendorAt(p.baseURL, "google", "generativelanguage.googleapis.com")
+}

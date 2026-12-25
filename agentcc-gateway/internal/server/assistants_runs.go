@@ -83,11 +83,15 @@ func (w *runWatch) observe(ctx context.Context, data []byte) {
 		return
 	}
 	var run struct {
-		ID     string                     `json:"id"`
-		Object string                     `json:"object"`
-		Status string                     `json:"status"`
-		Model  string                     `json:"model"`
-		Usage  *models.AssistantsRunUsage `json:"usage"`
+		ID     string `json:"id"`
+		Object string `json:"object"`
+		Status string `json:"status"`
+		Model  string `json:"model"`
+		Usage  *struct {
+			PromptTokens     *int `json:"prompt_tokens"`
+			CompletionTokens *int `json:"completion_tokens"`
+			TotalTokens      int  `json:"total_tokens"`
+		} `json:"usage"`
 	}
 	if json.Unmarshal(data, &run) != nil || run.ID == "" || run.Object != "thread.run" {
 		return
@@ -115,11 +119,8 @@ func (w *runWatch) observe(ctx context.Context, data []byte) {
 	if model == "" {
 		model = charge.Model
 	}
-	usage := &models.Usage{
-		PromptTokens:     run.Usage.PromptTokens,
-		CompletionTokens: run.Usage.CompletionTokens,
-		TotalTokens:      run.Usage.TotalTokens,
-	}
+	usage := models.NewUsage(run.Usage.PromptTokens, run.Usage.CompletionTokens)
+	usage.TotalTokens = run.Usage.TotalTokens
 	if w.started[run.ID] {
 		// This call started the run: its own response plugins count it.
 		if w.rc.Model == "" {

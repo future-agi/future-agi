@@ -20,7 +20,7 @@ import {
   optionsSummary,
   runPayload,
   folderLookup,
-  folderMissing,
+  isFolderGone,
   validateRunOptions,
   workdirLabel,
 } from "../lib/runOptions";
@@ -185,12 +185,10 @@ export default function RunTab({ sandbox }) {
     // failed lookup leaves the command to EE. A hibernated sandbox's files
     // can't be listed (a read never wakes it), so there the folder is left to
     // EE, which resumes the sandbox first.
-    const lookup = waking ? null : folderLookup(cwd);
-    if (lookup) {
+    if (!waking && folderLookup(cwd)) {
       setChecking(true);
       try {
-        const listing = await api.listFiles(sandbox.id, lookup.parent);
-        if (folderMissing(cwd, listing)) {
+        if (await isFolderGone((at) => api.listFiles(sandbox.id, at), cwd)) {
           setMissing(cwd);
           setShowOptions(true);
           return;

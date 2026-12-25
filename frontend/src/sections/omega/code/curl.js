@@ -29,6 +29,14 @@ const BASE_URL = /^https?:\/\/[^\s/?#'"\\]+(?:\/[A-Za-z0-9_-]+)+$/;
 const ROUTE_PATH = /^\/workspace\/[A-Za-z0-9._~!$&()*+,;=:@%/?-]*$/;
 const MASK = "\u2022".repeat(8);
 
+/**
+ * For `idempotencyKey` in a text that is kept and run many times: the shell
+ * makes a new key at every run. A fixed one would answer the second run with
+ * what the first one made.
+ */
+export const NEW_KEY_EACH_RUN = Symbol("a new key each run");
+const NEW_KEY_IN_SHELL = "$(date +%s)-$$-$RANDOM";
+
 /** One argument for a POSIX shell: single-quoted, a ' inside closed and reopened. */
 export function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
@@ -104,7 +112,7 @@ export function requestFingerprint(request) {
  * The curl command for `request` against `baseUrl` (the stack's own origin and
  * gateway mount, target.js). `scope` adds the page's organization and
  * workspace selection; `idempotencyKey` is required for a request that takes
- * one. A request with `bodyFile` reads its body from that file (a deployment
+ * one: a key, or NEW_KEY_EACH_RUN. A request with `bodyFile` reads its body from that file (a deployment
  * bundle is too large to inline), which the page offers as a download of
  * exactly bodyText(request).
  */
@@ -144,7 +152,11 @@ export function toCurl(
   if (body !== null)
     lines.push(`-H ${shellQuote("Content-Type: application/json")}`);
   if (request.idempotent) {
-    lines.push(`-H ${shellQuote(`Idempotency-Key: ${idempotencyKey}`)}`);
+    lines.push(
+      idempotencyKey === NEW_KEY_EACH_RUN
+        ? `-H "Idempotency-Key: ${NEW_KEY_IN_SHELL}"`
+        : `-H ${shellQuote(`Idempotency-Key: ${idempotencyKey}`)}`,
+    );
   }
   if (body !== null) {
     lines.push(

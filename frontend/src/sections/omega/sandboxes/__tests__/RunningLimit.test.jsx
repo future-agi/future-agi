@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -113,6 +113,38 @@ describe("How many sandboxes can run at once", () => {
     await openList(running(1), capsOf(3, "workspace"));
     expect(line()).toBe(
       "You can see 1 running sandbox. This workspace can run 3 at once, by its own setting.",
+    );
+  });
+
+  it("tells a member that others fill the workspace, before the form is opened", async () => {
+    const full = capsOf(10, "server", { activeSandboxes: 10 });
+    const button = await openList(running(1), full);
+    expect(line()).toBe(
+      "You can see 1 running sandbox. This workspace can run 10 at once. 10 are running now.",
+    );
+    expect(button).toBeDisabled();
+    expect(screen.getByTestId("sandboxes-at-cap")).toHaveTextContent(
+      "This workspace is at its limit of 10 running sandboxes. Hibernate or delete one of yours, or ask an owner or admin to stop another.",
+    );
+  });
+
+  it("does not send a member who runs none to hibernate one", async () => {
+    await openList([], capsOf(2, "workspace", { activeSandboxes: 2 }));
+    expect(screen.getByTestId("new-sandbox")).toBeDisabled();
+    expect(screen.getByTestId("sandboxes-at-cap")).toHaveTextContent(
+      "This workspace is at its limit of 2 running sandboxes. None of them is yours: ask an owner or admin to stop one.",
+    );
+  });
+
+  it("says how many run while there is room, and nothing new when all can be seen", async () => {
+    expect(
+      await openList(running(1), capsOf(10, "server", { activeSandboxes: 4 })),
+    ).toBeEnabled();
+    expect(line()).toMatch(/at once\. 4 are running now\.$/);
+    cleanup();
+    await openList(running(4), capsOf(10, "server", { activeSandboxes: 4 }));
+    expect(line()).toBe(
+      "You can see 4 running sandboxes. This workspace can run 10 at once.",
     );
   });
 
