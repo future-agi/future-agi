@@ -78,6 +78,15 @@ func TestToolsOnResponsesKeepTheEffort(t *testing.T) {
 	}
 }
 
+// A request in the older form of functions is not sent without them.
+func TestOlderFunctionsAreNotLostOverResponses(t *testing.T) {
+	req := plainRequest("gpt-5.5-pro")
+	req.Extra = map[string]json.RawMessage{"functions": json.RawMessage(`[{"name":"get_weather"}]`)}
+	if _, err := toResponsesRequest(req, false); err == nil || !strings.Contains(err.Message, `older "functions" field; send them as tools`) {
+		t.Errorf("error %v, want a refusal that names the field", err)
+	}
+}
+
 // Azure serves these models on its Responses API only ("API and feature support" on its
 // page on reasoning models), also those that OpenAI has ended.
 func TestModelsThatAzureServesOnResponsesOnly(t *testing.T) {

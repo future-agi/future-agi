@@ -344,7 +344,9 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
   tools for `gpt-5.4-pro` and `gpt-5.5-pro` did; the others were refused by the
   provider.
 - An Azure deployment with a name of its own is found by Azure's refusal: the first
-  request is sent twice, the next ones go to the right API at once.
+  request is sent twice, the next ones go to the right API at once. So is one that has
+  the name of such a model, when the request has a setting that the Responses API does
+  not take: another model can stand behind the name.
 - Settings that the Responses API does not have are left out and named in
   `x-agentcc-translation-drops`, as for a request with tools.
 - `/v1/responses` for these models is unchanged.

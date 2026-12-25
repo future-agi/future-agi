@@ -303,6 +303,58 @@ func TestAModelThatIsNotOnChatCompletions(t *testing.T) {
 	}
 }
 
+// The name says what the model is, but its owner can have put another one behind it. What
+// the Responses API would lose or refuse stays on chat completions then, as before.
+func TestADeploymentNamedAsAModelThatItIsNot(t *testing.T) {
+	five, twenty, two := 5, 20, 2
+	for name, set := range map[string]struct {
+		with func(*models.ChatCompletionRequest)
+		on   string
+	}{
+		"plain":   {func(*models.ChatCompletionRequest) {}, "responses"},
+		"a limit": {func(r *models.ChatCompletionRequest) { r.MaxTokens = &twenty }, "responses"},
+		"an effort": {func(r *models.ChatCompletionRequest) {
+			r.Extra = map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)}
+		}, "responses"},
+		"a very low limit": {func(r *models.ChatCompletionRequest) { r.MaxTokens = &five }, "chat"},
+		"a seed":           {func(r *models.ChatCompletionRequest) { r.Seed = &five }, "chat"},
+		"a stop word":      {func(r *models.ChatCompletionRequest) { r.Stop = json.RawMessage(`"END"`) }, "chat"},
+		"two answers":      {func(r *models.ChatCompletionRequest) { r.N = &two }, "chat"},
+		"a field we do not know": {func(r *models.ChatCompletionRequest) {
+			r.Extra = map[string]json.RawMessage{"new_field": json.RawMessage(`1`)}
+		}, "chat"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachWay(t, func(t *testing.T, stream bool) {
+				a := &azureResource{refuse: always}
+				p := newResource(t, a)
+				req := toolRequest("o3-pro", "")
+				req.Tools, req.Stream = nil, stream
+				set.with(req)
+				got := ask(t, p, req, stream)
+				if calls := a.took(t); calls != set.on {
+					t.Fatalf("calls %q, want %q; answer %s", calls, set.on, got)
+				}
+				// The model that the name promises: Azure's refusal shows it, and the next
+				// request goes over the Responses API at once.
+				a.refuseModel = "The chatCompletion operation does not work with the specified model, o3-pro. Please choose different model and try again."
+				first := "responses"
+				if set.on == "chat" {
+					first = "chat responses"
+				}
+				for i, want := range []string{first, "responses"} {
+					if got := ask(t, p, req, stream); got != calledTool {
+						t.Errorf("request %d: %s", i+1, got)
+					}
+					if calls := a.took(t); calls != want {
+						t.Errorf("request %d: calls %q, want %q", i+1, calls, want)
+					}
+				}
+			})
+		})
+	}
+}
+
 // Any other name: Azure's refusal sends the call over the Responses API once, and the
 // next ones go there at once.
 func TestToolsOfADeploymentWithAFreeName(t *testing.T) {
