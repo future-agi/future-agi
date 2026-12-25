@@ -5,7 +5,7 @@ import re
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -854,7 +854,9 @@ def _parse_span_event(event: dict[str, Any]) -> dict[str, Any]:
     event_time = _safe_unix_nano(event.get("time_unix_nano"))
     dropped = _finite_or_zero(event.get("dropped_attributes_count", 0))
     timestamp = (
-        datetime.fromtimestamp(event_time / 1e9).isoformat() if event_time else None
+        datetime.fromtimestamp(event_time / 1e9, tz=UTC).isoformat()
+        if event_time
+        else None
     )
     return {
         "name": None if _is_nonfinite_float(event_name) else event_name,

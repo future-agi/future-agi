@@ -14,10 +14,14 @@ import (
 // as the first target was held to its own: the global tracker's levels and
 // the org's hierarchical levels with a per-model limit for model. The hop's
 // spend is booked under that model, so a model whose budget is spent is
-// never reached by moving to it. It is read-only: it takes no cap, slot or
-// hold. A level past its per-model limit refuses the hop when it blocks; a
-// throttle level already throttled the request, and a warn level only warns.
-// The refusal names the requested model, not the hop's.
+// never reached by moving to it. It takes no cap or slot. At the global
+// tracker's levels it holds the hop's estimate against the per-model limit,
+// less what the request holds of that model already, until the request ends.
+// Before ProcessRequest, after ProcessResponse (a mirror's target) and in a
+// dry run it only reads what is spent and held, whatever the hop costs. A
+// level past its per-model limit refuses the hop when it blocks; a throttle
+// level already throttled the request, and a warn level only warns. The
+// refusal names the requested model, not the hop's.
 //
 // Until the spend seed succeeds (or while the org is a held late org), the
 // hop is held to every blocking org, team, user, key and tag level of the
@@ -45,7 +49,14 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 				est, longPrompt = e.USD, e.LongPrompt
 			}
 		}
-		result, hold := p.tracker.ReserveModelHoldUsers(id.team, id.users, id.keyName, model, id.tags, est)
+		var result budgetpkg.CheckResult
+		var hold *budgetpkg.Reservation
+		own, started := p.trackerHoldsOf(rc)
+		if !started {
+			result = p.tracker.CheckBudgetUsers(id.team, id.users, id.keyName, model, id.tags)
+		} else {
+			result, hold = p.tracker.ReserveModelHoldUsers(id.team, id.users, id.keyName, model, id.tags, est, own)
+		}
 		if !result.Allowed {
 			scope := fmt.Sprintf("a fallback model of '%s'", rc.Model)
 			msg := fmt.Sprintf("budget exceeded: the per-model budget of a model the request for model '%s' would fall back to is spent", rc.Model)

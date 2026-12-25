@@ -11,7 +11,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useQuery } from "@tanstack/react-query";
-import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
+import axios, { endpoints } from "src/utils/axios";
 import { backButtonSx } from "../styles";
 
 export default function StepProjectMapping({ data, onUpdate, onNext, onBack }) {
@@ -25,8 +25,13 @@ export default function StepProjectMapping({ data, onUpdate, onNext, onBack }) {
     isFetching: projectsFetching,
     refetch: refetchProjects,
   } = useQuery({
-    queryKey: ["project-list-observe"],
-    queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
+    queryKey: ["project-list"],
+    queryFn: ({ signal }) =>
+      axios.get(endpoints.project.listProjects(), {
+        signal,
+        params: { project_type: "observe" },
+      }),
+    select: (d) => d.data?.result?.projects || [],
     retry: false,
   });
 

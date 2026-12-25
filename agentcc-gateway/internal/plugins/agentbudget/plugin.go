@@ -97,6 +97,9 @@ func New(deps Deps) *Plugin {
 // without Redis.
 func (p *Plugin) Scopes() *Scopes { return p.scopes }
 
+// Compile-time check that Plugin implements AttemptHold for fallback/failover hops.
+var _ pipeline.AttemptHold = (*Plugin)(nil)
+
 func (p *Plugin) Name() string      { return "agentbudget" }
 func (p *Plugin) Priority() int     { return Priority }
 func (p *Plugin) PostPriority() int { return settlementPriority }
@@ -124,6 +127,8 @@ type runState struct {
 
 	skipStore bool // nothing to hold: no store and no budget sent, or fail-open
 	reserved  bool
+	provider  string // route last checked and admitted
+	model     string
 	estMicros int64 // the call's worst case, as held
 	estPriced bool
 	done      atomic.Bool // settled or voided
@@ -267,6 +272,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if apiErr := p.hold(ctx, rc, st, est); apiErr != nil {
 		return pipeline.ResultError(apiErr)
 	}
+	st.provider, st.model = rc.Provider, modelOf(rc)
 	return pipeline.ResultContinue()
 }
 

@@ -85,11 +85,27 @@ func nativePolicyError() *models.APIError {
 	return models.ErrBadRequest("native_tool_policy_unavailable", "native tool policy cannot be enforced")
 }
 
+func nativeContextError(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	if ctx == nil {
+		return nativePolicyError()
+	}
+	if err := ctx.Err(); err != nil {
+		if rc != nil && models.ShutdownError(ctx, err) == nil {
+			rc.Flags.Timeout = true
+		}
+		return models.ErrEndedBeforeCall(ctx)
+	}
+	return nil
+}
+
 // PrepareNative runs before a native quote at 40 and verifies the same prepared
 // body and policy at 60. No mutation or re-quote is allowed on the second call.
 func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *models.APIError {
-	if rc == nil || ctx.Err() != nil {
+	if rc == nil || ctx == nil {
 		return nativePolicyError()
+	}
+	if err := nativeContextError(ctx, rc); err != nil {
+		return err
 	}
 	previous, prepared := p.native.Load(rc)
 	if rc.Request != nil {
@@ -119,6 +135,9 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			return nativePolicyError()
 		}
 		if state.checked && view.ApplyToolFilter(ctx, state.snapshot, state.keep) != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 		return nil
@@ -129,6 +148,9 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			ValidateComputerUse(context.Context, models.ComputerUseRequirement) error
 		})
 		if !ok || validator.ValidateComputerUse(ctx, required) != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 	}
@@ -136,6 +158,9 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 	if e.enabled || required.Required {
 		snapshot, err := view.ToolSnapshot(ctx)
 		if err != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 		if e.enabled && e.max > 0 && snapshot.Len() > e.max {
@@ -157,10 +182,16 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			keep = append(keep, d.ID())
 		}
 		if view.ApplyToolFilter(ctx, snapshot, keep) != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 		prepared, err := view.ToolSnapshot(ctx)
 		if err != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 		state.snapshot = prepared
