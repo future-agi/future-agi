@@ -2352,3 +2352,90 @@ describe("WidgetChart — bar vs stacked_bar horizontal rendering", () => {
     expect(screen.getAllByTestId("horizontal-bar-segment")).toHaveLength(4);
   });
 });
+
+describe("WidgetChart — UTC bucket labels", () => {
+  const dailyTraceResult = {
+    data: {
+      result: {
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        metrics: [
+          {
+            id: "trace_count",
+            name: "Trace Count",
+            aggregation: "count",
+            unit: "",
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [
+              {
+                name: "total",
+                data: [
+                  { timestamp: "2026-12-15T00:00:00+00:00", value: 1 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.query.mutate.mockReset();
+    h.query.isPending = false;
+    h.query.isError = false;
+    h.query.data = dailyTraceResult;
+  });
+
+  it("sets xaxis datetimeUTC true and formats tooltip dates in UTC", () => {
+    const widget = {
+      id: "w-utc-line",
+      query_config: {
+        granularity: "day",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "line" },
+    };
+
+    render(<WidgetChart widget={widget} globalDateRange={null} />);
+
+    const { options } = h.apex.mock.calls.at(-1)[0];
+    expect(options.xaxis.labels.datetimeUTC).toBe(true);
+
+    const ts = Date.parse("2026-12-15T00:00:00+00:00");
+    const html = options.tooltip.custom({
+      series: [[1]],
+      seriesIndex: 0,
+      dataPointIndex: 0,
+      w: {
+        globals: {
+          seriesNames: ["Trace Count (count)"],
+          colors: ["#2563EB"],
+          seriesX: [[ts]],
+        },
+      },
+    });
+    expect(html).toContain("Dec 15, 2026");
+    expect(html).not.toContain("Dec 14, 2026");
+  });
+
+  it("renders table view day buckets in UTC", () => {
+    const widget = {
+      id: "w-utc-table",
+      query_config: {
+        granularity: "day",
+        metrics: [{ name: "trace_count", aggregation: "count" }],
+      },
+      chart_config: { chart_type: "table" },
+    };
+
+    render(<WidgetChart widget={widget} globalDateRange={null} />);
+
+    expect(screen.getByText("Dec 15")).toBeInTheDocument();
+    expect(screen.queryByText("Dec 14")).not.toBeInTheDocument();
+  });
+});
