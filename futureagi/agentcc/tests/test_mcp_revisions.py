@@ -603,9 +603,7 @@ def test_pull_calls_gateway_outside_org_lock_and_preserves_concurrent_pin():
         ),
         patch.object(gateway_revisions, "list_tools", side_effect=slow_list_tools),
         patch("agentcc.services.config_push.validate_org_config"),
-        patch(
-            "agentcc.services.config_push.push_org_config", side_effect=tracked_push
-        ),
+        patch("agentcc.services.config_push.push_org_config", side_effect=tracked_push),
     ):
         summary = mcp_revisions.pull(org, baseline=True)
 
