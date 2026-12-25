@@ -30,6 +30,27 @@ no test is not listed here as a feature.
   `response_json_schema_unsupported`.
 - What is sent to the providers does not change.
 
+### Pictures in tool results, and tools that failed
+
+- A Messages client whose model is not reached natively, or that has fallbacks,
+  got a 400 when a tool result had a picture in it, such as a screenshot. The
+  picture is now sent. Claude, Bedrock and Gemini 3 and later models get it
+  inside the tool result. For OpenAI and the providers that speak its chat API,
+  Cohere and older Gemini models, which take text only there, it goes into the
+  user message after the results, under the id of its call.
+- The same holds for a Gemini client's `functionResponse.parts` and for a chat
+  client's tool message to Claude, Bedrock, Gemini and Cohere. Both lost the
+  picture without a word. A chat client's request to an OpenAI-compatible
+  provider goes on as it was sent.
+- `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
+  providers that have a field for it: Claude, Claude and Nova on Bedrock, and
+  Gemini. For the others the answer names `is_error` in
+  `x-agentcc-translation-drops`.
+- Cohere gets the pictures of a user message. It was sent only the text before; a
+  Cohere model that takes no pictures now refuses the request.
+- A document, audio or video in a tool result is refused as before.
+- A picture counts as input, also in the hold for a managed price.
+
 ### The schema of an answer reaches every provider that takes one
 
 - **Wrong answers before, with the response cache on:** two requests of a Messages
