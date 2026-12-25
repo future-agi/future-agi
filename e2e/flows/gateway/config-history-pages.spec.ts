@@ -33,6 +33,7 @@ test('GW-E2E-074: An admin restores a config version that is older than the newe
     browserChecks: [
       'the history names the active version while it is older than the versions shown, and marks it once it is loaded',
       'the confirm compares with that active version',
+      'the restored version says who put it back into use, and which version was active before',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -115,5 +116,9 @@ test('GW-E2E-074: An admin restores a config version that is older than the newe
 
   await expect(marked).toContainText(label(0), { timeout: UI_READY });
   await expect(marked).toHaveCount(1);
+  await expect(marked).toContainText(
+    new RegExp(`Put back into use .+ by .+, after v${active.version}(?!\\d)`),
+    { timeout: UI_READY },
+  );
   expect((await stored()).filter(row => row.is_active).map(row => row.id)).toEqual([target.id]);
 });
