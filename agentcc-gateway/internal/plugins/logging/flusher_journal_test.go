@@ -145,6 +145,7 @@ func TestALateCostHasItsOwnCopy(t *testing.T) {
 	if got := wh.requestIDs(); !reflect.DeepEqual(got, []string{"req-1"}) {
 		t.Fatalf("the control plane got %v, want the request without its late cost", got)
 	}
+	killed.journal.Flush(context.Background())
 
 	journal := openJournal(t, path)
 	if n, err := journal.Recover(context.Background(), store, spoolTestKey); n.Logs != 1 || err != nil {
