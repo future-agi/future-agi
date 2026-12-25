@@ -2,19 +2,15 @@
 
 import uuid
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from django.utils import timezone
 from rest_framework import status
 
 from tracer.models.observation_span import ObservationSpan
-from tracer.utils.otel import (
-    NumberFieldError,
-    _convert_single_span,
-    convert_otel_span_to_observation_span,
-    fill_total_tokens,
-    total_or_sum,
-)
+from tracer.utils import otel
+from tracer.utils.otel import NumberFieldError, fill_total_tokens, total_or_sum
 
 
 def test_total_or_sum_derives_and_respects_reported_values():
@@ -59,12 +55,12 @@ def test_fill_total_tokens_create_and_partial_update():
 @pytest.mark.django_db
 def test_bulk_create_derives_total_tokens_and_rejects_non_numeric(
     auth_client,
-    observe_project,
+    project,
     trace,
 ):
     now = timezone.now()
     base = {
-        "project": str(observe_project.id),
+        "project": str(project.id),
         "trace": str(trace.id),
         "name": "chat",
         "observation_type": "llm",
@@ -132,7 +128,7 @@ def test_bulk_create_derives_total_tokens_and_rejects_non_numeric(
 @pytest.mark.django_db
 def test_single_span_create_and_patch_derive_total_tokens(
     auth_client,
-    observe_project,
+    project,
     trace,
 ):
     now = timezone.now()
@@ -141,7 +137,7 @@ def test_single_span_create_and_patch_derive_total_tokens(
         "/tracer/observation-span/",
         {
             "id": sid,
-            "project": str(observe_project.id),
+            "project": str(project.id),
             "trace": str(trace.id),
             "name": "chat",
             "observation_type": "llm",
@@ -191,11 +187,12 @@ def test_single_span_create_and_patch_derive_total_tokens(
     assert span.total_tokens == 165
 
 
-@pytest.mark.django_db
-def test_otel_native_converters_derive_total_tokens(observe_project, trace):
+def test_otel_native_converters_derive_total_tokens():
     base_span = {
         "name": "chat",
-        "trace_id": str(trace.id),
+        "project_name": "proj",
+        "project_type": "observe",
+        "trace_id": uuid.uuid4().hex,
         "span_id": uuid.uuid4().hex[:16],
         "start_time": 1_700_000_000_000_000_000,
         "end_time": 1_700_000_001_000_000_000,
@@ -207,24 +204,32 @@ def test_otel_native_converters_derive_total_tokens(observe_project, trace):
             "llm.token_count.completion": 45,
         },
     }
+    fake_project = SimpleNamespace(id="project", trace_type="observe")
+    projects = {("proj", "org", "observe"): fake_project}
 
-    converted = convert_otel_span_to_observation_span(
-        dict(base_span, attributes=dict(base_span["attributes"])),
-        project=observe_project,
-    )
-    assert converted["total_tokens"] == 165
+    with (
+        mock.patch.object(otel, "calculate_cost", return_value=None),
+        mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0),
+        mock.patch.object(otel, "get_or_create_project", return_value=fake_project),
+        mock.patch.object(otel, "get_or_create_project_version", return_value=None),
+    ):
+        converted = otel.convert_otel_span_to_observation_span(
+            dict(base_span, attributes=dict(base_span["attributes"])),
+            "org",
+        )
+        assert converted["observation_span"]["total_tokens"] == 165
 
-    single = _convert_single_span(
-        dict(base_span, attributes=dict(base_span["attributes"])),
-        project=observe_project,
-        trace_id=str(trace.id),
-        organization_id=observe_project.organization_id,
-    )
-    assert single["total_tokens"] == 165
+        single = otel._convert_single_span(
+            dict(base_span, attributes=dict(base_span["attributes"])),
+            projects,
+            {},
+            "org",
+        )
+        assert single["observation_span"]["total_tokens"] == 165
 
-    explicit_attrs = {**base_span["attributes"], "llm.token_count.total": 7}
-    explicit = convert_otel_span_to_observation_span(
-        dict(base_span, attributes=explicit_attrs),
-        project=observe_project,
-    )
-    assert explicit["total_tokens"] == 7
+        explicit_attrs = {**base_span["attributes"], "llm.token_count.total": 7}
+        explicit = otel.convert_otel_span_to_observation_span(
+            dict(base_span, attributes=explicit_attrs),
+            "org",
+        )
+        assert explicit["observation_span"]["total_tokens"] == 7
