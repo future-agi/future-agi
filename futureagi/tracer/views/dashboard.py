@@ -19,6 +19,7 @@ from django.db import DatabaseError, connection, transaction
 from django.db.models import F
 from django.http import Http404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -6730,38 +6731,61 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             dashboard_id = self.kwargs.get("dashboard_pk") or self.kwargs.get(
                 "dashboard_id"
             )
-            dashboard = Dashboard.objects.get(
-                id=dashboard_id, workspace=request.workspace
-            )
             order = request.data.get("order", [])
             if not isinstance(order, list):
                 return self._gm.bad_request("order must be a list of widget IDs.")
 
-            widgets = DashboardWidget.objects.filter(dashboard=dashboard, deleted=False)
-            widget_map = {str(w.id): w for w in widgets}
+            expected_raw = request.data.get("expected_updated_at")
+            expected_dt = None
+            if expected_raw is not None and expected_raw != "":
+                expected_dt = parse_datetime(str(expected_raw))
+                if expected_dt is None:
+                    return self._gm.bad_request(
+                        "Invalid expected_updated_at timestamp."
+                    )
+                if timezone.is_naive(expected_dt):
+                    expected_dt = timezone.make_aware(expected_dt, UTC)
 
-            updates = []
-            update_fields = {"position"}
-            for idx, item in enumerate(order):
-                # Support both plain IDs and {id, width} objects
-                if isinstance(item, dict):
-                    widget_id = item.get("id")
-                    width = item.get("width")
-                else:
-                    widget_id = item
-                    width = None
-                widget = widget_map.get(str(widget_id))
-                if widget:
-                    widget.position = idx
-                    if width is not None:
-                        widget.width = max(1, min(12, int(width)))
-                        update_fields.add("width")
-                    updates.append(widget)
+            with transaction.atomic():
+                dashboard = Dashboard.objects.select_for_update().get(
+                    id=dashboard_id, workspace=request.workspace
+                )
+                if expected_dt is not None and dashboard.updated_at != expected_dt:
+                    return self._gm.custom_error_response(
+                        status.HTTP_409_CONFLICT,
+                        "Dashboard layout was updated elsewhere. "
+                        "Reloading latest layout.",
+                    )
 
-            if updates:
-                DashboardWidget.objects.bulk_update(updates, list(update_fields))
-                dashboard.updated_by = request.user
-                dashboard.save(update_fields=["updated_by", "updated_at"])
+                widgets = DashboardWidget.objects.filter(
+                    dashboard=dashboard, deleted=False
+                )
+                widget_map = {str(w.id): w for w in widgets}
+
+                updates = []
+                update_fields = {"position"}
+                for idx, item in enumerate(order):
+                    # Support both plain IDs and {id, width} objects
+                    if isinstance(item, dict):
+                        widget_id = item.get("id")
+                        width = item.get("width")
+                    else:
+                        widget_id = item
+                        width = None
+                    widget = widget_map.get(str(widget_id))
+                    if widget:
+                        widget.position = idx
+                        if width is not None:
+                            widget.width = max(1, min(12, int(width)))
+                            update_fields.add("width")
+                        updates.append(widget)
+
+                if updates:
+                    DashboardWidget.objects.bulk_update(
+                        updates, list(update_fields)
+                    )
+                    dashboard.updated_by = request.user
+                    dashboard.save(update_fields=["updated_by", "updated_at"])
 
             return self._gm.success_response("Widgets reordered.")
         except Dashboard.DoesNotExist:
