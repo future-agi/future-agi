@@ -144,6 +144,9 @@ func (h *Handlers) sendStream(ctx context.Context, rc *models.RequestContext, pr
 			sent.Set(forms.before)
 			chunks, errs = call(models.NextRequest(ctx), forms.before.Request)
 			if chunks == nil {
+				if second := endOfStream(errs); second != nil {
+					err = second
+				}
 				outErrs <- err
 				return
 			}
