@@ -115,68 +115,55 @@ func (d *inDoubt) lower(now *float64, seed uint64, twice float64, last bool) *in
 	return d
 }
 
-// DoubtIn says when a seed puts logs in doubt into a shared counter that is there
-// already.
-type DoubtIn string
-
-const (
-	// DoubtInNew: never. A counter of the default period is only seeded when it is new.
-	DoubtInNew DoubtIn = "new"
-	// DoubtInBehind: when the counter has no more than what is certain. One that has
-	// more has counted calls itself, and these can be among them.
-	DoubtInBehind DoubtIn = "behind"
-	// DoubtInAny: always, as a floor.
-	DoubtInAny DoubtIn = "any"
-)
-
-// SharedDoubts is a shared ledger that takes logs in doubt and gives back what counts
-// twice of them (redisstate.BudgetStore).
-type SharedDoubts interface {
-	SeedDoubt(org, level, key, period string, at time.Time, in DoubtIn, seed uint64, sure, all Spend) bool
-	LowerDoubt(org, level, key, period string, at time.Time, seed uint64, twice Spend, last bool) bool
-}
-
-// SeedDoubt raises a level to the spend of a period with that of logs in doubt. sure
-// is the spend without them; the seed with it comes after this one.
-func (t *Tracker) SeedDoubt(seed uint64, period, level, key string, at time.Time, sure, all Spend) {
+// SeedDoubt raises a level to the spend of a period with that of logs in doubt. The
+// seed with the spend without them comes after it. A shared ledger has it as a floor,
+// and keeps it (LowerDoubt).
+func (t *Tracker) SeedDoubt(seed uint64, period, level, key string, at time.Time, spend Spend) {
 	lb := t.lookupLevel(level, key)
 	if lb == nil || RefusalPeriod(lb.period) != RefusalPeriod(period) {
 		return
 	}
+	spend.Models = byNodeModel(spend.Models)
 	lb.counter.mu.Lock()
 	current := lb.counter.startSeed(period, at)
 	if current {
-		lb.counter.doubts.Raise(&lb.counter.totalSpend, lb.counter.modelSpend, all, seed)
+		lb.counter.doubts.Raise(&lb.counter.totalSpend, lb.counter.modelSpend, spend, seed)
 	}
 	lb.counter.mu.Unlock()
-	if shared, ok := t.durable.(SharedDoubts); ok && current {
-		shared.SeedDoubt("", "global_"+level, sharedKey(level, key), period, at, DoubtInAny, seed, sure, all)
+	if current {
+		t.floorShared(level, key, period, at, spend)
 	}
 }
 
-// sharedKey is a level's key as the shared ledger knows it.
-func sharedKey(level, key string) string {
-	if level == "org" {
-		return ""
+// floorShared raises the shared ledger's counter of a level to spend.
+func (t *Tracker) floorShared(level, key, period string, at time.Time, spend Spend) {
+	backend, ok := t.durable.(interface {
+		SeedSpendFloorAt(string, string, string, string, time.Time, float64, map[string]float64) bool
+	})
+	if !ok {
+		return
 	}
-	return key
+	if level == "org" {
+		key = ""
+	}
+	// Logs include video costs already in the shared ledger. Seed a floor, not
+	// a second additive balance, and never erase a live reservation/receipt.
+	backend.SeedSpendFloorAt("", "global_"+level, key, period, at, spend.Total, spend.Models)
 }
 
 // LowerDoubt takes from each level what counts twice there in that seed
-// (Doubts.Lower).
+// (Doubts.Lower). A shared ledger is left as it is: other gateways count there, and
+// nobody can tell which of these logs its counter had counted as calls.
 func (t *Tracker) LowerDoubt(seed uint64, twice func(level, key string) Spend, last bool) {
-	shared, _ := t.durable.(SharedDoubts)
 	lower := func(level, key string, lb *levelBudget) {
 		if lb == nil {
 			return
 		}
 		c, much := &lb.counter, twice(level, key)
+		much.Models = byNodeModel(much.Models)
 		c.mu.Lock()
+		defer c.mu.Unlock()
 		c.doubts.Lower(&c.totalSpend, c.modelSpend, seed, much, last)
-		c.mu.Unlock()
-		if shared != nil {
-			shared.LowerDoubt("", "global_"+level, sharedKey(level, key), lb.period, time.Now().UTC(), seed, much, last)
-		}
 	}
 	lower("org", "", t.org)
 	for level, budgets := range map[string]map[string]*levelBudget{"team": t.teams, "user": t.users, "key": t.keys, "tag": t.tags} {

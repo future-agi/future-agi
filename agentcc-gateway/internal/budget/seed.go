@@ -140,16 +140,7 @@ func (t *Tracker) SeedSpendAt(level, key, period string, at time.Time, totalSpen
 	seeded := lb.counter.totalSpend
 	lb.counter.mu.Unlock()
 
-	if backend, ok := t.durable.(interface {
-		SeedSpendFloorAt(string, string, string, string, time.Time, float64, map[string]float64) bool
-	}); ok {
-		if level == "org" {
-			key = ""
-		}
-		// Logs include video costs already in the shared ledger. Seed a floor, not
-		// a second additive balance, and never erase a live reservation/receipt.
-		backend.SeedSpendFloorAt("", "global_"+level, key, period, at, totalSpend, modelSpend)
-	}
+	t.floorShared(level, key, period, at, Spend{Total: totalSpend, Models: modelSpend})
 
 	slog.Info("budget seeded", "level", level, "key", key, "spend", seeded)
 }

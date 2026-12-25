@@ -2635,11 +2635,9 @@ workspace.
   its budgets what counted twice, and nothing else. Where it has lost other logs
   of an organization since its start, it cannot know, and leaves the budgets of
   that organization as they are until the next restart. The gateway's log says each
-  of these. With Redis the counters that all gateways share have such logs too, and
-  what counted twice is taken out in the same way. When several gateways serve
-  calls meanwhile, a part of it can stay in a counter until the budget's period
-  ends. A gateway of an earlier version on the same Redis does not know that rule,
-  and can leave a counter there too high until then.
+  of these. The counters that several gateways share in Redis are never lowered.
+  So a budget that is set after the calls, or one with another period than the
+  default one, can be too strict until its period ends, as before.
 - With Redis a killed gateway still loses the logs that it had not sent yet,
   usually those of the last seconds, as before.
 - The copy has no request or answer body and no headers, so a log that comes
@@ -2676,7 +2674,7 @@ Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
 `TestALogThatTheControlPlaneHadStopsCountingTwice`,
 `TestCallsThatAreLoggedOtherwiseStayCounted`,
 `TestEachReadInDoubtIsCorrectedOnItsOwn`,
-`TestALateOrgStopsCountingTwice`, `TestRedisNeverCountsALogTwice`,
+`TestALateOrgStopsCountingTwice`, `TestASharedCounterHasEveryCall`,
 `TestWaitingLogsGoAlthoughTheSpendCannotBeRead`,
 `TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp`,
 `TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp`,

@@ -63,8 +63,8 @@ func TestACounterWithSeedsInDoubt(t *testing.T) {
 func TestADoubtOfAnEndedPeriodChangesNothing(t *testing.T) {
 	tracker := NewTracker(config.BudgetsConfig{DefaultPeriod: "daily", Org: &config.BudgetLevelConfig{Limit: 100}})
 	now := time.Now().UTC()
-	tracker.SeedDoubt(1, "daily", "org", "", now, Spend{}, Spend{Total: 9})
-	tracker.SeedDoubt(2, "monthly", "org", "", now, Spend{}, Spend{Total: 50})
+	tracker.SeedDoubt(1, "daily", "org", "", now, Spend{Total: 9})
+	tracker.SeedDoubt(2, "monthly", "org", "", now, Spend{Total: 50})
 	if got, _ := tracker.GetSpend("org", ""); got != 9 {
 		t.Fatalf("the day counts %v, want 9: another period's spend is not its own", got)
 	}
@@ -79,12 +79,27 @@ func TestADoubtOfAnEndedPeriodChangesNothing(t *testing.T) {
 // lowered for them.
 func TestADoubtOfAnEndedPeriodDoesNotLowerTheNextOne(t *testing.T) {
 	tracker := NewTracker(config.BudgetsConfig{DefaultPeriod: "daily", Org: &config.BudgetLevelConfig{Limit: 100}})
-	tracker.SeedDoubt(1, "daily", "org", "", time.Now().UTC(), Spend{}, Spend{Total: 9, Models: map[string]float64{"m": 9}})
+	tracker.SeedDoubt(1, "daily", "org", "", time.Now().UTC(), Spend{Total: 9, Models: map[string]float64{"m": 9}})
 	c := &tracker.org.counter
 	c.periodStart = c.periodStart.AddDate(0, 0, -1)
 	tracker.RecordSpend("", "", "", "m", nil, 7)
 	tracker.LowerDoubt(1, func(string, string) Spend { return Spend{Total: 5, Models: map[string]float64{"m": 5}} }, true)
 	if total, models := tracker.GetSpend("org", ""); total != 7 || models["m"] != 7 {
 		t.Errorf("the next day counts %v and %v for the model, want 7", total, models["m"])
+	}
+}
+
+// The logs have the model under the name of its provider too, and a limit for one
+// model of the gateway's own budgets does not (NodeModel).
+func TestADoubtCountsForAModelUnderEitherName(t *testing.T) {
+	tracker := NewTracker(config.BudgetsConfig{DefaultPeriod: "daily", Org: &config.BudgetLevelConfig{Limit: 100, PerModel: map[string]float64{"m": 10}}})
+	inDoubt := Spend{Total: 9, Models: map[string]float64{"openai/m": 5, "m": 4}}
+	tracker.SeedDoubt(1, "daily", "org", "", time.Now().UTC(), inDoubt)
+	if _, models := tracker.GetSpend("org", ""); models["m"] != 9 {
+		t.Errorf("the model counts %v, want 9", models)
+	}
+	tracker.LowerDoubt(1, func(string, string) Spend { return inDoubt }, true)
+	if _, models := tracker.GetSpend("org", ""); models["m"] != 0 {
+		t.Errorf("the model counts %v once all of it counted twice, want 0", models)
 	}
 }

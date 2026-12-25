@@ -654,20 +654,24 @@ func TestWhichSpooledLogsTheWebhookMayHave(t *testing.T) {
 				t.Cleanup(srv.Close)
 				url = srv.URL
 			}
-			bothSpools(t, func(t *testing.T, store logspool.Spool) {
-				f := spooledFlusher(t, url, store, 100)
-				spoolLogs(t, f, "never sent")
-				f.Enqueue(spoolRecord("sent"))
-				for range maxFlushRetries + 1 {
-					f.flush()
-				}
-				if n := pending(t, store); n != 2 {
-					t.Fatalf("%d batches wait", n)
-				}
-				if may := uncertain(t, store) == 1; may != tc.may {
-					t.Errorf("the webhook may have it: %v, want %v", may, tc.may)
-				}
-			})
+			for _, late := range []bool{false, true} { // the late cost of a request
+				bothSpools(t, func(t *testing.T, store logspool.Spool) {
+					f := spooledFlusher(t, url, store, 100)
+					spoolLogs(t, f, "never sent")
+					sent := spoolRecord("sent")
+					sent.SettlesRequest = late
+					f.Enqueue(sent)
+					for range maxFlushRetries + 1 {
+						f.flush()
+					}
+					if n := pending(t, store); n != 2 {
+						t.Fatalf("%d batches wait", n)
+					}
+					if may := uncertain(t, store) == 1; may != tc.may {
+						t.Errorf("late cost %v: the webhook may have it: %v, want %v", late, may, tc.may)
+					}
+				})
+			}
 		})
 	}
 }

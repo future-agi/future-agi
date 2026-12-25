@@ -2,7 +2,6 @@ package main
 
 import (
 	"maps"
-	"math/rand/v2"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -96,10 +95,6 @@ func (d *doubts) begin(q spendQuery, start time.Time, recorded, merged *tenant.S
 		seed.orgs[org] = names
 	}
 	d.mu.Lock()
-	if d.last == 0 {
-		// Other gateways number their seeds too (budget.SharedDoubts).
-		d.last = rand.Uint64() >> 1
-	}
 	d.last++
 	id := d.last
 	if d.seeds == nil {
@@ -274,13 +269,13 @@ func (d *doubts) addAfter(period, org string, spend *tenant.OrgSpendSummary) {
 // not settled. With seeded the budgets have the seed. One that is settled then is
 // forgotten, but for those of all orgs: an org whose settings come late is seeded
 // with its summary at any time.
-func (d *doubts) known(id uint64, seeded bool) (period string, twice map[string]nameSpend, open map[string]bool) {
+func (d *doubts) known(id uint64, seeded bool) (twice map[string]nameSpend, open map[string]bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	twice, open = map[string]nameSpend{}, map[string]bool{}
 	seed := d.seeds[id]
 	if seed == nil {
-		return "", twice, open
+		return twice, open
 	}
 	seed.seeded = seed.seeded || seeded
 	for org, names := range seed.twice {
@@ -292,5 +287,5 @@ func (d *doubts) known(id uint64, seeded bool) (period string, twice map[string]
 	if len(open) == 0 && seed.seeded && seed.oneOrg {
 		delete(d.seeds, id)
 	}
-	return seed.period, twice, open
+	return twice, open
 }

@@ -1272,7 +1272,7 @@ func (s *spendSeeder) seedPeriod(attempt int, l *seedRetryLog) error {
 		return errSpendOfAnotherPeriod
 	}
 	late := seedSummary(s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore, period, summary)
-	s.seededInDoubt(summary, "")
+	s.seededInDoubt(summary)
 	s.periodSeeded(period, summary, late)
 	l.succeeded(attempt, len(summary.Orgs))
 	return nil
@@ -1690,27 +1690,9 @@ func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstat
 		PerTeam:    orgSpend.PerTeam,
 		PerTag:     orgSpend.PerTag,
 	})
-	if redisBudgetStore == nil {
-		return
-	}
-	if all := summary.Orgs[orgID]; summary.Sure != nil && all.TotalSpend != orgSpend.TotalSpend {
-		seedRedisDoubt(redisBudgetStore, period, orgID, summary.Doubt, orgSpend, all)
-	}
-	seedRedisSpend(redisBudgetStore.SeedSpend, period, orgID, orgSpend)
-}
-
-// seedRedisDoubt seeds the levels of an org's spend in Redis that are not there yet
-// with all, which has the logs in doubt, and sure is without them.
-func seedRedisDoubt(store *redisstate.BudgetStore, period, orgID string, doubt uint64, sure, all tenant.OrgSpendSummary) {
-	now := time.Now().UTC()
-	store.SeedDoubt(orgID, "org", "", period, now, budgetpkg.DoubtInNew, doubt,
-		budgetpkg.Spend{Total: sure.TotalSpend, Models: sure.PerModel}, budgetpkg.Spend{Total: all.TotalSpend, Models: all.PerModel})
-	sures := spendLevels(sure)
-	for level, names := range spendLevels(all) {
-		for name, spend := range names {
-			store.SeedDoubt(orgID, level, budgetplugin.RedisLevelKey(name), period, now, budgetpkg.DoubtInNew, doubt,
-				budgetpkg.Spend{Total: sures[level][name]}, budgetpkg.Spend{Total: spend})
-		}
+	if redisBudgetStore != nil {
+		// With the logs in doubt, which no other counter there may have. They stay in it.
+		seedRedisSpend(redisBudgetStore.SeedSpend, period, orgID, summary.Orgs[orgID])
 	}
 }
 
@@ -1740,12 +1722,11 @@ func spendLevels(spend tenant.OrgSpendSummary) map[string]map[string]float64 {
 func seedNodeTracker(tracker *budgetpkg.Tracker, period string, summary *tenant.SpendSummary) {
 	node := nodeSpend(summary.Certain())
 	if summary.Sure != nil {
-		all, now, sures := nodeSpend(summary), time.Now().UTC(), spendLevels(node)
-		tracker.SeedDoubt(summary.Doubt, period, "org", "", now,
-			budgetpkg.Spend{Total: node.TotalSpend, Models: node.PerModel}, budgetpkg.Spend{Total: all.TotalSpend, Models: all.PerModel})
+		all, now := nodeSpend(summary), time.Now().UTC()
+		tracker.SeedDoubt(summary.Doubt, period, "org", "", now, budgetpkg.Spend{Total: all.TotalSpend, Models: all.PerModel})
 		for level, spends := range spendLevels(all) {
 			for name, spend := range spends {
-				tracker.SeedDoubt(summary.Doubt, period, level, name, now, budgetpkg.Spend{Total: sures[level][name]}, budgetpkg.Spend{Total: spend})
+				tracker.SeedDoubt(summary.Doubt, period, level, name, now, budgetpkg.Spend{Total: spend})
 			}
 		}
 	}

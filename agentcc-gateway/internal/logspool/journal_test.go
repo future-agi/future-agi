@@ -273,3 +273,21 @@ func TestARecoveryThatMakesRoomSaysWhatItDropped(t *testing.T) {
 		t.Fatalf("recovered %+v, %v; want 3 logs, and the batches that went for them", recovered, err)
 	}
 }
+
+// A request and its late cost have one request id. When each comes back in a batch of
+// its own, neither replaces the other.
+func TestARequestAndItsLateCostComeBackInABatchEach(t *testing.T) {
+	path := t.TempDir()
+	s, _ := openSpool(t, t.TempDir(), 64<<20)
+	j := openJournal(t, path, 64<<20)
+	pad := strings.Repeat("x", MaxBatchBytes*2/3)
+	j.Add("req-1", []byte(`{"request_id":"req-1","pad":"`+pad+`"}`))
+	j.Add("req-1/settles", []byte(`{"request_id":"req-1","settles_request":true,"pad":"`+pad+`"}`))
+	j.Flush(context.Background())
+	if n := recoverTo(t, openJournal(t, path, 64<<20), s); n != 2 {
+		t.Fatalf("%d logs came back, want 2", n)
+	}
+	if batches, err := s.Oldest(context.Background(), 10); err != nil || len(batches) != 2 {
+		t.Errorf("%d batches wait (%v), want 2", len(batches), err)
+	}
+}

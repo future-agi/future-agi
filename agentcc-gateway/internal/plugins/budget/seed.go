@@ -143,7 +143,7 @@ func (r *StartupRestore) claimWithPeriodWithRestoreState(orgID string) (string, 
 		r.pending = nil
 	}
 	budgets := orgCfg.Budgets
-	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }, true
+	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend, spend) }, true
 }
 
 // OrgBudgetPeriods returns the distinct canonical periods configured on an
@@ -187,19 +187,19 @@ func orgBudgetPeriods(budgets *tenant.BudgetsConfig, blocking bool) []string {
 }
 
 // SeedOrgFromSummary applies a current-period spend summary as a floor on the
-// org's matching in-memory and Redis budget counters. Logs in doubt go into a counter
-// in Redis that has not counted more itself: this gateway runs, and so did the counter.
+// org's matching in-memory and Redis budget counters. Logs in doubt count in memory
+// only, where they can be taken back.
 func (p *Plugin) SeedOrgFromSummary(orgID string, summary *tenant.SpendSummary) bool {
-	return p.seedOrgFrom(orgID, summary, budgetpkg.DoubtInBehind)
+	return p.seedOrgFrom(orgID, summary, false)
 }
 
-// SeedOrgAtStart is SeedOrgFromSummary for a gateway that starts. The logs in doubt
-// can be calls that no counter in Redis has, so they go into each.
+// SeedOrgAtStart is SeedOrgFromSummary for a gateway that starts: logs in doubt can be
+// calls that no counter in Redis has, so they are in the floor there, and stay.
 func (p *Plugin) SeedOrgAtStart(orgID string, summary *tenant.SpendSummary) bool {
-	return p.seedOrgFrom(orgID, summary, budgetpkg.DoubtInAny)
+	return p.seedOrgFrom(orgID, summary, true)
 }
 
-func (p *Plugin) seedOrgFrom(orgID string, summary *tenant.SpendSummary, in budgetpkg.DoubtIn) bool {
+func (p *Plugin) seedOrgFrom(orgID string, summary *tenant.SpendSummary, starts bool) bool {
 	if summary == nil || p.tenantStore == nil || orgID == "" {
 		return false
 	}
@@ -215,8 +215,12 @@ func (p *Plugin) seedOrgFrom(orgID string, summary *tenant.SpendSummary, in budg
 		return false
 	}
 	p.SeedDoubt(orgID, summary)
-	p.seedSharedDoubt(orgID, orgCfg.Budgets, summary, now, in)
-	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, summary.Certain().Orgs[orgID])
+	spend := summary.Certain().Orgs[orgID]
+	shared := spend
+	if starts {
+		shared = summary.Orgs[orgID]
+	}
+	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, spend, shared)
 	return true
 }
 
@@ -270,7 +274,9 @@ func sameRestoreBudgets(a, b *tenant.BudgetsConfig) bool {
 	return maps.EqualFunc(a.Users, b.Users, sameLevel) && maps.EqualFunc(a.Keys, b.Keys, sameLevel)
 }
 
-func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary) {
+// seedOrgSpend applies spend as a floor on the org's counters in memory, and shared on
+// those in Redis.
+func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summaryPeriod string, now time.Time, spend, shared tenant.OrgSpendSummary) {
 	if budgets == nil || !budgets.Enabled {
 		return
 	}
@@ -281,48 +287,45 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 	if current := p.tenantStore.Get(orgID); current == nil || !sameRestoreBudgets(budgets, current.Budgets) {
 		return
 	}
-	seeder, _ := p.redisBudget.(spendSeeder)
 	// Use the time validated by CurrentAt for both ledgers, even if the
 	// window rolls over between checking the period and writing the floor.
-	summaryPeriod = budgetpkg.CanonicalPeriod(summaryPeriod)
-	seed := func(level, key, period string, limit, spend float64, models map[string]float64) {
-		period = restorePeriod(budgets, period)
-		if budgetpkg.CanonicalPeriod(period) != summaryPeriod {
-			return
-		}
+	eachBudgetSpend(budgets, summaryPeriod, spend, func(level, key, period string, limit, total float64, models map[string]float64) {
 		if limit > 0 {
-			seedCounter(hc.getOrCreateCounter(level, key), period, now, spend, models)
+			seedCounter(hc.getOrCreateCounter(level, key), period, now, total, models)
 		}
-		if seeder != nil {
-			seeder.SeedSpendFloorAt(orgID, level, redisKeyPart(key), period, now, spend, models)
-		}
+	})
+	if seeder, ok := p.redisBudget.(spendSeeder); ok {
+		eachBudgetSpend(budgets, summaryPeriod, shared, func(level, key, period string, _, total float64, models map[string]float64) {
+			seeder.SeedSpendFloorAt(orgID, level, redisKeyPart(key), period, now, total, models)
+		})
 	}
 
+	slog.Info("org spend seeded", "org_id", orgID, "total", spend.TotalSpend)
+}
+
+// eachBudgetSpend calls seed with the spend of each of the org's budgets that count
+// over period.
+func eachBudgetSpend(budgets *tenant.BudgetsConfig, period string, spend tenant.OrgSpendSummary, seed func(level, key, period string, limit, total float64, models map[string]float64)) {
+	period = budgetpkg.CanonicalPeriod(period)
+	each := func(level, key, own string, limit, total float64, models map[string]float64) {
+		if own = restorePeriod(budgets, own); budgetpkg.CanonicalPeriod(own) == period {
+			seed(level, key, own, limit, total, models)
+		}
+	}
 	if budgets.OrgLimit > 0 {
-		seed("org", "", budgets.OrgPeriod, budgets.OrgLimit, summary.TotalSpend, summary.PerModel)
+		each("org", "", budgets.OrgPeriod, budgets.OrgLimit, spend.TotalSpend, spend.PerModel)
 	}
-	for key, lc := range budgets.Keys {
-		if spend, ok := summary.PerKey[key]; lc != nil && ok {
-			seed("key", key, lc.Period, lc.Limit, spend, nil)
+	for _, l := range []struct {
+		level   string
+		budgets map[string]*tenant.BudgetLevelConfig
+		spends  map[string]float64
+	}{{"key", budgets.Keys, spend.PerKey}, {"user", budgets.Users, spend.PerUser}, {"team", budgets.Teams, spend.PerTeam}, {"tag", budgets.Tags, spend.PerTag}} {
+		for key, lc := range l.budgets {
+			if total, ok := l.spends[key]; lc != nil && ok {
+				each(l.level, key, lc.Period, lc.Limit, total, nil)
+			}
 		}
 	}
-	for user, lc := range budgets.Users {
-		if spend, ok := summary.PerUser[user]; lc != nil && ok {
-			seed("user", user, lc.Period, lc.Limit, spend, nil)
-		}
-	}
-	for team, lc := range budgets.Teams {
-		if spend, ok := summary.PerTeam[team]; lc != nil && ok {
-			seed("team", team, lc.Period, lc.Limit, spend, nil)
-		}
-	}
-	for tag, lc := range budgets.Tags {
-		if spend, ok := summary.PerTag[tag]; lc != nil && ok {
-			seed("tag", tag, lc.Period, lc.Limit, spend, nil)
-		}
-	}
-
-	slog.Info("org spend seeded", "org_id", orgID, "total", summary.TotalSpend)
 }
 
 // SeedOrgSpend initialises the per-org hierarchy counters from historical
