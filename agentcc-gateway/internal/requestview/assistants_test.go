@@ -36,6 +36,8 @@ func TestAssistants_ReadEveryText(t *testing.T) {
 		{"assistant", Assistant([]byte(`{"model":"gpt-4o","name":"n","description":"d","instructions":"be kind"}`)), []string{"system: be kind"}},
 		{"thread", Thread([]byte(`{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"text","text":"a"},{"type":"image_file","image_file":{"file_id":"f"}},{"type":"text","text":"b"}]}]}`)),
 			[]string{"user: hi", "assistant: a\nb"}},
+		{"thread, text of an image", Thread([]byte(`{"messages":[{"role":"user","content":[{"type":"image_file","image_file":{"file_id":"f"},"text":"a"},{"type":"image_file","text":{"n":1}},{"type":"text","text":"b"}]}]}`)),
+			[]string{"user: a\nb"}},
 		{"message", ThreadMessage([]byte(`{"role":"user","content":"ssn"}`)), []string{"user: ssn"}},
 		{"run", Run([]byte(`{"assistant_id":"a","instructions":"i","additional_instructions":"j","additional_messages":[{"role":"user","content":"k"}]}`)),
 			[]string{"system: i", "system: j", "user: k"}},

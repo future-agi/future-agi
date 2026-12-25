@@ -13,7 +13,7 @@ import (
 // A field that a view reads and its shape does not name fails here.
 func TestOneKeyKeepsWhatTheViewReads(t *testing.T) {
 	const items = `{"instructions":"s","input":[
-		{"type":"message","role":"user","content":[{"type":"input_text","text":"s"},{"type":"refusal","refusal":"s"},{"type":"new_part","title":"s","lines":["s"],"more":{"text":"s"}}]},
+		{"type":"message","role":"user","content":[{"type":"input_text","text":"s"},{"type":"refusal","refusal":"s"},{"type":"input_image","image_url":"u","text":"s"},{"type":"input_file","file_id":"f","text":"s"},{"type":"input_audio","text":"s"},{"type":"new_part","title":"s","lines":["s"],"more":{"text":"s"}}]},
 		{"role":"user","content":"s"},
 		{"type":"function_call","call_id":"c1","name":"f","arguments":"s"},{"type":"function_call_output","call_id":"c1","output":"s"},
 		{"type":"custom_tool_call","call_id":"c2","name":"g","input":"s"},{"type":"custom_tool_call_output","call_id":"c2","output":[{"type":"input_text","text":"s"}]},
@@ -25,7 +25,7 @@ func TestOneKeyKeepsWhatTheViewReads(t *testing.T) {
 		{"type":"new_item","text":"s","title":"s","stdout":"s","stderr":"s","logs":"s","lines":"s","content":"s","output":"s","payload":{"text":"s"}}],
 		"prompt":{"id":"p","variables":{"a":"s","b":{"type":"input_text","text":"s"}}},
 		"tools":[{"type":"function","name":"s","description":"s","parameters":{}},{"type":"function","function":{"name":"s","description":"s"}},{"type":"mcp","server_label":"s"}]}`
-	const message = `{"role":"user","content":[{"type":"text","text":"s"},{"type":"new","title":"s"}]}`
+	const message = `{"role":"user","content":[{"type":"text","text":"s"},{"type":"image_url","image_url":{"url":"u"},"text":"s"},{"type":"image_file","text":"s"},{"type":"new","title":"s"}]}`
 	const more = `"instructions":"s","additional_instructions":"s","additional_messages":[` + message + `],"tools":[{"type":"function","function":{"name":"s","description":"s"}}]`
 	for _, tc := range []struct {
 		name   string

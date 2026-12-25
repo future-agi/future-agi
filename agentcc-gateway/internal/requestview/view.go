@@ -493,6 +493,12 @@ func (d *doc) pickText(m *message, raw json.RawMessage, at path) {
 	w.pick(raw)
 }
 
+// mediaText adds to m the text field of o, an image, file or audio part at at.
+func (d *doc) mediaText(m *message, o map[string]json.RawMessage, at path) {
+	w := &walk{d: d, m: m, root: at, steps: []step{{key: "text", isKey: true}}}
+	w.member("text", o["text"], len(at)+1)
+}
+
 // walk is pickText's walk from root: where it is below root (steps), kept
 // as keys and indices and made a path only for a text it reads.
 type walk struct {
