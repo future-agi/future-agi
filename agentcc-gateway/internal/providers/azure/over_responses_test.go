@@ -33,8 +33,9 @@ type azureResource struct {
 	// responsesStatus and responsesError are another answer of the Responses API.
 	responsesStatus int
 	responsesError  string
-	cut             bool // the stream of the Responses API ends in the middle
-	hang            bool // the Responses API does not answer
+	refuseModel     string // what chat completions say to every request
+	cut             bool   // the stream of the Responses API ends in the middle
+	hang            bool   // the Responses API does not answer
 
 	mu        sync.Mutex
 	calls     []string // "chat" or "responses", in their order
@@ -100,6 +101,10 @@ func (a *azureResource) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(raw, &req)
 	if a.missing {
 		fail(http.StatusNotFound, "The API deployment for this resource does not exist.")
+		return
+	}
+	if a.refuseModel != "" {
+		fail(http.StatusBadRequest, a.refuseModel)
 		return
 	}
 	if message := a.refuse(req.Effort); message != "" && len(req.Tools) > 0 {
@@ -241,6 +246,59 @@ func TestToolsOfADeploymentNamedAsItsModel(t *testing.T) {
 					t.Errorf("the effort sent is %q, want %q", effort, tc.effort)
 				}
 			})
+		})
+	}
+}
+
+// A model that Azure does not serve on chat completions gets every request over the
+// Responses API: at once with the model's name, and after Azure's refusal with any other.
+func TestAModelThatIsNotOnChatCompletions(t *testing.T) {
+	plain := func(deployment string) *models.ChatCompletionRequest {
+		req := toolRequest(deployment, "")
+		req.Tools = nil
+		return req
+	}
+	for _, refusal := range []string{
+		"The chatCompletion operation does not work with the specified model, gpt-5-pro. Please choose different model and try again.",
+		"This model is only supported in v1/responses and not in v1/chat/completions.",
+	} {
+		eachWay(t, func(t *testing.T, stream bool) {
+			a := &azureResource{refuse: always, refuseModel: refusal}
+			p := newResource(t, a)
+			for _, step := range []struct{ deployment, calls string }{
+				{"gpt-5-pro", "responses"},
+				{"azure/gpt-5.1-codex-mini", "responses"},
+				{"slow-thinker", "chat responses"},
+				{"slow-thinker", "responses"},
+			} {
+				if got := ask(t, p, plain(step.deployment), stream); got != calledTool {
+					t.Errorf("%s: %s", step.deployment, got)
+				}
+				if calls := a.took(t); calls != step.calls {
+					t.Errorf("%s: calls %q, want %q", step.deployment, calls, step.calls)
+				}
+			}
+			if a.responses["model"] != "slow-thinker" || a.responses["tools"] != nil {
+				t.Errorf("sent %v", a.responses)
+			}
+
+			// A model with neither API, for embeddings say, keeps its refusal, and is
+			// asked twice only once.
+			a = &azureResource{refuse: always, refuseModel: refusal, responsesStatus: 400,
+				responsesError: `{"error":{"code":"OperationNotSupported","message":"The responses operation does not work with the specified model, embed. Please choose different model and try again."}}`}
+			p = newResource(t, a)
+			if got := ask(t, p, plain("embed"), stream); !strings.Contains(got, refusal) || a.took(t) != "chat responses" {
+				t.Errorf("the first request: %s", got)
+			}
+			if got := ask(t, p, plain("embed"), stream); !strings.Contains(got, refusal) || a.took(t) != "chat" {
+				t.Errorf("the next request: %s", got)
+			}
+			if got := ask(t, p, plain("gpt-5-pro"), stream); !strings.Contains(got, refusal) || a.took(t) != "responses chat" {
+				t.Errorf("a resource without the Responses API: %s", got)
+			}
+			if ask(t, p, plain("gpt-5-pro"), stream); a.took(t) != "chat" {
+				t.Error("a resource without the Responses API is asked for it again at once")
+			}
 		})
 	}
 }

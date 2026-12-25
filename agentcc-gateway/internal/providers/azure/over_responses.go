@@ -25,7 +25,8 @@ import (
 // A deployment has any name that its owner gave it. One with a model's name goes by
 // the table. For every other one Azure's own refusal says it: the request that it
 // refused has run nothing, so it is sent once more over the Responses API, and the
-// deployment is remembered.
+// deployment is remembered. The same goes for every request to a model that chat
+// completions do not serve (openai.NotOnChat).
 
 const (
 	// learnedFor is how long a deployment is remembered. Its owner can put another
@@ -172,21 +173,27 @@ func (p *Provider) onEitherEndpoint(ctx context.Context, req *models.ChatComplet
 		// A resource without the Responses API can have an older model behind this
 		// name, or there is no such deployment on either endpoint.
 		onChat := send(models.NextRequest(ctx), false)
-		if lacksResponses(err) && (onChat == nil || refusesTools(onChat)) {
+		if lacksResponses(err) && (onChat == nil || refusesTools(onChat) || refusesModel(onChat)) {
 			p.tools.add(deployment, openai.ToolsOnChat, true)
 		}
 		return onChat
 	}
 	refusal := send(ctx, false)
-	if !refusesTools(refusal) || !openai.HasFunctionTool(req) || p.tools.get(deployment).noResponses {
+	shown := openai.ToolRouteRefusing(req)
+	switch {
+	case p.tools.get(deployment).noResponses:
+		return refusal
+	case refusesModel(refusal):
+		shown = openai.NotOnChat
+	case !refusesTools(refusal) || !openai.HasFunctionTool(req):
 		return refusal
 	}
 	err := send(models.NextRequest(ctx), true)
 	switch {
 	case err == nil:
-		p.tools.add(deployment, openai.ToolRouteRefusing(req), false)
+		p.tools.add(deployment, shown, false)
 	case lacksResponses(err):
-		p.tools.add(deployment, openai.ToolRouteRefusing(req), true)
+		p.tools.add(deployment, shown, true)
 		return refusal // it says what Azure has against the request
 	case noDeployment(err):
 		return refusal
@@ -212,6 +219,19 @@ func refusesTools(err error) bool {
 	}
 	msg := strings.ToLower(e.Message)
 	return strings.Contains(msg, "function tools") && strings.Contains(msg, "not supported") && strings.Contains(msg, "/v1/responses")
+}
+
+// refusesModel reports whether err is a refusal of the deployment's model on chat
+// completions: Azure's own words for any operation that a model does not have, or
+// OpenAI's, which name the Responses API.
+func refusesModel(err error) bool {
+	e := answered(err)
+	if e == nil || e.ProviderStatus != http.StatusBadRequest && e.ProviderStatus != http.StatusNotFound {
+		return false
+	}
+	msg := strings.ToLower(e.Message)
+	return strings.Contains(msg, "does not work with the specified model") ||
+		strings.Contains(msg, "only supported in v1/responses")
 }
 
 // noDeployment reports whether err says that there is no such deployment. For some
