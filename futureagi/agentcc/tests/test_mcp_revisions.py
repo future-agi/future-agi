@@ -541,3 +541,82 @@ def test_revision_list_view_falls_back_on_transport_and_non_json_errors(exc):
     assert response.status_code == 200
     assert response.data["result"]["gateway_synced"] is False
     assert [item["id"] for item in response.data["result"]["revisions"]] == [stored.pk]
+
+
+def test_pull_calls_gateway_outside_org_lock_and_preserves_concurrent_pin():
+    org, _ = _make_org_and_user("rev-pull-lock")
+    cfg = _seed_mcp_config(org, pins={})
+    cfg.mcp["servers"]["srv-2"] = {"url": "https://srv-2.example/mcp"}
+    cfg.save(update_fields=["mcp"])
+
+    events: list[str] = []
+    lock_held = False
+    orig_lock = mcp_revisions.org_config_writer.lock_org
+
+    def tracked_lock(org_id):
+        nonlocal lock_held
+        events.append("lock_org")
+        lock_held = True
+        return orig_lock(org_id)
+
+    def slow_list_revisions(_org_id):
+        assert not lock_held, "list_revisions must run before lock_org"
+        events.append("list_revisions")
+        return []
+
+    def slow_list_tools(_org_id):
+        assert not lock_held, "list_tools must run before lock_org"
+        events.append("list_tools")
+        # Simulate a concurrent config save pinning srv-2 while gateway I/O runs.
+        with (
+            patch("agentcc.services.config_push.validate_org_config"),
+            patch("agentcc.services.config_push.push_org_config", return_value=True),
+        ):
+            mcp_revisions.write_config_version_with(
+                org,
+                lambda c: mcp_revisions.set_pins(
+                    c.mcp,
+                    {**mcp_revisions.pins_of(c.mcp), "srv-2/concurrent": "c" * 64},
+                ),
+                description="Concurrent pin save",
+            )
+        events.append("concurrent_save_done")
+        return [
+            {
+                "server_id": "srv-1",
+                "upstream_name": "search",
+                "revision": "a" * 64,
+                "quarantined": False,
+            }
+        ]
+
+    def tracked_push(_org_id, _config):
+        events.append("push_org_config")
+        return True
+
+    with (
+        patch.object(
+            mcp_revisions.org_config_writer, "lock_org", side_effect=tracked_lock
+        ),
+        patch.object(
+            gateway_revisions, "list_revisions", side_effect=slow_list_revisions
+        ),
+        patch.object(gateway_revisions, "list_tools", side_effect=slow_list_tools),
+        patch("agentcc.services.config_push.validate_org_config"),
+        patch(
+            "agentcc.services.config_push.push_org_config", side_effect=tracked_push
+        ),
+    ):
+        summary = mcp_revisions.pull(org, baseline=True)
+
+    assert summary["baselined"] == ["srv-1"]
+    assert summary["gateway_synced"] is True
+    assert events.index("list_revisions") < events.index("lock_org")
+    assert events.index("list_tools") < events.index("lock_org")
+    assert events.index("concurrent_save_done") < events.index("push_org_config")
+    assert events[-1] == "push_org_config"
+
+    active = mcp_revisions._active_mcp(org)
+    pins = mcp_revisions.pins_of(active)
+    assert pins["srv-1/search"] == "a" * 64
+    assert pins["srv-2/concurrent"] == "c" * 64
