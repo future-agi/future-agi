@@ -11,8 +11,8 @@ vi.stubGlobal("localStorage", {
   setItem: (key, value) => storedValues.set(key, String(value)),
 });
 
-const { getMock, gridState, routeState, storeState, validated } = vi.hoisted(
-  () => {
+const { getMock, gridState, navigateMock, routeState, storeState, validated } =
+  vi.hoisted(() => {
     const validated = [
       {
         column_id: "created_at",
@@ -28,6 +28,7 @@ const { getMock, gridState, routeState, storeState, validated } = vi.hoisted(
     ];
     return {
       getMock: vi.fn(),
+      navigateMock: vi.fn(),
       gridState: { props: null, api: null },
       routeState: { observeId: "proj-1" },
       validated,
@@ -45,8 +46,7 @@ const { getMock, gridState, routeState, storeState, validated } = vi.hoisted(
         setFilters: vi.fn(),
       },
     };
-  },
-);
+  });
 
 vi.mock("ag-grid-react", async () => {
   const ReactModule = await import("react");
@@ -108,11 +108,21 @@ vi.mock("../../LLMTracing/common", () => ({
 vi.mock("src/sections/project-detail/CompareDrawer/NoRowsOverlay", () => ({
   default: (content) => content,
 }));
-vi.mock("react-router", async (importOriginal) => ({
-  ...(await importOriginal()),
-  useNavigate: () => vi.fn(),
-  useParams: () => ({ observeId: routeState.observeId }),
-}));
+vi.mock("react-router", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    // Record each call, then let the real router move.
+    useNavigate: () => {
+      const navigate = actual.useNavigate();
+      return (...args) => {
+        navigateMock(...args);
+        return navigate(...args);
+      };
+    },
+    useParams: () => ({ observeId: routeState.observeId }),
+  };
+});
 vi.mock("src/utils/axios", () => ({
   readQuery: (...args) => getMock(...args),
   default: { get: (...args) => getMock(...args) },
@@ -326,18 +336,95 @@ const emptyCheckpoints = (prefix) =>
     ]),
   );
 
-describe("UsersGrid deterministic pagination", () => {
-  beforeEach(() => {
-    getMock.mockReset();
-    gridState.props = null;
-    gridState.api = null;
-    routeState.observeId = "proj-1";
-    storeState.searchQuery = "";
-    storeState.filters = validated;
-    storeState.columns = [];
-    storeState.clearSelection.mockReset();
-    localStorage.clear();
+const resetGridTestState = () => {
+  getMock.mockReset();
+  navigateMock.mockReset();
+  window.history.replaceState(null, "", "/dashboard/users");
+  gridState.props = null;
+  gridState.api = null;
+  routeState.observeId = "proj-1";
+  storeState.searchQuery = "";
+  storeState.filters = validated;
+  storeState.columns = [];
+  storeState.clearSelection.mockReset();
+  localStorage.clear();
+};
+
+describe("UsersGrid row click opens user detail with the list window", () => {
+  const octWindow = JSON.stringify({
+    dateFilter: ["2026-10-01 00:00:00", "2026-10-31 23:59:59"],
+    dateOption: "Custom",
   });
+  const novWindow = JSON.stringify({
+    dateFilter: ["2026-11-01 00:00:00", "2026-11-30 23:59:59"],
+    dateOption: "Custom",
+  });
+  const listUrl = (dateWindow) =>
+    `/dashboard/users?${new URLSearchParams({ userDateFilter: dateWindow })}`;
+  const clickRow = (handler, colId = "last_active") =>
+    act(() => {
+      handler({ colDef: { colId }, data: { user_id: "u 1" } });
+    });
+  const navigatedParams = () =>
+    new URLSearchParams(navigateMock.mock.calls[0][0].split("?")[1]);
+
+  beforeEach(() => {
+    resetGridTestState();
+    getMock.mockResolvedValue(usersResponse());
+  });
+
+  it("navigates to the detail page with the list's date window", async () => {
+    window.history.replaceState(null, "", listUrl(octWindow));
+    renderGrid();
+
+    clickRow(gridState.props.onCellClicked);
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/dashboard/users/u%201"),
+    );
+    const current = new URLSearchParams(window.location.search);
+    expect(current.get("userTab")).toBe("sessions");
+    expect(current.get("sessionDateFilter")).toBe(octWindow);
+    expect(current.get("primaryTraceDateFilter")).toBe(octWindow);
+  });
+
+  it("forwards the default Past 7D window when none is in the URL", () => {
+    renderGrid();
+
+    clickRow(gridState.props.onCellClicked);
+
+    const params = navigatedParams();
+    expect(JSON.parse(params.get("sessionDateFilter")).dateOption).toBe("7D");
+    expect(params.get("primaryTraceDateFilter")).toBe(
+      params.get("sessionDateFilter"),
+    );
+  });
+
+  it("reads the window at click time from the first-render handler", () => {
+    window.history.replaceState(null, "", listUrl(octWindow));
+    renderGrid();
+    const handler = gridState.props.onCellClicked;
+
+    act(() => {
+      window.history.pushState(null, "", listUrl(novWindow));
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    clickRow(handler);
+
+    expect(navigatedParams().get("sessionDateFilter")).toBe(novWindow);
+  });
+
+  it("does not navigate from the actions column", () => {
+    renderGrid();
+
+    clickRow(gridState.props.onCellClicked, "actions");
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("UsersGrid deterministic pagination", () => {
+  beforeEach(resetGridTestState);
 
   it("uses project and end-user identity for cross-project AG Grid rows", () => {
     renderGrid();
