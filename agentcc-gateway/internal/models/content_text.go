@@ -11,68 +11,63 @@ import (
 // every part in one way (contentWalk), so what one check reads is what another
 // one reads and what a rewrite changes.
 
-// partType is how the parts of a type are read.
-type partType struct {
-	// fields are the fields that hold the part's text: nil for every text
-	// field at any depth.
-	fields []string
-	// media says that the part holds an image, audio, a video or a file. No
-	// check reads its data, link or name.
-	media bool
-}
-
-var (
-	textPart  = partType{fields: []string{"text"}}
-	mediaPart = partType{fields: []string{"text"}, media: true}
-
-	// partTypes are the types the gateway knows. Text in a part of another
-	// type, or of none, is read wherever the provider may read it.
-	partTypes = map[string]partType{
-		"text": textPart, "input_text": textPart, "output_text": textPart, "summary_text": textPart,
-		"refusal": {fields: []string{"refusal", "text"}},
-
-		"thinking": textPart, "redacted_thinking": textPart, "reasoning": textPart,
-
-		"image": mediaPart, "image_url": mediaPart, "image_file": mediaPart, "input_image": mediaPart, "output_image": mediaPart,
-		"audio": mediaPart, "audio_url": mediaPart, "input_audio": mediaPart, "output_audio": mediaPart,
-		"video": mediaPart, "video_url": mediaPart, "input_video": mediaPart,
-		"file": mediaPart, "input_file": mediaPart,
-		"document": {media: true}, // it can also hold its text as text
+// partTypes are the types the gateway knows, with the fields that hold a part's
+// text. Text in a part of another type, or of none, is read wherever the provider
+// may read it: in every text field, at any depth. Of an image, audio, a video or
+// a file, no check reads the data, link or name.
+var partTypes = func() map[string][]string {
+	types := map[string][]string{"refusal": {"refusal", "text"}}
+	for _, name := range []string{
+		"text", "input_text", "output_text", "summary_text",
+		"thinking", "redacted_thinking", "reasoning",
+		"image", "image_url", "image_file", "input_image", "output_image",
+		"audio", "audio_url", "input_audio", "output_audio",
+		"video", "video_url", "input_video", "file", "input_file",
+	} {
+		types[name] = []string{"text"}
 	}
-)
+	return types
+}()
+
+// textTypes are the types of a part that is a text (OnlyText).
+var textTypes = []string{"text", "input_text", "output_text", "summary_text", "refusal"}
 
 // textFields are the fields that hold text the model reads in the parts, blocks
-// and items of the providers' APIs: a text, a title, and a tool's output
-// (output, content, a command's stdout and stderr, a code interpreter's logs, a
-// changed file's lines). Fields that hold ids, URLs or encoded data are not
-// among them.
-var textFields = indexed(&KeyShape{
-	Fields: []string{"text", "content", "title", "output", "stdout", "stderr", "logs", "lines"},
-})
+// and items of the providers' APIs: a text, a refusal, a title, and a tool's
+// output (output, content, a command's stdout and stderr, a code interpreter's
+// logs, a changed file's lines). Fields that hold ids, URLs or encoded data are
+// not among them.
+var textFields = []string{"text", "refusal", "content", "title", "output", "stdout", "stderr", "logs", "lines"}
 
-// Fields of ContentPartShape: those from partRefusal on hold text. In
-// textObjectShape, those from textValue on do.
+// The numbers of the fields: the type, and the first that holds text.
 const (
-	partKind    = 0 // in both
-	partRefusal = 2
-	partText    = 3
-	textValue   = 1
+	partKind  = 0 // in ContentPartShape and textObjectShape
+	partText  = 2 // in ContentPartShape
+	textValue = 1 // in textObjectShape
 )
 
-// IsTextField says whether name is a field that holds text, in any spelling a
-// parser may match to one, so that every field the provider may read as a text
-// is read.
-func IsTextField(name string) bool {
-	i, _ := textFields.field([]byte(name))
-	return i >= 0
+// TextField is the field that name spells, in any way a parser may match to one,
+// when that field holds text, else "". inText says that the object with the field
+// is, or is in, the value of a text or refusal field, and within says so of the
+// objects in this field.
+func TextField(name []byte, inText bool) (field string, within bool) {
+	shape, first := ContentPartShape, int8(partText)
+	if inText {
+		shape, first = textObjectShape, textValue
+	}
+	i, _ := shape.field(name)
+	if i < first {
+		return "", inText
+	}
+	field = shape.Fields[i]
+	return field, inText || field == "text" || field == "refusal"
 }
 
 // contentWalk finds the texts in raw, a content value that is valid JSON, and
 // calls text with where each one, a JSON string, starts and ends.
 type contentWalk struct {
-	raw   json.RawMessage
-	text  func(start, end int)
-	media bool // a part of the walk so far is or holds media
+	raw  json.RawMessage
+	text func(start, end int)
 }
 
 // walkContent walks raw. A string, or a value that is no content, has no part.
@@ -94,23 +89,32 @@ func (w *contentWalk) part(pos int) int {
 		}
 		return pos + 1
 	case '{':
-		known := partTypes[string(w.partType(pos))]
-		w.media = w.media || known.media
-		return w.object(pos, known.fields, false)
+		return w.object(pos, partTypes[w.partType(pos)], false)
 	}
 	return w.value(pos, true, false)
 }
 
-// partType is the type that the object at pos names, nil for none.
-func (w *contentWalk) partType(pos int) (typ []byte) {
-	exact := false
+// partType is the type that the object at pos names, "" for none. An object that
+// names it twice, in any spelling, has an unknown type: the provider may read
+// either.
+func (w *contentWalk) partType(pos int) string {
+	const unknown = "?"
+	typ, named := "", false
 	for pos = skipJSONWS(w.raw, pos+1); w.raw[pos] != '}'; pos = nextJSONMember(w.raw, pos) {
 		keyEnd := skipJSONString(w.raw, pos)
-		field, plain := ContentPartShape.field(jsonKeyName(w.raw[pos:keyEnd]))
+		field, _ := ContentPartShape.field(jsonKeyName(w.raw[pos:keyEnd]))
 		pos = jsonMemberValue(w.raw, keyEnd)
 		end := skipJSONValue(w.raw, pos)
-		if field == partKind && w.raw[pos] == '"' && (plain || !exact) {
-			typ, exact = jsonKeyName(w.raw[pos:end]), plain
+		if field == partKind {
+			switch {
+			case named:
+				return unknown
+			case w.raw[pos] == '"':
+				typ = string(jsonKeyName(w.raw[pos:end]))
+			case w.raw[pos] != 'n':
+				typ = unknown
+			}
+			named = true
 		}
 		pos = end
 	}
@@ -119,27 +123,18 @@ func (w *contentWalk) partType(pos int) (typ []byte) {
 
 // object walks the object at pos: the members that fields names, or with nil
 // each member. The arguments of a tool call are not text of the message. inText
-// says that the object is, or is in, the value of a text or refusal field.
+// is that of TextField.
 func (w *contentWalk) object(pos int, fields []string, inText bool) int {
-	shape, firstText := ContentPartShape, int8(partRefusal)
-	if inText {
-		shape, firstText = textObjectShape, textValue
-	}
 	for pos = skipJSONWS(w.raw, pos+1); w.raw[pos] != '}'; pos = nextJSONMember(w.raw, pos) {
 		keyEnd := skipJSONString(w.raw, pos)
 		name := jsonKeyName(w.raw[pos:keyEnd])
 		pos = jsonMemberValue(w.raw, keyEnd)
-		field, _ := shape.field(name)
-		isText := field >= firstText
-		if fields != nil && !(isText && slices.Contains(fields, shape.Fields[field])) ||
-			string(name) == "input" || string(name) == "arguments" {
+		field, within := TextField(name, inText)
+		if fields != nil && !slices.Contains(fields, field) || string(name) == "input" || string(name) == "arguments" {
 			pos = skipJSONValue(w.raw, pos)
 			continue
 		}
-		if field == partKind && w.raw[pos] == '"' {
-			w.media = w.media || partTypes[string(jsonKeyName(w.raw[pos:skipJSONString(w.raw, pos)]))].media
-		}
-		pos = w.value(pos, isText, inText || isText && field <= partText)
+		pos = w.value(pos, field != "", within)
 	}
 	return pos + 1
 }
@@ -242,67 +237,68 @@ func RewriteContent(raw json.RawMessage, rewrite func(text string) string) (cont
 	return append(out, raw[kept:]...), true
 }
 
-// WithoutMedia is raw, a message's content, without the parts that hold no text,
-// and without those that hold an image, audio, a video or a file, with their
-// text: what is left was read whole. It is the empty string when no part is left.
-func WithoutMedia(raw json.RawMessage) json.RawMessage {
-	pos := skipJSONWS(raw, 0)
-	if pos == len(raw) || raw[pos] != '[' && raw[pos] != '{' || !json.Valid(raw) {
-		return raw
-	}
+// OnlyText is raw, a message's content, with only the parts that are text:
+// strings, parts of the types in textTypes, and parts of no type that hold a
+// text. It is the empty string when no part is left.
+func OnlyText(raw json.RawMessage) json.RawMessage {
 	texts := 0
-	w := contentWalk{raw: raw, text: func(int, int) { texts++ }}
-	if raw[pos] == '{' {
-		if w.part(pos); w.media {
-			return json.RawMessage(`""`)
+	w := contentWalk{raw: raw, text: func(start, end int) {
+		if end-start > len(`""`) {
+			texts++
 		}
-		return raw
-	}
-	out := json.RawMessage{'['}
-	for pos = skipJSONWS(raw, pos+1); raw[pos] != ']'; pos = nextJSONMember(raw, pos) {
-		start := pos
-		texts, w.media = 0, false
-		if pos = w.part(pos); texts == 0 || w.media {
-			continue
+	}}
+	content := keepParts(raw, func(start, _ int) bool {
+		if raw[start] != '{' {
+			return raw[start] == '"'
 		}
-		if len(out) > 1 {
-			out = append(out, ',')
+		typ := w.partType(start)
+		if typ != "" {
+			return slices.Contains(textTypes, typ)
 		}
-		out = append(out, raw[start:pos]...)
-	}
-	if len(out) == 1 {
+		texts = 0
+		w.object(start, []string{"text"}, false)
+		return texts > 0
+	})
+	if content == nil && len(raw) > 0 {
 		return json.RawMessage(`""`)
 	}
-	return append(out, ']')
+	return content
 }
 
 // WithoutRefusals is raw, a message's content, without its refusal parts, nil
-// when no other part is left, and their texts. It is raw itself, and nil, when
-// it has none.
+// when no other part is left, and their texts.
 func WithoutRefusals(raw json.RawMessage) (content json.RawMessage, refusals []string) {
+	w := contentWalk{raw: raw}
+	content = keepParts(raw, func(start, end int) bool {
+		if raw[start] != '{' || w.partType(start) != "refusal" {
+			return true
+		}
+		text, _ := ContentText(raw[start:end])
+		refusals = append(refusals, text)
+		return false
+	})
+	return content, refusals
+}
+
+// keepParts is raw, a message's content, with the parts, from start to end in
+// raw, that keep says yes to: raw itself when it does to all, or when raw has no
+// parts, and nil when no part is left.
+func keepParts(raw json.RawMessage, keep func(start, end int) bool) json.RawMessage {
 	pos := skipJSONWS(raw, 0)
 	if pos == len(raw) || raw[pos] != '[' && raw[pos] != '{' || !json.Valid(raw) {
-		return raw, nil
-	}
-	w := contentWalk{raw: raw}
-	isRefusal := func(pos int) bool { return raw[pos] == '{' && string(w.partType(pos)) == "refusal" }
-	read := func(part json.RawMessage) {
-		text, _ := ContentText(part)
-		refusals = append(refusals, text)
+		return raw
 	}
 	if raw[pos] == '{' {
-		if !isRefusal(pos) {
-			return raw, nil
+		if keep(pos, skipJSONValue(raw, pos)) {
+			return raw
 		}
-		read(raw)
-		return nil, refusals
+		return nil
 	}
-	out := json.RawMessage{'['}
+	out, dropped := json.RawMessage{'['}, false
 	for pos = skipJSONWS(raw, pos+1); raw[pos] != ']'; pos = nextJSONMember(raw, pos) {
 		start := pos
-		pos = skipJSONValue(raw, pos)
-		if isRefusal(start) {
-			read(raw[start:pos])
+		if pos = skipJSONValue(raw, pos); !keep(start, pos) {
+			dropped = true
 			continue
 		}
 		if len(out) > 1 {
@@ -311,10 +307,10 @@ func WithoutRefusals(raw json.RawMessage) (content json.RawMessage, refusals []s
 		out = append(out, raw[start:pos]...)
 	}
 	switch {
-	case refusals == nil:
-		return raw, nil
+	case !dropped:
+		return raw
 	case len(out) == 1:
-		return nil, refusals
+		return nil
 	}
-	return append(out, ']'), refusals
+	return append(out, ']')
 }

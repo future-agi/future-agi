@@ -253,7 +253,7 @@ func (g *PIIGuardrail) checkContent(msg *models.Message, detections []Detection,
 	if rem != RemediationBlock {
 		msg.Content = remediateContent(msg.Content, text, found, rem)
 		if !g.shouldKeepNonTextParts() {
-			msg.Content = models.WithoutMedia(msg.Content)
+			msg.Content = models.OnlyText(msg.Content)
 		}
 	}
 	return append(detections, found...)

@@ -479,7 +479,7 @@ func field(o map[string]json.RawMessage, keys ...string) (json.RawMessage, strin
 	return nil, ""
 }
 
-// pickText adds to m every string under a text field (models.IsTextField) in
+// pickText adds to m every string under a text field (models.TextField) in
 // raw, at any depth, and each string of a list under one, for a block or item of a
 // type the reader does not know or does not read field by field: text the
 // provider may read is read rather than skipped. Values under "input" and
@@ -506,6 +506,9 @@ type walk struct {
 	m     *message
 	root  path
 	steps []step
+	// inText: the walk is in the value of a text or refusal field, where
+	// value holds text too (models.TextField).
+	inText bool
 }
 
 // step is one element of a path below a walk's root: a key, or an index.
@@ -573,7 +576,10 @@ func (w *walk) pick(raw json.RawMessage) {
 // string under a text field is a text, and so is each string of a list
 // under one.
 func (w *walk) member(k string, v json.RawMessage, depth int) {
-	if models.IsTextField(k) {
+	field, within := models.TextField([]byte(k), w.inText)
+	defer func(inText bool) { w.inText = inText }(w.inText)
+	w.inText = within
+	if field != "" {
 		if s, ok := asString(v); ok {
 			w.m.addText(text{at: w.at(), value: s})
 			return

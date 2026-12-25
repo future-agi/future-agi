@@ -24,7 +24,7 @@ var (
 			"input": {
 				Fields: []string{
 					"type", "role", "name", "content", "output", "outputs", "error", "input", "arguments", "code",
-					"action", "operation", "text", "title", "stdout", "stderr", "logs", "lines",
+					"action", "operation", "text", "refusal", "title", "stdout", "stderr", "logs", "lines",
 				},
 				In: map[string]*models.KeyShape{"content": partShape, "output": partShape, "outputs": partShape},
 			},

@@ -37,10 +37,10 @@ func indexed(s *KeyShape) *KeyShape {
 }
 
 // ContentPartShape is a part of a message's content: its type, its image, and
-// from partRefusal on the fields that hold text. contentWalk reads a text only
-// by a field of this shape, so each one it reads is sent once.
+// from partText on the fields that hold text. TextField finds a text only by a
+// field of this shape, so each one that is read is sent once.
 var ContentPartShape = indexed(&KeyShape{
-	Fields: append([]string{"type", "image_url", "refusal"}, textFields.Fields...),
+	Fields: append([]string{"type", "image_url"}, textFields...),
 	In: map[string]*KeyShape{
 		"image_url": {Fields: []string{"url"}}, "refusal": textObjectShape, "text": textObjectShape,
 	},
@@ -49,7 +49,7 @@ var ContentPartShape = indexed(&KeyShape{
 // textObjectShape is a text that is an object, such as {"value": "..."}: its
 // type, and from textValue on the fields that hold text.
 var textObjectShape = indexed(&KeyShape{
-	Fields: append([]string{"type", "value", "refusal"}, textFields.Fields...),
+	Fields: append([]string{"type", "value"}, textFields...),
 })
 
 // chatShape has the fields of a chat body that are read under another spelling
