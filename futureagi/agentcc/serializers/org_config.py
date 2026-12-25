@@ -2635,6 +2635,22 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
     return out
 
 
+def mcp_with_virtual_server_ids(value, stored):
+    """``value`` (an mcp section) with every virtual server's id, for
+    update-config, which does not run enforce_mcp_write. Call it under the org
+    lock with the active version's section."""
+    if not isinstance(value, dict) or value.get("virtual_servers") is None:
+        return value
+    stored = stored if isinstance(stored, dict) else {}
+    try:
+        servers = _with_virtual_server_ids(
+            value["virtual_servers"], stored.get("virtual_servers")
+        )
+    finally:
+        _ISSUED_VS_IDS.set(frozenset())
+    return {**value, "virtual_servers": servers}
+
+
 def _new_virtual_server_id() -> str:
     """vs_ plus a ULID: 48 bits of milliseconds, then 80 random bits, in
     Crockford base32. Recorded as issued by this request (_ISSUED_VS_IDS)."""

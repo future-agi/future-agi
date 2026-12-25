@@ -528,6 +528,20 @@ Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
 **Who notices:** a gateway with many large chat requests at the same time.
 **What to do:** nothing.
 
+### Calls to Bedrock with many tool results in a row are prepared faster
+
+- The gateway puts the tool results that follow each other into one message for
+  Bedrock. It now adds each result once. With 200 results of 1 KB this takes
+  11 ms instead of 535 ms. What Bedrock gets is the same.
+- Other places that join texts of a request do it in one pass, too.
+
+Proof: `TestTranslateRequest_MergesManyToolMessages`,
+`TestTranslateRequest_ManyMessagesInOneTurn`,
+`TestCompletionRequest_PromptStringOfALongList`.
+
+**Who notices:** agents that call many tools in one turn with a model on Bedrock.
+**What to do:** nothing.
+
 ### Failover and fallback models follow the provider's own status
 
 - With no status list set, a request now also moves to the next provider or
@@ -639,6 +653,20 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### All guardrail checks read a message part in one way
+
+- The checks of a chat message, and the rewrite of its text, now use the same
+  reader.
+- The gateway sends each text field once and in its documented spelling. This
+  also holds for Responses, assistants, threads and runs, and for the search in a
+  vector store. A request in the documented form is sent as before.
+
+Proof: `TestMessagePartHasOneTypeAndOneText`, `TestTextFieldsAreSentOnce`,
+`TestOneKeyKeepsWhatTheViewReads`.
+
+**Who notices:** nobody with requests in the documented form.
+**What to do:** nothing.
+
 ### The guardrails of a voice session last as long as the session
 
 - A voice session, such as one on `/deepgram/v1/listen` or
@@ -715,25 +743,42 @@ faster. A script that sent `limit` to this endpoint now gets that many
 versions, or a 400 above 100; it was ignored before. **What to do:** such a
 script must follow `next_before_version`, or leave `limit` out.
 
-### The config history names the people
+### The cost of a background response is booked when its answer is read
 
-- **Config history** shows who saved each version. A version that was put back
-  into use also shows when, by whom, and which version was in use before.
-- **Last updated** on the settings page is the time of that change too. It kept
-  the day on which the version was first saved.
-- `GET /agentcc/org-configs/` returns `created_by_name` and `last_activation`
-  (`at`, `by`, `from_version`) with each version. Owners and Admins get the
-  person's name, or the email of an account without one. Everybody else gets
-  null, and the page says "a colleague".
-- The same fact is kept in the audit log as `gateway_settings.activated`. A
-  version is not put back without that entry.
+- The first `GET /v1/responses/{id}` that finds a background response finished
+  books its cost, once, for the key that created it. This is also so when an
+  output check refuses that `GET`, and for a failed, cancelled or incomplete
+  response that has usage.
+- The cost counts in the budgets of the key, the user, the team, the tags and
+  the organization, in the period of that `GET`. After a restart, a gateway that
+  rebuilds its budgets from its own log counts it at the time of the request.
+  The strict daily model-spend cap and the run budget do not count it.
+- The request's log then shows the tokens and the cost of the answer. It stays
+  one request in the log, in the analytics and in the usage that is billed.
+- The gateway's own output has a second `request.trace` line with the same
+  `request_id` for the cost. It has `settles_request=true` and `latency_ms` 0.
+- The cost is unknown until that first `GET`. An answer that is never read
+  through the gateway is never booked, and nothing is held for it in a budget.
+- The `request.completed` webhook is sent when the response is created, so it
+  has no cost.
+- A key that pays from prepaid credit still cannot send `background: true`: 400
+  `usage_unavailable`. The message now says that the usage is known only when
+  the answer is read.
+- A response that an older gateway created, or whose final answer an older
+  gateway read first, is not booked. An older backend does not take the late
+  cost while it has the request, so the log keeps the request without one.
 
-Proof: `TestOrgConfigHistory`, `ConfigHistoryDrawer.test.jsx`,
-`OrgConfigSection.test.jsx`.
+Proof: `TestBackgroundCost_FirstReadOfTheAnswerBooksIt`,
+`TestBackgroundCost_ReadsAtTheSameTimeBookItOnce`,
+`TestBackgroundCost_CountsAgainstTheOrgsBudget`,
+`TestBackgroundCost_FinishedStreamIsNotBookedAgain`,
+`TestBackgroundCost_PrepaidCreditIsNeverCharged`,
+`agentcc/tests/test_late_request_cost.py`.
 
-**Who notices:** everyone who opens the history. A version that was put back
-into use before this release shows only who saved it: that was not kept. **What
-to do:** nothing.
+**Who notices:** organizations that send background responses on their own
+provider key: their recorded spend goes up, and a budget can now refuse requests
+because of it. **What to do:** update the backend before the gateway, and check
+that the budgets have room for this spend.
 
 ### Background responses finish, and responses continue on every replica, with Redis
 
@@ -750,6 +795,9 @@ to do:** nothing.
   the provider for it again and returns it whole, up to 10 MiB; a larger one
   answers 502. It can be read as long as the provider keeps it, and at most 24
   hours after the request. The 409 above applies to it also after a first read.
+- While Redis is at its memory limit, a `GET` of a final background answer that
+  Redis should store answers 503 `store_unavailable`, until memory is free. An
+  answer over 4 MiB is still returned.
 - Stored responses are kept in Redis only, not also in the memory of the
   gateway.
 - Responses stored before the update can still be read. An unfinished one stays
@@ -1855,6 +1903,26 @@ opt-out for a rolling upgrade from a release that cannot read `enc::`; before
 rolling back to such a release, set it and run
 `python manage.py encrypt_provider_credentials --reverse`.
 
+### The config history names the people
+
+- **Config history** shows who saved each version. A version that was put back
+  into use also shows when, by whom, and which version was in use before.
+- **Last updated** on the settings page is the time of that change too. It kept
+  the day on which the version was first saved.
+- `GET /agentcc/org-configs/` returns `created_by_name` and `last_activation`
+  (`at`, `by`, `from_version`) with each version. Owners and Admins get the
+  person's name, or the email of an account without one. Everybody else gets
+  null, and the page says "a colleague".
+- The same fact is kept in the audit log as `gateway_settings.activated`. A
+  version is not put back without that entry.
+
+Proof: `TestOrgConfigHistory`, `ConfigHistoryDrawer.test.jsx`,
+`OrgConfigSection.test.jsx`.
+
+**Who notices:** everyone who opens the history. A version that was put back
+into use before this release shows only who saved it: that was not kept. **What
+to do:** nothing.
+
 ### Response cache: a stored answer goes only to a request that asks the same
 
 - The exact cache compares the whole request. It had left out some settings,
@@ -2134,7 +2202,7 @@ held in the period it started in; other replicas do not count it in the new
 one. Other replicas count a live speech session for its first 40 seconds only.
 
 A Responses call with `background: true` on the organization's own provider
-key is recorded without a cost, so a budget does not count it.
+key holds nothing. A budget counts its cost when its final answer is first read.
 
 An estimate that is counted because the answer has no cost includes the
 request's output limit up to 4,096 tokens, so a short answer is counted too
@@ -2774,6 +2842,38 @@ With Redis, the gateway serves the tools of MCP servers whose shared token or
 API key is kept in the credential vault. Without Redis, a removal holds on the
 gateway that got it.
 
+### MCP: tool approvals and tool call limits work on every virtual server
+
+- A virtual server that is created or changed in the console now gets an id, and
+  keeps it. `update-config` answers 400 when a request sets or changes an id.
+- For a virtual server that is stored without an id, the gateway uses its name.
+  Its tool approvals and its tool call limits then work without a new save. Each
+  virtual server has its own approvals and counters.
+- When another virtual server of the organization has that name as its id, the
+  gateway does not guess. A call that needs an approval or has a limit is refused
+  with `policy_unavailable`, and the gateway's log says which virtual server has no
+  id. The same holds for a name with more than 64 characters. To give it an id, save
+  the organization's MCP settings in the console.
+
+Proof: `TestVirtualServersWithoutAnIDKeepTheirOwnApprovals`,
+`TestVirtualServersWithoutAnIDKeepTheirOwnLimits`,
+`TestAVirtualServerWhoseNameIsAnotherOnesID`,
+`agentcc/tests/test_mcp_console_virtual_server_ids.py`.
+
+**Who notices:** organizations with approvals or tool call limits on a virtual
+server from the console, and API clients that create a virtual server through
+`update-config` with an id of their own, or with a new name that does not match
+`^[a-z0-9][a-z0-9-]{0,62}$`: they get a 400 now. **What to do:** such a client
+leaves the id out and uses a name of that form. Everyone else does nothing.
+
+When a stored virtual server gets its id, this happens once:
+
+- Its rate counters and the calls per run of one tool start again. The total of
+  calls per run continues.
+- An approval that waits or is already given no longer counts. The call must ask
+  again.
+- With flat tool names, the owner of a name that two servers share is chosen again.
+
 ### Provider type defaults before validation
 
 **PROVIDER-PRESET-ORDER-1.** A config.yaml provider's `type` now fills preset
@@ -2858,6 +2958,77 @@ instructions, and every other field but the model.
 Proof: the `TestDecisionRequestCheck_*` tests in the gateway's server package,
 `TestDecision_*` in its requestview package and
 `TestParseDecisionRequest_RepeatedKeysAreRefused` in its models package.
+
+### A per-model limit in the config file counts every spelling of the model
+
+This is about `per_model` limits under `budgets:` in the gateway's config file.
+Budgets that an organization sets in the console do not change.
+
+- **A model is known by the last part of its name.** A limit on `llama-3`,
+  `meta-llama/llama-3` or `openrouter/meta-llama/llama-3` holds for calls with
+  any of the three names. Before, a limit on a name with two or more slashes
+  never saw the recorded cost, and a call with such a name got past the limit.
+  A Bedrock ARN stays one name as a whole.
+- **Videos count.** Before, a per-model limit in the config file did not see a
+  video whose model was named with its provider, as in `byteplus/<model>`. Now
+  the reserved price and the final cost fill the limit, together with all other
+  calls of the model.
+- **A video without a known price** is refused too once videos and other calls
+  have used the limit up. It still reserves nothing.
+- **After a start, such a call waits like one with the short name.** Until the
+  gateway has read the spend of the period, a call, a video or a fallback gets
+  503 `budget_state_unavailable` when a hard limit applies to its model. This now
+  includes the longer spellings of a model with a limit.
+- **At organization level, the spend that the gateway reads back at a start now
+  counts under every spelling.** Before, spend on `openai/gpt-4o` did not count
+  for a limit on `gpt-4o` after a restart. So such a limit can refuse right after
+  a start. To let calls through again, raise the limit or wait for the next
+  period (a limit with period `total` has no next period: raise it).
+- **Two models with the same last part share a limit.** `maker-a/llama-3` and
+  `maker-b/llama-3` count together, and with a limit on each the lower one holds
+  for both. This was so for names with one slash.
+
+At team, user, key and tag level, a per-model limit still counts from zero after
+a restart, unless Redis holds the spend.
+
+**Who notices:** operators with `per_model` limits in the config file, whose
+limits or callers use names with a slash. Calls that went past such a limit now
+get the refusal that the limit asks for.
+
+**What to do:** check that these limits are as high as you want them, and look
+for two models with the same last part.
+
+**During the update,** when old and new gateways share one Redis:
+
+- They book a model whose name has more than two slashes, and a video whose model
+  has any slash, under two names. The limit counts the larger of the two amounts
+  and not their sum, so it can refuse too late until the period ends (with period
+  `total`, for good). For such a model the current period of the limit can start
+  from zero once.
+- With two slashes, both book the cost under the same name. So what the old
+  gateways booked counts for the limit from the first call. Only the holds of
+  running calls have two names, until those calls end.
+- An old gateway that finishes a video of a new one books the difference between
+  the final cost and the reserved price under the old name. The totals stay
+  right. For that model's limit the reserved price stays until the period ends
+  (with period `total`, for good): the limit refuses too early after a cheaper
+  video, and too late after a dearer one. After a video that an old gateway gives
+  back, it refuses too early.
+
+Going back to an older version has the same effects.
+
+Proof: `TestNodeLimitHoldsForEverySpelling`,
+`TestNodeLimitIsSharedByTheSameLastPart`, `TestNodeLimitKeepsAnArnWhole`,
+`TestAliasCostStaysOnTheLimitItFills`,
+`TestCallsWaitForTheSpendReadBackInEverySpelling`,
+`TestVideosWaitForTheSpendReadBackInEverySpelling`,
+`TestNodeModelLimitCountsSpendReadBackInEverySpelling`,
+`TestNodeLimitHoldsForVideos`,
+`TestUnpricedVideoIsRefusedOnceTheLimitIsUsedUp`,
+`TestNodeLimitCountsSpendUnderAnOlderName`,
+`TestSettlementUsesTheNameOfTheReservation`,
+`TestCrashedReservationIsGivenBackUnderItsOwnName` and
+`TestOrgBudgetModelNamesStayAsTheyWere`.
 
 ### Router availability
 
@@ -6377,7 +6548,7 @@ usage for it. A `/v1/responses` request with `background: true` that would
 be paid from prepaid credit (a managed key's own balance) is now refused
 before the provider is called, with 400 `usage_unavailable`, streamed or
 not. A background response goes on after its stream or its queued answer,
-and its usage never passes through the gateway, so it cannot be priced.
+and its usage is known only when its answer is read, which may be never.
 Send it without `background`. Before, it was sent, and served unpriced. The
 refusal comes after the key is authenticated, as the gateway's other
 refusals of a request do: a managed key without access to the model gets
