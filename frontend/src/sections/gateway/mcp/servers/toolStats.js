@@ -5,9 +5,11 @@
 // refusals, `error_count` the calls that were sent and failed, and
 // `error_rate` is error_count over all calls. A tool with no `stats` (a list
 // saved before the read sent them) shows dashes, and so does Denied on a read
-// from before it sent `denied_count`.
+// from before it sent `denied_count`. A Member's or Viewer's read counts their
+// own calls only, as the tool-call log lists them.
 
 import { eventTimeTitle, formatEventTime } from "../../utils/eventTime";
+import { OWN_CALLS_ONLY } from "../calls/toolCalls";
 import LastCalledCell from "./LastCalledCell";
 
 const DASH = "—";
@@ -15,7 +17,8 @@ const DASH = "—";
 export const STATS_WINDOW_NOTE =
   "Last 30 days, from this organization's stored tool calls. " +
   "Calls include denied calls; Denied counts calls the gateway refused; " +
-  "Errors counts calls that were sent and failed.";
+  "Errors counts calls that were sent and failed. " +
+  OWN_CALLS_ONLY;
 
 // Keys some gateways send under another name.
 const ALIASES = { last_called: "last_called_at" };

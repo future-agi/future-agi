@@ -282,6 +282,7 @@ describe("Virtual-server exposure resolver and modal integration", () => {
 
     // 4. Compat view includes enabled non-catalog custom server, excludes catalog_ref
     const mixedConfig = {
+      access: { default: "allow" },
       servers: {
         ...CATALOG_MCP_CONFIG.servers,
         "custom-internal": {
@@ -303,6 +304,37 @@ describe("Virtual-server exposure resolver and modal integration", () => {
     expect(compat.mode).toBe("compat");
     expect(compat.effectiveTools).toBe(3);
     expect(compat.effectiveServerCount).toBe(1);
+
+    // The same for a connector saved with the older spelling, catalogRef
+    expect(
+      resolveEffectiveMcpEndpoint({
+        mcpConfig: {
+          ...mixedConfig,
+          servers: {
+            ...mixedConfig.servers,
+            "aws-knowledge-mcp": {
+              enabled: true,
+              catalogRef: "aws/aws-knowledge-mcp@1.0.0",
+            },
+          },
+        },
+        connectedApps: CONNECTED_APPS,
+      }),
+    ).toMatchObject({ effectiveTools: 3, effectiveServerCount: 1 });
+
+    // 5. With the access default deny, saved or absent, that view has no tools
+    for (const access of [{ default: "deny" }, undefined]) {
+      expect(
+        resolveEffectiveMcpEndpoint({
+          mcpConfig: { ...mixedConfig, access },
+          connectedApps: CONNECTED_APPS,
+        }),
+      ).toMatchObject({
+        mode: "compat",
+        effectiveTools: 0,
+        effectiveServerCount: 0,
+      });
+    }
   });
 
   it("reports 0 effective tools for an unbound key with no org default, separates inventory, and lets the user pick /mcp/v/<slug>", () => {
@@ -520,6 +552,30 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
     const pill = screen.getByTestId("universal-mcp-exposure-pill");
     expect(pill.textContent).toContain("Loading effective exposure");
     expect(pill.textContent).not.toContain("7 tools");
+  });
+
+  it.each([
+    ["no overrides", null, 7],
+    ["a renamed tool", { "cloudflare-docs/search": { name: "find" } }, 7],
+    ["a tool shown again", { "cloudflare-docs/search": { hidden: false } }, 7],
+    ["a hidden tool", { "cloudflare-docs/search": { hidden: true } }, null],
+  ])("counts the members' tools with %s", (_, overrides, expected) => {
+    // A hidden tool is not served (exposes, vserver/compose.go), and the
+    // members' counts do not say whether they include it.
+    const res = resolveEffectiveMcpEndpoint({
+      mcpConfig: {
+        ...CATALOG_MCP_CONFIG,
+        virtual_servers: {
+          "docs-direct": {
+            ...CATALOG_MCP_CONFIG.virtual_servers["docs-direct"],
+            overrides,
+          },
+        },
+      },
+      selectedKeyId: "key-bound-1",
+      connectedApps: CONNECTED_APPS,
+    });
+    expect(res.effectiveTools).toBe(expected);
   });
 
   it("reports unknown tool count for members with unknown counts without fabricating 12", () => {

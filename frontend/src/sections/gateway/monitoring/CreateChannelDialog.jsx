@@ -66,7 +66,8 @@ const CreateChannelDialog = ({
     editing ? headerRows(channel.headers) : [],
   );
 
-  const createConfig = useUpdateConfig();
+  // The form shows a refused save itself.
+  const createConfig = useUpdateConfig({ meta: { errorHandled: true } });
   const updateChannel = useUpdateAlertChannel();
   const pending = editing ? updateChannel.isPending : createConfig.isPending;
 
@@ -161,11 +162,6 @@ const CreateChannelDialog = ({
         onSuccess: (result) => {
           reportAlertingSaved(result, `Channel "${trimmedName}" created`);
           handleClose();
-        },
-        onError: () => {
-          enqueueSnackbar("The channel could not be created", {
-            variant: "error",
-          });
         },
       },
     );

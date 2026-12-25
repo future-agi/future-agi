@@ -29,6 +29,9 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("../hooks/useGatewayAdmin", () => ({
   useGatewayAdmin: () => ({ canEdit: true, isLoading: false }),
 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 8 }),
+}));
 
 const ACCOUNTS = [
   {

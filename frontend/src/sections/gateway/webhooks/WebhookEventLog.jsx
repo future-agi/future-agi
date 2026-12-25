@@ -667,8 +667,11 @@ const WebhookEventLog = ({
                 : {
                     icon: "webhooks",
                     title: "No deliveries yet",
-                    description:
-                      "Deliveries appear here when an event or a test is sent.",
+                    // The server gives an Owner or Admin every delivery, and
+                    // anyone else those of the selected workspace's keys.
+                    description: canEdit
+                      ? "Deliveries appear here when an event or a test is sent."
+                      : "Deliveries about this workspace's keys appear here. An Owner or Admin sees every delivery.",
                     ...(onOpenEndpoints && {
                       actionLabel: "Send a test",
                       onAction: onOpenEndpoints,

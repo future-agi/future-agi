@@ -48,6 +48,8 @@ import {
   gatewayPublishedPort,
 } from "../utils/gatewayEndpoint";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { GATEWAY_VIEWER_ACCOUNTS_REASON } from "../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 import AccountPoolRow from "./AccountPoolRow";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
 import {
@@ -534,7 +536,10 @@ export default function AccountPoolsPanel({
   const refreshModels = useRefreshPoolModels();
   const [oauthNotice, setOauthNotice] = useState(null);
 
+  // The server refuses a Viewer every write here, their own account included.
+  const readOnly = useGatewayReadOnly();
   const canMutateAccount = (account) => {
+    if (readOnly) return false;
     const isWorkspace =
       account?.scope === "workspace_pool" || account?.scope === "workspace";
     const isOwner =
@@ -582,10 +587,11 @@ export default function AccountPoolsPanel({
   // refreshes only accounts the caller may mutate (CanMutate) and reports that outcome.
   const canRefreshModels = useMemo(
     () =>
+      !readOnly &&
       accounts.some((acc) =>
         canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
       ),
-    [accounts, currentUserId, canEdit],
+    [accounts, currentUserId, canEdit, readOnly],
   );
 
   const handleRefreshModels = async () => {
@@ -1114,6 +1120,7 @@ export default function AccountPoolsPanel({
                     size="small"
                     variant="outlined"
                     onClick={() => openConnectModal(group.id)}
+                    disabled={readOnly}
                     data-testid={`pool-group-add-${group.id}`}
                   >
                     + Add another
@@ -1191,6 +1198,11 @@ export default function AccountPoolsPanel({
             Sign in with official OAuth2 to pool personal or team subscriptions
             with zero API key management.
           </Typography>
+          {readOnly && (
+            <Typography component="div" variant="s2" color="text.secondary">
+              {GATEWAY_VIEWER_ACCOUNTS_REASON}
+            </Typography>
+          )}
         </Stack>
 
         {/* Tier 1: Featured 1-Click OAuth cards (4-col responsive grid) */}
@@ -1277,6 +1289,7 @@ export default function AccountPoolsPanel({
                   color="primary"
                   fullWidth
                   onClick={() => openConnectModal(prov.id)}
+                  disabled={readOnly}
                   data-testid={`featured-oauth-btn-${prov.id}`}
                 >
                   {prov.oauthCta}
@@ -1364,6 +1377,7 @@ export default function AccountPoolsPanel({
                     size="small"
                     variant="outlined"
                     onClick={() => openConnectModal(prov.id)}
+                    disabled={readOnly}
                     data-testid={`more-oauth-btn-${prov.id}`}
                     sx={{ flexShrink: 0 }}
                   >

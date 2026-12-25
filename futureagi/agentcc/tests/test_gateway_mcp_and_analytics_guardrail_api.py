@@ -1,13 +1,20 @@
 """Coverage for the gateway MCP sub-actions and the analytics guardrail endpoints."""
 
+import datetime
 from unittest.mock import patch
 
 import pytest
+from django.db import OperationalError, connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from agentcc.models import AgentccToolCall
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_push import clear_last_bulk_sync, remember_last_bulk_sync
 from agentcc.services.gateway_client import GatewayClientError
+from tfc.constants.levels import Level
 
 
 @pytest.fixture
@@ -179,6 +186,145 @@ class TestGatewayMCPTools:
             "aws-knowledge__list_regions",
             "docs__search_docs",
         ]
+
+    @staticmethod
+    def _save_docs_server(user):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": True,
+                "servers": {"docs": {"url": "https://docs.example/mcp"}},
+            },
+        )
+
+    @staticmethod
+    def _stored_call(organization, event_id, **fields):
+        return AgentccToolCall.objects.create(
+            organization=organization,
+            event_id=event_id,
+            tool_call_id=event_id,
+            **{
+                "server_id": "docs",
+                # A virtual server may expose the tool under another name.
+                "tool": "handbook__search",
+                "upstream_tool": "search_docs",
+                "outcome": "success",
+                "dispatched": True,
+                "latency_ms": 100,
+                "started_at": timezone.now(),
+                **fields,
+            },
+        )
+
+    # Two tools as the gateway lists them now, and one as an older gateway
+    # does, without the name the server gave it.
+    _DOCS_TOOLS = {
+        "tools": [
+            {
+                "name": "docs__search_docs",
+                "server_id": "docs",
+                "upstream_name": "search_docs",
+                "quarantined": False,
+            },
+            {
+                "name": "docs__read_page",
+                "server_id": "docs",
+                "upstream_name": "read_page",
+                "quarantined": False,
+            },
+            {"name": "docs__older", "server_id": "docs"},
+        ]
+    }
+
+    def _read_stats(self, auth_client, gateway_id):
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-tools/")
+        assert response.status_code == 200
+        return {tool["name"]: tool.get("stats") for tool in response.json()["result"]}
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_mcp_tools_carry_each_tools_stored_calls(
+        self, gateway_request, auth_client, gateway_id, user
+    ):
+        self._save_docs_server(user)
+        gateway_request.return_value = self._DOCS_TOOLS
+        org = user.organization
+        self._stored_call(org, "own", user_id=str(user.pk))
+        self._stored_call(
+            org, "failed", user_id="colleague", outcome="error", latency_ms=200
+        )
+        last = self._stored_call(
+            org, "denied", outcome="denied", dispatched=False, latency_ms=1
+        )
+        # Not this organization's, not of the last 30 days, not a saved server.
+        peer = Organization.objects.create(name="Peer organization")
+        self._stored_call(peer, "peer")
+        self._stored_call(
+            org, "old", started_at=timezone.now() - datetime.timedelta(days=31)
+        )
+        self._stored_call(org, "removed", server_id="removed-server")
+
+        with CaptureQueriesContext(connection) as queries:
+            stats = self._read_stats(auth_client, gateway_id)
+
+        assert stats["docs__search_docs"] == {
+            "call_count": 3,
+            "error_count": 1,
+            "denied_count": 1,
+            "avg_latency_ms": 150.0,
+            "error_rate": 0.3333,
+            "last_called": last.started_at.isoformat(),
+            "window_days": 30,
+        }
+        assert stats["docs__read_page"]["call_count"] == 0
+        assert stats["docs__read_page"]["last_called"] is None
+        # Not known is not zero.
+        assert stats["docs__older"] is None
+        reads = [q for q in queries if "agentcc_tool_call" in q["sql"]]
+        assert len(reads) == 1
+
+    @pytest.mark.parametrize("reader", ["member", "viewer", "workspace key"])
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_mcp_tools_count_only_the_calls_the_reader_may_see(
+        self, gateway_request, auth_client, gateway_id, user, reader
+    ):
+        self._save_docs_server(user)
+        gateway_request.return_value = self._DOCS_TOOLS
+        self._stored_call(user.organization, "own", user_id=str(user.pk))
+        self._stored_call(user.organization, "colleague", user_id="colleague")
+        if reader != "workspace key":
+            OrganizationMembership.no_workspace_objects.filter(
+                organization=user.organization, user=user
+            ).update(level=Level.MEMBER if reader == "member" else Level.VIEWER)
+
+        with patch(
+            "agentcc.views.gateway._is_workspace_bound_key",
+            return_value=reader == "workspace key",
+        ):
+            stats = self._read_stats(auth_client, gateway_id)
+
+        assert stats["docs__search_docs"]["call_count"] == 1
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_mcp_tools_are_listed_without_stats_that_are_not_known(
+        self, gateway_request, auth_client, gateway_id, user, settings
+    ):
+        self._save_docs_server(user)
+        gateway_request.return_value = self._DOCS_TOOLS
+        self._stored_call(user.organization, "own", user_id=str(user.pk))
+        nothing = dict.fromkeys(("docs__search_docs", "docs__read_page", "docs__older"))
+
+        with patch(
+            "agentcc.services.mcp_tool_stats._usage",
+            side_effect=OperationalError(
+                "canceling statement due to statement timeout"
+            ),
+        ):
+            assert self._read_stats(auth_client, gateway_id) == nothing
+
+        settings.AGENTCC_MCP_TOOL_CALLS_ENABLED = False
+        assert self._read_stats(auth_client, gateway_id) == nothing
 
     @patch("agentcc.services.gateway_client.GatewayClient._request")
     def test_mcp_tools_org_not_found_returns_empty_list(

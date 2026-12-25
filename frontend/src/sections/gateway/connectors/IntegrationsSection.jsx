@@ -42,7 +42,7 @@ import {
   GatewayPageFrame,
 } from "../components/frame";
 import { useGatewayContext } from "../context/useGatewayContext";
-import { snippetBaseUrl } from "../utils/snippetBaseUrl";
+import { requestBaseUrl } from "../utils/gatewayEndpoint";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
 import { useMCPOAuthServerMetadata } from "../mcp/hooks/useMCPOAuthServerMetadata";
@@ -60,6 +60,7 @@ import {
 import Typography from "@mui/material/Typography";
 import { MCP_SETUP_GUIDE } from "../mcp/MCPOffState";
 import { MCP_SAVED_SERVERS } from "../mcp/runtimeStrings";
+import { getMCPServerId, getMCPServerToolCount } from "../mcp/utils";
 import ServersTab from "../mcp/servers/ServersTab";
 import {
   isMCPRuntimeKnownOn,
@@ -530,9 +531,10 @@ export default function IntegrationsSection() {
     hosted,
     deploymentModeConfirmed,
   } = useGatewayContext();
-  // The address the drawer's copy-ready snippets use: the gateway's public
-  // URL when a reader could call it, else the labelled placeholder.
-  const snippetBase = snippetBaseUrl(gatewayInfo?.baseUrl, {
+  // The address the drawers' copy-ready snippets and Connect via MCP use: the
+  // gateway's public URL when a reader could call it, else the one worked out
+  // from this page, else the labelled placeholder.
+  const snippetBase = requestBaseUrl(gatewayInfo?.baseUrl, {
     hosted,
     deploymentModeConfirmed,
   });
@@ -1183,6 +1185,19 @@ export default function IntegrationsSection() {
       connectedApps,
     };
   }, [apps, readinessByApp]);
+  // The connected apps' tool counts, then each saved server's as the gateway
+  // reports it: a server added by hand is no app. A server with no count in
+  // the status stays unknown.
+  const mcpToolCounts = useMemo(
+    () => [
+      ...connectedSummary.connectedApps,
+      ...(statusError ? [] : mcpStatus?.servers || []).map((row) => ({
+        serverIds: [getMCPServerId(row)],
+        toolCount: getMCPServerToolCount(row),
+      })),
+    ],
+    [connectedSummary.connectedApps, mcpStatus, statusError],
+  );
   const visible = useMemo(() => {
     if (scopeFilter === "all") return baseVisible;
     return baseVisible.filter(
@@ -2358,7 +2373,7 @@ export default function IntegrationsSection() {
         mcpConfigLoading={Boolean(universalMcpConfigQuery.isPending)}
         mcpConfigError={Boolean(universalMcpConfigQuery.isError)}
         gatewayKeys={universalMcpKeysQuery.data || []}
-        connectedApps={connectedSummary.connectedApps}
+        connectedApps={mcpToolCounts}
         virtualServersEnabled={
           !mcpOff && !releaseSwitchesOff(statusRead).virtualServers
         }

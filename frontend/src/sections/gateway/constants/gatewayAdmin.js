@@ -20,9 +20,13 @@ export const GATEWAY_VIEWER_POLICIES_REASON =
   "Viewers have read-only access and cannot change policies. Ask an Owner or Admin of this organization for the Member role.";
 export const GATEWAY_VIEWER_TRY_REASON =
   "Viewers have read-only access and cannot run a model here. Ask an Owner or Admin of this organization for the Member role.";
+export const GATEWAY_VIEWER_ACCOUNTS_REASON =
+  "Viewers have read-only access and cannot connect an account. Ask an Owner or Admin of this organization for the Member role.";
 // The line under Gateway settings on its General tab. A Member changes the
 // email alerts there, so it names what stays with an Owner or Admin.
 export const GATEWAY_GENERAL_NOTICE = `Only an Owner or Admin can run Health check and Reload config. ${GATEWAY_ADMIN_ASK}`;
+// The same for Connected accounts, where a Member connects their own.
+export const GATEWAY_ACCOUNTS_NOTICE = `Only an Owner or Admin can change balancing and shared accounts. ${GATEWAY_ADMIN_ASK}`;
 
 // The same reason for one locked setting on a card or in a footer: what it
 // is (`action`), where an Owner or Admin changes it (`place`), and the same

@@ -30,6 +30,9 @@ vi.mock("../hooks/useAccountPools", async (importOriginal) => {
 vi.mock("../hooks/useAccountPoolPolicy", () => ({
   default: () => ({ policy: {}, setCodexSharing: vi.fn() }),
 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 3 }),
+}));
 
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import AccountPoolsPanel from "../AccountPoolsPanel";

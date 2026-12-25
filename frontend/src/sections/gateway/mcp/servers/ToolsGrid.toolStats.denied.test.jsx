@@ -223,7 +223,8 @@ describe("Tools list: the stats header note", () => {
     expect(STATS_WINDOW_NOTE).toBe(
       "Last 30 days, from this organization's stored tool calls. " +
         "Calls include denied calls; Denied counts calls the gateway refused; " +
-        "Errors counts calls that were sent and failed.",
+        "Errors counts calls that were sent and failed. " +
+        "Only an organization Owner or Admin sees other people's calls.",
     );
     expect(STATS_WINDOW_NOTE).not.toMatch(/not counted/i);
   });

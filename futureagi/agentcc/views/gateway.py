@@ -41,6 +41,7 @@ from agentcc.guardrail_settings import (
     without_client_policy_refs,
 )
 from agentcc.mcp_features import capabilities as mcp_capabilities
+from agentcc.mcp_features import tool_calls_enabled
 from agentcc.mcp_release_gates import route_unavailable
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
@@ -201,6 +202,7 @@ from agentcc.services.managed_connector_catalog import (
 )
 from agentcc.services.mcp_console_save import prepared_mcp
 from agentcc.services.mcp_default_server import is_connector
+from agentcc.services.mcp_tool_stats import with_tool_stats
 from agentcc.services.org_budget import mark_org_budget_in_force
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -3359,6 +3361,19 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             request,
             "tools",
             lambda client, org_id: client.mcp_tools(org_id=org_id, vs=vs),
+            enrich=lambda org, tools: self._with_tool_stats(request, org, tools),
+        )
+
+    def _with_tool_stats(self, request, org, tools):
+        """Each tool with ``stats`` over the calls the tool-call log shows this
+        caller (views/mcp_tool_calls.py): all of the organization's for an
+        Owner or Admin, else their own. Without ``stats`` where that log is
+        off."""
+        if not tool_calls_enabled():
+            return tools
+        own_only = _is_workspace_bound_key(request) or not is_gateway_admin(request)
+        return with_tool_stats(
+            org, tools, user_id=str(request.user.pk) if own_only else None
         )
 
     def _running_mcp(self, org) -> dict[str, Any]:
@@ -3374,9 +3389,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             return {}
         return mcp  # type: ignore[return-value]
 
-    def _mcp_inventory(self, request, kind, read):
+    def _mcp_inventory(self, request, kind, read, enrich=None):
         """What the gateway lists for the org's own servers: its ``kind``
-        (tools, resources or prompts), never the operator's startup servers'."""
+        (tools, resources or prompts), never the operator's startup servers'.
+        ``enrich(org, items)`` adds what the app knows of them."""
         org = self._current_org(request)
         servers = self._running_mcp(org).get("servers")
         if not servers:
@@ -3388,14 +3404,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 return self._gm.success_response([])
             return self._mcp_gateway_error(org, kind, e)
         items = payload.get(kind) if isinstance(payload, dict) else payload
-        return self._gm.success_response(
-            [
-                item
-                for item in (items if isinstance(items, list) else [])
-                if isinstance(item, dict)
-                and (item.get("server_id") or item.get("server")) in servers
-            ]
-        )
+        listed = [
+            item
+            for item in (items if isinstance(items, list) else [])
+            if isinstance(item, dict)
+            and (item.get("server_id") or item.get("server")) in servers
+        ]
+        return self._gm.success_response(enrich(org, listed) if enrich else listed)
 
     def _mcp_gateway_error(self, org, kind, e):
         if e.status_code == 404:

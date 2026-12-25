@@ -532,11 +532,10 @@ export default function UniversalMcpModal({
                 This /mcp endpoint currently exposes 0 tools for this key.
               </Typography>
               <Typography typography="s3" color="text.secondary" sx={{ mb: 1 }}>
-                Catalog connectors are not served on the default /mcp
-                compatibility view unless the key is bound to a virtual server
-                or an organization default virtual server is set. To keep key
-                access explicit, pick a named /mcp/v/&lt;slug&gt; endpoint below
-                or create a virtual server.
+                Tools reach the default /mcp endpoint when the key is bound to a
+                virtual server or an organization default virtual server is set.
+                To keep key access explicit, pick a named /mcp/v/&lt;slug&gt;
+                endpoint below or create a virtual server.
               </Typography>
               <Box
                 sx={{

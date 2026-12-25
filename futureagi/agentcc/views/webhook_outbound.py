@@ -12,6 +12,7 @@ from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from accounts.permissions import RefusesSupportSession
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.request_log_scope import limit_webhook_deliveries
 from agentcc.serializers.webhook import (
     AgentccWebhookEventSerializer,
     AgentccWebhookSerializer,
@@ -247,7 +248,8 @@ class AgentccWebhookEventViewSet(
         return permissions
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        # Read by those who read the request's log (request_log_scope.py).
+        qs = limit_webhook_deliveries(super().get_queryset(), self.request)
         webhook_id = self.request.query_params.get("webhook_id")
         if webhook_id:
             qs = qs.filter(webhook_id=webhook_id)

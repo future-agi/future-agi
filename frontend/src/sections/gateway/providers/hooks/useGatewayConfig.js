@@ -246,11 +246,14 @@ export function useRemoveBudget() {
   );
 }
 
-export function useUpdateConfig() {
+// `mutationOptions` lets a form that shows a refused save itself keep the
+// app-wide error toast off it: { meta: { errorHandled: true } }.
+export function useUpdateConfig(mutationOptions) {
   return useGatewayConfigWrite(
     ({ gatewayId, config }) =>
       postForResult(endpoints.gateway.updateConfig(gatewayId), config),
     refreshWithProviderHealth,
+    mutationOptions,
   );
 }
 
