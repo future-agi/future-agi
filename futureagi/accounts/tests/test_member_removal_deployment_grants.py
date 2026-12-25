@@ -3,6 +3,7 @@ alongside revoked gateway API keys in consistent lock order."""
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import uuid
 from datetime import timedelta
@@ -52,6 +53,7 @@ def _make_grant(
         organization=organization,
         workspace=workspace,
         deployment_id=deployment_id,
+        idempotency_key_sha256=hashlib.sha256(deployment_id.encode()).hexdigest(),
         revision=1,
         spend_cap_micros=1_000_000,
         expires_at=timezone.now() + timedelta(days=3),
