@@ -47,6 +47,18 @@ def last_removals(entry_ids: Iterable) -> dict[str, AuditEvent]:
     return {row.target_id: row for row in rows}
 
 
+def ends_of_suspensions(publisher_ids: Iterable) -> dict[str, list[AuditEvent]]:
+    """The rows of the ended suspensions of each publisher, the oldest first."""
+    ends: dict[str, list[AuditEvent]] = {}
+    for row in AuditEvent.objects.filter(
+        target_type="publisher",
+        action="publisher.unsuspended",
+        target_id__in=[str(key) for key in publisher_ids],
+    ).order_by("at"):
+        ends.setdefault(row.target_id, []).append(row)
+    return ends
+
+
 def record_checker(
     action: str,
     *,

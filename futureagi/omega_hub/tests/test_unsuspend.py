@@ -318,23 +318,30 @@ def _give_the_files_of(version: Version, other: str) -> None:
     )
 
 
-@pytest.mark.parametrize("first", ["c-test", "d-test"])
-def test_the_same_files_at_two_suspended_publishers(world, first):
-    """The block of the other suspension counts while that one lasts, and not after it."""
-    publish(world, "first-agent", token=world.token_c, publisher="c-test")
-    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+def _the_same_files_at_two_publishers(world, *more) -> Version:
+    """first-agent of c-test and notes-plugin of d-test, and both publishers are suspended."""
+    for name in ("first-agent", "notes-plugin", *more):
+        publish(world, name, token=world.token_c, publisher="c-test")
     files = Version.objects.get(entry__name="first-agent")
     _give_the_files_of(files, "notes-plugin")
     other = Publisher.objects.create(
         handle="d-test", kind="user", owner_user=make_person("dora").user
     )
     Entry.objects.filter(name="notes-plugin").update(publisher=other)
+    for handle in ("c-test", "d-test"):
+        _act(world, "suspend", handle=handle)
+    return files
+
+
+@pytest.mark.parametrize("first", ["c-test", "d-test"])
+def test_the_same_files_at_two_suspended_publishers(world, first):
+    """The block of the other suspension counts while that one lasts, and not after it."""
+    files = _the_same_files_at_two_publishers(world)
     names = {"c-test": "first-agent", "d-test": "notes-plugin"}
     second = next(handle for handle in names if handle != first)
-    for handle in names:
-        _act(world, "suspend", handle=handle)
     assert _row(world, first)["blockedFromComingBack"] == [names[first]]
-    _act(world, "unsuspend", handle=first, restoreEntries=True)
+    # Nothing can come back, so the page has no box to tick and sends no choice.
+    _act(world, "unsuspend", handle=first)
     assert _status(names[first]) == "removed"
     assert _row(world, second)["removedBySuspension"] == [names[second]]
     _act(world, "unsuspend", handle=second, restoreEntries=True)
@@ -343,6 +350,30 @@ def test_the_same_files_at_two_suspended_publishers(world, first):
     page = f"/omega-hub/v1/review/entries/{first}/{names[first]}/restore"
     assert world.b.post(page, NOTE, format="json").status_code == 200
     assert _status(names[first]) == "listed"
+
+
+@pytest.mark.parametrize("written_down", [True, False])
+def test_a_block_that_was_left_on_purpose_still_counts(
+    world, monkeypatch, written_down
+):
+    """The maintainer cleared the box; also when the suspension ended before that was kept."""
+    files = _the_same_files_at_two_publishers(world, "engineering-team")
+    record = moderation.audit.record
+
+    def before(action, **fields):
+        (fields.get("data") or {}).pop("leftOnPurpose", None)
+        return record(action, **fields)
+
+    assert _row(world)["removedBySuspension"] == ["engineering-team"]
+    with monkeypatch.context() as patch:
+        if not written_down:
+            patch.setattr(moderation.audit, "record", before)
+        _act(world, "unsuspend", restoreEntries=False)
+    end = AuditEvent.objects.get(action="publisher.unsuspended")
+    assert end.data.get("leftOnPurpose") is (True if written_down else None)
+    assert _row(world, "d-test")["blockedFromComingBack"] == ["notes-plugin"]
+    _act(world, "unsuspend", handle="d-test")
+    assert (_status("notes-plugin"), _active(files)) == ("removed", 2)
 
 
 def _two_versions(world) -> tuple[Version, Version]:

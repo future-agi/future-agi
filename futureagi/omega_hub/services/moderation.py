@@ -470,11 +470,8 @@ def unsuspend_publisher(
     publisher, entries = _held_for_the_end(publisher)
     gone = files_may_be_gone(publisher)
     blocked = blocklist.blocked_besides(entries)
-    back = [
-        entry
-        for entry in entries
-        if restore_entries and not gone and entry.pk not in blocked
-    ]
+    can = [entry for entry in entries if not gone and entry.pk not in blocked]
+    back = can if restore_entries else []
     publisher.suspended_at, publisher.suspended_reason = None, ""
     publisher.save()
     audit.record(
@@ -487,6 +484,8 @@ def unsuspend_publisher(
             "handle": publisher.handle,
             "entriesRemoved": len(entries),
             "entriesRestored": len(back),
+            # Their blocks count on, also against the same files of another entry.
+            "leftOnPurpose": bool(can) and not restore_entries,
         },
     )
     for entry in back:

@@ -12,7 +12,7 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from omega_hub.errors import HubError
-from omega_hub.models import BlockedDigest, Entry, Publisher, Version
+from omega_hub.models import BlockedDigest, Entry, Version
 from omega_hub.services import audit, cache_keys
 
 SCHEMA = "omega-hub-blocklist/v1"
@@ -75,29 +75,34 @@ def _active_on(files: Iterable[tuple]) -> QuerySet[BlockedDigest]:
     )
 
 
-def _of_ended_suspensions(rows: list[BlockedDigest]) -> list[BlockedDigest]:
-    """Those of the blocks that a suspension made and that has ended since. They are left on an
-    entry that nobody brought back, and say nothing against the same files anywhere else."""
+def _forgotten(rows: list[BlockedDigest]) -> list[BlockedDigest]:
+    """Those of the blocks that say nothing against the files any more: a suspension made them, it
+    has ended, and the entry only stayed removed because it could not come back then. One that a
+    maintainer left on purpose still counts, and so does one where nobody wrote that down."""
     removals = audit.last_removals({row.entry_id for row in rows if row.entry_id})
     suspended = {
-        entry: (removal.data or {}).get("suspended")
+        entry: str(removal.data["suspended"])
         for entry, removal in removals.items()
+        if (removal.data or {}).get("suspended")
     }
-    ended = {
-        str(key)
-        for key in Publisher.objects.filter(
-            pk__in={key for key in suspended.values() if key}, suspended_at__isnull=True
-        ).values_list("pk", flat=True)
-    }
-    return [row for row in rows if suspended.get(str(row.entry_id)) in ended]
+    ends = audit.ends_of_suspensions(set(suspended.values()))
+
+    def forgotten(entry: str) -> bool:
+        since = removals[entry].at
+        after = (row for row in ends.get(suspended[entry], []) if row.at >= since)
+        end = next(after, None)
+        return end is not None and (end.data or {}).get("leftOnPurpose") is False
+
+    entries = {entry for entry in suspended if forgotten(entry)}
+    return [row for row in rows if str(row.entry_id) in entries]
 
 
 def lift_entry(entry: Entry, user) -> int:
-    """Lift what the removal of this entry put on the blocklist, and what an ended suspension left
-    there on the same files with another entry."""
+    """Lift what the removal of this entry put on the blocklist, and what was forgotten there on the
+    same files with another entry."""
     rows = list(BlockedDigest.objects.filter(entry=entry, lifted_at__isnull=True))
     files = entry.versions.values_list("digest", "bundle_sha256")
-    rows += _of_ended_suspensions(list(_active_on(files).exclude(entry=entry)))
+    rows += _forgotten(list(_active_on(files).exclude(entry=entry)))
     now = timezone.now()
     for row in rows:
         row.lifted_at, row.lifted_by = now, user
@@ -189,11 +194,11 @@ def blocked_besides(entries: list[Entry]) -> set:
     )
     pairs = [(digest, bundle) for _, digest, bundle in files]
     active = list(_active_on(pairs).exclude(entry__in=entries))
-    ended = set(_of_ended_suspensions(active))
+    forgotten = set(_forgotten(active))
     blocked = {
         value
         for row in active
-        if row not in ended
+        if row not in forgotten
         for value in (row.digest, row.bundle_sha256)
         if value
     }
