@@ -105,6 +105,7 @@ type converseToolUse struct {
 type converseToolResult struct {
 	ToolUseID string                `json:"toolUseId"`
 	Content   []converseContentPart `json:"content"`
+	Status    string                `json:"status,omitempty"`
 }
 
 type converseToolConfig struct {
@@ -177,6 +178,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 			}
 			continue
 		}
+		msg.IsError = msg.IsError && models.BedrockTakesResultStatus(modelID)
 		cm := buildConverseMessage(msg)
 
 		// Bedrock Converse API requires alternating user/assistant roles.
@@ -280,6 +282,9 @@ func buildConverseMessage(msg models.Message) converseMessage {
 		if len(toolResult.Content) == 0 {
 			empty := ""
 			toolResult.Content = []converseContentPart{{Text: &empty}}
+		}
+		if msg.IsError {
+			toolResult.Status = "error"
 		}
 		return converseMessage{
 			Role:    "user",

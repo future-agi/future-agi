@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,6 +99,7 @@ type bedrockContentBlock struct {
 	Input     json.RawMessage `json:"input,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"`
+	IsError   bool            `json:"is_error,omitempty"`
 	Source    *imageSource    `json:"source,omitempty"`
 }
 
@@ -321,9 +323,22 @@ func translateMessage(msg models.Message) bedrockMessage {
 			Type:      "tool_result",
 			ToolUseID: msg.ToolCallID,
 		}
-		text := extractTextContent(msg.Content)
-		if text != "" {
-			block.Content = json.RawMessage(fmt.Sprintf(`[{"type":"text","text":%s}]`, mustMarshal(text)))
+		blocks := translateVisionContent(msg.Content)
+		if len(blocks) == 0 {
+			if text := extractTextContent(msg.Content); text != "" {
+				blocks = []bedrockContentBlock{{Type: "text", Text: text}}
+			}
+		}
+		if msg.IsError {
+			// A result with is_error has to have content, and text only.
+			media := slices.ContainsFunc(blocks, func(b bedrockContentBlock) bool { return b.Type != "text" })
+			if media || len(blocks) == 0 {
+				blocks = slices.Insert(blocks, 0, bedrockContentBlock{Type: "text", Text: "The tool reported an error."})
+			}
+			block.IsError = !media
+		}
+		if len(blocks) > 0 {
+			block.Content, _ = json.Marshal(blocks)
 		}
 		content, _ := json.Marshal([]bedrockContentBlock{block})
 		bm.Content = content

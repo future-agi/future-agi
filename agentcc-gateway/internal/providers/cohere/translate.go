@@ -32,6 +32,53 @@ type cohereMessage struct {
 	Content    string           `json:"content,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`
 	ToolCalls  []cohereToolCall `json:"tool_calls,omitempty"`
+	// Parts takes the place of Content in a message with pictures.
+	Parts []cohereMessagePart `json:"-"`
+}
+
+type cohereMessagePart struct {
+	Type     string          `json:"type"`
+	Text     string          `json:"text,omitempty"`
+	ImageURL *cohereImageURL `json:"image_url,omitempty"`
+}
+
+type cohereImageURL struct {
+	URL    string `json:"url"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func (m cohereMessage) MarshalJSON() ([]byte, error) {
+	type plain cohereMessage
+	if len(m.Parts) == 0 {
+		return json.Marshal(plain(m))
+	}
+	return json.Marshal(struct {
+		plain
+		Content []cohereMessagePart `json:"content"`
+	}{plain(m), m.Parts})
+}
+
+// pictureParts is the content of a user message that has pictures in it, and nil
+// for one without: https://docs.cohere.com/docs/image-inputs
+func pictureParts(content json.RawMessage) []cohereMessagePart {
+	var parts, kept []cohereMessagePart
+	if json.Unmarshal(content, &parts) != nil {
+		return nil
+	}
+	pictures := false
+	for _, part := range parts {
+		switch {
+		case part.Type == "text" && part.Text != "":
+			kept = append(kept, cohereMessagePart{Type: "text", Text: part.Text})
+		case part.Type == "image_url" && part.ImageURL != nil:
+			pictures = true
+			kept = append(kept, part)
+		}
+	}
+	if !pictures {
+		return nil
+	}
+	return kept
 }
 
 type cohereTool struct {
@@ -125,10 +172,13 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 	}
 
 	// Convert messages.
-	for _, msg := range req.Messages {
+	for _, msg := range common.PicturesAfterToolResults(req.Messages) {
 		cm := cohereMessage{
 			Role:    mapRoleToCohere(msg.Role),
 			Content: extractTextContent(msg.Content),
+		}
+		if msg.Role == "user" {
+			cm.Parts = pictureParts(msg.Content)
 		}
 		// Cohere v2 tool role messages require tool_call_id.
 		if msg.Role == "tool" && msg.ToolCallID != "" {

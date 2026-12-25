@@ -206,6 +206,7 @@ type geminiFunctionCall struct {
 type geminiFuncResponse struct {
 	Name     string          `json:"name"`
 	Response json.RawMessage `json:"response"`
+	Parts    []geminiPart    `json:"parts,omitempty"`
 }
 
 type geminiGenerationConfig struct {
@@ -500,7 +501,11 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// tool_call_id), yet Gemini still needs functionResponse.Name to match the
 	// originating functionCall.Name. Hence the established id->name fallback.
 	toolCallNames := make(map[string]string)
-	for _, msg := range req.Messages {
+	messages := req.Messages
+	if !takesResultMedia(model) {
+		messages = common.PicturesAfterToolResults(messages)
+	}
+	for _, msg := range messages {
 		for _, tc := range msg.ToolCalls {
 			if tc.ID != "" {
 				toolCallNames[tc.ID] = tc.Function.Name
@@ -513,7 +518,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// on the system prefix.
 	var systemParts []geminiPart
 	leadingSystem := true
-	for _, msg := range req.Messages {
+	for _, msg := range messages {
 		if msg.Role == "system" {
 			if leadingSystem {
 				text := extractTextContent(msg.Content)
@@ -795,6 +800,19 @@ func awaitsResults(contents []geminiContent) bool {
 	return n >= 2 && contents[n-2].calls > contents[n-1].results
 }
 
+// takesResultMedia reports whether the model takes pictures inside a function
+// response, as Gemini 3 and later models do. The others get them in a turn of
+// their own. https://ai.google.dev/gemini-api/docs/function-calling
+func takesResultMedia(model string) bool {
+	_, version, ok := strings.Cut(strings.ToLower(model), "gemini-")
+	return ok && version != "" && version[0] >= '3' && version[0] <= '9'
+}
+
+// resultMedia is the pictures and files in a tool result.
+func resultMedia(content json.RawMessage) []geminiPart {
+	return slices.DeleteFunc(translateVisionContent(content), func(p geminiPart) bool { return p.InlineData == nil && p.FileData == nil })
+}
+
 func translateMessage(msg models.Message, toolCallNames map[string]string) geminiContent {
 	gc := geminiContent{
 		Role: mapRoleToGemini(msg.Role),
@@ -824,11 +842,18 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 			funcName = "unknown_function"
 		}
 
+		// Gemini reads "error" as the details of a failed call:
+		// https://ai.google.dev/api/caching#FunctionResponse
+		key := "result"
+		if msg.IsError {
+			key = "error"
+		}
 		gc.Parts = []geminiPart{
 			{
 				FunctionResponse: &geminiFuncResponse{
 					Name:     funcName,
-					Response: json.RawMessage(fmt.Sprintf(`{"result":%s}`, mustMarshal(text))),
+					Response: json.RawMessage(fmt.Sprintf(`{"%s":%s}`, key, mustMarshal(text))),
+					Parts:    resultMedia(msg.Content),
 				},
 			},
 		}
