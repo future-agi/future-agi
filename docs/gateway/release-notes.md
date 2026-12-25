@@ -3474,6 +3474,20 @@ do:** look for the ERROR line `the org configs are too large to load`, which
 names the size, the limit and the setting. Then raise the setting together with
 the gateway's memory, or make the configs smaller.
 
+### Cohere chat calls count the units that Cohere bills
+
+Cohere tells two counts for a chat call: the units that it bills, and all tokens, with
+those that it adds itself and does not charge for. The gateway counted all tokens. It
+counts the billed units now, streamed or not: in the cost, on managed credits, in budgets
+and token limits, and in the `usage` of the answer. A call never counts more than before.
+Where Cohere names no billed units, all tokens count, as before.
+
+Proof: `TestCohereCallsCountTheUnitsThatCohereBills`,
+`TestCohereCallsOnCreditsAreChargedByTheUnits`.
+
+**Who notices:** everybody who calls a Cohere chat model: the calls cost less, most of all
+short ones with tools. Amounts of the past stay as they are. **What to do:** nothing.
+
 ### Try a tool runs your organization's tools
 
 "Try a tool" on Connectors, and the MCP playground, refused every run. They
