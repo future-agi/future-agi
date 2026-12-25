@@ -91,6 +91,10 @@ type RequestV2 struct {
 	LogEvidence map[string]json.RawMessage
 }
 
+// EndedModel is what the client is told when Provider answers that the model is
+// gone.
+type EndedModel struct{ Provider, Reason string }
+
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
@@ -126,6 +130,10 @@ type RequestContext struct {
 	// keeps RoutedModel: the org's upstream id for a model, or a managed
 	// model's upstream name, is never a booking name.
 	RoutedSent string
+
+	// Ended is set while the attempt's model is past the day that its vendor gave
+	// for its end, when the call is sent all the same.
+	Ended EndedModel
 
 	// RequestedModel retains the original routing key across access-group alias resolution.
 	RequestedModel string `json:"-"`
@@ -594,6 +602,7 @@ func (rc *RequestContext) Release() {
 	rc.ResolvedModel = ""
 	rc.RoutedModel = ""
 	rc.RoutedSent = ""
+	rc.Ended = EndedModel{}
 	rc.RequestedModel = ""
 	rc.ChatRoute = ""
 	rc.ServedPriceTable = nil

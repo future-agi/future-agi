@@ -9,6 +9,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 )
 
 // Provider failures as the client gets them (DX-ERRORS-1). An error a
@@ -69,8 +70,24 @@ func providerFailure(rc *models.RequestContext, err error) error {
 		name = rc.Provider
 	}
 	out := attributeProviderFailure(apiErr, name, credentialOwner(rc))
+	sayModelEnded(rc, apiErr, name, out)
 	shortWaitWhenNextServed(rc, out)
 	return out
+}
+
+// sayModelEnded makes out, provider name's failure e as the client gets it, the 410
+// model_expired with the replacement when the provider answered that the model is gone
+// and its vendor's day for it is past (rc.Ended). The provider's own answer stays in the
+// metadata, and in e for failover, retries and the log.
+func sayModelEnded(rc *models.RequestContext, e *models.APIError, name string, out *models.APIError) {
+	if rc == nil || rc.Ended.Reason == "" || rc.Ended.Provider != name || !routing.IsModelGone(e) {
+		return
+	}
+	ended := (&Verdict{Code: eligibility.CodeModelExpired, Message: rc.Ended.Reason, Status: http.StatusGone}).apiError()
+	out.Status, out.Type, out.Code, out.Message = ended.Status, ended.Type, ended.Code, ended.Message
+	if meta, ok := out.Metadata.(map[string]any); ok {
+		meta["reason"] = ended.Code
+	}
 }
 
 // shortWaitWhenNextServed sets the wait of failure, a provider's as the client

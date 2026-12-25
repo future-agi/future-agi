@@ -70,11 +70,7 @@ func (h *Handlers) deprecationNow() time.Time {
 }
 
 func (h *Handlers) isModelShutDown(orgCfg *tenant.OrgConfig, providerID, model string) bool {
-	if h.deprecations == nil || model == "" {
-		return false
-	}
-	bare := strings.TrimPrefix(model, providerID+"/")
-	_, gone := h.deprecations.ShutDown(h.deprecationHost(orgCfg, providerID), bare, h.deprecationNow())
+	_, gone := h.endedModel(orgCfg, providerID, model)
 	return gone
 }
 
@@ -510,7 +506,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 		for _, m := range snap.Sorted() {
 			listing := catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: m}
 			verdict, ok := managedOffer(listing, org, h.catalog.Now(), len(orgs) == 0, h)
-			if !ok {
+			if !ok || h.isModelShutDown(org, snap.ProviderID, m.ID) {
 				continue
 			}
 			price := cheapestOfferPrices(offerEndpoints(listing, &verdict))

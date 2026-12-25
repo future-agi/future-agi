@@ -502,6 +502,29 @@ func isInvalidModelError(e *models.APIError) bool {
 	return false
 }
 
+// IsModelGone reports whether e is a provider's answer that it does not have the
+// model, or no longer. It is narrower than isInvalidModelError, which also takes a
+// request that does not fit the model.
+func IsModelGone(e *models.APIError) bool {
+	if e == nil || e.ProviderStatus < http.StatusBadRequest || e.ProviderStatus >= http.StatusInternalServerError {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(e.Code)) {
+	case "model_not_found", "model_decommissioned", "model_deprecated", "deprecated_model":
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	if !strings.Contains(msg, "model") {
+		return false
+	}
+	for _, phrase := range []string{"does not exist", "has been deprecated", "has been shut down", "has been retired", "decommissioned", "no longer available"} {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsContentModerationBlock reports whether e says that content moderation
 // flagged the input: by its code or message, or by the provider's own mark.
 func IsContentModerationBlock(e *models.APIError) bool {

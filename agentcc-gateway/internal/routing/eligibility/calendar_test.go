@@ -26,9 +26,9 @@ func TestCalendarShutdownIsModelExpired(t *testing.T) {
 	}
 
 	own := in
-	own.Model, own.Host = "gpt-4-turbo", modeldb.OpenAIAPI
+	own.Model, own.Host = "gpt-5", modeldb.OpenAIAPI
 	if v := Check(&own); v.OK || v.Code != CodeModelExpired {
-		t.Fatalf("gpt-4-turbo (shut down 2026-10-23) on OpenAI's own API: verdict %+v, want model_expired", v)
+		t.Fatalf("gpt-5 (shut down 2026-12-11) on OpenAI's own API: verdict %+v, want model_expired", v)
 	}
 
 	auto := in
@@ -46,10 +46,10 @@ func TestCalendarShutdownIsModelExpired(t *testing.T) {
 		"just before Gemini shutdown":      {"gemini-2.5-flash-image", "gemini", in.Now.Add(-time.Nanosecond)},
 		"replacement model":                {"gemini-3.1-flash-image", "gemini", testNow},
 		"unlisted model":                   {"gpt-4o", "openai", testNow},
-		"ended by OpenAI, not elsewhere":   {"gpt-4-turbo", "openai", in.Now},
-		"ended by OpenAI, not at Azure":    {"gpt-4-turbo", "azure", in.Now},
-		"before OpenAI's own day":          {"gpt-4o", modeldb.OpenAIAPI, time.Date(2027, 1, 13, 23, 0, 0, 0, time.UTC)},
-		"before the shutdown day":          {"gpt-image-1", "openai", time.Date(2026, 10, 22, 23, 0, 0, 0, time.UTC)},
+		"ended by OpenAI, not elsewhere":   {"gpt-5", "openai", in.Now},
+		"OpenAI's day is not Azure's":      {"o3", "azure", in.Now},
+		"refused by OpenAI, not here":      {"gpt-4-turbo", modeldb.OpenAIAPI, in.Now},
+		"before the shutdown day":          {"gpt-image-1", modeldb.OpenAIAPI, time.Date(2026, 10, 22, 23, 0, 0, 0, time.UTC)},
 		"Azure retires it later":           {"gpt-image-1-mini", "azure", time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)},
 		"Vertex still serves Imagen 4":     {"imagen-4.0-generate-001", "vertex", testNow},
 		"provider-ID prefix is not a host": {"gemini/imagen-4.0-generate-001", "vertex", testNow},

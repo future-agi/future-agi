@@ -30,7 +30,7 @@ const firstWebSearch = "20250305"
 
 // SourceOf classifies a provider by its type (the gateway's api_format as
 // providers.DeprecationHost reports it: anthropic, bedrock, gemini, vertex,
-// openai or api.openai.com, azure, cohere) and, for an Anthropic-format provider, its base
+// openai or an address in its format, azure, cohere) and, for an Anthropic-format provider, its base
 // URL, which tells Anthropic's own API apart from a cloud that speaks the
 // same Messages API. An Anthropic-format provider whose base URL is unknown
 // is taken to be Anthropic-operated. It allocates nothing.

@@ -93,6 +93,7 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 	}
 	var rejected []routing.AutoRejection
 	endpoints := map[string]*catalog.Endpoint{}
+	var ended []routing.AutoCandidate
 	kept := pool[:0]
 	for i, c := range pool {
 		model := c.Model
@@ -129,7 +130,19 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 			rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: v.Code})
 			continue
 		}
+		if _, gone := h.endedModel(orgCfg, c.ProviderID, model); gone {
+			ended = append(ended, c)
+			continue
+		}
 		kept = append(kept, c)
+	}
+	// A model past its vendor's day is chosen only when no other one is left.
+	if len(kept) == 0 {
+		kept = ended
+	} else {
+		for _, c := range ended {
+			rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: eligibility.CodeModelExpired})
+		}
 	}
 	return h.chooseManagedSourcesWithEndpoints(rc, orgCfg, kept, endpoints), rejected
 }

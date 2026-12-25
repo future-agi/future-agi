@@ -316,10 +316,11 @@ func defaultProviderEndpoint(providerID string) (baseURL, apiFormat string, ok b
 	}
 }
 
-// DeprecationHost is a provider's host in the model shutdown calendar:
-// modeldb.OpenAIAPI when its base URL is OpenAI's own API (or it has none and
-// is the well-known "openai", which then runs there), otherwise its type
-// (modeldb.DeprecationHost).
+// DeprecationHost is a provider's host in the model shutdown calendar: for one in
+// OpenAI's format at OpenAI's own API or at OpenRouter, that address
+// (modeldb.OpenAIAPI, modeldb.OpenRouterAPI), otherwise its type
+// (modeldb.DeprecationHost). A well-known provider without a base URL runs at its
+// standard address.
 func DeprecationHost(providerID, apiFormat, baseURL string) string {
 	host := modeldb.DeprecationHost(apiFormat, baseURL)
 	if host != "openai" {
@@ -328,8 +329,13 @@ func DeprecationHost(providerID, apiFormat, baseURL string) string {
 	if baseURL == "" {
 		baseURL, _, _ = defaultProviderEndpoint(providerID)
 	}
-	if u, err := url.Parse(strings.TrimSpace(baseURL)); err == nil && openai.IsOfficialHost(u.Hostname()) {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	switch {
+	case err != nil:
+	case openai.IsOfficialHost(u.Hostname()):
 		return modeldb.OpenAIAPI
+	case strings.EqualFold(u.Hostname(), modeldb.OpenRouterAPI):
+		return modeldb.OpenRouterAPI
 	}
 	return host
 }

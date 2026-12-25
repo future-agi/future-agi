@@ -152,26 +152,35 @@ Proof: `LogStorageOffNotice.test.jsx`.
 **Who notices:** admins of an organization that stores no request logs. **What
 to do:** turn request logging on if you need these webhooks.
 
-### Models that OpenAI ended are refused on OpenAI's own API, with the replacement
+### Models that OpenAI ended: gone from the lists, and named when OpenAI refuses them
 
 - The shutdown calendar now has every model of
   [OpenAI's page](https://developers.openai.com/api/docs/deprecations) that names
   a replacement: 106 that have ended (`gpt-4-turbo`, `o1-mini`,
   `gpt-4o-realtime-preview`) and 41 with a day to come (`gpt-4o` and `gpt-4.1` on
-  14 January 2027). From its day on, a chat, Messages or image request for the
-  model gets 410 `model_expired` with the replacement, and the lists of models
-  leave it out. Before, the gateway went on offering it.
-- This holds for a provider on OpenAI's own API only (`api.openai.com` and its
-  regional addresses), whatever the provider is named. Azure, OpenRouter, a proxy
-  and any other `base_url` go on as before.
+  14 January 2027). For a provider at OpenAI's own API (`api.openai.com` and its
+  regional addresses) the lists of models leave such a model out from its day on,
+  and auto routing takes it only when it has no other.
+- No call is refused by the day. A request that names the model is sent, since
+  OpenAI can move a day and sells some customers access after it. When OpenAI
+  answers that the model is gone, the client gets 410 `model_expired` with the
+  day and the replacement in place of OpenAI's 404; the 404 stays in
+  `error.metadata`. A fallback takes over as for any model that is not there.
+- **Fixed:** the days that the calendar had before held at every address. So the
+  gateway refused `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `o3` and `o3-pro`
+  through OpenRouter, a proxy or another `base_url` since 11 December, `o3` and
+  `o3-pro` on Azure too, and OpenAI's image models in the same way. A day now holds
+  only at the host whose page gives it. At OpenAI's own API these models are refused
+  as before.
 - No price is taken away: the cost of past requests stays as it was.
 
-Proof: `TestOpenAIDaysHoldForItsOwnAPIOnly`, `TestOpenAIsOwnDaysFollowTheAddress`,
-`TestCalendarShutdownIsModelExpired`, `TestDeprecationsAgreeWithLiteLLM`.
+Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
+`TestADayHoldsAtTheHostThatGivesIt`, `TestOpenAIsOwnDaysFollowTheAddress`,
+`TestDeprecationsAgreeWithLiteLLM`.
 
-**Who notices:** callers of a model that OpenAI ended or will end. **What to do:**
-move to the replacement before the day. Whoever has dedicated capacity at OpenAI
-for a model after its day can no longer reach it through the gateway.
+**Who notices:** callers of a model that OpenAI ended or will end, and those who got
+410 for such a model at another address. **What to do:** move to the replacement
+before the day.
 
 ### The gateway replaces a log body that the platform would certainly cut
 

@@ -80,6 +80,7 @@ func (h *Handlers) checkEligibility(rc *models.RequestContext, orgCfg *tenant.Or
 	if !auto {
 		h.applyVerdict(rc, &v)
 	}
+	h.noteEndedModel(rc, orgCfg, providerID, model)
 	return nil
 }
 
@@ -127,6 +128,7 @@ func (h *Handlers) fallbackHopAllowed(rc *models.RequestContext, orgCfg *tenant.
 		return false
 	}
 	h.applyVerdict(rc, &v)
+	h.noteEndedModel(rc, orgCfg, providerID, model)
 	return true
 }
 
@@ -288,6 +290,24 @@ func providerHostsFor(cfg *config.Config, registry *providers.Registry) map[stri
 		}
 	}
 	return hosts
+}
+
+// endedModel is model's entry in the shutdown calendar when it is past its day at
+// providerID's host, whether the gateway refuses a call for it or not.
+func (h *Handlers) endedModel(orgCfg *tenant.OrgConfig, providerID, model string) (modeldb.Deprecation, bool) {
+	if h.deprecations == nil || model == "" {
+		return modeldb.Deprecation{}, false
+	}
+	return h.deprecations.Ended(h.deprecationHost(orgCfg, providerID), strings.TrimPrefix(model, providerID+"/"), h.deprecationNow())
+}
+
+// noteEndedModel keeps for providerFailure what the client is told when providerID,
+// the attempt's provider, answers that model is gone.
+func (h *Handlers) noteEndedModel(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string) {
+	rc.Ended = models.EndedModel{}
+	if d, ended := h.endedModel(orgCfg, providerID, model); ended {
+		rc.Ended = models.EndedModel{Provider: providerID, Reason: d.Reason()}
+	}
 }
 
 // shutDownModel is the 410 model_expired answer for model on providerID when
