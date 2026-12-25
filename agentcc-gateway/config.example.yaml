@@ -25,6 +25,13 @@ server:
   # total, or up to a value set here. 0 = one organization can use the whole
   # limit. A value of your own, for example 64 MiB:
   # max_org_in_flight_body_bytes: 67108864
+  # How many bodies over 16 KiB of model calls wait until it is their turn to be
+  # decoded, for up to 10 s, and at most half of the most requests that it
+  # takes at once: max_in_flight when set, else 1.5 times its default. The gateway
+  # decodes one fewer than it has CPUs at once, at least one, so that the checks of
+  # all other calls stay fast. The next body gets 503 server_overloaded with
+  # Retry-After: 1. 0 or less = no waiting, every body is decoded at once.
+  # max_waiting_bodies: 512
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
   # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share
   # max_in_flight_per_org: 512 # the most one organization holds at any time; unset = no limit with max_in_flight set, else a quarter of it when full

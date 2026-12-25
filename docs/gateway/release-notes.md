@@ -635,6 +635,38 @@ wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
 
+### A key check no longer waits behind large requests
+
+- The gateway decodes only a few large request bodies at once: one fewer than it
+  has CPUs, and at least one. The others wait for their turn, so the checks that
+  every call needs stay fast. This is for bodies over 16 KiB of chat completions,
+  completions, responses, messages and embeddings.
+- The next turn goes to the organization whose bodies cost least so far, by their
+  size or their time. A body that takes longer than a quarter of a second lets the
+  next one in.
+- A body waits up to 10 seconds, then it gets `503 server_overloaded` with
+  `Retry-After: 1`. At most 512 wait, and at most half of the most requests that
+  the gateway takes at once. When all these places are taken, an
+  organization with fewer waiting bodies gets the place of the newest one of the
+  organization with the most.
+- A batch item waits until `server.max_request_timeout` instead.
+- `server.max_waiting_bodies` (`AGENTCC_MAX_WAITING_BODIES`) sets the 512. `0` or
+  a negative value turns this off.
+
+Proof: `TestBodyLineTurnGoesToTheLeastWork`,
+`TestBodyLineFullLineMakesRoom`,
+`TestBodyLineSlowBodyDoesNotBlock`,
+`TestBodyLineSlowBodiesCostTheirTime`,
+`TestBodyLineHowTheWaitEnds`,
+`TestBodyLineWhoWaits`,
+`TestBodyLineIsFreeWhileTheProviderWorks`,
+`TestBodyLineBatchItemWaits`,
+`TestBodyLineShutdown`.
+
+**Who notices:** callers that send many large requests at the same time: some
+wait, and some get this 503.
+**What to do:** nothing. If you see that 503 often, give the gateway more CPU.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the

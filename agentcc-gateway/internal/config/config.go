@@ -1116,7 +1116,15 @@ type ServerConfig struct {
 	MaxOrgInFlightBodyBytes int64 `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
 	// maxOrgInFlightBodyBytesSet: the file or the environment gave it.
 	maxOrgInFlightBodyBytesSet bool
-	DefaultRequestTimeout      time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
+	// MaxWaitingBodies is how many large request bodies of model calls wait for
+	// their turn to be decoded, for up to 10 s, and at most half of
+	// MaxInFlightCeiling. As many as the CPUs less one, at least one, are decoded at
+	// once, so that the checks of the other calls stay fast. The next one gets 503
+	// with Retry-After: 1, or takes the place of an organization that has more
+	// there. Defaults to DefaultMaxWaitingBodies; 0 or less decodes every body at
+	// once. AGENTCC_MAX_WAITING_BODIES overrides it.
+	MaxWaitingBodies      int           `yaml:"max_waiting_bodies" json:"max_waiting_bodies"`
+	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
 	// asks for in x-agentcc-timeout or a per-model timeout states. Unset, it
@@ -2090,6 +2098,10 @@ func DefaultRedisPoolSize() int {
 	return max(runtime.GOMAXPROCS(0)*16, 64)
 }
 
+// DefaultMaxWaitingBodies is the default of server.max_waiting_bodies. The
+// room in memory allows fewer of the larger ones.
+const DefaultMaxWaitingBodies = 512
+
 func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
@@ -2224,6 +2236,7 @@ func loadDefaults() *Config {
 			MaxInFlight:             DefaultMaxInFlight(),
 			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes(0),
 			MaxOrgInFlightBodyBytes: defaultOrgBodyBytes(DefaultMaxInFlightBodyBytes(0)),
+			MaxWaitingBodies:        DefaultMaxWaitingBodies,
 			DefaultRequestTimeout:   60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -2789,6 +2802,7 @@ func loadFromEnv(cfg *Config) {
 	if envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes) {
 		cfg.Server.maxOrgInFlightBodyBytesSet = true
 	}
+	envInt("AGENTCC_MAX_WAITING_BODIES", &cfg.Server.MaxWaitingBodies)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
