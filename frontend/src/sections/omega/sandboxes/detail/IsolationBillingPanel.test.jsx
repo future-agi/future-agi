@@ -6,7 +6,7 @@ import IsolationBillingPanel from "./IsolationBillingPanel";
 import { fakeApi, renderSandboxes, sandboxView } from "../__tests__/helpers";
 
 describe("IsolationBillingPanel honesty", () => {
-  it("never defaults isolation posture chips or synthesizes browser-clock accrued cost when server sends nothing", () => {
+  it("never defaults isolation posture chips, and shows no cost, which the server never says", () => {
     const api = fakeApi();
     const sandbox = sandboxView({
       state: "active",
@@ -21,20 +21,15 @@ describe("IsolationBillingPanel honesty", () => {
     expect(screen.queryByText(/NoNewPrivs/i)).toBeNull();
     expect(screen.queryByText(/CapDrop/i)).toBeNull();
 
-    expect(screen.getByTestId("sandbox-accrued-cost")).toHaveTextContent("—");
-    expect(screen.queryByText(/Metering live/i)).toBeNull();
+    const use = screen.getByTestId("overview-billing-metrics");
+    expect(use).toHaveTextContent("CPU, memory and disk");
+    expect(use.textContent).not.toMatch(/spend|billing|metering|\$|—/i);
     expect(screen.queryByText(/Save .* vs Modal/i)).toBeNull();
-    expect(
-      screen.getByText("Metering reported by billing"),
-    ).toBeInTheDocument();
   });
 
-  it("renders server-reported isolation claims and server-reported accrued spend when provided", () => {
+  it("renders server-reported isolation claims when provided", () => {
     const api = fakeApi();
-    const sandbox = sandboxView({
-      state: "active",
-      billing: { accruedUsd: 0.42 },
-    });
+    const sandbox = sandboxView({ state: "active" });
     const provider = {
       isolation: {
         runtime: "runsc (gVisor)",
@@ -59,9 +54,6 @@ describe("IsolationBillingPanel honesty", () => {
       screen.getByText("Read-only rootfs (/workspace rw)"),
     ).toBeInTheDocument();
     expect(screen.getByText("Network: loopback only")).toBeInTheDocument();
-    expect(screen.getByTestId("sandbox-accrued-cost")).toHaveTextContent(
-      "$0.420",
-    );
   });
 
   it("shows the no-disk-limit notice when metrics report diskEnforced is false", async () => {

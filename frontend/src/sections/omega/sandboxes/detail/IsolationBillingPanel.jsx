@@ -10,8 +10,7 @@ import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { useSandboxMetrics } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
 import Section from "../components/Section";
-import { formatBytes, formatDuration } from "../lib/format";
-import { formatUsd } from "../lib/pricing";
+import { formatBytes } from "../lib/format";
 import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
@@ -78,45 +77,6 @@ function parseIsolationFacts(sandbox, provider) {
   return facts;
 }
 
-/**
- * Extract only server-reported accrued spend. Never synthesizes cost from the
- * browser clock or a client-side rate card.
- */
-function readServerBilling(sandbox) {
-  const failedInfraFree =
-    sandbox?.outcome === "failed_infra" ||
-    sandbox?.lastOutcome === "failed_infra";
-
-  const rawSpend =
-    sandbox?.billing?.accruedUsd ??
-    sandbox?.meter?.accruedUsd ??
-    sandbox?.meter?.costUsd;
-  const hasServerSpend =
-    rawSpend !== null &&
-    rawSpend !== undefined &&
-    rawSpend !== "" &&
-    Number.isFinite(Number(rawSpend));
-
-  const rawWallMs = sandbox?.meter?.wallMs;
-  const reportedRuntimeSeconds =
-    rawWallMs !== null &&
-    rawWallMs !== undefined &&
-    Number.isFinite(Number(rawWallMs)) &&
-    Number(rawWallMs) > 0
-      ? Math.round(Number(rawWallMs) / 1000)
-      : null;
-
-  return {
-    failedInfraFree,
-    accruedUsd: failedInfraFree
-      ? 0
-      : hasServerSpend
-        ? Number(rawSpend)
-        : null,
-    reportedRuntimeSeconds,
-  };
-}
-
 function MeterBar({ label, percent, detail, testId }) {
   const clamped = Number.isFinite(percent)
     ? Math.max(0, Math.min(100, percent))
@@ -149,8 +109,9 @@ MeterBar.propTypes = {
 };
 
 /**
- * Runtime-reported isolation facts + live CPU/RAM metrics + server-reported
- * compute billing summary for an active or hibernated sandbox.
+ * Runtime-reported isolation facts and live CPU, memory and disk use for an
+ * active or hibernated sandbox. The server says neither what a sandbox has cost
+ * nor how long it ran, so neither do these.
  */
 export default function IsolationBillingPanel({ sandbox, provider, caps = null }) {
   const api = useSandboxesApi();
@@ -162,7 +123,6 @@ export default function IsolationBillingPanel({ sandbox, provider, caps = null }
   const [probing, setProbing] = useState(false);
 
   const facts = parseIsolationFacts(sandbox, provider);
-  const billing = readServerBilling(sandbox);
 
   const probeKernel = () => {
     if (probing || !isActive || sandbox.readOnly || typeof api.exec !== "function")
@@ -275,143 +235,64 @@ export default function IsolationBillingPanel({ sandbox, provider, caps = null }
         )}
       </Section>
 
-      {/* Live metrics + server-reported compute billing */}
       <Section
-        title="Compute usage & billing"
-        caption="Live container telemetry and server-reported compute metering."
+        title="CPU, memory and disk"
+        caption="What this sandbox uses right now."
         testId="overview-billing-metrics"
       >
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
-            gap: 2,
-          }}
-        >
-          {/* Server-reported accrued spend (never browser-clock estimated) */}
-          <Box
-            sx={{
-              p: 1.5,
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: "divider",
-              bgcolor: "background.neutral",
-              display: "flex",
-              flexDirection: "column",
-              gap: 0.75,
-            }}
-          >
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 1,
-              }}
-            >
-              <Typography typography="s3" color="text.secondary">
-                Accrued compute spend
-              </Typography>
-              <Chip
-                size="small"
-                color="default"
-                variant="outlined"
-                label={
-                  billing.failedInfraFree
-                    ? "$0 (failed_infra)"
-                    : billing.accruedUsd !== null
-                      ? "Reported by billing"
-                      : "Metering reported by billing"
-                }
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
+          {!isActive ? (
+            <Typography typography="s2" color="text.secondary" data-testid="metrics-idle-note">
+              Container is not running. Resume this sandbox to stream live CPU
+              and memory usage.
+            </Typography>
+          ) : metrics.data ? (
+            <>
+              <MeterBar
+                label="CPU usage"
+                percent={cpuPct}
+                detail={`${(cpuPct ?? 0).toFixed(1)}% of ${metrics.data.cpu.limitCpus} vCPU`}
+                testId="metrics-cpu"
               />
-            </Box>
-            <Typography
-              typography="m2"
-              fontWeight="fontWeightSemiBold"
-              color="text.primary"
-              data-testid="sandbox-accrued-cost"
-              sx={tabular}
-            >
-              {billing.accruedUsd !== null ? formatUsd(billing.accruedUsd) : "—"}
+              <MeterBar
+                label="Memory usage"
+                percent={memPct}
+                detail={`${formatBytes(memUsed)} / ${formatBytes(memLimit)}`}
+                testId="metrics-memory"
+              />
+              {diskEnforced === false ? (
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  data-testid="metrics-disk-not-enforced"
+                >
+                  No disk limit on this server; shares host disk
+                </Typography>
+              ) : (
+                Number.isFinite(diskUsed) &&
+                Number.isFinite(diskLimit) && (
+                  <MeterBar
+                    label="Workspace disk"
+                    percent={diskPct}
+                    detail={`${formatBytes(diskUsed)} / ${formatBytes(diskLimit)}`}
+                    testId="metrics-disk"
+                  />
+                )
+              )}
+            </>
+          ) : metricsRefused ? (
+            <Typography typography="s2" color="text.secondary" data-testid="metrics-unavailable-note">
+              {gatewayRefusalCopy("Live container metrics")}
             </Typography>
-            <Typography typography="s3" color="text.secondary">
-              {billing.accruedUsd !== null
-                ? "Reported by the billing service for this sandbox."
-                : "Metering reported by billing when available."}
+          ) : metrics.isLoading ? (
+            <Typography typography="s2" color="text.secondary">
+              Sampling live container CPU and memory...
             </Typography>
-            {billing.reportedRuntimeSeconds !== null && (
-              <Typography typography="s3" color="text.secondary" sx={tabular}>
-                Reported runtime: {formatDuration(billing.reportedRuntimeSeconds)}
-              </Typography>
-            )}
-          </Box>
-
-          {/* Live CPU / RAM / Disk telemetry */}
-          <Box
-            sx={{
-              p: 1.5,
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: "divider",
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: "center",
-              gap: 1.25,
-            }}
-          >
-            {!isActive ? (
-              <Typography typography="s2" color="text.secondary" data-testid="metrics-idle-note">
-                Container is not running. Resume this sandbox to stream live CPU
-                and memory usage.
-              </Typography>
-            ) : metrics.data ? (
-              <>
-                <MeterBar
-                  label="CPU usage"
-                  percent={cpuPct}
-                  detail={`${(cpuPct ?? 0).toFixed(1)}% of ${metrics.data.cpu.limitCpus} vCPU`}
-                  testId="metrics-cpu"
-                />
-                <MeterBar
-                  label="Memory usage"
-                  percent={memPct}
-                  detail={`${formatBytes(memUsed)} / ${formatBytes(memLimit)}`}
-                  testId="metrics-memory"
-                />
-                {diskEnforced === false ? (
-                  <Typography
-                    typography="s2"
-                    color="text.secondary"
-                    data-testid="metrics-disk-not-enforced"
-                  >
-                    No disk limit on this server; shares host disk
-                  </Typography>
-                ) : (
-                  Number.isFinite(diskUsed) &&
-                  Number.isFinite(diskLimit) && (
-                    <MeterBar
-                      label="Workspace disk"
-                      percent={diskPct}
-                      detail={`${formatBytes(diskUsed)} / ${formatBytes(diskLimit)}`}
-                      testId="metrics-disk"
-                    />
-                  )
-                )}
-              </>
-            ) : metricsRefused ? (
-              <Typography typography="s2" color="text.secondary" data-testid="metrics-unavailable-note">
-                {gatewayRefusalCopy("Live container metrics")}
-              </Typography>
-            ) : metrics.isLoading ? (
-              <Typography typography="s2" color="text.secondary">
-                Sampling live container CPU and memory...
-              </Typography>
-            ) : (
-              <Typography typography="s2" color="text.secondary" data-testid="metrics-unavailable-note">
-                Live host container stats are unavailable for this container right now.
-              </Typography>
-            )}
-          </Box>
+          ) : (
+            <Typography typography="s2" color="text.secondary" data-testid="metrics-unavailable-note">
+              Live host container stats are unavailable for this container right now.
+            </Typography>
+          )}
         </Box>
       </Section>
     </Box>
