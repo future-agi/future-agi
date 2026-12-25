@@ -54,6 +54,22 @@ describe("Observe API response contracts", () => {
     expect(result.table).toEqual([row]);
   });
 
+  it.each([
+    ["in a session", "5f1c7a52-0d5e-4c0b-9a51-3f6d1f0f7a11"],
+    ["in no session", null],
+  ])("keeps the row of a trace %s", (_label, trace_session_id) => {
+    const row = { trace_id: "t-1", trace_name: "checkout", trace_session_id };
+    const result = parseTraceObserveListResponse({
+      status: true,
+      result: {
+        ...emptyObserveListBody.result,
+        metadata: { total_rows: 1 },
+        table: [row],
+      },
+    });
+    expect(result.table).toEqual([row]);
+  });
+
   it("parses preserved core trace cells alongside custom span attributes and rejects clobbered core types", () => {
     const validRow = {
       trace_id: "t-1",
