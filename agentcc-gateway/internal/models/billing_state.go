@@ -1,6 +1,9 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Billing modes (rc.Billing.Mode and log-entry-v2 billing_mode).
 const (
@@ -51,6 +54,13 @@ type BillingState struct {
 
 	// AttemptHoldMicros is the most recent reservation, not the request sum.
 	AttemptHoldMicros int64
+	// HoldExcessMicros is the part of HoldMicros above the estimates of the
+	// attempts it was taken for. The next attempt's hold uses it up first.
+	HoldExcessMicros int64
+	// AttemptExcessMicros is the part of HoldExcessMicros that the most recent
+	// attempt's hold added, and UsageAttempts what UsageAttemptCount was then.
+	AttemptExcessMicros int64
+	UsageAttempts       int
 	// UnansweredMicros is what that attempt is charged when it is sent and its
 	// usage is never known. nil when its hold is the charge.
 	UnansweredMicros *int64
@@ -100,6 +110,8 @@ type BillingState struct {
 	KeyHoldID      string `json:"-"`
 	KeyHoldMicros  int64  `json:"-"`
 	KeyHoldInRedis bool   `json:"-"`
+	// KeyHoldUntil is when Redis gives the hold back by itself.
+	KeyHoldUntil time.Time `json:"-"`
 }
 
 // EndpointRef is one endpoint in a managed request's endpoint set.

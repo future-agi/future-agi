@@ -291,10 +291,14 @@ func buildConverseMessage(msg models.Message) converseMessage {
 
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
 		for _, tc := range msg.ToolCalls {
+			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+			if !json.Valid(input) || string(input) == "null" {
+				input = json.RawMessage("{}")
+			}
 			cm.Content = append(cm.Content, converseContentPart{ToolUse: &converseToolUse{
 				ToolUseID: tc.ID,
 				Name:      tc.Function.Name,
-				Input:     json.RawMessage(tc.Function.Arguments),
+				Input:     input,
 			}})
 		}
 	}

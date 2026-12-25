@@ -60,6 +60,7 @@ import {
   isSystemOneFormat,
   normalizeApiFormat,
   parseTimeoutSeconds,
+  PROVIDER_FIELD_DEFAULTS,
   withApiPathPrefix,
 } from "./utils";
 import {
@@ -1623,8 +1624,9 @@ const AddProviderDialog = ({
     Boolean(timeoutVal.trim()) ||
     Boolean(maxConcurrent);
   const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
-  // Never invent numeric gateway defaults or repeat a possibly credentialed URL
-  // in the summary. Draft overrides remain in state when the section is hidden.
+  // An empty Timeout or Max concurrent reads as the number that gets saved.
+  // Never repeat a possibly credentialed URL in the summary. Draft overrides
+  // remain in state when the section is hidden.
   const connectionSummary = [
     customConnection ? "Custom settings" : "Default settings",
     ...(optionalBaseUrl
@@ -1636,8 +1638,8 @@ const AddProviderDialog = ({
     ...(apiFormat === "openai"
       ? [`Path prefix: ${apiPathPrefix || "none"}`]
       : []),
-    `Timeout: ${timeoutVal.trim() ? (timeoutSeconds === null ? "needs correction" : `${timeoutSeconds}s`) : "gateway default"}`,
-    `Concurrency: ${maxConcurrent || "gateway default"}`,
+    `Timeout: ${timeoutVal.trim() ? (timeoutSeconds === null ? "needs correction" : `${timeoutSeconds}s`) : `${PROVIDER_FIELD_DEFAULTS.timeoutSeconds}s`}`,
+    `Concurrency: ${maxConcurrent || PROVIDER_FIELD_DEFAULTS.maxConcurrent}`,
   ].join(" · ");
 
   const baseUrlField = (
@@ -2580,10 +2582,11 @@ const AddProviderDialog = ({
                         setTimeoutVal(e.target.value);
                         setErrors((prev) => ({ ...prev, timeout: undefined }));
                       }}
-                      placeholder="30s"
+                      placeholder={`${PROVIDER_FIELD_DEFAULTS.timeoutSeconds}s`}
                       error={!!errors.timeout}
                       helperText={
-                        errors.timeout || "Seconds; accepts 30 or 30s"
+                        errors.timeout ||
+                        "Seconds; accepts 90 or 90s. An answer that takes longer is stopped."
                       }
                       sx={{ flex: 1 }}
                     />
@@ -2602,7 +2605,9 @@ const AddProviderDialog = ({
                           maxConcurrent: undefined,
                         }));
                       }}
-                      placeholder="10"
+                      placeholder={String(
+                        PROVIDER_FIELD_DEFAULTS.maxConcurrent,
+                      )}
                       error={!!errors.maxConcurrent}
                       helperText={errors.maxConcurrent}
                       sx={{ flex: 1 }}

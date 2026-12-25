@@ -160,25 +160,17 @@ func (in *agentInput) capGateSends(slots ...int) bool {
 }
 
 // capGateCarrier is the part of a JSON body parseAgentContext reads: metadata
-// (its agent and omega objects) and session_id. nil for a body that is not a
-// JSON object (a multipart upload).
+// (its agent and omega objects) and session_id. nil for a body that is not
+// JSON (a multipart upload).
 func capGateCarrier(body []byte) *models.ChatCompletionRequest {
-	if len(body) == 0 {
-		return nil
-	}
-	var fields struct {
-		Metadata  json.RawMessage `json:"metadata"`
-		SessionID json.RawMessage `json:"session_id"`
-	}
-	if json.Unmarshal(body, &fields) != nil {
+	if !json.Valid(body) {
 		return nil
 	}
 	extra := map[string]json.RawMessage{}
-	if len(fields.Metadata) > 0 {
-		extra["metadata"] = fields.Metadata
-	}
-	if len(fields.SessionID) > 0 {
-		extra["session_id"] = fields.SessionID
+	for _, field := range [2]string{"metadata", "session_id"} {
+		if value := models.FieldValue(body, field); value != nil {
+			extra[field] = value
+		}
 	}
 	return &models.ChatCompletionRequest{Extra: extra}
 }

@@ -163,7 +163,7 @@ describe("PolicyDialog", () => {
 
   const monitorNote = "Monitor mode only logs, so content is not redacted.";
   const enforceNote =
-    "Pass-through routes such as /v1/responses get the redaction or are refused; native /v1/completions forwards the prompt unchanged.";
+    "Pass-through routes such as /v1/responses and /v1/completions get the redaction or are refused.";
   const modeNote = () => screen.getByTestId("pii-remediation-mode-note");
 
   it("says in an enabled PII Detection row, with its Remediation select, that Monitor mode does not redact", async () => {
@@ -483,7 +483,7 @@ describe("PolicyDialog", () => {
     expect(
       screen.getByTestId("policy-route-enforceability-note"),
     ).toHaveTextContent(
-      /Not enforceable on plain pass-through content routes/i,
+      "On the routes for images, rerank, transcription, translation, files and batches, a check set to Block in an Enforce policy refuses every request, even one without a match.",
     );
   });
 });

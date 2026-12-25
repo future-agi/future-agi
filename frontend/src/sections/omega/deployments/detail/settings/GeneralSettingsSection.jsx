@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useReducer, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -11,9 +11,17 @@ import Typography from "@mui/material/Typography";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
-import { HOLD_LABELS, servingRevision } from "../../lib/deploymentStatus";
+import {
+  HOLD_LABELS,
+  isClosing,
+  servingRevision,
+} from "../../lib/deploymentStatus";
 import { liveRevisionOf } from "../../lib/format";
-import { deleteFailureOf, holdOf } from "../../lib/holdState";
+import {
+  deleteFailureOf,
+  holdOf,
+  runsWhileStopped,
+} from "../../lib/holdState";
 import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
@@ -22,6 +30,7 @@ import {
   MONO_FONT,
   RoleReadOnlyNotice,
   SettingsCard,
+  Unread,
   errorText,
   isFeatureUnavailable,
   metadataVersionOf,
@@ -268,15 +277,14 @@ function ServingCard({ deployment, canManage, onUpdated }) {
 
   // While it is held the server keeps the number and refuses a new revision.
   const hold = holdOf(deployment)?.kind;
-  // A stop holds the calls and keeps the agent running.
-  const runs =
-    hold === "stopped" && !deployment.suspended
-      ? deployment.liveRevision
-      : servingRevision(deployment);
+  const runs = servingRevision(deployment);
   // After a delete that failed nobody knows whether it is still there.
   const isKept =
     hold && hold !== "deleting" && !deleteFailureOf(deployment) && !runs;
   const kept = isKept ? deployment.liveRevision : null;
+  // A stop holds the calls; the agent itself may run on.
+  const keptWords = runsWhileStopped(deployment) ? "keeps running" : "is kept";
+  const holdLabel = HOLD_LABELS[isClosing(deployment) ? "closing" : hold];
   // A new revision needs what a restart needs, so the reason is the same.
   const studioOff = manageAction(deployment, "restart").reason;
   const showsReason = Boolean(live && canManage && studioOff);
@@ -321,7 +329,7 @@ function ServingCard({ deployment, canManage, onUpdated }) {
           <Box component="span" sx={{ fontFamily: MONO_FONT, color: "text.primary" }}>
             {runs ?? "None"}
           </Box>
-          {hold ? ` (${HOLD_LABELS[hold]}${kept ? `, revision ${kept} is kept` : ""})` : ""}
+          {hold ? ` (${holdLabel}${kept ? `, revision ${kept} ${keptWords}` : ""})` : ""}
         </Typography>
         {deployment.region ? (
           <Typography typography="s2" color="text.secondary">
@@ -385,7 +393,8 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   const [previewsSetting, setPreviewsSetting] = useState(null);
   const [previewsList, setPreviewsList] = useState([]);
   const [unavailable, setUnavailable] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [isRead, setIsRead] = useState(false);
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
   const [rootPath, setRootPath] = useState("");
@@ -408,7 +417,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   useEffect(() => {
     let cancelled = false;
     if (typeof api?.getGithubSource !== "function") return undefined;
-    setLoading(true);
+    setError("");
     Promise.all([
       api.getGithubSource(deployment.id).catch((err) => {
         if (isFeatureUnavailable(err)) {
@@ -435,17 +444,15 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
         if (src?.path) setRootPath(src.path);
         if (prevSetting) setPreviewsSetting(prevSetting);
         setPreviewsList(Array.isArray(prevRows) ? prevRows : []);
+        setIsRead(true);
       })
       .catch((err) => {
         if (!cancelled) setError(errorText(err, "Could not load GitHub source."));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [api, deployment.id]);
+  }, [api, deployment.id, tries]);
 
   const handleConnect = async () => {
     if (typeof api?.connectGithubSource !== "function") return;
@@ -578,10 +585,8 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
         <Typography typography="s2" color="text.secondary">
           GitHub auto-deploy is not configured for this workspace.
         </Typography>
-      ) : loading ? (
-        <Typography typography="s2" color="text.secondary">
-          Loading GitHub source…
-        </Typography>
+      ) : !isRead ? (
+        <Unread error={error} />
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -794,7 +799,12 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
           ) : null}
         </Box>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="general-github" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={isRead ? undefined : readAgain}
+        testIdPrefix="general-github"
+      />
     </SettingsCard>
   );
 }

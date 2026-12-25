@@ -12,11 +12,14 @@ import SessionsView from "../Sessions-view";
 const harness = vi.hoisted(() => ({
   toolbar: [],
   chips: [],
-  charts: [],
+  compareGraph: [],
+  getViewConfig: null,
   toast: vi.fn(),
   observeHeader: {
     activeViewConfig: null,
-    registerGetViewConfig: vi.fn(),
+    registerGetViewConfig: vi.fn((fn) => {
+      harness.getViewConfig = fn;
+    }),
     setActiveViewConfig: vi.fn(),
     setHeaderConfig: vi.fn(),
   },
@@ -77,7 +80,7 @@ vi.mock(
   "src/sections/projects/LLMTracing/GraphSection/CompareGraphPair",
   () => ({
     default: (props) => {
-      harness.charts.push(props);
+      harness.compareGraph.push(props);
       return null;
     },
   }),
@@ -157,11 +160,14 @@ const renderView = () =>
   );
 const lastToolbar = () => harness.toolbar.at(-1);
 const lastChips = () => harness.chips.at(-1);
+const lastCompareGraph = () => harness.compareGraph.at(-1);
 
 beforeEach(() => {
   harness.toolbar = [];
   harness.chips = [];
-  harness.charts = [];
+  harness.compareGraph = [];
+  harness.getViewConfig = null;
+  harness.observeHeader.activeViewConfig = null;
   harness.toast.mockReset();
   localStorage.clear();
 });
@@ -181,7 +187,7 @@ describe("the chart over the Sessions list", () => {
           </MemoryRouter>
         </QueryClientProvider>,
       );
-      await waitFor(() => expect(harness.charts.at(-1)?.topic).toBe(TOPIC));
+      await waitFor(() => expect(lastCompareGraph()?.topic).toBe(TOPIC));
     } finally {
       window.history.replaceState({}, "", "/");
     }
@@ -189,8 +195,8 @@ describe("the chart over the Sessions list", () => {
 
   it("is of every session without one", async () => {
     renderView();
-    await waitFor(() => expect(harness.charts.at(-1)).toBeDefined());
-    expect(harness.charts.at(-1).topic).toBeUndefined();
+    await waitFor(() => expect(lastCompareGraph()).toBeDefined());
+    expect(lastCompareGraph().topic).toBeUndefined();
   });
 });
 
@@ -226,5 +232,116 @@ describe("Sessions filter chips", () => {
     act(() => lastChips().onClearAll());
     expect(localStorage.getItem(KEY)).toBeNull();
     await waitFor(() => expect(lastToolbar().hasActiveFilter).toBe(false));
+  });
+});
+
+describe("Sessions saved-view compare persistence", () => {
+  const COMPARE_DATE = {
+    dateOption: "Custom",
+    dateFilter: ["2026-10-01 00:00:00", "2026-10-07 23:59:59"],
+  };
+
+  it("persists compare_date_filter and compare_extra_filters only when compare is active", async () => {
+    renderView();
+    await waitFor(() => expect(lastCompareGraph()).toBeDefined());
+
+    const offConfig = harness.getViewConfig();
+    expect(offConfig.display.showCompare).toBe(false);
+    expect(offConfig.compare_date_filter).toBeUndefined();
+    expect(offConfig.compare_extra_filters).toBeUndefined();
+
+    act(() => lastToolbar().onCompareToggle());
+    act(() => lastCompareGraph().onCompareDateFilterChange(COMPARE_DATE));
+    act(() => lastCompareGraph().onCompareFilterToggle());
+    await waitFor(() => expect(lastToolbar().isCompareActive).toBe(true));
+    act(() => lastToolbar().onApplyCompareExtraFilters([COST]));
+
+    await waitFor(() =>
+      expect(lastCompareGraph().compareExtraFilters).toEqual([COST]),
+    );
+    const onConfig = harness.getViewConfig();
+    expect(onConfig.display.showCompare).toBe(true);
+    expect(onConfig.compare_date_filter).toEqual(COMPARE_DATE);
+    expect(onConfig.compare_extra_filters).toEqual([COST]);
+  });
+
+  it("restores compare state and re-resolves preset compare_date_filter from activeViewConfig", async () => {
+    harness.observeHeader.activeViewConfig = {
+      display: {
+        showCompare: true,
+        dateFilter: { dateOption: "7D", dateFilter: ["2020-01-01 00:00:00", "2020-01-08 00:00:00"] },
+      },
+      extra_filters: [],
+      compare_date_filter: {
+        dateOption: "30D",
+        dateFilter: ["2020-01-01 00:00:00", "2020-01-31 00:00:00"],
+      },
+      compare_extra_filters: [COST],
+    };
+
+    renderView();
+    await waitFor(() => expect(lastCompareGraph()?.showCompare).toBe(true));
+    expect(lastCompareGraph().compareDateFilter.dateOption).toBe("30D");
+    expect(lastCompareGraph().compareDateFilter.dateFilter[0]).not.toBe(
+      "2020-01-01 00:00:00",
+    );
+    expect(lastCompareGraph().compareExtraFilters).toEqual([COST]);
+    await waitFor(() => expect(lastToolbar().canSaveView).toBe(false));
+  });
+
+  it("marks canSaveView dirty when compare date or compare filters change on a saved view", async () => {
+    harness.observeHeader.activeViewConfig = {
+      display: {
+        showCompare: true,
+        dateFilter: { dateOption: "7D", dateFilter: ["2026-10-01 00:00:00", "2026-10-08 00:00:00"] },
+      },
+      extra_filters: [],
+      compare_date_filter: COMPARE_DATE,
+      compare_extra_filters: [],
+    };
+
+    renderView();
+    await waitFor(() => expect(lastCompareGraph()?.showCompare).toBe(true));
+    await waitFor(() => expect(lastToolbar().canSaveView).toBe(false));
+
+    act(() =>
+      lastCompareGraph().onCompareDateFilterChange({
+        dateOption: "Custom",
+        dateFilter: ["2026-09-01 00:00:00", "2026-09-07 23:59:59"],
+      }),
+    );
+    await waitFor(() => expect(lastToolbar().canSaveView).toBe(true));
+  });
+
+  it("resets compare state when switching back to the default tab", async () => {
+    harness.observeHeader.activeViewConfig = {
+      display: { showCompare: true },
+      extra_filters: [],
+      compare_date_filter: COMPARE_DATE,
+      compare_extra_filters: [COST],
+    };
+
+    const { rerender } = renderView();
+    await waitFor(() =>
+      expect(lastCompareGraph()?.compareExtraFilters).toEqual([COST]),
+    );
+
+    harness.observeHeader.activeViewConfig = null;
+    rerender(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <React.Suspense fallback={null}>
+          <SessionsView />
+        </React.Suspense>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(lastCompareGraph().compareExtraFilters).toEqual([]),
+    );
+    expect(lastCompareGraph().compareDateFilter.dateOption).not.toBe("Custom");
   });
 });

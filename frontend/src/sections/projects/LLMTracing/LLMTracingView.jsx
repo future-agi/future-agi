@@ -5113,7 +5113,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onCompareToggle={() => setShowCompare(!showCompare)}
               isCompareActive={showCompare}
               onResetView={handleResetView}
-              onSaveAsNewView={handleSaveAsNewView}
+              onSaveAsNewView={isUserMode ? undefined : handleSaveAsNewView}
               projectId={toolbarProjectId}
               allowWorkspaceScope={isUserMode}
               agentGraphEnabled={Boolean(primaryAgentGraphProjectId)}

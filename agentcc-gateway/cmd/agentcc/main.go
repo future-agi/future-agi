@@ -63,7 +63,6 @@ import (
 	loggingplugin "github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	otelplugin "github.com/futureagi/agentcc-gateway/internal/plugins/otel"
 	promplugin "github.com/futureagi/agentcc-gateway/internal/plugins/prometheus"
-	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	rbacplugin "github.com/futureagi/agentcc-gateway/internal/plugins/rbac"
 	toolpolicyplugin "github.com/futureagi/agentcc-gateway/internal/plugins/toolpolicy"
@@ -106,6 +105,9 @@ func main() {
 	cfg, err := config.Load(*configPath)
 	if err == nil {
 		err = checkConditionalRoutes(cfg)
+	}
+	if err == nil && cfg.Redis.QuotaURL != "" {
+		_, err = quotaRedisOptions(cfg.Redis.QuotaURL)
 	}
 	if err != nil {
 		// initLogger has not run: the built-in handler does not redact.
@@ -302,10 +304,15 @@ func main() {
 		}
 	}
 
-	// Create quota enforcement plugin (free tier gateway request limits).
-	if redisClient != nil {
-		plugins = append(plugins, quotaplugin.New(redisClient.Redis(), true))
-		slog.Info("quota enforcement enabled")
+	// Create quota enforcement plugin (usage pauses and free tier gateway
+	// request limits).
+	quotaPlugin, err := newQuotaPlugin(cfg, redisClient)
+	if err != nil {
+		slog.Error("quota enforcement initialization failed", "error", err)
+		os.Exit(1)
+	}
+	if quotaPlugin != nil {
+		plugins = append(plugins, quotaPlugin)
 	}
 
 	// Create guardrail plugin.
@@ -511,6 +518,7 @@ func main() {
 		catalogStore:   catalogStore,
 		catalogSources: catalogSources,
 		creditStore:    redisCreditStore,
+		quota:          quotaPlugin,
 		plugins:        plugins,
 	}
 	wiring.seedInjected(modelDBGetter)
@@ -707,6 +715,9 @@ func main() {
 	}
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)
+	}
+	if cfg.Redis.QuotaURL != "" {
+		srv.SetUsageState(quotaPlugin.Check)
 	}
 	if spendSeed != nil {
 		// The spend seed's hold on the blocking budgets, in /readyz,
@@ -1067,6 +1078,7 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 	var tracker *budgetpkg.Tracker
 	if cfg.Budgets.Enabled {
 		tracker = budgetpkg.NewTracker(cfg.Budgets)
+		tracker.SetMaxCallTime(longestCall(cfg))
 	}
 	pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
 	p := budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
@@ -1090,6 +1102,11 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 		slog.Info("budgets enabled", "scope", "org", "node_rules", false, "redis", redisBudgetStore != nil)
 	}
 	return p, tracker
+}
+
+// longestCall is how long a call may run: a request or an async job.
+func longestCall(cfg *config.Config) time.Duration {
+	return max(cfg.Server.MaxRequestTimeout, server.MaxAsyncJobTimeout(cfg))
 }
 
 // seedBudgetSpend runs the start-up spend seed (spendSeeder.run) to the end,

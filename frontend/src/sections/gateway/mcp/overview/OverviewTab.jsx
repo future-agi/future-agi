@@ -34,7 +34,7 @@ import CopyField from "../components/CopyField";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
 import MetricStrip from "src/components/metric-strip";
-import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
+import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { mcpEndpoint } from "../virtual/virtualServers";
 import {
   serversById,
@@ -306,7 +306,9 @@ export default function OverviewTab({ gatewayId }) {
               }),
             explorer &&
               kpi({
-                label: "Tool calls, last 24 h",
+                label: canEdit
+                  ? "Tool calls, last 24 h"
+                  : "Your tool calls, last 24 h",
                 value:
                   callsError && !firstPage
                     ? "Unavailable"
@@ -458,7 +460,9 @@ export default function OverviewTab({ gatewayId }) {
               <SectionTitle
                 title="Recent tool calls"
                 actions={
-                  <PageLink onClick={() => goTab("calls")}>View all</PageLink>
+                  <PageLink onClick={() => goTab("calls", "&sub=log")}>
+                    View all
+                  </PageLink>
                 }
               />
               {callsError && (
@@ -485,7 +489,9 @@ export default function OverviewTab({ gatewayId }) {
               ) : calls.length === 0 ? (
                 !callsError && (
                   <Typography typography="s2" color="text.secondary">
-                    No tool call in the last 24 hours.
+                    {canEdit
+                      ? "No tool call in the last 24 hours."
+                      : `No tool call is recorded for you in the last 24 hours. ${OWN_CALLS_ONLY}`}
                   </Typography>
                 )
               ) : (

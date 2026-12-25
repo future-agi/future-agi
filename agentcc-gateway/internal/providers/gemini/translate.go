@@ -39,6 +39,31 @@ type geminiFunctionCallingConfig struct {
 type geminiContent struct {
 	Role  string       `json:"role,omitempty"`
 	Parts []geminiPart `json:"parts"`
+
+	// The functionCall and functionResponse parts among Parts. Only
+	// appendOrMergeContent keeps them, so that it need not count the parts of a
+	// long turn again for each message.
+	calls, results int
+}
+
+// countCalls sets calls and results from the parts.
+func (c *geminiContent) countCalls() {
+	c.calls, c.results = 0, 0
+	for _, part := range c.Parts {
+		if part.FunctionCall != nil {
+			c.calls++
+		}
+		if part.FunctionResponse != nil {
+			c.results++
+		}
+	}
+}
+
+// merge adds the parts of other to the end of c.
+func (c *geminiContent) merge(other geminiContent) {
+	c.Parts = append(c.Parts, other.Parts...)
+	c.calls += other.calls
+	c.results += other.results
 }
 
 type geminiPart struct {
@@ -725,12 +750,13 @@ func hasAnyUsablePart(parts []geminiPart) bool {
 // turn of functionResponse and text with 400 "Requests ending with a model turn
 // are not supported", and accepts the same two as separate turns.
 func appendOrMergeContent(req *geminiRequest, content geminiContent, isToolResult bool) {
+	content.countCalls()
 	if isToolResult {
 		appendToolResult(req, content)
 		return
 	}
-	if n := len(req.Contents); n > 0 && req.Contents[n-1].Role == content.Role && !hasFunctionResponse(req.Contents[n-1]) {
-		req.Contents[n-1].Parts = append(req.Contents[n-1].Parts, content.Parts...)
+	if n := len(req.Contents); n > 0 && req.Contents[n-1].Role == content.Role && req.Contents[n-1].results == 0 {
+		req.Contents[n-1].merge(content)
 		return
 	}
 	req.Contents = append(req.Contents, content)
@@ -742,14 +768,14 @@ func appendOrMergeContent(req *geminiRequest, content geminiContent, isToolResul
 // result that no call is waiting for keeps its place.
 func appendToolResult(req *geminiRequest, content geminiContent) {
 	i := len(req.Contents)
-	for i > 0 && req.Contents[i-1].Role == "user" && !hasFunctionResponse(req.Contents[i-1]) {
+	for i > 0 && req.Contents[i-1].Role == "user" && req.Contents[i-1].results == 0 {
 		i--
 	}
 	switch {
-	case i > 0 && hasFunctionResponse(req.Contents[i-1]) &&
+	case i > 0 && req.Contents[i-1].results > 0 &&
 		(i == len(req.Contents) || awaitsResults(req.Contents[:i])):
-		req.Contents[i-1].Parts = append(req.Contents[i-1].Parts, content.Parts...)
-	case i > 0 && hasFunctionCall(req.Contents[i-1]):
+		req.Contents[i-1].merge(content)
+	case i > 0 && req.Contents[i-1].calls > 0:
 		req.Contents = slices.Insert(req.Contents, i, content)
 	default:
 		req.Contents = append(req.Contents, content)
@@ -760,33 +786,7 @@ func appendToolResult(req *geminiRequest, content geminiContent) {
 // results than the model turn before it made calls.
 func awaitsResults(contents []geminiContent) bool {
 	n := len(contents)
-	if n < 2 {
-		return false
-	}
-	open := 0
-	for _, part := range contents[n-2].Parts {
-		if part.FunctionCall != nil {
-			open++
-		}
-	}
-	for _, part := range contents[n-1].Parts {
-		if part.FunctionResponse != nil {
-			open--
-		}
-	}
-	return open > 0
-}
-
-func hasFunctionCall(content geminiContent) bool {
-	return slices.ContainsFunc(content.Parts, func(part geminiPart) bool {
-		return part.FunctionCall != nil
-	})
-}
-
-func hasFunctionResponse(content geminiContent) bool {
-	return slices.ContainsFunc(content.Parts, func(part geminiPart) bool {
-		return part.FunctionResponse != nil
-	})
+	return n >= 2 && contents[n-2].calls > contents[n-1].results
 }
 
 func translateMessage(msg models.Message, toolCallNames map[string]string) geminiContent {
@@ -847,11 +847,15 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 			if i == 0 && sig == "" {
 				sig = dummyThoughtSignature
 			}
+			args := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+			if !json.Valid(args) || string(args) == "null" {
+				args = json.RawMessage("{}")
+			}
 			gc.Parts = append(gc.Parts, geminiPart{
 				ThoughtSignature: sig,
 				FunctionCall: &geminiFunctionCall{
 					Name: tc.Function.Name,
-					Args: json.RawMessage(tc.Function.Arguments),
+					Args: args,
 				},
 			})
 		}

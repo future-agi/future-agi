@@ -194,6 +194,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		return json.Unmarshal(data, &raw)
 	}
 
+	before := *r
 	pos = skipJSONWS(data, pos+1)
 	for pos < len(data) && data[pos] != '}' {
 		keyEnd := skipJSONString(data, pos)
@@ -266,16 +267,32 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "audio":
 			err = json.Unmarshal(v, &r.Audio)
 		default:
+			if n, plain := chatShape.field([]byte(k)); n >= 0 && !plain {
+				// Read the body again with each of these fields under its exact
+				// name. It has no other spelling of them then.
+				*r = before
+				return r.UnmarshalJSON(ChatOneKey(data))
+			}
 			// Validate case-insensitive duplicates of typed routing/framing
 			// fields so they fail identically to struct unmarshaling.
-			if strings.EqualFold(k, "model") {
+			send := true
+			switch {
+			case strings.EqualFold(k, "model"):
 				var tmp string
 				err = json.Unmarshal(v, &tmp)
-			} else if strings.EqualFold(k, "stream") {
+				send = false
+			case strings.EqualFold(k, "stream"):
 				var tmp bool
 				err = json.Unmarshal(v, &tmp)
+				send = false
+			case strings.EqualFold(k, "messages"):
+				send = false // the messages are sent once, as they were read
+			case strings.EqualFold(k, "background"):
+				send = k == "background"
+			case strings.EqualFold(k, "session_id"):
+				send = k == "session_id"
 			}
-			if err == nil {
+			if err == nil && send {
 				if r.Extra == nil {
 					r.Extra = make(map[string]json.RawMessage)
 				}
@@ -310,7 +327,9 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 	}
 
 	msgs := make([]Message, 0)
+	var walk keyWalk
 	hasUnknown := false
+	entries := 0
 	pos := skipJSONWS(trimmed, 1)
 	for pos < len(trimmed) && trimmed[pos] != ']' {
 		elemEnd := skipJSONValue(trimmed, pos)
@@ -334,7 +353,13 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				}
 				fpos = skipJSONWS(elem, keyEnd)
 				fpos = skipJSONWS(elem, fpos+1) // skip ':'
-				valEnd := skipJSONValue(elem, fpos)
+				var valEnd int
+				if k == "content" {
+					walk.edits = walk.edits[:0]
+					valEnd = walk.value(elem, fpos, ContentPartShape)
+				} else {
+					valEnd = skipJSONValue(elem, fpos)
+				}
 				val := elem[fpos:valEnd]
 
 				var err error
@@ -342,7 +367,9 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				case "role":
 					err = json.Unmarshal(val, &msg.Role)
 				case "content":
-					msg.Content = bytes.Clone(val)
+					if msg.Content = bytes.Clone(val); len(walk.edits) > 0 {
+						msg.Content = walk.apply(elem[:valEnd], fpos)
+					}
 				case "name":
 					err = json.Unmarshal(val, &msg.Name)
 				case "tool_calls":
@@ -395,9 +422,10 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				if err := json.Unmarshal(elem, &msg); err != nil {
 					return nil, false, err
 				}
+				msg.Content = OneKeyPerField(msg.Content, ContentPartShape)
 			}
-			if len(msg.Content) > 0 {
-				registerContentCache(msg.Content)
+			if entries < maxRequestEntries && registerContentCache(msg.Content) {
+				entries++
 			}
 			msgs = append(msgs, msg)
 		}

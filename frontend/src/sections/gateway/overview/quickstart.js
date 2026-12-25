@@ -218,6 +218,15 @@ export function discoverySnippets(baseUrl) {
   ];
 }
 
+const READINESS_LABEL = {
+  healthy: "Configured; provider measured healthy",
+  degraded: "Configured; some recent requests to this provider failed",
+};
+
+// Measured healthy first, then unmeasured, a provider with failures last.
+const routeOrder = ({ health }) =>
+  health === "healthy" ? 0 : health === "degraded" ? 2 : 1;
+
 const modelName = (model) =>
   typeof model === "string" ? model : model?.id || model?.name;
 
@@ -243,7 +252,7 @@ export function configuredRouteCandidates(providers) {
     if (
       provider?.pushed !== true ||
       provider.healthy === false ||
-      ["unhealthy", "degraded", "not_pushed"].includes(health)
+      ["unhealthy", "not_pushed"].includes(health)
     )
       return [];
     const providerId = String(provider.id || provider.name || "");
@@ -264,17 +273,25 @@ export function configuredRouteCandidates(providers) {
             healthLabel: PROVIDER_STATUS[health].label,
             readiness: "configured",
             readinessLabel:
-              health === "healthy"
-                ? "Configured; provider measured healthy"
-                : "Configured; health is unmeasured",
+              READINESS_LABEL[health] || "Configured; health is unmeasured",
             compatibility: type === "chat" ? "reported-chat" : "unverified",
           },
         ];
       },
     );
   });
-  return candidates.sort(
-    (a, b) => Number(b.health === "healthy") - Number(a.health === "healthy"),
+  return candidates.sort((a, b) => routeOrder(a) - routeOrder(b));
+}
+
+/**
+ * Whether an own provider the gateway has is left out of the routes above
+ * because most of its recent requests failed, so that a page without a route
+ * can say so and not ask for a provider that is already there.
+ */
+export function hasUnhealthyProvider(providers) {
+  return (Array.isArray(providers) ? providers : []).some(
+    (provider) =>
+      provider?.pushed === true && providerStatusKey(provider) === "unhealthy",
   );
 }
 

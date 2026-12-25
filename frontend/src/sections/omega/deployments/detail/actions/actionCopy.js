@@ -1,4 +1,4 @@
-import { relativeTime } from "../../lib/format";
+import { isBusy, relativeTime } from "../../lib/format";
 
 export const REASON_MAX = 500;
 
@@ -44,6 +44,19 @@ export const isConflict = (error, kind) =>
       kind,
     ));
 
+/**
+ * What became of a roll back or redeploy whose answer never came, once the
+ * deployment shows it. `words`: { going, done }.
+ */
+export function switchNews(operation, words) {
+  if (isBusy(operation.status)) return [words.going, "info"];
+  return operation.status === "live"
+    ? [words.done, "success"]
+    : [`${words.going} failed`, "error"];
+}
+
 export const CONFLICT_COPY = "This deployment changed; refresh and try again";
+/** Another change began while a question was open. */
+export const OVERTAKEN = Object.freeze({ code: "revision_conflict" });
 export const SCALE_CONFLICT_COPY =
   "Scaling settings changed; refresh and try again";

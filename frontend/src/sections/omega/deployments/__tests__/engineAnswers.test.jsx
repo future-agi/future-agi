@@ -329,6 +329,17 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     expect(notice()).not.toHaveTextContent("Nothing is serving");
   });
 
+  it("says so when a stop also shut the agent down", async () => {
+    await openPage({
+      ...stoppedAfterFailure,
+      urlReach: "deployment-host",
+      health: { status: "unreachable", httpStatus: null },
+    });
+    expect(notice()).toHaveTextContent(
+      "Nothing is serving: this deployment is stopped.",
+    );
+  });
+
   it.each([
     ["suspend", "Pausing"],
     ["unsuspend", "Starting again"],

@@ -17683,6 +17683,11 @@ export type agentccConnectorsAppsAddCreateResponse409 = {
   status: 409;
 };
 
+export type agentccConnectorsAppsAddCreateResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
 export type agentccConnectorsAppsAddCreateResponse502 = {
   data: AgentccErrorResponseApi;
   status: 502;
@@ -17697,7 +17702,7 @@ export type agentccConnectorsAppsAddCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 201 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 429 | 502 | 503
   >;
 };
 
@@ -17713,6 +17718,7 @@ export type agentccConnectorsAppsAddCreateResponseError = (
   | agentccConnectorsAppsAddCreateResponse403
   | agentccConnectorsAppsAddCreateResponse404
   | agentccConnectorsAppsAddCreateResponse409
+  | agentccConnectorsAppsAddCreateResponse429
   | agentccConnectorsAppsAddCreateResponse502
   | agentccConnectorsAppsAddCreateResponse503
   | agentccConnectorsAppsAddCreateResponseDefault
@@ -17729,9 +17735,10 @@ export const getAgentccConnectorsAppsAddCreateUrl = (appId: string) => {
 };
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const agentccConnectorsAppsAddCreate = async (
   appId: string,
@@ -17823,9 +17830,10 @@ export const getAgentccConnectorsAppsAddDeleteUrl = (appId: string) => {
 };
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const agentccConnectorsAppsAddDelete = async (
   appId: string,

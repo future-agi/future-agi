@@ -2718,6 +2718,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     setups = ["D", "H"]
     text = "Redis the LLM gateway keeps rate limits, budgets and other shared state in, as `host:port`; needed as soon as it runs more than one replica. No TLS. Helm: `agentccGateway.redis` (on by default with more than one replica, database 4); with `redis.external.tls`, a Redis without TLS set here through `agentccGateway.extraEnv`."
 
+    [[part.section.row]]
+    keys = ["AGENTCC_QUOTA_REDIS_URL"]
+    default = "unset: the Redis of `AGENTCC_REDIS_ADDRESS`"
+    setups = ["D", "H"]
+    text = "Only for installs that run the billing service. The backend's `REDIS_URL`, a `redis://` or `rediss://` URL with its database; of its options only `db`, the login and `ssl_cert_reqs=none` are followed (not `ssl_check_hostname`), and a private authority comes from `SSL_CERT_FILE`. Its password must be URL-safe or percent-encoded. The LLM gateway reads there whether an organization's usage is paused and how much of its free requests is left. Set it when the backend's `REDIS_URL` names another server or database than `AGENTCC_REDIS_ADDRESS` and `AGENTCC_REDIS_DB`; otherwise a paused organization is still served. While that Redis does not answer, the gateway refuses requests with 503. A gateway that has not reached it since its start is not ready; a later outage is only reported on `/readyz`. Helm sets it with `config.usageEvents`."
+
   [[part.section]]
   heading = "Application behaviour"
 
@@ -2907,6 +2913,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "the gateway's control plane URL, `BASE_URL` when set, and `https://api.futureagi.com`; Helm adds the API URL"
     setups = ["S", "D", "H"]
     text = "Comma-separated origins (`scheme://host[:port]`) of this install's own evaluation API. The API names its own `BASE_URL` in each organization's Future AGI guardrail, so when that guardrail's base URL is exactly one of these origins the gateway connects to it the way it does for its own checks, even on a loopback or private address, still with the organization's keys only. A Docker install's gateway reads `BASE_URL` from the same `.env` as the API, so an install whose `BASE_URL` is a LAN address needs nothing more. Every other address an organization sets follows `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS`. `localhost`, every `127.x.x.x` address and `::1` count as the same host."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"]
+    default = "empty (on)"
+    setups = ["S", "D", "H"]
+    text = "`false` switches off the gateway's Call log, the page that lists each recorded MCP tool call: the page says so, and `/agentcc/mcp/tool-calls/` answers `404`. Calls are still recorded, and MCP analytics still shows its totals and its recent calls. The backend reads it; with Compose, set it in the `.env` file next to the Compose file and run `docker compose up -d` (Production: in the file you pass with `--env-file`, then your usual production command). Helm: `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED"]
+    default = "empty (on)"
+    setups = ["S", "D", "H"]
+    text = "`false` keeps the Call log and removes its CSV and JSON export. The backend reads it; with Compose, set it in the `.env` file next to the Compose file and run `docker compose up -d` (Production: in the file you pass with `--env-file`, then your usual production command). Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["FALCON_MCP_ALLOW_PRIVATE_URLS"]

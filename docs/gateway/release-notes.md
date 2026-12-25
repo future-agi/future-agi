@@ -7,6 +7,89 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### An event from a connected app waits while its receiver is away
+
+- The gateway keeps an accepted trigger event and sends it again until the
+  receiver takes it: after 1, 5 and 30 seconds, after 2, 5, 15 and 30 minutes,
+  then every hour up to 24 hours. Before, it gave the event up after 30 seconds.
+  A test event is still given up after two minutes.
+- Every attempt has the same delivery id. When only the answer was late, the
+  receiver answers for the run it has already started, as long as it still knows
+  the first attempt. A receiver that is stopped in the middle of an attempt may
+  not know it, and then a second run can start.
+- An event that is not delivered after its first four attempts, or two minutes
+  after it came, needs a place to wait. The triggers of one organization share
+  the places for 1,000 events and 32 MiB of sealed events, and one trigger holds
+  at most a quarter of them. A trigger with nothing waiting always finds a place,
+  and events of a trigger that is switched off take none of the others. An event
+  that finds no place is given up then, as before.
+- A new event is taken and sent at once, however many events wait for their
+  receivers, of its own trigger or of others. It is answered 503
+  `trigger_queue_full`, so that the sending app knows that it has to send it
+  again, when 1,000 events of the organization are new, when 2,000 events or
+  64 MiB are kept in all, or when the stored state of the organization, 16 MiB
+  with the bodies of its new events, has no room for it. A trigger with nothing
+  in the queue is not held to the first two.
+- Events of switched-off triggers count for none of this. Their bodies leave the
+  stored state when the trigger is switched off. They have a limit of their own,
+  another 2,000 events and 64 MiB for all such triggers of an organization
+  together; with more, the oldest are given up. When their day is over they end
+  together, and new events do not wait for that.
+- When the receiver takes an event, the others of the same trigger that wait are
+  sent right after it, the oldest first, not at their next hour.
+- An event that the receiver refuses until somebody changes something, such as a
+  plan limit or an environment that cannot run, is given up after 30 seconds.
+- When the stored state of an organization is nearly full, its oldest delivery
+  records go first, but none younger than a day. Before, new events were refused
+  then.
+- After a restart, events that wait are sent once the settings of the
+  organizations are loaded. An event that comes in before that is answered 503
+  `trigger_unavailable`, not 404.
+- The list of a trigger's deliveries also names the events that wait
+  (`waiting`, `waitingCount`), with the reason of the last attempt and the time
+  of the next one, and says since when events were turned away (`turnedAway`). A
+  delivery that the first attempt did not settle says when the event came
+  (`receivedAt`) and how often it was sent (`attempts`).
+- The sealed body of an event that waits is kept in Redis, beside the stored
+  state, until it is delivered or given up, for a day at most. Records from before this version stay
+  readable.
+- `DELETE /-/orgs/{org_id}/stored-content`, which the app calls when it erases an
+  organization, also removes the organization's triggers with their events and
+  delivery records. The answer names the number of undelivered events
+  (`trigger_events`).
+- Events that wait are not lost when their trigger is changed. While it is
+  switched off they are not sent; they go on when it is switched on again within
+  their day, as far as there are places. Another filter counts for new events
+  only. They are given up when the trigger is deleted, or when its connection,
+  key, owner or destination is another one than when they came.
+
+Proof: `TestTriggerEventOutlivesAnOutage`, `TestTriggerWaitsGrowForADay`,
+`TestTriggerQueueHasLimits`, `TestTriggerWaitingHasPlaces`,
+`TestTriggerWaitingEventsKeepNoNewOnesOut`,
+`TestTriggerSwitchedOffLeavesTheSnapshot`,
+`TestTriggerSlowReceiverKeepsNoNewOnesOut`,
+`TestTriggerSwitchedOffDoesNotCount`,
+`TestTriggerQuickAttemptsTakeTwoMinutes`,
+`TestTriggerSuccessBringsTheOthersForwardOnce`,
+`TestTriggerRefusedEventDoesNotWait`, `TestTriggerRedisRemoveOrg`,
+`TestTriggerGivesUpALateEventWithoutAPlace`,
+`TestRemoveStoredContentTakesTheTriggers`,
+`TestTriggerFullQueueCanBeWorkedOff`, `TestTriggerOldReceiptsMakeRoom`,
+`TestControlPlaneWaitsForTheSettings`, `TestTriggerPageSaysWhatWaits`,
+`TestTriggerWaitingBodyLeavesTheSnapshot`,
+`TestTriggerWaitingEventsGoOnAfterAChange`,
+`test_only_a_refusal_that_passes_is_an_outage`,
+`test_a_late_answer_is_asked_for_again_with_the_same_key`,
+`test_an_unanswered_dispatch_is_not_repeated_after_a_day`.
+
+**Who notices:** organizations whose apps send events while the receiver is
+restarting or away. **What to do:** nothing. Update every gateway instance of
+one Redis: an older one gives up the events that wait, as it did before, and
+lists them as `payload_unavailable`. Before going back to an older version, look
+at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
+one organization, the older version can neither send, give up nor take events for
+it. Delete triggers until fewer are left; that drops their events.
+
 ### A wrong provider key is noticed in more cases
 
 - Hugging Face lists its models for any key. The gateway's backend now asks
@@ -362,14 +445,16 @@ do:** get a plan that includes the feature, or leave the setting off.
   `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
   `credential_type`, `attempt_count`, `error_category`, `mcp_tool` and
   `denied_by` after the columns it had. The last three say which tool call was
-  refused, and by whom.
+  refused, and by whom: `denied_by` reads `guardrail` where a guardrail blocked
+  the call or its result, and `policy` for an access rule. They are empty for
+  every other request.
 - `attempt_count` is empty for a request stored before the gateway recorded
   attempts.
 - Each custom property your organization declared is a `metadata.<name>` column
   at the end of the CSV file, and a field of the `metadata` object of each JSON
   row. Metadata you did not declare as a custom property is not in the file. In
   the CSV file, a property declared as a number is written as one, also when it
-  is negative.
+  is negative or has an exponent.
 - `api_key_name` is the name the key had when the request was made. It is empty
   where the gateway recorded none, as for a refused tool call; `api_key_id` is
   still there.
@@ -380,6 +465,7 @@ Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
 `test_csv_keeps_its_first_columns_and_adds_only_declared_properties`,
 `test_json_holds_the_agent_the_key_and_the_custom_properties`,
 `test_a_refused_tool_call_names_the_tool_and_who_refused_it`,
+`test_a_call_that_a_guardrail_blocked_is_not_put_on_the_policy`,
 `test_attempts_are_empty_where_none_were_recorded`,
 `test_a_negative_number_stays_a_number`
 
@@ -390,9 +476,17 @@ Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
   Latency, Errors and Models read the stored logs only, so they showed less than
   the header above them. They now count all requests.
 - The gateway counts by model, provider and key. In any other grouping, requests
-  without a stored log are in the group "unknown", and a line says how many.
+  without a stored log are in the group "unknown". On Cost and Errors a line says
+  how many.
 - Percentiles still need stored logs. The Latency tab says how many requests
   they are from. Where no log is stored, they read "—" and not 0 ms.
+- Two ranges that meet, such as two months, no longer both count the minute that
+  begins there.
+- **View requests** on Models says how many requests of the row have a stored log,
+  and is left out when none has.
+- Settings > Usage Summary says how many requests are not in the **Own key**
+  amount because they have no stored log. When none has one, the amount reads "—"
+  and not $0.00.
 
 In the API, `cost-breakdown` has the new field `unstored_requests`,
 `error-breakdown` has `unstored_errors`, `latency-stats` has
@@ -403,7 +497,8 @@ percentiles are `null` for a period with requests and no stored log, and so is
 
 Proof: `test_every_tab_agrees_with_the_overview`,
 `test_the_average_counts_all_and_the_percentiles_the_stored`,
-`unstoredNote.test.jsx`, GW-E2E-089.
+`test_ranges_that_meet_count_a_minute_once`, `unstoredNote.test.jsx`,
+`GatewayUsageSplit.withoutLog.test.jsx`, GW-E2E-089.
 
 **Who notices:** organizations that turned request logging off, for a part of
 the period or all of it. **What to do:** nothing. API callers that calculate
@@ -528,6 +623,20 @@ Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
 **Who notices:** a gateway with many large chat requests at the same time.
 **What to do:** nothing.
 
+### Calls to Bedrock with many tool results in a row are prepared faster
+
+- The gateway puts the tool results that follow each other into one message for
+  Bedrock. It now adds each result once. With 200 results of 1 KB this takes
+  11 ms instead of 535 ms. What Bedrock gets is the same.
+- Other places that join texts of a request do it in one pass, too.
+
+Proof: `TestTranslateRequest_MergesManyToolMessages`,
+`TestTranslateRequest_ManyMessagesInOneTurn`,
+`TestCompletionRequest_PromptStringOfALongList`.
+
+**Who notices:** agents that call many tools in one turn with a model on Bedrock.
+**What to do:** nothing.
+
 ### Failover and fallback models follow the provider's own status
 
 - With no status list set, a request now also moves to the next provider or
@@ -586,6 +695,57 @@ not apply to a request that sends its own `models`: such a caller sets
 `on_status_codes` in `x-agentcc-config`. Check the request log for refused
 keys.
 
+### A model timeout covers the model named with its provider
+
+- A timeout saved for `gpt-4o` (Fallbacks or Org config > Routing, or
+  `routing.model_timeouts` in `config.yaml`) now also applies to a request for
+  `openai/gpt-4o`. Before, only the exact name counted, and the ids the console
+  shows carry the provider.
+- A timeout saved for the id that a request names wins, longer or shorter. Before,
+  a shorter one of the plain name still ended a chat call or a fallback.
+- `deepseek/deepseek-r1` on OpenRouter is a name of its own. The first part counts
+  as a provider only when that provider serves the call.
+- The shortest limit still ends a call: the provider's own timeout and
+  `server.max_request_timeout` stand above a model timeout. Both pages now name
+  the shorter one, and do not add a time the gateway cannot read, such as `60`.
+
+Proof: `TestModelTimeoutCoversTheModelNamedWithItsProvider`,
+`TestAttemptRunsToTheTimeoutOfTheModelItWasAskedFor`,
+`TestChatCompletion_OrgModelTimeoutApplies`
+
+**Who notices:** an organization that set a timeout under a model's plain name
+and calls it as `provider/model`: a longer one now gives the call its time, and
+a shorter one ends it sooner, with its retries and a stream that is silent for
+that long. On `/v1/messages` such a timeout ends the whole call, so no fallback
+follows it. **What to do:** nothing, or save another timeout for the whole id.
+
+### A fallback chain covers the model named with its provider
+
+- A chain saved for `gpt-4o` (Fallbacks, or `routing.model_fallbacks` in
+  `config.yaml`) now also runs for a request for `openai/gpt-4o`. Before, only
+  the exact name counted. The Fallbacks page offers the plain names and the
+  model pages show the ids with the provider, so such a request got the
+  provider's error and no other model was tried.
+- A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
+  is a name of its own, as for model timeouts above.
+- `POST /v1/messages` to an Anthropic provider of your own is different: a call
+  under the whole id still goes to it as written, without a fallback, as before.
+  A chain saved for the whole id still runs there, and with it the request is
+  translated.
+- The models a chain may reach do not change: the key's models, providers,
+  groups and budgets are checked on every one of them, as before.
+
+Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
+`TestModelFallbackServesTheModelNamedWithItsProvider`,
+`TestMessagesUnderTheFullIDPassThroughAsWritten`
+
+**Who notices:** an organization with a chain that calls the model as
+`provider/model`: when that provider fails, the next model answers and its
+price applies. That holds for a request with `provider.allow_fallbacks: false`
+too: it limits the providers of a model, not the chain. **What to do:** nothing.
+To send a chat request without a fallback, add the header
+`x-agentcc-config: {"fallback": {"enabled": false}}`.
+
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
 - `/v1/responses` failover checks the key's access groups on the model of each
@@ -611,6 +771,45 @@ Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
 **Who notices:** a key with access groups whose model has routing targets with
 a `model_override`. **What to do:** if the key may use a target, add the
 target's model to one of the key's groups.
+
+### A provider's status follows your own requests
+
+- Status on Gateway > Providers, and `status` on
+  `GET /agentcc/gateways/{id}/providers/`, now count your organization's
+  requests to the provider in the last 24 hours: `unhealthy` when 50% or more
+  failed, `degraded` at 10% or more, both from 5 requests. Before, only the
+  gateway's circuit breaker decided, so a provider that failed almost half of
+  your requests read Healthy. An open or half-open breaker still counts.
+- `healthy` is false exactly when `status` is `unhealthy`.
+- Guardrail blocks, refusals by your own rate limits and budgets, other requests
+  that the gateway refused, requests that the caller ended, and requests on
+  Future AGI credits are left out of the status and of the request count,
+  latency and error rate beside it.
+- A request that failed at a provider and that a fallback to another provider
+  answered now counts as a failed request of the first one, once, in all these
+  numbers. Before, it counted only for the provider that answered, so a provider
+  that failed every time read "Too few requests".
+- **Recent failures (5 min)** now shows its numbers, `recent_calls` and
+  `recent_failures` in the answer. Before, it was always empty.
+- With log storage off the platform keeps only totals, which do not say why a
+  request failed, nor which provider a fallback replaced. The numbers beside the
+  status then hold every request, and the status follows the gateway's circuit
+  breaker alone, as before.
+- The window that shows a new key, and the Overview quickstart, still offer the
+  models of a degraded provider, after all others. When only unhealthy
+  providers are left, the key window says that most recent requests failed.
+
+Proof: `test_status_follows_the_share_of_failed_requests`,
+`test_status_does_not_need_the_gateways_health_answer`,
+`test_guardrail_blocks_are_not_failures_of_the_provider`,
+`test_requests_the_provider_did_not_fail_are_not_counted`,
+`test_requests_on_credits_say_nothing_about_the_organizations_provider`,
+`test_a_failure_that_a_fallback_saved_counts_for_the_provider_that_failed`,
+`test_recent_calls_are_those_of_the_last_five_minutes`,
+`test_totals_without_logs_are_shown_and_give_no_status`
+
+**Who notices:** a program that reads `status` or `healthy` of a provider.
+**What to do:** nothing, unless it expects a failing provider to read `healthy`.
 
 ### Connected accounts: a failed test names the provider's reason
 
@@ -639,6 +838,119 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### The action `redact` applies on every route
+
+- `pii-detection`, `secret-detection` and `keyword-blocklist` can take the action
+  `redact`: as an organization check, in a key policy in Enforce mode, and as a rule
+  in the gateway's config file. The provider then gets the request without what the
+  check found in message texts and tool-call arguments, on every route.
+- When such a check fails or times out, `fail_open` decides, as with `block`: off,
+  the request gets 503 `guardrail_unavailable`; on, it goes on and the log records
+  the failure.
+- A request with a part that no check can read (audio, a document, token ids, tool
+  arguments nested too deep) gets 403 `request_unavailable`, as with `block`.
+- A realtime speech session cannot rewrite text. When `redact` applies to what the
+  client sends, the session is refused before it opens: 403
+  `realtime_guardrail_unsupported`.
+- `secret-detection` and `keyword-blocklist` also rewrite the arguments of tool calls.
+  With a `remediation` of their own they follow the same rules on every route.
+- For a key policy, a masked value that the gateway cannot take out of the body is
+  refused in every spelling, as it was in the plain one: 403
+  `remediation_unavailable`. This holds for `pii-detection` with a `remediation` too.
+- `redact` rewrites requests, not answers. Under Monitor, `log-only` and `async` it
+  records and changes nothing.
+
+Proof: `TestKeyPolicyRedactReachesPassThroughUpstream`,
+`TestRequestCheck_FailedRedactFollowsFailOpenOnEveryRoute`,
+`TestRequestCheck_OtherAPIsUnreadableInputIsRefused`,
+`TestFailedRedactFollowsFailOpen`, `TestRedact_ToolCallArguments`,
+`TestRealtimeSessionIsRefusedUnderRedact`, `TestRemovedWordsRemain`.
+
+**Who notices:** organizations that use the action `redact`, or a `remediation`, on
+requests. **What to do:** use `redact` only where a refusal is right for audio,
+documents and realtime sessions. Turn `fail_open` on where a failed check must not
+stop a request.
+
+### All guardrail checks read a message part in one way
+
+- The checks of a chat message, and the rewrite of its text, now use the same
+  reader.
+- The gateway sends each text field once and in its documented spelling. This
+  also holds for Responses, assistants, threads and runs, and for the search in a
+  vector store. A request in the documented form is sent as before.
+
+Proof: `TestMessagePartHasOneTypeAndOneText`, `TestTextFieldsAreSentOnce`,
+`TestOneKeyKeepsWhatTheViewReads`.
+
+**Who notices:** nobody with requests in the documented form.
+**What to do:** nothing.
+
+### A field that is named twice in different spellings counts once
+
+- When a request names `stream`, `background` or `metadata` more than once in
+  different spellings, the exact name counts, and only that one is sent on.
+  `/v1/completions` reads `stream` as before, and the Assistants routes send the
+  body as before.
+- A request with only another spelling is served as before. In chat completions,
+  `Metadata` is read and sent as `metadata` everywhere, also in the logs. The
+  other names are read there in lower case only, and another spelling is not sent
+  on.
+- A scheduled job is checked with the values that its later call uses, so a
+  request that would be refused later is refused when it is submitted.
+
+Proof: `TestAFieldIsReadAndSentByItsExactName`,
+`TestAFieldInOneOtherSpellingIsServed`,
+`TestResponsesCallIsCountedByTheExactName`,
+`TestScheduledJobIsSubmittedAsItRuns`.
+
+**Who notices:** clients that write these names in another spelling, or twice.
+**What to do:** use the names in lower case, once.
+
+### Chat completions reads a field in another spelling as the field
+
+- A field that the gateway knows, such as `max_tokens`, `tools` or `provider`, is
+  read, checked, counted and sent under its exact name, also when a request
+  writes it in another spelling, such as `Max_Tokens`. When a request has both,
+  the exact name counts, and only that one is sent on. The same holds inside
+  `extra_body`.
+- A value that is refused under the exact name gets the same answer in another
+  spelling.
+- `model`, `messages`, `stream`, `background` and `session_id` are read by their
+  exact name only. A name that the gateway does not know is sent on as it came.
+
+Proof: `TestChatCallIsTheSameInEverySpelling`,
+`TestCreditChatCallIsTheSameInEverySpelling`, `TestChatFieldsHaveOneSpelling`,
+`TestExtraBodyHoist`.
+
+**Who notices:** clients that write a field of a chat request in another spelling.
+**What to do:** use the names of the API reference.
+
+### All guardrail checks read the text of every part of a chat message
+
+- A chat message's content is a string, a list of parts, or one part. The
+  checks read the text of every part, in requests and in answers. Of an image,
+  audio, a video or a file they read the `text` field, not the data, the link or
+  the file name (native `/v1/messages`: not that field either). The Responses and Assistants routes read these parts in
+  the same way.
+- A check that redacts or masks changes the text only. The part keeps its type,
+  its other fields and their order.
+- On the Responses and Assistants routes, a masking rewrite can join the texts of
+  several parts. The rewritten text is then in the first part, and an image, file
+  or audio part stays with an empty text.
+- PII detection with `keep_non_text_parts` off keeps strings, parts of a text
+  type, and parts with no type that hold a text. Parts of any other type go, as
+  before.
+
+Proof: `TestChecksReadTheTextOfEveryPart`, `TestEveryTextOfAPartIsRead`,
+`TestRemediationKeepsTheFormOfAPart`, `TestAnswerWithARepeatedFieldIsCheckedWhole`,
+`TestMaskOfTheTextOfAMediaPart`, `TestShapeRulesJudgeTheTextPartsOfAnAnswer`.
+
+**Who notices:** organizations with guardrail checks on chat messages. The text
+of refusals and of other part types is checked in answers too, so a check can
+block or rewrite such an answer. Rules on an answer's length and format judge
+its text parts, as before.
+**What to do:** nothing.
+
 ### The guardrails of a voice session last as long as the session
 
 - A voice session, such as one on `/deepgram/v1/listen` or
@@ -648,9 +960,12 @@ the text of `error.message`. **What to do:** match `upstream_status` instead.
   blocks then closed the session with `guardrail_unavailable` at the next text,
   and one that only logs noted a hit for each text, whatever it said. The checks
   now go on until the session ends.
-- A voice session that is open when the gateway stops is closed with
-  `server_shutdown`, after the time that other requests have to finish, and its
-  use is recorded.
+- A voice session that is open when the gateway stops is closed with code 1012
+  and the reason `server_shutdown`, after the time that other requests have to
+  finish, and its use is recorded. A gateway that is killed, or told to stop a
+  second time meanwhile, records none of it or only a part. A session on
+  `/v1/realtime` gets the same code; it was 1000, which many clients take for the
+  end.
 
 Proof: `TestSpeechRelayOrgBYOKRealtimeGuardrails`,
 `TestShutdownEndsAVoiceSessionAndRecordsItsUse`.
@@ -712,6 +1027,43 @@ faster. A script that sent `limit` to this endpoint now gets that many
 versions, or a 400 above 100; it was ignored before. **What to do:** such a
 script must follow `next_before_version`, or leave `limit` out.
 
+### The cost of a background response is booked when its answer is read
+
+- The first `GET /v1/responses/{id}` that finds a background response finished
+  books its cost, once, for the key that created it. This is also so when an
+  output check refuses that `GET`, and for a failed, cancelled or incomplete
+  response that has usage.
+- The cost counts in the budgets of the key, the user, the team, the tags and
+  the organization, in the period of that `GET`. After a restart, a gateway that
+  rebuilds its budgets from its own log counts it at the time of the request.
+  The strict daily model-spend cap and the run budget do not count it.
+- The request's log then shows the tokens and the cost of the answer. It stays
+  one request in the log, in the analytics and in the usage that is billed.
+- The gateway's own output has a second `request.trace` line with the same
+  `request_id` for the cost. It has `settles_request=true` and `latency_ms` 0.
+- The cost is unknown until that first `GET`. An answer that is never read
+  through the gateway is never booked, and nothing is held for it in a budget.
+- The `request.completed` webhook is sent when the response is created, so it
+  has no cost.
+- A key that pays from prepaid credit still cannot send `background: true`: 400
+  `usage_unavailable`. The message now says that the usage is known only when
+  the answer is read.
+- A response that an older gateway created, or whose final answer an older
+  gateway read first, is not booked. An older backend does not take the late
+  cost while it has the request, so the log keeps the request without one.
+
+Proof: `TestBackgroundCost_FirstReadOfTheAnswerBooksIt`,
+`TestBackgroundCost_ReadsAtTheSameTimeBookItOnce`,
+`TestBackgroundCost_CountsAgainstTheOrgsBudget`,
+`TestBackgroundCost_FinishedStreamIsNotBookedAgain`,
+`TestBackgroundCost_PrepaidCreditIsNeverCharged`,
+`agentcc/tests/test_late_request_cost.py`.
+
+**Who notices:** organizations that send background responses on their own
+provider key: their recorded spend goes up, and a budget can now refuse requests
+because of it. **What to do:** update the backend before the gateway, and check
+that the budgets have room for this spend.
+
 ### Background responses finish, and responses continue on every replica, with Redis
 
 - With Redis, `GET /v1/responses/{id}` of a background response asks the
@@ -727,6 +1079,9 @@ script must follow `next_before_version`, or leave `limit` out.
   the provider for it again and returns it whole, up to 10 MiB; a larger one
   answers 502. It can be read as long as the provider keeps it, and at most 24
   hours after the request. The 409 above applies to it also after a first read.
+- While Redis is at its memory limit, a `GET` of a final background answer that
+  Redis should store answers 503 `store_unavailable`, until memory is free. An
+  answer over 4 MiB is still returned.
 - Stored responses are kept in Redis only, not also in the memory of the
   gateway.
 - Responses stored before the update can still be read. An unfinished one stays
@@ -1198,6 +1553,20 @@ a rollout or the drain of a node waits 40 seconds longer for a gateway pod.
 **What to do:** nothing with the default. If you set your own value, it stays:
 keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
 
+### PII detection takes time in proportion to the text
+
+- The time that PII detection needs for a text grows in proportion to the length
+  of the text, in a message and in the arguments of a tool call. It finds and
+  masks the same data as before.
+- When the time limit of the check is over, it stops before the next type of
+  data.
+
+Proof: `TestLongTextTakesTimeInProportion`,
+`TestManyReplacementsTakeTimeInProportion`, `TestDetectStopsWhenTheCheckIsOver`.
+
+**Who notices:** organizations with PII detection on long texts.
+**What to do:** nothing.
+
 ### Guardrails: a tool call that an access rule refused is not a match, and a block names its check
 
 - A tool call that an access rule refused (`tool_denied`), or that needs an
@@ -1325,6 +1694,33 @@ Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 rate goes up and the guardrail blocks go down. Errors can go up by the calls
 refused for those other reasons. **What to do:** nothing.
 
+### The MCP pages say whether each server works
+
+- Gateway > Connectors & MCP > MCP servers & bundles shows each server as
+  Healthy or Unhealthy, with its number of tools and the last error, as the
+  gateway reports it. Before, every server read "Configured", also one that
+  could not be reached.
+- A server that the gateway has not called yet, or that waits for a person's own
+  sign-in, still reads "Configured".
+- The error is in the gateway's words: the step that failed, the scheme and host
+  of the server's address, and the HTTP status or the kind of network fault, such
+  as `initialize https://mcp.example.com: http 401`. What the server itself
+  answered is not passed on. The gateway's log lines about a server that does not
+  connect, and about a lost connection, follow the same rule.
+- When the settings of a working server are changed and the new ones do not
+  connect, the gateway goes on with the earlier ones. The page says "Healthy, the
+  new settings do not connect".
+- `GET /agentcc/gateways/{id}/mcp-status/` returns `healthy`, `tool_count`,
+  `last_error` and `last_refreshed_at` with each server, and the totals of
+  tools, resources and prompts. They were always 0.
+
+Proof: `test_mcp_server_health.py`, `mcp_failure_words_test.go`,
+`entry_redact_test.go`.
+
+**Who notices:** everybody who opens these pages, and an operator who searches
+the log for the text of a server's answer. **What to do:** look at a
+server that now reads Unhealthy: its error is shown with it.
+
 ### Alert rules count the requests that the gateway refuses before routing
 
 - A request that the gateway refused while it chose the provider was in the
@@ -1377,8 +1773,9 @@ schedules.
 ### Try it and the guardrail test wait for a slow model
 
 - Try it (Models, a model, Try it) no longer stops an answer 90 seconds after
-  its start. It goes on for as long as text arrives, and stops after 5 minutes
-  without any.
+  its start. The gateway's own limits still end one: by default 60 seconds
+  without a word, and 5 minutes for the whole answer (see "A stream is not cut
+  while the model is still writing").
 - When an answer is cut, the text that has arrived stays on the page below the
   reason. Until now the reason replaced it.
 - A model's thinking is shown above its answer, folded. While a model thinks or
@@ -1397,13 +1794,24 @@ sooner than after 5 minutes still ends a test early.
 
 ### Webhooks are sent side by side
 
-- A webhook URL that answers slowly, or not at all, no longer holds up the
-  webhooks of other organizations. Before, one delivery run sent them one
-  after another, and each such URL cost it up to 20 seconds.
+- A webhook URL that does not answer, or fails after a long wait, no longer
+  holds up the webhooks of other organizations. Before, one delivery run sent
+  them one after another, and each such URL cost it up to 20 seconds.
 - Each webhook still gets its events one at a time, the oldest first.
-- One run has at most 12 requests open, at most 4 of them of one organization
-  and at most 6 to URLs that did not answer in time before. An event that becomes due while it waits for a slow URL is sent in the same
+- One run has at most 12 requests open, at most 4 of them of one organization.
+  An event that becomes due while it waits for a slow URL is sent in the same
   run, however many events wait for that URL.
+- URLs that fail slowly get at most 6 of the 12 requests, so the others keep 6. A
+  URL belongs to them when a quarter or more of its last 16 requests failed after 5
+  seconds or more, the last of them in the last 10 minutes. One late error now and
+  then does not count. URLs whose last 5 requests all failed so get at most 4,
+  until they accept an event or fail in less than 5 seconds. In one organization,
+  URLs whose last request failed so get at most 3 of its 4 requests, and those
+  whose last 5 did at most 2.
+- The price: when many URLs fail slowly, their events wait longer than before,
+  also those of a URL that has just begun to work again.
+- Many URLs that accept events, but only after some seconds, or fail a little
+  before 5 seconds, can still hold up others: they are not counted as slow.
 - One run sends at most 500 events of one webhook. Before, the 500 were for all
   webhooks together.
 - When the process is stopped or the database connection is lost in the middle
@@ -1420,8 +1828,16 @@ Proof: `test_webhooks_are_sent_side_by_side`,
 `test_a_busy_webhook_at_its_limit_leaves_the_run_to_the_others`,
 `test_a_stop_during_a_run_keeps_the_answers_and_starts_nothing_more`,
 `test_a_lost_database_connection_during_a_run_keeps_the_answers`,
-`test_silent_webhooks_leave_room_for_the_others`,
-`test_answers_are_stored_when_the_database_comes_back`
+`test_slow_webhooks_leave_room_for_the_others`,
+`test_slow_webhooks_leave_room_for_the_others_of_their_organization`,
+`test_a_webhook_that_fails_now_and_then_does_not_wait_for_dead_ones`,
+`test_a_webhook_with_many_slow_failures_in_a_row_gets_fewer_places`,
+`test_a_webhook_that_answers_again_leaves_the_dead_ones_in_the_same_run`,
+`test_webhooks_that_answer_only_some_requests_leave_room_for_the_others`,
+`test_webhooks_that_work_keep_half_of_the_places`,
+`test_a_webhook_with_one_late_error_in_twenty_is_not_a_slow_one`,
+`test_answers_are_stored_when_the_database_comes_back`,
+`test_an_answer_that_cannot_be_stored_holds_back_no_other`
 in `agentcc/tests/test_webhook_delivery_claims.py`.
 
 **Who notices:** an organization with several webhooks on one server: up to 4
@@ -1473,6 +1889,28 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
 
+### An MCP token sent with a whole config goes into the credential vault
+
+- `POST /agentcc/gateways/{id}/update-config/` and `POST /agentcc/org-configs/`
+  store a new MCP token or API key in the MCP credential vault, as
+  `update-mcp-server` does. The org config keeps only a reference.
+- `auth: {"type": "none"}` revokes the stored one. A server that `update-config`
+  sets to `null` is removed with its credentials, as with `remove-mcp-server`.
+- These answer 400, and nothing is saved: a token for a server that is signed in
+  over OAuth, a new secret in `credential.secret`, and a token when no usable
+  `INTEGRATION_ENCRYPTION_KEY` is set.
+- A server that moves to another scheme, host or port needs its token again, as
+  with `update-mcp-server`.
+- `gateway_synced` is `false` when the gateway did not confirm that it dropped a
+  replaced or revoked token.
+- A `POST /agentcc/org-configs/` that leaves a server or the `mcp` section out
+  revokes nothing, so the version before can be activated again.
+
+Proof: `agentcc/tests/test_mcp_general_routes_token.py`.
+
+**Who notices:** API clients that send MCP tokens through these two routes.
+**What to do:** nothing, when the token is in `auth.token` or `auth.key`.
+
 ### A connector's own key goes into the credential vault
 
 - A key that you type when you add a connector from the catalog is kept in the MCP
@@ -1494,6 +1932,43 @@ Proof: `agentcc/tests/test_connector_key_vault.py`,
 **Who notices:** admins who add a connector with their own key. **What to do:**
 nothing for a new connector. For a key that an org config already holds, follow the
 steps in the next section, or remove the connector and add it again.
+
+### A connector from the catalog gets its own virtual server
+
+- `POST /agentcc/connectors/apps/<app>/add/` puts the connector on its own virtual
+  server, and only there. It does not touch the default virtual server or the access
+  default of the organization. Which tools run at once and which ask first follows the
+  catalog's rules for each tool.
+- An add lists the provider's tools first. If the provider refuses the key, does not
+  answer, or the gateway cannot be reached, the add is refused and nothing is saved.
+  The answer says which of these it was.
+- A connector that takes a key needs the key in the add: `credential.value`, or
+  `credential.parts` where a provider takes two values, such as an email and a token.
+  Without it, the answer is 400.
+- A second add of the same app answers 409 `connector_already_added`.
+- For an app whose people sign in, the organization sets up its OAuth app first. Until
+  then the answer is 409.
+- An add counts toward the limit of 10 tool listings a minute for one organization.
+- `DELETE` on the same address removes the connector with its virtual server, its key
+  and its tool pins. The other MCP servers and the access settings stay as they are.
+- If MCP is turned off for the deployment, the add answers 404. If
+  `AGENTCC_MCP_CATALOG_ENABLED`, `AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED` or
+  `AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED` is off, the add and the removal answer 409.
+
+**Who notices:** administrators who add connectors, and scripts that call this route.
+Clients use the address of the connector's own virtual server.
+
+**What to do:** nothing for a new installation. A build from before this release may
+have put connectors on the default virtual server. They stay as they are. To move one,
+remove it, check the members of the default virtual server and the access default, and
+add it again. A deployment with its own connectors runtime sets
+`AGENTCC_CONNECTORS_RUNTIME_URL` in the backend to the runtime of the gateway's
+`AGENTCC_CONNECTORS_RUNTIME_ADDR`.
+
+Proof: `agentcc/tests/test_connector_own_virtual_server.py`,
+`agentcc/tests/test_connector_key_vault.py`,
+`agentcc/tests/test_connector_sign_in_flow.py`,
+`agentcc-gateway/internal/server/added_connector_test.go`.
 
 ### An MCP server's token that you save in the console goes into the credential vault
 
@@ -1631,6 +2106,26 @@ Proof: `internal/server`
 metadata value. **What to do:** shorten the name, and send long content in the
 request itself.
 
+### A saved request names the provider that failed
+
+- When the host of a provider does not resolve and a model fallback answers, the
+  request's attempts hold both: the provider, with its error, and then the
+  fallback. The log called the fallback the first and only attempt. This is what
+  a provider that refuses the connection already left.
+- The search in **Logs** also finds a request by the name of a provider that
+  failed in it.
+- `GET /agentcc/request-logs/export/` adds `failed_attempts` after the other
+  fixed columns: `provider/model (error class)` in the CSV file, and a list with
+  `provider`, `model`, `status_code` and `error_class` in the JSON one.
+
+Proof: `TestFallbackNamesTheProviderThatCouldNotBeSetUp`,
+`agentcc/tests/test_request_log_failed_attempts.py`.
+
+**Who notices:** an organization with a fallback: `attempt_count` of such a
+request is 2, not 1. A program that reads the CSV file by position and has
+custom properties: `failed_attempts` and the three columns on refused tool calls
+stand before them, so they move by four. **What to do:** read those by name.
+
 ### Evaluations and prompt runs stop when the gateway refuses them for an organization rule
 
 **Who notices:** an organization with a provider lock or a data policy. An
@@ -1699,6 +2194,61 @@ output too, and its requests without `max_tokens` are refused every time
 when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
 
+### A rate limit per model holds with and without the provider in the name
+
+- `gpt-4o` and `openai/gpt-4o`, sent to the provider `openai`, are one model for
+  `rate_limiting`: they share the count of `per_model_rpm` and of
+  `defaults.model`. Before, each name had a count of its own.
+- Two providers that requests name, `openai/gpt-4o` and `azure/gpt-4o`, keep a
+  count each, as before. Requests that send the plain name `gpt-4o` also count
+  together, whichever provider serves them, as before.
+- What is saved for a name in `rate_limiting.models` stays valid for the requests
+  that send this name. With 20 for `gpt-4o` and 2 for `openai/gpt-4o`, each keeps its
+  own limit and its own count, as before.
+- A name without a limit of its own now has the one of the other name. A limit for
+  `openai/gpt-4o` also holds for the requests to `openai` that send `gpt-4o`, and one
+  for `gpt-4o` for each full name. The general limit holds where neither has one.
+- Requests per minute, tokens per minute, requests per second and requests at the
+  same time are looked up one by one. An entry that sets only tokens leaves the
+  limit of requests to the other name.
+- The letter case of the provider does not matter, in a request or in a saved name.
+  Where two spellings have a limit, the larger holds.
+- `openai/gpt-4o` can also be a model that another provider lists, such as
+  OpenRouter. It has a count of its own there, and a limit for that name then holds
+  for the requests that send it, not for `gpt-4o` at `openai`. The general limit
+  holds at each of the two providers by itself.
+- The usage of a limit (`GET /-/orgs/{org_id}/ratelimits/usage`) is that of the
+  fullest count it holds for, so a limit that refuses does not look unused.
+- `gpt-4o:nitro` and `gpt-4o:floor` count as `gpt-4o`, the model they are served
+  with, unless a provider lists that name itself.
+- Only the provider that the request goes to counts as the part in front.
+  `deepseek/deepseek-r1` on OpenRouter is still one name.
+
+Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
+`TestModelLimitCountsEachNamedProviderApart`,
+`TestModelLimitKeepsOtherNamesApart`, `TestModelLimitCountsARequestOnce`,
+`TestModelLimitSetForEitherName`, `TestModelLimitSetForOneNameAndTheOther`,
+`TestModelLimitOfEachKindIsLookedUpByItself`,
+`TestModelLimitKeepsAModelOfAnotherProviderApart`,
+`TestModelLimitOfANameAnotherProviderListsIsForThatName`,
+`TestModelLimitSavedInAnotherLetterCase`,
+`TestModelLimitUsageShowsTheCountThatRefuses`,
+`TestModelLimitUsageShowsALimitOfTheOtherName`,
+`TestModelLimitCountsAnEndingRoutingCuts`,
+`TestR7PerModelRPMThroughGatewayWithProviderInTheName`,
+`TestR7PerModelRPMThroughGatewayOfTwoNamedProviders`,
+`TestR7PerModelRPMThroughGatewayOfAModelAnotherProviderLists`,
+`TestR7PerModelRPMThroughGatewayWithAnEnding`.
+
+**Who notices:** an organization with a limit per model whose clients use both
+names of one provider's model: they share it now and reach it sooner. An
+organization that saved a limit for one of the names only: it now holds for the
+other name too, instead of the general limit, be it lower or higher. While old and
+new gateways run side by side in an update, they count the full names apart. **What
+to do:** save a limit for each name where they should differ. For up to two
+minutes, earlier requests with the plain name still count against the new limit of
+the full one.
+
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 
 - When an organization's config changes, the gateway reads the spend of that
@@ -1739,6 +2289,26 @@ the missing setting. `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` is now an
 opt-out for a rolling upgrade from a release that cannot read `enc::`; before
 rolling back to such a release, set it and run
 `python manage.py encrypt_provider_credentials --reverse`.
+
+### The config history names the people
+
+- **Config history** shows who saved each version. A version that was put back
+  into use also shows when, by whom, and which version was in use before.
+- **Last updated** on the settings page is the time of that change too. It kept
+  the day on which the version was first saved.
+- `GET /agentcc/org-configs/` returns `created_by_name` and `last_activation`
+  (`at`, `by`, `from_version`) with each version. Owners and Admins get the
+  person's name, or the email of an account without one. Everybody else gets
+  null, and the page says "a colleague".
+- The same fact is kept in the audit log as `gateway_settings.activated`. A
+  version is not put back without that entry.
+
+Proof: `TestOrgConfigHistory`, `ConfigHistoryDrawer.test.jsx`,
+`OrgConfigSection.test.jsx`.
+
+**Who notices:** everyone who opens the history. A version that was put back
+into use before this release shows only who saved it: that was not kept. **What
+to do:** nothing.
 
 ### Response cache: a stored answer goes only to a request that asks the same
 
@@ -1843,6 +2413,30 @@ Proof: `TestMemoryStoresEvictByBytes`,
 replies take more than the default: it keeps fewer of them, so it has fewer
 hits. **What to do:** nothing, or set the limits to the memory you want to
 give the cache.
+
+### GPT-6 models take function tools in a chat request
+
+- OpenAI takes function tools for GPT-6 Astra, GPT-6.1, GPT-6.2 and GPT-6.3 on its
+  Responses API only, and for GPT-6 Sol and GPT-6 Luna on chat completions only
+  with `reasoning_effort` set to `none`. GPT-5.4 and GPT-5.5 refuse them on chat
+  completions beside any other effort. A chat request with tools for one of these
+  models came back with OpenAI's 400.
+- The gateway now sends such a request to the Responses API and answers in the
+  shape that the caller used, as it does for GPT-5.6. This holds for
+  `/v1/chat/completions`, `/v1/messages`, the GenAI routes, streams, batches,
+  scheduled requests, async jobs and fallbacks. A GPT-6 or later name that the
+  gateway does not know yet goes there too.
+- On that way `stop`, `seed`, `logprobs`, `top_logprobs`, the penalties,
+  `logit_bias` and `n` above 1 are left out, and `x-agentcc-translation-drops`
+  names them. Custom tools beside function tools are refused with a 400.
+- This is for providers at `api.openai.com`. Azure OpenAI has the same limits, and
+  the gateway still sends its chat requests to chat completions there.
+
+Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
+`TestToolsWithAReasoningEffortReachAnEndpointThatTakesThem`.
+
+**Who notices:** callers that use tools with these models: their requests are
+answered. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 
@@ -2019,7 +2613,7 @@ held in the period it started in; other replicas do not count it in the new
 one. Other replicas count a live speech session for its first 40 seconds only.
 
 A Responses call with `background: true` on the organization's own provider
-key is recorded without a cost, so a budget does not count it.
+key holds nothing. A budget counts its cost when its final answer is first read.
 
 An estimate that is counted because the answer has no cost includes the
 request's output limit up to 4,096 tokens, so a short answer is counted too
@@ -2577,9 +3171,9 @@ The figures, the machine and the command that reproduces them are in
 
 - `mcp.fair_use` (`org_rpm`, `key_rpm`, `max_concurrent`) was read and checked
   at start, and no tool call was ever limited by it. The limits you set now
-  apply to tool calls over MCP (not to `/v1/connectors/{serverId}/proxy`). A call
-  over one is refused with `tool_rate_limited`, whose `metadata` names the limit
-  and when to try again. Only a call that is sent to a tool server counts: one
+  apply to tool calls over MCP and to `/v1/connectors/{serverId}/proxy`. A call
+  over one is refused with `tool_rate_limited`. Over MCP its `metadata` names the
+  limit and when to try again; the route answers 429 with `Retry-After`. Only a call that is sent to a tool server counts: one
   that is refused, by these limits or by a later check such as the Run guard, a
   budget or a guardrail, gives its count back while that minute runs.
 - The calls a minute of a virtual server count the same way now. Before, a call
@@ -2658,6 +3252,38 @@ jobs, as U18 says for the alert and webhook schedules.
 With Redis, the gateway serves the tools of MCP servers whose shared token or
 API key is kept in the credential vault. Without Redis, a removal holds on the
 gateway that got it.
+
+### MCP: tool approvals and tool call limits work on every virtual server
+
+- A virtual server that is created or changed in the console now gets an id, and
+  keeps it. `update-config` answers 400 when a request sets or changes an id.
+- For a virtual server that is stored without an id, the gateway uses its name.
+  Its tool approvals and its tool call limits then work without a new save. Each
+  virtual server has its own approvals and counters.
+- When another virtual server of the organization has that name as its id, the
+  gateway does not guess. A call that needs an approval or has a limit is refused
+  with `policy_unavailable`, and the gateway's log says which virtual server has no
+  id. The same holds for a name with more than 64 characters. To give it an id, save
+  the organization's MCP settings in the console.
+
+Proof: `TestVirtualServersWithoutAnIDKeepTheirOwnApprovals`,
+`TestVirtualServersWithoutAnIDKeepTheirOwnLimits`,
+`TestAVirtualServerWhoseNameIsAnotherOnesID`,
+`agentcc/tests/test_mcp_console_virtual_server_ids.py`.
+
+**Who notices:** organizations with approvals or tool call limits on a virtual
+server from the console, and API clients that create a virtual server through
+`update-config` with an id of their own, or with a new name that does not match
+`^[a-z0-9][a-z0-9-]{0,62}$`: they get a 400 now. **What to do:** such a client
+leaves the id out and uses a name of that form. Everyone else does nothing.
+
+When a stored virtual server gets its id, this happens once:
+
+- Its rate counters and the calls per run of one tool start again. The total of
+  calls per run continues.
+- An approval that waits or is already given no longer counts. The call must ask
+  again.
+- With flat tool names, the owner of a name that two servers share is chosen again.
 
 ### Provider type defaults before validation
 
@@ -2743,6 +3369,77 @@ instructions, and every other field but the model.
 Proof: the `TestDecisionRequestCheck_*` tests in the gateway's server package,
 `TestDecision_*` in its requestview package and
 `TestParseDecisionRequest_RepeatedKeysAreRefused` in its models package.
+
+### A per-model limit in the config file counts every spelling of the model
+
+This is about `per_model` limits under `budgets:` in the gateway's config file.
+Budgets that an organization sets in the console do not change.
+
+- **A model is known by the last part of its name.** A limit on `llama-3`,
+  `meta-llama/llama-3` or `openrouter/meta-llama/llama-3` holds for calls with
+  any of the three names. Before, a limit on a name with two or more slashes
+  never saw the recorded cost, and a call with such a name got past the limit.
+  A Bedrock ARN stays one name as a whole.
+- **Videos count.** Before, a per-model limit in the config file did not see a
+  video whose model was named with its provider, as in `byteplus/<model>`. Now
+  the reserved price and the final cost fill the limit, together with all other
+  calls of the model.
+- **A video without a known price** is refused too once videos and other calls
+  have used the limit up. It still reserves nothing.
+- **After a start, such a call waits like one with the short name.** Until the
+  gateway has read the spend of the period, a call, a video or a fallback gets
+  503 `budget_state_unavailable` when a hard limit applies to its model. This now
+  includes the longer spellings of a model with a limit.
+- **At organization level, the spend that the gateway reads back at a start now
+  counts under every spelling.** Before, spend on `openai/gpt-4o` did not count
+  for a limit on `gpt-4o` after a restart. So such a limit can refuse right after
+  a start. To let calls through again, raise the limit or wait for the next
+  period (a limit with period `total` has no next period: raise it).
+- **Two models with the same last part share a limit.** `maker-a/llama-3` and
+  `maker-b/llama-3` count together, and with a limit on each the lower one holds
+  for both. This was so for names with one slash.
+
+At team, user, key and tag level, a per-model limit still counts from zero after
+a restart, unless Redis holds the spend.
+
+**Who notices:** operators with `per_model` limits in the config file, whose
+limits or callers use names with a slash. Calls that went past such a limit now
+get the refusal that the limit asks for.
+
+**What to do:** check that these limits are as high as you want them, and look
+for two models with the same last part.
+
+**During the update,** when old and new gateways share one Redis:
+
+- They book a model whose name has more than two slashes, and a video whose model
+  has any slash, under two names. The limit counts the larger of the two amounts
+  and not their sum, so it can refuse too late until the period ends (with period
+  `total`, for good). For such a model the current period of the limit can start
+  from zero once.
+- With two slashes, both book the cost under the same name. So what the old
+  gateways booked counts for the limit from the first call. Only the holds of
+  running calls have two names, until those calls end.
+- An old gateway that finishes a video of a new one books the difference between
+  the final cost and the reserved price under the old name. The totals stay
+  right. For that model's limit the reserved price stays until the period ends
+  (with period `total`, for good): the limit refuses too early after a cheaper
+  video, and too late after a dearer one. After a video that an old gateway gives
+  back, it refuses too early.
+
+Going back to an older version has the same effects.
+
+Proof: `TestNodeLimitHoldsForEverySpelling`,
+`TestNodeLimitIsSharedByTheSameLastPart`, `TestNodeLimitKeepsAnArnWhole`,
+`TestAliasCostStaysOnTheLimitItFills`,
+`TestCallsWaitForTheSpendReadBackInEverySpelling`,
+`TestVideosWaitForTheSpendReadBackInEverySpelling`,
+`TestNodeModelLimitCountsSpendReadBackInEverySpelling`,
+`TestNodeLimitHoldsForVideos`,
+`TestUnpricedVideoIsRefusedOnceTheLimitIsUsedUp`,
+`TestNodeLimitCountsSpendUnderAnOlderName`,
+`TestSettlementUsesTheNameOfTheReservation`,
+`TestCrashedReservationIsGivenBackUnderItsOwnName` and
+`TestOrgBudgetModelNamesStayAsTheyWere`.
 
 ### Router availability
 
@@ -3007,9 +3704,9 @@ many times the hold and take the balance below zero.
   as before. While the call runs they can count less than it will cost; its real
   cost is counted when it ends.
 
-These calls still get no limit. They are held for 4,096 output tokens (or the
-organization's own estimate) as before, so a long answer can cost many times the
-hold:
+These calls still get no limit. They are held for the model's maximum output when
+the balance covers it (see the next section), and else for 4,096 output tokens or
+the organization's own estimate as before:
 
 - A long prompt. The gateway counts one and a half times its estimate of the
   prompt. When the context has room for less than 16,384 tokens beside that (or
@@ -3029,14 +3726,34 @@ A provider can now refuse a call that is near the full context and has many
 large images, a document or large tool definitions, because the prompt is larger
 than the gateway's estimate. A `max_tokens` from the caller avoids this.
 
-For a call with a limit the hold still uses an estimate of the prompt, so such a
-call can cost a little more than its hold.
-
 **Who notices:** callers on Future AGI credits that set no `max_tokens` and get
 answers above the limit: the answer ends with `finish_reason: "length"`. Several
 calls at the same time hold more of the balance than before until they end.
 **What to do:** set `max_tokens` on calls that need a longer answer. Look at
 `default_max_tokens_estimate` if your organization set it to lower its holds.
+
+### Money stays held for as long as a call runs
+
+While a call runs, the gateway holds its estimated cost, so that other calls
+cannot spend the same money.
+
+- With Redis, the hold on a prepaid key's balance now lasts until 30 seconds
+  after the call's own time limit, and at least 5 minutes. Before, it lasted 5
+  minutes for every call.
+- The same goes for the budgets in `config.yaml` where several gateways share
+  them (Redis, with video on). For a call without a time limit of its own, the
+  longest time a call may run counts: `server.max_request_timeout`, or
+  `async.max_job_timeout` when that is longer.
+- A call that ends gives its hold back at once, as before. A hold that a killed
+  gateway left behind stays until that end.
+
+**Who notices:** an operator who allows calls or async jobs of more than about 5
+minutes. **What to do:** nothing.
+
+Proof: `TestAKeysHoldOutlivesItsCall`,
+`TestAShortCallsHoldCoversAChargeThatWaits`,
+`TestAConfigBudgetsHoldLastsAsLongAsItsCall`,
+`TestHoldsInRedisLiveAsLongAsACallMayRun`.
 
 ### A charge on a prepaid key counts once
 
@@ -3143,6 +3860,49 @@ Proof: `TestOrgHoldWithALostAnswerEndsWithItsCall`,
 
 **Who notices:** organizations on Future AGI credits, after a Redis fault.
 **What to do:** nothing.
+
+### A credit hold covers the most that a call can cost
+
+The hold of a call on Future AGI credits was an estimate: four characters to a
+token, a fixed size for every image, a file or a video, and the plain input
+price. Dense text, a cache write, a large image or a PDF could cost many times
+that, and calls at the same time could take a balance far below zero.
+
+- The hold now counts text at the most tokens that we expect of the model's
+  tokenizer, a cache write at its own price, an image at the largest size that
+  its model's maker publishes, and output at the dearest kind of token. It is
+  never more than the model's context. Some inputs have no published size; the
+  gateway still estimates them, higher than before.
+- A PDF inside the request counts by its size, as 50 pages at most, and a text,
+  JSON or XML file as one token for each byte. Any other document, and one that is
+  sent as a link or a file id, counts as 50 pages. A file that is not known to be a
+  document counts at the model's audio price, when that is higher.
+- When the free balance does not cover that, the call is held for the same
+  estimate as before. So a balance that was enough for a request before is still
+  enough to start it. The gateway logs one line for each such call, with the model
+  and the amounts. The hold is a careful estimate, not a guarantee.
+- When a request goes on to another attempt, the attempt before it is held at
+  its estimate again. One that failed after it reported usage keeps its whole hold.
+  Then a small balance may give the next attempt a lower output limit, or not allow
+  it. In that case the caller gets the error of the attempt that failed.
+- What is held above the real cost comes back when the call ends. While it runs,
+  the free balance is lower than before.
+- A PDF or a video inside an `image_url` part now gets the limit of 16,384 output
+  tokens that other files get.
+- Budgets, run budgets, the spend guard, prepaid keys and models on
+  `managed.catalogue_families` keep their own estimates. The price of a call does
+  not change.
+- An answer more than 1% above the output limit it was sent with is logged. It is
+  charged in full, as before.
+
+**Who notices:** organizations on Future AGI credits with a small balance and
+several calls at the same time. Fewer of them fit: with $5, 12 KB of English and
+no output limit, `gpt-5.5` ran 19 together before and runs 15 now, and with a
+link to one file in each call 19 before and 6 now. The next call gets the 402 that
+asks it to try again shortly.
+**What to do:** add credits, or run fewer of these calls at the same time. When the
+answer is the larger part of the cost, `max_tokens` makes the hold smaller too. With
+a long text or a file it changes little.
 
 ### W4: your own MCP accounts
 
@@ -5203,7 +5963,8 @@ it):
   the key itself (`auth.keys` `rate_limit_rpm`) is used instead.
 - `per_key_tpm`: each key's tokens per minute.
 - `per_model_rpm`: each model's requests per minute from every key of the
-  organization, counted by the model name the request sends.
+  organization. `gpt-4o` and `openai/gpt-4o` count as one model when `openai`
+  serves both. The model at another provider, named in full, has its own count.
 - `per_user_rpm`: each end user's requests per minute from every key. On
   chat completions the user is `x-agentcc-user-id` (or
   `metadata.agent.user_id`), else the body's `user`; on completions and
@@ -6035,8 +6796,16 @@ session id. Every result a call returns carries
   reads only the calls made as that user. The same rule covers one call
   (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
   and the arguments, their hash (`args_hash`) and the result shown on an
-  approval (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls
-  tab shows the calls.
+  approval (`GET /agentcc/mcp/approvals/`). Connectors & MCP shows the calls
+  under Analytics & tool calls, Call log. Before, that page said that the log is
+  switched off, on every deployment, because the console was never told that
+  it is on.
+- The log is on by default. `AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED=false`
+  in the backend's environment closes the page and the API together: the
+  API answers 404 `mcp_tool_calls_disabled`. Calls are still recorded.
+  `AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED=false` turns off only the export.
+- In MCP analytics, a workspace-bound API key also counts only the calls
+  made as its own user.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page
@@ -6213,7 +6982,7 @@ usage for it. A `/v1/responses` request with `background: true` that would
 be paid from prepaid credit (a managed key's own balance) is now refused
 before the provider is called, with 400 `usage_unavailable`, streamed or
 not. A background response goes on after its stream or its queued answer,
-and its usage never passes through the gateway, so it cannot be priced.
+and its usage is known only when its answer is read, which may be never.
 Send it without `background`. Before, it was sent, and served unpriced. The
 refusal comes after the key is authenticated, as the gateway's other
 refusals of a request do: a managed key without access to the model gets

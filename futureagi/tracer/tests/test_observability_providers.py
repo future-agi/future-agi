@@ -3277,6 +3277,104 @@ class TestFetchElevenLabsLogs:
         # ElevenLabs uses xi-api-key header
         assert "valid-eleven-labs-key" in str(call_kwargs)
 
+    @patch("tracer.services.observability_providers.requests.get")
+    @patch.object(
+        __import__(
+            "tracer.services.observability_providers", fromlist=["ObservabilityService"]
+        ).ObservabilityService,
+        "_get_agent_definition",
+    )
+    def test_list_eleven_labs_conversations_follows_cursor(
+        self, mock_get_agent, mock_requests_get
+    ):
+        from tracer.services.observability_providers import ObservabilityService
+
+        mock_agent = Mock()
+        mock_agent.api_key = "valid-eleven-labs-key"
+        mock_agent.assistant_id = "agent-123"
+        mock_get_agent.return_value = mock_agent
+
+        resp1 = Mock()
+        resp1.raise_for_status = Mock()
+        resp1.json.return_value = {
+            "conversations": [{"conversation_id": "c1", "start_time_unix_secs": 100}],
+            "has_more": True,
+            "next_cursor": "c2",
+        }
+        resp2 = Mock()
+        resp2.raise_for_status = Mock()
+        resp2.json.return_value = {
+            "conversations": [{"conversation_id": "c2", "start_time_unix_secs": 200}],
+            "has_more": False,
+            "next_cursor": None,
+        }
+        mock_requests_get.side_effect = [resp1, resp2]
+
+        mock_provider = Mock()
+        mock_provider.id = "eleven-labs-provider-123"
+
+        result = ObservabilityService._list_eleven_labs_conversations(mock_provider)
+
+        assert [c["conversation_id"] for c in result] == ["c1", "c2"]
+        assert mock_requests_get.call_count == 2
+        second_params = mock_requests_get.call_args_list[1].kwargs["params"]
+        assert second_params["cursor"] == "c2"
+        assert second_params["page_size"] == 100
+        assert second_params["sort_direction"] == "asc"
+
+    @patch("tracer.services.observability_providers.requests.get")
+    @patch.object(
+        __import__(
+            "tracer.services.observability_providers", fromlist=["ObservabilityService"]
+        ).ObservabilityService,
+        "_get_agent_definition",
+    )
+    def test_list_eleven_labs_newest_first_response_keeps_watermark(
+        self, mock_get_agent, mock_requests_get
+    ):
+        from tracer.services.observability_providers import (
+            PULL_PROVIDER_MAX_PAGES,
+            ObservabilityService,
+            ProviderFetchTruncated,
+        )
+
+        mock_agent = Mock()
+        mock_agent.api_key = "valid-eleven-labs-key"
+        mock_agent.assistant_id = "agent-123"
+        mock_get_agent.return_value = mock_agent
+
+        def make_page(idx):
+            resp = Mock()
+            resp.raise_for_status = Mock()
+            resp.json.return_value = {
+                "conversations": [
+                    {
+                        "conversation_id": f"c-{idx}-0",
+                        "start_time_unix_secs": 5000 - idx * 10,
+                    },
+                    {
+                        "conversation_id": f"c-{idx}-1",
+                        "start_time_unix_secs": 4999 - idx * 10,
+                    },
+                ],
+                "has_more": True,
+                "next_cursor": f"cur-{idx + 1}",
+            }
+            return resp
+
+        mock_requests_get.side_effect = [
+            make_page(i) for i in range(PULL_PROVIDER_MAX_PAGES)
+        ]
+
+        mock_provider = Mock()
+        mock_provider.id = "eleven-labs-provider-123"
+
+        with pytest.raises(ProviderFetchTruncated) as exc_info:
+            ObservabilityService._list_eleven_labs_conversations(mock_provider)
+
+        assert exc_info.value.resume_at is None
+        assert len(exc_info.value.logs) == PULL_PROVIDER_MAX_PAGES * 2
+
 
 # ============================================================================
 # Integration Tests with Django Models

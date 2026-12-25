@@ -318,11 +318,20 @@ def _fold_small_usage_groups(rows, group_by):
 # ---------------------------------------------------------------------------
 
 
+def _counters_between(metric_buckets, start, end):
+    """The counters of the minutes that begin in the range, without its end.
+
+    A counter holds a whole minute. With the end, the minute that begins there
+    would be in this range and in the next one, which begins at the same time.
+    """
+    return metric_buckets.filter(bucket_start__gte=start, bucket_start__lt=end)
+
+
 def _unstored_totals(metric_buckets, start, end):
     """Totals of the requests counted without a stored row (log storage off)."""
     if metric_buckets is None:
         return None
-    qs = metric_buckets.filter(bucket_start__gte=start, bucket_start__lte=end)
+    qs = _counters_between(metric_buckets, start, end)
     totals = qs.aggregate(
         total_requests=Coalesce(
             Sum("request_count"), Value(0), output_field=IntegerField()
@@ -547,9 +556,7 @@ def _unstored_rows(metric_buckets, start, end, group_by=None, trunc=None):
         if group_by in COUNTER_GROUPS
         else Value(UNKNOWN_GROUP, output_field=TextField())
     )
-    qs = metric_buckets.filter(bucket_start__gte=start, bucket_start__lte=end).annotate(
-        group=group
-    )
+    qs = _counters_between(metric_buckets, start, end).annotate(group=group)
     fields = ["group"]
     if trunc is not None:
         qs = qs.annotate(bucket=trunc("bucket_start"))
@@ -996,9 +1003,11 @@ def _add_unstored_latency(row, count_field, extra):
     """
     stored = row[count_field]
     row[count_field] = stored + extra["request_count"]
-    row["avg_ms"] = (row["avg_ms"] * stored + extra["latency_ms_sum"]) / row[
-        count_field
-    ]
+    row["avg_ms"] = (
+        (row["avg_ms"] * stored + extra["latency_ms_sum"]) / row[count_field]
+        if row[count_field]
+        else 0.0
+    )
     if not stored:
         for field in row:
             if field.endswith("_ms") and field != "avg_ms":
@@ -1325,9 +1334,11 @@ def _add_unstored_models(model_rows, unstored_rows):
             ("avg_output_tokens", "output_tokens"),
             ("avg_latency_ms", "latency_ms_sum"),
         ):
-            row[average] = (row[average] * counted + extra[total]) / row[
-                "request_count"
-            ]
+            row[average] = (
+                (row[average] * counted + extra[total]) / row["request_count"]
+                if row["request_count"]
+                else 0.0
+            )
     model_rows.sort(key=lambda row: -row["request_count"])
 
 
@@ -1403,9 +1414,7 @@ def get_model_comparison(
             {(pc["model"], pc["provider"]): pc["cnt"] for pc in provider_counts}
         )
         for pc in (
-            metric_buckets.filter(
-                bucket_start__gte=period_start, bucket_start__lte=period_end
-            )
+            _counters_between(metric_buckets, period_start, period_end)
             .values("model", "provider")
             .annotate(cnt=Sum("request_count"))
         ):

@@ -99,67 +99,25 @@ func (g *BlocklistGuardrail) remediateRequestMessages(ctx context.Context, messa
 		if mutated {
 			messages[i].Content = updated
 		}
+		guardrails.RewriteCallArguments(ctx, &messages[i], func(text string, again bool) string {
+			replaced, found := g.detectAndReplaceText(ctx, text, rem, matchedIdx)
+			if !again {
+				spans = append(spans, found...)
+			}
+			return replaced
+		})
 	}
 	return collectMatchedPatterns(g.patterns, matchedIdx), spans
 }
 
 func (g *BlocklistGuardrail) remediateMessageContent(ctx context.Context, raw json.RawMessage, rem Remediation, matchedIdx []bool) (json.RawMessage, []MatchSpan, bool) {
-	if len(raw) == 0 {
-		return raw, nil, false
-	}
-
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		if s == "" {
-			return raw, nil, false
-		}
-		replaced, spans := g.detectAndReplaceText(ctx, s, rem, matchedIdx)
-		if len(spans) == 0 || replaced == s {
-			return raw, spans, false
-		}
-		updated, err := json.Marshal(replaced)
-		if err != nil {
-			return raw, spans, false
-		}
-		return updated, spans, true
-	}
-
-	var parts []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var all []MatchSpan
-		mutated := false
-		for i, part := range parts {
-			var kind string
-			if json.Unmarshal(part["type"], &kind) != nil || kind != "text" {
-				continue
-			}
-			var partText string
-			if json.Unmarshal(part["text"], &partText) != nil || partText == "" {
-				continue
-			}
-			replaced, spans := g.detectAndReplaceText(ctx, partText, rem, matchedIdx)
-			if len(spans) > 0 {
-				all = append(all, spans...)
-			}
-			if len(spans) == 0 || replaced == partText {
-				continue
-			}
-			if updatedText, err := json.Marshal(replaced); err == nil {
-				parts[i]["text"] = updatedText
-				mutated = true
-			}
-		}
-		if !mutated {
-			return raw, all, false
-		}
-		updated, err := json.Marshal(parts)
-		if err != nil {
-			return raw, all, false
-		}
-		return updated, all, true
-	}
-
-	return raw, nil, false
+	var all []MatchSpan
+	updated, mutated := models.RewriteContent(raw, func(text string) string {
+		replaced, spans := g.detectAndReplaceText(ctx, text, rem, matchedIdx)
+		all = append(all, spans...)
+		return replaced
+	})
+	return updated, all, mutated
 }
 
 func (g *BlocklistGuardrail) detectAndReplaceText(ctx context.Context, text string, rem Remediation, matchedIdx []bool) (string, []MatchSpan) {

@@ -4,21 +4,44 @@ from rest_framework import serializers
 
 from agentcc.services.agent_runs import DEFAULT_ORDERING, DEFAULT_PERIOD, ORDERINGS
 
+_LONGEST_PERIOD_DAYS = 3650
+
+
+def _leaves_room_for_the_period(value):
+    # The start of the period is counted back from this time, and there is no
+    # date before year 1.
+    if value.year <= 1 + _LONGEST_PERIOD_DAYS // 365:
+        raise serializers.ValidationError("Choose a later date.")
+
 
 class AgentRunListQuerySerializer(serializers.Serializer):
     page = serializers.IntegerField(required=False, min_value=1)
     limit = serializers.IntegerField(
         required=False, min_value=1, help_text="Runs per page."
     )
-    started_after = serializers.DateTimeField(
+    as_of = serializers.DateTimeField(
         required=False,
+        validators=[_leaves_room_for_the_period],
         help_text=(
-            f"Start of the period; {DEFAULT_PERIOD.days} days before its end by "
-            "default."
+            "The list as it was stored at this time; now by default. Send the "
+            "as_of of the first answer with the next pages: a run that goes on "
+            "working then keeps its place in the list."
         ),
     )
+    days = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=_LONGEST_PERIOD_DAYS,
+        default=DEFAULT_PERIOD.days,
+        help_text="Length of the period up to its end, without a started_after.",
+    )
+    started_after = serializers.DateTimeField(
+        required=False, help_text="Start of the period."
+    )
     started_before = serializers.DateTimeField(
-        required=False, help_text="End of the period; now by default."
+        required=False,
+        validators=[_leaves_room_for_the_period],
+        help_text="End of the period; as_of by default.",
     )
     search = serializers.CharField(
         required=False,
@@ -85,6 +108,9 @@ class AgentRunPageSerializer(serializers.Serializer):
     next = serializers.CharField(allow_null=True)
     previous = serializers.CharField(allow_null=True)
     results = AgentRunSerializer(many=True)
+    as_of = serializers.DateTimeField(
+        help_text="When the list was read; send it back with the next pages."
+    )
     total_pages = serializers.IntegerField(required=False)
     current_page = serializers.IntegerField(required=False)
 

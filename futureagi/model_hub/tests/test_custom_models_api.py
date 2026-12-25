@@ -1941,6 +1941,93 @@ class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
 
         self.assertEqual(self.cost("pricing-cache-model"), 0.5)
 
+    def test_invalidation_clears_v4_and_v3_keys_and_publishes_redis_event(self):
+        import json
+        from unittest.mock import MagicMock, patch
+
+        from django.utils import timezone
+
+        from model_hub.models.custom_models import (
+            FI_PRICING_INVALIDATE_CHANNEL,
+            custom_model_pricing_cache_key,
+            model_name_hash,
+        )
+        from model_hub.services.custom_model_prices import add_price
+
+        org_id = str(self.organization.id)
+        expected_payload = json.dumps(
+            {"organization_id": org_id}, separators=(",", ":")
+        )
+        fake_client = MagicMock()
+
+        with patch(
+            "model_hub.models.custom_models.redis.Redis.from_url",
+            return_value=fake_client,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                model = self.create_custom_model(
+                    user_model_id="pub-model", input_token_cost=1.0
+                )
+            self.assertEqual(fake_client.publish.call_count, 1)
+            fake_client.publish.assert_called_with(
+                FI_PRICING_INVALIDATE_CHANNEL, expected_payload
+            )
+
+            # Seed both v4 and legacy v3 cache keys; add_price clears both.
+            digest = model_name_hash("pub-model", self.organization.id)
+            v4_key = custom_model_pricing_cache_key(
+                self.organization.id, self.workspace.pk, digest
+            )
+            v3_key = (
+                f"custom_model_pricing:v3:{self.organization.id}:"
+                f"{self.workspace.pk}:{digest}"
+            )
+            cache.set(v4_key, {"input_cost": 1.0, "output_cost": 0.0}, 3600)
+            cache.set(v3_key, {"input_cost": 1.0, "output_cost": 0.0}, 3600)
+
+            fake_client.publish.reset_mock()
+            with self.captureOnCommitCallbacks(execute=True):
+                add_price(
+                    model,
+                    {
+                        "effective_from": timezone.now(),
+                        "input_token_cost": 5.0,
+                        "output_token_cost": 10.0,
+                    },
+                    created_by=self.user,
+                )
+            self.assertIsNone(cache.get(v4_key))
+            self.assertIsNone(cache.get(v3_key))
+            fake_client.publish.assert_called_once_with(
+                FI_PRICING_INVALIDATE_CHANNEL, expected_payload
+            )
+
+            # Edit via save() publishes once.
+            fake_client.publish.reset_mock()
+            with self.captureOnCommitCallbacks(execute=True):
+                model.input_token_cost = 7.0
+                model.save()
+            fake_client.publish.assert_called_once_with(
+                FI_PRICING_INVALIDATE_CHANNEL, expected_payload
+            )
+
+        # A Redis publish error never fails a committed write.
+        with patch(
+            "model_hub.models.custom_models.redis.Redis.from_url",
+            side_effect=RuntimeError("redis down"),
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                add_price(
+                    model,
+                    {
+                        "effective_from": timezone.now(),
+                        "input_token_cost": 9.0,
+                        "output_token_cost": 18.0,
+                    },
+                    created_by=self.user,
+                )
+            self.assertEqual(self.cost("pub-model"), 9.0)
+
     def test_updating_cost_clears_cached_pricing(self):
         model = self.create_custom_model(
             user_model_id="pricing-cache-model", input_token_cost=0.5

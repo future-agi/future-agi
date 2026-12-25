@@ -13362,6 +13362,45 @@ class TestWidgetDuplicate:
             == 2
         )
 
+    @pytest.mark.django_db
+    def test_duplicate_copies_description_and_shifts_following_widgets(
+        self, auth_client, dashboard, dashboard_widget, user
+    ):
+        dashboard_widget.name = "Widget A"
+        dashboard_widget.description = "explains A"
+        dashboard_widget.position = 0
+        dashboard_widget.save(update_fields=["name", "description", "position"])
+        widget_b = DashboardWidget.objects.create(
+            dashboard=dashboard,
+            name="Widget B",
+            description="explains B",
+            position=1,
+            width=6,
+            height=4,
+            query_config={},
+            chart_config={},
+            created_by=user,
+        )
+
+        url = (
+            f"/tracer/dashboard/{dashboard.id}/widgets/{dashboard_widget.id}/duplicate/"
+        )
+        response = auth_client.post(url, {}, format="json")
+        assert response.status_code == 200, response.content
+        copy = response.json()["result"]
+        assert copy["name"] == "Widget A (Copy)"
+        assert copy["description"] == "explains A"
+        assert copy["position"] == 1
+
+        widget_b.refresh_from_db()
+        assert widget_b.position == 2
+        ordered_names = list(
+            DashboardWidget.objects.filter(
+                dashboard=dashboard, deleted=False
+            ).values_list("name", flat=True)
+        )
+        assert ordered_names == ["Widget A", "Widget A (Copy)", "Widget B"]
+
 
 class TestDashboardWorkspaceIsolation:
     """A dashboard in another workspace must be invisible (404) to this workspace."""

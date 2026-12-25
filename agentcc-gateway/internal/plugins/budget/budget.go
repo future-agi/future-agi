@@ -41,7 +41,7 @@ type Plugin struct {
 	nativePolicy NativePolicyPreparer // injected before serving; nil refuses native quotes
 	capStore     *redisstate.CapHoldStore
 	capStates    sync.Map
-	trackerHolds sync.Map // *models.RequestContext -> *budgetpkg.Reservation
+	trackerHolds sync.Map // *models.RequestContext -> []*budgetpkg.Reservation
 	orgHolds     sync.Map // *models.RequestContext -> *orgBudgetReservation
 	orgHoldSeq   atomic.Uint64
 	tracker      *budgetpkg.Tracker
@@ -376,7 +376,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 
 		// Through an alias, the model named is held to its own per-model
 		// budget too (OME-1005): both must pass.
-		result, hold := p.tracker.ReserveBudgetUsersRouted(id.team, id.users, id.keyName, rc.Model, rc.RoutedModel, id.tags, est)
+		result, hold := p.tracker.ReserveBudgetUsersRouted(ctx, id.team, id.users, id.keyName, rc.Model, id.model, id.tags, est)
 		if requested := rc.Model; requested != id.model && requested != "" {
 			result = asRequested(result, id.model, requested)
 		}
@@ -412,10 +412,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 
 		if hold != nil {
-			p.trackerHolds.Store(rc, hold)
-			rc.AddFinalizer(func() {
-				p.releaseTrackerHolds(rc)
-			})
+			p.addTrackerHold(rc, hold)
 		}
 	}
 
@@ -744,7 +741,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 // routed, never the routed target, as the other OME-1005 refusals do
 // (OME-1057). BlockedBy, read only by the audit log, keeps the routed name.
 func asRequested(r budgetpkg.CheckResult, routed, requested string) budgetpkg.CheckResult {
-	name := budgetpkg.CanonicalModel(routed)
+	name := budgetpkg.NodeModel(routed)
 	if r.Allowed || !strings.HasSuffix(r.BlockedBy, ":model:"+name) {
 		return r
 	}
@@ -832,9 +829,22 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 	return bc.totalSpend, ms
 }
 
+func (p *Plugin) addTrackerHold(rc *models.RequestContext, hold *budgetpkg.Reservation) {
+	if prev, loaded := p.trackerHolds.Load(rc); loaded {
+		p.trackerHolds.Store(rc, append(prev.([]*budgetpkg.Reservation), hold))
+		return
+	}
+	p.trackerHolds.Store(rc, []*budgetpkg.Reservation{hold})
+	rc.AddFinalizer(func() {
+		p.releaseTrackerHolds(rc)
+	})
+}
+
 func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 	if v, ok := p.trackerHolds.LoadAndDelete(rc); ok {
-		v.(*budgetpkg.Reservation).Release()
+		for _, hold := range v.([]*budgetpkg.Reservation) {
+			hold.Release()
+		}
 	}
 }
 
@@ -1333,10 +1343,16 @@ func extractIdentity(rc *models.RequestContext) identity {
 		keyName:   rc.Metadata["auth_key_name"],
 		keyID:     rc.Metadata["auth_key_id"],
 		keyPrefix: rc.Metadata["auth_key_prefix"],
-		// Per-model spend is booked, and checked, under the model sent: a
+		// Per-model spend is booked, and checked, under the model sent: the
+		// fallback model when a scheduled replay already chose one, otherwise a
 		// routing override's model when it renamed the request (OME-1005).
-		model: rc.SpendModel(),
-		tags:  extractTags(rc),
+		model: func() string {
+			if rc.FallbackModel != "" {
+				return budgetpkg.CanonicalModel(rc.FallbackModel)
+			}
+			return rc.SpendModel()
+		}(),
+		tags: extractTags(rc),
 	}
 	if id.team == "" {
 		id.team = rc.Metadata["rbac_team"]

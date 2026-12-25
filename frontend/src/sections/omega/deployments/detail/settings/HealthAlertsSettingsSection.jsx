@@ -25,27 +25,36 @@ import {
   RoleReadOnlyNotice,
   SettingsCard,
   errorText,
+  hasFields,
   isFeatureUnavailable,
   metadataVersionOf,
+  sameSet,
 } from "./SettingsPrimitives";
+import { useMake } from "./useMake";
 
-const NO_MESSAGE = "No message, only shown in the app";
+/** The app shows whether a metric is over its limit; an event leaves no mark. */
+const noMessage = (kind) =>
+  kind === "event" ? "No message" : "No message, only shown in the app";
 
 /** Whom an alert tells; the server sends a message only to the rule's own target. */
 const toldBy = (rule, targets) => {
   const id = rule.notificationSubscriptionId;
   if (!id) return "sends no message";
   const target = (targets ?? []).find((row) => row.id === id);
-  return target ? `to ${target.name}` : "to a webhook subscription";
+  if (target) return `to ${target.name}`;
+  // The list has the reader's own, and only those that can be sent to.
+  return targets
+    ? "to a webhook subscription that is not in your list: a colleague's, or one that is switched off"
+    : "to a webhook subscription";
 };
 
 /** Why nobody can be chosen for a new alert; "" when somebody can. */
-function noTargetWords(targets) {
+function noTargetWords(targets, kind) {
   if (targets === null)
     return "Your webhook subscriptions could not be read, so a new alert would send no message. Reload the page to choose one.";
-  return targets?.length === 0
-    ? "A new alert sends no message, it is only shown in the app: you have no webhook subscription that is active and has a signing secret."
-    : "";
+  if (targets?.length !== 0) return "";
+  const shown = kind === "event" ? "" : ", it is only shown in the app";
+  return `A new alert sends no message${shown}: you have no webhook subscription that is active and has a signing secret.`;
 }
 
 /** What an alert is called, in its row and in the question before it goes. */
@@ -53,6 +62,20 @@ const alertName = (rule) =>
   rule.kind === "event"
     ? `Lifecycle: ${(rule.events || []).join(", ")}`
     : `${rule.metric} > ${rule.threshold} (${rule.windowMinutes}m)`;
+
+/** Whether a rule of the list is what was asked for. */
+const isAlertLike = (input) => (rule) =>
+  (rule.notificationSubscriptionId ?? null) ===
+    (input.notificationSubscriptionId ?? null) &&
+  (input.kind === "event"
+    ? rule.kind === "event" && sameSet(rule.events, input.events)
+    : rule.kind !== "event" &&
+      hasFields(rule, input, [
+        "metric",
+        "threshold",
+        "windowMinutes",
+        "minCalls",
+      ]));
 
 function HealthCheckCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
@@ -710,27 +733,49 @@ function DeploymentAlertsCard({ deployment, canManage }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const [makeAlert, noteAlerts] = useMake(
+    deployment.id,
+    "alert",
+    "Failed to create alert rule.",
+  );
+
+  /** Gives the rules, or null when they could not be read. */
   const load = async () => {
-    if (typeof api?.listAlerts !== "function") return;
+    if (typeof api?.listAlerts !== "function") return null;
     const loadTargets = async () => {
       if (typeof api.listAlertNotificationTargets !== "function") return;
       const listed = await api
         .listAlertNotificationTargets(deployment.id)
         .catch(() => null);
-      setTargets(Array.isArray(listed) ? listed : null);
+      if (!Array.isArray(listed)) {
+        // What was read before stays, and with it the choice made from it.
+        setTargets((before) => before ?? null);
+        return;
+      }
+      setTargets(listed);
+      // The server refuses a target that is gone, and nobody could see it here.
+      setTargetId((chosen) =>
+        listed.some((row) => row.id === chosen) ? chosen : "",
+      );
     };
     const loadAlerts = async () => {
       try {
-        const rows = await api.listAlerts(deployment.id);
-        setAlerts(Array.isArray(rows) ? rows : []);
+        const listed = await api.listAlerts(deployment.id);
+        const rows = Array.isArray(listed) ? listed : [];
+        setAlerts(rows);
+        noteAlerts(rows);
         setUnavailable(false);
+        return rows;
       } catch (err) {
-        if (isFeatureUnavailable(err)) setUnavailable(true);
+        // What was read once is there: a later reading that fails takes nothing away.
+        if (!alerts && isFeatureUnavailable(err)) setUnavailable(true);
         else setError(errorText(err, "Failed to load deployment alerts."));
         setAlerts((before) => before ?? null);
+        return null;
       }
     };
-    await Promise.all([loadAlerts(), loadTargets()]);
+    const [rows] = await Promise.all([loadAlerts(), loadTargets()]);
+    return rows;
   };
 
   useEffect(() => {
@@ -766,17 +811,22 @@ function DeploymentAlertsCard({ deployment, canManage }) {
     setPending(true);
     setError("");
     setNotice("");
-    try {
-      await api.createAlert(deployment.id, payload, {
-        idempotencyKey: newIdempotencyKey("alert"),
-      });
+    const { answer, error: failed } = await makeAlert({
+      input: payload,
+      send: (asked, idempotencyKey) =>
+        api.createAlert(deployment.id, asked, { idempotencyKey }),
+      rows: alerts,
+      read: load,
+      like: isAlertLike(payload),
+    });
+    if (failed) {
+      setError(failed);
+    } else {
+      setError("");
       setNotice("Deployment alert rule created.");
-      await load();
-    } catch (err) {
-      setError(errorText(err, "Failed to create alert rule."));
-    } finally {
-      setPending(false);
+      if (answer) await load();
     }
+    setPending(false);
   };
 
   const handleDelete = async (ruleId) => {
@@ -979,7 +1029,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                   InputLabelProps={{ shrink: true }}
                   SelectProps={{ displayEmpty: true }}
                 >
-                  <MenuItem value="">{NO_MESSAGE}</MenuItem>
+                  <MenuItem value="">{noMessage(alertKind)}</MenuItem>
                   {targets.map((t) => (
                     <MenuItem key={t.id} value={t.id}>
                       {t.name} ({t.channel})
@@ -997,14 +1047,14 @@ function DeploymentAlertsCard({ deployment, canManage }) {
               >
                 {pending ? "Adding…" : "Add alert"}
               </Button>
-              {noTargetWords(targets) ? (
+              {noTargetWords(targets, alertKind) ? (
                 <Typography
                   typography="s2"
                   color="text.secondary"
                   sx={{ flexBasis: "100%" }}
                   data-testid="alert-no-target"
                 >
-                  {noTargetWords(targets)}
+                  {noTargetWords(targets, alertKind)}
                 </Typography>
               ) : null}
             </Box>

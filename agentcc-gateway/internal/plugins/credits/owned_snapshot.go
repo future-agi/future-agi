@@ -24,7 +24,7 @@ func (p *Plugin) journalOf(rc *models.RequestContext) billing.Settlement {
 		rec.Dimensional.InclusiveAttempts = nil
 	}
 	for i, a := range attempts {
-		if a.CredentialType != models.CredentialManaged || a.Outcome == models.OutcomeSkipped || a.Outcome == models.OutcomeCircuitOpen {
+		if a.CredentialType != models.CredentialManaged || a.NeverSent() {
 			continue
 		}
 		hold := int64(0)

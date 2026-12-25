@@ -176,16 +176,17 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	// audio, an OCR document, a tool call's arguments nested deeper than
 	// MaxArgumentsDepth), is refused when a check on the request would
 	// block it, since that check could never read it, or would rewrite it
-	// (a remediation, in any mode), since its rewrite could never be
-	// applied.
+	// (a remediation, in any mode, or the action redact), since its rewrite
+	// could never be applied.
 	// The checks share what was read in the request's tool calls'
 	// arguments (ctx's argumentsCache): each is read once.
-	ctx, reason := p.unreadableRequest(ctx, rc)
+	redacting := p.redactingKeyChecks(ctx, rc)
+	ctx, reason := p.unreadableRequest(ctx, rc, len(redacting) > 0)
 	if reason != "" {
 		if blocking := p.blockingRequestChecks(rc, keyPolicy, reqPolicy); len(blocking) > 0 {
 			return pipeline.ResultError(p.refuseUnreadableRequest(rc, blocking[0], "checks the request", reason))
 		}
-		if rewriting := p.rewritingRequestChecks(rc, keyPolicy, reqPolicy); len(rewriting) > 0 {
+		if rewriting := append(p.rewritingRequestChecks(rc, keyPolicy, reqPolicy), redacting...); len(rewriting) > 0 {
 			return pipeline.ResultError(p.refuseUnreadableRequest(rc, rewriting[0], "rewrites the request", reason))
 		}
 	}
@@ -265,13 +266,13 @@ func (p *GuardrailPlugin) blockingRequestChecks(rc *models.RequestContext, keyPo
 }
 
 // rewritingRequestChecks names the checks on the request that would rewrite
-// it (RequestRewriter), whatever their action: the config file's pre-stage
-// rules that run under the key's and the request's policy, then,
-// sorted, the organization's enabled checks that read the request.
+// it (rewritesUnder their action): the config file's pre-stage rules that run
+// under the key's and the request's policy, then, sorted, the organization's
+// enabled checks that read the request.
 func (p *GuardrailPlugin) rewritingRequestChecks(rc *models.RequestContext, keyPolicy *policy.Policy, reqPolicy policy.RequestPolicy) []string {
 	var org []string
 	p.eachOrgCheck(rc, StagePre, func(name string, check *tenant.GuardrailCheck, g Guardrail) bool {
-		if rewritesRequest(g) {
+		if rewritesUnder(g, orgCheckAction(check, g)) {
 			org = append(org, name)
 		}
 		return true
@@ -357,14 +358,14 @@ func refuseUnappliedRewrite(rc *models.RequestContext, check, reason string) *mo
 func (p *GuardrailPlugin) rewritingCheck(rc *models.RequestContext) string {
 	if p.engine != nil {
 		for _, rule := range p.engine.preGuardrails {
-			if rewritesRequest(rule.guardrail) {
+			if rewritesUnder(rule.guardrail, rule.action) {
 				return rule.guardrail.Name()
 			}
 		}
 	}
 	var names []string
-	p.eachOrgCheck(rc, StagePre, func(name string, _ *tenant.GuardrailCheck, g Guardrail) bool {
-		if rewritesRequest(g) {
+	p.eachOrgCheck(rc, StagePre, func(name string, check *tenant.GuardrailCheck, g Guardrail) bool {
+		if rewritesUnder(g, orgCheckAction(check, g)) {
 			names = append(names, name)
 		}
 		return true
@@ -442,9 +443,10 @@ func noAnswerToWithhold(rc *models.RequestContext) bool {
 // short is unread. The arguments read here are kept for the checks (ctx's
 // argumentsCache). With rc.Request set too (native /v1/completions, whose
 // prompt the provider gets as sent), the body says whether that prompt can
-// be read: a prompt of token ids cannot.
-func (p *GuardrailPlugin) unreadableRequest(ctx context.Context, rc *models.RequestContext) (context.Context, string) {
-	if (rc.Request == nil && rc.PassThrough == nil) || !p.checksTheRequest(rc) {
+// be read: a prompt of token ids cannot. checked says that a check of the
+// key's policies needs the answer, whatever the other checks are.
+func (p *GuardrailPlugin) unreadableRequest(ctx context.Context, rc *models.RequestContext, checked bool) (context.Context, string) {
+	if (rc.Request == nil && rc.PassThrough == nil) || !checked && !p.checksTheRequest(rc) {
 		return ctx, ""
 	}
 	var reason string
@@ -998,14 +1000,19 @@ func (p *GuardrailPlugin) collectOrgChecks(snap *orgSnapshot, stage Stage) []org
 	return checks
 }
 
+// effectiveAction is the action the check takes when it triggers.
+func (c orgCheck) effectiveAction() Action {
+	if c.check != nil && c.check.Action != "" && c.action == ActionBlock {
+		return parseAction(c.check.Action)
+	}
+	return c.action
+}
+
 // orgCheckBlocks reports whether a check outcome blocks the request.
 func orgCheckBlocks(c orgCheck, cr *CheckResult) bool {
-	if remediatorFailureBlocks(c.g, cr) {
+	action := c.effectiveAction()
+	if remediatorFailureBlocks(c.g, action, cr) {
 		return true
-	}
-	action := c.action
-	if c.check != nil && c.check.Action != "" && action == ActionBlock && parseAction(c.check.Action) != ActionBlock {
-		action = parseAction(c.check.Action)
 	}
 	return cr != nil && !cr.FailureAdmitted && shouldTrigger(cr, c.check.ConfidenceThreshold) && action == ActionBlock
 }
@@ -1085,17 +1092,14 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 // result. Block decisions are made by the caller.
 func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string, rc *models.RequestContext, c orgCheck, cr *CheckResult, diagnostics *postDiagnostics) {
 	threshold := c.check.ConfidenceThreshold
-	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
+	action := c.effectiveAction()
+	failureBlocks := remediatorFailureBlocks(c.g, action, cr)
+	if !failureBlocks && !shouldTrigger(cr, threshold) {
 		return
-	}
-
-	action := c.action
-	if c.check != nil && c.check.Action != "" && action == ActionBlock && parseAction(c.check.Action) != ActionBlock {
-		action = parseAction(c.check.Action)
 	}
 	if cr.FailureAdmitted {
 		action = ActionLog
-	} else if remediatorFailureBlocks(c.g, cr) {
+	} else if failureBlocks {
 		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)

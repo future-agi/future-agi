@@ -178,3 +178,117 @@ describe("useLLMTracingFilters preset dates (TH-8634)", () => {
     await waitFor(() => expect(urlDate()).toEqual(FRESH_TODAY));
   });
 });
+
+describe("useLLMTracingFilters rolling presets across local midnight", () => {
+  const NEXT_DAY_START = new Date(2026, 9, 16, 0, 0, 0);
+  const NEXT_TODAY_BOUNDS = ["2026-10-16 00:00:00", "2026-10-17 00:00:00"];
+  const NEXT_TODAY = { dateFilter: NEXT_TODAY_BOUNDS, dateOption: "Today" };
+  const MS_TO_NEXT_MIDNIGHT = NEXT_DAY_START.getTime() - NOW.getTime();
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("re-resolves a default Today preset after midnight without writing to the URL", () => {
+    const { result } = openWithUrl("");
+    expect(result.current.dateFilter.dateFilter).toEqual(FRESH_TODAY_BOUNDS);
+    expect(isoBounds(result)).toEqual(
+      FRESH_TODAY_BOUNDS.map((d) => new Date(d).toISOString()),
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(MS_TO_NEXT_MIDNIGHT + 2000);
+    });
+
+    expect(result.current.dateFilter).toEqual(NEXT_TODAY);
+    expect(isoBounds(result)).toEqual(
+      NEXT_TODAY_BOUNDS.map((d) => new Date(d).toISOString()),
+    );
+    expect(urlDate()).toBeNull();
+  });
+
+  it("advances a default 7D preset end bound past midnight after rollover", () => {
+    window.history.replaceState({}, "", "/test");
+    const defaultSevenDay = {
+      dateFilter: ["2026-10-08 11:00:00", "2026-10-16 00:00:00"],
+      dateOption: "7D",
+    };
+    const { result } = renderHook(
+      () =>
+        useLLMTracingFilters(
+          NO_COLUMNS,
+          defaultSevenDay,
+          "primaryTraceFilter",
+          "primaryTraceDateFilter",
+          NO_COLUMNS,
+          noExtraProperties,
+        ),
+      { wrapper },
+    );
+
+    expect(result.current.dateFilter.dateFilter[1]).toBe("2026-10-16 00:00:00");
+
+    act(() => {
+      vi.advanceTimersByTime(MS_TO_NEXT_MIDNIGHT + 2000);
+    });
+
+    expect(result.current.dateFilter.dateFilter[1]).toBe("2026-10-17 00:00:00");
+    expect(urlDate()).toBeNull();
+  });
+
+  it("rewrites a URL Today preset to the new day bounds after midnight", () => {
+    const { result } = openWithUrl(
+      `?primaryTraceDateFilter=${dateParam(FRESH_TODAY)}`,
+    );
+    expect(result.current.dateFilter).toEqual(FRESH_TODAY);
+
+    act(() => {
+      vi.advanceTimersByTime(MS_TO_NEXT_MIDNIGHT + 2000);
+    });
+
+    expect(result.current.dateFilter).toEqual(NEXT_TODAY);
+    expect(urlDate()).toEqual(NEXT_TODAY);
+  });
+
+  it("leaves a Custom range reference and bounds unchanged across midnight", () => {
+    const search = `?primaryTraceDateFilter=${dateParam(CUSTOM)}`;
+    const { result } = openWithUrl(search);
+    const before = result.current.dateFilter;
+
+    act(() => {
+      vi.advanceTimersByTime(MS_TO_NEXT_MIDNIGHT + 2000);
+    });
+
+    expect(result.current.dateFilter).toBe(before);
+    expect(result.current.dateFilter).toEqual(CUSTOM);
+    expect(window.location.search).toBe(search);
+  });
+
+  it("re-resolves when the system clock crosses midnight during sleep and visibility returns", () => {
+    const { result } = openWithUrl("");
+    expect(result.current.dateFilter.dateFilter).toEqual(FRESH_TODAY_BOUNDS);
+
+    act(() => {
+      vi.setSystemTime(new Date(2026, 9, 16, 8, 30, 0));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(result.current.dateFilter).toEqual(NEXT_TODAY);
+    expect(isoBounds(result)).toEqual(
+      NEXT_TODAY_BOUNDS.map((d) => new Date(d).toISOString()),
+    );
+  });
+
+  it("keeps validatedFilters referentially stable on same-day focus events", () => {
+    const { result } = openWithUrl("");
+    const before = result.current.validatedFilters;
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(result.current.validatedFilters).toBe(before);
+  });
+});

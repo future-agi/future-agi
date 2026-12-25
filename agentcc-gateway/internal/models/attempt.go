@@ -204,6 +204,28 @@ type Attempt struct {
 	// charges it at its own hold, or less (Pricing.WithoutUsage), whatever
 	// later attempts did.
 	DispatchedWithoutUsage bool `json:"-"`
+	// NotSent marks the attempt recorded for a provider the gateway could not
+	// set up (UnbuiltProvider): it failed before any call could be made.
+	NotSent bool `json:"-"`
+}
+
+// NeverSent reports whether the gateway made no call for a: it passed the
+// provider over, an open circuit refused it, or the provider could not be set
+// up. Its cost is a known zero.
+func (a *Attempt) NeverSent() bool {
+	return a.NotSent || a.Outcome == OutcomeSkipped || a.Outcome == OutcomeCircuitOpen
+}
+
+// UnbuiltProvider is a provider a request was routed to and that the gateway
+// could not set up, so no call was sent to it.
+type UnbuiltProvider struct {
+	Provider string
+	Model    string
+	Err      error // the answer the request would have got without a fallback
+	Class    ErrorClass
+	Origin   ErrorOrigin
+	Reason   string // the attempt reason of the fallback that took its place
+	At       time.Time
 }
 
 // AttemptPricing is an immutable snapshot of the admitted cards. Keeping it
@@ -311,6 +333,27 @@ func (rc *RequestContext) CanRecordAttempt() bool {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 	return len(rc.attempts) < MaxAttempts || rc.reclaimableLocked() >= 0
+}
+
+// BilledByUsage reports whether a is on Future AGI credits and reported usage or
+// a charge.
+func (a *Attempt) BilledByUsage() bool {
+	return a.CredentialType == CredentialManaged &&
+		(a.PromptTokens+a.CompletionTokens > 0 || (a.Usage != nil && a.Usage.Cost != nil && *a.Usage.Cost > 0))
+}
+
+// UsageAttemptCount is the number of attempts that are BilledByUsage. Such an
+// attempt keeps its slot, so the number never falls.
+func (rc *RequestContext) UsageAttemptCount() int {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	n := 0
+	for i := range rc.attempts {
+		if rc.attempts[i].BilledByUsage() {
+			n++
+		}
+	}
+	return n
 }
 
 // reclaimable reports whether a recorded attempt may give its slot to an

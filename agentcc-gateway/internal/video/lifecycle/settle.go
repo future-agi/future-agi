@@ -150,7 +150,7 @@ func (s *Service) settle(ctx context.Context, j *video.VideoJob, l video.Lease) 
 		if s.budget == nil {
 			return video.ErrStoreUnavailable
 		}
-		_, ok := s.budget.WithOperation("video:"+j.ID+":settle", j.CreatedAt).RecordSpend(scope.BudgetOrg(j.OrgID), scope.Level, scope.Key, scope.Period, j.Model, delta)
+		_, ok := s.budget.WithOperation("video:"+j.ID+":settle", j.CreatedAt).RecordSpend(scope.BudgetOrg(j.OrgID), scope.Level, scope.Key, scope.Period, scope.BookedModel(j.Model, j.BudgetModel), delta)
 		if !ok {
 			return video.ErrStoreUnavailable
 		}

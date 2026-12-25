@@ -861,7 +861,8 @@ guardrails:
   #   - name: "pii-detection"           # Must match a registered guardrail name
   #     stage: "pre"                    # "pre" (before provider) or "post" (after provider)
   #     mode: "sync"                    # "sync" (blocks pipeline) or "async" (fire-and-forget)
-  #     action: "block"                 # "block", "warn", or "log"
+  #     action: "block"                 # "block", "warn", "log", or "redact". redact rewrites requests, not
+  #                                     # answers; pii-detection, secret-detection and keyword-blocklist can do it
   #     threshold: 0.8                  # Score above this triggers the action
   #     timeout: 3s                     # Per-rule timeout override
   #     config:                         # Rule-specific config passed to the guardrail
@@ -962,7 +963,7 @@ guardrails:
 #     platform:
 #       limit: 5000.0
 #       period: "monthly"
-#       per_model:
+#       per_model:                 # by the last part of the name: this limit also holds for openai/gpt-4o and openrouter/openai/gpt-4o
 #         gpt-4o: 2000.0
 #   users:
 #     alice@example.com:
@@ -1243,6 +1244,7 @@ guardrails:
 #   prefix: "agentcc:"
 #   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
 #   require_durable: false
+#   quota_url: ""                    # the backend's Redis as redis:// or rediss:// URL, when usage pauses and free limits are in another server or database than this one (env: AGENTCC_QUOTA_REDIS_URL)
 
 # Without Redis: the folder that keeps uploaded files and stored responses over
 # a restart. Use a volume that outlives the gateway, and one folder for each
