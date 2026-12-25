@@ -24,47 +24,6 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 
 **Who notices:** programs that read `GET /v1/key`. **What to do:** nothing.
 
-### The schema of an answer reaches every provider that takes one
-
-- **Wrong answers before, with the response cache on:** two requests of a Messages
-  client that differed only in the schema of the answer (`output_config.format`)
-  shared one cached answer, when the model is not a Claude model reached natively.
-  The second one got JSON in the shape of the first one's schema. The same held
-  for the `responseJsonSchema` of a Gemini client. The schema is now part of the
-  request that is sent and of the cache key.
-- A schema that a client asked its answer to follow was lost on the way to some
-  providers, and the answer came back as free text or as JSON of any shape. Now
-  it is sent:
-  - `output_config.format` (and the earlier `output_format`) of a Messages client
-    whose model is not a Claude model reached natively,
-  - `responseJsonSchema` of a Gemini client whose model is served by another
-    provider. Its `responseSchema` is now written as JSON Schema first, with
-    lower-case type names and the properties in the order of `propertyOrdering`;
-    before, other providers refused the upper-case names,
-  - `json_schema` for Cohere, when Cohere takes it: without tools, with an object
-    at the top, at least one required field in every object, and without limits
-    on numbers, lengths and lists. Any other schema gets JSON mode as before, and
-    the answer names `json_schema_unsupported`.
-- A `json_schema` with `additionalProperties`, `$ref`, `const` or a list of types
-  was refused by Gemini. The gateway now sends such a schema in
-  `responseJsonSchema`. A schema that worked before is sent as before.
-- A request of a Messages or Gemini client that was answered before is not refused
-  for its schema now. The schema is sent to a model that the model database knows
-  to take one. For any other model, for one where the organization switched
-  Response Schema off, for a schema that is not an object at the top (except to
-  Gemini), and for one with something that Claude refuses, such as `minimum`,
-  `maxLength` or a definition that uses itself, the request goes out as before and
-  the answer names `response_schema_unsupported` or `json_schema`. Amazon Nova and
-  the Claude models before 4.5 take no schema, whatever a model catalog says of
-  them. Bedrock takes at most 12 optional fields, Anthropic 24. For a model of
-  your own that takes schemas, switch Response Schema on in the Model Database.
-- Claude wants every object closed. The gateway adds `additionalProperties: false`
-  to the schema of a Gemini client where it is missing.
-- The schema counts as input tokens, also in the hold for a managed price.
-- The answer to a Messages client whose request is translated for another provider
-  now also names the request fields that have no place there, for example
-  `service_tier_unsupported`, `container_unsupported` or `mcp_servers_unsupported`.
-
 ### An event from a connected app waits while its receiver is away
 
 - The gateway keeps an accepted trigger event and sends it again until the
@@ -1124,6 +1083,47 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 
 **Who notices:** clients that write these names in another spelling, or twice.
 **What to do:** use the names in lower case, once.
+
+### The schema of an answer reaches every provider that takes one
+
+- **Wrong answers before, with the response cache on:** two requests of a Messages
+  client that differed only in the schema of the answer (`output_config.format`)
+  shared one cached answer, when the model is not a Claude model reached natively.
+  The second one got JSON in the shape of the first one's schema. The same held
+  for the `responseJsonSchema` of a Gemini client. The schema is now part of the
+  request that is sent and of the cache key.
+- A schema that a client asked its answer to follow was lost on the way to some
+  providers, and the answer came back as free text or as JSON of any shape. Now
+  it is sent:
+  - `output_config.format` (and the earlier `output_format`) of a Messages client
+    whose model is not a Claude model reached natively,
+  - `responseJsonSchema` of a Gemini client whose model is served by another
+    provider. Its `responseSchema` is now written as JSON Schema first, with
+    lower-case type names and the properties in the order of `propertyOrdering`;
+    before, other providers refused the upper-case names,
+  - `json_schema` for Cohere, when Cohere takes it: without tools, with an object
+    at the top, at least one required field in every object, and without limits
+    on numbers, lengths and lists. Any other schema gets JSON mode as before, and
+    the answer names `json_schema_unsupported`.
+- A `json_schema` with `additionalProperties`, `$ref`, `const` or a list of types
+  was refused by Gemini. The gateway now sends such a schema in
+  `responseJsonSchema`. A schema that worked before is sent as before.
+- A request of a Messages or Gemini client that was answered before is not refused
+  for its schema now. The schema is sent to a model that the model database knows
+  to take one. For any other model, for one where the organization switched
+  Response Schema off, for a schema that is not an object at the top (except to
+  Gemini), and for one with something that Claude refuses, such as `minimum`,
+  `maxLength` or a definition that uses itself, the request goes out as before and
+  the answer names `response_schema_unsupported` or `json_schema`. Amazon Nova and
+  the Claude models before 4.5 take no schema, whatever a model catalog says of
+  them. Bedrock takes at most 12 optional fields, Anthropic 24. For a model of
+  your own that takes schemas, switch Response Schema on in the Model Database.
+- Claude wants every object closed. The gateway adds `additionalProperties: false`
+  to the schema of a Gemini client where it is missing.
+- The schema counts as input tokens, also in the hold for a managed price.
+- The answer to a Messages client whose request is translated for another provider
+  now also names the request fields that have no place there, for example
+  `service_tier_unsupported`, `container_unsupported` or `mcp_servers_unsupported`.
 
 ### Chat completions reads a field in another spelling as the field
 
