@@ -431,3 +431,41 @@ func TestPlugin_RefusesAnUnreadableRequestACheckWouldRewrite(t *testing.T) {
 		})
 	}
 }
+
+// unwritten is a passed-through request that could not take the descriptions of
+// the tools at these places.
+type unwritten struct {
+	passThrough
+	tools []int
+}
+
+func (u *unwritten) UnwrittenDescriptions() []int { return u.tools }
+
+// A description that cannot be written into a passed-through body does not
+// refuse the request. The record names its tool, and at most ten of them.
+func TestProcessRequest_RecordsUnwrittenDescriptions(t *testing.T) {
+	for _, tc := range []struct {
+		tools []int
+		want  string
+	}{
+		{nil, ""},
+		{[]int{0, 2}, "sent unchanged: tool 1, description; tool 3, description"},
+		{[]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, "tool 10, description; and 2 more places"},
+	} {
+		rc := models.AcquireRequestContext()
+		rc.PassThrough = &unwritten{passThrough: passThrough{req: chatOf("hi")}, tools: tc.tools}
+		p := NewPlugin(nil, nil, nil, nil, tenant.NewStore())
+		if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+			t.Fatalf("%v: refused: %v", tc.tools, res.Error)
+		}
+		if tc.want == "" {
+			if len(rc.GuardrailResults) != 0 || rc.Flags.GuardrailTriggered {
+				t.Errorf("recorded %+v, want nothing", rc.GuardrailResults)
+			}
+			continue
+		}
+		if len(rc.GuardrailResults) != 1 || !strings.HasSuffix(rc.GuardrailResults[0].Message, tc.want) || rc.GuardrailResults[0].Outcome != "logged" {
+			t.Errorf("recorded %+v, want %q", rc.GuardrailResults, tc.want)
+		}
+	}
+}
