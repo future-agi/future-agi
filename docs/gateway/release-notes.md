@@ -2469,12 +2469,17 @@ give the cache.
   on chat completions, also for GPT-5.6. Before, they were taken for ordinary input,
   so the cost of these calls was recorded too low. The answer names them in
   `prompt_tokens_details.cache_write_tokens`.
-- This is for providers at `api.openai.com` and OpenAI's regional hosts, such as
-  `eu.api.openai.com`. Azure OpenAI has the same limits, and
-  the gateway still sends its chat requests to chat completions there.
+- This is for providers at `api.openai.com`, at OpenAI's regional hosts such as
+  `eu.api.openai.com`, and for Azure OpenAI. An Azure
+  deployment can have any name. One with a model's name goes by the model. For any
+  other name the gateway waits for Azure's refusal, sends that request again over
+  the Responses API of the resource (`/openai/v1/responses`), and does so at once
+  for this deployment during the next hour. A resource without the Responses API
+  works as before.
 
 Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
-`TestToolsWithAReasoningEffortReachAnEndpointThatTakesThem`.
+`TestToolsWithAReasoningEffortReachAnEndpointThatTakesThem`,
+`TestToolsOfADeploymentNamedAsItsModel`, `TestToolsOfADeploymentWithAFreeName`.
 
 **Who notices:** callers that use tools with these models: their requests are
 answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
