@@ -832,7 +832,8 @@ These are the existing preset values, not new endpoint mappings or a guarantee
 that every upstream exposes every gateway API. Keep endpoint-specific overrides:
 DeepInfra's OpenAI-compatible endpoint uses `api_path_prefix: /v1/openai`. On
 `api.perplexity.ai` no prefix counts: chat completions have no version segment there,
-and the other APIs have `/v1`. Type does not fill credentials, models,
+and the other APIs have `/v1`. It counts as usual when the `base_url` has a path of its
+own there. Type does not fill credentials, models,
 `managed`, or any tenant policy. Organization overrides keep their existing
 precedence: an org's own upstream is independent of the config.yaml provider,
 and an org inheriting that provider's endpoint uses its own key and may override

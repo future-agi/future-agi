@@ -3985,10 +3985,11 @@ func JoinEndpoint(baseURL, prefix, path string) string {
 	return base + prefix + path
 }
 
-// onPerplexity reports whether baseURL is on Perplexity's own host. Chat
-// completions are the one API there without a version segment: POST
-// /chat/completions, the same as POST /v1/sonar (its pages on the OpenAI SDK and on
-// the move from Sonar, read on 25 December 2026). The host answers 404 at
+// onPerplexity reports whether baseURL is the root of Perplexity's own host,
+// with or without /v1; under a path of its own there, the prefix counts. Chat
+// completions have no version segment at the root: POST /chat/completions, the
+// same as POST /v1/sonar (its pages on the OpenAI SDK and on the move from
+// Sonar, read on 25 December 2026). The host answers 404 at
 // /v1/chat/completions, and at /responses, /models and /embeddings without the
 // segment. No api_path_prefix is right for both, so none counts there.
 func onPerplexity(baseURL string) bool {
@@ -3997,7 +3998,11 @@ func onPerplexity(baseURL string) bool {
 		return false
 	}
 	u, err := url.Parse(baseURL)
-	return err == nil && strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") == host
+	if err != nil || strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") != host {
+		return false
+	}
+	path := strings.TrimRight(u.Path, "/")
+	return path == "" || path == DefaultAPIPathPrefix
 }
 
 // trimDefaultPrefix removes the "/v1" the call sites hardcode, but only when it

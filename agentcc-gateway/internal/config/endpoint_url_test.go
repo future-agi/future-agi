@@ -29,6 +29,19 @@ func TestJoinEndpoint(t *testing.T) {
 			path: "/v1/models", want: "https://api.perplexity.ai/v1/models",
 		},
 		{
+			// An API under a path of its own on that host has the segment.
+			name: "perplexity chat, a path of its own in base_url", baseURL: "https://api.perplexity.ai/orchestrator", prefix: "/v1",
+			path: "/v1/chat/completions", want: "https://api.perplexity.ai/orchestrator/v1/chat/completions",
+		},
+		{
+			name: "perplexity chat, a path of its own with the version", baseURL: "https://api.perplexity.ai/orchestrator/v1/", prefix: "/v1",
+			path: "/v1/chat/completions", want: "https://api.perplexity.ai/orchestrator/v1/chat/completions",
+		},
+		{
+			name: "perplexity models, a path of its own and no prefix", baseURL: "https://api.perplexity.ai/orchestrator", prefix: "",
+			path: "/v1/models", want: "https://api.perplexity.ai/orchestrator/models",
+		},
+		{
 			name: "a proxy in front of perplexity keeps its prefix", baseURL: "https://proxy.example/api.perplexity.ai", prefix: "/v1",
 			path: "/v1/chat/completions", want: "https://proxy.example/api.perplexity.ai/v1/chat/completions",
 		},

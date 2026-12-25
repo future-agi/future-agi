@@ -120,7 +120,8 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   `type: perplexity` sets, each chat call was answered 404, and with an empty one,
   which the dashboard sets, each call to `/v1/responses` was.
 - Nothing has to be changed. An `api_path_prefix: ""` that was set for this can
-  stay or go. A `base_url` of another host keeps its prefix.
+  stay or go. A `base_url` of another host, or with a path of its own on this
+  one, keeps its prefix.
 
 ### The Webhooks page says when nothing is sent
 
