@@ -25,13 +25,18 @@ const taken = (id, daysAgo, subpath) => ({
 
 describe("A snapshot of one folder", () => {
   it("names the folder in the list and before it is restored", async () => {
-    const list = [taken("snap_data", 1, "data/raw"), taken("snap_all", 2)];
+    const list = [
+      taken("snap_data", 1, "data/raw"),
+      { ...taken("snap_all", 2), name: "before-upgrade" },
+    ];
     renderSandboxes(<SnapshotsTab sandbox={sandboxView()} />, {
       api: fakeApi({ snapshots: vi.fn(async () => list) }),
     });
     const [folder, whole] = await screen.findAllByTestId("snapshot-row");
     expect(folder).toHaveTextContent(/^Only \/workspace\/data\/raw · 1 d ago/);
-    expect(whole).toHaveTextContent(/^Files snapshot · 2 d ago/);
+    expect(whole).toHaveTextContent(
+      /^before-upgrade · Files snapshot · 2 d ago/,
+    );
     fireEvent.click(within(folder).getByTestId("snapshot-restore"));
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "A restore of this snapshot gives back only /workspace/data/raw. A new sandbox starts with that and no other files,",

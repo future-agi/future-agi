@@ -9,9 +9,17 @@ import { WORKSPACE_ROOT } from "./runOptions";
 export const onlyPath = (snapshot) =>
   snapshot?.subpath ? `${WORKSPACE_ROOT}/${snapshot.subpath}` : "";
 
-/** "Only /workspace/data", or "Files snapshot" for one of everything. */
+/**
+ * "Only /workspace/data", or "Files snapshot" for one of everything; after its
+ * name, where the person who took it gave it one (from the command line).
+ */
 export const snapshotTitle = (snapshot) =>
-  onlyPath(snapshot) ? `Only ${onlyPath(snapshot)}` : "Files snapshot";
+  [
+    snapshot?.name,
+    onlyPath(snapshot) ? `Only ${onlyPath(snapshot)}` : "Files snapshot",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 const MOST_NAMED = 4;
 
