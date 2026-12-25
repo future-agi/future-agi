@@ -185,7 +185,8 @@ in the gateway's settings.
 - The part in front is taken off when the provider lists the model without it, in
   `models` or by discovery, and does not list the whole name. A vendor's own names
   such as `groq/compound-mini` and `openrouter/auto`, and names that the provider
-  does not list, are sent as they are.
+  does not list, are sent as they are. Perplexity gets every name as it is, since its
+  Agent API knows `perplexity/sonar` and not `sonar`.
 
 ### Some refusals change their status and code
 

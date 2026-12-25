@@ -26,6 +26,7 @@ func TestResolveWithRouting_PrefixMatchRoutesWithTheUpstreamModel(t *testing.T) 
 	cfg.Providers["alpha"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "k", APIFormat: "anthropic", Models: []string{"route-model"}, AutoDiscover: &off, Local: &off}
 	cfg.Providers["gem"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "k", APIFormat: "gemini", Models: []string{"gem-model"}, AutoDiscover: &off, Local: &off}
 	cfg.Providers["oai"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-4o", "vendor/long-name", "oai/own-name", "own-name"}, AutoDiscover: &off, Local: &off}
+	cfg.Providers["perplexity"] = config.ProviderConfig{Type: "perplexity", BaseURL: mock.URL, APIKey: "k", APIFormat: "openai", Models: []string{"sonar"}, AutoDiscover: &off, Local: &off}
 	cfg.Providers["bedrock"] = config.ProviderConfig{BaseURL: mock.URL, APIFormat: "bedrock", AWSRegion: "us-east-1",
 		AWSAccessKeyID: "AKIAEXAMPLE", AWSSecretAccessKey: "secret", Models: []string{bedrockBare}, AutoDiscover: &off, Local: &off}
 	cfg.Providers["credits"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "k", APIFormat: "anthropic", Managed: true, Models: []string{"managed-model"}, AutoDiscover: &off, Local: &off}
@@ -54,6 +55,8 @@ func TestResolveWithRouting_PrefixMatchRoutesWithTheUpstreamModel(t *testing.T) 
 		{"a listed id with a slash of its own", "oai/vendor/long-name", "oai", "vendor/long-name"},
 		{"an id that the host itself has with the prefix", "oai/own-name", "oai", ""},
 		{"an unlisted id stays as named", "oai/groq-like-compound", "oai", ""},
+		// Its Agent API knows "perplexity/sonar" and refuses "sonar".
+		{"perplexity gets every id whole", "perplexity/sonar", "perplexity", ""},
 		// A managed provider's id is cut by ResolveManaged, not here.
 		{"managed provider keeps the id as named", "credits/managed-model", "credits", ""},
 		// Direct lookups are not prefix matches.

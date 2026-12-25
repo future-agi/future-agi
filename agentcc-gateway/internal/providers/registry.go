@@ -565,7 +565,8 @@ func (r *Registry) resolveWithRouting(model, preferredProvider string, knownOnly
 // body, which no adapter cuts, names it. An adapter that sends its model as
 // it is (the OpenAI adapter) is routed with the id behind the prefix when the
 // provider lists that one and not the whole name: some hosts have the
-// provider's name in ids of their own ("groq/compound-mini"). A managed
+// provider's name in ids of their own ("groq/compound-mini"), and Perplexity
+// has them for one of its APIs only, so it gets every id whole. A managed
 // provider, whose model id is cut by ResolveManaged, keeps the id as named. An
 // id that still holds a "/" after the
 // cut (a Bedrock inference-profile ARN) also keeps it: the adapter cuts its
@@ -578,6 +579,9 @@ func (r *Registry) prefixUpstreamModel(providerID string, p Provider, model stri
 	}
 	namer, ok := p.(UpstreamModelNamer)
 	if !ok {
+		if o, ok := p.(*openai.Provider); ok && o.KeepsModelPrefix() {
+			return ""
+		}
 		listed := strings.TrimPrefix(model, providerID+"/")
 		if slices.Contains(r.modelProviders[listed], providerID) && !slices.Contains(r.modelProviders[model], providerID) {
 			return listed
