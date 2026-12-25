@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -250,6 +251,20 @@ func (r *geminiRequest) generationConfig() (*geminiGenerationConfig, error) {
 	}
 	return cfg, nil
 }
+
+// answerSchema is the schema of the answer as JSON Schema. responseSchema is in
+// Gemini's own dialect, which no other provider reads.
+func (cfg *geminiGenerationConfig) answerSchema() json.RawMessage {
+	switch {
+	case isSet(cfg.ResponseJSONSchema):
+		return cfg.ResponseJSONSchema
+	case isSet(cfg.ResponseSchema):
+		return genaifmt.AnswerJSONSchema(cfg.ResponseSchema)
+	}
+	return nil
+}
+
+func isSet(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }
 
 // safetySettings is read under either spelling, and refused under both.
 func (r *geminiRequest) safetySettings() ([]json.RawMessage, error) {

@@ -202,12 +202,12 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 		}
 		// responseMimeType="application/json" → ResponseFormat
 		if cfg.ResponseMimeType == "application/json" {
-			if len(cfg.ResponseSchema) > 0 {
+			if schema := cfg.answerSchema(); len(schema) > 0 {
 				// json_schema variant: wrap schema into OpenAI's json_schema format
 				// OpenAI requires a json_schema name; Gemini has none to give.
 				schemaWrapper, _ := json.Marshal(map[string]json.RawMessage{
 					"name":   json.RawMessage(`"response"`),
-					"schema": cfg.ResponseSchema,
+					"schema": schema,
 				})
 				out.ResponseFormat = &models.ResponseFormat{
 					Type:       "json_schema",
@@ -287,10 +287,12 @@ func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest,
 		return err
 	}
 	if cfg != nil {
-		if len(cfg.ResponseSchema) > 0 && (view.ResponseFormat == nil || len(view.ResponseFormat.JSONSchema) == 0) {
+		// The response format holds one of the two, the JSON Schema when both are set.
+		carried := view.ResponseFormat != nil && len(view.ResponseFormat.JSONSchema) > 0
+		if len(cfg.ResponseSchema) > 0 && (!carried || isSet(cfg.ResponseJSONSchema)) {
 			setExtra("gemini_response_schema", cfg.ResponseSchema)
 		}
-		if len(cfg.ResponseJSONSchema) > 0 {
+		if len(cfg.ResponseJSONSchema) > 0 && !carried {
 			setExtra("gemini_response_json_schema", cfg.ResponseJSONSchema)
 		}
 	}
