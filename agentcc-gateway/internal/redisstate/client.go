@@ -95,7 +95,7 @@ func NewClient(cfg Config) (*Client, error) {
 		// Auth revocation reads have a stricter per-call freshness deadline.
 		ContextTimeoutEnabled: true,
 	})
-	rdb.AddHook(callerHook{timeout: cfg.Timeout})
+	rdb.AddHook(callerHook{timeout: cfg.Timeout, order: &connOrder{}})
 
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
 	defer cancel()
@@ -137,7 +137,7 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 		ReadTimeout:  cfg.Timeout,
 		WriteTimeout: cfg.Timeout,
 	})
-	rdb.AddHook(callerHook{timeout: cfg.Timeout})
+	rdb.AddHook(callerHook{timeout: cfg.Timeout, order: &connOrder{}})
 
 	cb := newRedisBreaker()
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
@@ -253,7 +253,10 @@ func (e commandEnd) Unwrap() error { return e.error }
 // away or its own time limit passed, from one that Redis did not answer in
 // time. Redis had its time when the whole command, with the wait for a
 // connection and go-redis's retries, ran for the client's timeout.
-type callerHook struct{ timeout time.Duration }
+type callerHook struct {
+	timeout time.Duration
+	order   *connOrder
+}
 
 func (h callerHook) mark(ctx context.Context, start time.Time, err error) error {
 	byCaller := (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
@@ -266,7 +269,7 @@ func (h callerHook) mark(ctx context.Context, start time.Time, err error) error 
 	return commandEnd{err, byCaller}
 }
 
-func (h callerHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h callerHook) DialHook(next redis.DialHook) redis.DialHook { return h.order.dialHook(next) }
 
 func (h callerHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
