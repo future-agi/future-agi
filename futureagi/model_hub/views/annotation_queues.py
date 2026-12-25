@@ -1388,7 +1388,7 @@ def _validate_star_annotation_value(label, value):
 
 def _validate_thumbs_annotation_value(label, value):
     raw_value = value.get("value") if isinstance(value, dict) else value
-    if raw_value not in {"up", "down"}:
+    if not isinstance(raw_value, str) or raw_value not in {"up", "down"}:
         raise ValueError(f"{label.name} must be thumbs up or thumbs down.")
 
 
@@ -1436,7 +1436,7 @@ def _queue_items_before_work_cursor(queryset, current_item):
     )
 
 
-def _reopen_items_missing_required_labels(queue):
+def _reopen_items_missing_required_labels(queue, item_ids=None):
     """Move completed items back to work when queue labels become incomplete."""
     required_label_ids = _required_label_ids_for_queue(queue)
     if not required_label_ids:
@@ -1444,13 +1444,14 @@ def _reopen_items_missing_required_labels(queue):
     required_label_set = set(required_label_ids)
     required_count = max(int(queue.annotations_required or 1), 1)
 
-    completed_items = list(
-        QueueItem.objects.filter(
-            queue=queue,
-            status=QueueItemStatus.COMPLETED.value,
-            deleted=False,
-        ).select_related("queue")
+    completed_qs = QueueItem.objects.filter(
+        queue=queue,
+        status=QueueItemStatus.COMPLETED.value,
+        deleted=False,
     )
+    if item_ids is not None:
+        completed_qs = completed_qs.filter(id__in=item_ids)
+    completed_items = list(completed_qs.select_related("queue"))
     scores_by_item = _scores_for_queue_items(completed_items, required_label_ids)
     reopen_ids = []
     for item in completed_items:

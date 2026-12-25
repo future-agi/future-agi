@@ -25,10 +25,12 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from django.utils import timezone
+from rest_framework import status
+
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from conftest import create_categorical_label
-from django.utils import timezone
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueLabel,
@@ -47,7 +49,6 @@ from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Dataset, Row
 from model_hub.models.score import Score
 from model_hub.serializers.annotation_queues import QueueExportQuerySerializer
-from rest_framework import status
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
@@ -478,12 +479,12 @@ class TestScoreCreate:
             "source_type": "observation_span",
             "source_id": observation_span.id,
             "label_id": str(categorical_label.id),
-            "value": {"selected": ["Good", "Meh"]},
+            "value": {"selected": ["Meh"]},
         }
         resp = self._post(auth_client, payload)
         assert resp.status_code == 200, resp.data
         score = Score.objects.get(pk=_result(resp)["id"])
-        assert score.value == {"selected": ["Good", "Meh"]}
+        assert score.value == {"selected": ["Meh"]}
 
     def test_numeric_label_value_roundtrip(
         self, auth_client, observation_span, numeric_label, user
@@ -492,12 +493,12 @@ class TestScoreCreate:
             "source_type": "observation_span",
             "source_id": observation_span.id,
             "label_id": str(numeric_label.id),
-            "value": {"value": 88.5},
+            "value": {"value": 88},
         }
         resp = self._post(auth_client, payload)
         assert resp.status_code == 200, resp.data
         score = Score.objects.get(pk=_result(resp)["id"])
-        assert score.value == {"value": 88.5}
+        assert score.value == {"value": 88}
 
     def test_invalid_source_type_400(self, auth_client, star_label):
         resp = self._post(

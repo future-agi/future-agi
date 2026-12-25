@@ -59347,6 +59347,9 @@ export const ModelHubScoresBulkCreateResponse = zod.object({
       }),
     ),
     errors: zod.array(zod.string().min(1)),
+    failed_labels: zod.array(zod.string().min(1)),
+    failed_reasons: zod.record(zod.string(), zod.string().min(1)),
+    success_labels: zod.array(zod.string().min(1)),
   }),
 });
 

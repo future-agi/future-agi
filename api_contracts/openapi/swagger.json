@@ -264950,7 +264950,10 @@
         "BulkCreateScoresResult": {
             "required": [
                 "scores",
-                "errors"
+                "errors",
+                "failed_labels",
+                "failed_reasons",
+                "success_labels"
             ],
             "type": "object",
             "properties": {
@@ -264961,6 +264964,28 @@
                     }
                 },
                 "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failed_labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failed_reasons": {
+                    "title": "Failed reasons",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "success_labels": {
                     "type": "array",
                     "items": {
                         "type": "string",
