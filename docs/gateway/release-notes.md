@@ -718,6 +718,27 @@ Proof: `TestMessagePartHasOneTypeAndOneText`, `TestTextFieldsAreSentOnce`,
 **Who notices:** nobody with requests in the documented form.
 **What to do:** nothing.
 
+### A field that is named twice in different spellings counts once
+
+- When a request names `stream`, `background` or `metadata` more than once in
+  different spellings, the exact name counts, and only that one is sent on.
+  `/v1/completions` reads `stream` as before, and the Assistants routes send the
+  body as before.
+- A request with only another spelling is served as before. In chat completions,
+  `Metadata` is read and sent as `metadata` everywhere, also in the logs. The
+  other names are read there in lower case only, and another spelling is not sent
+  on.
+- A scheduled job is checked with the values that its later call uses, so a
+  request that would be refused later is refused when it is submitted.
+
+Proof: `TestAFieldIsReadAndSentByItsExactName`,
+`TestAFieldInOneOtherSpellingIsServed`,
+`TestResponsesCallIsCountedByTheExactName`,
+`TestScheduledJobIsSubmittedAsItRuns`.
+
+**Who notices:** clients that write these names in another spelling, or twice.
+**What to do:** use the names in lower case, once.
+
 ### The guardrails of a voice session last as long as the session
 
 - A voice session, such as one on `/deepgram/v1/listen` or

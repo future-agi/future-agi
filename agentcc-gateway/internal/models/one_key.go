@@ -47,6 +47,29 @@ func OneKeyPerField(data []byte, shape *KeyShape) []byte {
 	return w.apply(data[:end], 0)
 }
 
+// FieldValue is the value of field in data, one valid JSON value: the one that
+// OneKeyPerField keeps of it. It is a part of data, nil when data is no object or
+// has no such field.
+func FieldValue(data []byte, field string) json.RawMessage {
+	pos := skipJSONWS(data, 0)
+	if pos >= len(data) || data[pos] != '{' {
+		return nil
+	}
+	shape := KeyShape{Fields: []string{field}}
+	var value json.RawMessage
+	spelled := false
+	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
+		keyEnd := skipJSONString(data, pos)
+		n, plain := shape.field(jsonKeyName(data[pos:keyEnd]))
+		start := jsonMemberValue(data, keyEnd)
+		pos = skipJSONValue(data, start)
+		if n == 0 && (plain || !spelled) {
+			value, spelled = data[start:pos], plain
+		}
+	}
+	return value
+}
+
 // keyWalk walks a JSON value once and collects what OneKeyPerField changes.
 type keyWalk struct {
 	members []keyMember // of the objects around the current position

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -51,6 +52,9 @@ func hoistExtraBody(req *models.ChatCompletionRequest) *models.APIError {
 	}
 	sort.Strings(keys) // the first conflict reported is stable
 	for _, k := range keys {
+		if k != "metadata" && strings.EqualFold(k, "metadata") {
+			continue // it would be read as metadata, which the gateway has already acted on
+		}
 		v := extra[k]
 		cur, set := top[k]
 		switch {

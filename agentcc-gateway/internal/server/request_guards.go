@@ -176,16 +176,11 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 				r.Body.Close()
 
 				if int64(len(raw)) <= limit && len(raw) > 0 {
-					var envelope struct {
-						Metadata json.RawMessage `json:"metadata"`
-					}
-					if err := json.Unmarshal(raw, &envelope); err == nil && len(envelope.Metadata) > 0 {
-						var parsed map[string]json.RawMessage
-						if err := json.Unmarshal(envelope.Metadata, &parsed); err == nil && parsed != nil {
-							if apiErr := validateCallerMetadataMap(parsed, keys); apiErr != nil {
-								models.WriteError(w, apiErr)
-								return
-							}
+					var parsed map[string]json.RawMessage
+					if json.Valid(raw) && json.Unmarshal(models.FieldValue(raw, "metadata"), &parsed) == nil && parsed != nil {
+						if apiErr := validateCallerMetadataMap(parsed, keys); apiErr != nil {
+							models.WriteError(w, apiErr)
+							return
 						}
 					}
 				}

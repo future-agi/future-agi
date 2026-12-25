@@ -468,6 +468,10 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 			delete(fields, name)
 		}
 	}
+	// A map has no order: name the metadata that counted when the job was submitted.
+	if metadata := models.FieldValue(job.Request, "metadata"); metadata != nil {
+		fields["metadata"] = metadata
+	}
 	body, err := json.Marshal(fields)
 	if err != nil {
 		return nil, errors.New("invalid scheduled request")

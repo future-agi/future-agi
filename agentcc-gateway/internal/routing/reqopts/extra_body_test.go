@@ -41,6 +41,12 @@ func TestExtraBodyHoist(t *testing.T) {
 			wantCode: CodeExtraBodyConflict, wantParam: "extra_body.stream"},
 		{name: "session_id only in extra_body", fields: `"extra_body":{"session_id":"s"}`,
 			wantCode: CodeExtraBodyConflict, wantParam: "extra_body.session_id"},
+		{name: "metadata in another spelling", fields: `"extra_body":{"Metadata":{"a":"1"},"top_k":3}`,
+			check: func(t *testing.T, _ Result, extra map[string]string) {
+				if len(extra) != 1 || extra["top_k"] != "3" {
+					t.Errorf("body extras = %v, want top_k alone", extra)
+				}
+			}},
 		{name: "model differs", fields: `"extra_body":{"model":"other"}`, wantCode: CodeExtraBodyConflict, wantParam: "extra_body.model"},
 		{name: "not an object", fields: `"extra_body":["x"]`, wantCode: CodeInvalidExtraBody, wantParam: "extra_body"},
 		{name: "null", fields: `"extra_body":null`, wantCode: CodeInvalidExtraBody, wantParam: "extra_body"},
