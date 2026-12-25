@@ -9967,6 +9967,10 @@ export type SpendSummaryResultApiOrgs = { [key: string]: SpendSummaryOrgApi };
 export interface SpendSummaryResultApi {
   period: SpendSummaryResultApiPeriod;
   period_start: string;
+  /** As in the query, when it was sent. */
+  since?: string;
+  /** As in the query, when it was sent. */
+  until?: string;
   orgs: SpendSummaryResultApiOrgs;
   /** Sent when page_size is set. Empty on the last page. */
   next_cursor?: string;
@@ -98430,6 +98434,14 @@ export type AgentccSpendSummaryListParams = {
    */
   org_id?: string;
   /**
+   * Count only the requests of the period that started at this time or later.
+   */
+  since?: string;
+  /**
+   * Count only the requests of the period that started before this time.
+   */
+  until?: string;
+  /**
    * The most organizations in one answer. Without it, one answer has all of them.
    * @minimum 1
    * @maximum 1000
@@ -103036,6 +103048,8 @@ export type OmegaHubV1ReviewEntriesRestoreCreateBody = {
   note: string;
   /** The time in the tombstone the maintainer read; 409 when the entry has changed since */
   removedAt?: string;
+  /** The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others */
+  blockedVersions?: string[];
 };
 
 export type OmegaHubV1ReviewEntriesUnrankCreateBodyReason =
@@ -103225,11 +103239,9 @@ export type OmegaHubV1SubmissionsCreateBody = {
   githubCommit?: string;
 };
 
-/**
- * No body: send nothing, or {}.
- */
 export type OmegaHubV1SubmissionsWithdrawCreateBody = {
-  [key: string]: unknown;
+  /** The state the person saw; 409 when checks failed or changes were asked for since then */
+  seenStatus?: string;
 };
 
 export type OmegaRolloutAdminAuditListParams = {

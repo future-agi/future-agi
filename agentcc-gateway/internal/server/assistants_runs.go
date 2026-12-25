@@ -88,9 +88,10 @@ func (w *runWatch) observe(ctx context.Context, data []byte) {
 		Status string `json:"status"`
 		Model  string `json:"model"`
 		Usage  *struct {
-			PromptTokens     *int `json:"prompt_tokens"`
-			CompletionTokens *int `json:"completion_tokens"`
-			TotalTokens      int  `json:"total_tokens"`
+			PromptTokens     models.ReportedCount `json:"prompt_tokens"`
+			CompletionTokens models.ReportedCount `json:"completion_tokens"`
+			TotalTokens      models.ReportedCount `json:"total_tokens"`
+			PromptDetails    json.RawMessage      `json:"prompt_token_details"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal(data, &run) != nil || run.ID == "" || run.Object != "thread.run" {
@@ -105,9 +106,19 @@ func (w *runWatch) observe(ctx context.Context, data []byte) {
 		w.started[run.ID] = true
 		store.Put(ctx, run.ID, newPendingCharge(w.rc, run.Model))
 	}
-	if !runFinished(run.Status) || run.Usage == nil || run.Usage.TotalTokens == 0 {
+	if !runFinished(run.Status) || run.Usage == nil {
 		return
 	}
+	usage := models.ReportedUsage(run.Usage.PromptTokens, run.Usage.CompletionTokens, run.Usage.TotalTokens)
+	if usage.TotalTokens == 0 {
+		return
+	}
+	var details struct {
+		CachedTokens models.ReportedCount `json:"cached_tokens"`
+	}
+	_ = json.Unmarshal(run.Usage.PromptDetails, &details) // in another form it says nothing
+	usage.PromptDetails.CachedTokens = details.CachedTokens.Int()
+	usage.MergeDetails()
 	if w.rc.Response != nil {
 		return // this call carries a charge already; the run waits for another
 	}
@@ -119,8 +130,6 @@ func (w *runWatch) observe(ctx context.Context, data []byte) {
 	if model == "" {
 		model = charge.Model
 	}
-	usage := models.NewUsage(run.Usage.PromptTokens, run.Usage.CompletionTokens)
-	usage.TotalTokens = run.Usage.TotalTokens
 	if w.started[run.ID] {
 		// This call started the run: its own response plugins count it.
 		if w.rc.Model == "" {

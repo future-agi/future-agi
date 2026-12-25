@@ -66,6 +66,7 @@ type Server struct {
 	configPath           string
 	reloadHooks          []func(*config.Config) // run after a config reload applied
 	httpServer           *http.Server
+	bodyLine             *middleware.BodyLine // nil when server.max_waiting_bodies is off
 	httpsServer          *http.Server
 	certs                *certReloader
 	lifecycle            sync.Mutex
@@ -921,7 +922,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		{Operation: "embedContent", Reason: "native embedding input and response shape are not completely inspected"},
 	}}
 	router.handleInspected("POST", "/v1beta/models/{model_action}", "", handlers.GenAIHandler, genaiInspection)
-	router.handleInspected("POST", "/v1beta/models/{provider}/{model_action}", "", handlers.GenAIHandler, genaiInspection)
+	// A provider's own model names can hold slashes (groq/openai/gpt-oss-120b),
+	// so everything behind the provider is the model and its action.
+	router.handleInspected("POST", "/v1beta/models/{provider}/{model_action...}", "", handlers.GenAIHandler, genaiInspection)
 
 	// Search API.
 	router.Handle("POST", "/v1/search", handlers.Search)
@@ -1289,7 +1292,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
 	}
 	sessionStreams := newSessionStreamRoutes(cfg)
+	s.bodyLine = newBodyLine(cfg.Server)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
+	handler = waitToDecode(s.bodyLine, cfg.Server.MaxRequestBodySize)(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
 	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight, cfg.Server.ReadTimeout, sessionStreams.match)(handler)
@@ -1358,6 +1363,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		handler = serviceAuth.Observe(handler)
 	}
 	handler = router.preserveEscapedRoutePath(handler)
+	handler = serveGoogleV1(handler)
 	s.reqBaseCtx, s.cancelRequests = context.WithCancelCause(context.Background())
 
 	handler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(handler)

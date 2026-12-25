@@ -3,6 +3,8 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
+import { onlyPath } from "../lib/snapshotWhat";
+
 /**
  * Horizontal Copy-on-Write Snapshot & Fork Timeline Spine.
  * Visualizes immutable checkpoint lineage and parallel CoW forks along a clean hairline spine.
@@ -12,7 +14,9 @@ export default function SnapshotTimelineSpine({ snapshots = [], sandboxName }) {
     snapshots.length > 0
       ? snapshots.slice(0, 6).map((snap, idx) => ({
           id: snap.id,
-          label: snap.name || `Checkpoint ${idx + 1}`,
+          label: [snap.name || `Checkpoint ${idx + 1}`, onlyPath(snap)]
+            .filter(Boolean)
+            .join(" · only "),
           meta: snap.id.slice(0, 12),
           kind: idx === 0 ? "latest" : "checkpoint",
         }))

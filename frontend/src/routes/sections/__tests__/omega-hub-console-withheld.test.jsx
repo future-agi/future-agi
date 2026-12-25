@@ -16,7 +16,8 @@ import { omegaDashboardRoutes } from "../omega";
 // With VITE_OMEGA_CONSOLE=1 the Hub is gated like every other Omega product.
 // An organisation admitted to it opens the Hub page at each Hub URL, never a
 // "Not available in this deployment" state. One that is not admitted gets
-// Future AGI's standard 404, and a paused Hub shows ProductGate's paused copy.
+// Future AGI's standard 404, and a paused Hub keeps its pages, because it still
+// serves reads and take-downs.
 // Every product is admitted unless a case says otherwise (ShellTestProviders'
 // default rollout answer).
 
@@ -119,20 +120,16 @@ describe("Hub URLs with VITE_OMEGA_CONSOLE=1", () => {
     },
   );
 
-  it("a paused Hub shows the paused copy, not a Hub page or Not available", async () => {
+  it("a paused Hub keeps its page, not the paused copy or Not available", async () => {
     const location = renderAt(
       "/dashboard/hub",
       rolloutQueryClient({ paused: ["hub"] }),
     );
-    // RED at the base: the not-available state (an h1 "Hub") shows instead.
+    expect(await screen.findByTestId("hub-page-browse")).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { name: "Hub is paused" }),
-    ).toBeVisible();
-    expect(
-      screen.getByText("This product is paused. Try again later."),
-    ).toBeVisible();
+      screen.queryByText("This product is paused. Try again later."),
+    ).toBeNull();
     expect(screen.queryByText(NOT_AVAILABLE)).toBeNull();
-    expect(screen.queryByTestId("hub-page-browse")).toBeNull();
     expect(screen.queryByTestId("fa-404")).toBeNull();
     expect(location.pathname).toBe("/dashboard/hub");
   });

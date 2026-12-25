@@ -320,7 +320,7 @@ export default function FileViewer({
             <Typography typography="s2" color="text.secondary">
               {formatBytes(wholeSize)} · modified{" "}
               {formatDateTime(data.modifiedAt)}
-              {data.truncated
+              {data.truncated && text !== null
                 ? ` · showing the first ${formatBytes(data.bytes)}`
                 : ""}
             </Typography>

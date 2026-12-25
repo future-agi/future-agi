@@ -24,6 +24,7 @@ from omega_hub.services import (
     find_publishers,
     moderation,
     moves,
+    names,
     waiting,
 )
 
@@ -121,8 +122,13 @@ class EntryActionView(MaintainerView):
                 user, entry, data.get("category"), data.get("note")
             )
         elif self.hub_action == "restore":
+            named = data.get("blockedVersions")
             entry = moderation.restore_entry(
-                user, entry, data.get("note"), removed_at=data.get("removedAt")
+                user,
+                entry,
+                data.get("note"),
+                removed_at=data.get("removedAt"),
+                blocked_versions=named if isinstance(named, list) else None,
             )
         elif self.hub_action == "unrank":
             entry = moderation.unrank(user, entry, data.get("reason"), data.get("note"))
@@ -209,7 +215,7 @@ class ReviewBlocklistView(MaintainerView):
 @workspace_read_only
 class BlocklistLiftView(MaintainerView):
     def post(self, request, block_id):
-        return Response(_block_row(blocklist.lift(request.user, block_id)))
+        return Response(_block_row(moderation.lift_block(request.user, block_id)))
 
 
 @workspace_read_only
@@ -317,12 +323,13 @@ class ReviewPublishersView(MaintainerView):
     @staticmethod
     def _row(publisher) -> dict:
         removed = moderation.removed_by_suspension(publisher)
-        blocked = blocklist.blocked_besides(removed)
-        names = [
-            (moderation.called(entry, publisher), entry.pk in blocked)
-            for entry in removed
-        ]
+        versions = blocklist.blocked_versions(removed)
+        blocked = {v.entry_id for v in versions if v.yanked_at is None}
+        called = {e.pk: moderation.called(e, publisher) for e in removed}
+        names = [(called[entry.pk], entry.pk in blocked) for entry in removed]
         gone = moderation.files_may_be_gone(publisher)
+        back = [e for e in removed if e.pk not in blocked and not gone]
+        yanked = [v for v in versions if v.entry_id not in blocked and not gone]
         return {
             **owned(publisher),
             "verificationRequest": publisher.verification_request,
@@ -330,6 +337,12 @@ class ReviewPublishersView(MaintainerView):
             "removedBySuspension": [n for n, off in names if not off and not gone],
             "blockedFromComingBack": [n for n, off in names if off and not gone],
             "tooLateToBringBack": [n for n, _ in names if gone],
+            # What else a maintainer has to know before the end: yanked versions that stay off
+            # with blocked files, and entries elsewhere that only waited for this suspension.
+            "blockedYankedVersions": [
+                f"{called[v.entry_id]} {v.version}" for v in yanked
+            ],
+            "freeAfterThis": blocklist.freed_by(back),
         }
 
 
@@ -368,14 +381,16 @@ class AuditView(MaintainerView):
         for param, field in (
             ("targetType", "target_type"),
             ("targetId", "target_id"),
-            ("action", "action"),
+            ("action", "action__icontains"),
         ):
             if params.get(param):
                 rows = rows.filter(**{field: params[param]})
-        return paginate(
-            request,
-            list(rows[:2000]),
-            lambda chunk: [
+        if params.get("about", "").strip():
+            rows = rows.filter(names.audited(params["about"]))
+
+        def render(chunk):
+            about = names.of_events(chunk)
+            return [
                 {
                     "id": str(e.pk),
                     "at": e.at.isoformat(),
@@ -385,8 +400,10 @@ class AuditView(MaintainerView):
                     "action": e.action,
                     "targetType": e.target_type,
                     "targetId": e.target_id,
+                    "about": about[e.pk],
                     "data": e.data,
                 }
                 for e in chunk
-            ],
-        )
+            ]
+
+        return paginate(request, list(rows[:2000]), render)

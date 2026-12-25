@@ -106,7 +106,7 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 	if err != nil {
 		return nil, err
 	}
-	converse := isInferenceProfile(resolveModelName(req.Model))
+	converse := usesConverse(askedModelID(req.Model))
 	prepared, err := common.PrepareDirectToolPolicy(normalized, common.ToolPolicySupport{
 		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true,
 	})
@@ -141,8 +141,8 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer p.releaseSemaphore()
 
-	modelID := resolveModelName(req.Model)
-	if isInferenceProfile(modelID) {
+	modelID := askedModelID(req.Model)
+	if usesConverse(modelID) {
 		return p.chatCompletionConverse(ctx, req)
 	}
 
@@ -219,8 +219,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		defer p.releaseSemaphore()
 
-		modelID := resolveModelName(req.Model)
-		if isInferenceProfile(modelID) {
+		modelID := askedModelID(req.Model)
+		if usesConverse(modelID) {
 			ch, er := p.streamChatCompletionConverse(ctx, req)
 			for {
 				select {
