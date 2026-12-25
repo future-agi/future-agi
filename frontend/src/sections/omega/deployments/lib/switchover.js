@@ -43,6 +43,7 @@ const NOT_SENT = new Set([
   "session_exchange_unavailable",
   "invalid_session_exchange_response",
 ]);
+export const isNotSent = (error) => NOT_SENT.has(error?.code);
 
 /** The request left and no answer came back: the server may have taken it. */
 const isUnanswered = ({ code, status }) =>

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -14,6 +14,7 @@ import { useDeploymentMutation } from "../../api/queries";
 import { absoluteTime } from "../../lib/format";
 import { holdOf } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
+import { isNotSent } from "../../lib/switchover";
 import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
@@ -32,7 +33,6 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
   // Undefined while they are being read; null when they could not be read.
   const [keys, setKeys] = useState(undefined);
   const [restartRequired, setRestartRequired] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [name, setName] = useState("");
   const [mintedSecret, setMintedSecret] = useState(null);
@@ -40,26 +40,30 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const makeKey = useMake("ak-create", "Failed to create access key.");
+  const [makeKey, noteKeys] = useMake(
+    "ak-create",
+    "Failed to create access key.",
+  );
+  // The key of each rotation without a clear answer, by access key.
+  const rotations = useRef(new Map());
 
   /** Gives the keys, or null when they could not be read. */
   const load = async () => {
     if (typeof api?.listAccessKeys !== "function") return null;
-    setLoading(true);
     try {
       const res = await api.listAccessKeys(deployment.id);
       const rows = Array.isArray(res?.keys) ? res.keys : [];
       setKeys(rows);
+      noteKeys(rows);
       setRestartRequired(res?.restartRequired === true);
       setUnavailable(false);
       return rows;
     } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
+      // What was read once is there: a later reading that fails takes nothing away.
+      if (!keys && isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load access keys."));
       setKeys((before) => before ?? null);
       return null;
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -102,28 +106,38 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
       }
       if (answer) await load();
       // A repeat is answered without the secret: it was in the lost answer only.
-      if (!answer?.secret)
+      const isLost = "but its secret did not reach this page and is not shown again.";
+      if (!answer)
         setError(
-          `The access key "${input.name}" was made, but its secret did not reach this page and is not shown again. Rotate the key to get a new one.`,
+          `There is now an access key "${input.name}", ${isLost} If nobody else made it, it is yours: rotate it to get a new secret.`,
+        );
+      else if (!answer.secret)
+        setError(
+          `The access key "${input.name}" was made, ${isLost} Rotate it to get a new one.`,
         );
       onUpdated?.();
     }
     setPending(false);
   };
 
-  /** What became of a rotation without an answer; reads the keys again. */
+  /**
+   * What became of a rotation whose secret did not arrive. Reads the keys again;
+   * once they show a new secret, the next rotation is a new wish.
+   */
   const rotationWords = async (keyRow, reason) => {
     const row = (await load())?.find(({ id }) => id === keyRow.id);
-    if (row && row.rotatedAt === keyRow.rotatedAt)
-      return `${reason} The key has no new secret so far.`;
+    const again = "Trying again does not make a second one.";
+    if (reason && !row)
+      return `${reason} The key may have a new secret all the same. ${again}`;
+    if (reason && row.rotatedAt === keyRow.rotatedAt)
+      return `${reason} The key has no new secret so far. ${again}`;
+    rotations.current.delete(keyRow.id);
     const until = row?.previousSecretExpiresAt;
     const old =
       Date.parse(until) > Date.now()
-        ? ` Programs can go on with the one they have until ${absoluteTime(until)}; it stops at once when you rotate.`
+        ? ` Programs can go on with the one they had until ${absoluteTime(until)}; it stops at once when you rotate.`
         : "";
-    return row
-      ? `"${keyRow.name}" has a new secret, but it did not reach this page and is not shown again. Rotate the key again to get one.${old}`
-      : `${reason} The key may have a new secret all the same: reload the page and look before you try again.`;
+    return `"${keyRow.name}" has a new secret, but it did not reach this page and is not shown again. If nobody else made it, rotate the key again to get one.${old}`;
   };
 
   const handleRotate = async (keyRow) => {
@@ -132,19 +146,28 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
     setError("");
     setNotice("");
     setMintedSecret(null);
+    const earlier = rotations.current.get(keyRow.id);
+    const idempotencyKey = earlier ?? newIdempotencyKey("ak-rotate");
+    rotations.current.set(keyRow.id, idempotencyKey);
     try {
       const res = await api.rotateAccessKey(deployment.id, keyRow.id, {
-        idempotencyKey: newIdempotencyKey("ak-rotate"),
+        idempotencyKey,
       });
       if (res?.secret) {
+        rotations.current.delete(keyRow.id);
         setMintedSecret({ label: `${keyRow.name} (rotated)`, value: res.secret });
+        setNotice(`Rotated access key "${keyRow.name}".`);
+        await load();
+      } else {
+        // The answer to a repeat: the secret was in the lost one only.
+        setError(await rotationWords(keyRow, ""));
       }
-      setNotice(`Rotated access key "${keyRow.name}".`);
-      await load();
       onUpdated?.();
     } catch (err) {
       const reason = errorText(err, "Failed to rotate access key.");
-      setError(isUncertain(err) ? await rotationWords(keyRow, reason) : reason);
+      const isOpen = isUncertain(err) && !isNotSent(err);
+      if (!isOpen && !earlier) rotations.current.delete(keyRow.id);
+      setError(isOpen ? await rotationWords(keyRow, reason) : reason);
     } finally {
       setPending(false);
     }
@@ -192,7 +215,7 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
         <Typography typography="s2" color="text.secondary">
           Named access keys are not enabled on this server.
         </Typography>
-      ) : loading || keys === undefined ? (
+      ) : keys === undefined ? (
         <Typography typography="s2" color="text.secondary">
           Loading access keys…
         </Typography>

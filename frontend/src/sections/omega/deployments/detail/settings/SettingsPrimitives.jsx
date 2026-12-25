@@ -25,16 +25,29 @@ export function errorText(err, fallback = "The change could not be saved.") {
   return err.message || fallback;
 }
 
+/** Codes of the sign-in step and of the gateway: about the way to EE. */
+const ON_THE_WAY = /^(?:invalid_)?(?:session|omega)_/;
+
+/**
+ * Whether EE itself says that it does not have this. A connection that breaks,
+ * or a server that is busy or restarting (a 503 without such a code), says
+ * nothing about it.
+ */
 export function isFeatureUnavailable(err) {
   if (!err) return false;
+  const code = String(err.code || "");
+  if (ON_THE_WAY.test(code)) return false;
   return (
-    err.status === 404 ||
-    err.status === 503 ||
-    err.status === 501 ||
-    String(err.code || "").endsWith("_unavailable") ||
-    String(err.code || "").endsWith("_off")
+    err.status === 404 || err.status === 501 || /_(?:unavailable|off)$/.test(code)
   );
 }
+
+/** Whether a row has everything that was asked for. An older EE may not list a field. */
+export const hasFields = (row, input, names) =>
+  names.every((name) => row[name] === undefined || row[name] === input[name]);
+
+export const sameSet = (a = [], b = []) =>
+  a.length === b.length && a.every((item) => b.includes(item));
 
 export function metadataVersionOf(deployment) {
   return Number.isSafeInteger(deployment?.metadataVersion) &&

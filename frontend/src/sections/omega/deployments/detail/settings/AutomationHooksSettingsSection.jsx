@@ -26,6 +26,7 @@ import {
   nothingToChooseWords,
   whyNothing,
 } from "../../lib/notificationTargets";
+import { isNotSent } from "../../lib/switchover";
 import {
   CopyableValue,
   DangerButton,
@@ -34,12 +35,11 @@ import {
   RoleReadOnlyNotice,
   SettingsCard,
   errorText,
+  hasFields,
   isFeatureUnavailable,
+  sameSet,
 } from "./SettingsPrimitives";
 import { useMake } from "./useMake";
-
-const sameSet = (a = [], b = []) =>
-  a.length === b.length && a.every((item) => b.includes(item));
 
 /** What a row is called, there and in the question before it goes. */
 const cronName = (job) => `${job.schedule} · ${job.method} ${job.path}`;
@@ -64,7 +64,7 @@ function CronJobsCard({ deployment, canManage }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const makeJob = useMake("cron", "Failed to create cron job.");
+  const [makeJob, noteJobs] = useMake("cron", "Failed to create cron job.");
 
   /** Gives the jobs, or null when they could not be read. */
   const load = async () => {
@@ -73,10 +73,12 @@ function CronJobsCard({ deployment, canManage }) {
       const listed = await api.listCronJobs(deployment.id);
       const rows = Array.isArray(listed) ? listed : [];
       setJobs(rows);
+      noteJobs(rows);
       setUnavailable(false);
       return rows;
     } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
+      // What was read once is there: a later reading that fails takes nothing away.
+      if (!jobs && isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load cron jobs."));
       setJobs((before) => before ?? null);
       return null;
@@ -115,7 +117,7 @@ function CronJobsCard({ deployment, canManage }) {
         api.createCronJob(deployment.id, input, { idempotencyKey }),
       rows: jobs,
       read: load,
-      like: (row) => cronName(row) === cronName(input),
+      like: (row) => hasFields(row, input, Object.keys(input)),
     });
     if (failed) {
       setError(failed);
@@ -400,7 +402,12 @@ function DeployHooksCard({ deployment, canManage }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const makeHook = useMake("hook", "Failed to create deploy hook.");
+  // The server keeps no key for a hook: only the list tells of a lost answer.
+  const [makeHook, noteHooks] = useMake(
+    "hook",
+    "Failed to create deploy hook.",
+    { keepsKeys: false },
+  );
 
   /** Gives the hooks, or null when they could not be read. */
   const load = async () => {
@@ -409,10 +416,11 @@ function DeployHooksCard({ deployment, canManage }) {
       const listed = await api.listDeployHooks(deployment.id);
       const rows = Array.isArray(listed) ? listed : [];
       setHooks(rows);
+      noteHooks(rows);
       setUnavailable(false);
       return rows;
     } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
+      if (!hooks && isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load deploy hooks."));
       setHooks((before) => before ?? null);
       return null;
@@ -435,7 +443,6 @@ function DeployHooksCard({ deployment, canManage }) {
     setNotice("");
     setCreatedHook(null);
     const input = { name: name.trim() };
-    // The server keeps no key for a hook: only the list tells of a lost answer.
     const { answer, error: failed } = await makeHook({
       input,
       send: () => api.createDeployHook(deployment.id, input),
@@ -455,7 +462,7 @@ function DeployHooksCard({ deployment, canManage }) {
         await load();
       } else {
         setError(
-          `The deploy hook "${input.name}" was made, but its address and token did not reach this page. Rotate it to get the address and a new token.`,
+          `There is now a deploy hook "${input.name}", but its address and token did not reach this page. If nobody else made it, it is yours: rotate it to get the address and a new token.`,
         );
       }
     }
@@ -476,7 +483,7 @@ function DeployHooksCard({ deployment, canManage }) {
     } catch (err) {
       const reason = errorText(err, "Failed to rotate deploy hook.");
       setError(
-        isUncertain(err)
+        isUncertain(err) && !isNotSent(err)
           ? `${reason} The hook may have a new token all the same, and the one before does not work then. Rotate it again to get one that works.`
           : reason,
       );
@@ -893,7 +900,10 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const makeRule = useMake("notify", "Failed to add notification rule.");
+  const [makeRule, noteRules] = useMake(
+    "notify",
+    "Failed to add notification rule.",
+  );
 
   /** Gives the rules, or null when they could not be read. */
   const loadRules = async () => {
@@ -901,11 +911,12 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
       const res = await api.listNotifications(deployment.id);
       const rows = Array.isArray(res?.rules) ? res.rules : [];
       setRules(rows);
+      noteRules(rows);
       setTargetKinds(res?.targetKinds ?? null);
       setUnavailable(false);
       return rows;
     } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
+      if (!rules && isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load notification rules."));
       setRules((before) => before ?? null);
       return null;

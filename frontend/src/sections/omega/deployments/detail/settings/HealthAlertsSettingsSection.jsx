@@ -25,8 +25,10 @@ import {
   RoleReadOnlyNotice,
   SettingsCard,
   errorText,
+  hasFields,
   isFeatureUnavailable,
   metadataVersionOf,
+  sameSet,
 } from "./SettingsPrimitives";
 import { useMake } from "./useMake";
 
@@ -59,7 +61,15 @@ const alertName = (rule) =>
 const isAlertLike = (input) => (rule) =>
   (rule.notificationSubscriptionId ?? null) ===
     (input.notificationSubscriptionId ?? null) &&
-  alertName(rule) === alertName(input);
+  (input.kind === "event"
+    ? rule.kind === "event" && sameSet(rule.events, input.events)
+    : rule.kind !== "event" &&
+      hasFields(rule, input, [
+        "metric",
+        "threshold",
+        "windowMinutes",
+        "minCalls",
+      ]));
 
 function HealthCheckCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
@@ -717,7 +727,10 @@ function DeploymentAlertsCard({ deployment, canManage }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const makeAlert = useMake("alert", "Failed to create alert rule.");
+  const [makeAlert, noteAlerts] = useMake(
+    "alert",
+    "Failed to create alert rule.",
+  );
 
   /** Gives the rules, or null when they could not be read. */
   const load = async () => {
@@ -734,10 +747,12 @@ function DeploymentAlertsCard({ deployment, canManage }) {
         const listed = await api.listAlerts(deployment.id);
         const rows = Array.isArray(listed) ? listed : [];
         setAlerts(rows);
+        noteAlerts(rows);
         setUnavailable(false);
         return rows;
       } catch (err) {
-        if (isFeatureUnavailable(err)) setUnavailable(true);
+        // What was read once is there: a later reading that fails takes nothing away.
+        if (!alerts && isFeatureUnavailable(err)) setUnavailable(true);
         else setError(errorText(err, "Failed to load deployment alerts."));
         setAlerts((before) => before ?? null);
         return null;
