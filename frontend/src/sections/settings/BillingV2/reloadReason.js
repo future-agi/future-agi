@@ -1,12 +1,12 @@
 // Why automatic reload is off or adds nothing, in words. The codes come from
 // the server and are never shown.
 
-// Reload is off. Any other code is the card issuer's own refusal.
+// Reload is off.
 const TURNED_OFF = {
   payment_method_removed: {
     why: "the card it charged was removed",
     next: "Turn it on again to use your default card.",
-    nextWithoutCard: "Add a card, then turn it on again.",
+    nextWithoutCard: "Choose a default card or add one, then turn it on again.",
   },
   authentication_required: {
     why: "your bank asked to confirm the last automatic charge",
@@ -25,16 +25,21 @@ const TURNED_OFF = {
     next: "Update your payment method, then turn it on again.",
   },
 };
-const REFUSED = /^stripe_refused_/;
+// The same two answers when they are learned after the charge was sent.
+TURNED_OFF.payment_intent_requires_action = TURNED_OFF.authentication_required;
+TURNED_OFF.payment_intent_requires_payment_method = TURNED_OFF.refused;
 const UNFINISHED = /^(settings_changed|stale_claim_cleared|payment_intent_)/;
+// The card issuer's own refusal, such as card_declined or incorrect_cvc.
+const DECLINED = /card|cvc|funds|declin/;
 
 function turnedOff(reason) {
   if (TURNED_OFF[reason]) return TURNED_OFF[reason];
-  if (REFUSED.test(reason)) return TURNED_OFF.refused;
-  return TURNED_OFF[UNFINISHED.test(reason) ? "unfinished" : "declined"];
+  if (UNFINISHED.test(reason)) return TURNED_OFF.unfinished;
+  return TURNED_OFF[DECLINED.test(reason) ? "declined" : "refused"];
 }
 
-// Reload is on, but nothing is charged until somebody saves it again.
+// Reload is on, but nothing is charged until somebody saves it again or, with
+// `heldUp`, until something else is settled: a save alone changes nothing then.
 const AGREE_AGAIN = "Accept the authorization below and save.";
 const ON_BUT_IDLE = {
   consent_actor_not_admin: {
@@ -53,27 +58,39 @@ const ON_BUT_IDLE = {
   marketplace_billed: {
     why: "your organization is billed through a cloud marketplace",
     next: "You can turn it off.",
+    heldUp: true,
   },
   reload_unsettled: {
     why: "an earlier reload has no result yet",
     next: "Contact support.",
+    heldUp: true,
   },
   receivable_open: {
     why: "a refunded or disputed payment is still open",
     next: "Contact support.",
+    heldUp: true,
   },
   blocked: {
     why: "your card cannot be charged right now",
     next: "Add credits yourself or contact support.",
+    heldUp: true,
   },
   agreement: { why: "it needs your agreement again", next: AGREE_AGAIN },
 };
 ON_BUT_IDLE.dispute_open = ON_BUT_IDLE.receivable_open;
 
+const whyIdle = (reason) =>
+  ON_BUT_IDLE[reason] ??
+  ON_BUT_IDLE[/consent|payment_method/.test(reason) ? "agreement" : "blocked"];
+
+/** Whether a reload that is on adds nothing for a `reason` no save ends. */
+export const reloadHeldUp = (reason) =>
+  Boolean(reason && whyIdle(reason).heldUp);
+
 /**
  * One notice for a reload that is off or adds nothing, or "" without a reason.
  * `canTurnOn` is false where the person cannot act on the second sentence,
- * `hasCard` where there is no card left to turn it on with.
+ * `hasCard` where no default card is left to turn it on with.
  */
 export function reloadReasonText(
   reason,
@@ -81,11 +98,7 @@ export function reloadReasonText(
 ) {
   if (!reason) return "";
   if (enabled) {
-    const words =
-      ON_BUT_IDLE[reason] ??
-      ON_BUT_IDLE[
-        /consent|payment_method/.test(reason) ? "agreement" : "blocked"
-      ];
+    const words = whyIdle(reason);
     const text = `Automatic reload is on but adds nothing because ${words.why}.`;
     return canTurnOn ? `${text} ${words.next}` : text;
   }
