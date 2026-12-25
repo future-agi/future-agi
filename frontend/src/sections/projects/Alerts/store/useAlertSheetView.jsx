@@ -1,5 +1,7 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useContext, useEffect } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate } from "react-router";
 import { format } from "date-fns";
@@ -41,6 +43,10 @@ export const pickTraceWindow = (alertRuleDetails, clickedLog) => {
 export const useAlertSheetView = () => {
   const store = useAlertSheetStore();
   const navigate = useNavigate();
+  const role = useContext(AuthContext)?.role;
+  const canManageAlerts = role
+    ? Boolean(RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role])
+    : true;
 
   const { mutate: resolveAlerts, isPending: isResolving } = useMutation({
     mutationFn: async ({ monitor, log_ids }) => {
@@ -237,7 +243,7 @@ export const useAlertSheetView = () => {
           const isResolved = params.data?.resolved;
 
           const options = [
-            !isResolved && {
+            canManageAlerts && !isResolved && {
               label: "Change to resolved",
               value: "resolve",
               component: (
@@ -282,7 +288,7 @@ export const useAlertSheetView = () => {
           return {
             options,
             onClick: (action) => {
-              if (action === "resolve") {
+              if (action === "resolve" && canManageAlerts) {
                 resolveAlerts({ log_ids: [params?.data?.id] });
                 trackEvent(Events.alertIssueResolvedClicked, {
                   [PropertyName.id]: store?.alertRuleDetails?.id,
@@ -299,13 +305,19 @@ export const useAlertSheetView = () => {
 
     store.setColumnDefs(columnDefs);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store?.alertRuleDetails?.id, handleViewTrace, resolveAlerts]);
+  }, [
+    store?.alertRuleDetails?.id,
+    handleViewTrace,
+    resolveAlerts,
+    canManageAlerts,
+  ]);
 
   return {
     // State
     ...store,
     excludingIds: Array.from(store.excludingIds),
     isResolving,
+    canManageAlerts,
     handleViewTrace,
     handleResolveAlerts,
     handleSelectAll,
