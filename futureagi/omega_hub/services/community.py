@@ -402,6 +402,12 @@ def add_pick(user, entry: Entry, *, week, why) -> Pick:
     _listed(entry)
     if not entry.ranked:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "an unranked entry cannot be a pick")
+    if entry.latest_version_id is None:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "Every version of this entry is yanked, so nobody could use the pick.",
+        )
     try:
         week_date = date.fromisoformat(str(week)) if week else monday()
     except ValueError as exc:
