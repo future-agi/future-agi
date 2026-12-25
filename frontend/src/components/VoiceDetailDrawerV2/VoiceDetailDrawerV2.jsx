@@ -27,6 +27,7 @@ import VoiceLeftPanel from "./VoiceLeftPanel";
 import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 import VoiceRightPanel from "./VoiceRightPanel";
 import { shareResourceFor } from "./shareResource";
+import { useCallTraceTags } from "./useCallTraceTags";
 import VoiceDrawerSkeleton from "./VoiceDrawerSkeleton";
 import useVoiceAudioStore from "./voiceAudioStore";
 import { VOICE_WRITE_ACTION_IDS } from "./VoiceActionsDropdown";
@@ -103,6 +104,7 @@ const VoiceDetailDrawerV2 = ({
   const [evalFocus, , removeEvalFocus] = useUrlState("evalFocus", false);
   const projectId = observeId || data?.project_id;
   const shareResource = shareResourceFor(data);
+  const { tags: callTags, ready: callTagsReady } = useCallTraceTags(data);
 
   // A multi-agent call opens wider, with more room on the left; other calls keep the usual size.
   const sizeOf = (big) => ({ drawer: big ? 82 : 60, left: big ? 62 : 50 });
@@ -586,18 +588,16 @@ const VoiceDetailDrawerV2 = ({
 
       {/* Add tags popover — reuses the exact component the trace drawer
           uses. Voice calls are traces, so traceId here is the call's
-          trace_id. Tags written via this popover are persisted on the
-          trace record and surfaced back in CallDetailsBar on the next
-          fetch. We gate on `trace_id` only (no `data.id` fallback) —
-          simulate-mode call_execution ids aren't traces and the tag
-          PATCH would return "Trace not found" (TH-4288). */}
-      {data?.trace_id && (
+          trace_id. Tags written via this popover replace the full list on
+          the trace record, so we render it only once the call's stored
+          tags have loaded from trace detail (`callTagsReady`). */}
+      {data?.trace_id && callTagsReady && (
         <AddTagsPopover
           anchorEl={tagsAnchorEl}
           open={Boolean(tagsAnchorEl)}
           onClose={() => setTagsAnchorEl(null)}
           traceId={data.trace_id}
-          currentTags={data?.tags || data?.trace?.tags || []}
+          currentTags={callTags}
           onSuccess={() =>
             queryClient.invalidateQueries({ queryKey: ["voiceCallDetail"] })
           }

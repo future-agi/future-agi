@@ -10,8 +10,8 @@ import { fDateTime } from "src/utils/format-time";
 import TagChip from "src/components/traceDetail/TagChip";
 import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
-import { useGetTraceDetail } from "src/api/project/trace-detail";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { useCallTraceTags } from "./useCallTraceTags";
 import VoiceActionsDropdown, {
   VOICE_ACTIONS,
   VOICE_WRITE_ACTION_IDS,
@@ -85,7 +85,7 @@ const formatCost = (cost) => {
  * calls persist tags on the underlying trace record via the same endpoint
  * trace tags use.
  */
-const InlineTagsRow = ({ tags = [], traceId, readOnly = false }) => {
+const InlineTagsRow = ({ tags = [], traceId, editable = false }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
 
@@ -123,22 +123,38 @@ const InlineTagsRow = ({ tags = [], traceId, readOnly = false }) => {
           name={tag.name}
           color={tag.color}
           size="small"
-          readOnly={readOnly}
-          onRemove={() => persist(normalized.filter((_, i) => i !== idx))}
-          onColorChange={(c) =>
-            persist(
-              normalized.map((t, i) => (i === idx ? { ...t, color: c } : t)),
-            )
+          readOnly={!editable}
+          onRemove={
+            editable
+              ? () => persist(normalized.filter((_, i) => i !== idx))
+              : undefined
           }
-          onRename={(n) => {
-            if (normalized.some((t, i) => i !== idx && t.name === n)) return;
-            persist(
-              normalized.map((t, i) => (i === idx ? { ...t, name: n } : t)),
-            );
-          }}
+          onColorChange={
+            editable
+              ? (c) =>
+                  persist(
+                    normalized.map((t, i) =>
+                      i === idx ? { ...t, color: c } : t,
+                    ),
+                  )
+              : undefined
+          }
+          onRename={
+            editable
+              ? (n) => {
+                  if (normalized.some((t, i) => i !== idx && t.name === n))
+                    return;
+                  persist(
+                    normalized.map((t, i) =>
+                      i === idx ? { ...t, name: n } : t,
+                    ),
+                  );
+                }
+              : undefined
+          }
         />
       ))}
-      {!readOnly &&
+      {editable &&
         (isAdding ? (
           <Box
             sx={{ minWidth: 130 }}
@@ -175,7 +191,7 @@ const InlineTagsRow = ({ tags = [], traceId, readOnly = false }) => {
 InlineTagsRow.propTypes = {
   tags: PropTypes.array,
   traceId: PropTypes.string,
-  readOnly: PropTypes.bool,
+  editable: PropTypes.bool,
 };
 
 const PROVIDER_LABELS = {
@@ -281,21 +297,7 @@ const CallDetailsBar = ({
   // Tags persist on the trace record, so we need the canonical trace_id
   // (not the call_execution_id that `data.id` carries in simulate mode).
   const traceId = data?.trace_id;
-  // The voice call detail endpoint does not ship a `tags` field for
-  // observe calls, so we fall back to fetching the canonical trace
-  // record. Only do this for the observe (project) module — simulate
-  // call IDs aren't real tracer traces and the endpoint 404s, which
-  // surfaces a nasty "Unable to retrieve trace" toast.
-  const isObserve = data?.module === "project";
-  const { data: traceDetail } = useGetTraceDetail(isObserve ? traceId : null, {
-    projectId: data?.project_id,
-  });
-  const tags =
-    traceDetail?.trace?.tags ||
-    traceDetail?.tags ||
-    data?.tags ||
-    data?.trace?.tags ||
-    [];
+  const { tags, ready: tagsReady } = useCallTraceTags(data);
 
   const actions = useMemo(() => {
     const hiddenIds = new Set(hiddenActionIds);
@@ -305,9 +307,11 @@ const CallDetailsBar = ({
 
     return availableActions.filter(
       (a) =>
-        !hiddenIds.has(a.id) && (canWrite || !VOICE_WRITE_ACTION_IDS.has(a.id)),
+        !hiddenIds.has(a.id) &&
+        (canWrite || !VOICE_WRITE_ACTION_IDS.has(a.id)) &&
+        (a.id !== "tags" || tagsReady),
     );
-  }, [data?.trace_id, hiddenActionIds, canWrite]);
+  }, [data?.trace_id, hiddenActionIds, canWrite, tagsReady]);
 
   if (
     chips.length === 0 &&
@@ -372,7 +376,11 @@ const CallDetailsBar = ({
           persist against. Mirrors trace drawer InlineTagsRow exactly. */}
       {traceId && (canWrite || tags.length > 0) && (
         <Box sx={{ mt: 0.75 }}>
-          <InlineTagsRow tags={tags} traceId={traceId} readOnly={!canWrite} />
+          <InlineTagsRow
+            tags={tags}
+            traceId={traceId}
+            editable={canWrite && tagsReady}
+          />
         </Box>
       )}
     </Box>
