@@ -428,6 +428,8 @@ def test_monitor_graph_views_parse_utc_iso_bounds_as_aware_utc(
 
     monitor = UserAlertMonitor.objects.create(
         name="UTC ISO Bounds Monitor",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
         project=observe_project,
         metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
         threshold_type=ThresholdCalculationMethodChoices.STATIC,
