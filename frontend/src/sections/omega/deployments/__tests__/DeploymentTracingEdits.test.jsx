@@ -170,7 +170,7 @@ describe("Texts that the server keeps out of the traces", () => {
     expect(content()).not.toBeChecked();
     expect(content()).toBeDisabled();
     expect(screen.getByTestId("tracing-rule")).toHaveTextContent(
-      "keeps what was asked and answered out of this workspace's traces",
+      "What was asked and answered is kept out of this workspace's traces",
     );
     await next();
     expect(review()).toHaveTextContent(

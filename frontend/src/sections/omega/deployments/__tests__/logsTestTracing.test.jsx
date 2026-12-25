@@ -320,14 +320,16 @@ describe("Tracing", () => {
     observe: { ...live.observe, ...observe, contentRule },
   });
 
-  it("says that the server keeps texts out of the traces, and keeps the stored choice", async () => {
-    const deployment = ruled({ content: false, masked: true });
+  const ASK = "Whoever runs this server can change this for your workspace.";
+
+  it("says that texts are kept out of the traces and whom to ask, and keeps the stored choice", async () => {
+    const deployment = ruled({ content: false, masked: true, change: ASK });
     expect(deployment.observe.captureContent).toBe(true);
     const client = await openPage(deployment, "settings", {
       updateTracing: vi.fn(async () => deployment),
     });
     expect(screen.getByTestId("tracing-rule")).toHaveTextContent(
-      "keeps what was asked and answered out of this workspace's traces, whatever you choose here",
+      `What was asked and answered is kept out of this workspace's traces, whatever you choose here. They show the steps, their names, times and token counts. ${ASK}`,
     );
     const content = screen.getByRole("checkbox", { name: CONTENT });
     expect(content).not.toBeChecked();
@@ -343,18 +345,29 @@ describe("Tracing", () => {
     });
   });
 
-  it("says that personal data in the traces is replaced", async () => {
-    await openPage(ruled({ content: true, masked: true }), "settings");
-    expect(screen.getByTestId("tracing-rule")).toHaveTextContent(
-      "Email addresses, phone numbers, card numbers and API keys in traces are replaced",
-    );
-    expect(screen.getByRole("checkbox", { name: CONTENT })).toBeEnabled();
-  });
+  it.each([
+    [ASK, ASK],
+    [
+      "To change this for your workspace, contact Future AGI support.",
+      "To change this for your workspace, contact Future AGI support.",
+    ],
+    // Words that are not for a customer are left out.
+    ["Edit OMEGA_OBSERVE_TARGETS_FILE and restart the daemon.", ""],
+  ])(
+    "says that personal data in the traces is replaced, and whom to ask: %s",
+    async (change, shown) => {
+      await openPage(ruled({ content: true, masked: true, change }), "settings");
+      expect(screen.getByTestId("tracing-rule").textContent).toBe(
+        `Email addresses, phone numbers, card numbers and API keys in traces are replaced before they are sent, for example with [email].${shown && ` ${shown}`}`,
+      );
+      expect(screen.getByRole("checkbox", { name: CONTENT })).toBeEnabled();
+    },
+  );
 
   it.each([
     [
       "the server leaves the texts as they are",
-      { content: true, masked: false },
+      { content: true, masked: false, change: null },
     ],
     ["nothing is sent anywhere", null],
     ["an older server does not say it", undefined],

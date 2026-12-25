@@ -3,6 +3,8 @@
 // arriving are two facts: a deployment can be traced while its link to Observe
 // is still being made, is broken, or was never set up on this server.
 
+import { isCustomerSafe } from "src/sections/omega/shared/customerSafe";
+
 import { isBusy } from "./format";
 import { holdOf } from "./holdState";
 import { observeLinkState } from "./runMetrics";
@@ -99,25 +101,29 @@ export function traceTargetText(deployment) {
   return "This server sends no traces to Observe, so this setting has no effect until an administrator connects it.";
 }
 
+const TEXTS_KEPT_OUT =
+  "What was asked and answered is kept out of this workspace's traces, whatever you choose here. They show the steps, their names, times and token counts.";
+const TEXTS_MASKED =
+  "Email addresses, phone numbers, card numbers and API keys in traces are replaced before they are sent, for example with [email].";
+
 /**
- * What the administrator of the server lets pass of this workspace's traces,
- * whatever the setting of the deployment says: null when there is nothing to
- * say of it, or an older server does not say it.
+ * What the server lets pass of this workspace's traces, whatever the setting of
+ * the deployment says, and whom to ask for a change, in the server's words:
+ * only the server knows who runs it. Null when there is nothing to say, or an
+ * older server does not say it.
  */
 export function traceRuleOf(deployment) {
   const rule = deployment?.observe?.contentRule;
-  if (!rule) return null;
-  if (rule.content === false)
-    return {
-      noContent: true,
-      text: "The administrator of this server keeps what was asked and answered out of this workspace's traces, whatever you choose here. They show the steps, their names, times and token counts.",
-    };
-  return rule.masked === true
-    ? {
-        noContent: false,
-        text: "Email addresses, phone numbers, card numbers and API keys in traces are replaced before they are sent, for example with [email].",
-      }
-    : null;
+  const noContent = rule?.content === false;
+  if (!noContent && rule?.masked !== true) return null;
+  const change =
+    typeof rule.change === "string" && isCustomerSafe(rule.change)
+      ? ` ${rule.change}`
+      : "";
+  return {
+    noContent,
+    text: `${noContent ? TEXTS_KEPT_OUT : TEXTS_MASKED}${change}`,
+  };
 }
 
 /** -> {state, projectId, projectName, reason} */
