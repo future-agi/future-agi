@@ -916,6 +916,40 @@ def _as_count(field: str, value: Any) -> int | None:
     return count
 
 
+def total_or_sum(
+    total: int | None,
+    prompt: int | None,
+    completion: int | None,
+) -> int | None:
+    """Return the reported total, else prompt + completion when both are known."""
+    if total is not None or prompt is None or completion is None:
+        return total
+    return _as_count("total_tokens", prompt + completion)
+
+
+def fill_total_tokens(row: dict[str, Any], stored: Any = None) -> None:
+    """Set ``row["total_tokens"]`` using ``total_or_sum``.
+
+    A count omitted from *row* is read from *stored* (for partial updates). A
+    stored total is kept only when *row* changes neither prompt nor completion
+    tokens.
+    """
+
+    def count(field: str) -> int | None:
+        value = row[field] if field in row else getattr(stored, field, None)
+        return _as_count(field, value)
+
+    counts_changed = "prompt_tokens" in row or "completion_tokens" in row
+    total = (
+        None
+        if "total_tokens" not in row and counts_changed
+        else count("total_tokens")
+    )
+    row["total_tokens"] = total_or_sum(
+        total, count("prompt_tokens"), count("completion_tokens")
+    )
+
+
 # A span's events must be a list, or absent; the message names the field only.
 EVENTS_NOT_A_LIST = "events must be a list"
 
@@ -1100,8 +1134,10 @@ def convert_otel_span_to_observation_span(
         raw_completion_tokens = get_attribute(attributes, "output_tokens")
         prompt_tokens = _as_count("prompt_tokens", raw_prompt_tokens)
         completion_tokens = _as_count("completion_tokens", raw_completion_tokens)
-        total_tokens = _as_count(
-            "total_tokens", get_attribute(attributes, "total_tokens")
+        total_tokens = total_or_sum(
+            _as_count("total_tokens", get_attribute(attributes, "total_tokens")),
+            prompt_tokens,
+            completion_tokens,
         )
         dropped_token_count = (
             bool(otel_span.get("_dropped_token_count"))
@@ -1910,7 +1946,11 @@ def _convert_single_span(
     raw_completion_tokens = get_attribute(attributes, "output_tokens")
     prompt_tokens = _as_count("prompt_tokens", raw_prompt_tokens)
     completion_tokens = _as_count("completion_tokens", raw_completion_tokens)
-    total_tokens = _as_count("total_tokens", get_attribute(attributes, "total_tokens"))
+    total_tokens = total_or_sum(
+        _as_count("total_tokens", get_attribute(attributes, "total_tokens")),
+        prompt_tokens,
+        completion_tokens,
+    )
     dropped_token_count = (
         bool(otel_span.get("_dropped_token_count"))
         or bool(attributes.pop(DROPPED_TOKEN_COUNT_KEY, False))
