@@ -15,6 +15,9 @@ no test is not listed here as a feature.
 - Money held for requests that still run is not in `spent_usd`.
 - Both are left out while the gateway does not know the spend: right after a
   start, and when it cannot read the shared ledger.
+- A key with a budget under its ID and another one under its name is held to
+  both. The answer shows the one under the ID, so less than `remaining_usd` can be
+  left for the key.
 
 Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 `TestKeySelfCheckLeavesOutAnUnknownSpend`, `TestLevelSpendIsWhatTheBudgetCounted`.
