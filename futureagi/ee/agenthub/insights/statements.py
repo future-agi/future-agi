@@ -5,13 +5,15 @@ so a finding or a highlight can accuse the agent of something its conversation
 does not show. Before either is shown, the thinking model reads every example
 the front cites in full, as the reading had it, and says of each statement
 about it whether all of it holds, given what the agent could know: one call an
-example, whatever is said of it.
+example, whatever is said of it. Its rules and its question were worked out on
+the front of two reports of real chats, with Claude Sonnet 5.5; how often it is
+wrong on others was not measured.
 
 * A finding of which all holds stays as written. One that says something
-  untrue of an example is written again without it, from the sentences the
-  check gives for the examples of which it held; with none, what its category
-  counts takes its place, as it does for a finding that cites no example,
-  which can't be checked.
+  untrue of an example loses the sentence that does; the other examples that
+  sentence names are told by a sentence the check gives for each. With no
+  example left, what its category counts takes its place, as it does for a
+  finding that cites no example, which can't be checked.
 * A highlight that doesn't hold is left out.
 * An example that could not be checked (the model failed, or its text is gone)
   is treated as one that doesn't hold: a failed check never fails the report,
@@ -34,6 +36,7 @@ from ee.agenthub.insights.facets import CONTENT_NOTES, UNIT_NOUNS, escape_conten
 from ee.agenthub.insights.llm import THINKING, THINKING_TOKENS, Spend, chat_json
 from ee.agenthub.insights.summary import (
     _SENTENCE,
+    UNMATCHED,
     _cited_quotes,
     _counted_finding,
     allowed_numbers,
@@ -46,10 +49,9 @@ from ee.agenthub.insights.summary import (
 logger = structlog.get_logger(__name__)
 
 WORKERS = 6
+ATTEMPTS = 2
 # What an answer takes: a few statements, each worked out before it is judged.
 REPLY_TOKENS = 1_600
-# The most sentences a finding written again has.
-MAX_SAID = 3
 SAID_CHARS = 280
 WHY_CHARS = 400
 
@@ -62,6 +64,7 @@ HIGHLIGHT = "highlight"
 # What the report calls one example.
 _NOUNS = {"traces": "request", "sessions": "conversation", "users": "user"}
 _REF = re.compile(r"#(\d+)")
+_CITED_IN_BRACKETS = re.compile(r"\s*\([^()]*#\d[^()]*\)")
 
 
 @dataclass
@@ -126,12 +129,12 @@ def _system(unit: str, agent_description: str) -> str:
     )
 
 
-def _prompt(unit: str, example: Example) -> str:
+def _prompt(unit: str, example: Example, asked: list[Statement]) -> str:
     said = "\n".join(
         f"{number}. {statement.place.capitalize()}: {escape_content(statement.said)}"
-        for number, statement in enumerate(example.statements, start=1)
+        for number, statement in enumerate(asked, start=1)
     )
-    n, count = example.ref, len(example.statements)
+    n, count = example.ref, len(asked)
     return (
         f"<content>\n{escape_content(example.content)}\n</content>\n\n"
         f"The report calls this {_NOUNS.get(unit, 'call')} #{n}. What it says of "
@@ -222,33 +225,43 @@ def _so(part: dict) -> bool:
 
 
 def _ask(example: Example, unit: str, agent_description: str, spend: Spend) -> None:
-    """The model's answer on an example's statements, written on them. It is
+    """The model's answer on an example's statements, written on them. One it
+    leaves out (two that say much the same it may answer as one) is asked once
+    more; without an answer it stays unchecked."""
+    for _ in range(ATTEMPTS):
+        left = [s for s in example.statements if s.verdict == UNCHECKED]
+        if not left:
+            return
+        raw = chat_json(
+            _system(unit, agent_description),
+            _prompt(unit, example, left),
+            tier=THINKING,
+            max_tokens=REPLY_TOKENS + THINKING_TOKENS,
+            spend=spend,
+        )
+        _answer(left, raw)
+
+
+def _answer(asked: list[Statement], raw) -> None:
+    """A reply's answers, written on the statements it was asked about. It is
     asked about each thing a statement says and not for a verdict on the whole:
     asked for one, it agreed with statements it had just shown to be wrong in
-    part. A statement holds when every part of it does. One the model leaves
-    out, or doesn't take apart as asked, stays unchecked."""
-    raw = chat_json(
-        _system(unit, agent_description),
-        _prompt(unit, example),
-        tier=THINKING,
-        max_tokens=REPLY_TOKENS + THINKING_TOKENS,
-        spend=spend,
-    )
+    part. A statement holds when every part of it does."""
     answers = model_list(raw.get("statements")) if isinstance(raw, dict) else []
-    in_order = len(answers) == len(example.statements)
+    in_order = len(answers) == len(asked)
     for place, answer in enumerate(answers, start=1):
         if not isinstance(answer, dict):
             continue
         # As many answers as statements need no number to be told apart.
         given = answer.get("number", place if in_order else None)
         number = int(given) if str(given).isdecimal() else 0
-        if not 0 < number <= len(example.statements):
+        if not 0 < number <= len(asked):
             continue
         parts = [p for p in model_list(answer.get("parts")) if isinstance(p, dict)]
         if not parts or any(_said(part, "so") not in _ANSWERS for part in parts):
             continue
         wrong = [part for part in parts if not _so(part)]
-        statement = example.statements[number - 1]
+        statement = asked[number - 1]
         statement.verdict = UNTRUE if wrong else HOLDS
         shows = " ".join(str(part.get("shows") or "") for part in wrong)
         statement.why = _clean(shows, WHY_CHARS)
@@ -256,34 +269,63 @@ def _ask(example: Example, unit: str, agent_description: str, spend: Spend) -> N
             statement.say = _clean(answer.get("say"), SAID_CHARS)
 
 
+def _own_sentence(example: Example, statement: Statement, numbers: set[str]) -> str:
+    """The check's sentence for what a finding says of one example. "" when it
+    names another, or a number that is neither in the example's text nor in the
+    report."""
+    said = statement.say.rstrip(". ")
+    others = {int(n) for n in _REF.findall(said)} - {example.ref}
+    known = numbers | numbers_in(example.content)
+    if not said or others or not verified(without_citations(said), known):
+        return ""
+    return f"{said}." if f"#{example.ref}" in said else f"{said} (#{example.ref})."
+
+
+def _still_advised(action: str, cited: set[int]) -> str:
+    """A finding's action without the examples it no longer cites."""
+    if {int(n) for n in _REF.findall(action)} <= cited:
+        return action
+    action = _CITED_IN_BRACKETS.sub("", action)
+    return "" if _REF.search(action) else action
+
+
 def _written_again(
     finding: dict, checked: list[tuple[Example, Statement]], numbers: set[str]
 ) -> dict | None:
-    """The finding from the examples of which it holds: a sentence each, as the
-    check gives it, which names its own example only and has no number that is
-    neither in its text nor in the report. None when it holds of none."""
-    sentences, cited = [], []
-    for example, statement in checked:
-        said = statement.say
-        others = {int(n) for n in _REF.findall(said)} - {example.ref}
-        if not said or statement.verdict != HOLDS or others:
+    """The finding without the examples of which it doesn't hold. Its sentences
+    stay as they were written, but for one that names such an example, and
+    those after it that name none and may lean on it. What that one says of
+    examples of which it does hold is told by the check's own sentence for
+    each. None when the finding holds of no example."""
+    holding = {e.ref: (e, s) for e, s in checked if s.verdict == HOLDS}
+    in_detail = {int(n) for n in _REF.findall(finding["detail"])}
+    # Cited beside the detail, in the headline or the action.
+    cited = {ref for ref in holding if ref not in in_detail}
+    sentences, stands = [], True
+    for sentence in _SENTENCE.split(finding["detail"]):
+        refs = [int(n) for n in _REF.findall(sentence)]
+        if refs:
+            stands = all(ref in holding for ref in refs)
+        if stands:
+            sentences.append(sentence)
+            cited.update(refs)
             continue
-        if not verified(without_citations(said), numbers | numbers_in(example.content)):
-            continue
-        said = said.rstrip(". ")
-        named = said if f"#{example.ref}" in said else f"{said} (#{example.ref})"
-        sentences.append(f"{named}.")
-        cited.append(example)
-        if len(cited) == MAX_SAID:
-            break
+        for ref in refs:
+            if ref in holding and ref not in cited:
+                own = _own_sentence(*holding[ref], numbers)
+                if own:
+                    sentences.append(own)
+                    cited.add(ref)
     if not cited:
         return None
+    shown = [holding[ref][0] for ref in sorted(cited)]
     return {
         **finding,
         "detail": " ".join(sentences),
-        "refs": [{"ref": e.ref, "unit_id": e.unit["unit_id"]} for e in cited],
+        "action": _still_advised(finding["action"], cited),
+        "refs": [{"ref": e.ref, "unit_id": e.unit["unit_id"]} for e in shown],
         "evidence": _cited_quotes(
-            [{"unit": e.unit} for e in cited], list(range(1, len(cited) + 1))
+            [{"unit": e.unit} for e in shown], list(range(1, len(shown) + 1))
         ),
     }
 
@@ -295,6 +337,11 @@ def _settled_findings(
     what their category counts, unless another tells of it; and how many were
     given up."""
     categories = {c["id"]: c for c in result["categories"]}
+    tops = [
+        c
+        for c in result["categories"]
+        if c.get("level") == 1 and c.get("status") != UNMATCHED
+    ]
     total = result["totals"].get("count") or 0
     answers = {
         (statement.index, ref): (example, statement)
@@ -316,6 +363,9 @@ def _settled_findings(
             settled.append((again, True))
             continue
         named = [categories[c] for c in finding["category_ids"] if c in categories]
+        # One that names no category leaves the report's largest, so a report
+        # whose every finding is given up still says something.
+        named = named or tops
         counted = None
         if named:
             largest = max(named, key=lambda c: c["stats"]["count"])

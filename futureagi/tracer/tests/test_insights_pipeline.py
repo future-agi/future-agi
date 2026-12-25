@@ -478,7 +478,7 @@ def test_what_does_not_hold_of_an_example_is_not_on_the_reports_front(
     written = run.result["summary"]
     assert (written["status"], run.result["report_status"]) == ("complete", "complete")
     (finding,) = written["findings"]
-    assert finding["detail"] == "In #2 the agent asked again."
+    assert finding["detail"] == "The agent asks again for what it was told (#2)."
     assert [cited["ref"] for cited in finding["refs"]] == [2]
     assert written["highlights"] == []
     assert written["checks"]["status"] == (

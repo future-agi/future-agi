@@ -54,12 +54,14 @@ RESULT = {
     "categories": [
         {
             "id": "made-up",
+            "level": 1,
             "name": "Untrue Claims",
             "description": "The agent says what is not so.",
             "stats": {"count": 4, "share": 0.4},
         },
         {
             "id": "short",
+            "level": 1,
             "name": "Short Output",
             "description": "Fewer items than asked for.",
             "stats": {"count": 6, "share": 0.6},
@@ -182,6 +184,42 @@ def test_an_untrue_claim_is_taken_out_of_its_finding(checker):
     assert fallen[0]["said"].startswith("It said it would prompt (#1)")
 
 
+@pytest.mark.parametrize(
+    ("detail", "left", "cited"),
+    [
+        # Sentences of which all holds stay as they were written.
+        (
+            "It cites what is too old (#2). It says it prompts (#1). It stops at 53 "
+            "titles (#3).",
+            "It cites what is too old (#2). It stops at 53 titles (#3).",
+            [2, 3],
+        ),
+        # One that names no example goes with the one it leans on.
+        (
+            "Checks are missing. It cites what is too old (#2). It says it prompts "
+            "(#1). The user had to say so.",
+            "Checks are missing. It cites what is too old (#2).",
+            [2],
+        ),
+        # Of a sentence on several, those of which it holds are told alone.
+        (
+            "It says it prompts (#1), cites what is too old (#2) and stops at 53 "
+            "titles (#3).",
+            "In #2 the agent failed. In #3 the agent failed.",
+            [2, 3],
+        ),
+    ],
+)
+def test_a_finding_keeps_its_own_words_where_they_hold(checker, detail, left, cited):
+    checker.untrue = {1}
+    refs = sorted({int(n) for n in re.findall(r"#(\d)", detail)})
+    told = {**finding(detail, *refs), "action": "Check claims first (#1, #2)"}
+    (out,) = check([told])["findings"]
+    assert out["detail"] == left
+    assert [entry["ref"] for entry in out["refs"]] == cited
+    assert out["action"] == "Check claims first"
+
+
 def test_a_finding_of_which_nothing_holds_leaves_its_categorys_count(checker):
     checker.untrue = {1, 3}
     counted = {
@@ -243,6 +281,11 @@ def test_a_failed_check_never_fails_the_report(monkeypatch):
     assert out["checks"]["status"] == "incomplete"
     assert {s["verdict"] for s in out["checks"]["statements"]} == {"unchecked"}
 
+    # A finding that names no category leaves the largest's count, so the
+    # report is never left with nothing to say.
+    out = check([{**finding("It cited 2014 (#2).", 2), "category_ids": []}])
+    assert [f["headline"] for f in out["findings"]] == ["6 of 10 (60%) · Short Output"]
+
 
 def test_an_example_without_text_is_not_asked_about(checker):
     out = check(highlights=[highlight(2, "An old source")], contents={"2": " "})
@@ -297,24 +340,36 @@ def test_a_reply_in_the_wrong_shape_leaves_the_statement_unchecked(monkeypatch, 
     assert out["checks"]["statements"][0]["verdict"] == "unchecked"
 
 
-def test_answers_are_told_apart_by_their_number(monkeypatch):
-    """Two statements of one example: an answer that names neither is no
-    answer to both."""
+def one(**number):
+    return {**number, "parts": [{"so": "yes"}], "say": "In #2 it did"}
 
-    def one(number):
-        return {**number, "parts": [{"so": "yes"}], "say": "In #2 it did"}
 
-    said = finding("It cited 2014 (#2).", 2), highlight(2, "An old source")
-    for answers, verdicts in (
-        ([one({})], ["unchecked", "unchecked"]),
-        ([one({"number": "2"})], ["unchecked", "holds"]),
-        ([one({}), one({})], ["holds", "holds"]),
-        ([one({"number": 9}), one({"number": 1})], ["holds", "unchecked"]),
-    ):
-        reply = {"statements": answers}
-        monkeypatch.setattr(statements, "chat_json", lambda *_, r=reply, **__: r)
-        out = check([said[0]], [said[1]])
-        assert [s["verdict"] for s in out["checks"]["statements"]] == verdicts
+@pytest.mark.parametrize(
+    ("replies", "verdicts"),
+    [
+        # One answer to two statements is neither's, unless it says whose.
+        ([[one()], []], ["unchecked", "unchecked"]),
+        ([[one(number="2")], []], ["unchecked", "holds"]),
+        ([[one(number=9), one(number=1)], []], ["holds", "unchecked"]),
+        ([[one(), one()]], ["holds", "holds"]),
+        # What was left out is asked once more, alone.
+        ([[one(number=2)], [one()]], ["holds", "holds"]),
+    ],
+)
+def test_answers_are_told_apart_by_their_number(monkeypatch, replies, verdicts):
+    asked, left = [], list(replies)
+
+    def reply(system, prompt, **_):
+        asked.append(prompt)
+        return {"statements": left.pop(0)}
+
+    monkeypatch.setattr(statements, "chat_json", reply)
+    out = check([finding("It cited 2014 (#2).", 2)], [highlight(2, "An old source")])
+    assert [s["verdict"] for s in out["checks"]["statements"]] == verdicts
+    assert left == []
+    if len(asked) == 2 and verdicts == ["holds", "holds"]:
+        assert "1. Finding: It cited 2014" in asked[1]
+        assert "Highlight:" not in asked[1]
 
 
 def test_the_reports_estimate_counts_the_check(checker):
