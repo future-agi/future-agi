@@ -62,7 +62,7 @@ def approval_store(*, fresh: bool = False) -> bool | None:
     ledger = ready.get("admission_cap_ledger") if isinstance(ready, Mapping) else None
     if ledger not in ("ready", "unavailable", "absent"):
         return None
-    store = ledger != "absent"
+    store: bool = ledger != "absent"
     try:
         cache.set(key, "yes" if store else "no", timeout=READ_TTL)
     except Exception:  # noqa: BLE001 - the cache only saves a call
