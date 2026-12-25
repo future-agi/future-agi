@@ -48,28 +48,14 @@ func CreditBound(rc *models.RequestContext, providerID string, row mediabound.Mo
 		if rc.Request == nil || !est.Priced || est.Inclusive {
 			return est
 		}
-		return raise(est, rc.Request, prompt(), hopCards(rc, providerID, row.ID, prices), markupBps, output)
+		return raise(est, rc.Request, prompt(), HopCards(rc, providerID, row.ID, prices), markupBps, output)
 	}
 }
 
 func raise(est Estimate, req *models.ChatCompletionRequest, size promptSize, cards []models.PriceCard, markupBps, output int) Estimate {
-	out := float64(billing.OutputCap(req, output)) * float64(billing.Choices(req))
-	usd := 0.0
-	for _, set := range cards {
-		if set.Inclusive != nil {
-			return est
-		}
-		for _, card := range set.Reachable(func() int { return size.text + size.audio }) {
-			text := max(card.Prompt, card.CacheWrite)
-			if size.hourWrite {
-				text = max(text, card.CacheWrite1h)
-			}
-			if size.media {
-				text = max(text, card.ImageToken)
-			}
-			usd = max(usd, float64(size.text)*text+float64(size.audio)*max(text, card.Audio)+
-				out*max(card.DearestOutput(), card.Reasoning)+card.Request)
-		}
+	usd, ok := mostUSD(cards, size, float64(billing.OutputCap(req, output))*float64(billing.Choices(req)))
+	if !ok {
+		return est
 	}
 	owed := est.Micros
 	if est.UnansweredMicros != nil {
@@ -80,8 +66,116 @@ func raise(est Estimate, req *models.ChatCompletionRequest, size promptSize, car
 	return est
 }
 
-// hopCards is the cards that WorstCase estimates the hop from.
-func hopCards(rc *models.RequestContext, providerID, model string, prices models.PriceLookup) []models.PriceCard {
+// mostUSD is the most that a prompt of size and out output tokens cost on any
+// of cards. ok is false for an inclusive card, which has its own bound.
+func mostUSD(cards []models.PriceCard, size promptSize, out float64) (usd float64, ok bool) {
+	for _, set := range cards {
+		if set.Inclusive != nil {
+			return 0, false
+		}
+		for _, card := range set.Reachable(func() int { return size.text + size.audio }) {
+			text := max(card.Prompt, card.CacheWrite)
+			if size.hourWrite {
+				text = max(text, card.CacheWrite1h)
+			}
+			if size.halfDay {
+				text = max(text, card.CacheWrite1h, models.HalfDayWrites*card.CacheWrite)
+			}
+			if size.media {
+				text = max(text, card.ImageToken)
+			}
+			usd = max(usd, float64(size.text)*text+float64(size.audio)*max(text, card.Audio)+
+				out*max(card.DearestOutput(), card.Reasoning)+card.Request)
+		}
+	}
+	return usd, true
+}
+
+// Hop is what one attempt is sent to and charged at.
+type Hop struct {
+	Cards []models.PriceCard
+	// Tiered, when set, is the price of a call of that size where Cards do not
+	// show that the rates depend on the prompt's length.
+	Tiered func(promptTokens, completionTokens int) (usd float64, ok bool)
+	// Written, when set, is the most for a prompt of up to that size that is all
+	// written to the cache, for one hour or for 12 when said so.
+	Written   func(promptTokens, completionTokens int, hour, halfDay bool) (usd float64)
+	MarkupBps int
+	// Row has a context length only when the provider refuses a longer prompt.
+	// Context is the length that a part of unknown size counts as.
+	Row     mediabound.ModelRow
+	Context int
+}
+
+// SureBound is the most that req can cost on hop, for each number of output
+// tokens. CreditBound guesses the size of some parts, which is enough for a hold.
+// This is for a promise: such a part counts as the whole context, and ok is false
+// when that is not known.
+func SureBound(req *models.ChatCompletionRequest, hop Hop) (cost func(output int) int64, ok bool) {
+	size := mostPrompt(req, hop.Row)
+	if size.guessed && hop.free() {
+		size.guessed = false
+	}
+	if size.guessed {
+		if hop.Context <= 0 {
+			return nil, false
+		}
+		if size.audio > 0 {
+			size.text, size.audio = 0, hop.Context
+		} else {
+			size.text = hop.Context
+		}
+	}
+	answers := billing.Choices(req)
+	return func(output int) int64 { return hop.most(size, output*answers) }, true
+}
+
+// UsageCost is the most that a call with this usage is charged on hop.
+func (hop Hop) UsageCost(usage *models.Usage) int64 {
+	most := hop.most(promptSize{text: usage.PromptTokens, media: true, hourWrite: true}, usage.CompletionTokens)
+	if usage.Cost != nil {
+		most = max(most, billing.WithMarkup(*usage.Cost, hop.MarkupBps))
+	}
+	return most
+}
+
+func (hop Hop) most(size promptSize, out int) int64 {
+	usd, _ := mostUSD(hop.Cards, size, float64(out))
+	if hop.Tiered != nil && len(hop.Cards) > 0 {
+		if tiered, ok := hop.Tiered(size.text+size.audio, out); ok {
+			usd = max(usd, tiered*dearest(hop.Cards[0], size))
+		}
+	}
+	if hop.Written != nil {
+		usd = max(usd, hop.Written(size.text+size.audio, out, false, false))
+		if size.hourWrite || size.halfDay {
+			usd = max(usd, hop.Written(size.text+size.audio, out, size.hourWrite, size.halfDay))
+		}
+	}
+	return billing.WithMarkup(usd, hop.MarkupBps)
+}
+
+// dearest is how much more than its two base rates a card can charge for a token.
+func dearest(card models.PriceCard, size promptSize) float64 {
+	over := func(rate, base float64) float64 {
+		if base <= 0 {
+			return 1
+		}
+		return max(rate/base, 1)
+	}
+	in := max(card.CacheWrite, card.Audio)
+	if size.hourWrite {
+		in = max(in, card.CacheWrite1h)
+	}
+	return max(over(in, card.Prompt), over(max(card.DearestOutput(), card.Reasoning), card.Completion))
+}
+
+func (hop Hop) free() bool {
+	return hop.most(promptSize{text: 1e6, audio: 1e6, media: true, hourWrite: true}, 1e6) == 0
+}
+
+// HopCards is the cards that WorstCase estimates the hop from.
+func HopCards(rc *models.RequestContext, providerID, model string, prices models.PriceLookup) []models.PriceCard {
 	var cards []models.PriceCard
 	for _, ref := range rc.Billing.EndpointSet {
 		cards = append(cards, ref.Price)
@@ -103,8 +197,10 @@ func hopCards(rc *models.RequestContext, providerID, model string, prices models
 type promptSize struct {
 	text, audio int
 	// media is set for a part that is not text, hourWrite when the caller asks
-	// for a cache write that is kept for one hour.
-	media, hourWrite bool
+	// for a cache write that is kept for one hour, halfDay for one of 12 hours.
+	media, hourWrite, halfDay bool
+	// guessed is set for a part whose size is not published.
+	guessed bool
 }
 
 // mostPrompt is the most tokens that req's prompt can count as, at most the
@@ -114,7 +210,7 @@ func mostPrompt(req *models.ChatCompletionRequest, row mediabound.ModelRow) prom
 	add := func(part models.ContentPartSummary) {
 		b, known := mediabound.MediaBound(part, row)
 		if !known {
-			b = unknownPart(part)
+			b, size.guessed = unknownPart(part), true
 		}
 		size.media = true
 		size.text, size.audio = size.text+b.Tokens, size.audio+b.AudioTokens
@@ -125,6 +221,7 @@ func mostPrompt(req *models.ChatCompletionRequest, row mediabound.ModelRow) prom
 		rest.Messages[i] = m
 		rest.Messages[i].Content = nil
 		size.hourWrite = size.hourWrite || hourWrite.Match(m.Content)
+		size.halfDay = size.halfDay || halfDay.Match(m.Content)
 		if m.Audio != nil { // an earlier answer, by its id
 			add(models.ContentPartSummary{Type: "audio"})
 		}
@@ -156,6 +253,7 @@ func mostPrompt(req *models.ChatCompletionRequest, row mediabound.ModelRow) prom
 	} else {
 		size.text += tokenizer.MostTokensJSON(row.ID, string(body))
 		size.hourWrite = size.hourWrite || hourWrite.Match(body)
+		size.halfDay = size.halfDay || halfDay.Match(body)
 	}
 	if row.ContextLength > 0 {
 		size.audio = min(size.audio, row.ContextLength)
@@ -167,6 +265,9 @@ func mostPrompt(req *models.ChatCompletionRequest, row mediabound.ModelRow) prom
 // hourWrite is the "ttl": "1h" of a cache_control, in each way that JSON can
 // write it. The same text in a message has escaped quotes.
 var hourWrite = regexp.MustCompile(`"(?:1|\\u0031)(?:h|\\u0068)"`)
+
+// halfDay is the "ttl": "12h" of OpenAI's cache.
+var halfDay = regexp.MustCompile(`"(?:1|\\u0031)(?:2|\\u0032)(?:h|\\u0068)"`)
 
 // document is a media type whose file is billed as text.
 var document = regexp.MustCompile(`^(?:text/|image/|document/|application/(?:pdf|json|xml|rtf|msword|vnd\.(?:ms-(?:excel|powerpoint|word)|openxmlformats|oasis)))`)

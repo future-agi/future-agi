@@ -1,9 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -77,6 +79,21 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	if middleware.IsLicenseAuthorized(r.Context()) {
 		models.WriteError(w, models.ErrBadRequest("async_not_supported",
 			"Async inference (x-agentcc-async) is not available to a managed service token, which cannot read job results; send the request without x-agentcc-async."))
+		return true
+	}
+
+	// The job runs outside the run-budget hook, so a cost limit would be dropped.
+	run := cmp.Or(rc.Agent.BudgetScope, rc.Agent.RunID)
+	if rc.Agent.MaxCostUSD != nil || rc.Agent.BudgetRemainingUSD != nil || (rc.Agent.BudgetUSD != nil && run == "") {
+		refusal := capGateCallRefusal()
+		refusal.Message = capGateAsyncMessage
+		models.WriteError(w, refusal)
+		return true
+	}
+	if rc.Agent.BudgetUSD != nil || rc.Billing.RunBudgetRemainingUSD != nil { // from this call or an earlier one
+		refusal := capGateRunRefusal()
+		refusal.Message = fmt.Sprintf(capGateAsyncRunMessage, run)
+		models.WriteError(w, refusal)
 		return true
 	}
 

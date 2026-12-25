@@ -17513,6 +17513,12 @@ GET /agentcc/spend-summary/?period=monthly
 With page_size=N an answer has at most N organizations, and next_cursor:
 send it as cursor to get the next page, until it is empty. Every
 organization is on one page. With org_id=ID it has that organization only.
+
+With since=T, until=T or both it counts the requests of the period that
+started in [since, until), and names both. What is known by the day only
+counts in the window that the day begins in. The answers for windows that
+cover the period add up to the one for all of it, so a caller can read a
+period that is too long for one answer in pieces.
  */
 export const agentccSpendSummaryListQueryPageSizeMax = 1000;
 
@@ -17523,6 +17529,18 @@ export const AgentccSpendSummaryListQueryParams = zod.object({
     .optional()
     .describe(
       "Answer for this organization only. orgs is empty when it has no spend.",
+    ),
+  since: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Count only the requests of the period that started at this time or later.",
+    ),
+  until: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Count only the requests of the period that started before this time.",
     ),
   page_size: zod
     .number()
@@ -17543,6 +17561,14 @@ export const AgentccSpendSummaryListResponse = zod.object({
   result: zod.object({
     period: zod.enum(["daily", "weekly", "monthly", "total"]),
     period_start: zod.iso.datetime({ offset: true }),
+    since: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("As in the query, when it was sent."),
+    until: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("As in the query, when it was sent."),
     orgs: zod.record(
       zod.string(),
       zod.object({

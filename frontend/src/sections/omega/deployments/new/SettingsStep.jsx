@@ -321,6 +321,7 @@ export default function SettingsStep({
           value.base?.observe?.projectName || tracesProjectOf(value.name)
         }
         sent={tracesSent}
+        savedOn={value.base?.observe?.enabled === true}
         onChange={(tracing) => set({ tracing })}
       />
       {value.name && value.tracingLeftOut && (
