@@ -93,8 +93,15 @@ function RevisionRow({
   const { bundle } = revision;
   const deployed = relativeTime(revision.createdAt);
   const wentLive = relativeTime(revision.liveAt);
-  // A roll back makes an old revision live again.
-  const isLiveSince = status === "live" && wentLive && wentLive !== deployed;
+  // A roll back makes an old revision live again: another one came in between.
+  const isLiveSince =
+    status === "live" &&
+    wentLive &&
+    (deployment.revisions ?? []).some(
+      (other) =>
+        other.revision > revision.revision &&
+        Date.parse(other.createdAt) < Date.parse(revision.liveAt),
+    );
   const canDiff =
     Boolean(liveRevisionRecord) &&
     revision.revision !== liveRevisionRecord.revision;
@@ -151,7 +158,11 @@ function RevisionRow({
             typography="s2"
             color="text.secondary"
             noWrap
-            title={revision.createdAt}
+            title={
+              isLiveSince
+                ? `Went live ${absoluteTime(revision.liveAt)}, deployed ${absoluteTime(revision.createdAt)}`
+                : absoluteTime(revision.createdAt)
+            }
           >
             {isLiveSince
               ? `Went live ${wentLive} · deployed ${deployed}`

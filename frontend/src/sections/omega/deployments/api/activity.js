@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { apiPath } from "src/api/contracts/api-surface";
@@ -11,6 +12,7 @@ import { deploymentKeys, useScope } from "./queries";
 
 const PAGE = 100;
 const MAX_PAGES = 5;
+const NOBODY = new Map();
 
 /** The names of an organization's members by user ID, at most 500 of them. */
 async function readPeople(organizationId) {
@@ -32,8 +34,10 @@ async function readPeople(organizationId) {
 
 /**
  * Who made the changes of a deployment and which settings they touched, read
- * again after each change. `events` is undefined until it is read and where it
- * cannot be read; the page then says less, never something else.
+ * again after each change. `events` is undefined until it is read once and
+ * where it cannot be read, `people` until the members are read or cannot be.
+ * The page then says less, never something else, and shows no error: nothing
+ * that the person did has failed.
  */
 export function useChangeStory(deployment) {
   const api = useDeploymentsApi();
@@ -41,7 +45,7 @@ export function useChangeStory(deployment) {
   const userId = useSafeAuthContext().user?.id ?? null;
   const { organizationId } = currentScope();
   const { operation } = deployment;
-  const { data: events } = useQuery({
+  const { data } = useQuery({
     queryKey: [
       ...deploymentKeys.one(scope, deployment.id),
       "activity",
@@ -51,17 +55,24 @@ export function useChangeStory(deployment) {
     queryFn: () =>
       api.getActivityEvents(deployment.id).then((answer) => answer.events),
     enabled: typeof api?.getActivityEvents === "function",
-    // What was read before the last change ended is still true.
-    placeholderData: (before) => before,
     retry: false,
+    meta: { errorHandled: true },
   });
-  const { data: people } = useQuery({
+  // What was read before the last change ended is still true, also when the
+  // next reading fails.
+  const last = useRef({});
+  if (data) last.current = { of: deployment.id, events: data };
+  const events =
+    last.current.of === deployment.id ? last.current.events : undefined;
+  const { data: names, isError } = useQuery({
     queryKey: ["omega-people", organizationId],
     queryFn: () => readPeople(organizationId),
     enabled:
       Boolean(organizationId) && unnamedMembers(events, userId).length > 0,
     staleTime: 5 * 60_000,
     retry: false,
+    meta: { errorHandled: true },
   });
-  return { events, userId, people };
+  const people = names ?? (isError || !organizationId ? NOBODY : undefined);
+  return { events, userId, people, revisions: deployment.revisions };
 }
