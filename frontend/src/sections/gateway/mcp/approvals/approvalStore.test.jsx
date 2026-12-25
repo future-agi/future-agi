@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { renderMcp } from "../testing/renderMcp";
+import ApprovalPolicyFields from "../virtual/ApprovalPolicyFields";
 import VirtualServerDrawer from "../virtual/VirtualServerDrawer";
 import { approvalStoreMissing, NO_APPROVAL_STORE } from "./approvalStore";
 
@@ -108,6 +109,38 @@ describe("approvals on a gateway without a store for them", () => {
     expect(
       http.post.mock.calls[0][1].mcp.virtual_servers.shop.approval,
     ).toMatchObject({ require: "none" });
+  });
+
+  it("leaves a way back when the store goes away before the save", async () => {
+    const onChange = vi.fn();
+    const fields = (storeMissing) => (
+      <ApprovalPolicyFields
+        storeMissing={storeMissing}
+        toolsPreview={[{ ref: "stock/set_stock", names: ["stock/set_stock"] }]}
+        onChange={onChange}
+      />
+    );
+    const { rerender } = renderMcp(fields(false));
+    fireEvent.mouseDown(await field());
+    fireEvent.click(screen.getByRole("option", { name: /^Write/ }));
+    rerender(fields(true));
+
+    // It was never saved, so nothing is refused.
+    expect(screen.getByText(NO_APPROVAL_STORE)).toBeVisible();
+    expect(screen.queryByText(/refused/)).toBeNull();
+    expect(
+      screen.getByText("1 of 1 tool candidate would need approval"),
+    ).toBeVisible();
+    const select = await field();
+    expect(select).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.mouseDown(select);
+    expect(screen.getByRole("option", { name: /^Write/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("option", { name: "No tools" }));
+    expect(onChange).toHaveBeenLastCalledWith({ require: "none" }, "");
+    expect(await field()).toHaveAttribute("aria-disabled", "true");
   });
 
   it("offers a member nothing to change", async () => {

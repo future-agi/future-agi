@@ -11,7 +11,7 @@ import {
 import { InfoHint } from "../../components/frame";
 import SectionTitle from "../components/SectionTitle";
 import ApprovalStoreNotice from "../approvals/ApprovalStoreNotice";
-import { NO_APPROVAL_STORE } from "../approvals/approvalStore";
+import { CALLS_REFUSED, NO_APPROVAL_STORE } from "../approvals/approvalStore";
 import {
   approvalForm,
   approvalPatch,
@@ -62,6 +62,12 @@ export default function ApprovalPolicyFields({
     form.require === "destructive" || form.require === "write";
   const saved = policy?.require || "none";
   const refusing = storeMissing && saved !== "none";
+  // Only a saved rule refuses calls. One that is not saved does nothing yet.
+  const [will, happen] = refusing
+    ? ["will", "be refused"]
+    : storeMissing
+      ? ["would", "need approval"]
+      : ["will", "wait for approval"];
   const offered = (value) =>
     !storeMissing || value === "none" || value === saved;
   const change = (field, value) => {
@@ -89,7 +95,12 @@ export default function ApprovalPolicyFields({
         size="small"
         label="Require approval"
         value={form.require}
-        disabled={disabled || (storeMissing && !refusing)}
+        // A rule chosen before the store went away is not saved: there has to
+        // be a way back to the saved value.
+        disabled={
+          disabled ||
+          (storeMissing && saved === "none" && form.require === "none")
+        }
         onChange={(e) => change("require", e.target.value)}
       >
         <MenuItem value="none">No tools</MenuItem>
@@ -108,10 +119,9 @@ export default function ApprovalPolicyFields({
       )}
       {refusing && (
         <ApprovalStoreNotice severity="warning">
-          Every call that needs approval is refused now, because the gateway has
-          no Redis to keep approvals in. An Owner or Admin can choose No tools:
-          the tools then run without approval. Or whoever runs this deployment
-          gives the gateway a Redis of its own that saves to disk.
+          {CALLS_REFUSED} An Owner or Admin can choose No tools: the tools then
+          run without approval. Or whoever runs this deployment gives the
+          gateway a Redis of its own that saves to disk.
         </ApprovalStoreNotice>
       )}
       {hintsMatter && (
@@ -175,11 +185,11 @@ export default function ApprovalPolicyFields({
               sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
             >
               <Typography typography="s2" fontWeight={600}>
-                {`${held.length} of ${decisions.length} tool ${decisions.length === 1 ? "candidate" : "candidates"} ${storeMissing ? "will be refused" : "will wait for approval"}`}
+                {`${held.length} of ${decisions.length} tool ${decisions.length === 1 ? "candidate" : "candidates"} ${will} ${happen}`}
               </Typography>
               {heldReads.length > 0 && (
                 <Alert severity="warning" data-testid="approval-preview-reads">
-                  {`Read-only tools on unreviewed servers will also ${storeMissing ? "be refused" : "wait for approval"}: ${heldReads.map((d) => d.tool.ref).join(", ")}.`}
+                  {`Read-only tools on unreviewed servers ${will} also ${happen}: ${heldReads.map((d) => d.tool.ref).join(", ")}.`}
                 </Alert>
               )}
               <Box

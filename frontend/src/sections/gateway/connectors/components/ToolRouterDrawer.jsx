@@ -13,14 +13,17 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { GatewayDetailDrawer } from "../../components/frame";
 import { useMCPTools } from "../../mcp/hooks/useMCPConfig";
 import ApprovalStoreNotice from "../../mcp/approvals/ApprovalStoreNotice";
-import { NO_APPROVAL_STORE } from "../../mcp/approvals/approvalStore";
+import {
+  CALLS_REFUSED,
+  NO_APPROVAL_STORE,
+} from "../../mcp/approvals/approvalStore";
 import { classifyToolApproval } from "../../mcp/virtual/approvalPolicy";
 import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../../providers/hooks/gatewayConfigCache";
@@ -39,6 +42,24 @@ import {
 import { GATEWAY_MONO } from "../../utils/fonts";
 
 const VIRTUAL_BUNDLES_URL = apiPath("/agentcc/connectors/virtual-bundles/");
+
+const VIRTUAL_BUNDLES_KEY = "agentcc-virtual-bundles";
+
+const NO_RULE = { require: "none" };
+const ruleOf = (bundle) => {
+  if (bundle?.approval?.require) return bundle.approval;
+  return bundle?.require_approval_for_write ? { require: "write" } : NO_RULE;
+};
+const holdsWrites = (rule) =>
+  rule.require === "write" || rule.require === "destructive";
+
+// Which calls a saved approval rule holds.
+function heldCalls(rule) {
+  if (rule.require === "listed") {
+    return `selected tools (${(rule.tools || []).join(", ")})`;
+  }
+  return `${rule.require === "write" ? "write and destructive" : "destructive"} tools, and every tool on an unreviewed server`;
+}
 
 const SAMPLE_QUERIES = [
   "Invoke AWS Lambda function and upload object to AWS S3",
@@ -127,10 +148,7 @@ export default function ToolRouterDrawer({
   const [readOnlyOnly, setReadOnlyOnly] = useState(false);
   const [bundleName, setBundleName] = useState("enterprise-agent-bundle");
   const [bundleMode, setBundleMode] = useState("router");
-  const [askWriteApproval, setAskWriteApproval] = useState(true);
-  // Not offered where the gateway has nowhere to keep approvals.
-  const { approvalStoreMissing } = releaseFeatures;
-  const requireWriteApproval = askWriteApproval && !approvalStoreMissing;
+  const [approvalChoice, setApprovalChoice] = useState(null);
   const [selectedApps, setSelectedApps] = useState(initialSelectedApps);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
@@ -141,6 +159,21 @@ export default function ToolRouterDrawer({
     enabled: Boolean(
       open && tab === "virtual-mcp" && connectedServers.length > 0,
     ),
+    meta: { errorHandled: true },
+  });
+
+  // The bundles that are saved already: a save under one of their names
+  // changes that bundle, so its approval rule is shown and kept.
+  const bundlesKey = [VIRTUAL_BUNDLES_KEY, gatewayId || "default"];
+  const savedBundlesQuery = useQuery({
+    queryKey: bundlesKey,
+    queryFn: async () => {
+      const { data } = await axios.get(VIRTUAL_BUNDLES_URL);
+      const bundles = data?.result?.bundles;
+      return Array.isArray(bundles) ? bundles : [];
+    },
+    enabled: Boolean(open && tab === "virtual-mcp" && !virtualServersDisabled),
+    retry: 1,
     meta: { errorHandled: true },
   });
 
@@ -189,6 +222,23 @@ export default function ToolRouterDrawer({
 
   const bundleSlug = useMemo(() => slugifyBundleName(bundleName), [bundleName]);
 
+  // The server writes a name with hyphens only.
+  const storedBundle = savedBundlesQuery.data?.find(
+    (bundle) => bundle.slug === bundleSlug.replace(/_/g, "-"),
+  );
+  const storedRule = ruleOf(storedBundle);
+  const storedHoldsWrites = holdsWrites(storedRule);
+  // Approval cannot be switched on where the gateway has nowhere to keep it.
+  const { approvalStoreMissing } = releaseFeatures;
+  const approvalLocked = Boolean(approvalStoreMissing) && !storedHoldsWrites;
+  // A choice made for a bundle that has a rule is a choice for that one only.
+  const choiceFor = storedHoldsWrites ? storedBundle.slug : null;
+  const chosen =
+    approvalChoice?.bundle === choiceFor ? approvalChoice.on : undefined;
+  const requireWriteApproval =
+    !approvalLocked && (chosen ?? (storedBundle ? storedHoldsWrites : true));
+  const takesRuleAway = storedHoldsWrites && !requireWriteApproval;
+
   const currentSignature = useMemo(
     () =>
       bundleSignature({
@@ -204,7 +254,8 @@ export default function ToolRouterDrawer({
     Boolean(savedBundle) && savedBundle.signature === currentSignature;
 
   const bundleApprovalPreview = useMemo(() => {
-    if (!requireWriteApproval) return null;
+    // Without a store the calls do not wait: the notice at the switch says so.
+    if (!requireWriteApproval || approvalStoreMissing) return null;
     const selectedSet = new Set(selectedApps);
     const trustedSet = new Set(
       connectedServers
@@ -224,7 +275,7 @@ export default function ToolRouterDrawer({
       const upstreamName = tool?.upstream_name || tool?.name || "";
       const annotations = tool?.annotations || null;
       const decision = classifyToolApproval({
-        policy: { require: "write" },
+        policy: { require: storedHoldsWrites ? storedRule.require : "write" },
         tool: {
           name: `${sid}/${upstreamName}`,
           annotations,
@@ -255,6 +306,9 @@ export default function ToolRouterDrawer({
     };
   }, [
     requireWriteApproval,
+    approvalStoreMissing,
+    storedHoldsWrites,
+    storedRule.require,
     selectedApps,
     connectedServers,
     liveToolsQuery.data,
@@ -310,10 +364,27 @@ export default function ToolRouterDrawer({
         title: bundleName.trim() || bundleSlug,
         connectors: bundlePlan.connectors,
         mode: bundleMode === "router" ? "search" : "direct",
-        require_approval_for_write: requireWriteApproval,
+        // Not known whether the bundle has a rule, and nothing chosen: not
+        // named, so the server keeps what is there.
+        ...(savedBundlesQuery.isError && requireWriteApproval && !chosen
+          ? {}
+          : { require_approval_for_write: requireWriteApproval }),
+        // Said outright: the server refuses to drop a rule without it.
+        ...(takesRuleAway && { approval_policy: { mode: "none" } }),
       });
       const result = response?.data?.result ?? response?.data ?? {};
       const persistedSlug = result.slug || bundleSlug;
+      const savedRule = ruleOf({
+        require_approval_for_write: requireWriteApproval,
+        ...result,
+      });
+      queryClient.setQueryData(bundlesKey, (bundles) =>
+        (bundles || [])
+          .filter((bundle) => bundle.slug !== persistedSlug)
+          .concat({ slug: persistedSlug, approval: savedRule }),
+      );
+      queryClient.invalidateQueries({ queryKey: bundlesKey });
+      setApprovalChoice(null);
       setSavedBundle({
         slug: persistedSlug,
         virtualServerId: result.virtual_server_id || null,
@@ -322,14 +393,23 @@ export default function ToolRouterDrawer({
           ? result.members
           : bundlePlan.connectors,
         mode: result.mode || (bundleMode === "router" ? "search" : "direct"),
-        requireApprovalForWrite:
-          typeof result.require_approval_for_write === "boolean"
-            ? result.require_approval_for_write
-            : requireWriteApproval,
+        requireApprovalForWrite: holdsWrites(savedRule),
+        // Not asked for and not there before: a connector brought it.
+        ruleBrought:
+          !requireWriteApproval &&
+          savedRule.require !== "none" &&
+          savedRule.require !== storedRule.require
+            ? savedRule
+            : null,
         version: result.version ?? null,
         gatewaySynced: result.gateway_synced !== false,
         gatewayWarning: result.gateway_warning || null,
-        signature: currentSignature,
+        signature: bundleSignature({
+          slug: bundleSlug,
+          connectors: selectedApps,
+          mode: bundleMode,
+          requireApprovalForWrite: holdsWrites(savedRule),
+        }),
       });
       if (gatewayId) {
         queryClient.invalidateQueries({
@@ -620,9 +700,12 @@ export default function ToolRouterDrawer({
                   <Switch
                     size="small"
                     checked={requireWriteApproval}
-                    disabled={approvalStoreMissing}
+                    disabled={approvalLocked}
                     onChange={(event) =>
-                      setAskWriteApproval(event.target.checked)
+                      setApprovalChoice({
+                        bundle: choiceFor,
+                        on: event.target.checked,
+                      })
                     }
                   />
                 }
@@ -630,9 +713,42 @@ export default function ToolRouterDrawer({
               />
             )}
 
-            {!virtualServersDisabled && approvalStoreMissing && (
+            {!virtualServersDisabled && approvalLocked && (
               <ApprovalStoreNotice>{NO_APPROVAL_STORE}</ApprovalStoreNotice>
             )}
+
+            {!virtualServersDisabled &&
+              storedHoldsWrites &&
+              requireWriteApproval &&
+              (approvalStoreMissing ? (
+                <ApprovalStoreNotice severity="warning">
+                  {`This bundle has an approval rule for ${heldCalls(storedRule)}. ${CALLS_REFUSED} An Owner or Admin can switch it off: the tools then run without approval. Or whoever runs this deployment gives the gateway a Redis of its own that saves to disk.`}
+                </ApprovalStoreNotice>
+              ) : (
+                storedRule.require === "destructive" && (
+                  <Alert severity="info" data-testid="bundle-stored-rule">
+                    {`This bundle has an approval rule for ${heldCalls(storedRule)}. Save keeps it.`}
+                  </Alert>
+                )
+              ))}
+
+            {!virtualServersDisabled && takesRuleAway && (
+              <Alert severity="warning" data-testid="bundle-rule-goes">
+                Save takes the approval rule of this bundle away. Its tools then
+                run without approval.
+              </Alert>
+            )}
+
+            {!virtualServersDisabled &&
+              storedRule.require === "listed" &&
+              !requireWriteApproval && (
+                <Alert
+                  severity={approvalStoreMissing ? "warning" : "info"}
+                  data-testid="bundle-stored-rule"
+                >
+                  {`This bundle has an approval rule for ${heldCalls(storedRule)}. ${approvalStoreMissing ? `${CALLS_REFUSED} ` : ""}Save keeps it. You can change it under MCP servers & bundles, Virtual servers.`}
+                </Alert>
+              )}
 
             {!virtualServersDisabled && bundleApprovalPreview && (
               <Alert
@@ -787,6 +903,9 @@ export default function ToolRouterDrawer({
                 {savedBundle.gatewaySynced
                   ? `Saved Virtual MCP bundle at ${savedBundle.endpointPath} (${savedBundle.members.length} connectors, mode: ${savedBundle.mode}, write approval: ${savedBundle.requireApprovalForWrite ? "enforced" : "off"}).`
                   : `Saved bundle draft at ${savedBundle.endpointPath} (${savedBundle.members.length} connectors, mode: ${savedBundle.mode}) — pending gateway sync and not yet active.`}
+                {savedBundle.ruleBrought
+                  ? ` Its connectors brought an approval rule along, for ${heldCalls(savedBundle.ruleBrought)}. ${approvalStoreMissing ? CALLS_REFUSED : "These calls wait for approval."}`
+                  : ""}
                 {savedBundle.gatewayWarning
                   ? ` ${savedBundle.gatewayWarning}`
                   : ""}
@@ -825,6 +944,7 @@ export default function ToolRouterDrawer({
                 disabled={
                   virtualServersDisabled ||
                   saving ||
+                  savedBundlesQuery.isLoading ||
                   bundlePlan.connectors.length === 0
                 }
                 onClick={handleSaveBundle}

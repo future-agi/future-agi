@@ -543,9 +543,24 @@ class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
         choices=["search", "direct", "router"], required=False, default="search"
     )
     require_approval_for_write = serializers.BooleanField(
-        required=False, allow_null=True, default=None
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Whether write and destructive tools need approval. Left out: a "
+            "bundle that is saved already keeps its rule, a new one asks for "
+            "approval. False is refused for a bundle that has such a rule, "
+            'unless approval_policy is {"mode": "none"}.'
+        ),
     )
-    approval_policy = serializers.DictField(required=False)
+    approval_policy = serializers.DictField(
+        required=False,
+        help_text=(
+            '{"mode": "none"} next to require_approval_for_write false takes '
+            "away the approval rule the bundle has: its tools then run without "
+            "approval."
+        ),
+    )
     allowed_groups = serializers.ListField(
         child=serializers.CharField(min_length=1, max_length=128),
         required=False,
@@ -629,17 +644,12 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
             return err
 
         data = request.validated_data
+        # Not named by either field: None, and the service keeps what is there.
         req_write = data.get("require_approval_for_write")
-        if req_write is None:
-            policy = data.get("approval_policy")
-            if isinstance(policy, dict) and "mode" in policy:
-                req_write = str(policy.get("mode") or "").lower() in {
-                    "write",
-                    "writes",
-                    "destructive",
-                }
-            else:
-                req_write = True
+        policy = data.get("approval_policy") or {}
+        policy_mode = str(policy.get("mode") or "").lower()
+        if req_write is None and "mode" in policy:
+            req_write = policy_mode in {"write", "writes", "destructive"}
 
         try:
             result = virtual_bundles.save_virtual_bundle(
@@ -649,7 +659,8 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
                 description=data.get("description", ""),
                 connectors=data["connectors"],
                 mode=data.get("mode", "search"),
-                require_approval_for_write=bool(req_write),
+                require_approval_for_write=req_write,
+                take_approval_away=policy_mode == "none",
                 allowed_groups=data.get("allowed_groups"),
                 actor=request.user,
             )

@@ -12,6 +12,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import approval_store as service
+from agentcc.services import connector_virtual_bundles as bundles
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.mcp_approval_client import MCPApprovalsUnavailable
 from agentcc.views.mcp_approvals import (
@@ -36,11 +37,12 @@ def gateway():
     """The gateway as the server sees it; ``says`` is its readiness answer."""
     cache.clear()
     state = SimpleNamespace(
-        says={"status": "ready", "admission_cap_ledger": "absent"}, asked=0
+        says={"status": "ready", "admission_cap_ledger": "absent"}, asked=0, waits=None
     )
 
-    def ready():
+    def ready(timeout=None):
         state.asked += 1
+        state.waits = timeout
         if isinstance(state.says, Exception):
             raise state.says
         return state.says
@@ -227,6 +229,190 @@ class TestARuleThatIsOn:
         assert gateway.asked == 0
 
 
+def _bundle(organization, approval=None, *, members=("stock",), own=None):
+    """An organization with two servers and a saved bundle "desk"; ``own`` are
+    the rules of the servers' own virtual servers."""
+    own = {slug: {"members": [slug], "approval": a} for slug, a in (own or {}).items()}
+    desk = {"desk": {"members": list(members), "approval": approval}}
+    return AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=True,
+        mcp={
+            "enabled": True,
+            "servers": {
+                name: {"url": f"https://{name}.example.com/mcp"}
+                for name in ("stock", "bank")
+            },
+            "virtual_servers": {**own, **(desk if approval else {})},
+        },
+    )
+
+
+def _save(client, connectors=("stock",), **sent):
+    return client.post(
+        BUNDLES,
+        {"slug": "desk", "connectors": list(connectors), "mode": "direct", **sent},
+        format="json",
+    )
+
+
+def _rule_of(organization, slug="desk"):
+    return _active(organization).mcp["virtual_servers"][slug]["approval"]
+
+
+@pytest.mark.parametrize("ledger", ["absent", "ready"], ids=["no store", "store"])
+class TestTheRuleOfABundle:
+    """A save never takes the rule of a bundle away without being told to: its
+    calls would run unasked from then on."""
+
+    @pytest.fixture(autouse=True)
+    def _ledger(self, gateway, ledger):
+        gateway.says = {"admission_cap_ledger": ledger}
+
+    @pytest.mark.parametrize("sent", [{}, {"require_approval_for_write": True}])
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            {"require": "write", "validity": "ttl", "ttl_seconds": 60},
+            {"require": "destructive", "validity": "once"},
+        ],
+    )
+    def test_stays_when_the_save_is_about_something_else(
+        self, auth_client, organization, rule, sent
+    ):
+        _bundle(organization, rule)
+        response = _save(auth_client, **sent)
+        assert response.status_code == 200, response.json()
+        assert response.json()["result"]["mode"] == "direct"
+        assert response.json()["result"]["require_approval_for_write"] is True
+        assert _rule_of(organization) == rule
+
+    @pytest.mark.parametrize("sent", [{}, {"require_approval_for_write": False}])
+    def test_of_listed_tools_stays_too(self, auth_client, organization, sent):
+        rule = {"require": "listed", "tools": ["stock/set"], "validity": "once"}
+        _bundle(organization, rule)
+        response = _save(auth_client, **sent)
+        assert response.status_code == 200, response.json()
+        assert response.json()["result"]["approval"] == rule
+        assert _rule_of(organization) == rule
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            {"require_approval_for_write": False},
+            {"approval_policy": {"mode": "listed"}},
+        ],
+    )
+    def test_is_not_dropped_by_a_page_that_does_not_know_it(
+        self, auth_client, organization, sent
+    ):
+        _bundle(organization, ON)
+        response = _save(auth_client, **sent)
+        assert response.status_code == 409, response.json()
+        assert response.json()["code"] == bundles.BUNDLE_APPROVAL_RULE_ON
+        assert bundles.RULE_WOULD_GO_MESSAGE in str(response.json())
+        assert _active(organization).version == 1
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            {
+                "require_approval_for_write": False,
+                "approval_policy": {"mode": "none"},
+            },
+            {"approval_policy": {"mode": "none"}},
+        ],
+    )
+    def test_goes_when_the_request_says_so(
+        self, auth_client, organization, ledger, sent
+    ):
+        # The member has a rule of its own: it is not why the bundle's stays.
+        _bundle(organization, ON, own={"stock": ON})
+        response = _save(auth_client, **sent)
+        assert response.status_code == 200, response.json()
+        assert response.json()["result"]["require_approval_for_write"] is False
+        assert _rule_of(organization) == {"require": "none"}
+        again = _save(auth_client, require_approval_for_write=True)
+        assert again.status_code == (409 if ledger == "absent" else 200)
+
+    def test_stays_off_when_it_is_off(self, auth_client, organization):
+        _bundle(organization, {"require": "none"}, own={"stock": ON})
+        response = _save(auth_client)
+        assert response.status_code == 200, response.json()
+        assert _rule_of(organization) == {"require": "none"}
+
+    @pytest.mark.parametrize(
+        ("own", "rule"),
+        [
+            (ON, ON),
+            (
+                {"require": "destructive", "validity": "ttl", "ttl_seconds": 60},
+                {"require": "destructive", "validity": "ttl", "ttl_seconds": 60},
+            ),
+            (
+                {"require": "listed", "tools": ["set", "stock/get"]},
+                {
+                    "require": "listed",
+                    "tools": ["stock/get", "stock__set"],
+                    "validity": "once",
+                },
+            ),
+            # Switched off, with a list from before.
+            ({"require": "none", "tools": ["set"]}, {"require": "none"}),
+        ],
+    )
+    def test_of_a_member_comes_along_into_a_new_bundle(
+        self, auth_client, organization, own, rule
+    ):
+        _bundle(organization, own={"stock": own})
+        response = _save(auth_client, require_approval_for_write=False)
+        assert response.status_code == 200, response.json()
+        assert response.json()["result"]["approval"] == rule
+        assert response.json()["result"]["require_approval_for_write"] is (
+            rule["require"] in ("write", "destructive")
+        )
+        assert _rule_of(organization) == rule
+
+    def test_of_a_member_comes_along_when_the_member_comes_in(
+        self, auth_client, organization
+    ):
+        _bundle(organization, {"require": "none"}, own={"stock": ON, "bank": ON})
+        response = _save(
+            auth_client, ["stock", "bank"], require_approval_for_write=False
+        )
+        assert response.status_code == 200, response.json()
+        assert _rule_of(organization) == ON
+
+
+@pytest.mark.parametrize(
+    ("rules", "one"),
+    [
+        ([], {"require": "none"}),
+        (
+            [
+                {"require": "destructive", "validity": "ttl", "ttl_seconds": 60},
+                {"require": "write", "validity": "ttl", "ttl_seconds": 600},
+            ],
+            {"require": "write", "validity": "ttl", "ttl_seconds": 60},
+        ),
+        # The gateway's own 900 seconds count for the rule that does not say.
+        (
+            [{"require": "write", "ttl_seconds": 3600}, {"require": "destructive"}],
+            {"require": "write", "validity": "once", "ttl_seconds": 900},
+        ),
+        # The gateway reads a list only under "listed": the tool in it may be a
+        # plain write, which "destructive" lets through.
+        (
+            [{"require": "listed", "tools": ["a/b"]}, {"require": "destructive"}],
+            {"require": "write", "validity": "once", "tools": ["a/b"]},
+        ),
+    ],
+)
+def test_one_rule_holds_what_each_rule_holds(rules, one):
+    assert bundles._one_rule(rules) == one
+
+
 class TestWhatTheConsoleReads:
     @pytest.mark.parametrize(
         ("ledger", "store"), [("absent", False), ("ready", True), ("unavailable", True)]
@@ -246,6 +432,25 @@ class TestWhatTheConsoleReads:
                 assert features["approval_store"] is store
         # A page polls the status, so the answer is kept for a minute.
         assert gateway.asked == 1
+        assert gateway.waits.connect + gateway.waits.read <= 2
+
+    def test_a_gateway_that_did_not_answer_is_not_asked_again_at_once(
+        self, gateway, auth_client, organization
+    ):
+        gateway.says = GatewayClientError("too slow")
+        with patch(
+            "agentcc.views.gateway.probe_gateway_runtime_capabilities",
+            return_value={"mcp_enabled": True},
+        ):
+            for _ in range(2):
+                features = auth_client.get(STATUS).json()["result"]["features"]
+                assert "approval_store" not in features
+        assert gateway.asked == 1
+        # A save asks again, so what it saves does not follow from an old answer.
+        gateway.says = {"admission_cap_ledger": "absent"}
+        _store(organization)
+        _refused(auth_client.post(UPDATE, _patch(ON), format="json"))
+        assert gateway.asked == 2
 
     @pytest.mark.parametrize(
         ("caps", "asked"),
