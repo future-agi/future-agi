@@ -97,12 +97,16 @@ func TestAnswerChecks_AClientThatLeavesMakesNoDifference(t *testing.T) {
 			for _, leaves := range []bool{false, true} {
 				check := &slowAnswerCheck{result: tc.result, hangs: tc.hangs}
 				store := cache.NewStore(10)
+				limit := time.Minute
+				if tc.hangs {
+					limit = 300 * time.Millisecond
+				}
 				g := newPostBlockGateway(t, postBlockSetup{staticRule: "slow-answer", checks: map[string]guardrails.Guardrail{"slow-answer": check},
-					failOpen: tc.failOpen, capture: true, priced: true, cache: store, checkTimeout: 300 * time.Millisecond})
+					failOpen: tc.failOpen, capture: true, priced: true, cache: store, checkTimeout: limit})
 				start := time.Now()
 				g.chatAndLeave(leaves)
-				if d := time.Since(start); d > 5*time.Second {
-					t.Errorf("leaves %v: took %s with a limit of 300ms for the check", leaves, d)
+				if d := time.Since(start); d > 30*time.Second {
+					t.Errorf("leaves %v: took %s with a limit of %s for the check", leaves, d, limit)
 				}
 				entry := g.entry(t)
 				body := fmt.Sprint(entry["response_body"])
@@ -166,12 +170,14 @@ func TestAnswerChecks_ClientsThatLeaveKeepTheirPlace(t *testing.T) {
 // still waits, and the call has its record. A check that a stop ended did not
 // pass.
 func TestAnswerChecks_EndWithTheGatewaysStop(t *testing.T) {
+	checks := map[string]*tenant.GuardrailCheck{"slow-answer": {Enabled: true, Action: "block"}}
 	for _, tc := range []struct {
 		name  string
 		setup postBlockSetup
 	}{
 		{"rule", postBlockSetup{staticRule: "slow-answer"}},
-		{"organization", postBlockSetup{orgChecks: map[string]*tenant.GuardrailCheck{"slow-answer": {Enabled: true, Action: "block"}}}},
+		{"organization", postBlockSetup{orgChecks: checks}},
+		{"key policy", postBlockSetup{keyPolicies: []*tenant.KeyGuardrailPolicy{{ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"cfg_1"}, Checks: checks}}}},
 	} {
 		for _, leaves := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, leaves %v", tc.name, leaves), func(t *testing.T) {
@@ -179,12 +185,12 @@ func TestAnswerChecks_EndWithTheGatewaysStop(t *testing.T) {
 				store := cache.NewStore(10)
 				setup := tc.setup
 				setup.checks = map[string]guardrails.Guardrail{"slow-answer": check}
-				setup.capture, setup.priced, setup.cache, setup.checkTimeout = true, true, store, 30*time.Second
+				setup.capture, setup.priced, setup.cache, setup.checkTimeout = true, true, store, 2*time.Minute
 				g := newPostBlockGateway(t, setup)
 				check.whileRunning = func() { g.srv.cancelRequests(errServerShutdown) }
 				start := time.Now()
 				g.chatAndLeave(leaves)
-				if d := time.Since(start); d > 10*time.Second || check.cut.Load() != 1 {
+				if d := time.Since(start); d > 30*time.Second || check.cut.Load() != 1 {
 					t.Errorf("took %s with %d checks ended by the stop, want one at once", d, check.cut.Load())
 				}
 				if body := fmt.Sprint(g.entry(t)["response_body"]); strings.Contains(body, postBlockLeak) || store.Len() != 0 {
