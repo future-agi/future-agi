@@ -111,9 +111,9 @@ export default function RunOutput({ state, ranWith, caps }) {
             : ""}
         </Typography>
       </Box>
-      {state.status === "failed" && (
+      {["failed", "unread"].includes(state.status) && (
         <Alert
-          severity="error"
+          severity={state.status === "failed" ? "error" : "warning"}
           role="alert"
           data-testid="run-error"
           sx={{ overflowWrap: "anywhere" }}

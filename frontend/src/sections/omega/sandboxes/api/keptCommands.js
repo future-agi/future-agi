@@ -28,12 +28,22 @@ const messageOf = (error) =>
 
 /** Waits between the tries to come back, the last one again and again. */
 const TRY_AGAIN_MS = [1000, 2000, 4000, 8000, 15_000];
+const TOO_MANY = 429;
+
+/** How long to wait after a try that failed, or null when no other one helps. */
+function tryAgainIn(result, tries) {
+  if (result?.status === TOO_MANY) return (result.retryAfter || 5) * 1000;
+  if (result?.state !== OMEGA_STATE.UNAVAILABLE) return null;
+  return TRY_AGAIN_MS[Math.min(tries, TRY_AGAIN_MS.length - 1)];
+}
 
 /**
  * Reads a command, over as many connections as that takes -> { close, again,
- * done }. `onState(failure)` tells each time that one was lost. `again()` gives
- * up a connection that may be dead and goes on after the last byte on a new
- * one, and so does the browser's word that it is online.
+ * done }. `onState(failure)` tells each time that one was lost or refused. A
+ * person can read only so many outputs at once: that refusal is waited out. Any
+ * other one ends the reading (`isUnread`) and says nothing of the command.
+ * `again()` gives up a connection that may be dead and goes on after the last
+ * byte on a new one, and so does the browser's word that it is online.
  */
 export function readCommand(openStream, path, { onEvent, ...options } = {}) {
   let lastEventId = null;
@@ -73,14 +83,12 @@ export function readCommand(openStream, path, { onEvent, ...options } = {}) {
     });
     own.handle.done.then((result) => {
       if (stream !== own || isOver) return;
-      if (result?.state !== OMEGA_STATE.UNAVAILABLE) {
-        end(result);
+      const wait = result?.ok === false ? tryAgainIn(result, tries) : null;
+      if (wait === null) {
+        end(result?.ok === false ? { ...result, isUnread: true } : result);
         return;
       }
-      timer = setTimeout(
-        open,
-        TRY_AGAIN_MS[Math.min(tries, TRY_AGAIN_MS.length - 1)],
-      );
+      timer = setTimeout(open, wait);
       tries += 1;
     });
   }

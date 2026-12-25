@@ -75,6 +75,9 @@ const NO_ANSWER_MS = 8_000;
 /** Rows of the field; with more lines than that it scrolls. */
 const MAX_ROWS = 8;
 
+const UNREAD_LINE =
+  "The output of this line can't be read now. It may still run: it is in the list of commands below.";
+
 const LINE_COLOR = { stderr: "error.light", system: "grey.400" };
 
 /** One block of output. It is drawn again only when its text changes. */
@@ -101,6 +104,7 @@ TerminalLine.propTypes = {
 export default function InteractiveTerminal({
   sandbox,
   caps = null,
+  keeps = false,
   off = false,
   onUse,
 }) {
@@ -110,7 +114,6 @@ export default function InteractiveTerminal({
   const scope = currentWorkspaceId ?? "none";
 
   const ptyAllowedByCaps = isSandboxRouteEnabled(caps, "pty");
-  const keeps = isSandboxRouteEnabled(caps, "backgroundCommands");
   const [ptyRefused, setPtyRefused] = useState(false);
   const [transport, setTransport] = useState("sse");
   const [ptyStatus, setPtyStatus] = useState("idle");
@@ -405,7 +408,10 @@ export default function InteractiveTerminal({
         .then(async (result) => {
           // A connection that breaks after the end changes nothing.
           if (result?.ok === false && !exit) {
-            appendLine("stderr", sandboxErrorText(result));
+            appendLine(
+              "stderr",
+              result.isUnread ? UNREAD_LINE : sandboxErrorText(result),
+            );
             return;
           }
           if (!exit) {
@@ -905,6 +911,8 @@ export default function InteractiveTerminal({
 InteractiveTerminal.propTypes = {
   sandbox: PropTypes.object.isRequired,
   caps: PropTypes.object,
+  /** Its lines go on without the page. */
+  keeps: PropTypes.bool,
   off: PropTypes.bool,
   onUse: PropTypes.func,
 };

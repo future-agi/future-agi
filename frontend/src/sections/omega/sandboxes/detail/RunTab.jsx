@@ -7,12 +7,12 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 
-import { useKeptCommands, useSandboxList } from "../api/queries";
+import { useKeeping, useSandboxList } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import SandboxIcon from "../components/SandboxIcon";
 import StatePanel from "../components/StatePanel";
 import { PYTHON_TEMPLATE } from "../lib/codeCells";
-import { isExecLive } from "../lib/execOutput";
+import { isExecLive, mayStillRun } from "../lib/execOutput";
 import {
   hasCustomOptions,
   initialRunOptions,
@@ -25,7 +25,6 @@ import {
   validateRunOptions,
   workdirLabel,
 } from "../lib/runOptions";
-import { isSandboxRouteEnabled } from "../lib/routeCapabilities";
 import { runningLimitOf } from "../lib/runningLimit";
 import CodeInterpreterPanel from "./CodeInterpreterPanel";
 import CommandLimit from "./CommandLimit";
@@ -100,14 +99,17 @@ export default function RunTab({ sandbox }) {
   const [showOptions, setShowOptions] = useState(false);
   const [ranWith, setRanWith] = useState(null);
   const panelId = useId();
-  const keeps = isSandboxRouteEnabled(caps, "backgroundCommands");
+  // The one that the output panel follows; the others are listed.
+  const [shown, setShown] = useState(null);
+  const { keeps, commands: kept } = useKeeping(sandbox, caps, shown);
   const exec = useExecStream(sandbox.id, { keeps });
   const live = isExecLive(exec.state);
+  const isUnread = mayStillRun(exec.state);
+  useEffect(
+    () => setShown(isUnread ? null : exec.state.execId),
+    [exec.state.execId, isUnread],
+  );
   const api = useSandboxesApi();
-  const kept = useKeptCommands(sandbox.id, {
-    shown: exec.state.execId,
-    enabled: keeps && !sandbox.readOnly && sandbox.state !== "destroyed",
-  }).data;
   const { watch } = exec;
   const show = useCallback(
     (one) => {
@@ -185,7 +187,13 @@ export default function RunTab({ sandbox }) {
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, minWidth: 0 }}>
         {asleep}
         {terminalUsed && (
-          <InteractiveTerminal key="terminal" sandbox={sandbox} caps={caps} off />
+          <InteractiveTerminal
+            key="terminal"
+            sandbox={sandbox}
+            caps={caps}
+            keeps={keeps}
+            off
+          />
         )}
         {ran && (
           <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
@@ -256,6 +264,7 @@ export default function RunTab({ sandbox }) {
         key="terminal"
         sandbox={sandbox}
         caps={caps}
+        keeps={keeps}
         onUse={noteTerminalUse}
       />
       <Box
@@ -310,7 +319,7 @@ export default function RunTab({ sandbox }) {
               "data-testid": "run-command",
             }}
           />
-          {live ? (
+          {(live || isUnread) && (
             <LoadingButton
               variant="outlined"
               color="inherit"
@@ -323,7 +332,8 @@ export default function RunTab({ sandbox }) {
             >
               Cancel
             </LoadingButton>
-          ) : (
+          )}
+          {!live && (
             <LoadingButton
               type="submit"
               variant="contained"
@@ -373,7 +383,7 @@ export default function RunTab({ sandbox }) {
       {kept && (
         <KeptCommands
           commands={kept}
-          shown={exec.state.execId}
+          shown={shown}
           canOpen={exec.canWatch}
           onOpen={show}
         />

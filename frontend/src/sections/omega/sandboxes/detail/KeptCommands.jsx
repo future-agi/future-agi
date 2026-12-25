@@ -32,7 +32,8 @@ export default function KeptCommands({ commands, shown, canOpen, onOpen }) {
   return (
     <Box data-testid="kept-commands" sx={{ minWidth: 0 }}>
       <Typography typography="s2" fontWeight="fontWeightMedium">
-        {shown ? "Other commands" : "Commands"} of the last 24 hours
+        {shown ? "Other commands" : "Commands"} kept here: the last 100, for up
+        to 24 hours
       </Typography>
       <Box component="ul" sx={{ m: 0, p: 0, listStyle: "none" }}>
         {listed.map((command) => (

@@ -22,13 +22,19 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
 
 const sandbox = sandboxView();
 const START = Date.now() - 60_000;
-const json = (body, status = 200) =>
+const json = (body, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
   });
-const refused = (status, code, detail) =>
-  json({ error: { code, message: `refused: ${code}`, detail } }, status);
+const refused = (status, code, detail, headers) =>
+  json(
+    { error: { code, message: `refused: ${code}`, detail } },
+    status,
+    headers,
+  );
+/** The answer in front of a server that doesn't pass a route on. */
+const notPassedOn = () => json({ error: "route_not_in_manifest" }, 403);
 
 /**
  * A server that keeps commands: `asked` has every request, `commands` its
@@ -42,6 +48,8 @@ function newServer(overrides = {}) {
     readers: [],
     streamed: [],
     refuseStart: null,
+    refuseList: null,
+    refuseRead: null,
     keeps: true,
     ...overrides,
   };
@@ -112,7 +120,8 @@ function newServer(overrides = {}) {
     const path = pathname.split(`${sandbox.id}/`)[1];
     const input = body ? JSON.parse(body) : undefined;
     it.asked.push({ method, path, input, from: headers["Last-Event-ID"] });
-    if (path === "processes") return json({ processes: it.commands });
+    if (path === "processes")
+      return it.refuseList?.() ?? json({ processes: it.commands });
     if (path === "exec" && input.detached) {
       const answer = it.refuseStart?.();
       if (answer) return answer;
@@ -129,6 +138,8 @@ function newServer(overrides = {}) {
       it.end(command, { cancelled: true, reason: "signal", exitCode: null });
       return json({ cancelled: true }, 202);
     }
+    const refusal = it.refuseRead?.();
+    if (refusal) return refusal;
     return events((reader) => {
       const from = Number(headers["Last-Event-ID"] ?? 0);
       send(reader, "replay", { execId: command.execId, from });
@@ -290,6 +301,116 @@ describe("a command where the server keeps commands", () => {
     expect(screen.getByTestId("run-status")).toHaveTextContent("Cancelled");
   });
 
+  it("waits when the person reads too many outputs already, and goes on after the last byte", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+    page();
+    await wait(100);
+    await run("make all");
+    const [command] = server.commands;
+    await soon(() => server.print(command, "step 1\n"));
+    server.refuseRead = () =>
+      refused(429, "rate_limited", undefined, { "Retry-After": "7" });
+    await soon(() => server.cut());
+    await wait(1200);
+    const reads = () => sent("GET", "processes/exec_1/logs");
+    expect(reads()).toHaveLength(2);
+    expect(screen.getByTestId("run-status")).toHaveTextContent(
+      "Too many outputs are open, trying again…",
+    );
+    expect(screen.getByTestId("run-cancel")).toBeEnabled();
+    await wait(5000);
+    expect(reads()).toHaveLength(2);
+    server.refuseRead = null;
+    server.print(command, "step 2\n");
+    await wait(3000);
+    expect(reads().map(({ from }) => from)).toEqual([undefined, "7", "7"]);
+    expect(output()).toBe("step 1\nstep 2\n");
+    expect(screen.getByTestId("run-status")).toHaveTextContent("Running…");
+  });
+
+  it("keeps Cancel and lists the command when its output can't be read any more", async () => {
+    page();
+    await soon();
+    await run("make all");
+    const [command] = server.commands;
+    await soon(() => server.print(command, "step 1\n"));
+    server.refuseRead = notPassedOn;
+    await soon(() => server.cut());
+    await soon(() => window.dispatchEvent(new Event("online")));
+    expect(screen.getByTestId("run-status")).toHaveTextContent(
+      "Output can't be read",
+    );
+    expect(screen.getByTestId("run-error")).toHaveTextContent(
+      "The output of this command can't be read now. The command may still run: Cancel stops it.",
+    );
+    // What came is still there, and the next command can be started.
+    expect(output()).toBe("step 1\n");
+    expect(screen.getByTestId("run-submit")).toBeInTheDocument();
+    expect(await screen.findByTestId("kept-command")).toHaveTextContent(
+      "$ make all",
+    );
+
+    server.refuseRead = null;
+    server.print(command, "step 2\n");
+    await soon(() => fireEvent.click(screen.getByTestId("kept-command-open")));
+    expect(output()).toBe("step 1\nstep 2\n");
+    expect(screen.queryByTestId("run-submit")).toBeNull();
+    expect(screen.queryByTestId("run-error")).toBeNull();
+  });
+
+  it.each([
+    [
+      "stopped",
+      () => {},
+      "Cancelled",
+      "This command was stopped. Its output can't be read now.",
+    ],
+    [
+      "ended by itself",
+      () => {
+        const { fetch } = server;
+        server.fetch = (url, init) =>
+          url.endsWith("/cancel")
+            ? Promise.resolve(refused(404, "not_found"))
+            : fetch(url, init);
+      },
+      "Ended",
+      "This command does not run any more. Its output can't be read now.",
+    ],
+  ])(
+    "says after Cancel that a command it can't read has %s",
+    async (_how, prepare, status, words) => {
+      server.refuseRead = notPassedOn;
+      prepare();
+      page();
+      await soon();
+      await run("make all");
+      expect(screen.getByTestId("run-status")).toHaveTextContent(
+        "Output can't be read",
+      );
+      await soon(() => fireEvent.click(screen.getByTestId("run-cancel")));
+      expect(screen.getByTestId("run-status")).toHaveTextContent(status);
+      expect(screen.getByTestId("run-error")).toHaveTextContent(words);
+      expect(screen.queryByTestId("run-cancel")).toBeNull();
+    },
+  );
+
+  it("sends a person from the terminal to the list when a line can't be read", async () => {
+    server.refuseRead = notPassedOn;
+    page();
+    await soon();
+    const line = screen.getByTestId("terminal-input");
+    fireEvent.change(line, { target: { value: "make all" } });
+    await soon(() => fireEvent.keyDown(line, { key: "Enter" }));
+    expect(screen.getByTestId("terminal-output")).toHaveTextContent(
+      "The output of this line can't be read now. It may still run: it is in the list of commands below.",
+    );
+    expect(await screen.findByTestId("kept-commands")).toHaveTextContent(
+      "Commands kept here: the last 100, for up to 24 hours",
+    );
+  });
+
   it("shows the output of earlier commands, and how each ended", async () => {
     server.add("old build", {
       state: "exited",
@@ -414,6 +535,33 @@ describe("a command where the server keeps none", () => {
     expect(sent("GET", "processes")).toEqual([]);
     expect(screen.queryByTestId("kept-commands")).toBeNull();
   });
+
+  it.each([
+    ["the runner", (command) => run(command)],
+    [
+      "the terminal",
+      async (command) => {
+        const line = screen.getByTestId("terminal-input");
+        fireEvent.change(line, { target: { value: command } });
+        await soon(() => fireEvent.keyDown(line, { key: "Enter" }));
+      },
+    ],
+  ])(
+    "is streamed where the list of commands is refused, without which it couldn't be found again: %s",
+    async (_where, start) => {
+      server.refuseList = notPassedOn;
+      page();
+      await waitFor(() => expect(sent("GET", "processes")).toHaveLength(1));
+      await soon();
+      await start("make all");
+      await soon(() => server.streamed[0]);
+      expect(server.streamed).toHaveLength(1);
+      expect(sent("POST", "exec").map(({ input }) => input.detached)).toEqual([
+        undefined,
+      ]);
+      expect(asksBeforeLeaving()).toBe(true);
+    },
+  );
 
   it("is streamed when the start is refused after all", async () => {
     server.refuseStart = () =>

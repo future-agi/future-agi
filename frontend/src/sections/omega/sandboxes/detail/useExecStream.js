@@ -15,7 +15,9 @@ import {
   awayExec,
   isExecLive,
   keptExec,
+  mayStillRun,
   startExec,
+  stoppedUnread,
 } from "../lib/execOutput";
 import { silenceWatch, STOP_WAIT_MS } from "../lib/silenceWatch";
 
@@ -70,7 +72,7 @@ export default function useExecStream(sandboxId, { keeps = false } = {}) {
           giveUp("silent");
           return;
         }
-        change(awayExec);
+        change((current) => awayExec(current));
         handle.again();
         silence.heard();
       }, limit);
@@ -78,7 +80,7 @@ export default function useExecStream(sandboxId, { keeps = false } = {}) {
       if (isKept) silence.kept();
       handle = open({
         onAlive: silence.alive,
-        onState: () => change(awayExec),
+        onState: (failure) => change((current) => awayExec(current, failure)),
         onEvent: (event) => {
           silence.heard();
           change((current) => applyExecEvent(current, event));
@@ -149,6 +151,7 @@ export default function useExecStream(sandboxId, { keeps = false } = {}) {
     const { execId } = latest.current;
     if (!execId) return;
     const own = stream.current;
+    const isUnread = mayStillRun(latest.current);
     // Stops waiting later, unless the end comes first.
     const giveUpIn = (ms, why) =>
       setTimeout(() => stream.current === own && own?.giveUp(why), ms);
@@ -157,10 +160,12 @@ export default function useExecStream(sandboxId, { keeps = false } = {}) {
     const stop = giveUpIn(STOP_WAIT_MS, "stop");
     try {
       await api.cancelExec(sandboxId, execId);
+      if (isUnread) setState((now) => stoppedUnread(now, "Cancelled"));
     } catch (error) {
       clearTimeout(stop);
-      if (error?.status === 404) giveUpIn(END_WAIT_MS, "over");
-      else setCancelError(error.message);
+      if (error?.status !== 404) setCancelError(error.message);
+      else if (isUnread) setState((now) => stoppedUnread(now, "Ended"));
+      else giveUpIn(END_WAIT_MS, "over");
     } finally {
       setCancelling(false);
     }

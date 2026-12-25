@@ -14,8 +14,11 @@ export const EXEC_IDLE = Object.freeze({
   error: null,
   // It goes on without this page.
   isKept: false,
-  // Its connection is lost, and the page tries to come back to it.
+  // Its connection is lost, and the page tries to come back to it: "lost", or
+  // "full" while the person reads as many outputs as the server allows.
   isAway: false,
+  // How a command whose output can't be read ("unread") ended after Cancel.
+  stopped: null,
 });
 
 const MAX_CHUNKS = 5000;
@@ -62,11 +65,25 @@ export const keptExec = ({ command, execId }) => ({
   isKept: true,
 });
 
-/** The page lost its connection to a command that goes on. */
-export const awayExec = (state) =>
+/** The page lost its connection to a command that goes on, or got none. */
+export const awayExec = (state, failure) =>
   state.isKept && state.status === "running"
-    ? { ...state, isAway: true }
+    ? { ...state, isAway: failure?.status === 429 ? "full" : "lost" }
     : state;
+
+const UNREAD = {
+  runs: "The output of this command can't be read now. The command may still run: Cancel stops it.",
+  Cancelled: "This command was stopped. Its output can't be read now.",
+  Ended: "This command does not run any more. Its output can't be read now.",
+};
+/** After Cancel for a command whose output can't be read. */
+export const stoppedUnread = (state, stopped) =>
+  state.status === "unread"
+    ? { ...state, stopped, error: UNREAD[stopped] }
+    : state;
+/** It may still run, although the page does not follow it. */
+export const mayStillRun = (state) =>
+  state.status === "unread" && !state.stopped;
 
 /**
  * The words for a start EE refused because of billing (402), and
@@ -127,6 +144,8 @@ export function applyExecEvent(before, event) {
 /** A stream that stopped without an `exit` event. */
 export function applyExecEnd(state, result) {
   if (state.status === "done" || state.status === "failed") return state;
+  if (result?.isUnread)
+    return { ...state, status: "unread", isAway: false, error: UNREAD.runs };
   if (result && result.ok === false) {
     return {
       ...state,
@@ -154,9 +173,12 @@ export function describeOutcome(state) {
   if (state.status === "starting")
     return state.waking ? "Resuming the sandbox…" : "Starting…";
   if (state.isAway && state.status === "running")
-    return "Connection lost, trying again…";
+    return state.isAway === "full"
+      ? "Too many outputs are open, trying again…"
+      : "Connection lost, trying again…";
   if (state.status === "running") return "Running…";
   if (state.status === "closed") return "Stopped watching";
+  if (state.status === "unread") return state.stopped ?? "Output can't be read";
   if (state.status === "failed") return "Failed";
   const outcome = state.outcome;
   if (!outcome) return "";
