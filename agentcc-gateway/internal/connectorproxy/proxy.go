@@ -421,9 +421,10 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, 409, "connector_not_connected")
 		return
 	}
-	// Sent from the headers on: a vendor can act on them and answer before it has the
-	// body, and WroteRequest comes only after the whole of it.
-	sending := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
+	// Sent from the moment there is a connection to the vendor, TLS included. It can
+	// answer before it has the body, or refuse headers that are too long while they
+	// are still being written, and net/http reports neither as written.
+	sending := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }})
 	upstream, err := http.NewRequestWithContext(sending, in.Method, u.String(), strings.NewReader(string(in.Body)))
 	if err != nil {
 		answer(w, 400, "proxy_invalid_request")
