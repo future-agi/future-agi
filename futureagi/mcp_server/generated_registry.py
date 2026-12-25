@@ -13,6 +13,7 @@ from typing import Any
 from jsonschema import Draft7Validator
 from mcp.types import Tool, ToolAnnotations
 
+from mcp_server import verdict_card
 from mcp_server.request_headers import validate_header_mapping
 
 DEFAULT_MANIFEST_PATH = Path(__file__).with_name("catalog") / "tools.generated.json"
@@ -125,6 +126,11 @@ class GeneratedTool:
             description=self.description,
             inputSchema=self.input_schema,
             annotations=ToolAnnotations.model_validate(self.annotations),
+            # Stateless HTTP has no initialize capabilities on later tools/list
+            # requests. Hosts without Apps ignore the optional metadata.
+            _meta={"ui": {"resourceUri": verdict_card.URI}}
+            if self.name == verdict_card.TOOL
+            else None,
         )
 
     def to_discovery_dict(self) -> dict[str, Any]:

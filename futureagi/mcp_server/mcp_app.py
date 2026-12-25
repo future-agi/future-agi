@@ -32,6 +32,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp
 
+from mcp_server import verdict_card
 from mcp_server.api_executor import (
     APIExecutionError,
     MCPRequestContext,
@@ -572,6 +573,17 @@ async def call_generated_tool(name: str, arguments: dict):
         payload = _json_safe(data if isinstance(data, dict) else {"result": data})
         is_error = False
         error_message = ""
+        if name == verdict_card.TOOL:
+            payload = {"summary": verdict_card.summary(payload), **payload}
+            payload["available_tools"] = sorted(
+                (set() if context.support_session else enabled_names)
+                & {
+                    "set_skill_label",
+                    "preview_skill_release_request",
+                    "submit_skill_release_request",
+                    "rollback_skill_label",
+                }
+            )
         result = CallToolResult(
             content=[
                 TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))

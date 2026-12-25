@@ -140,6 +140,51 @@ class RuntimeUsageQuery(RuntimeWindowQuery):
         return attrs
 
 
+class VerdictVersion(serializers.Serializer):
+    version = serializers.IntegerField()
+    version_id = serializers.UUIDField()
+    digest = serializers.CharField()
+
+
+class VerdictRollback(VerdictVersion):
+    event_id = serializers.UUIDField()
+    blocked = serializers.CharField(allow_null=True)
+
+
+class VerdictMetric(serializers.Serializer):
+    metric = serializers.CharField()
+    before = serializers.FloatField(allow_null=True)
+    after = serializers.FloatField(allow_null=True)
+    low_sample = serializers.BooleanField()
+
+
+class VerdictComparison(serializers.Serializer):
+    event_id = serializers.UUIDField()
+    from_version = serializers.IntegerField(allow_null=True)
+    to_version = serializers.IntegerField()
+    moved_at = serializers.DateTimeField()
+    window = serializers.CharField()
+    complete = serializers.BooleanField()
+    verdict = serializers.CharField()
+    truncated = serializers.BooleanField()
+    trigger = serializers.DictField(allow_null=True)
+    agents = serializers.IntegerField()
+    metrics = VerdictMetric(many=True)
+
+
+class SkillReleaseVerdict(_RuntimeFields):
+    skill_id = serializers.UUIDField()
+    name = serializers.CharField()
+    runtime_label = serializers.CharField()
+    protected = serializers.BooleanField()
+    release_revision = serializers.IntegerField()
+    current_version = serializers.IntegerField(allow_null=True)
+    candidate = VerdictVersion(allow_null=True)
+    promotion_blocked = serializers.CharField(allow_null=True)
+    rollback = VerdictRollback(allow_null=True)
+    comparison = VerdictComparison(allow_null=True)
+
+
 class RuntimeComparisonQuery(_RuntimeFields):
     resource_id = serializers.UUIDField()
     kind = serializers.ChoiceField(choices=("skill", "agent_context"), default="skill")

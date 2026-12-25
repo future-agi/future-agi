@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 252
+expected_tool_count: 254
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -1404,6 +1404,19 @@ tools:
     description: 'Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything. A file may be sent as {path, sha256} instead of content when it is unchanged from an earlier version of this skill; SKILL.md must always be sent as content. An unresolvable hash returns 422 file_refs_unresolved listing the paths to resend with content.'
     operation: {method: POST, path: "/model-hub/skills/publish/"}
     access: write
+  - name: get_skill_release_verdict
+    group: skills
+    description: Show the latest label move and its 24-hour regression verdict, with Promote and Rollback actions. Pass the skill UUID as resource_id from list_skills. Defaults to production and the latest published candidate. The verdict measures the current move, not the proposed candidate. Protected labels require review.
+    operation: {method: GET, path: "/model-hub/skills/comparison/"}
+    query_fields: [resource_id, label]
+    access: read
+  - name: rollback_skill_label
+    group: skills
+    description: Undo the latest move after confirmation. Use event_id, expected_version (current version), expected_release_revision and expected_digest (rollback target) from get_skill_release_verdict. Protected labels require the unchanged preview_skill_release_request packet, expected_fingerprint and recipient_ids for review. Send a fresh UUID idempotency_key and reuse it only for identical retries.
+    operation: {method: POST, path: "/model-hub/skills/{skill_id}/labels/{label}/rollback/"}
+    access: destructive
+    idempotency_header: uuid
+    idempotent: true
   - name: set_skill_label
     group: skills
     description: Move a skill label to a published version. Read list_skills first and send expected_release_revision plus expected_version for compare-and-swap; null requires that the label does not exist. Both preconditions and current admin access are mandatory for protected labels, even on a no-op. Optional expected_digest and evidence_run_id bind the reviewed target and shared evidence. Moving production changes what unpinned consumers load. latest is virtual and cannot be assigned.

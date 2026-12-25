@@ -25,6 +25,7 @@ from mcp.types import (
 )
 from pydantic import AnyUrl
 
+from mcp_server import verdict_card
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
 from tfc.utils.base_model import workspace_scope_q
 
@@ -226,6 +227,8 @@ def parse_resource_uri(raw_uri: object) -> tuple[str, dict[str, str]]:
     Returns ``(required_group, target_descriptor)`` or raises ``McpError``.
     """
     uri_text = str(raw_uri or "").strip()
+    if uri_text == verdict_card.URI:
+        return "skills", {"kind": "verdict_card"}
     if not uri_text:
         raise _mcp_error(INVALID_PARAMS, "Resource URI is required.")
     try:
@@ -272,6 +275,14 @@ def build_resource_list(context) -> list[Resource]:
         return []
     _, allowed = allowed_groups_for_context(context)
     resources: list[Resource] = []
+    if "skills" in allowed:
+        resources.append(
+            Resource(
+                name="skill_release",
+                uri=AnyUrl(verdict_card.URI),
+                mimeType=verdict_card.MIME,
+            )
+        )
     if "context" in allowed:
         resources.append(
             Resource(
@@ -357,6 +368,14 @@ def load_resource_contents(
 ) -> list[ReadResourceContents]:
     """Load validated resource contents for ``read_resource``."""
     kind = target["kind"]
+    if kind == "verdict_card":
+        return [
+            ReadResourceContents(
+                content=verdict_card.html(),
+                mime_type=verdict_card.MIME,
+                meta={"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
+            )
+        ]
     if kind == "workspace":
         workspace = context.workspace
         payload: dict[str, Any] = {
