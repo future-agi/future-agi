@@ -838,6 +838,21 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### Checks on an answer run to their end
+
+- A check on an answer runs to its end, within its own time limit, also when the
+  client closes the connection. A stop of the gateway ends the check, and it then
+  counts as failed.
+
+Proof: `TestAnswerChecksRunToTheirEndWhenTheClientLeaves`,
+`TestAnswerChecksEndWithTheRequestsDeadline`,
+`TestAnswerChecks_AClientThatLeavesMakesNoDifference`,
+`TestAnswerChecks_ClientsThatLeaveKeepTheirPlace`,
+`TestAnswerChecks_EndWithTheGatewaysStop`.
+
+**Who notices:** a client that still waits when the gateway stops gets 503
+`guardrail_unavailable` if a check did not finish. **What to do:** nothing.
+
 ### A check that finds nothing leaves the request as it was
 
 - With an organization's check that masks or redacts, a message with only an image
