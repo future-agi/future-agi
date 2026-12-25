@@ -158,8 +158,8 @@ def lift_entries(entries: list[Entry], user) -> None:
     for entry, its in lifted.items():
         data: dict[str, object] = {"ref": entry.ref, "rows": len(its)}
         if entry.pk not in restored:
-            cause = because.get(its[0].digest) or because.get(its[0].bundle_sha256)
-            data["restored"] = cause
+            files = (its[0].digest or "", its[0].bundle_sha256 or "")
+            data["restored"] = because.get(files[0]) or because.get(files[1])
         audit.record(
             "blocklist.lifted",
             target_type="entry",
