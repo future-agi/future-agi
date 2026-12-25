@@ -31,6 +31,7 @@ type Plugin struct {
 	keyHolds    sync.Map           // key id -> *keyHoldState, in-flight pre-flight holds
 	keyHoldSeq  atomic.Uint64
 	keyHoldTTL  time.Duration
+	maxCallTime time.Duration // SetMaxCallTime
 
 	keyReplayEvery  time.Duration // how often queued key charges are sent again
 	keyReplayMu     sync.Mutex    // guards the two below
@@ -240,7 +241,7 @@ func ownProviderKeyOnly(rc *models.RequestContext) bool {
 
 // ProcessRequest holds a managed request on its org's managed credit, and
 // checks a managed key's own balance.
-func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if rc.Flags.AdmissionDryRun != nil {
 		return pipeline.ResultContinue()
 	}
@@ -266,7 +267,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	if ownProviderKeyOnly(rc) {
 		return pipeline.ResultContinue()
 	}
-	return p.checkKeyBalance(rc)
+	return p.checkKeyBalance(ctx, rc)
 }
 
 // ProcessResponse settles or voids a managed request's hold; a request it

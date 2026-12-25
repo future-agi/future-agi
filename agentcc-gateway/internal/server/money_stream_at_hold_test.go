@@ -20,7 +20,7 @@ import (
 
 // A managed stream that was sent upstream and ended before the upstream's
 // usage chunk for a reason that is not its caller's stop (the upstream
-// dropped it, the request's deadline cut it) is charged at its hold, on
+// dropped it, the request's deadline cut it) is charged at its estimate, on
 // /v1/messages as on chat: the visible text misses hidden reasoning and the
 // output not yet delivered. A stream its caller stops is
 // charged on what was received, the visible-text estimate, as before: the
@@ -144,8 +144,8 @@ func atHoldDroppingUpstream(g *managedTestGateway, u *recordingUpstream) *atomic
 }
 
 // A managed stream whose upstream drops the connection after its first
-// text, before its usage, settles at its own hold on both surfaces: one
-// spend at the hold, cost source catalog_max, the dispatch marker, the
+// text, before its usage, settles at its estimate on both surfaces: one
+// spend of that, cost source catalog_max, the dispatch marker, the
 // window once.
 func TestManagedStreamUpstreamDropBeforeUsageSettlesAtHold(t *testing.T) {
 	for _, surface := range managedSurfaces {
@@ -160,13 +160,13 @@ func TestManagedStreamUpstreamDropBeforeUsageSettlesAtHold(t *testing.T) {
 			if g.managed.calls() != 1 {
 				t.Fatalf("upstream calls = %d, want 1", g.managed.calls())
 			}
-			assertSettledAtHold(t, g, probe, held.Load())
+			assertUnansweredCharge(t, g, probe, held.Load(), unansweredCharge(surface))
 		})
 	}
 }
 
 // A managed stream the request's own deadline cuts after its first text,
-// before its usage, is not its caller's stop: it settles at its own hold on
+// before its usage, is not its caller's stop: it settles at its estimate on
 // both surfaces, as an upstream drop does.
 func TestManagedStreamDeadlineCutBeforeUsageSettlesAtHold(t *testing.T) {
 	for _, surface := range managedSurfaces {
@@ -181,7 +181,7 @@ func TestManagedStreamDeadlineCutBeforeUsageSettlesAtHold(t *testing.T) {
 			if g.managed.calls() != 1 {
 				t.Fatalf("upstream calls = %d, want 1", g.managed.calls())
 			}
-			assertSettledAtHold(t, g, probe, held.Load())
+			assertUnansweredCharge(t, g, probe, held.Load(), unansweredCharge(surface))
 		})
 	}
 }
@@ -189,7 +189,7 @@ func TestManagedStreamDeadlineCutBeforeUsageSettlesAtHold(t *testing.T) {
 // A managed stream its caller stops after the first text, before the
 // upstream's usage, is charged on what was received: one
 // spend on the visible-text estimate, below the hold, nothing left held, and
-// no dispatch marker. It is never settled at its hold.
+// no dispatch marker. It is never settled at the call's estimate.
 func TestManagedStreamCallerStopIsChargedOnWhatWasReceived(t *testing.T) {
 	for _, surface := range managedSurfaces {
 		t.Run(surface, func(t *testing.T) {
@@ -236,7 +236,7 @@ func TestManagedStreamCallerStopIsChargedOnWhatWasReceived(t *testing.T) {
 // A managed stream the upstream ended itself keeps its price on both
 // surfaces: the usage it reported (the upstream's charge plus 5%), or, when it
 // sent none, the estimate. Neither is marked as dispatched without usage nor
-// charged at the hold.
+// charged at the estimate.
 func TestManagedStreamEndedByTheUpstreamKeepsItsPrice(t *testing.T) {
 	for _, surface := range managedSurfaces {
 		t.Run(surface+" with usage", func(t *testing.T) {

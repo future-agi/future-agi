@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from datetime import timedelta
+from decimal import Decimal
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
@@ -64,9 +65,15 @@ def _cloud_invoice_loop(monkeypatch, do_work):
     the real engine accepts, so the service's call to it stays checked.
     """
     module = pytest.importorskip("ee.cloud.billing.invoice_generation")
+    from ee.cloud.billing import billing_v2_views
     from ee.cloud.billing.billing_engine import BillingEngine
 
-    from ee.usage.models.usage import Invoice, OrganizationSubscription, PlanChoices
+    from ee.usage.models.usage import (
+        Invoice,
+        OrganizationSubscription,
+        PlanChoices,
+        UsageSummary,
+    )
 
     subscriptions = Mock()
     subscriptions.select_related.return_value.iterator.return_value = iter(
@@ -82,6 +89,17 @@ def _cloud_invoice_loop(monkeypatch, do_work):
     )
     monkeypatch.setattr(
         OrganizationSubscription.objects, "filter", Mock(return_value=subscriptions)
+    )
+    usage = Mock()
+    usage.values_list.return_value.distinct.return_value = []
+    monkeypatch.setattr(UsageSummary.objects, "filter", Mock(return_value=usage))
+    # An organization without a charge is asked once more for usage beside its
+    # contract. An older service does not ask.
+    monkeypatch.setattr(
+        billing_v2_views,
+        "usage_beside_contract_usd",
+        lambda *args, **kwargs: Decimal(0),
+        raising=False,
     )
     invoices = Mock()
     invoices.values_list.return_value = []

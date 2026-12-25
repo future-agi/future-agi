@@ -109,7 +109,7 @@ func (s *Server) callClient(cc *CallContext, serverID string) (dispatchClient, *
 		if errors.As(err, &limited) {
 			return nil, upstreamRateLimitDenial(limited.RetryAfterSec)
 		}
-		slog.Warn("mcp org pool cannot serve the call", "org", pool.OrgID(), "server", serverID, "error", scrubbed(err))
+		slog.Warn("mcp org pool cannot serve the call", "org", pool.OrgID(), "server", serverID, "error", loggedFailure(err))
 		return nil, upstreamUnavailable(serverID)
 	}
 	// The pool checks connection health at acquisition; a lifetime change

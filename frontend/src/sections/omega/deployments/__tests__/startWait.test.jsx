@@ -195,3 +195,156 @@ describe("an agent that is down and that the server starts again", () => {
     );
   });
 });
+
+describe("what the page says around an agent that is down", () => {
+  const failedAs = (action, reason, more = {}) => {
+    const message = `${reason} ${DOWN}`;
+    return {
+      ...waits(DOWN),
+      status: "failed",
+      message,
+      operation: { ...operation, action, status: "failed", message: reason },
+      ...more,
+    };
+  };
+
+  // The server says that it is down only while no copy of it runs.
+  it.each([
+    ["one copy", [{ state: "serving" }], 1],
+    ["two copies", [{ state: "serving" }, { state: "serving" }], 2],
+    ["a copy that rests", [{ state: "serving" }, { state: "stopped" }], 2],
+  ])("says that no call is answered, with %s", async (_, replicas, max) => {
+    open({ ...waits(DOWN), replicas, scale: { min: 1, max } });
+    expect(await screen.findByTestId("hold-notice")).toHaveTextContent(
+      `${DOWN} Until it runs, it answers no calls.`,
+    );
+  });
+
+  it("goes on saying that a pause failed, with the button to try again", async () => {
+    const reason = "Revision 2 could not be paused; it is still running.";
+    open(failedAs("suspend", reason));
+    const notice = await screen.findByTestId("hold-notice");
+    expect(notice).toHaveTextContent("greeter is down");
+    expect(notice).toHaveTextContent(DOWN);
+    expect(notice).toHaveTextContent(
+      `The last pause failed. Reason at that time: ${reason}`,
+    );
+    expect(within(notice).getByTestId("notice-pause")).toBeEnabled();
+    // Said once: the box on the Overview leaves the reason to the notice.
+    expect(screen.getAllByText(/it is still running/)).toHaveLength(1);
+  });
+
+  it("dates the reason of a failed deploy whose old revision went down later", async () => {
+    const reason = "Port 41327 is in use. Revision 2 is still serving.";
+    open(failedAs("deploy", reason));
+    const failure = await screen.findByTestId("deployment-last-failure");
+    expect(failure).toHaveTextContent("Nothing is serving.");
+    expect(failure).toHaveTextContent(`Reason at that time: ${reason}`);
+  });
+
+  it("names the revision that the server keeps trying to start, with nothing live", async () => {
+    open(failedChange(), "/revisions");
+    const rows = await screen.findAllByTestId("revision-row");
+    expect(
+      rows.map((row) => within(row).getByTestId("revision-status").textContent),
+    ).toEqual(["Failed", "Waiting to start"]);
+  });
+
+  it("does not promise an address for the first revision to one that served before", async () => {
+    open({ ...failedChange(), url: null });
+    expect(
+      await screen.findByTestId("deployment-endpoint-url"),
+    ).toHaveTextContent("No URL until it runs again");
+  });
+
+  it("shows the calls that failed when the page is opened while it is down", async () => {
+    const metrics = vi.fn(async () => ({
+      requests: {
+        available: true,
+        calls: 8,
+        server5xx: 6,
+        errorRate: 0.75,
+        p50Ms: 10,
+        p95Ms: 20,
+      },
+    }));
+    renderDeployments(<DeploymentDetailPage />, {
+      api: { ...apiOf(waits(ENDED)), metrics },
+      route: `/dashboard/deployments/${ID}`,
+    });
+    const tiles = await screen.findByTestId("deployment-metrics-grid");
+    expect(
+      await within(tiles).findByText("Failed calls (last hour)"),
+    ).toBeVisible();
+  });
+
+  it.each([
+    ["roll back", "deployment-rollback-btn", 1],
+    ["redeploy", "deployment-redeploy-btn", 2],
+  ])(
+    "does not speak of a serving agent in the question to %s",
+    async (_name, button, next) => {
+      // The record says "live", so the server still offers a second copy.
+      open({
+        ...waits(DOWN),
+        url: "https://greeter.agents.example.com",
+        urlReach: "network",
+        keepTrafficOffer: true,
+        rollbackContinuity: "brief_interruption",
+        scale: { min: 1, max: 2 },
+      });
+      fireEvent.click(await screen.findByTestId(button));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByTestId("switchover-note")).toHaveTextContent(
+        `The agent answers calls again once revision ${next} has started.`,
+      );
+      expect(dialog).not.toHaveTextContent(/is live now|gives no answers/);
+      expect(within(dialog).queryByRole("checkbox")).toBeNull();
+      if (next === 1)
+        expect(dialog).toHaveTextContent("Revision 2 is down now.");
+    },
+  );
+
+  it("promises no answers in the question when all of several copies are down", async () => {
+    open({
+      ...waits(DOWN),
+      url: "https://greeter.agents.example.com",
+      urlReach: "network",
+      // Of the copies as they were recorded.
+      rollbackContinuity: "continuous",
+      replicas: [{ state: "serving" }, { state: "serving" }],
+      scale: { min: 2, max: 2 },
+    });
+    fireEvent.click(await screen.findByTestId("deployment-rollback-btn"));
+    expect(await screen.findByTestId("switchover-note")).toHaveTextContent(
+      /^The agent answers calls again once revision 1 has started\.$/,
+    );
+  });
+
+  it("says in the list too that it comes back by itself, in words on the screen", async () => {
+    renderDeployments(<DeploymentsListPage />, { api: apiOf(waits(DOWN)) });
+    const row = await screen.findByTestId("deployment-row");
+    expect(within(row).getByTestId("starts-again")).toHaveTextContent(
+      "Starts again by itself",
+    );
+  });
+
+  it("is not called running at the end of a deploy while the server starts it again", async () => {
+    renderDeployments(
+      <DeployTracker id={ID} revision={2} onEdit={() => {}} />,
+      {
+        api: apiOf({
+          ...waits("Restarting revision 2."),
+          status: "deploying",
+          operation: { ...operation, action: "restart", status: "deploying" },
+        }),
+      },
+    );
+    expect(await screen.findByText("greeter is restarting")).toBeVisible();
+    const tracker = screen.getByTestId("deploy-tracker");
+    expect(tracker).toHaveTextContent(
+      "Calls may get no answer until it has started again.",
+    );
+    expect(tracker).not.toHaveTextContent(/running on this host|is live/i);
+  });
+});

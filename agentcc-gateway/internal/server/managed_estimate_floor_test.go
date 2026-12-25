@@ -65,7 +65,9 @@ func TestManagedHold_OrgEstimateOfOneHoldsTheFloor(t *testing.T) {
 	fmt.Sscan(out[0]["hold_micros"], &held)
 	// "hi" is 8 input tokens: (8 × $2 + 1024 × $10) per million × 1.05 =
 	// 10,768.8 → 10,769 micros. At the stored 1 it was (16 + 10) × 1.05 → 28.
-	if held != 10_769 {
-		t.Fatalf("held %d micros, want 10769 (1024 output tokens, the floor)", held)
+	// The hold also covers the most tokens
+	// that so short a prompt can count as, up to 700.
+	if held < 10_769 || held > 10_769+1_500 {
+		t.Fatalf("held %d micros, want 10769 and at most 1500 more (1024 output tokens, the floor)", held)
 	}
 }

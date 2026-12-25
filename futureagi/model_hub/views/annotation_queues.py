@@ -193,6 +193,7 @@ from simulate.models.test_execution import CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
 from tfc.routers import primary_required
+from tfc.services.csv_export import sanitize_csv_cell
 from tfc.utils import email_unsubscribe
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -3864,7 +3865,7 @@ def write_queue_export_csv_rows(writer, rows):
     for item_data in rows:
         review = item_data.get("review") or {}
         source_columns = [
-            item_data["source_id"],
+            sanitize_csv_cell(item_data["source_id"]),
             json.dumps(item_data["source"], cls=JSONEncoder),
         ]
         item_columns = [
@@ -3874,11 +3875,11 @@ def write_queue_export_csv_rows(writer, rows):
             item_data["order"],
             review.get("requires_review"),
             review.get("status") or "",
-            review.get("reviewed_by_name") or "",
-            review.get("reviewed_by_email") or "",
+            sanitize_csv_cell(review.get("reviewed_by_name") or ""),
+            sanitize_csv_cell(review.get("reviewed_by_email") or ""),
             review.get("reviewed_by_id") or "",
             review.get("reviewed_at") or "",
-            review.get("notes") or "",
+            sanitize_csv_cell(review.get("notes") or ""),
         ]
         if not item_data["annotations"]:
             writer.writerow(
@@ -3895,15 +3896,21 @@ def write_queue_export_csv_rows(writer, rows):
                 ]
             )
         for ann in item_data["annotations"]:
+            value = ann["value"]
+            value_cell = (
+                sanitize_csv_cell(value)
+                if isinstance(value, str)
+                else _to_cell_str(value)
+            )
             writer.writerow(
                 [
                     *item_columns,
                     ann["label_id"],
-                    ann["label_name"],
-                    _to_cell_str(ann["value"]),
+                    sanitize_csv_cell(ann["label_name"]),
+                    value_cell,
                     ann["score_source"],
-                    ann["notes"] or "",
-                    ann["annotator_name"],
+                    sanitize_csv_cell(ann["notes"] or ""),
+                    sanitize_csv_cell(ann["annotator_name"]),
                     ann["created_at"],
                     *source_columns,
                 ]

@@ -8,6 +8,7 @@ import { Link as RouterLink } from "react-router-dom";
 import Section from "src/components/section";
 
 import { useDeploymentMetrics } from "../api/queries";
+import CallExample from "../components/CallExample";
 import ObserveCard from "../components/ObserveCard";
 import {
   deriveDeploymentStatus,
@@ -163,8 +164,9 @@ export default function DeploymentOverview({
   children,
 }) {
   const status = deriveDeploymentStatus(deployment, healthProbe);
-  const { servingRevision: live, replicas, isLive } = status;
-  const metrics = useDeploymentMetrics(deployment.id, isLive);
+  const { servingRevision: live, replicas, isLive, isWaiting } = status;
+  // One that is down has counted calls too, and the failed ones matter then.
+  const metrics = useDeploymentMetrics(deployment.id, isLive || isWaiting);
   const requests = metrics.data?.requests;
   const liveRecord = (deployment.revisions || []).find(
     (item) => item.revision === live,
@@ -207,6 +209,7 @@ export default function DeploymentOverview({
             This server has none set up for deployments.
           </Typography>
         )}
+      <CallExample deployment={deployment} />
       <ScalingCard deployment={deployment} />
       <ObserveCard deployment={deployment} />
       {children}

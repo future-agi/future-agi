@@ -27,6 +27,7 @@ import {
 import { absoluteTime, isBusy } from "../../lib/format";
 import { isHostOnly } from "../../lib/reach";
 import ActionError from "../actions/ActionError";
+import { useRefreshDeployments } from "../actions/useDeploymentAction";
 
 const A_DAY = 24 * 60 * 60;
 
@@ -54,6 +55,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
   // somebody else may have made one: read it before saying what will happen.
   const detail = useDeployment(id, { refetchOnMount: "always" });
   const now = detail.data ?? deployment;
+  const refresh = useRefreshDeployments();
   const [openedAt] = useState(() => Date.now());
   const read = detail.dataUpdatedAt >= openedAt;
   const [keepOld, setKeepOld] = useState(true);
@@ -74,15 +76,19 @@ export default function NewTokenDialog({ deployment, onClose }) {
       return answer;
     },
     {
-      retry: retryIdempotent,
+      retry: (count, error) => {
+        // The token may be made although the repeat is refused.
+        if (isUncertain(error)) press.current.uncertain = true;
+        return retryIdempotent(count, error);
+      },
       onSuccess: () => {
         // The token is in one reply only. When that reply got lost, a repeat
         // answers without it, and the token held here is the replaced one.
         if (!minted.current) forgetAccessToken(id);
         setResult(minted.current ? "shown" : "lost");
       },
-      onError: (error) => {
-        if (isUncertain(error)) doubtAccessToken(id);
+      onError: () => {
+        if (press.current.uncertain) doubtAccessToken(id);
       },
       onSettled: () => {
         sending.current = false;
@@ -101,7 +107,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
   const canKeep = live && !isHostOnly(now) && read && !cutsOff && !lost;
   // While a press runs and until it is settled, the page says what that press
   // asked for; the deployment changes underneath it.
-  const uncertain = Boolean(rotate.error) && isUncertain(rotate.error);
+  const uncertain = Boolean(rotate.error && press.current?.uncertain);
   const settled = !rotate.isPending && !uncertain;
   const plan = settled
     ? { live, earlier, cutsOff, canKeep, keep: canKeep && keepOld, lost }
@@ -221,7 +227,15 @@ export default function NewTokenDialog({ deployment, onClose }) {
               </Alert>
             )}
             {rotate.error && !uncertain && (
-              <ActionError error={rotate.error} kind="token" onRetry={send} />
+              <ActionError
+                error={rotate.error}
+                kind="token"
+                onRetry={send}
+                onRefresh={async () => {
+                  await refresh();
+                  onClose();
+                }}
+              />
             )}
           </>
         )}

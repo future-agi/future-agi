@@ -23,11 +23,11 @@ import { formatCount } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { LENSES, attributeError, unitTitle } from "./insightsLenses";
 import {
-  SAMPLE_SIZES,
   cleanAttributes,
   editableScope,
   isFixedScope,
   lastScope,
+  sampleSizeOptions,
   scopeDateLabel,
   storedScope,
 } from "./insightsScope";
@@ -249,7 +249,7 @@ export default function EditDrawer({
                 disabled={busy}
                 sx={{ width: 140 }}
               >
-                {SAMPLE_SIZES.map((size) => (
+                {sampleSizeOptions(config.sample_size).map((size) => (
                   <MenuItem key={size} value={size}>
                     {formatCount(size)}
                   </MenuItem>

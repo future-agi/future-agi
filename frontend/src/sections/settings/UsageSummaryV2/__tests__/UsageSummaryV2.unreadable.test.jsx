@@ -74,6 +74,21 @@ describe("UsageSummaryV2 when usage can't be read", () => {
   );
 
   it.each([
+    [["2026-09", "2026-11"], "September 2026, November 2026"],
+    [undefined, null],
+  ])(
+    "names the months that the amounts leave out: %s",
+    async (months, named) => {
+      overview = { ...OVERVIEW, kept_data_not_measured: months };
+      show(<UsageSummaryV2 />);
+      expect(await screen.findByText("Team")).toBeInTheDocument();
+      const notice = screen.queryByText(/^The amounts below don't include/);
+      if (named) expect(notice).toHaveTextContent(`for ${named}: its volume`);
+      else expect(notice).toBeNull();
+    },
+  );
+
+  it.each([
     [UsageChart, "The usage chart couldn't be loaded"],
     [WorkspaceBreakdown, "The workspace breakdown couldn't be loaded"],
   ])("says so for a part of the page", async (Part, title) => {

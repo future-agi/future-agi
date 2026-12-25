@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -63,6 +64,9 @@ type StoredResponse struct {
 	// without Redis: a function cannot be shared between replicas. It captures
 	// its originating provider, never a pooled request context.
 	Refresh func(context.Context) ([]byte, error)
+	// payer is who pays for a pending background response, until TakePayerErr
+	// takes it. Every copy of a record shares it.
+	payer *atomic.Pointer[[]byte]
 }
 
 // Store is a thread-safe response store for the Responses API backed by
@@ -155,6 +159,13 @@ func (s *Store) PutWithRefresh(id, orgID, binding string, body []byte, refresh f
 // Redis the call itself is not kept: the response is marked pending, and any
 // replica makes the call again from providerID and binding.
 func (s *Store) PutWithRefreshErr(id, orgID, binding, providerID string, body []byte, refresh func(context.Context) ([]byte, error)) (bool, error) {
+	return s.PutBackgroundErr(id, orgID, binding, providerID, body, nil, refresh)
+}
+
+// PutBackgroundErr is PutWithRefreshErr with payer, which says who pays for the
+// answer once it is final. It is kept for TakePayerErr only while the response
+// is pending.
+func (s *Store) PutBackgroundErr(id, orgID, binding, providerID string, body, payer []byte, refresh func(context.Context) ([]byte, error)) (bool, error) {
 	now := time.Now()
 	rec := &StoredResponse{
 		ContinuationBinding: binding,
@@ -167,8 +178,15 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding, providerID string, body []
 		ExpiresAt:           now.Add(s.ttl),
 		Refresh:             refresh,
 	}
+	if refresh == nil {
+		payer = nil
+	}
 	if s.redis != nil {
-		return s.redis.put(rec)
+		return s.redis.put(rec, payer)
+	}
+	if payer != nil {
+		rec.payer = new(atomic.Pointer[[]byte])
+		rec.payer.Store(&payer)
 	}
 
 	key := storeKey{orgID: orgID, id: id}
@@ -257,6 +275,28 @@ func (s *Store) ContinuationMetaErr(id, orgID string) (providerID, binding strin
 		return "", "", false, nil
 	}
 	return r.ProviderID, r.ContinuationBinding, true, nil
+}
+
+// TakePayerErr returns the payer that r was put with, to the first call only,
+// whichever replica makes it. Every later call, and one for a response that was
+// deleted or replaced, returns nil.
+func (s *Store) TakePayerErr(r *StoredResponse) ([]byte, error) {
+	if s.redis != nil {
+		return s.redis.takePayer(r)
+	}
+	if r.payer == nil {
+		return nil, nil
+	}
+	s.mu.RLock()
+	current := s.responses[storeKey{orgID: r.OrgID, id: r.ID}]
+	s.mu.RUnlock()
+	if current == nil || current.payer != r.payer {
+		return nil, nil
+	}
+	if payer := r.payer.Swap(nil); payer != nil {
+		return *payer, nil
+	}
+	return nil, nil
 }
 
 // Update replaces only the snapshot that was polled. A concurrent refresh or

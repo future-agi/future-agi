@@ -360,6 +360,15 @@ At startup the gateway probes Redis once via `INFO memory` and `INFO persistence
 
 Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
 
+With Redis, the balance of a prepaid key (`key_type: managed` with `credit_balance`) is kept in Redis. If Redis loses it while the gateway runs, calls on that key get 503 `credit_state_unavailable`, and the gateway logs an error once for the key. A running gateway does not set the balance again, because another gateway may have charged the key since. There are two ways back:
+
+- Restore Redis from a backup. The backup does not have what was spent after it was made. The charges that wait in the memory of the gateways are booked on it.
+- Restart one gateway. The key starts at `credit_balance` again. Earlier spend and the charges that wait in the memory of that gateway are then forgotten. Charges that wait in the other gateways are booked.
+
+A running gateway sets a missing balance in one case only: it got no answer from Redis when it started. When Redis answers and has no balance for the key, the gateway sets it to `credit_balance` and logs the key and the amount.
+
+Every start of a gateway sets a missing balance, also after a crash, during a deploy or when you add a gateway. To keep the earlier spend, restore the backup before a gateway starts.
+
 ### State without Redis
 
 A gateway without Redis keeps uploaded files and stored responses in a folder on disk, so that a restart, also after a crash or a kill, does not lose them:
@@ -382,7 +391,7 @@ state_dir:
 - One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.
 - With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.
 - Files and responses belong to the organization: every key of it can list, read and delete them, whatever its workspace.
-- `DELETE /-/orgs/{org_id}/stored-content` (the admin token) removes one organization's files and responses. It answers 200 with their numbers only when none is left; after another answer, call it again. For an hour the gateway takes no new ones of that organization, or until `POST /-/orgs/{org_id}/stored-content/resume`. `damaged_left` counts the damaged records that do not say whose they are. With Redis it removes the files, and no replica takes new ones; the responses expire within 24 hours.
+- `DELETE /-/orgs/{org_id}/stored-content` (the admin token) removes one organization's files and responses, and its connector triggers with the events that are not delivered yet. It answers 200 with their numbers only when none is left; after another answer, call it again. For an hour the gateway takes no new files and responses of that organization, or until `POST /-/orgs/{org_id}/stored-content/resume`. `damaged_left` counts the damaged records that do not say whose they are. With Redis it removes the files, and no replica takes new ones; the responses expire within 24 hours.
 - That route answers 503 when it cannot remove everything. `state_folder_not_in_use`: the gateway could not use its state folder when it started, or cannot read it. `state_folder_left_behind`: the gateway moved to Redis, and the old folder still holds records of the organization. For these two it removes nothing. `stored_content_left`: a part is removed, or nothing, and the message says why. It names a record that cannot be read, also when that may be another organization's: see to that file first.
 - The app's `hard_erase_organization` command calls that route last. When the gateway does not confirm, the command says why and the organization stays, but the files and responses that the gateway had removed by then are gone, and its people may have to sign in to the MCP server again. Run the command again to finish.
 - To remove one organization's files and responses from a folder that no gateway uses, run this in the folder (Standalone: `/data/gateway`) with the organization's id, and delete the two `unreadable` folders. When the gateway cannot use the folder at all, do this, erase with `--skip-gateway`, and restart the gateway:

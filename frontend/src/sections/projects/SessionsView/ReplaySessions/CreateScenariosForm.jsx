@@ -16,6 +16,7 @@ import PersonaSection from "../../../scenarios/PersonaSection";
 import { CustomAlert } from "../../../../components/CustomAlert/CustomAlert";
 import ExpandableTextField from "src/components/ExpandableTextField/ExpandableTextFiels";
 import { useReplayConfiguration } from "./useReplayConfiguration";
+import { isVoiceReplay } from "./common";
 import CustomTooltip from "src/components/tooltip";
 import { enqueueSnackbar } from "notistack";
 import {
@@ -112,7 +113,7 @@ const AgentDefinitionDetails = () => {
   const { createdReplay } = useReplaySessionsStoreShallow((s) => ({
     createdReplay: s.createdReplay,
   }));
-  const isVoice = createdReplay?.suggestions?.agentType === "voice";
+  const isVoice = isVoiceReplay(createdReplay);
   const agentDefinitionDescription = isVoice
     ? "Agent definition has been created based on the calls you chose"
     : configDescription;
@@ -330,7 +331,7 @@ const AgentDefinitionDetails = () => {
             <FormTextFieldV2
               control={control}
               fieldName="agentDefinition.name"
-              label={`Agent definition (${createdReplay?.suggestions?.agentType === "voice" ? "Voice" : "Chat"})`}
+              label={`Agent definition (${isVoice ? "Voice" : "Chat"})`}
               required
               fullWidth
               size="small"
@@ -385,8 +386,7 @@ const ScenarioDetails = () => {
   const { createdReplay } = useReplaySessionsStoreShallow((s) => ({
     createdReplay: s.createdReplay,
   }));
-  const itemLabel =
-    createdReplay?.suggestions?.agentType === "voice" ? "calls" : "sessions";
+  const itemLabel = isVoiceReplay(createdReplay) ? "calls" : "sessions";
 
   return (
     <StyledBox>

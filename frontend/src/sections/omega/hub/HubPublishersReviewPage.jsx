@@ -62,6 +62,7 @@ function Actions({ publisher }) {
   const [confirming, setConfirming] = useState(null);
   const [bringBack, setBringBack] = useState(true);
   const removed = publisher.removedBySuspension || [];
+  const blocked = publisher.blockedFromComingBack || [];
   const tooLate = publisher.tooLateToBringBack || [];
   const box = CONFIRM[confirming];
   const disabled = !note.trim() || act.isPending;
@@ -175,7 +176,7 @@ function Actions({ publisher }) {
               variant="outlined"
               disabled={disabled}
               onClick={() => {
-                if (!removed.length && !tooLate.length) {
+                if (!removed.length && !blocked.length && !tooLate.length) {
                   run("unsuspend");
                   return;
                 }
@@ -222,6 +223,14 @@ function Actions({ publisher }) {
                 sx={{ mt: 1, overflowWrap: "anywhere" }}
               >
                 {`The suspension lasted more than 90 days, so the files of ${tooLate.length === 1 ? "the entry" : `the ${tooLate.length} entries`} that it removed may be deleted. ${tooLate.length === 1 ? "It stays" : "They stay"} removed: ${named(tooLate)}`}
+              </Typography>
+            )}
+            {confirming === "unsuspend" && blocked.length > 0 && (
+              <Typography
+                typography="s2"
+                sx={{ mt: 1, overflowWrap: "anywhere" }}
+              >
+                {`${blocked.length === 1 ? "One entry stays" : `${blocked.length} entries stay`} removed, because ${blocked.length === 1 ? "its" : "their"} files are on the blocklist: ${named(blocked)}. Lift the block first, or restore ${blocked.length === 1 ? "it on its page" : "each on its page"} later.`}
               </Typography>
             )}
             {confirming === "unsuspend" && removed.length > 0 && (

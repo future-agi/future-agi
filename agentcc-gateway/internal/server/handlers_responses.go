@@ -17,6 +17,7 @@ import (
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
@@ -60,7 +61,14 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var req models.ResponsesRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	err = json.Unmarshal(body, &req)
+	if err == nil { // each value has the right type, also one that is not sent
+		if one := requestview.ResponsesOneKey(body); !bytes.Equal(one, body) {
+			body, req = one, models.ResponsesRequest{}
+			err = json.Unmarshal(body, &req)
+		}
+	}
+	if err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 		return
 	}
@@ -416,9 +424,8 @@ func inspectedResponsesBodyRejection(body []byte) *models.APIError {
 
 // refuseUnpricedBackground is the refusal of a background response paid
 // from prepaid credit, which never pays for what the gateway cannot price: a
-// background response's final usage never passes through this pipeline (it
-// goes on after its stream or its queued answer, and is read back from the
-// provider by read-only polling). The provider calls run it first, after
+// background response's final usage is known only when its answer is read,
+// which may be never (bookBackgroundAnswer). The provider calls run it first, after
 // the pre-plugins: the auth plugin has authenticated the key (a key it
 // refuses gets its 401 or 403, never this 400), key_type is the
 // authenticated key's, and the provider is never called.
@@ -593,6 +600,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
 				backgroundFallback = true
 			}
+			continuation.payer = backgroundPayer(rc)
 		}
 		// A failed response's error is the upstream's text, and a 200 body
 		// that is not a response is the upstream's error: it is stored and
@@ -921,7 +929,7 @@ relay:
 				flusher.Flush()
 			}
 			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) ||
-				(!responsesAPIEvent(ev) && !bytes.HasPrefix(bytes.TrimLeft(ev.Raw, " \t\r\n"), []byte(":"))) {
+				(!responsesAPIEvent(ev) && !keepsAlive(ev)) {
 				sawTerminal = true
 			}
 		}
@@ -1147,8 +1155,13 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 		}
 		// A terminal answer is stored and served only after the output checks
 		// in force for this caller pass it; a refused answer is not stored, so
-		// a later GET refreshes and checks it again.
+		// a later GET refreshes and checks it again. The provider charged for a
+		// refused answer too, so the cost is booked first.
 		if !pending {
+			if err := h.bookBackgroundAnswer(r.Context(), stored, body); err != nil {
+				writeStoreUnavailable(w, "responses", err)
+				return
+			}
 			if apiErr := h.checkRefreshedAnswer(r, orgID, body); apiErr != nil {
 				models.WriteError(w, apiErr)
 				return

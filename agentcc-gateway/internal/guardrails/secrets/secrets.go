@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -324,45 +325,33 @@ func appendMessageText(parts *[]string, m models.Message) {
 }
 
 func appendContentText(parts *[]string, raw json.RawMessage) {
-	if len(raw) == 0 {
-		return
+	models.EachText(raw, func(text string) { appendTextOrJSONStrings(parts, text) })
+	type imagePart struct {
+		Type     string          `json:"type"`
+		ImageURL json.RawMessage `json:"image_url"`
 	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		appendTextOrJSONStrings(parts, s)
-		return
+	var images []imagePart
+	switch trimmed := bytes.TrimSpace(raw); {
+	case bytes.HasPrefix(trimmed, []byte("[")):
+		_ = json.Unmarshal(trimmed, &images) // a part of another shape has no image
+	case bytes.HasPrefix(trimmed, []byte("{")):
+		images = make([]imagePart, 1)
+		_ = json.Unmarshal(trimmed, &images[0])
 	}
-	var contentParts []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &contentParts); err != nil {
-		return
-	}
-	for _, p := range contentParts {
-		var partType string
-		_ = json.Unmarshal(p["type"], &partType)
-		switch partType {
-		case "text":
-			var text string
-			if err := json.Unmarshal(p["text"], &text); err == nil && text != "" {
-				appendTextOrJSONStrings(parts, text)
-			}
-		case "image_url":
-			rawURL := p["image_url"]
-			if len(rawURL) == 0 {
-				continue
-			}
-			var urlStr string
-			if err := json.Unmarshal(rawURL, &urlStr); err == nil {
-				if urlStr != "" {
-					*parts = append(*parts, urlStr)
-				}
-				continue
-			}
-			var imgObj struct {
+	for _, p := range images {
+		if p.Type != "image_url" || len(p.ImageURL) == 0 {
+			continue
+		}
+		var url string
+		if json.Unmarshal(p.ImageURL, &url) != nil {
+			var image struct {
 				URL string `json:"url"`
 			}
-			if err := json.Unmarshal(rawURL, &imgObj); err == nil && imgObj.URL != "" {
-				*parts = append(*parts, imgObj.URL)
-			}
+			_ = json.Unmarshal(p.ImageURL, &image)
+			url = image.URL
+		}
+		if url != "" {
+			*parts = append(*parts, url)
 		}
 	}
 }

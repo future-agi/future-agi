@@ -22,6 +22,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
+// refusedForNow is how the receiver says that it works, and refuses the event
+// until somebody changes something. Its status is one that is tried again, for
+// gateways that do not know this answer.
+const refusedForNow = "dispatch_refused"
+
 type Sender struct{ client *http.Client }
 
 func NewSender() *Sender {
@@ -115,22 +120,15 @@ func (s *Sender) Send(ctx context.Context, destination, subscription, delivery s
 		}
 		return result
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 	if status == 408 || status == 429 || (status >= 500 && status <= 599) {
+		var answer struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &answer) == nil && answer.Error == refusedForNow {
+			return AttemptResult{Retry: true, Soon: true, Code: "receiver_refused"}
+		}
 		return AttemptResult{Retry: true, Code: "receiver_unavailable"}
 	}
 	return AttemptResult{Code: "receiver_refused"}
-}
-
-// NextAttempt calculates the next due time, not a durable retry reservation.
-// Initial dispatch is at start; completed counts the attempts already made.
-func NextAttempt(start time.Time, completed int, now time.Time) (time.Time, bool) {
-	if completed < 1 || completed >= 4 || !now.Before(start.Add(120*time.Second)) {
-		return time.Time{}, false
-	}
-	next := start.Add([]time.Duration{0, time.Second, 5 * time.Second, 30 * time.Second}[completed])
-	if next.Before(now) {
-		next = now
-	}
-	return next, true
 }

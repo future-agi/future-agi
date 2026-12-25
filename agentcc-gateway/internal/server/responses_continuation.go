@@ -34,6 +34,7 @@ type responseContinuation struct {
 	retriever       providers.ResponsesRetriever
 	providerSecrets []string
 	recordID        *sync.Once // a stream's ID is written to Redis once
+	payer           []byte     // who pays for a background answer (backgroundPayer)
 }
 
 // extractPreviousResponseID reads the exact "previous_response_id" JSON field
@@ -273,7 +274,7 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 	backoff := responseStoreInitialBackoff
 	var lastErr error
 	for attempt := 1; attempt <= responseStoreMaxAttempts; attempt++ {
-		_, err := h.responsesStore.PutWithRefreshErr(parsed.ID, ownerOrgID, c.binding, c.providerID, body, refresh)
+		_, err := h.responsesStore.PutBackgroundErr(parsed.ID, ownerOrgID, c.binding, c.providerID, body, c.payer, refresh)
 		if err == nil {
 			return nil
 		}

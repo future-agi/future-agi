@@ -96,11 +96,15 @@ class ReportResolveView(MaintainerView):
             reason=data.get("reason"),
             version=data.get("version"),
         )
+        entry = Entry.objects.select_related("publisher").get(pk=report.entry_id)
         return Response(
             {
                 "id": str(report.pk),
                 "status": report.status,
                 "resolution": report.resolution,
+                # A restore leaves an entry off the Hub that its publisher had unlisted.
+                "entryStatus": entry.status,
+                "publisherDeleted": entry.publisher.erased_at is not None,
             }
         )
 
@@ -117,7 +121,9 @@ class EntryActionView(MaintainerView):
                 user, entry, data.get("category"), data.get("note")
             )
         elif self.hub_action == "restore":
-            entry = moderation.restore_entry(user, entry, data.get("note"))
+            entry = moderation.restore_entry(
+                user, entry, data.get("note"), removed_at=data.get("removedAt")
+            )
         elif self.hub_action == "unrank":
             entry = moderation.unrank(user, entry, data.get("reason"), data.get("note"))
         elif self.hub_action == "rerank":
@@ -310,14 +316,20 @@ class ReviewPublishersView(MaintainerView):
 
     @staticmethod
     def _row(publisher) -> dict:
-        names = [entry.name for entry in moderation.removed_by_suspension(publisher)]
+        removed = moderation.removed_by_suspension(publisher)
+        blocked = blocklist.blocked_besides(removed)
+        names = [
+            (moderation.called(entry, publisher), entry.pk in blocked)
+            for entry in removed
+        ]
         gone = moderation.files_may_be_gone(publisher)
         return {
             **owned(publisher),
             "verificationRequest": publisher.verification_request,
             # What an unsuspend can bring back, and what it no longer can.
-            "removedBySuspension": [] if gone else names,
-            "tooLateToBringBack": names if gone else [],
+            "removedBySuspension": [n for n, off in names if not off and not gone],
+            "blockedFromComingBack": [n for n, off in names if off and not gone],
+            "tooLateToBringBack": [n for n, _ in names if gone],
         }
 
 

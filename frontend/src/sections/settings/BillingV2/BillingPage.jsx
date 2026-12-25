@@ -49,6 +49,7 @@ import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
 import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
+import KeptDataNotMeasured from "../UsageSummaryV2/KeptDataNotMeasured";
 
 // Status badge colors
 const STATUS_CONFIG = {
@@ -940,7 +941,10 @@ export default function BillingPageV2() {
       {/* Current period cost breakdown. Without its amounts neither a plan
           nor a total is named. */}
       {billingData && billingData.amounts_unavailable !== true ? (
-        <CurrentPeriodSummary data={billingData} />
+        <>
+          <KeptDataNotMeasured months={billingData.kept_data_not_measured} />
+          <CurrentPeriodSummary data={billingData} />
+        </>
       ) : (
         <LoadFailedState
           title="Current period couldn't be loaded"

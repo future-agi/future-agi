@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -11,8 +11,11 @@ import { useSnackbar } from "notistack";
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
 import { useDeploymentMutation } from "../../api/queries";
+import { callExample } from "../../lib/callExample";
 import { absoluteTime } from "../../lib/format";
+import { holdOf } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
+import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
   DangerButton,
@@ -275,6 +278,7 @@ AccessKeysCard.propTypes = {
 function EarlierTokenCard({ deployment, canManage }) {
   const { id, name } = deployment;
   const { enqueueSnackbar } = useSnackbar();
+  const reasonId = useId();
   const stop = useDeploymentMutation((api) => api.stopPreviousToken(id), {
     // The card goes away with the token.
     onSuccess: () =>
@@ -289,11 +293,18 @@ function EarlierTokenCard({ deployment, canManage }) {
   const { operation } = deployment;
   const restarting =
     operation?.action === "token_rotation" && operation.status === "deploying";
+  const hold = holdOf(deployment)?.kind;
+  let reason = "";
+  if (hold === "deleting") reason = manageAction(deployment, "delete").reason;
+  else if (restarting)
+    reason =
+      "The agent is restarting with the new token. You can stop this one as soon as the new one works.";
 
   return (
     <SettingsCard
       title="Access token from before"
-      description={`It still works until ${absoluteTime(deployment.previousTokenExpiresAt)}, next to the current one. Stop it earlier once every program uses the current one.`}
+      // No token works while the agent answers no calls.
+      description={`It ${hold ? "is valid" : "still works"} until ${absoluteTime(deployment.previousTokenExpiresAt)}, next to the current one. Stop it earlier once every program uses the current one.`}
       testId="settings-earlier-token"
     >
       {canManage && (
@@ -301,16 +312,21 @@ function EarlierTokenCard({ deployment, canManage }) {
           <DangerButton
             title="Stop the access token from before?"
             description={`Programs that still use it can no longer call ${name}. The current token goes on working.`}
-            disabled={restarting || stop.isPending}
+            disabled={Boolean(reason) || stop.isPending}
+            describedBy={reason ? reasonId : undefined}
             onConfirm={() => stop.mutate()}
             testId="earlier-token-stop"
           >
             Stop it now
           </DangerButton>
-          {restarting ? (
-            <Typography typography="s2" color="text.secondary" sx={{ mt: 1 }}>
-              The agent is restarting with the new token. You can stop this one
-              as soon as the new one works.
+          {reason ? (
+            <Typography
+              id={reasonId}
+              typography="s2"
+              color="text.secondary"
+              sx={{ mt: 1 }}
+            >
+              {reason}
             </Typography>
           ) : null}
         </Box>
@@ -329,12 +345,9 @@ EarlierTokenCard.propTypes = {
 };
 
 function ApiIntegrationsGuideCard({ deployment }) {
-  const base =
-    typeof deployment.url === "string" && /^https?:\/\//i.test(deployment.url)
-      ? deployment.url.replace(/\/+$/, "")
-      : "";
+  const example = callExample(deployment);
 
-  if (!base) {
+  if (!example) {
     return (
       <SettingsCard
         title="API, MCP & A2A endpoints"
@@ -348,21 +361,18 @@ function ApiIntegrationsGuideCard({ deployment }) {
     );
   }
 
-  const curlExample = `curl -X POST "${base}/invoke" -H "Authorization: Bearer <ACCESS_KEY>" -H "Content-Type: application/json" -d '{"input":"Hello"}'`;
-  const mcpUrl = `${base}/mcp`;
-  const a2aCardUrl = `${base}/.well-known/agent.json`;
-  const scrapeUrl = `${base}/metrics`;
-
   return (
     <SettingsCard
       title="API, MCP, A2A & Prometheus scrape"
       description="Authenticate every request with a named access key or the deployment access token."
       testId="settings-api-guides"
     >
-      <CopyableValue label="HTTP invoke example" value={curlExample} />
-      <CopyableValue label="MCP server endpoint" value={mcpUrl} />
-      <CopyableValue label="A2A agent card" value={a2aCardUrl} />
-      <CopyableValue label="Prometheus scrape endpoint" value={scrapeUrl} />
+      <CopyableValue label="Example call" value={example.curl} />
+      <CopyableValue label="MCP server endpoint" value={example.mcp} />
+      {example.cards.map(({ name, url }) => (
+        <CopyableValue key={name} label={`A2A agent card of ${name}`} value={url} />
+      ))}
+      <CopyableValue label="Prometheus scrape endpoint" value={example.metrics} />
     </SettingsCard>
   );
 }
