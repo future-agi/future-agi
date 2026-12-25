@@ -3539,6 +3539,8 @@ export interface AgentRunPageApi {
   /** @minLength 1 */
   previous: string;
   results: AgentRunApi[];
+  /** When the list was read; send it back with the next pages. */
+  as_of: string;
   total_pages?: number;
   current_page?: number;
 }
@@ -5624,8 +5626,12 @@ export interface GatewayProviderStatusApi {
   api_format?: string;
   models?: GatewayProviderStatusApiModelsItem[];
   request_count?: number;
-  avg_latency?: number;
+  avg_latency?: number | null;
   error_rate?: number;
+  /** Your organization's own requests to the provider in the last 5 minutes. */
+  recent_calls?: number;
+  /** How many of recent_calls failed at the provider. */
+  recent_failures?: number;
   /** Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it. */
   pushed?: boolean;
   /**
@@ -6281,6 +6287,12 @@ export interface ManagedCreditAutoReloadApi {
   threshold_usd: number;
   amount_usd: number;
   disabled_reason: string;
+  /** The card the saved authorization names. */
+  payment_method_id: string;
+  /** The most automatic reloads in one UTC day. */
+  daily_count_cap: number;
+  /** The most they add together in one UTC day. */
+  daily_amount_cap_usd: number;
   /** @minLength 1 */
   readonly consent_version?: string;
   /** @minLength 1 */
@@ -6659,6 +6671,11 @@ export interface ManagedCreditAutoReloadRequestApi {
    * @maxLength 64
    */
   consent_version?: string;
+  /**
+   * The saved card shown beside the authorization. The save is refused with 400 payment_method_changed when another card is the default by then. Omitted, a reload that is on keeps its card.
+   * @maxLength 255
+   */
+  payment_method_id?: string;
   /**
    * @minimum 0
    * @maximum 1000000000
@@ -8845,6 +8862,89 @@ export interface VendorConnectResponseApi {
   connect_url: string;
 }
 
+/**
+ * The last time the version was put back into use, null when it never was.
+ */
+export interface OrgConfigActivationApi {
+  at: string;
+  by: string | null;
+  from_version: number | null;
+}
+
+export type OrgConfigVersionApiGuardrails = { [key: string]: unknown };
+
+export type OrgConfigVersionApiRouting = { [key: string]: unknown };
+
+export type OrgConfigVersionApiCache = { [key: string]: unknown };
+
+export type OrgConfigVersionApiRateLimiting = { [key: string]: unknown };
+
+export type OrgConfigVersionApiBudgets = { [key: string]: unknown };
+
+export type OrgConfigVersionApiCostTracking = { [key: string]: unknown };
+
+export type OrgConfigVersionApiIpAcl = { [key: string]: unknown };
+
+export type OrgConfigVersionApiAlerting = { [key: string]: unknown };
+
+export type OrgConfigVersionApiPrivacy = { [key: string]: unknown };
+
+export type OrgConfigVersionApiToolPolicy = { [key: string]: unknown };
+
+export type OrgConfigVersionApiMcp = { [key: string]: unknown };
+
+export type OrgConfigVersionApiA2a = { [key: string]: unknown };
+
+export type OrgConfigVersionApiAudit = { [key: string]: unknown };
+
+export type OrgConfigVersionApiModelDatabase = { [key: string]: unknown };
+
+export type OrgConfigVersionApiModelMap = { [key: string]: unknown };
+
+export type OrgConfigVersionApiManagedModels = { [key: string]: unknown };
+
+export type OrgConfigVersionApiTools = { [key: string]: unknown };
+
+export type OrgConfigVersionApiIdentity = { [key: string]: unknown };
+
+export interface OrgConfigVersionApi {
+  readonly id?: string;
+  readonly organization?: string;
+  readonly version?: number;
+  guardrails?: OrgConfigVersionApiGuardrails;
+  routing?: OrgConfigVersionApiRouting;
+  cache?: OrgConfigVersionApiCache;
+  rate_limiting?: OrgConfigVersionApiRateLimiting;
+  budgets?: OrgConfigVersionApiBudgets;
+  cost_tracking?: OrgConfigVersionApiCostTracking;
+  ip_acl?: OrgConfigVersionApiIpAcl;
+  alerting?: OrgConfigVersionApiAlerting;
+  privacy?: OrgConfigVersionApiPrivacy;
+  tool_policy?: OrgConfigVersionApiToolPolicy;
+  mcp?: OrgConfigVersionApiMcp;
+  a2a?: OrgConfigVersionApiA2a;
+  audit?: OrgConfigVersionApiAudit;
+  model_database?: OrgConfigVersionApiModelDatabase;
+  model_map?: OrgConfigVersionApiModelMap;
+  managed_models?: OrgConfigVersionApiManagedModels;
+  tools?: OrgConfigVersionApiTools;
+  identity?: OrgConfigVersionApiIdentity;
+  readonly is_active?: boolean;
+  readonly created_by?: string;
+  change_description?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly created_by_name?: string | null;
+  last_activation?: OrgConfigActivationApi | null;
+}
+
+export interface OrgConfigListResponseApi {
+  status: boolean;
+  result: OrgConfigVersionApi[];
+  /** The before_version of the next page. Sent only with limit, while older versions remain. */
+  next_before_version?: number;
+}
+
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
 
 export type AgentccOrgConfigApiRouting = { [key: string]: unknown };
@@ -8908,13 +9008,6 @@ export interface AgentccOrgConfigApi {
   change_description?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
-}
-
-export interface OrgConfigListResponseApi {
-  status: boolean;
-  result: AgentccOrgConfigApi[];
-  /** The before_version of the next page. Sent only with limit, while older versions remain. */
-  next_before_version?: number;
 }
 
 export type OrgConfigBulkItemApiProviders = {
@@ -97123,11 +97216,21 @@ export type AgentccAgentRunsListParams = {
    */
   limit?: number;
   /**
-   * Start of the period; 7 days before its end by default.
+   * The list as it was stored at this time; now by default. Send the as_of of the first answer with the next pages: a run that goes on working then keeps its place in the list.
+   */
+  as_of?: string;
+  /**
+   * Length of the period up to its end, without a started_after.
+   * @minimum 1
+   * @maximum 3650
+   */
+  days?: number;
+  /**
+   * Start of the period.
    */
   started_after?: string;
   /**
-   * End of the period; now by default.
+   * End of the period; as_of by default.
    */
   started_before?: string;
   /**
@@ -102917,6 +103020,8 @@ export type OmegaHubV1ReviewEntriesRerankCreateBody = {
 
 export type OmegaHubV1ReviewEntriesRestoreCreateBody = {
   note: string;
+  /** The time in the tombstone the maintainer read; 409 when the entry has changed since */
+  removedAt?: string;
 };
 
 export type OmegaHubV1ReviewEntriesUnrankCreateBodyReason =

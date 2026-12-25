@@ -5727,19 +5727,34 @@ export const AgentccAgentKeysGrantsDeleteParams = zod.object({
  * Runs with a request in the period, added up over that period.
  */
 
+export const agentccAgentRunsListQueryDaysDefault = 7;
+export const agentccAgentRunsListQueryDaysMax = 3650;
+
 export const agentccAgentRunsListQueryOrderingDefault = `-last_request_at`;
 
 export const AgentccAgentRunsListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).optional().describe("Runs per page."),
+  as_of: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "The list as it was stored at this time; now by default. Send the as_of of the first answer with the next pages: a run that goes on working then keeps its place in the list.",
+    ),
+  days: zod
+    .number()
+    .min(1)
+    .max(agentccAgentRunsListQueryDaysMax)
+    .default(agentccAgentRunsListQueryDaysDefault)
+    .describe("Length of the period up to its end, without a started_after."),
   started_after: zod.iso
     .datetime({ offset: true })
     .optional()
-    .describe("Start of the period; 7 days before its end by default."),
+    .describe("Start of the period."),
   started_before: zod.iso
     .datetime({ offset: true })
     .optional()
-    .describe("End of the period; now by default."),
+    .describe("End of the period; as_of by default."),
   search: zod
     .string()
     .optional()
@@ -5800,6 +5815,9 @@ export const AgentccAgentRunsListResponse = zod.object({
       models: zod.array(zod.string().min(1)),
     }),
   ),
+  as_of: zod.iso
+    .datetime({ offset: true })
+    .describe("When the list was read; send it back with the next pages."),
   total_pages: zod.number().optional(),
   current_page: zod.number().optional(),
 });
@@ -9560,8 +9578,27 @@ export const AgentccGatewaysProvidersResponse = zod.object({
           ),
         models: zod.array(zod.looseObject({})).optional(),
         request_count: zod.number().optional(),
-        avg_latency: zod.number().optional(),
+        avg_latency: zod
+          .union([
+            zod
+              .number()
+              .describe(
+                "In milliseconds; null when none of the requests reached the provider.",
+              ),
+            zod.null(),
+          ])
+          .optional(),
         error_rate: zod.number().optional(),
+        recent_calls: zod
+          .number()
+          .optional()
+          .describe(
+            "Your organization's own requests to the provider in the last 5 minutes.",
+          ),
+        recent_failures: zod
+          .number()
+          .optional()
+          .describe("How many of recent_calls failed at the provider."),
         pushed: zod
           .boolean()
           .optional()
@@ -11025,6 +11062,15 @@ export const AgentccManagedCreditsListResponse = zod.object({
       threshold_usd: zod.number(),
       amount_usd: zod.number(),
       disabled_reason: zod.string(),
+      payment_method_id: zod
+        .string()
+        .describe("The card the saved authorization names."),
+      daily_count_cap: zod
+        .number()
+        .describe("The most automatic reloads in one UTC day."),
+      daily_amount_cap_usd: zod
+        .number()
+        .describe("The most they add together in one UTC day."),
       consent_version: zod.string().min(1).optional(),
       consent_terms: zod.string().min(1).optional(),
     }),
@@ -11561,6 +11607,15 @@ export const AgentccManagedCreditsSettingsListResponse = zod.object({
       threshold_usd: zod.number(),
       amount_usd: zod.number(),
       disabled_reason: zod.string(),
+      payment_method_id: zod
+        .string()
+        .describe("The card the saved authorization names."),
+      daily_count_cap: zod
+        .number()
+        .describe("The most automatic reloads in one UTC day."),
+      daily_amount_cap_usd: zod
+        .number()
+        .describe("The most they add together in one UTC day."),
       consent_version: zod.string().min(1).optional(),
       consent_terms: zod.string().min(1).optional(),
     }),
@@ -11576,6 +11631,8 @@ export const agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMin = 
 export const agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMax = 1000000000;
 
 export const agentccManagedCreditsSettingsUpdateBodyAutoReloadConsentVersionMax = 64;
+
+export const agentccManagedCreditsSettingsUpdateBodyAutoReloadPaymentMethodIdMax = 255;
 
 export const agentccManagedCreditsSettingsUpdateBodyAutoReloadThresholdUsdMin = 0;
 export const agentccManagedCreditsSettingsUpdateBodyAutoReloadThresholdUsdMax = 1000000000;
@@ -11605,6 +11662,13 @@ export const AgentccManagedCreditsSettingsUpdateBody = zod.object({
       .optional()
       .describe(
         "Send exactly auto-reload-v1 after acknowledging: I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits. These charges may occur without me being present. I can stop future auto-reloads by disabling auto-reload in my credit settings; a payment already initiated may still complete. Required on EVERY enabled settings save, including changes to amount or threshold; omitted when disabling. Missing consent returns 400 auto_reload_consent_required; a stale version returns 400 auto_reload_consent_outdated. No default is assumed.",
+      ),
+    payment_method_id: zod
+      .string()
+      .max(agentccManagedCreditsSettingsUpdateBodyAutoReloadPaymentMethodIdMax)
+      .optional()
+      .describe(
+        "The saved card shown beside the authorization. The save is refused with 400 payment_method_changed when another card is the default by then. Omitted, a reload that is on keeps its card.",
       ),
     threshold_usd: zod
       .number()
@@ -11640,6 +11704,15 @@ export const AgentccManagedCreditsSettingsUpdateResponse = zod.object({
       threshold_usd: zod.number(),
       amount_usd: zod.number(),
       disabled_reason: zod.string(),
+      payment_method_id: zod
+        .string()
+        .describe("The card the saved authorization names."),
+      daily_count_cap: zod
+        .number()
+        .describe("The most automatic reloads in one UTC day."),
+      daily_amount_cap_usd: zod
+        .number()
+        .describe("The most they add together in one UTC day."),
       consent_version: zod.string().min(1).optional(),
       consent_terms: zod.string().min(1).optional(),
     }),
@@ -14199,6 +14272,42 @@ export const AgentccOrgConfigsListResponse = zod.object({
       change_description: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
+      created_by_name: zod
+        .union([
+          zod
+            .string()
+            .min(1)
+            .describe(
+              "Who saved the version, by the same rule as last_activation.by.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
+      last_activation: zod
+        .union([
+          zod
+            .object({
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.union([
+                zod
+                  .string()
+                  .min(1)
+                  .describe(
+                    "The person's name, or the email of an account without one. Null for readers who are no Owner or Admin, and when the account no longer exists.",
+                  ),
+                zod.null(),
+              ]),
+              from_version: zod.union([
+                zod.number().describe("The version that was in use before."),
+                zod.null(),
+              ]),
+            })
+            .describe(
+              "The last time the version was put back into use, null when it never was.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
     }),
   ),
   next_before_version: zod
@@ -84568,6 +84677,12 @@ export const OmegaHubV1ReviewEntriesRestoreCreateParams = zod.object({
 
 export const OmegaHubV1ReviewEntriesRestoreCreateBody = zod.object({
   note: zod.string(),
+  removedAt: zod
+    .string()
+    .optional()
+    .describe(
+      "The time in the tombstone the maintainer read; 409 when the entry has changed since",
+    ),
 });
 
 export const OmegaHubV1ReviewEntriesUnrankCreateParams = zod.object({

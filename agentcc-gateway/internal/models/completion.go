@@ -1,6 +1,9 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // CompletionRequest represents an OpenAI-compatible legacy text completion request.
 // This is the /v1/completions format (prompt-based, not message-based).
@@ -41,14 +44,7 @@ func (r *CompletionRequest) PromptString() string {
 	// Try string array — join with newlines.
 	var arr []string
 	if err := json.Unmarshal(r.Prompt, &arr); err == nil {
-		result := ""
-		for i, p := range arr {
-			if i > 0 {
-				result += "\n"
-			}
-			result += p
-		}
-		return result
+		return strings.Join(arr, "\n")
 	}
 
 	return string(r.Prompt)

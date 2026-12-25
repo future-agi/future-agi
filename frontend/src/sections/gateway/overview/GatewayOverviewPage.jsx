@@ -756,7 +756,9 @@ export default function GatewayOverviewPage() {
                       ? "Runs on Future AGI credits; each request uses your credit balance."
                       : choice.health === "healthy"
                         ? "Provider measured healthy over recent requests; this is not a model compatibility test."
-                        : `${choice.healthLabel}; health is unmeasured.`}{" "}
+                        : choice.health === "degraded"
+                          ? "Some recent requests to this provider failed."
+                          : `${choice.healthLabel}; health is unmeasured.`}{" "}
                     {choice.compatibility === "unverified"
                       ? "Chat-shaped example; compatibility is unverified. Check the model's API requirements before running."
                       : "Chat support is reported by the model metadata; this example has not been tested."}

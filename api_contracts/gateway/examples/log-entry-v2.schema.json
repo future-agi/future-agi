@@ -55,6 +55,10 @@
     "guardrail_triggered": { "type": "boolean" },
     "guardrail_results": {},
     "cost": { "type": "number", "description": "Billed cost in USD." },
+    "settles_request": {
+      "type": "boolean",
+      "description": "The entry is the late usage and cost of the request logged under the same request_id (a background response whose answer was read), not one more request."
+    },
     "auth_key_id": { "type": "string" },
     "request_origin": {
       "const": "fa_internal_service",
