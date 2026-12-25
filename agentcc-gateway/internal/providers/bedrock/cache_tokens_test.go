@@ -81,6 +81,15 @@ func TestBedrockConverseCacheTokens(t *testing.T) {
 	}
 	check(chunk.Usage)
 
+	// Another lifetime than five minutes or an hour is told as a write and no more.
+	var half converseUsage
+	if err := json.Unmarshal([]byte(`{"inputTokens":10,"cacheWriteInputTokens":30,"outputTokens":5,"cacheDetails":[{"ttl":"30m","inputTokens":30}]}`), &half); err != nil {
+		t.Fatal(err)
+	}
+	if u := half.toUsage(); u.PromptTokens != 40 || u.PromptDetails.CacheWriteTokens != 30 || u.CacheCreation != nil {
+		t.Errorf("usage with a write for 30 minutes = %+v, lifetimes %+v", u, u.CacheCreation)
+	}
+
 	// Without a cache nothing is said about one.
 	var plain converseUsage
 	if err := json.Unmarshal([]byte(`{"inputTokens":10,"outputTokens":5,"totalTokens":15}`), &plain); err != nil {

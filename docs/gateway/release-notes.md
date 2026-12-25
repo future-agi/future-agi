@@ -945,9 +945,9 @@ To send a chat request without a fallback, add the header
   although Amazon bills them. They are now counted in the prompt tokens and told
   apart: reads at the price for cache reads, writes at the price for cache
   writes, one-hour writes included.
-- Who notices: calls through an inference profile (`us.…`, `eu.…`, an ARN) to
-  models that cache long prompts by themselves, such as OpenAI's models on
-  Bedrock. Claude caches only what is marked for it, and the gateway sends no
+- Who notices: calls to models on Bedrock that are not Claude's, with or without a
+  region in front of the name, when they cache long prompts by themselves, as
+  OpenAI's models there do. Claude caches only what is marked for it, and the gateway sends no
   marks over Converse yet; Amazon Nova does not report its own caching. The
   InvokeModel route was right before. Past calls are not charged again.
 - Cohere's `cached_tokens` are told as `cached_tokens` of the prompt. They cost

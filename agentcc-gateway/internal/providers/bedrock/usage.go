@@ -13,13 +13,15 @@ func (u *converseUsage) toUsage() *models.Usage {
 	usage.PromptDetails.CachedTokens = read
 	usage.PromptDetails.CacheWriteTokens = write
 	for _, kept := range u.CacheDetails {
+		if kept.TTL != "5m" && kept.TTL != "1h" {
+			continue // cache_creation has no field for another lifetime (OpenAI's: 30m)
+		}
 		if usage.CacheCreation == nil {
 			usage.CacheCreation = &models.CacheCreation{}
 		}
-		switch kept.TTL {
-		case "1h":
+		if kept.TTL == "1h" {
 			usage.CacheCreation.OneHourTokens += max(0, kept.InputTokens)
-		default:
+		} else {
 			usage.CacheCreation.FiveMinuteTokens += max(0, kept.InputTokens)
 		}
 	}
