@@ -2497,6 +2497,20 @@ first email comes when the balance is below the default level.
 **What to do:** nothing, or choose another level. A self-hosted install needs
 email delivery set up.
 
+### Google's SDK works without naming the API version
+
+- A call of Google's API is also served under `/v1`: `POST
+  /v1/models/<model>:generateContent`, `:streamGenerateContent`, `:countTokens`
+  and `:embedContent`, with the key where Google's SDKs send it. The `google-genai`
+  SDK from version 3 asks for `v1` when its user names no version. Before, such a
+  call was answered 401 "No API key was sent", also with a key.
+- `/v1beta` stays as it is, and so do the OpenAI routes under `/v1/models`.
+
+**Who notices:** programs on `google-genai` 3 that set only the address of the
+gateway. **What to do:** nothing; `api_version="v1beta"` is no longer needed.
+
+Proof: `TestGoogleSDKWithoutAVersionIsServed`.
+
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 
 - A metadata name longer than 64 characters, or a value larger than 8 KiB,
