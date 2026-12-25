@@ -7,7 +7,6 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
-import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import CallDetailsBar from "../CallDetailsBar";
 
@@ -348,7 +347,7 @@ describe("CallDetailsBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "tag name" }));
 
     await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
-    expect(axios.patch).toHaveBeenCalledWith(
+    expect(mocks.patch).toHaveBeenCalledWith(
       apiPath("/tracer/trace/{id}/tags/", { id: "t1" }),
       {
         tags: [tagA, tagB, { name: "C", color: "#999" }],
