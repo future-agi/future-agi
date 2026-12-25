@@ -585,6 +585,35 @@ def test_a_fall_saved_before_it_was_judged_among_the_topics_is_judged_again(
     assert judged == []
 
 
+@pytest.mark.parametrize("beside", [True, False])
+def test_the_look_up_is_told_once_a_saved_change_is_none(
+    auth_client,
+    observe_project,
+    subject,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+    beside,
+):
+    """An answer it keeps would go on naming a change that is none."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    _seeded(observe_project, subject, now, [(10, 79, 21), (3, 90, 14)])
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    saved, _ = _explained(row, monkeypatch)
+    explanations.save(str(row.pk))
+    del saved["change"]["among"]
+    WhyExplanation._base_manager.filter(pk=row.pk).update(result=saved)
+    row.refresh_from_db()
+    if beside:
+        _beside(observe_project, now)
+    told = []
+    monkeypatch.setattr(lookup, "saved_changed", told.append)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert explanations.judge_again(row, now) is beside
+
+    assert told == ([observe_project.pk] if beside else [])
+
+
 def test_a_real_fall_saved_before_keeps_what_it_said(
     auth_client, observe_project, subject, monkeypatch
 ):

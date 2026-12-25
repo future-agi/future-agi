@@ -2501,6 +2501,10 @@ def judge_again(explanation: WhyExplanation, now: datetime) -> bool:
     explanation.result = fresh
     for name, value in fields.items():
         setattr(explanation, name, value)
+    if not found["moved"]:
+        from tracer.services.why import lookup
+
+        transaction.on_commit(lambda: lookup.saved_changed(explanation.project_id))
     return not found["moved"]
 
 
