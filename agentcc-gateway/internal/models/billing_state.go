@@ -1,6 +1,9 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Billing modes (rc.Billing.Mode and log-entry-v2 billing_mode).
 const (
@@ -107,6 +110,8 @@ type BillingState struct {
 	KeyHoldID      string `json:"-"`
 	KeyHoldMicros  int64  `json:"-"`
 	KeyHoldInRedis bool   `json:"-"`
+	// KeyHoldUntil is when Redis gives the hold back by itself.
+	KeyHoldUntil time.Time `json:"-"`
 }
 
 // EndpointRef is one endpoint in a managed request's endpoint set.
