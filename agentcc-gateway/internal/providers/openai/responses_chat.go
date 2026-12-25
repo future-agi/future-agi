@@ -237,6 +237,31 @@ func (o OverResponses) Drops(req *models.ChatCompletionRequest) []string {
 	return drops
 }
 
+// carriedExtras are the chat fields without one of their own in the request type that
+// responsesRequestFor carries, and stream_options, which every stream has here.
+var carriedExtras = map[string]bool{
+	"reasoning_effort": true, "parallel_tool_calls": true, "store": true, "verbosity": true, "metadata": true, "moderation": true,
+	"safety_identifier": true, "prompt_cache_key": true, "prompt_cache_retention": true, "prompt_cache_options": true, "stream_options": true,
+}
+
+// minOutputTokens is the lowest output limit that the Responses API takes.
+const minOutputTokens = 16
+
+// TakesAll reports whether the Responses API takes req as it is: no setting of it is left
+// out, and nothing is refused.
+func (o OverResponses) TakesAll(req *models.ChatCompletionRequest) bool {
+	if len(models.ResponsesOmittedParams(req)) > 0 || len(req.Modalities) > 0 || req.Audio != nil {
+		return false
+	}
+	for name := range req.Extra {
+		if !carriedExtras[name] {
+			return false
+		}
+	}
+	out, apiErr := responsesRequestFor(req, req.Stream, o.Model(req.Model), o.Route)
+	return apiErr == nil && (out.MaxOutputTokens == nil || *out.MaxOutputTokens >= minOutputTokens)
+}
+
 // ── request ────────────────────────────────────────────────────────────────
 
 type responsesRequest struct {
@@ -394,6 +419,11 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 			return nil, unsupportedToolOverResponses("a non-function tool")
 		}
 		out.Tools = append(out.Tools, responsesChatTool(t))
+	}
+	// Without tools a request comes here for its model alone. Its older functions field is
+	// no less a set of tools, and must not get lost.
+	if older, _ := req.OfferedTools(); len(req.Tools) == 0 && len(older) > 0 {
+		return nil, unsupportedToolOverResponses(`the older "functions" field; send them as tools`)
 	}
 	choice, err := responsesToolChoice(req.ToolChoice)
 	if err != nil {

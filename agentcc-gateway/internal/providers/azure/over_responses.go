@@ -87,7 +87,15 @@ func (l *learnedRoutes) route(deployment string) openai.ToolRoute {
 // goesOverResponses reports whether req goes over the Responses API at once.
 func (p *Provider) goesOverResponses(req *models.ChatCompletionRequest) bool {
 	deployment := resolveDeployment(req.Model)
-	return p.tools.route(deployment).Refuses(req) && !p.tools.get(deployment).noResponses
+	seen := p.tools.get(deployment)
+	if seen.noResponses || !p.tools.route(deployment).Refuses(req) {
+		return false
+	}
+	// A deployment with the name of such a model can have another one behind it, which
+	// chat completions do serve. Until a refusal has shown the model, a request that would lose something
+	// on the way is tried there first.
+	onlyTheName := openai.AzureToolRoute(deployment) == openai.NotOnChat && seen.route != openai.NotOnChat
+	return !onlyTheName || p.overResponses(nil).TakesAll(req)
 }
 
 // ChatCompletion sends a non-streaming chat completion request.
