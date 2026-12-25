@@ -200,7 +200,11 @@ export function CopyableValue({ label, value, testId, secret = false }) {
         ) : null}
         <Typography
           typography="s2"
-          sx={{ fontFamily: MONO_FONT, overflowWrap: "anywhere" }}
+          sx={{
+            fontFamily: MONO_FONT,
+            overflowWrap: "anywhere",
+            whiteSpace: "pre-wrap",
+          }}
         >
           {value}
         </Typography>
