@@ -19,8 +19,8 @@ func captureDefaultSlog(t *testing.T) *bytes.Buffer {
 }
 
 func TestLoad_AuthEnabledByDefaultWithStartupWarning(t *testing.T) {
-	t.Setenv("AGENTCC_AUTH_ENABLED", "")
-	t.Setenv(EnvInternalAPIKey, "")
+	unsetEnv(t, adminTokenEnv...)
+	unsetEnv(t, "AGENTCC_AUTH_ENABLED", EnvInternalAPIKey, EnvDeploymentProfile)
 	buf := captureDefaultSlog(t)
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -41,8 +41,8 @@ func TestLoad_AuthEnabledByDefaultWithStartupWarning(t *testing.T) {
 }
 
 func TestLoad_ExplicitAuthDisabledHonoredWithoutDefaultWarning(t *testing.T) {
-	t.Setenv("AGENTCC_AUTH_ENABLED", "")
-	t.Setenv(EnvInternalAPIKey, "")
+	unsetEnv(t, adminTokenEnv...)
+	unsetEnv(t, "AGENTCC_AUTH_ENABLED", EnvInternalAPIKey, EnvDeploymentProfile)
 	buf := captureDefaultSlog(t)
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -63,8 +63,9 @@ func TestLoad_ExplicitAuthDisabledHonoredWithoutDefaultWarning(t *testing.T) {
 }
 
 func TestLoad_EnvAuthDisabledHonoredWithoutDefaultWarning(t *testing.T) {
+	unsetEnv(t, adminTokenEnv...)
+	unsetEnv(t, EnvInternalAPIKey, EnvDeploymentProfile)
 	t.Setenv("AGENTCC_AUTH_ENABLED", "false")
-	t.Setenv(EnvInternalAPIKey, "")
 	buf := captureDefaultSlog(t)
 
 	cfg, err := Load("")
@@ -80,8 +81,8 @@ func TestLoad_EnvAuthDisabledHonoredWithoutDefaultWarning(t *testing.T) {
 }
 
 func TestLoad_ExplicitAuthEnabledEmitsNoDefaultWarning(t *testing.T) {
-	t.Setenv("AGENTCC_AUTH_ENABLED", "")
-	t.Setenv(EnvInternalAPIKey, "")
+	unsetEnv(t, adminTokenEnv...)
+	unsetEnv(t, "AGENTCC_AUTH_ENABLED", EnvInternalAPIKey, EnvDeploymentProfile)
 	buf := captureDefaultSlog(t)
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -102,6 +103,8 @@ func TestLoad_ExplicitAuthEnabledEmitsNoDefaultWarning(t *testing.T) {
 }
 
 func TestLoad_InternalKeyStillOverridesEnvAuthDisabled(t *testing.T) {
+	unsetEnv(t, adminTokenEnv...)
+	unsetEnv(t, EnvDeploymentProfile)
 	t.Setenv("AGENTCC_AUTH_ENABLED", "false")
 	t.Setenv(EnvInternalAPIKey, "test-internal-key")
 
