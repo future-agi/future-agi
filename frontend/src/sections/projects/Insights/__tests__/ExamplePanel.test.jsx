@@ -170,6 +170,19 @@ describe("ExamplePanel", () => {
     expect(screen.queryByText(said, { exact: false })).toBeNull();
   });
 
+  it("says that messages lost their line breaks and indentation", () => {
+    const said =
+      "Each message is shown on one line, without its line breaks and indentation.";
+    const code = "[Turn 1] User: Fix it.\nAssistant: for i in x: print(i)";
+    const shown = renderPanel(unit({ content: code }));
+    expect(screen.getByText(said)).toBeInTheDocument();
+    shown.unmount();
+    // With no conversation kept there is nothing it is said of.
+    renderPanel(unit({ content: "", excerpt: "Fix it." }));
+    expect(screen.getByText("Fix it.")).toBeInTheDocument();
+    expect(screen.queryByText(said)).toBeNull();
+  });
+
   it("says nothing is highlighted when no quote is found in the content", () => {
     renderPanel(
       unit({

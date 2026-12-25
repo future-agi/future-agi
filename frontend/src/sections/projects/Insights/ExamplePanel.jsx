@@ -656,6 +656,16 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                       </Typography>
                     )}
                   </Stack>
+                  {/* As the analysis read it: code looks unindented here
+                      however the agent wrote it. */}
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: "block", mb: 0.75 }}
+                  >
+                    Each message is shown on one line, without its line breaks
+                    and indentation.
+                  </Typography>
                   <HighlightedContent
                     content={content}
                     evidence={quotes}

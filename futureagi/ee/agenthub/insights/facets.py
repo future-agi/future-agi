@@ -140,7 +140,11 @@ CONTENT_NOTES = (
     "mark what this analysis left out or could not see. The user and the "
     "agent had all of it, so a note never means that the agent stopped, "
     "was cut off, skipped something or gave too little: don't judge, count "
-    "or mention what is behind one. "
+    "or mention what is behind one. The same goes for line breaks and "
+    "indentation: each message is shown on one line, however it was laid out. "
+    "Say nothing of either, for or against the agent: never that code lacks "
+    "indentation, nor that items are on one line, run together or lack lines of "
+    "their own. Marks such as ``` or numbering are shown as written. "
 )
 
 

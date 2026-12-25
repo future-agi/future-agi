@@ -389,7 +389,8 @@ def write_summary(
         '"reason": "why this example matters, one line"}}]}}. '
         "Lead with the biggest or most actionable finding. Be specific: name the task, tool, "
         "policy or behaviour, never 'some users had issues'. The quotes are copied from the "
-        "conversations: claim only what the examples show."
+        "conversations, on one line: claim only what the examples show, and nothing of "
+        "line breaks or indentation."
     )
     raw = chat_json(
         _SYSTEM, prompt, tier=THINKING, max_tokens=2200, temperature=0.3, spend=spend

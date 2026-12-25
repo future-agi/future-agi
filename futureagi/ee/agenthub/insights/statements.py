@@ -127,6 +127,8 @@ def _system(unit: str, agent_description: str) -> str:
         "- The agent is not at fault for what came after it was made, nor for a "
         "limit it states. A message that stops without a bracketed note stopped "
         "there.\n"
+        "- Line breaks and indentation are not shown to you: answer 'no' to a part "
+        "that rests on them alone.\n"
         "- Answer 'yes' to what a fair reader would call so: that a statement is "
         "short, general, rounds a figure or leaves something out is no fault. Answer "
         "'partly' or 'no' only to what would leave a reader with something untrue "
