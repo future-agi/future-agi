@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -119,6 +120,36 @@ func TestNativePolicyResponsesIncidentalOutgoing(t *testing.T) {
 			body := `{"model":"gpt-4o","input":` + tc.input + `,"tools":[{"type":"function","name":"keep"},{"type":"function","name":"drop"}],"opaque":{"name":"drop","text":"drop","n":1e+03}` + tc.selection + `}`
 			want := strings.Replace(body, `,{"type":"function","name":"drop"}`, "", 1)
 			assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body, want, tc.refuse)
+		})
+	}
+}
+
+// An agent that continues its last response sends only the result of the call. The
+// gateway knows that response, so the policy can take the other tool out.
+func TestNativePolicyContinuesAStoredResponse(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			g, calls, spy := nativeCompatGateway(t, config.ToolPolicyConfig{Enabled: true, Deny: []string{"drop"}, DefaultAction: "strip"})
+			// A first answer, for the binding that the gateway gives this provider.
+			code, answer := g.do(t, "/v1/responses", `{"model":"gpt-4o","input":"hi"}`)
+			var first struct{ ID string }
+			if json.Unmarshal([]byte(answer), &first) != nil || code != 200 {
+				t.Fatalf("the first request -> %d %s", code, answer)
+			}
+			known := g.srv.handlers.responsesStore.Get(first.ID, postBlockOrg)
+			if known == nil {
+				t.Fatalf("the gateway does not keep %q", first.ID)
+			}
+			for id, name := range map[string]string{"resp_keep": "keep", "resp_drop": "drop"} {
+				kept := `{"id":"` + id + `","output":[{"type":"function_call","id":"f1","call_id":"c1","name":"` + name + `","arguments":"{}"}]}`
+				if !g.srv.handlers.responsesStore.PutBound(id, postBlockOrg, known.ContinuationBinding, []byte(kept)) {
+					t.Fatal("the response is not stored")
+				}
+			}
+			for id, refuse := range map[string]bool{"resp_keep": false, "resp_drop": true, "resp_unknown": true} {
+				body := fmt.Sprintf(`{"model":"gpt-4o","stream":%t,"previous_response_id":%q,"input":[{"type":"function_call_output","call_id":"c1","output":"x"}],"tools":[{"type":"function","name":"keep"},{"type":"function","name":"drop"}]}`, stream, id)
+				assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body, strings.Replace(body, `,{"type":"function","name":"drop"}`, "", 1), refuse)
+			}
 		})
 	}
 }

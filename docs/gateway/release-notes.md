@@ -964,12 +964,22 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   result was refused with 400 `native_tool_policy_unavailable`, so an agent stopped
   after its first call. The gateway now finds the call that a result belongs to in
   the same request and takes the tools out as in the first one.
-- A result whose call is not in the request is refused, as before.
+- The same holds for these histories, which were refused too: a request with
+  `previous_response_id` that brings only the results (the gateway looks the call up
+  in the response that it keeps), calls and results of a tool that the provider runs
+  and the policy allows (a search, a page, code, an MCP server), the names of tools
+  that a tool search found, and reasoning with empty fields sent as `null`.
+- A result is refused, as before, when its call is neither in the request nor in that
+  response, and so is every call of a tool that the policy takes out. A `conversation`
+  is known to the provider only, so a request with one is refused too.
 
 **Who notices:** organizations with a tool policy that takes tools out. **What
 to do:** nothing.
 
-Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`.
+Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
+`TestNativeStripReadsTheCallsOfTheProvidersOwnTools`,
+`TestNativeStripReadsTheCallsOfTheStoredResponse`,
+`TestNativePolicyContinuesAStoredResponse`.
 
 ### The action `redact` applies on every route
 
