@@ -153,15 +153,20 @@ describe("ExamplePanel", () => {
   // its whole text.
   it("says that the answer for one example is a single reading", () => {
     const said = "One AI reading, not checked again: read the session before";
-    const { unmount } = renderPanel(
-      unit({ lens_answer: "Agent said the export was running." }),
-    );
-    expect(
-      screen.getByText("Agent said the export was running."),
-    ).toBeInTheDocument();
+    const answered = unit({
+      lens_answer: "Agent said the export was running.",
+    });
+    const readOnce = { ...report, readOnce: true };
+    const once = renderPanel(answered, readOnce);
+    expect(screen.getByText(answered.lens_answer)).toBeInTheDocument();
     expect(screen.getByText(said, { exact: false })).toBeInTheDocument();
-    unmount();
-    renderPanel(unit());
+    once.unmount();
+    // With no answer to stand under, and by an engine that can verify it.
+    const none = renderPanel(unit(), readOnce);
+    expect(screen.queryByText(said, { exact: false })).toBeNull();
+    none.unmount();
+    renderPanel(answered);
+    expect(screen.getByText(answered.lens_answer)).toBeInTheDocument();
     expect(screen.queryByText(said, { exact: false })).toBeNull();
   });
 

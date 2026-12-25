@@ -1299,8 +1299,11 @@ export default function CategoryExplorer({
             <ToggleButton value="items">{humanizeKey(plural)}</ToggleButton>
           </ToggleButtonGroup>
           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+            {view === "summaries" &&
+              report.readOnce &&
+              "Each is one AI reading, not checked again. "}
             {view === "summaries"
-              ? "Each is one AI reading, not checked again. Click a row to read it with its evidence"
+              ? "Click a row to read it with its evidence"
               : "Click a row to open it in Observe"}
           </Typography>
           <Tooltip

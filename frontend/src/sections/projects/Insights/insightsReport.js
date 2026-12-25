@@ -93,6 +93,13 @@ export function engineLabel(engine) {
   return engine.version ? `${name} (${engine.version})` : name;
 }
 
+/**
+ * Whether the answer kept for each example is one reading that nothing checked
+ * again: so for the built-in engine, which checks only what a report's front
+ * says of its examples. The Insights agent can verify its own readings.
+ */
+export const readOnce = (engine) => engine?.kind === "builtin";
+
 /** Three starting questions for Ask, fitted to the report's unit and lens. */
 export function suggestedQuestions({ unit, lens, hasPrevious } = {}) {
   const noun =

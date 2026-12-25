@@ -1377,16 +1377,30 @@ describe("InsightsView", () => {
     );
   });
 
-  it("says that what a category's list says of each is one reading", async () => {
-    mocks.enriched = true;
-    renderAt(`?report=${CONFIG_ID}&category=a55e9078defc`);
-    const said = /^Each is one AI reading, not checked again\./;
-    expect(await screen.findByText(said)).toBeInTheDocument();
-    // The other list shows the raw rows, which no model wrote.
-    const lists = screen.getByRole("group", { name: "Show" });
-    fireEvent.click(within(lists).getAllByRole("button")[1]);
-    expect(screen.queryByText(said)).toBeNull();
-  });
+  // The Insights agent can verify its own readings; the built-in engine's
+  // are read once.
+  it.each([
+    ["builtin", /^Each is one AI reading, not checked again\. Click a row/],
+    ["omega", /^Click a row to read it with its evidence$/],
+  ])(
+    "says what a category's list by the %s engine rests on",
+    async (kind, said) => {
+      mocks.enriched = true;
+      const run = enrichedRunFixture.result;
+      const base = mocks.readQuery.getMockImplementation();
+      mocks.readQuery.mockImplementation((url, options) =>
+        url === `/tracer/insights/runs/${RUN_ID}/`
+          ? ok({ ...run, result: { ...run.result, engine: { kind } } })
+          : base(url, options),
+      );
+      renderAt(`?report=${CONFIG_ID}&category=a55e9078defc`);
+      expect(await screen.findByText(said)).toBeInTheDocument();
+      // The other list shows the raw rows, which no model wrote.
+      const lists = screen.getByRole("group", { name: "Show" });
+      fireEvent.click(within(lists).getAllByRole("button")[1]);
+      expect(screen.queryByText(said)).toBeNull();
+    },
+  );
 
   it("marks the evidence inside the example's content", async () => {
     mocks.enriched = true;
