@@ -186,6 +186,11 @@ const BUDGET_OFF = "This budget is off. Reaching it does nothing.";
 // plan change: the same usage may be counted under other names.
 const budgetNotCompared = (label) =>
   `Your plan counts no usage under the name "${label}", so what you have used is not compared with this limit. Delete this budget and add one from the current list.`;
+// What a budget says when the plan counts a part of its usage under other names.
+const budgetMisses = (labels) => {
+  const names = new Intl.ListFormat("en").format(labels);
+  return `This budget misses the usage that your plan counts as ${names}. Add ${labels.length === 1 ? "a budget" : "budgets"} on ${names} too.`;
+};
 // Such a budget that was reached earlier this month goes on pausing.
 const NOT_COMPARED_BUT_PAUSING =
   "Reached this month: it pauses this usage until the month ends. Delete it to lift the pause, then add a budget from the current list.";
@@ -297,6 +302,8 @@ export default function BudgetManager() {
   });
   const budgets = reply && (reply.budgets || []);
   const scopes = reply?.scopes?.length ? reply.scopes : SCOPE_OPTIONS;
+  // With the words of saved budgets on usage that is not offered any more.
+  const knownScopes = [...scopes, ...(reply?.saved_scopes || [])];
   const newBudget = useMemo(
     () => ({ ...draft, scope: draft.scope || scopes[0].value }),
     [draft, scopes],
@@ -448,7 +455,7 @@ export default function BudgetManager() {
     Boolean(thresholdNormalized) &&
     !thresholdIsInvalid;
 
-  const scope = scopeOption(scopes, newBudget.scope);
+  const scope = scopeOption(knownScopes, newBudget.scope);
   // A saved budget keeps its scope, also one that is not offered any more.
   const scopeChoices = scopes.some((s) => s.value === scope.value)
     ? scopes
@@ -580,7 +587,7 @@ export default function BudgetManager() {
           {budgets.map((budget) => {
             const actionConfig =
               ACTION_LABELS[budget.action] || ACTION_LABELS.notify;
-            const budgetScope = scopeOption(scopes, budget.scope);
+            const budgetScope = scopeOption(knownScopes, budget.scope);
             // A budget that is turned off does nothing when reached, so it
             // says so and none of the sentences below (they describe what
             // reaching it does). Its Triggered chip stays: that happened.
@@ -592,6 +599,9 @@ export default function BudgetManager() {
               notCompared &&
               budget.action === "pause" &&
               reachedIn(budget, thisPeriod);
+            // Or it is compared with only a part of its usage.
+            const missed =
+              isOff || notCompared ? undefined : budget.rest_counted_as;
             const pauseNotOffered =
               !isOff &&
               !notCompared &&
@@ -677,6 +687,11 @@ export default function BudgetManager() {
                               ? NOT_COMPARED_BUT_PAUSING
                               : budgetNotCompared(budgetScope.label)}
                           </BudgetWarning>
+                        </Box>
+                      )}
+                      {missed?.length > 0 && (
+                        <Box mt={0.5}>
+                          <BudgetWarning>{budgetMisses(missed)}</BudgetWarning>
                         </Box>
                       )}
                       {pauseNotOffered && (
@@ -804,7 +819,7 @@ export default function BudgetManager() {
                 value={newBudget.scope}
                 label="Scope"
                 onChange={(e) => {
-                  const next = scopeOption(scopes, e.target.value);
+                  const next = scopeOption(knownScopes, e.target.value);
                   setNewBudget({
                     ...newBudget,
                     scope: next.value,
