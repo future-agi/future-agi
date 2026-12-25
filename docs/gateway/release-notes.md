@@ -763,14 +763,15 @@ Proof: `TestChatCallIsTheSameInEverySpelling`,
 - A chat message's content is a string, a list of parts, or one part. The
   checks read the text of every part, in requests and in answers. Of an image,
   audio, a video or a file they read the `text` field, not the data, the link or
-  the file name.
+  the file name. The Responses and Assistants routes read these parts in
+  the same way.
 - A check that redacts or masks changes the text only. The part keeps its type,
   its other fields and their order.
 - PII detection with `keep_non_text_parts` off removes a part that holds an
   image, audio, a video or a file, as before.
 
 Proof: `TestChecksReadTheTextOfEveryPart`, `TestEveryTextOfAPartIsRead`,
-`TestRemediationKeepsTheFormOfAPart`.
+`TestRemediationKeepsTheFormOfAPart`, `TestAnswerWithARepeatedFieldIsCheckedWhole`.
 
 **Who notices:** organizations with guardrail checks on chat messages. The text
 of refusals and of other part types is checked in answers too, so a check can
