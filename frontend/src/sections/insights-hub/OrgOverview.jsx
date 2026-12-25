@@ -25,6 +25,7 @@ import {
 import OutcomeBar, {
   OutcomeLegend,
 } from "src/sections/topics/explore/OutcomeBars";
+import { SMALL_CHANGE } from "src/sections/topics/explore/exploreModel";
 import { compactCount } from "src/sections/topics/explore/live/liveModel";
 import { DailyBars } from "src/sections/topics/explore/live/customize/customizeParts";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
@@ -61,9 +62,14 @@ function weekTip(row) {
   return `${now} · ${formatCount(row.previous_sessions)} last week`;
 }
 
+// A topic's change is called one from this many points, a whole project's from
+// one: a muted change of fewer may be real, and is only small.
+const TOPIC_POINTS = 0.05;
+const PROJECT_POINTS = 0.01;
+
 // A change of a point or more; one the data can't tell from noise is drawn
 // muted and with no arrow rather than hidden.
-function DeltaChip({ delta, good, muted = false }) {
+function DeltaChip({ delta, good, muted = false, least = PROJECT_POINTS }) {
   if (!Number.isFinite(delta) || Math.round(delta * 100) === 0) return null;
   let color = good ? "status.success.solid" : "status.danger.solid";
   if (muted) color = "text.secondary";
@@ -75,8 +81,12 @@ function DeltaChip({ delta, good, muted = false }) {
     />
   );
   if (!muted) return chip;
+  const why =
+    Math.abs(delta) < least - 1e-9
+      ? SMALL_CHANGE
+      : "Within this project's normal ups and downs";
   return (
-    <Tooltip arrow title="Within this project's normal ups and downs">
+    <Tooltip arrow title={why}>
       {chip}
     </Tooltip>
   );
@@ -85,6 +95,7 @@ DeltaChip.propTypes = {
   delta: PropTypes.number,
   good: PropTypes.bool,
   muted: PropTypes.bool,
+  least: PropTypes.number,
 };
 
 // A mover's colour: none for one that can't be told from noise.
@@ -822,6 +833,7 @@ export default function OrgOverview({
                     delta={mover.delta}
                     good={mover.improved}
                     muted={mover.significant === false}
+                    least={TOPIC_POINTS}
                   />
                 </Box>
               </ButtonBase>

@@ -28,8 +28,8 @@ import {
   unfilteredTip,
 } from "src/sections/topics/why/whyEntry";
 import {
-  UNPROVEN_CHANGE,
   deltaText,
+  greyTip,
   highlights,
   metric,
   shortDay,
@@ -245,16 +245,14 @@ Delta.propTypes = {
  */
 export function QuietChange({ reading, unit, variant = "s1" }) {
   const text = deltaText(reading.delta, unit);
-  const tested = isTested(reading, unit);
-  const unproven = reading.significant === false ? UNPROVEN_CHANGE : undefined;
   return (
     <Typography
       component="span"
       variant={variant}
       color="text.secondary"
-      title={tested ? unproven : UNTESTED_CHANGE}
+      title={greyTip(reading, unit)}
     >
-      {tested ? signedChange(text) : text}
+      {isTested(reading, unit) ? signedChange(text) : text}
     </Typography>
   );
 }

@@ -70,13 +70,13 @@ import {
 } from "../live/liveModel";
 import { useLiveCohort } from "../live/liveCohort";
 import {
-  UNPROVEN_CHANGE,
   deltaText,
+  greyTip,
   metric,
   shortDay,
   signedChange,
 } from "../exploreModel";
-import { UNTESTED_CHANGE, isTested } from "../measures";
+import { isTested } from "../measures";
 import { panel, titleStyle } from "../TopicAttention";
 import { Choice, NoMatches, ScopeChips, ScopeFilter } from "../TopicsScope";
 import TopicTimeline from "../TopicTimeline";
@@ -213,14 +213,23 @@ function changeOf(cell, against, fresh = false, row = null) {
   const proven = moved && Boolean(cell.significant) && !amounts;
   const arrow = proven || amounts;
   const tip = `${moved ? `${down ? "Down" : "Up"} ${amount}${share}` : "No change"} vs ${against}${before}`;
+  // The page calls a change of its own rates one from 3 points; that of the
+  // topic's measure is judged as its row in the list is. Of a count, whose
+  // rule is another (Grew, Fewer), the tip says the figures alone.
+  const why =
+    moved &&
+    !proven &&
+    (tested || amounts) &&
+    greyTip(
+      { delta: cell.delta, q: row?.q, significant: false },
+      points ? "pct" : cell.unit,
+      row ? undefined : 0.03,
+    );
   return {
     label: moved ? (arrow ? label : signedChange(label)) : "–",
     color: proven ? (worse ? "error" : "success") : "default",
     moved,
-    tip:
-      moved && !proven
-        ? `${tip}. ${tested ? UNPROVEN_CHANGE : UNTESTED_CHANGE}`
-        : tip,
+    tip: why ? `${tip}. ${why}` : tip,
   };
 }
 

@@ -1916,6 +1916,40 @@ describe("live topic metric strip", () => {
     expect(within(strip).getByText("–")).toBeInTheDocument();
   });
 
+  // 54.2% to 58.1% on 2,201 sessions is real, and under the list's 5 points.
+  it("says that a real change too small to call one is small", async () => {
+    const small = {
+      ...metrics[1],
+      value: 0.581,
+      previous: 0.542,
+      delta: 0.039,
+      significant: false,
+    };
+    const measure = { ...small, q: 0.007 };
+    h.detail.mockReturnValue({
+      data: detail({ topic: { measure }, metrics: [small] }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+4 pp"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /before\)\. A small change/,
+    );
+  });
+
+  // How many sessions there were has a rule of its own (Grew, Fewer): a topic
+  // up 119% was said to be within the usual ups and downs.
+  it("says of a count its figures alone", async () => {
+    const grown = { ...metrics[0], value: 79, previous: 36, delta: 1.19 };
+    h.detail.mockReturnValue({ data: detail({ metrics: [grown] }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+119%"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Up 119% vs .*\(36 before\)$/,
+    );
+  });
+
   it("writes a score's change as its amount", () => {
     h.detail.mockReturnValue({
       data: detail({
