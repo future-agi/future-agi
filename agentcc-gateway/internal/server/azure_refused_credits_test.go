@@ -30,11 +30,11 @@ func TestCreditsAfterAzureRefusedTheFirstRequest(t *testing.T) {
 		name  string
 		calls string
 		code  int
-		paid  bool
+		cost  int64 // of 1200 tokens in and 400 out, or nothing
 	}{
 		// The call keeps the one place it waited for.
-		{"another call waits for the only place", "chat responses", http.StatusOK, true},
-		{"the second request finds no connection", "chat", http.StatusBadGateway, false},
+		{"another call waits for the only place", "chat responses", http.StatusOK, 6720},
+		{"the second request finds no connection", "chat", http.StatusBadGateway, 0},
 	} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%t", tc.name, stream), func(t *testing.T) {
@@ -61,7 +61,7 @@ func TestCreditsAfterAzureRefusedTheFirstRequest(t *testing.T) {
 						return
 					}
 					calls = append(calls, "chat")
-					if tc.paid {
+					if tc.cost > 0 {
 						p, _ := g.srv.handlers.registry.GetProvider("openrouter")
 						slots := p.(providers.SlotHolder).Admission()
 						go func() {
@@ -102,8 +102,8 @@ func TestCreditsAfterAzureRefusedTheFirstRequest(t *testing.T) {
 				if got := strings.Join(calls, " "); got != tc.calls || w.Code != tc.code {
 					t.Fatalf("calls %q and status %d, want %q and %d: %s", got, w.Code, tc.calls, tc.code, w.Body)
 				}
-				if (spent > 0) != tc.paid || held != 0 {
-					t.Fatalf("spent %d, held %d, paid for = %t", spent, held, tc.paid)
+				if spent != tc.cost || held != 0 {
+					t.Fatalf("spent %d, held %d, want %d and nothing held", spent, held, tc.cost)
 				}
 			})
 		}

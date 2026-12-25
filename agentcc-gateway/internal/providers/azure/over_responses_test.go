@@ -409,8 +409,8 @@ func TestAMissingResponsesAPIIsSoonAskedAgain(t *testing.T) {
 		a := &azureResource{refuse: never, noResponses: true}
 		p := newResource(t, a)
 		ask(t, p, toolRequest("team-chat", ""), stream)
-		if left := time.Until(p.tools.get("team-chat").until); left <= 0 || left > missingFor {
-			t.Errorf("remembered for %v, want at most %v", left, missingFor)
+		if left := time.Until(p.tools.get("team-chat").until); left <= 0 || left > 5*time.Minute {
+			t.Errorf("remembered for %v, want at most five minutes", left)
 		}
 		// A deployment that was just made is not known there yet.
 		a = &azureResource{refuse: never, responsesStatus: 404, responsesError: `{"error":{"code":"DeploymentNotFound","message":"The API deployment for this resource does not exist."}}`}
