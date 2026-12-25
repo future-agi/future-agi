@@ -129,6 +129,7 @@ export const isDown = (deployment) =>
 export const runsWhileStopped = (deployment) =>
   holdOf(deployment)?.kind === "stopped" &&
   !deployment.suspended &&
+  !deployment.stopped?.closing &&
   Number.isSafeInteger(deployment.liveRevision) &&
   deployment.health?.status !== "unreachable";
 
@@ -153,15 +154,14 @@ export function deleteFailureOf(deployment) {
   return serverWords(deletion.error) || "Something could not be removed.";
 }
 
-/** Whether a copy of it ran after the delete that failed. */
-function hasRunSince({ deletion, revisions, replicas }) {
+/**
+ * Whether it ran after the delete that failed: a revision went live since, by
+ * a restart too. A copy that went to rest later is no sign: EE gives the same
+ * time to one whose start it refused before it began.
+ */
+function hasRunSince({ deletion, revisions }) {
   const failedAt = Date.parse(deletion.completedAt);
-  const isLater = (iso) => Date.parse(iso) > failedAt;
-  return (
-    revisions.some(({ liveAt }) => isLater(liveAt)) ||
-    // A copy that went to rest after it was running until then.
-    (replicas ?? []).some(({ since }) => isLater(since))
-  );
+  return revisions.some(({ liveAt }) => Date.parse(liveAt) > failedAt);
 }
 
 /**

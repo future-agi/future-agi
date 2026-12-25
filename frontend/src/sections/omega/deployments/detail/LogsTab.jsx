@@ -9,6 +9,7 @@ import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
 import { isAsleep } from "../lib/deploymentStatus";
+import { UNDELETED } from "../lib/format";
 import {
   holdOf,
   mayBeGone,
@@ -64,13 +65,15 @@ function runtimeEmptyText(deployment, stream) {
     return "The agent has printed nothing yet.";
   if (startWaitOf(deployment))
     return "The agent is down, so there is no output to read. The server starts it again by itself: press Reload then.";
-  if (mayBeGone(deployment))
+  // Neither a call nor a restart starts an agent that is held.
+  const hold = holdOf(deployment)?.kind;
+  if (mayBeGone(deployment) && (!hold || hold === UNDELETED))
     return restsAtZero(deployment)
       ? "The agent is asleep, and a delete of it did not finish. What it prints shows here if a call or a restart can still start it: press Reload then."
       : "The agent does not run, and a delete of it did not finish. What it prints shows here if a restart can still start it: press Reload then.";
   if (isAsleep(deployment))
     return "The agent is asleep. What it prints shows here once a call has woken it: press Reload then.";
-  const held = HELD_WORDS[holdOf(deployment)?.kind];
+  const held = HELD_WORDS[hold];
   return held
     ? `This deployment is ${held}, so there is no output to read.`
     : "Nothing is running, so there is no output to read. The build log says why the last start failed.";
