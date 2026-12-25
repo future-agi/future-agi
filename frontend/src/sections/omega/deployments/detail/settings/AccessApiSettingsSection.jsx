@@ -11,7 +11,8 @@ import { useSnackbar } from "notistack";
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
 import { useDeploymentMutation } from "../../api/queries";
-import { callExample } from "../../lib/callExample";
+import { callExample, callWords } from "../../lib/callExample";
+import { servingRevision } from "../../lib/deploymentStatus";
 import { absoluteTime } from "../../lib/format";
 import { holdOf } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
@@ -346,6 +347,7 @@ EarlierTokenCard.propTypes = {
 
 function ApiIntegrationsGuideCard({ deployment }) {
   const example = callExample(deployment);
+  const isServing = servingRevision(deployment) !== null;
 
   if (!example) {
     return (
@@ -364,10 +366,21 @@ function ApiIntegrationsGuideCard({ deployment }) {
   return (
     <SettingsCard
       title="API, MCP, A2A & Prometheus scrape"
-      description="Authenticate every request with a named access key or the deployment access token."
+      description={
+        isHostOnly(deployment)
+          ? "Authenticate every request with the deployment access token."
+          : "Authenticate every request with a named access key or the deployment access token."
+      }
       testId="settings-api-guides"
     >
-      <CopyableValue label="Example call" value={example.curl} />
+      <Typography typography="s2" color="text.secondary">
+        {isServing
+          ? callWords(deployment)
+          : "It answers no calls now. An example call shows here while it runs."}
+      </Typography>
+      {isServing ? (
+        <CopyableValue label="Example call" value={example.curl} />
+      ) : null}
       <CopyableValue label="MCP server endpoint" value={example.mcp} />
       {example.cards.map(({ name, url }) => (
         <CopyableValue key={name} label={`A2A agent card of ${name}`} value={url} />

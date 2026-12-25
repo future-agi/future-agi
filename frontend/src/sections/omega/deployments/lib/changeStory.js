@@ -2,6 +2,8 @@
 // and which settings a revision changed. The server compares the settings when a
 // change ends and names them, never their values.
 
+import { bundleDigests } from "./revisionDiff";
+
 /** The event of a history entry: the same change, ended at the same moment. */
 export const eventOf = (entry, events) =>
   events?.find(
@@ -71,10 +73,8 @@ export function revisionChanges(deployment, revision, events) {
     (other) => other.revision === from,
   );
   if (!from || from === revision.revision) return null;
-  const files =
-    before?.bundle?.sha256 &&
-    revision.bundle?.sha256 &&
-    before.bundle.sha256 !== revision.bundle.sha256;
+  const [old, now] = before ? bundleDigests(before, revision) : [];
+  const files = old && now && old !== now;
   let settings = [];
   if (event) settings = changedSettings(event.changes);
   else if (before) settings = changedNames(before, revision);
@@ -85,21 +85,52 @@ export function revisionChanges(deployment, revision, events) {
 /** The server's own work: its automatic roll back, its guard, its scaling. */
 const SERVER = /^(?:system(?::|$)|control-plane$|autoscaler$|deployment-)/;
 
+/** The end of a deploy that a hook asked for, which names its revision. */
+const isHookEnd = (entry) => (event) =>
+  event.operation === "deploy_hook" &&
+  event.outcome !== "accepted" &&
+  entry.action === "deploy" &&
+  event.revision === entry.revision;
+
+/**
+ * What started a change by itself, or "". The server books a push under the
+ * person who connected the repository, and a deploy hook under the one who made
+ * it: neither of them did anything. The key of the request tells them apart.
+ */
+function startedBy(entry, event, events, revisions) {
+  const key = event?.requestId ?? "";
+  if (key.startsWith("deploy-hook-") || events?.some(isHookEnd(entry)))
+    return "a deploy hook";
+  if (!key.startsWith("github-push-")) return "";
+  const commit = revisions?.find(
+    ({ revision }) => revision === entry.revision,
+  )?.source?.commit;
+  return `a push to GitHub${commit ? ` (commit ${commit.slice(0, 7)})` : ""}`;
+}
+
 /**
  * Who made a change, in the middle of a sentence. `people` names the members of
  * the organization by their user ID, `userId` is the reader's own. An account ID
  * says nothing to a person, so it is never shown. Null while nothing is known:
- * before the activity is read, and for a server that sends no user IDs.
+ * before the activity or, for a member, the list of members is read, and for a
+ * server that sends no user IDs.
  */
-export function whoMade(entry, event, { userId, people } = {}) {
+export function whoMade(
+  entry,
+  event,
+  { userId, people, events, revisions } = {},
+) {
   const actor = event?.actor ?? entry.by ?? "";
   if (SERVER.test(actor)) return "the server";
+  const started = startedBy(entry, event, events, revisions);
+  if (started) return started;
   const member = event?.actorHostUserId;
   if (member && String(member) === String(userId)) return "you";
   const name = people?.get(String(member)) ?? event?.actorDisplayName;
   if (name) return name;
   if (/^key[_-]/.test(actor)) return "an access key";
-  return member === undefined ? null : "somebody with access";
+  if (member === undefined || (member && !people)) return null;
+  return "somebody with access";
 }
 
 /** The members the reader does not know by themselves. */

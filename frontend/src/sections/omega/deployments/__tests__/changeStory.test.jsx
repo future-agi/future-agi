@@ -1,7 +1,9 @@
-import React from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import React, { useState } from "react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { handleError } from "src/utils/queryErrorHandler";
 
 import RevisionsTab from "../detail/RevisionsTab";
 import {
@@ -14,6 +16,11 @@ import {
 import { session, workspace } from "./session-mock";
 
 const people = vi.hoisted(() => ({ get: vi.fn() }));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: toast,
+}));
 vi.mock("src/utils/axios", () => ({
   default: {
     get: people.get,
@@ -105,7 +112,11 @@ async function show({
       })),
   );
   const read = vi.fn(events ?? (async () => ({ events: [] })));
-  renderDeployments(
+  let change;
+  function Tab() {
+    const [over, setOver] = useState({});
+    change = setOver;
+    return (
     <RevisionsTab
       deployment={detailView({
         liveRevision: 1,
@@ -114,12 +125,18 @@ async function show({
           revisionView(2, { status: "superseded" }),
           revisionView(1, { status: "live" }),
         ],
+        ...over,
       })}
-    />,
-    { api: { ...fakeApi(), getActivityEvents: read } },
-  );
+    />
+    );
+  }
+  const view = renderDeployments(<Tab />, {
+    api: { ...fakeApi(), getActivityEvents: read },
+  });
+  // What the app does with every read that fails (app.jsx).
+  view.queryClient.getQueryCache().config.onError = handleError;
   await waitFor(() => expect(read).toHaveBeenCalled());
-  return read;
+  return { read, change: (over) => act(() => change(over)) };
 }
 const makerOf = (action, revision) =>
   within(
@@ -137,6 +154,7 @@ const rowOf = (revision) =>
     .find((row) => row.dataset.revision === `${revision}`);
 
 beforeEach(() => {
+  toast.mockClear();
   Object.assign(session, { state: "ready", code: null, message: null });
 });
 
@@ -193,6 +211,140 @@ describe("Who made a change of a deployment, and why", () => {
     await waitFor(() =>
       expect(makerOf("rollback", 1)).toHaveTextContent("By Zoe Last"),
     );
+  });
+
+  it("claims nothing about a member before the list of members is read", async () => {
+    let answer;
+    await show({
+      events: withMaker({ actorHostUserId: "user-gone" }),
+      readsPeople: () => new Promise((resolve) => (answer = resolve)),
+    });
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(makerOf("rollback", 1)).toHaveTextContent(
+      new RegExp(`^Reason: ${WHY}$`),
+    );
+    expect(makerOf("deploy", 2)).toBeNull();
+    await act(async () => answer({ data: { total_pages: 1, results: [] } }));
+    await waitFor(() =>
+      expect(makerOf("deploy", 2)).toHaveTextContent("By somebody with access"),
+    );
+  });
+
+  it("shows no error when the members cannot be read, and says what it knows", async () => {
+    await show({
+      events: withMaker({ actorHostUserId: "user-ada" }),
+      readsPeople: async () => {
+        // What the app's axios makes of a refusal; the app shows it in red.
+        throw Object.assign(new Error("No."), {
+          statusCode: 500,
+          result: { message: "The members could not be read." },
+        });
+      },
+    });
+    await waitFor(() =>
+      expect(makerOf("deploy", 2)).toHaveTextContent("By somebody with access"),
+    );
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  // The server books both under a person who did nothing.
+  describe("a version that came by itself", () => {
+    const COMMIT = "abc1234def5678900000000000000000000000ff";
+    const came = (action, over, others = []) => {
+      const history = [HISTORY[0], entry(2, action, 2, 1)];
+      return show({
+        history,
+        revisions: [
+          revisionView(2, {
+            status: "live",
+            source: { repo: "acme/agent", branch: "main", commit: COMMIT },
+          }),
+          revisionView(1),
+        ],
+        events: async () => ({
+          events: [
+            ...history.map((item) =>
+              eventFor(item, {
+                actorHostUserId: "user-ada",
+                ...(item.revision === 2 ? over : {}),
+              }),
+            ),
+            ...others,
+          ],
+        }),
+      });
+    };
+    const hookEnd = {
+      ...eventFor(entry(3, "deploy_hook", 2, null)),
+      actorHostUserId: "user-ada",
+      outcome: "succeeded",
+    };
+
+    it.each([
+      [
+        "a push",
+        "deploy",
+        { requestId: "github-push-7f3a-1" },
+        [],
+        /^By a push to GitHub \(commit abc1234\)$/,
+      ],
+      [
+        "a deploy hook",
+        "restart",
+        { requestId: "deploy-hook-abcdefgh-29500000" },
+        [],
+        /^By a deploy hook$/,
+      ],
+      [
+        "a deploy hook that takes the newest commit",
+        "deploy",
+        { requestId: "github-push-7f3b" },
+        [hookEnd],
+        /^By a deploy hook$/,
+      ],
+      [
+        "a person, with the same files from GitHub",
+        "deploy",
+        { requestId: "fa-dep-size-1" },
+        [{ ...hookEnd, outcome: "accepted" }],
+        /^By Ada Lovelace$/,
+      ],
+      [
+        "a person who connected the repository",
+        "deploy",
+        { requestId: "github-connect-1" },
+        [],
+        /^By Ada Lovelace$/,
+      ],
+    ])("names %s", async (_, action, over, others, words) => {
+      await came(action, over, others);
+      await waitFor(() =>
+        expect(makerOf(action, 2)).toHaveTextContent(words),
+      );
+    });
+  });
+
+  it("goes on saying what it read when the next reading fails", async () => {
+    let fails = false;
+    const { read, change } = await show({
+      events: async () => {
+        if (fails) throw new Error("Try again.");
+        return {
+          events: HISTORY.map((item) =>
+            eventFor(item, { actorHostUserId: "user-me" }),
+          ),
+        };
+      },
+    });
+    await waitFor(() =>
+      expect(makerOf("deploy", 2)).toHaveTextContent("By you"),
+    );
+    fails = true;
+    change({ operation: { seq: 9, action: "restart", status: "live" } });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(makerOf("deploy", 2)).toHaveTextContent("By you");
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it("says who asked for a cancel", async () => {
@@ -299,7 +451,47 @@ describe("Which settings a revision changed", () => {
     expect(rowOf(1)).toHaveTextContent(
       "Went live just now · deployed 11 min ago",
     );
+    expect(within(rowOf(1)).getByTitle(/^Went live .+, deployed .+$/)).toBeVisible();
     expect(rowOf(2)).toHaveTextContent(/Deployed \d+ min ago|Deployed 1 h ago/);
+  });
+
+  it("says nothing of the kind of a first version whose build took a while", async () => {
+    await show({
+      history: [HISTORY[0]],
+      revisions: [
+        revisionView(1, {
+          status: "live",
+          createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
+          liveAt: new Date(Date.now() - 55 * 60_000).toISOString(),
+        }),
+      ],
+    });
+    expect(rowOf(1)).toHaveTextContent("Deployed 58 min ago");
+    expect(rowOf(1)).not.toHaveTextContent("Went live");
+  });
+
+  it.each([
+    ["the same files, packed another time", "c", "c", false],
+    ["other files", "c", "d", true],
+  ])("tells %s by their content", async (_, before, after, isNew) => {
+    const bundle = (sha, content) => ({
+      sha256: sha.repeat(64),
+      contentSha256: content.repeat(64),
+      size: 10,
+      files: 4,
+    });
+    await show({
+      revisions: [
+        revisionView(2, { status: "superseded", bundle: bundle("a", after) }),
+        revisionView(1, { status: "live", bundle: bundle("b", before) }),
+      ],
+    });
+    if (isNew) expect(rowOf(2)).toHaveTextContent("new project files");
+    else expect(rowOf(2)).not.toHaveTextContent("new project files");
+    await userEvent.click(within(rowOf(2)).getByTestId("revision-diff-toggle"));
+    const panel = screen.getByTestId("revision-diff-panel");
+    if (isNew) expect(panel).not.toHaveTextContent("Bundle: unchanged");
+    else expect(panel).toHaveTextContent("Bundle: unchanged (4 files)");
   });
 
   // The server never shows a value, so an equal name says nothing about it.
