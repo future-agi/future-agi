@@ -98424,6 +98424,10 @@
                             "properties": {
                                 "note": {
                                     "type": "string"
+                                },
+                                "removedAt": {
+                                    "description": "The time in the tombstone the maintainer read; 409 when the entry has changed since",
+                                    "type": "string"
                                 }
                             }
                         }

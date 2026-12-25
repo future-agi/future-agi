@@ -103020,6 +103020,8 @@ export type OmegaHubV1ReviewEntriesRerankCreateBody = {
 
 export type OmegaHubV1ReviewEntriesRestoreCreateBody = {
   note: string;
+  /** The time in the tombstone the maintainer read; 409 when the entry has changed since */
+  removedAt?: string;
 };
 
 export type OmegaHubV1ReviewEntriesUnrankCreateBodyReason =

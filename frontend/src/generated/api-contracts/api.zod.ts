@@ -84677,6 +84677,12 @@ export const OmegaHubV1ReviewEntriesRestoreCreateParams = zod.object({
 
 export const OmegaHubV1ReviewEntriesRestoreCreateBody = zod.object({
   note: zod.string(),
+  removedAt: zod
+    .string()
+    .optional()
+    .describe(
+      "The time in the tombstone the maintainer read; 409 when the entry has changed since",
+    ),
 });
 
 export const OmegaHubV1ReviewEntriesUnrankCreateParams = zod.object({
