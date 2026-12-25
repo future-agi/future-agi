@@ -59,6 +59,35 @@ def test_the_model_is_asked_for_number_first_headlines(monkeypatch):
     assert "'13 of 24 (54%) · ignored the request'" in summary.HEADLINE_RULE
     # The counts such a headline leads with are given beside the rates.
     assert "Of them: 13 unresolved or abandoned, 9 with an agent failure." in asked[0]
+    # A fix goes with the example that calls for it (``statements``).
+    assert '"answers": [the n of each cited example that calls for it]' in asked[0]
+    # A quote holds no line breaks, so nothing can be said of them.
+    assert "and nothing of line breaks or indentation" in asked[0]
+
+
+# "All 11 involved an agent failure", of a report that holds only failures.
+def test_a_count_that_is_everythings_is_not_given(monkeypatch):
+    (category,) = RESULT["categories"]
+    failures = {
+        **RESULT,
+        "totals": {**RESULT["totals"], "failure_rate": 1.0, "unresolved_rate": 0.2},
+        "categories": [
+            {**category, "stats": {**category["stats"], "failure_rate": 1.0}},
+            {
+                **category,
+                "id": "late",
+                "name": "Late refund",
+                "level": 2,
+                "parent_id": "refund",
+                "stats": {**category["stats"], "count": 8, "failure_rate": 1.0},
+            },
+        ],
+    }
+    _, asked = _write(monkeypatch, {"findings": []}, result=failures)
+    assert "with an agent failure" not in asked[0]
+    # What tells one category from another is.
+    assert "Refund status: 24 conversations (34%), 20 users. Of them: 13 " in asked[0]
+    assert "Of them: 4 unresolved or abandoned." in asked[0]
 
 
 def test_a_number_first_headline_from_a_categorys_counts_is_kept(monkeypatch):

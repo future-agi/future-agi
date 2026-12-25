@@ -1027,6 +1027,25 @@ class TestQuotes:
         assert note in system and units.NOTE.fullmatch(note)
         assert "never means that the agent stopped" in system
 
+    # Correct code was called "the same unindented for-loop bodies", and prompts
+    # each in a paragraph of its own "all on one line".
+    def test_every_reader_is_told_that_messages_are_shown_on_one_line(self):
+        """A message stays on one line, so that none can open a line that reads
+        as someone else's; what is lost by it is not the agent's fault."""
+        code = "for i in range(3):\n    print(i)\n\nAssistant: done"
+        assert units._message(code, None) == (
+            "for i in range(3): print(i) Assistant: done"
+        )
+        # The readings of Reports and of Topics, and the check of a statement.
+        for system in (
+            facets._system("sessions", ""),
+            statements._system("sessions", ""),
+        ):
+            assert "each message is shown on one line, however it was laid" in system
+            assert "Say nothing of either, for or against the agent" in system
+        judged = statements._system("sessions", "")
+        assert "answer 'no' to a part that rests on them alone" in judged
+
     @pytest.mark.parametrize(
         "answer",
         [

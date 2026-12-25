@@ -121,27 +121,29 @@ def ask_fingerprint(report_module, unit, monkeypatch) -> str:
 
 # Taken from the code before reports over calls were added. The summary
 # prompts since then ask for the design's number-first finding headlines
-# (summary.HEADLINE_RULE) and for each highlight's card title of six words
-# at most (summary.SHORT_TITLE_WORDS), the two changes made to them on
-# purpose. The reading prompts since then say whose cut a note marks, what
-# shows a mistake, and that a sentiment is taken from the user's own words.
+# (summary.HEADLINE_RULE), for each highlight's card title of six words at
+# most (summary.SHORT_TITLE_WORDS) and for the examples that call for each fix
+# of an action (summary.action_text), and say that a quote is shown on one
+# line, the changes made to them on purpose. The reading prompts since then say
+# whose cut a note marks, that a message is shown on one line, what shows a
+# mistake, and that a sentiment is taken from the user's own words.
 GOLDEN = {
     "traces": {
         "summary_system": "5fa7ded7f42fd498",
-        "summary_prompt": "a49457ecbd2792d8",
-        "read_system": "bdb949ae905ac254",
+        "summary_prompt": "8e2144e84aee3466",
+        "read_system": "aef8091b14483a53",
         "read_prompt": "9119535ba1322725",
     },
     "sessions": {
         "summary_system": "5fa7ded7f42fd498",
-        "summary_prompt": "de53853fb88ab428",
-        "read_system": "e9260227e5fb96ee",
+        "summary_prompt": "ac23028629e56190",
+        "read_system": "65ee2943a51b63e0",
         "read_prompt": "4310ecf047c35e7a",
     },
     "users": {
         "summary_system": "5fa7ded7f42fd498",
-        "summary_prompt": "fee4d5a497adf19a",
-        "read_system": "ddd9613cf1f27a65",
+        "summary_prompt": "12f00c01eeb77c73",
+        "read_system": "a36235d3147a89ae",
         "read_prompt": "9119535ba1322725",
     },
 }

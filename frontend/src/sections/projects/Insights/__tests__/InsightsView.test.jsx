@@ -860,6 +860,75 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
   });
 
+  describe("on a phone, one column", () => {
+    const list = () =>
+      within(screen.getByRole("navigation", { name: "Reports" }));
+    const pane = () => document.getElementById("insights-pane");
+
+    it("opens the reports in the report's place, until one is picked", async () => {
+      setViewport(390);
+      // Left open on a wide screen: beside a phone's report it left it no room.
+      globalThis.localStorage.setItem("hub-insights-rail-collapsed", "0");
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      expect(
+        await screen.findByRole("table", undefined, { timeout: 5000 }),
+      ).toBeVisible();
+      expect(list().queryByText("users/personas test")).toBeNull();
+
+      fireEvent.click(list().getByRole("button", { name: "Show reports" }));
+      expect(await list().findByText("users/personas test")).toBeVisible();
+      expect(pane()).not.toBeVisible();
+
+      fireEvent.click(
+        list().getByRole("link", {
+          name: "Open report sessions/failures test",
+        }),
+      );
+      expect(pane()).toBeVisible();
+      expect(list().queryByText("users/personas test")).toBeNull();
+      // Nor does a phone change what a wide screen opens with.
+      expect(
+        globalThis.localStorage.getItem("hub-insights-rail-collapsed"),
+      ).toBe("0");
+    });
+
+    it("lists a category's statements in words, with its tree on demand", async () => {
+      setViewport(390);
+      mocks.enriched = true;
+      renderAt(`?report=${CONFIG_ID}&category=3ffe0720fc9b`, { hub: true });
+      const said = await screen.findByText(/Coastline Rain Shell's material/);
+      const table = screen.getByRole("table");
+      expect(
+        within(table)
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent),
+      ).toEqual(["Summary"]);
+      // What the other columns say stands under the words, in the same cell.
+      const row = within(said.closest("tr"));
+      expect(row.getAllByRole("cell")).toHaveLength(1);
+      expect(row.getByText("Sentiment 2/5")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+      expect(
+        within(screen.getByRole("table"))
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent),
+      ).toEqual(["First message", ""]);
+
+      expect(screen.queryByRole("tree")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "All categories" }));
+      const other = within(screen.getByRole("tree"))
+        .getAllByRole("treeitem")
+        .find((item) => item.getAttribute("aria-selected") === "false");
+      fireEvent.click(other);
+      // The next category opens at its own top.
+      await waitFor(() => expect(screen.queryByRole("tree")).toBeNull());
+      expect(screen.getByTestId("location").textContent).not.toContain(
+        "category=3ffe0720fc9b",
+      );
+    });
+  });
+
   it("reads the report's latest run beside the report, not after it", async () => {
     const base = mocks.readQuery.getMockImplementation();
     const configUrl = `/tracer/insights/configs/${CONFIG_ID}/`;
