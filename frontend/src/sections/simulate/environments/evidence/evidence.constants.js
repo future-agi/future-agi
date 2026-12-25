@@ -268,7 +268,7 @@ export const EVIDENCE_COPY = {
     drafting: "drafting",
     drafted: "drafted, not added",
     partly_added: "partly added",
-    blocked: "blocked: import again to retry",
+    blocked: "blocked — resume to see why",
   },
   imported: (when) => `imported ${when}`,
   resume: "Resume",

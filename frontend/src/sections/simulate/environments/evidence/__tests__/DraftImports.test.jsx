@@ -126,10 +126,10 @@ describe("DraftImports", () => {
         /^2 transcripts: Refund call and 1 more · drafted, not added · /,
       ),
     ).toBeInTheDocument();
-    // Only blocked cases left: still listed, with the way to retry.
+    // Only blocked cases left: still listed, pointing to Resume for why.
     expect(
       within(screen.getByTestId(`draft-import-${listed[3].id}`)).getByText(
-        /^1 transcript · blocked: import again to retry · /,
+        /^1 transcript · blocked — resume to see why · /,
       ),
     ).toBeInTheDocument();
 
@@ -305,7 +305,7 @@ describe("DraftImports", () => {
       await waitFor(() =>
         expect(
           screen.getByTestId(`draft-import-${listed[0].id}`),
-        ).toHaveTextContent("blocked: import again to retry"),
+        ).toHaveTextContent("blocked — resume to see why"),
       );
       expect(axios.get).toHaveBeenCalledTimes(2);
 

@@ -187,6 +187,7 @@ class TestStart:
         command = _command(conversation)
         assert command.payload["_case_ids"] == [str(case.id) for case in cases]
         assert command.payload["from_platform"] is True
+        assert command.payload["land_on_turn_complete"] is True
         assert evidence_drafts.EVIDENCE_PATH in command.content
         assert evidence_drafts.scenario_key_for(cases[0]) in command.content
         scheduled.runtime.assert_called_once_with(str(conversation.id), BASE_URL)

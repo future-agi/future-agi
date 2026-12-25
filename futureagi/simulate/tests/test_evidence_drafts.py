@@ -205,6 +205,25 @@ def test_the_turn_asks_for_each_case_s_scenario_by_its_name(cases):
     assert "scenario_key" not in message
 
 
+def test_the_turn_guides_concrete_cases_past_cell_collisions(cases):
+    """A concrete imported case is not skipped merely because a generic scenario
+    occupies the same coverage cell and sub-goals."""
+    message = evidence_drafts.turn_message(cases, "transcript", production=False)
+
+    assert "same coverage cell and sub-goals is not a duplicate" in message
+    assert "new total suite size" in message
+    assert "variations=True" in message
+    assert "omitting it resets variations mode" in message
+    assert "already tests this exact concrete case" in message
+
+    failing_message = evidence_drafts.turn_message(
+        cases, EvidenceImport.SourceKind.FAILING_CASE
+    )
+    assert "new total suite size" in failing_message
+    assert "variations=True" in failing_message
+    assert "omitting it resets variations mode" in failing_message
+
+
 def test_a_save_before_the_turn_ends_is_refused(environment, cases, storage):
     conversation, command = _command(environment, cases, 10)
     key, digest = _save(

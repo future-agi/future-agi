@@ -237,7 +237,11 @@ def turn_message(
             "sub_goals, use_case, max_turns, keywords, and the coverage levels of task, "
             "disposition, overlay, overlay_vector and overlay_intensity.\n"
             "- Give each variation a distinct coverage cell (change interface, interaction, "
-            "or counterparty where the suite grid allows).\n"
+            "or counterparty where the suite grid allows); if no open cell fits, call "
+            "`aim_for` with `count` set to the new total suite size (existing scenarios "
+            "plus cases to draft) and `variations=True` (passing `variations=True` on "
+            "every `aim_for` call during this turn, because omitting it resets "
+            "variations mode).\n"
             "- Change the persona (name, location, age group, occupation, personality, "
             "communication style), the wording of the instruction and opening message, "
             "and concrete data values (names, dates, ids, amounts, counts) drawn from "
@@ -304,11 +308,20 @@ def turn_message(
         "It is kept for the person's review and never joins the suite.\n"
         "- Checks: use the existing ones where they fit. A behaviour no check covers "
         "gets a new check under a new name; never edit an existing check.\n"
+        "- Coverage cells: an existing scenario on the same coverage cell and "
+        "sub-goals is not a duplicate when this case brings distinct concrete "
+        "records, order or account values, or behaviour. Place it in an open "
+        "coverage cell that fits the evidence (changing interface, interaction, "
+        "or counterparty where the suite grid allows); if no open cell fits, "
+        "call `aim_for` with `count` set to the new total suite size (existing "
+        "scenarios plus cases to draft) and `variations=True` (passing "
+        "`variations=True` on every `aim_for` call during this turn, because "
+        "omitting it resets variations mode).\n"
         "- A case that cannot become a sound scenario (a tool the agent needs is "
-        "missing, the evidence is too thin, the suite already has it, or the "
-        "evidence contradicts what the person says it records) is not written: say "
-        "which case and why in your final reply, naming any existing scenario it "
-        "duplicates.\n"
+        "missing, the evidence is too thin, an existing scenario already tests "
+        "this exact concrete case, or the evidence contradicts what the person "
+        "says it records) is not written: say which case and why in your final "
+        "reply, naming any existing scenario it duplicates.\n"
         "- Give each scenario exactly the name its case lists below, though it reads "
         "as a code: this import finds a scenario by that name alone, and one under "
         "any other name is lost. Use a concise plain-English summary in `tests` and "
@@ -1045,7 +1058,7 @@ def start_next_batch(
                     starting_data=locked.starting_data,
                 ),
                 client_request_id=f"evidence-{locked.id}",
-                payload={"from_platform": True},
+                payload={"from_platform": True, "land_on_turn_complete": True},
                 server_payload={
                     "_origin": ORIGIN,
                     "_evidence_import_id": str(locked.id),
