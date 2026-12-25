@@ -2362,6 +2362,30 @@ replies take more than the default: it keeps fewer of them, so it has fewer
 hits. **What to do:** nothing, or set the limits to the memory you want to
 give the cache.
 
+### GPT-6 models take function tools in a chat request
+
+- OpenAI takes function tools for GPT-6 Astra, GPT-6.1, GPT-6.2 and GPT-6.3 on its
+  Responses API only, and for GPT-6 Sol and GPT-6 Luna on chat completions only
+  with `reasoning_effort` set to `none`. GPT-5.4 and GPT-5.5 refuse them on chat
+  completions beside any other effort. A chat request with tools for one of these
+  models came back with OpenAI's 400.
+- The gateway now sends such a request to the Responses API and answers in the
+  shape that the caller used, as it does for GPT-5.6. This holds for
+  `/v1/chat/completions`, `/v1/messages`, the GenAI routes, streams, batches,
+  scheduled requests, async jobs and fallbacks. A GPT-6 or later name that the
+  gateway does not know yet goes there too.
+- On that way `stop`, `seed`, `logprobs`, `top_logprobs`, the penalties,
+  `logit_bias` and `n` above 1 are left out, and `x-agentcc-translation-drops`
+  names them. Custom tools beside function tools are refused with a 400.
+- This is for providers at `api.openai.com`. Azure OpenAI has the same limits, and
+  the gateway still sends its chat requests to chat completions there.
+
+Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
+`TestToolsWithAReasoningEffortReachAnEndpointThatTakesThem`.
+
+**Who notices:** callers that use tools with these models: their requests are
+answered. **What to do:** nothing.
+
 ### A limit refusal says which limit it is, also with a guardrail
 
 - With an enforced guardrail on a key, a request that a gateway limit refused
