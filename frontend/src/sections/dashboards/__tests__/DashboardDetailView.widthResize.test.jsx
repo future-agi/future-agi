@@ -99,7 +99,7 @@ describe("DashboardDetailView width resize isolation", () => {
       useNavigate: () => vi.fn(),
     }));
 
-    vi.doMock("src/sections/dashboards/useCanEditDashboard", () => ({
+    vi.doMock("../hooks/useCanEditDashboard", () => ({
       default: () => ({
         canCreate: true,
         canUpdate: true,
