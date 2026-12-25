@@ -449,6 +449,10 @@ func newKeySeedRecorder() *keySeedRecorder {
 	return &keySeedRecorder{seeds: make(map[[4]string]float64), times: make(map[[4]string]time.Time)}
 }
 
+func (r *keySeedRecorder) SeedSpendAt(org, level, key, period string, at time.Time, spend float64, models map[string]float64) bool {
+	return r.SeedSpendFloorAt(org, level, key, period, at, spend, models)
+}
+
 func (r *keySeedRecorder) SeedSpendFloorAt(org, level, key, period string, at time.Time, spend float64, _ map[string]float64) bool {
 	scope := [4]string{org, level, key, period}
 	r.seeds[scope] = spend

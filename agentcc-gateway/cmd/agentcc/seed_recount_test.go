@@ -710,8 +710,10 @@ func TestTwoGatewaysThatStartInAnOutageKeepOneBudget(t *testing.T) {
 	}
 	for level, set := range levels {
 		for _, period := range []string{"monthly", "daily"} {
-			for _, arrived := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/%s/arrived %v", level, period, arrived), func(t *testing.T) {
+			for n := range 4 {
+				// The settings can come before the start has read the spend.
+				arrived, settingsFirst := n%2 == 1, n >= 2
+				t.Run(fmt.Sprintf("%s/%s/arrived %v/settings first %v", level, period, arrived, settingsFirst), func(t *testing.T) {
 					c, prefix := seedRedis(t)
 					call := paidCall{key: "k", user: "u"}
 					inDoubt := calls(waiting, "waiting", call)
@@ -726,7 +728,11 @@ func TestTwoGatewaysThatStartInAnOutageKeepOneBudget(t *testing.T) {
 					set(budgets, period)
 					var gateways []*recountGateway
 					for range 2 {
-						g := newRecountGatewayWith(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: budgets},
+						known := budgets
+						if settingsFirst {
+							known = &tenant.BudgetsConfig{}
+						}
+						g := newRecountGatewayWith(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: known},
 							redisstate.NewBudgetStore(c, prefix+"budget:"), func(logspool.Spool) logspool.Spool { return logspool.NewStore(c, prefix, "monthly", 0) })
 						if len(gateways) == 0 {
 							g.wait(true, inDoubt...)
@@ -734,6 +740,10 @@ func TestTwoGatewaysThatStartInAnOutageKeepOneBudget(t *testing.T) {
 							g.key = gateways[0].key
 							g.seeder.waiting.key = g.key
 							g.flusher.SetSpool(g.spool, g.key)
+						}
+						if settingsFirst {
+							g.seeder.budgetPlugin.RequireSpendSeed()
+							g.changed(recountOrg, budgets)
 						}
 						g.seeder.run()
 						waitFor(t, "the start", 20*time.Second, func() bool { return len(g.seeder.budgetPlugin.UnreadSeedPeriods()) == 0 })

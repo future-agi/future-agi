@@ -60,18 +60,18 @@ func (h *history) summary(spend float64) *tenant.SpendSummary {
 }
 
 // read is the recorded spend with the logs that wait, as waitingLogs.addTo returns it.
-func (h *history) read(s *spendSeeder) (summary *tenant.SpendSummary, recorded, all float64) {
-	recorded = h.count(func(l *historyLog) bool { return l.recorded })
+func (h *history) read(s *spendSeeder) *tenant.SpendSummary {
+	recorded := h.count(func(l *historyLog) bool { return l.recorded })
 	sure := recorded + h.count(func(l *historyLog) bool { return l.waiting && !l.unsure })
 	doubt := h.count(func(l *historyLog) bool { return l.waiting && l.unsure })
-	summary = h.summary(sure + doubt)
+	summary := h.summary(sure + doubt)
 	if doubt > 0 {
 		inDoubt := h.summary(doubt).Orgs[recountOrg]
 		summary.Sure = h.summary(sure)
 		summary.Doubt = s.waiting.doubts.begin(spendQuery{period: h.period}, logspool.PeriodStart(h.period, time.Now()), h.summary(recorded), summary,
 			&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: &inDoubt}}, lostLogs{})
 	}
-	return summary, recorded, sure + doubt
+	return summary
 }
 
 func (h *history) start(g int) {
@@ -84,21 +84,37 @@ func (h *history) start(g int) {
 	if !h.active {
 		return // seedSummary leaves out an org without budgets
 	}
-	summary, _, all := h.read(s)
-	seedOrgSpend(plugin, h.store, h.period, recountOrg, summary)
-	s.seededInDoubt(summary)
+	all := h.count(func(l *historyLog) bool { return l.recorded || l.waiting })
 	if h.period != "monthly" || !h.there {
 		h.floor, h.there = max(h.floor, all), true
 	}
+	// The settings of the org arrive before the start has read its spend, or after.
+	plugin.RequireSpendSeed()
+	first := h.r.IntN(2) == 0
+	if first {
+		h.reseed(s)
+	}
+	if !first || plugin.SeedsEveryOrgIn(h.period) {
+		summary := h.read(s)
+		seedOrgSpend(plugin, h.store, h.period, recountOrg, summary)
+		s.seededInDoubt(summary)
+	}
+	plugin.MarkSpendSeeded()
+	if !first {
+		h.reseed(s)
+	}
+}
+
+// reseed reads the org's spend for its settings, as orgReseeder does.
+func (h *history) reseed(s *spendSeeder) {
+	var summary *tenant.SpendSummary
+	s.budgetPlugin.ReseedOrg(recountOrg, "", func(string) *tenant.SpendSummary { summary = h.read(s); return summary })
+	s.seededInDoubt(summary)
 }
 
 // settings gives a gateway that runs new settings for the org.
 func (h *history) settings(g int) {
-	s := h.gateways[g]
-	summary, recorded, _ := h.read(s)
-	s.budgetPlugin.SeedOrgFromSummary(recountOrg, summary)
-	s.seededInDoubt(summary)
-	h.floor = max(h.floor, recorded)
+	h.reseed(h.gateways[g])
 	h.did("settings%d", g)
 }
 
