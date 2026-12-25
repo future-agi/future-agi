@@ -68,7 +68,7 @@ describe("why automatic reload is off or adds nothing", () => {
     ["reload_unsettled", /earlier reload has no result yet.*Contact support/],
     [
       "daily_limit_reached",
-      /limit for today is used.*after midnight UTC.*larger reload amount can also/,
+      /limit for today is used.*after midnight UTC.*add them yourself\.$/,
     ],
   ])("%s keeps it from adding credits while it is on", (reason, words) => {
     expect(text(reason, true)).toMatch(words);
