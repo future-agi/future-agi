@@ -27,9 +27,10 @@ ALLOWED: dict[str, set[str]] = {
         S.RECEIVED,
     },
     S.CHECK_ERROR: {S.RECEIVED, S.WITHDRAWN, S.SUPERSEDED},
-    S.CHECKS_FAILED: set(),
+    # Its publisher answers these with a new upload, or gives them up.
+    S.CHECKS_FAILED: {S.WITHDRAWN},
     S.APPROVED: set(),
-    S.CHANGES_REQUESTED: set(),
+    S.CHANGES_REQUESTED: {S.WITHDRAWN},
     S.REJECTED: set(),
     S.WITHDRAWN: set(),
     S.SUPERSEDED: set(),

@@ -2,6 +2,7 @@ package credits
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"math"
@@ -144,11 +145,10 @@ func (p *Plugin) SetKeyHoldTTL(ttl time.Duration) {
 }
 
 func (p *Plugin) nextKeyHoldID(rc *models.RequestContext) string {
-	seq := p.keyHoldSeq.Add(1)
 	if rc != nil && rc.RequestID != "" {
-		return fmt.Sprintf("%s-%d", rc.RequestID, seq)
+		return fmt.Sprintf("%s-%d", rc.RequestID, p.keyHoldSeq.Add(1))
 	}
-	return fmt.Sprintf("kh-%d-%d", time.Now().UnixNano(), seq)
+	return "kh-" + rand.Text() // no other gateway on this ledger may have it
 }
 
 func (p *Plugin) keyHoldStateFor(keyID string) *keyHoldState {

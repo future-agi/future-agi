@@ -25162,7 +25162,7 @@
         "/agentcc/spend-summary/": {
             "get": {
                 "operationId": "agentcc_spend-summary_list",
-                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly\n\nWith page_size=N an answer has at most N organizations, and next_cursor:\nsend it as cursor to get the next page, until it is empty. Every\norganization is on one page. With org_id=ID it has that organization only.",
+                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly\n\nWith page_size=N an answer has at most N organizations, and next_cursor:\nsend it as cursor to get the next page, until it is empty. Every\norganization is on one page. With org_id=ID it has that organization only.\n\nWith since=T, until=T or both it counts the requests of the period that\nstarted in [since, until), and names both. What is known by the day only\ncounts in the window that the day begins in. The answers for windows that\ncover the period add up to the one for all of it, so a caller can read a\nperiod that is too long for one answer in pieces.",
                 "parameters": [
                     {
                         "name": "period",
@@ -25183,6 +25183,22 @@
                         "required": false,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "since",
+                        "in": "query",
+                        "description": "Count only the requests of the period that started at this time or later.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "until",
+                        "in": "query",
+                        "description": "Count only the requests of the period that started before this time.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
                     },
                     {
                         "name": "page_size",
@@ -201417,6 +201433,18 @@
                 },
                 "period_start": {
                     "title": "Period start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "since": {
+                    "title": "Since",
+                    "description": "As in the query, when it was sent.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "until": {
+                    "title": "Until",
+                    "description": "As in the query, when it was sent.",
                     "type": "string",
                     "format": "date-time"
                 },

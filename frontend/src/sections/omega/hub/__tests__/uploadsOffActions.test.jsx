@@ -44,6 +44,8 @@ const ASK =
   "Uploads are off on this server. Ask your administrator to start the Hub checker.";
 const LIST = "/dashboard/hub/submissions";
 const PUBLISH = "/dashboard/hub/publish";
+// Upload a new version names the publisher and the entry it is for.
+const ANSWER = expect.stringMatching(/^\/dashboard\/hub\/publish\?publisher=[a-z-]+&entry=[a-z-]+$/);
 const CHECKER = [OMEGA_PART.HUB_PUBLISH];
 const NO_CHECKER = [];
 
@@ -363,7 +365,7 @@ describe("A submission's own page, while uploads are off", () => {
       // Both stay links to the Publish page, as each row's link does.
       for (const action of [top, again]) {
         expect(action).toHaveTextContent("Upload a new version");
-        expect(action).toHaveAttribute("href", PUBLISH);
+        expect(action).toHaveAttribute("href", ANSWER);
         expect(action).toBeEnabled();
       }
       // Said once, beside the first of them, above the page's facts.
@@ -384,7 +386,7 @@ describe("A submission's own page, while uploads are off", () => {
     const decision = screen.getByTestId("hub-decision");
     const again = within(decision).getByTestId("hub-resubmit");
     expect(again).toHaveAccessibleDescription(OFF);
-    expect(again).toHaveAttribute("href", PUBLISH);
+    expect(again).toHaveAttribute("href", ANSWER);
     expect(screen.getAllByText(OFF)).toHaveLength(1);
   });
 
@@ -409,7 +411,7 @@ describe("A submission's own page, while uploads are off", () => {
     expect(screen.queryByTestId("hub-next-action")).toBeNull();
     await waitFor(() => expect(resubmit()).toHaveAccessibleDescription(OFF));
     const again = resubmit();
-    expect(again).toHaveAttribute("href", PUBLISH);
+    expect(again).toHaveAttribute("href", ANSWER);
     expect(screen.getAllByText(OFF)).toHaveLength(1);
     expect(follows(again, screen.getByText(OFF))).toBe(true);
   });
@@ -422,7 +424,7 @@ describe("A submission's own page, while uploads are off", () => {
     await screen.findByTestId("hub-next-action");
     await settle();
     for (const action of [topAction(), resubmit()]) {
-      expect(action).toHaveAttribute("href", PUBLISH);
+      expect(action).toHaveAttribute("href", ANSWER);
       expect(action).not.toHaveAttribute("aria-describedby");
     }
     expect(screen.queryByText(/Uploads are off/)).toBeNull();

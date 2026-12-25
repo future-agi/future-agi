@@ -301,8 +301,10 @@ function ListBody() {
             <Button
               size="small"
               color="inherit"
-              disabled={list.isFetching}
-              onClick={() => list.refetch()}
+              // Never disabled: that would take the keyboard's place on the page away.
+              onClick={() => {
+                if (!list.isFetching) list.refetch();
+              }}
               data-testid="deployments-stale-retry"
             >
               Try again

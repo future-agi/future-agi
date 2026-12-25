@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/logging"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
 // gpt-5.6 refuses function tools on /v1/chat/completions while it reasons, so
@@ -431,6 +432,33 @@ type loggedRow struct {
 // agentcc_metadata on its last chunk, since its headers go out first.
 func pricedBridgeCall(t *testing.T, body string, stream bool) (string, loggedRow, *openAIUpstream) {
 	t.Helper()
+	var upstream *openAIUpstream
+	seen, row := pricedCall(t, body, stream, func(plugins []pipeline.Plugin) (srv *Server) {
+		srv, upstream = newResponsesBridgeServerWith(t, bridgeServerOptions{plugins: plugins})
+		return srv
+	})
+	return seen, row, upstream
+}
+
+// pricedCallOn is pricedBridgeCall on a server with provider alone.
+func pricedCallOn(t *testing.T, provider providers.Provider, body string, stream bool) (string, loggedRow) {
+	t.Helper()
+	return pricedCall(t, body, stream, func(plugins []pipeline.Plugin) *Server {
+		cfg := config.DefaultConfig()
+		registry, err := providers.NewRegistry(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registry.RegisterProvider(provider.ID(), provider, bridgeModels)
+		srv := New(cfg, "", registry, pipeline.NewEngine(plugins...), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+		srv.ready.Store(true)
+		t.Cleanup(srv.asyncWorker.Stop)
+		return srv
+	})
+}
+
+func pricedCall(t *testing.T, body string, stream bool, server func([]pipeline.Plugin) *Server) (string, loggedRow) {
+	t.Helper()
 	rows := make(chan loggedRow, 1)
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var batch struct {
@@ -451,7 +479,7 @@ func pricedBridgeCall(t *testing.T, body string, stream bool) (string, loggedRow
 	modelDB := testModelDBPtr()
 	cost := costplugin.New(true, func() *modeldb.ModelDB { return modelDB.Load() }, nil, nil)
 
-	srv, upstream := newResponsesBridgeServerWith(t, bridgeServerOptions{plugins: []pipeline.Plugin{cost, logs}})
+	srv := server([]pipeline.Plugin{cost, logs})
 	w := postBridgeChat(t, srv, body, map[string]string{"x-agentcc-include-metadata": "true"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200. Body: %s", w.Code, w.Body.String())
@@ -470,11 +498,11 @@ func pricedBridgeCall(t *testing.T, body string, stream bool) (string, loggedRow
 	logs.Close()
 	select {
 	case row := <-rows:
-		return seen, row, upstream
+		return seen, row
 	case <-time.After(2 * time.Second):
 		t.Fatal("request log was not delivered")
 	}
-	return "", loggedRow{}, nil
+	return "", loggedRow{}
 }
 
 // A call carried over the Responses API costs and logs what the same call on

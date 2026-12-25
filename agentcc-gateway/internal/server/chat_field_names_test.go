@@ -1,11 +1,8 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -99,13 +96,6 @@ func TestChatCallIsTheSameInEverySpelling(t *testing.T) {
 func TestCreditChatCallIsTheSameInEverySpelling(t *testing.T) {
 	g := newLimitGateway(t, managedOptIn())
 	g.grant(t, "org-m", plentyMicros)
-	var sent []byte
-	next := g.managed.Server.Config.Handler
-	g.managed.Server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sent, _ = io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(sent))
-		next.ServeHTTP(w, r)
-	})
 	var held int64
 	g.srv.handlers.hookObserver = func(hook, _ string, _ *models.RequestContext) {
 		if hook == hookRewriteUpstream {
@@ -116,13 +106,16 @@ func TestCreditChatCallIsTheSameInEverySpelling(t *testing.T) {
 		"temperature", "top_p", "n", "stop", "max_tokens", "presence_penalty", "frequency_penalty", "logit_bias", "user", "seed",
 		"tools", "tool_choice", "parallel_tool_calls", "response_format", "metadata", "usage", "top_k", "repetition_penalty", "extra_body",
 	}, func(fields string) string {
-		sent, held = nil, 0
+		held = 0
+		g.managed.mu.Lock()
+		g.managed.body = ""
+		g.managed.mu.Unlock()
 		before := g.account(t, "org-m").SpentMicros
 		w := g.chat(t, limitBody(limitModel, fields, false), nil)
 		var refusal struct {
 			Error struct{ Code, Param, Message string }
 		}
 		_ = json.Unmarshal(w.Body.Bytes(), &refusal)
-		return fmt.Sprintf("%d %v held %d charged %d sent %s", w.Code, refusal.Error, held, g.account(t, "org-m").SpentMicros-before, sent)
+		return fmt.Sprintf("%d %v held %d charged %d sent %s", w.Code, refusal.Error, held, g.account(t, "org-m").SpentMicros-before, g.managed.lastBody())
 	})
 }

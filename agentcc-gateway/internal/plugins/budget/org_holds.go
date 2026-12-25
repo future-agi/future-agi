@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"strings"
 	"sync"
@@ -298,7 +299,7 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 		if amount <= 0 || (h.limit <= 0 && h.modelLimit() <= 0) {
 			continue
 		}
-		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), e.strict(admit), now) {
+		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), e.strict(admit)) {
 			res.Release()
 			limit := h.limit
 			if limit <= 0 {
@@ -321,12 +322,12 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 // ledger, and reports false when it does not fit there. A limit of 0 is not
 // checked. The ledger's silence is not a refusal: the script may still have
 // run, so the id is kept and the release takes back what it may hold.
-func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, now time.Time) bool {
+func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool) bool {
 	if res.durable == nil {
 		return true
 	}
 	if h.id == "" {
-		h.id = fmt.Sprintf("obh-%p-%d-%d", p, now.UnixNano(), p.orgHoldSeq.Add(1))
+		h.id = "obh-" + rand.Text() // no other gateway on this ledger may have it
 	}
 	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.level, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict)
 	return allowed || !ok
@@ -389,13 +390,13 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 			limit = 0
 		}
 		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e, now)
-		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, e.strict(res.admit), now) {
+		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, e.strict(res.admit)) {
 			err = holdsFullRefusal(rc, h.level, h.key, h.period, max(limit, modelLimit), now)
 		}
 		if err != nil {
 			for _, m := range moved {
 				if m.amount > 0 {
-					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false, now)
+					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false)
 				} else if res.durable != nil {
 					res.durable.ReleaseHold(m.hold.orgID, m.hold.level, redisKeyPart(m.hold.key), m.hold.period, m.hold.model, m.hold.id)
 				}

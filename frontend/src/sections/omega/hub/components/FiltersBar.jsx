@@ -35,7 +35,7 @@ export const SEARCH_SHARES_FROM = 680;
 
 const NARROW = hubPageQuery(`(max-width: ${KIND_TABS_FROM - 0.02}px)`);
 
-const NO_KEY = "Runs without a key";
+const NO_KEY = "Never needs a key";
 
 const focusRing = (offset) => ({
   "&.Mui-focusVisible": {

@@ -26,7 +26,7 @@ held POST /v1/rerank
 held POST /v1/responses
 held POST /v1/systemone
 held POST /v1beta/models/{model_action}
-held POST /v1beta/models/{provider}/{model_action}
+held POST /v1beta/models/{provider}/{model_action...}
 
 # Runs its calls through a held route: chat, a batch line, an A2A task, or
 # embeddings (MCP tool search, which ranks by words when it gets no embedding).

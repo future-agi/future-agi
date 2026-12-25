@@ -214,6 +214,46 @@ func (p *Provider) acceptsMessagePrefix() bool {
 	return strings.EqualFold(strings.TrimSpace(p.configType), "mistral")
 }
 
+// wantsReasoningBack reports whether the upstream refuses a request with tools
+// in which an earlier assistant turn comes without its reasoning_content:
+// DeepSeek does while it thinks, and it thinks unless a request says otherwise.
+func (p *Provider) wantsReasoningBack() bool {
+	return p.baseURLHost == "api.deepseek.com" || strings.EqualFold(strings.TrimSpace(p.configType), "deepseek")
+}
+
+// missingReasoning stands where a turn's reasoning is not known. DeepSeek asks
+// only that the field is there.
+const missingReasoning = " "
+
+// fillReasoning gives every assistant turn of a request with tools the fields
+// DeepSeek requires of it. A client whose API has no place for the reasoning of
+// another vendor's model (Anthropic Messages, Gemini), and many a chat client,
+// does not send it back, and the turn may be another model's. A turn with calls
+// and no text gets a null content: the field may be null but not left out.
+func fillReasoning(req *models.ChatCompletionRequest) {
+	tools := len(req.Tools) > 0
+	for i := range req.Messages {
+		tools = tools || req.Messages[i].HasCalls()
+	}
+	if !tools {
+		return
+	}
+	messages := slices.Clone(req.Messages) // the caller's list may be sent elsewhere too
+	for i := range messages {
+		m := &messages[i]
+		if m.Role != "assistant" || m.Prefix {
+			continue
+		}
+		if m.ReasoningContent == "" {
+			m.ReasoningContent = missingReasoning
+		}
+		if len(m.Content) == 0 && m.HasCalls() {
+			m.Content = json.RawMessage("null")
+		}
+	}
+	req.Messages = messages
+}
+
 // prepareChatRequest builds the per-dispatch outbound request copy without
 // mutating the caller's request (which may be reused across retries/fallbacks).
 func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream bool) models.ChatCompletionRequest {
@@ -227,6 +267,9 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 				reqCopy.Messages[i].Prefix = true
 			}
 		}
+	}
+	if p.wantsReasoningBack() {
+		fillReasoning(&reqCopy)
 	}
 	if p.isChatOnlyCompat() {
 		if _, hasMeta := reqCopy.Extra["metadata"]; hasMeta {
@@ -308,6 +351,15 @@ func (p *Provider) releaseSemaphore() {
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
+
+// Through sends p's calls over rt and counts them against slots, for a host that
+// serves chat completions at addresses and with a credential of its own (Vertex AI). The
+// owner of slots closes them.
+func (p *Provider) Through(rt http.RoundTripper, slots *admission.Limiter) {
+	p.slots.Close()
+	p.httpClient.Transport = rt
+	p.slots = slots
+}
 
 // OCR forwards a /v1/ocr request to the provider's upstream. Used for
 // Mistral (which serves POST https://api.mistral.ai/v1/ocr) when aliased to
