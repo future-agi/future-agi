@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -310,15 +311,50 @@ func responsesBackgroundUnsupported(providerID string, provider providers.Provid
 	return false
 }
 
+// lacksResponses reports whether p has shown that it has no Responses API for model
+// (providers.PartialResponsesProvider).
+func lacksResponses(p providers.Provider, model string) bool {
+	partial, ok := p.(providers.PartialResponsesProvider)
+	return ok && partial.LacksResponses(model)
+}
+
+// cannotServeResponses reports whether err, rp's answer, says that it cannot serve the
+// request's model over the Responses API at all.
+func cannotServeResponses(rp providers.ResponsesProvider, err error) bool {
+	partial, ok := rp.(providers.PartialResponsesProvider)
+	return ok && err != nil && partial.CannotServeResponses(err)
+}
+
+// passOverUnserved is err, a target's answer, as a failover run takes it. A target that
+// cannot serve the Responses API at all (unserved) is passed over like one without it,
+// also when fo does not move on from its status. Its answer stays the error of a run
+// that finds no other target.
+func passOverUnserved(fo *routing.Failover, err error, unserved bool) error {
+	if err != nil && unserved && !fo.ShouldFailover(err) {
+		return routing.SkipHop(err, models.ReasonPolicy)
+	}
+	return err
+}
+
 // responsesSkippedError is the answer to a failover run that skipped targets
 // and got no provider's error: 400 when every target of the model is in
-// withoutBackground, the providers skipped for a background request, and 503
+// withoutBackground, the providers skipped for a background request, 501 when every
+// one is in withoutAPI, those that do not have the Responses API, and 503
 // when another one could not be tried. Any other err is returned.
-func (h *Handlers) responsesSkippedError(model string, err error, withoutBackground map[string]bool) error {
+func (h *Handlers) responsesSkippedError(model string, err error, withoutBackground, withoutAPI map[string]bool) error {
 	if _, prev, skipped := routing.SkippedHop(err); !skipped || prev != nil {
 		return err
 	}
 	if len(withoutBackground) == 0 {
+		tried := true
+		_, _ = h.registry.Router().ExcludeTargets(model, func(id string) error {
+			tried = tried && withoutAPI[id]
+			return nil
+		})
+		if tried && len(withoutAPI) > 0 {
+			return &models.APIError{Status: http.StatusNotImplemented, Type: models.ErrTypeServer, Code: "not_supported",
+				Message: fmt.Sprintf("No provider of model %q supports the Responses API", model)}
+		}
 		return models.ErrServiceUnavailable(fmt.Sprintf("the providers of model %q that serve /v1/responses are unavailable", model))
 	}
 	others := false
@@ -422,7 +458,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	// (auth, rate limiting, budget, cost, logging, guardrails).
 	var respBody []byte
 	var continuation responseContinuation
+	unserved := false // the latest target cannot serve the Responses API at all
 	dispatchSingle := func(callCtx context.Context, callRC *models.RequestContext, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
+		unserved = false
 		dispatchCtx, nativeBody, attempt, refusal := h.beforeNativeDispatch(callCtx, callRC, req, targetRP, nil, "")
 		if refusal != nil {
 			return refusal
@@ -447,6 +485,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			continuation.retriever, continuation.providerID = retriever, targetProviderID
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
+		unserved = cannotServeResponses(targetRP, err)
 		stampProvider(err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
@@ -510,14 +549,15 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
-			withoutBackground := map[string]bool{}
+			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
 					withoutBackground[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
-				if !ok {
+				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
+					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				// Each target after the first is a failover; the first is held
@@ -530,10 +570,11 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 					return err
 				}
 				sent = true
-				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				err := dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				return passOverUnserved(fo, err, unserved)
 			})
 			if err != nil {
-				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground)
+				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground, withoutAPI)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
@@ -665,7 +706,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// The request's time to first token: from the upstream call to the first
 	// event of model output the relay reads.
 	ttft := newFirstTokenWatch(rc, responsesFirstToken)
+	unserved := false // the latest target cannot serve the Responses API at all
 	openSingle := func(callCtx context.Context, callRC *models.RequestContext, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
+		unserved = false
 		// The body after the checks on the request, with any rewrite of
 		// theirs.
 		gate, refusal := prepareNativeStream(callCtx, req, callRC.Routing.ComputerUse)
@@ -697,6 +740,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
+		unserved = cannotServeResponses(targetRP, err)
 		stampProvider(err, targetProviderID)
 		if err != nil {
 			if s != nil {
@@ -721,14 +765,15 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
-			withoutBackground := map[string]bool{}
+			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
 					withoutBackground[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
-				if !ok {
+				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
+					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
 				// Each target after the first is a failover; the first is held
@@ -741,10 +786,11 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 					return err
 				}
 				sent = true
-				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				err := openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				return passOverUnserved(fo, err, unserved)
 			})
 			if err != nil {
-				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground)
+				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground, withoutAPI)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}

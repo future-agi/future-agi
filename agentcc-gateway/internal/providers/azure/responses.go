@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 )
 
 // An Azure entry serves the gateway's /v1/responses (providers.ResponsesProvider,
@@ -23,7 +25,9 @@ const maxResponseBytes = 10 * 1024 * 1024
 func (p *Provider) CreateResponse(ctx context.Context, body []byte) ([]byte, int, error) {
 	place := &place{slots: p.slots}
 	defer place.giveBack()
-	return p.createResponse(ctx, place, body)
+	answer, status, err := p.createResponse(ctx, place, body)
+	p.learnFromRefusal(body, err)
+	return answer, status, err
 }
 
 // StreamResponse is CreateResponse for a stream. The call's place goes back when the
@@ -33,9 +37,39 @@ func (p *Provider) StreamResponse(ctx context.Context, body []byte) (io.ReadClos
 	stream, status, err := p.streamResponse(ctx, place, body)
 	if err != nil {
 		place.giveBack()
+		p.learnFromRefusal(body, err)
 		return nil, status, err
 	}
 	return &semaphoreReadCloser{ReadCloser: stream, release: place.giveBack}, status, nil
+}
+
+// learnFromRefusal remembers a deployment without the Responses API, as chat does. A
+// caller's own request can also get a 404 for something it names, a file or an earlier
+// response: only the 404 of an address that is not there counts.
+func (p *Provider) learnFromRefusal(body []byte, err error) {
+	if e := answered(err); e == nil || !lacksResponses(err) || e.ProviderStatus == http.StatusNotFound && e.Code != "404" && !strings.EqualFold(strings.TrimRight(e.Message, "."), "Resource not found") {
+		return
+	}
+	var req struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(body, &req) == nil && req.Model != "" {
+		p.tools.add(req.Model, openai.ToolsOnChat, true)
+	}
+}
+
+// LacksResponses and CannotServeResponses make an entry one that a routing strategy
+// passes over (providers.PartialResponsesProvider).
+func (p *Provider) LacksResponses(model string) bool {
+	return p.tools.get(resolveDeployment(model)).noResponses
+}
+
+// CannotServeResponses is true when the resource lacks the API, the deployment or the
+// model for it, or takes no call with this key.
+func (p *Provider) CannotServeResponses(err error) bool {
+	e := answered(err)
+	return e != nil && (lacksResponses(err) || noDeployment(err) ||
+		e.ProviderStatus == http.StatusUnauthorized || e.ProviderStatus == http.StatusForbidden)
 }
 
 // GetResponse reads a background response from the resource that made it.

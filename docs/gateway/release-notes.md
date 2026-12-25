@@ -2830,14 +2830,22 @@ to its true amount, also in budgets. **What to do:** nothing.
 - A resource without this API answers for itself: 404 with Azure's words.
 - When Azure refuses such a request for its rate, `Retry-After` says how long to wait.
 
+- In a routing strategy with a failover, an Azure target that cannot serve the call at
+  all is passed over, whatever statuses the failover names: the resource has no such API,
+  the model does not work with it, there is no such deployment, or the key has no right.
+  A resource without the API is remembered for five minutes and not asked again in that
+  time. The refused request costs nothing.
+
 **Who notices:** organizations with an Azure OpenAI entry. In a failover or a routing
-strategy of `/v1/responses`, an Azure entry was passed over and is now one of the
-targets. **What to do:** nothing. A deployment that should not serve this API can be
-left out of these targets.
+strategy of `/v1/responses`, an Azure entry was passed over, or answered 501 when the
+strategy chose it first, and is now one of the targets. **What to do:** nothing. A
+deployment that should not serve this API can be left out of these targets.
 
 Proof: `TestAzureEntryServesTheResponsesAPI`,
 `TestAzureResponseIsReadAndContinuedWhereItWasMade`,
-`TestAzureRefusalOfAResponseSaysHowLongToWait`.
+`TestAzureRefusalOfAResponseSaysHowLongToWait`,
+`TestResponsesPassAnAzureTargetOverThatCannotServeThem`,
+`TestAnAzureTargetThatIsPassedOverCostsNothing`.
 
 ### Calls over the Responses API count the tokens that the provider reports
 

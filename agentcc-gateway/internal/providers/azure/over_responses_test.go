@@ -587,3 +587,40 @@ func TestAResponseThatIsTooLongIsAnError(t *testing.T) {
 		}
 	}
 }
+
+// What a caller's own request shows about the resource is remembered, for chat too. A
+// 404 for something that the request names shows nothing.
+func TestARefusedResponseTeachesThatTheAPIIsMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		status        int
+		body          string
+		lacks, cannot bool
+	}{
+		{"no such address", http.StatusNotFound, `{"error":{"code":"404","message":"Resource not found"}}`, true, true},
+		{"the same in words only", http.StatusNotFound, `{"error":{"message":"Resource not found."}}`, true, true},
+		{"the model", http.StatusBadRequest, `{"error":{"code":"OperationNotSupported","message":"The responses operation does not work with the specified model, d."}}`, true, true},
+		{"no deployment", http.StatusNotFound, `{"error":{"code":"DeploymentNotFound","message":"The API deployment for this resource does not exist."}}`, false, true},
+		{"no file", http.StatusNotFound, `{"error":{"code":"not_found","message":"No file with the id file-1 was found."}}`, false, true},
+		{"the key", http.StatusUnauthorized, `{"error":{"code":"401","message":"Access denied"}}`, false, true},
+		{"the right", http.StatusForbidden, `{"error":{"code":"403","message":"forbidden"}}`, false, true},
+		{"the request", http.StatusBadRequest, `{"error":{"code":"invalid_value","message":"input is wrong"}}`, false, false},
+		{"the rate", http.StatusTooManyRequests, `{"error":{"code":"429","message":"slow down"}}`, false, false},
+		{"the server", http.StatusInternalServerError, `{"error":{"code":"500","message":"broken"}}`, false, false},
+	} {
+		eachWay(t, func(t *testing.T, stream bool) {
+			t.Run(tc.name, func(t *testing.T) {
+				p := newResource(t, &azureResource{refuse: always, responsesStatus: tc.status, responsesError: tc.body})
+				var err error
+				if stream {
+					_, _, err = p.StreamResponse(context.Background(), []byte(`{"model":"d","stream":true}`))
+				} else {
+					_, _, err = p.CreateResponse(context.Background(), []byte(`{"model":"d"}`))
+				}
+				if err == nil || p.LacksResponses("azure/d") != tc.lacks || p.CannotServeResponses(err) != tc.cannot || p.LacksResponses("azure/other") {
+					t.Errorf("lacks %v, cannot serve %v, error %v", p.LacksResponses("azure/d"), p.CannotServeResponses(err), err)
+				}
+			})
+		})
+	}
+}
