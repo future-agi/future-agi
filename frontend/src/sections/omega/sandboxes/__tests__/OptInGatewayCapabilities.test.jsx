@@ -244,7 +244,7 @@ describe("PTY and volume controls when the caps reply does not offer them", () =
 });
 
 describe("PTY and volume controls when the caps reply offers them", () => {
-  it("renders Connect Live PTY and the volume toggle", () => {
+  it("renders Open live session and the volume toggle", () => {
     const { real } = recordingApi();
     const api = { ...fakeApi(), channelToken: real.channelToken };
     const caps = { ...CAPS, pty: true, volumes: true };
