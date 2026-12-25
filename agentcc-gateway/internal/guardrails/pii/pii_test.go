@@ -749,6 +749,8 @@ func TestRemediationKeepsTheFormOfAPart(t *testing.T) {
 		{in: `[{"type":"refusal","refusal":"to alice@example.com"},` + image + `]`, want: `[{"type":"refusal","refusal":"to ***"}]`},
 		{in: `[{"type":"refusal","refusal":"to alice@example.com"},` + image + `]`, keep: true, want: `[{"type":"refusal","refusal":"to ***"},` + image + `]`},
 		{in: `[{"type":"input_text","text":"to alice@example.com"},{"type":"new","content":["bob@example.com"]}]`, want: `[{"type":"input_text","text":"to ***"},{"type":"new","content":["***"]}]`},
+		{in: `[{"type":"text","text":{"annotations":[{"type":"mail","url":"mailto:alice@example.com"}],"value":"to alice@example.com"}}]`,
+			want: `[{"type":"text","text":{"annotations":[{"type":"mail","url":"mailto:alice@example.com"}],"value":"to ***"}}]`},
 		{in: `["card 4111 1111",{"type":"refusal","refusal":"1111 1111 is mine"}]`, want: `["card ***",{"type":"refusal","refusal":" is mine"}]`},
 		{in: `["to alice@example.com",{"type":"new","text":"b","content":[` + image + `]}]`, want: `["to ***"]`},
 	} {

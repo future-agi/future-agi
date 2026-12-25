@@ -41,7 +41,15 @@ func indexed(s *KeyShape) *KeyShape {
 // by a field of this shape, so each one it reads is sent once.
 var ContentPartShape = indexed(&KeyShape{
 	Fields: append([]string{"type", "image_url", "refusal"}, textFields.Fields...),
-	In:     map[string]*KeyShape{"image_url": {Fields: []string{"url"}}},
+	In: map[string]*KeyShape{
+		"image_url": {Fields: []string{"url"}}, "refusal": textObjectShape, "text": textObjectShape,
+	},
+})
+
+// textObjectShape is a text that is an object, such as {"value": "..."}: its
+// type, and from textValue on the fields that hold text.
+var textObjectShape = indexed(&KeyShape{
+	Fields: append([]string{"type", "value", "refusal"}, textFields.Fields...),
 })
 
 // chatShape has the fields of a chat body that are read under another spelling

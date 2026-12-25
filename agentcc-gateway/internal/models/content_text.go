@@ -31,7 +31,6 @@ var (
 		"text": textPart, "input_text": textPart, "output_text": textPart, "summary_text": textPart,
 		"refusal": {fields: []string{"refusal", "text"}},
 
-		// The model's own reasoning is not text of the message.
 		"thinking": textPart, "redacted_thinking": textPart, "reasoning": textPart,
 
 		"image": mediaPart, "image_url": mediaPart, "image_file": mediaPart, "input_image": mediaPart, "output_image": mediaPart,
@@ -51,10 +50,13 @@ var textFields = indexed(&KeyShape{
 	Fields: []string{"text", "content", "title", "output", "stdout", "stderr", "logs", "lines"},
 })
 
-// The first fields of ContentPartShape. Those from partRefusal on hold text.
+// Fields of ContentPartShape: those from partRefusal on hold text. In
+// textObjectShape, those from textValue on do.
 const (
-	partKind    = 0
+	partKind    = 0 // in both
 	partRefusal = 2
+	partText    = 3
+	textValue   = 1
 )
 
 // IsTextField says whether name is a field that holds text, in any spelling a
@@ -94,9 +96,9 @@ func (w *contentWalk) part(pos int) int {
 	case '{':
 		known := partTypes[string(w.partType(pos))]
 		w.media = w.media || known.media
-		return w.object(pos, known.fields)
+		return w.object(pos, known.fields, false)
 	}
-	return w.value(pos, true)
+	return w.value(pos, true, false)
 }
 
 // partType is the type that the object at pos names, nil for none.
@@ -116,33 +118,35 @@ func (w *contentWalk) partType(pos int) (typ []byte) {
 }
 
 // object walks the object at pos: the members that fields names, or with nil
-// each member. The arguments of a tool call are not text of the message.
-func (w *contentWalk) object(pos int, fields []string) int {
+// each member. The arguments of a tool call are not text of the message. inText
+// says that the object is, or is in, the value of a text or refusal field.
+func (w *contentWalk) object(pos int, fields []string, inText bool) int {
+	shape, firstText := ContentPartShape, int8(partRefusal)
+	if inText {
+		shape, firstText = textObjectShape, textValue
+	}
 	for pos = skipJSONWS(w.raw, pos+1); w.raw[pos] != '}'; pos = nextJSONMember(w.raw, pos) {
 		keyEnd := skipJSONString(w.raw, pos)
 		name := jsonKeyName(w.raw[pos:keyEnd])
 		pos = jsonMemberValue(w.raw, keyEnd)
-		field, _ := ContentPartShape.field(name)
-		isText := field >= partRefusal
-		switch {
-		case fields != nil && !(isText && slices.Contains(fields, ContentPartShape.Fields[field])),
-			string(name) == "input", string(name) == "arguments":
+		field, _ := shape.field(name)
+		isText := field >= firstText
+		if fields != nil && !(isText && slices.Contains(fields, shape.Fields[field])) ||
+			string(name) == "input" || string(name) == "arguments" {
 			pos = skipJSONValue(w.raw, pos)
-		case isText && (fields != nil || ContentPartShape.Fields[field] == "text"):
-			pos = w.strings(pos)
-		default:
-			if field == partKind && w.raw[pos] == '"' {
-				w.media = w.media || partTypes[string(jsonKeyName(w.raw[pos:skipJSONString(w.raw, pos)]))].media
-			}
-			pos = w.value(pos, isText)
+			continue
 		}
+		if field == partKind && w.raw[pos] == '"' {
+			w.media = w.media || partTypes[string(jsonKeyName(w.raw[pos:skipJSONString(w.raw, pos)]))].media
+		}
+		pos = w.value(pos, isText, inText || isText && field <= partText)
 	}
 	return pos + 1
 }
 
 // value walks the value at pos. isText says whether it is a text field's: then
 // it is a text itself, or a list of texts.
-func (w *contentWalk) value(pos int, isText bool) int {
+func (w *contentWalk) value(pos int, isText, inText bool) int {
 	switch w.raw[pos] {
 	case '"':
 		end := skipJSONString(w.raw, pos)
@@ -152,29 +156,13 @@ func (w *contentWalk) value(pos int, isText bool) int {
 		return end
 	case '[':
 		for pos = skipJSONWS(w.raw, pos+1); w.raw[pos] != ']'; pos = nextJSONMember(w.raw, pos) {
-			pos = w.value(pos, isText)
+			pos = w.value(pos, isText, inText)
 		}
 		return pos + 1
 	case '{':
-		return w.object(pos, nil)
+		return w.object(pos, nil, inText)
 	}
 	return skipJSONValue(w.raw, pos)
-}
-
-// strings walks the value at pos, in which every string is text: a text can be
-// an object that holds it, such as {"value": "..."}.
-func (w *contentWalk) strings(pos int) int {
-	open := w.raw[pos]
-	if open != '[' && open != '{' {
-		return w.value(pos, true)
-	}
-	for pos = skipJSONWS(w.raw, pos+1); w.raw[pos] != open+2; pos = nextJSONMember(w.raw, pos) {
-		if open == '{' {
-			pos = jsonMemberValue(w.raw, skipJSONString(w.raw, pos))
-		}
-		pos = w.strings(pos)
-	}
-	return pos + 1
 }
 
 // contentString is raw as a string, and whether it is one (or null, the empty

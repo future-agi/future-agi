@@ -262,6 +262,7 @@ func TestChecksReadTheTextOfEveryPart(t *testing.T) {
 		`{"type":"text","text":"a zebra"}`,
 		`{"type":"refusal","refusal":"a zebra"}`,
 		`[{"type":"text","text":["b","a zebra"]}]`,
+		`[{"type":"text","text":{"value":"a zebra","annotations":[{"type":"url_citation","url":"https://example.com/z"}]}}]`,
 		`[{"type":"image_url","image_url":{"url":"https://example.com/a.png"},"text":"a zebra"}]`,
 		`[{"type":"file","file":{"file_data":"QUFB","filename":"a.txt"},"text":"a zebra"},{"type":"text","text":"b"}]`,
 	}

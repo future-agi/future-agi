@@ -186,7 +186,7 @@ func TestContentText(t *testing.T) {
 		{`[{"text":"a"},{"type":null,"text":"b"},{"type":5,"text":"c"}]`, "a b c"},
 		{`[{"type":"text","text":5},{"type":"text","text":"a"}]`, "a"},
 		{`[{"type":"text","text":"a"},{"type":"text","text":{"value":"b"}}]`, "a b"},
-		{`[{"type":"refusal","refusal":{"parts":["a",{"x":"b"}]}},{"type":"other","in":{"text":{"value":"c"}},"output":{"data":"d","text":"e"}}]`, "a b c e"},
+		{`[{"type":"refusal","refusal":["a",{"x":"b","n":["b"],"value":["c"]}]},{"type":"other","in":{"text":{"value":"c"}},"output":{"data":"d","value":"d","text":"e"}}]`, "a c c e"},
 		{`[{"type":"text","text":"a"},{"type":"text","text":["b"]},null,1,"c",[{"text":"d"}]]`, "a b c d"},
 		{`[{"type":"image_url","text":5},{"type":"text","text":"a"}]`, "a"},
 		{`["a",{"type":"input_audio","text":{"n":1},"input_audio":{"data":"b","text":"c"}},{"type":"video_url","text":["d",7]},{"type":"file","text":null},"e"]`, "a d e"},
@@ -206,6 +206,9 @@ func TestRewriteContent(t *testing.T) {
 		{`[{"refusal":"a","type":"refusal"}]`, `[{"refusal":"A","type":"refusal"}]`},
 		{`[{"type":"other","more":{"lines":["a","b"]},"id":"a"}]`, `[{"type":"other","more":{"lines":["A","b"]},"id":"a"}]`},
 		{`[{"type":"text","text":"b"}]`, `[{"type":"text","text":"b"}]`},
+		{`[{"type":"text","text":{"value":"a","annotations":[{"type":"a", "url":"https://a.example","text":"a"}]}}]`,
+			`[{"type":"text","text":{"value":"A","annotations":[{"type":"a", "url":"https://a.example","text":"A"}]}}]`},
+		{`[{"type":"text","text":{"annotations":[{"type":"a","url":"a"}],"value":"a"}}]`, `[{"type":"text","text":{"annotations":[{"type":"a","url":"a"}],"value":"A"}}]`},
 		{` [null, {"text":"a"}, {"type":"image_url","text":"a"}, {"type":"text","text":"b"}, {"type":"text","text":"a","TEXT":"a","n":1}]`,
 			` [null, {"text":"A"}, {"type":"image_url","text":"A"}, {"type":"text","text":"b"}, {"type":"text","text":"A","TEXT":"A","n":1}]`},
 	} {
@@ -268,15 +271,15 @@ func TestEveryTextOfAPartIsRead(t *testing.T) {
 	}
 }
 
-// Each text field, of a part or of a view, is in the shape that sends it once.
+// Each field that is read as text is in the shape that sends it once.
 func TestPartShapeHasEveryTextField(t *testing.T) {
 	fields := append([]string{"refusal"}, textFields.Fields...)
 	for _, known := range partTypes {
 		fields = append(fields, known.fields...)
 	}
 	for _, field := range fields {
-		if !slices.Contains(ContentPartShape.Fields[partRefusal:], field) {
-			t.Errorf("%s is read as text, but not in ContentPartShape", field)
+		if !slices.Contains(ContentPartShape.Fields[partRefusal:], field) || !slices.Contains(textObjectShape.Fields[textValue:], field) {
+			t.Errorf("%s is read as text, but not in the shapes", field)
 		}
 		for typ, known := range partTypes {
 			_, read := ContentText(json.RawMessage(`{"type":"` + typ + `","` + field + `":"a"}`))
@@ -285,8 +288,20 @@ func TestPartShapeHasEveryTextField(t *testing.T) {
 			}
 		}
 	}
-	if ContentPartShape.Fields[partKind] != "type" {
-		t.Error("partKind is not the type")
+	if ContentPartShape.Fields[partKind] != "type" || ContentPartShape.Fields[partText] != "text" || textObjectShape.Fields[partKind] != "type" {
+		t.Error("the numbers of the fields are not those of the shapes")
+	}
+	for _, holder := range []string{"text", "refusal"} {
+		for _, field := range textObjectShape.Fields[textValue:] {
+			in := `[{"` + holder + `":{"` + strings.ToUpper(field) + `":"a","` + field + `":"b","n":1,"` + field + `":"c"}}]`
+			sent := OneKeyPerField([]byte(in), ContentPartShape)
+			if want := `[{"` + holder + `":{"n":1,"` + field + `":"c"}}]`; string(sent) != want {
+				t.Errorf("%s: sent %s, want %s", in, sent, want)
+			}
+			if text, _ := ContentText(sent); text != "c" {
+				t.Errorf("%s: read %q", sent, text)
+			}
+		}
 	}
 }
 
