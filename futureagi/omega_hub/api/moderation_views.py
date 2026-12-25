@@ -24,6 +24,7 @@ from omega_hub.services import (
     find_publishers,
     moderation,
     moves,
+    names,
     waiting,
 )
 
@@ -380,14 +381,16 @@ class AuditView(MaintainerView):
         for param, field in (
             ("targetType", "target_type"),
             ("targetId", "target_id"),
-            ("action", "action"),
+            ("action", "action__icontains"),
         ):
             if params.get(param):
                 rows = rows.filter(**{field: params[param]})
-        return paginate(
-            request,
-            list(rows[:2000]),
-            lambda chunk: [
+        if params.get("about", "").strip():
+            rows = rows.filter(names.audited(params["about"]))
+
+        def render(chunk):
+            about = names.of_events(chunk)
+            return [
                 {
                     "id": str(e.pk),
                     "at": e.at.isoformat(),
@@ -397,8 +400,10 @@ class AuditView(MaintainerView):
                     "action": e.action,
                     "targetType": e.target_type,
                     "targetId": e.target_id,
+                    "about": about[e.pk],
                     "data": e.data,
                 }
                 for e in chunk
-            ],
-        )
+            ]
+
+        return paginate(request, list(rows[:2000]), render)

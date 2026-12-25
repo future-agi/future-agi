@@ -1,6 +1,12 @@
 package guardrails
 
-import "github.com/futureagi/agentcc-gateway/internal/models"
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
 
 // A check runs in a goroutine of its own, and the gateway stops waiting for
 // it at its timeout; the goroutine goes on. A check that rewrites what it
@@ -51,6 +57,27 @@ func isolate(g Guardrail, input *CheckInput) (checkInput *CheckInput, commit fun
 	}
 	own.req.Messages = copyMessages(live.Messages)
 	return &own.in, func() { live.Messages = own.req.Messages }
+}
+
+// settling is the input for a check that runs on input, its caller's own copy of
+// the request, and can hand over the messages before it reads the rest
+// (CheckInput.Settled). When the time limit of the check ended, inTime is what it
+// handed over until then, else nil. The check goes on reading and writing its
+// request, so input then has a copy of the messages and nothing else of it.
+func settling(input *CheckInput) (checkInput *CheckInput, inTime func(ended error) *CheckResult) {
+	if input == nil || input.Request == nil {
+		return input, func(error) *CheckResult { return nil }
+	}
+	in, settled := *input, new(atomic.Pointer[CheckResult])
+	in.Settled = settled.Store
+	return &in, func(ended error) *CheckResult {
+		cr := settled.Load()
+		if cr == nil || !errors.Is(ended, context.DeadlineExceeded) {
+			return nil
+		}
+		input.Request = &models.ChatCompletionRequest{Messages: copyMessages(in.Request.Messages)}
+		return cr
+	}
 }
 
 // snapshot is input with copies of the request's messages and the answer's

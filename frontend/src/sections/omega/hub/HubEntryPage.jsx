@@ -38,7 +38,12 @@ import InstallsStat from "./components/InstallsStat";
 import KeysPanel from "./components/KeysPanel";
 import { UnrankedNotice, YankedNotice } from "./components/Notices";
 import PublisherCard from "./components/PublisherCard";
-import ReadmeView, { isRemoteSrc, splitReadme } from "./components/ReadmeView";
+import ReadmeView, {
+  asksForCli,
+  isRemoteSrc,
+  pinReadmeCommands,
+  splitReadme,
+} from "./components/ReadmeView";
 import RemixBlock from "./components/RemixBlock";
 import ReportDialog from "./components/ReportDialog";
 import RestoreButton from "./components/RestoreButton";
@@ -398,9 +403,14 @@ export default function HubEntryPage() {
     `${hubApiUrl(hubApi.versionBundle(publisher, name, number))}?source=web`;
   const downloadHref = version ? bundleHref(version.version) : null;
   const readme = splitReadme(withoutTitleHeading(version?.readme, data.title));
-  const readmeCommands = commands
-    ? { ...commands, names: [name, data.name, manifest.id].filter(Boolean) }
-    : null;
+  const names = [name, data.name, manifest.id].filter(Boolean);
+  const start = version?.start?.run;
+  const readmeCommands =
+    commands || start ? { ...(commands || { start }), names } : null;
+  // Until the command line is released, some of the README's lines work only
+  // in a checkout of Omega. The page names no command line before that.
+  const needsCheckout =
+    !commands && asksForCli(pinReadmeCommands(readme.rest, readmeCommands));
   const query = search.toString();
   const setTab = (next) =>
     navigate(
@@ -508,6 +518,16 @@ export default function HubEntryPage() {
   } else if (readme.rest) {
     panel = (
       <Box sx={{ maxWidth: PROSE }}>
+        {needsCheckout && (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="hub-readme-needs-checkout"
+            sx={{ mb: 1.5 }}
+          >
+            Some commands in this README work only inside a checkout of Omega.
+          </Typography>
+        )}
         <ReadmeView
           markdown={readme.rest}
           resolveImage={resolveImage}

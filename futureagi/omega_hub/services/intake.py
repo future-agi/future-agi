@@ -28,7 +28,7 @@ def _check_upload(data: bytes) -> None:
         raise HubError("OMEGA_HUB_BUNDLE_TYPE", 400)
 
 
-def _check_hints(publisher: Publisher, name, version) -> tuple[str | None, str | None]:
+def check_hints(publisher: Publisher, name, version) -> tuple[str | None, str | None]:
     if name not in (None, ""):
         if not isinstance(name, str) or not reserved.NAME.match(name):
             raise HubError(
@@ -161,7 +161,7 @@ def receive(
     if not isinstance(notes, str) or len(notes) > 500:
         raise HubError("OMEGA_HUB_INVALID", 400, "notes are at most 500 characters")
     _check_upload(data)
-    name, version = _check_hints(publisher, name, version)
+    name, version = check_hints(publisher, name, version)
     with transaction.atomic():
         # FOR NO KEY UPDATE serialises uploads per publisher without blocking the FK checks (FOR KEY
         # SHARE) that a concurrent claim's audit insert takes on the same row; FOR UPDATE deadlocked

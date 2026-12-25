@@ -754,6 +754,7 @@ func TestARunCountsADearerFallbackWithoutAUsage(t *testing.T) {
 			{"only the organization's limit, a fallback that it lowers", 0.02, nil, []string{"gpt-cheap", "gpt-dear"}, 19_900, 20_000},
 			{"a maximum of the caller, no fallback", 0, []string{maxCostHdr, "1"}, []string{"gpt-cheap"}, 8_000, 8_100},
 			{"a maximum of the caller, a dearer fallback", 0, []string{maxCostHdr, "1"}, []string{"gpt-cheap", "gpt-dear"}, 40_000, 40_100},
+			{"a dear fallback of a model without a price", 0.05, nil, []string{"gpt-unlisted", "gpt-dear"}, 40_000, 40_100},
 			{"a refused fallback, then one at the same price", 0.0085, nil, []string{"gpt-cheap", "gpt-dearest", "gpt-same"}, 8_000, 8_100},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -766,7 +767,7 @@ func TestARunCountsADearerFallbackWithoutAUsage(t *testing.T) {
 				if tc.org > 0 {
 					org.ManagedModels = &tenant.ManagedModelsConfig{MaxCallCostUSD: &tc.org}
 				}
-				srv, run := maxRunGateway(t, up, maxOptions{fallbacks: map[string][]string{first: tc.models[1:]}, cost: true, org: org})
+				srv, run := maxRunGateway(t, up, maxOptions{fallbacks: map[string][]string{first: tc.models[1:]}, cost: true, org: org, unpriced: first == "gpt-unlisted"})
 				w := maxCall(srv, "/v1/chat/completions", maxBody(first, "hi", `,"max_tokens":2000`, stream), append([]string{"x-agentcc-run-id", "r"}, tc.headers...)...)
 				st := run("r")
 				t.Logf("sent %v, the run counts %d micros", up.calls(), st.SpentMicros)
