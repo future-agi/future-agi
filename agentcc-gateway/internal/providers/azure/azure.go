@@ -248,6 +248,12 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 	deployment := resolveDeployment(req.Model)
 	reqCopy := common.ChatRequestForUpstream(req, false)
 	reqCopy.Stream = true
+	// Azure tells the usage of a stream only when asked, and not every API of the
+	// gateway asks. An api-version before the one that brought stream_options, with
+	// max_completion_tokens, refuses the request for it.
+	if supportsMaxCompletionTokens(p.apiVersion) {
+		reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
+	}
 	p.normalizeMaxTokens(&reqCopy)
 
 	body, err := json.Marshal(&reqCopy)
