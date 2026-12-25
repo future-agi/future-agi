@@ -161,6 +161,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	if asksForCitations(req.Messages) {
 		drops = append(drops, "citations_unsupported")
 	}
+	drops = append(drops, omittedFieldDrops(body)...)
 
 	// Clean up Extra map if nothing was added.
 	if len(out.Extra) == 0 {
