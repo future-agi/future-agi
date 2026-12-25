@@ -24,6 +24,10 @@ no test is not listed here as a feature.
 - The names also come with a streamed answer and with one from the response cache,
   and they are in the request log. A value that asks for nothing, such as a
   penalty of 0, is not named.
+- A Gemini client whose request is translated for another provider now also sees
+  the fields that the translation has no place for, for example
+  `thinking_config_unsupported`, `seed_unsupported` or
+  `response_json_schema_unsupported`.
 - What is sent to the providers does not change.
 
 ### An event from a connected app waits while its receiver is away
