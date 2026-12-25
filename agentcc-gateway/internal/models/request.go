@@ -194,7 +194,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		return json.Unmarshal(data, &raw)
 	}
 
-	plainMetadata := false
+	before := *r
 	pos = skipJSONWS(data, pos+1)
 	for pos < len(data) && data[pos] != '}' {
 		keyEnd := skipJSONString(data, pos)
@@ -267,6 +267,12 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "audio":
 			err = json.Unmarshal(v, &r.Audio)
 		default:
+			if n, plain := chatShape.field([]byte(k)); n >= 0 && !plain {
+				// Read the body again with each of these fields under its exact
+				// name. It has no other spelling of them then.
+				*r = before
+				return r.UnmarshalJSON(ChatOneKey(data))
+			}
 			// Validate case-insensitive duplicates of typed routing/framing
 			// fields so they fail identically to struct unmarshaling.
 			send := true
@@ -274,6 +280,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 			case strings.EqualFold(k, "model"):
 				var tmp string
 				err = json.Unmarshal(v, &tmp)
+				send = false
 			case strings.EqualFold(k, "stream"):
 				var tmp bool
 				err = json.Unmarshal(v, &tmp)
@@ -284,12 +291,6 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 				send = k == "background"
 			case strings.EqualFold(k, "session_id"):
 				send = k == "session_id"
-			case strings.EqualFold(k, "metadata"):
-				// The metadata rule and limits count another spelling when it is
-				// the only one (FieldValue).
-				send = k == "metadata" || !plainMetadata
-				plainMetadata = plainMetadata || k == "metadata"
-				k = "metadata"
 			}
 			if err == nil && send {
 				if r.Extra == nil {

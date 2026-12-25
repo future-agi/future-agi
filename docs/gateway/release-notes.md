@@ -739,6 +739,25 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 **Who notices:** clients that write these names in another spelling, or twice.
 **What to do:** use the names in lower case, once.
 
+### Chat completions reads a field in another spelling as the field
+
+- A field that the gateway knows, such as `max_tokens`, `tools` or `provider`, is
+  read, checked, counted and sent under its exact name, also when a request
+  writes it in another spelling, such as `Max_Tokens`. When a request has both,
+  the exact name counts, and only that one is sent on. The same holds inside
+  `extra_body`.
+- A value that is refused under the exact name gets the same answer in another
+  spelling.
+- `model`, `messages`, `stream`, `background` and `session_id` are read by their
+  exact name only. A name that the gateway does not know is sent on as it came.
+
+Proof: `TestChatCallIsTheSameInEverySpelling`,
+`TestCreditChatCallIsTheSameInEverySpelling`, `TestChatFieldsHaveOneSpelling`,
+`TestExtraBodyHoist`.
+
+**Who notices:** clients that write a field of a chat request in another spelling.
+**What to do:** use the names of the API reference.
+
 ### The guardrails of a voice session last as long as the session
 
 - A voice session, such as one on `/deepgram/v1/listen` or
