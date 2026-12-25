@@ -537,31 +537,29 @@ func TestProbeEndedByItsCallerClosesABreakerThatStartedOpen(t *testing.T) {
 	}
 }
 
-// A read-only replica answers PING, so the breaker closes, and the next writes
-// open it again.
-func TestReadOnlyReplicaOpensTheBreakerAgain(t *testing.T) {
+// A read-only replica answers PING and reads. Neither closes the breaker that its refusals
+// opened, also when the caller of the probe has ended.
+func TestReadOnlyReplicaKeepsTheBreakerOpen(t *testing.T) {
 	srv := newRefusingRedis(t, "READONLY You can't write against a read only replica.")
 	c, err := NewClient(Config{Address: srv.addr(), Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	writes := func() {
-		for i := 0; i < int(c.breaker.threshold); i++ {
-			_ = c.Do(func(rdb redis.UniversalClient) error { return rdb.Set(bg, "k", "v", 0).Err() })
-		}
-		if !c.breaker.open() {
-			t.Fatal("refused writes left the breaker closed")
-		}
+	for i := 0; i < int(c.breaker.threshold); i++ {
+		_ = c.Do(func(rdb redis.UniversalClient) error { return rdb.Set(bg, "k", "v", 0).Err() })
 	}
-	writes()
+	if !c.breaker.open() {
+		t.Fatal("refused writes left the breaker closed")
+	}
 	endCooldown(c)
-	_ = c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) })
-	askingEnds(t, c)
-	if c.breaker.open() {
-		t.Fatal("the answered PING left the breaker open")
+	if err := c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) }); !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("a call after the cooldown: %v, want ErrCircuitOpen", err)
 	}
-	writes()
+	askingEnds(t, c)
+	if !c.breaker.open() {
+		t.Fatal("the breaker is closed, although Redis refuses writes")
+	}
 }
 
 // Close returns in time when Redis is silent, and no PING outlives it: neither

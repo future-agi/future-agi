@@ -86,6 +86,21 @@ func TestCooldownGrowsOnlyWhileRedisIsAway(t *testing.T) {
 		openWithFailures(c)
 		requireCooldown(t, c, time.Second)
 	})
+	t.Run("a late answer leaves the cooldown as it is", func(t *testing.T) {
+		c := cooldownClient(t)
+		late := func() { // calls that were sent before it opened: one is answered, three fail
+			c.breaker.record(nil)
+			openWithFailures(c)
+		}
+		openWithFailures(c)
+		late()
+		late()
+		requireCooldown(t, c, time.Second)
+		_ = c.Do(answers)
+		openWithFailures(c)
+		late()
+		requireCooldown(t, c, 2*time.Second)
+	})
 	t.Run("a client with a breaker of its own", func(t *testing.T) {
 		c := cooldownClient(t)
 		openWithFailures(c)
@@ -120,8 +135,8 @@ func TestOneProbeRunsAtATime(t *testing.T) {
 
 	openWithFailures(c)
 	endCooldown(c)
-	if _, ok := c.breaker.take(); !ok || c.Available() {
-		t.Fatalf("probe taken = %v, available = %v", ok, c.Available())
+	if probe, ok := c.breaker.take(); !ok || c.Available() || c.breaker.probe.Load() != probe {
+		t.Fatalf("probe taken = %v, available = %v, marked as running = %v", ok, c.Available(), c.breaker.probe.Load() == probe)
 	}
 	later(longestCooldown) // it never ended
 	if err := c.Do(func(redis.UniversalClient) error { return nil }); err != nil || !c.Available() {

@@ -2790,15 +2790,21 @@ with an API key get 503. It rested for 15 seconds every time. So a Redis that
 handed over to its replica in one second cost 15 seconds of refused calls. Now the
 gateway tries Redis again after 1 second. Only when Redis still does not answer, it
 rests longer: 2, 4, 8 and then 15 seconds. After 15 seconds without a new failure
-it begins with 1 second again. One call tries at a time.
+it begins with 1 second again. One call tries at a time. After a longer outage, or when
+the address of Redis changes some seconds after a handover, it can take up to the
+present rest until calls are served again, as before.
 
 After a handover the gateway also no longer uses idle connections that still lead to
 the old primary, which is a read-only replica then. Without key authentication each of
 them could keep it away from Redis for another rest, and rate limits and budgets
-counted on each gateway alone.
+counted on each gateway alone. Once a replica has refused writes, the gateway goes on
+only when a write is accepted: it sets the key `agentcc:breaker:write-check`, which is
+gone after a minute.
 
 Proof: `TestCooldownGrowsOnlyWhileRedisIsAway`, `TestOneProbeRunsAtATime`,
-`TestShortOutageEndsSoon`, `TestConnectionsToTheOldPrimaryAreNotUsedAgain`.
+`TestShortOutageEndsSoon`, `TestConnectionsToTheOldPrimaryAreNotUsedAgain`,
+`TestOnlyAWriteClosesABreakerThatAReplicaOpened`,
+`TestAnAddressWithAReplicaBehindItSettles`.
 
 **Who notices:** everybody who calls a gateway whose Redis restarts or hands over.
 **What to do:** nothing. In a longer outage, four calls instead of one wait for

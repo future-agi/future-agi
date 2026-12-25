@@ -26,6 +26,9 @@ type faultyRedis struct {
 	unsent  atomic.Bool  // the command with word does not reach Redis at all
 	opened  atomic.Int64 // connections so far
 	demoted atomic.Int64 // the connections up to this one lead to a read-only replica
+	mixed   atomic.Bool  // every second connection leads to one
+	atOnce  atomic.Int32 // the replica answers when it has got so many commands
+	stale   atomic.Int32 // reads that the replica answered
 	lost    atomic.Int32 // answers that were lost
 	refused atomic.Int32 // commands that the replica refused
 }
@@ -84,8 +87,15 @@ func (f *faultyRedis) relay(client net.Conn, number int64) {
 				return
 			}
 			sent := string(buf[:n])
-			if number <= f.demoted.Load() && strings.Contains(sent, "eval") {
+			replica := number <= f.demoted.Load() || f.mixed.Load() && number%2 == 0
+			if replica && commandName(buf[:n]) == "get" {
+				f.stale.Add(1)
+			}
+			if replica && (strings.Contains(sent, "eval") || commandName(buf[:n]) == "set") {
 				f.refused.Add(1)
+				for start := time.Now(); f.refused.Load() < f.atOnce.Load() && time.Since(start) < time.Second; {
+					time.Sleep(time.Millisecond)
+				}
 				if _, err := io.WriteString(client, "-READONLY You can't write against a read only replica.\r\n"); err != nil {
 					return
 				}
@@ -215,6 +225,7 @@ func TestAGiveBackIsNoOutage(t *testing.T) {
 		c, rl, d := setup(t)
 		c.openConnections(t, 3)
 		c.failover()
+		c.atOnce.Store(3) // all three connections are in use when the first one is refused
 		var all sync.WaitGroup
 		for range 3 {
 			all.Go(func() { rl.Settle([]string{"org:a:rpm"}, d, -1) })
