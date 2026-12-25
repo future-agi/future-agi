@@ -1874,7 +1874,7 @@ describe("How users feel, by request", () => {
     });
     // 10 points above the 20% average.
     expect(within(refunds).getByTestId("feel-call-out")).toHaveTextContent(
-      "↑10",
+      "+10 vs avg",
     );
     const track = within(picture).getByRole("link", {
       name: "Track an order: 10% frustrated",
