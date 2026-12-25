@@ -301,6 +301,12 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			},
 		}
 	}
+	if effort := models.ClaudeEffort(req); effort != "" {
+		if ar.OutputConfig == nil {
+			ar.OutputConfig = &anthropicOutputConfig{}
+		}
+		ar.OutputConfig.Effort = effort
+	}
 
 	return ar, nil
 }

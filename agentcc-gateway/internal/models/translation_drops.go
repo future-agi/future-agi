@@ -41,6 +41,7 @@ var chatParams = []chatParam{
 		return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_schema"
 	}},
 	{"reasoning_effort", extraSet("reasoning_effort")},
+	{"reasoning", extraSet("reasoning")},
 	{"thinking", extraSet("thinking")},
 	{"thinking_budget", extraSet("thinking_budget")},
 	{"verbosity", extraSet("verbosity")},
@@ -87,15 +88,15 @@ var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
 		"prediction", "web_search_options", "is_error", "image"),
 	RouteChat: names("is_error", "image"),
-	RouteMessages: names("json_schema", "n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMessages: names("json_schema", "n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
-	RouteMiniMax: names("json_schema", "n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMiniMax: names("json_schema", "n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "image"),
-	RouteBedrock: names("json_schema", "n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteBedrock: names("json_schema", "n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
-	RouteGemini: names("n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteGemini: names("n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "image"),
-	RouteCohere: names("n", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteCohere: names("n", "seed", "reasoning", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
 		"parallel_tool_calls", "is_error", "input_audio", "file", "image"),
 }
@@ -103,10 +104,14 @@ var omittedParams = map[ChatRoute]map[string]bool{
 // someSent holds the settings on a route's list of which the provider takes some
 // values: whether this request's value is sent nevertheless.
 var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
-	RouteMessages: {"json_schema": claudeTakesSchema},
-	RouteMiniMax:  {"json_schema": claudeTakesSchema},
-	RouteBedrock: {"json_schema": func(r *ChatCompletionRequest) bool { return BedrockAnswerSchema(r) != nil },
-		"is_error": func(r *ChatCompletionRequest) bool { return BedrockTakesResultStatus(r.Model) }},
+	RouteMessages: {"json_schema": claudeTakesSchema,
+		"reasoning_effort": func(r *ChatCompletionRequest) bool { return ClaudeEffort(r) != "" }},
+	RouteMiniMax: {"json_schema": claudeTakesSchema},
+	RouteBedrock: {
+		"json_schema":      func(r *ChatCompletionRequest) bool { return BedrockAnswerSchema(r) != nil },
+		"is_error":         func(r *ChatCompletionRequest) bool { return BedrockTakesResultStatus(r.Model) },
+		"reasoning_effort": func(r *ChatCompletionRequest) bool { return BedrockClaudeEffort(r) != "" },
+	},
 	RouteCohere: {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }, "seed": CohereTakesSeed},
 	RouteGemini: {"seed": GeminiTakesSeed},
 }

@@ -7,6 +7,22 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A chat request's effort reaches Claude
+
+- **Can change what a call costs.** `reasoning_effort` of a chat request is now
+  sent to Claude as `output_config.effort`, directly and on Bedrock. It was left
+  out before, so every call ran at the model's own level. `low` and `minimal`
+  make shorter and cheaper answers, `xhigh` and `max` longer ones; `max_tokens`
+  is the limit as before.
+- It goes to the models that have an effort: Opus 4.5 and later, Sonnet 4.6 and
+  later, Haiku 5.5 and later, Fable and Mythos. On Bedrock Opus 4.5 is left out.
+  For another model, for `none`, and for a level that the model does not have,
+  nothing is sent and the answer names `reasoning_effort_unsupported`.
+- On a Bedrock inference profile, a request with a `json_schema` keeps the schema
+  and is not sent the effort; the answer names it.
+- `reasoning` of a chat request, the form that OpenRouter uses, is named when the
+  provider is not sent it.
+
 ### A seed reaches Gemini, Vertex and Cohere
 
 - `seed` of a chat request is now sent to Gemini, Vertex and Cohere. It was left
@@ -8121,7 +8137,8 @@ neither served nor named is dropped, as before.
   `presence_penalty`, `frequency_penalty`, `logit_bias`, `logprobs`,
   `top_logprobs`, `user`, `service_tier`, a `response_format` of type
   `json_object` (only `json_schema` is sent) and a request for extended
-  thinking (`thinking`, `thinking_budget` or `reasoning_effort`); on Gemini,
+  thinking (`thinking`, `thinking_budget`, and `reasoning_effort` for a model
+  without effort); on Gemini,
   `n`, `presence_penalty`, `frequency_penalty`, `logit_bias`,
   `logprobs`, `top_logprobs`, `user` and `service_tier` (`seed`, `json_object`,
   `json_schema`, `thinking_budget` and `reasoning_effort` are sent).
