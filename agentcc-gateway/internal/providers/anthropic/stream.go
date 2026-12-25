@@ -314,6 +314,7 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 			CacheReadInputTokens:     max(s.cacheReadTokens, event.Usage.CacheReadInputTokens),
 			CacheCreationInputTokens: max(s.cacheWriteTokens, event.Usage.CacheCreationInputTokens),
 			OutputTokens:             event.Usage.OutputTokens,
+			ServerToolUse:            event.Usage.ServerToolUse,
 		}
 		chunk.Usage = u.toUsage()
 		chunk.Usage.CacheCreation = largerSplit(s.cacheSplit, event.Usage.cacheSplit())

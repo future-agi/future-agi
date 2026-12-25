@@ -1086,11 +1086,13 @@ dictionaries only with a password, so they would keep the old one. No `<`,
 
 #### Rotating the gateway admin token
 
-**Before step 1:** If the gateway stores batches in memory rather than Redis,
-pause batch submissions, finish outstanding work and collect results before
-recreating the gateway. Recreation discards both the batches and their
-idempotency records, even with an explicit owner. A retry can submit the work
-again. Keep submissions paused until rotation is complete.
+**Before step 1:** If the gateway does not store batches in Redis, pause batch
+submissions and finish outstanding work before recreating the gateway:
+recreation ends the batches that still run. With a state folder
+(`AGENTCC_STATE_DIR`, set on Standalone) finished batches and their idempotency
+records stay. In memory both are discarded, even with an explicit owner, so
+collect the results first; a retry can submit the work again. Keep submissions
+paused until rotation is complete.
 
 Apply each step to both the backend and the gateway. Recreate the affected
 containers after each step's edits; a restart keeps the old environment.

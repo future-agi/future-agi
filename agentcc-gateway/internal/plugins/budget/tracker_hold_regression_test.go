@@ -52,8 +52,8 @@ func ome1159WantSeedHold(t *testing.T, what string, err *models.APIError, name s
 	if err.Status != http.StatusServiceUnavailable || err.Code != "budget_state_unavailable" {
 		t.Fatalf("%s: %d %s %q, want 503 budget_state_unavailable", what, err.Status, err.Code, err.Message)
 	}
-	if meta, ok := err.Metadata.(models.PaymentMeta); !ok || meta.RemedyHint != "retry" || meta.Reason != models.ReasonRedisUnavailable {
-		t.Fatalf("%s: refusal metadata %+v, want remedy_hint retry and reason redis_unavailable", what, err.Metadata)
+	if meta, ok := err.Metadata.(models.PaymentMeta); !ok || meta.RemedyHint != "retry" || meta.Reason != models.ReasonSpendNotRead {
+		t.Fatalf("%s: refusal metadata %+v, want remedy_hint retry and reason spend_not_read", what, err.Metadata)
 	}
 	if !strings.HasPrefix(err.Message, "The "+name+" cannot be checked right now") || !strings.HasSuffix(err.Message, "Retry shortly.") || err.RetryAfterSec <= 0 {
 		t.Fatalf("%s: refusal %q (Retry-After %d), want it to name the %s", what, err.Message, err.RetryAfterSec, name)
@@ -96,6 +96,20 @@ func TestOME1159NodeTrackerHoldNamesTheLevel(t *testing.T) {
 	}
 }
 
+// A level that counts over another period than the node's default is held too.
+func TestNodeTrackerHoldsALevelOfAnotherPeriod(t *testing.T) {
+	p, _ := ome1159TrackerPlugin(config.BudgetsConfig{DefaultPeriod: "monthly",
+		Org: &config.BudgetLevelConfig{Limit: 5, Period: "daily"}}, nil)
+	p.RequireSpendSeed()
+	ome1159WantSeedHold(t, "daily node level", ome1159TrackerReq(p, "", ""), "org budget")
+	p.SpendSeedRead("", "monthly")
+	ome1159WantSeedHold(t, "daily node level, monthly read", ome1159TrackerReq(p, "", ""), "org budget")
+	p.SpendSeedRead("", "daily")
+	if err := ome1159TrackerReq(p, "", ""); err != nil {
+		t.Fatalf("once the daily spend is read: %d %s", err.Status, err.Code)
+	}
+}
+
 // GUARD: a per-model-only hard level is held for that model only.
 func TestOME1159NodeTrackerHoldsAPerModelLevelForItsModel(t *testing.T) {
 	p, _ := ome1159TrackerPlugin(config.BudgetsConfig{
@@ -118,7 +132,6 @@ func TestOME1159NodeTrackerHoldSparesNonBlockingLevels(t *testing.T) {
 		org  string
 	}{
 		{"soft (warn-only) level", config.BudgetsConfig{Org: &config.BudgetLevelConfig{Limit: 5, Hard: &soft}}, ""},
-		{"level of another period than the seed's", config.BudgetsConfig{Org: &config.BudgetLevelConfig{Limit: 5, Period: "daily"}}, ""},
 		{"no limit", config.BudgetsConfig{Org: &config.BudgetLevelConfig{}}, ""},
 		{"no node budget", config.BudgetsConfig{}, ""},
 		{"org with budgets.fail_mode=open", config.BudgetsConfig{Org: &config.BudgetLevelConfig{Limit: 5}}, "org-open"},

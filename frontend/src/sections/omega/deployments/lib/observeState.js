@@ -7,6 +7,21 @@ import { isBusy } from "./format";
 import { holdOf } from "./holdState";
 import { observeLinkState } from "./runMetrics";
 
+/** Where no trace of this workspace can reach Observe, whatever the setting of a deployment is. */
+export const TRACES_NOT_SENT =
+  "This server does not send deployment traces to Observe. An administrator maps this workspace to Future AGI Observe to turn it on.";
+
+/**
+ * Whether traces can reach Observe: the server says it for the workspace
+ * (`limits`) and in the detail of a deployment (`observe`). An older server says
+ * it in neither place for a new one: then this is undefined, and no reason to
+ * claim anything.
+ */
+export function tracesAreSent(limits, observe) {
+  if (typeof limits?.sendsTraces === "boolean") return limits.sendsTraces;
+  return observe?.link === "off" ? false : undefined;
+}
+
 export const TRACING = Object.freeze({
   /** The server says nothing about tracing. */
   UNKNOWN: "unknown",

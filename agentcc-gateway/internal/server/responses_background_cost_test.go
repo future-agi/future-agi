@@ -7,12 +7,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
@@ -642,5 +645,54 @@ func TestBackgroundCost_CountsAgainstTheOrgsBudget(t *testing.T) {
 	w := doReplicaHTTP(g.a, "POST", "/v1/responses", g.payer[g.a], strings.NewReader(costRequest+`,"background":true}`), costHeaders)
 	if w.Code == 200 || !strings.Contains(w.Body.String(), "budget") {
 		t.Errorf("a request after the budget is used up: %d %s", w.Code, w.Body)
+	}
+}
+
+// maximumProbe sees the requests that the cost plugin sees.
+type maximumProbe struct {
+	late    atomic.Int32
+	maximum atomic.Bool
+}
+
+func (*maximumProbe) Name() string  { return "cost" }
+func (*maximumProbe) Priority() int { return 900 }
+func (*maximumProbe) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+func (p *maximumProbe) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if rc.Flags.SettlesRequest {
+		p.late.Add(1)
+	}
+	if rc.Billing.Maximum != nil {
+		p.maximum.Store(true)
+	}
+	return pipeline.ResultContinue()
+}
+
+// The cost that is booked later has no maximum and takes nothing of a run: only
+// chat calls count in one.
+func TestBackgroundCost_TakesNothingOfARun(t *testing.T) {
+	g := newCostGateways(t, "redis", ownProvider(backgroundOrgKey, nil))
+	prefix := "test:cost-run:" + t.Name() + ":"
+	store := redisstate.NewAgentBudgetStore(r7AgentRedis(t, prefix), prefix)
+	caps := agentbudget.New(agentbudget.Deps{Store: store, Settings: agentbudget.Settings{HoldTTL: time.Minute, ReserveDefaultOutputTokens: 4096}})
+	seen := &maximumProbe{}
+	for _, s := range []*Server{g.a, g.b} {
+		g.plugins(s, caps, seen)
+	}
+	headers := maps.Clone(costHeaders)
+	headers["x-agentcc-run-id"] = "bg"
+	w := doReplicaHTTP(g.a, "POST", "/v1/responses", g.payer[g.a], strings.NewReader(costRequest+`,"background":true}`), headers)
+	if w.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	g.get(g.b, 200, "the answer")
+	g.wantBooked("after the GET", 1)
+	st, err := store.Peek(context.Background(), "alpha", "bg")
+	if err != nil || st.HeldMicros != 0 || st.SpentMicros != 0 {
+		t.Errorf("run %+v (%v), want nothing held or spent", st, err)
+	}
+	if seen.late.Load() != 1 || seen.maximum.Load() {
+		t.Errorf("the late cost was seen %d times, with a maximum: %v; want once and none", seen.late.Load(), seen.maximum.Load())
 	}
 }

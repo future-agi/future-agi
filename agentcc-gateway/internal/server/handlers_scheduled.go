@@ -97,6 +97,13 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The replay reads the body, not these headers.
+	if refusal := capGateBatchSubmit(r); refusal != nil {
+		refusal.Message = capGateScheduledMessage
+		models.WriteError(w, refusal)
+		return
+	}
+
 	var req scheduledSubmitRequest
 	var body json.RawMessage
 	err := json.NewDecoder(r.Body).Decode(&body)

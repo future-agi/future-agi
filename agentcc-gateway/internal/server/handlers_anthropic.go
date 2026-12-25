@@ -288,6 +288,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	// The per-call cost limit, fitted as chat fits it, on the priced route and
 	// before the pipeline holds credits or any attempt is made.
+	h.noteTarget(rc, provider)
 	if refusal := h.messagesCallCap(ctx, r, rc, body, orgCfg, false); refusal != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
@@ -1285,10 +1286,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// upstreamEnded is set at the stream's two clean ends, when the upstream
 	// closed it without an error while the request was still live. Any other
 	// end is a cut: a managed stream cut before its usage, for a reason that
-	// is not its caller's stop, is charged at its hold, as chat charges it
-	// (applyCanonicalStreamUsageOf). A stream its caller stopped (the client
-	// gone, or a failed write to it: callerStoppedStream) keeps the estimate
-	// of what was received.
+	// is neither its caller's stop nor our own shutdown, is charged at its hold,
+	// as chat charges it (applyCanonicalStreamUsageOf). A stream stopped by its
+	// caller or by our shutdown keeps the estimate of what was received.
 	var upstreamEnded, clientWriteFailed bool
 	// streamFailure is the provider's error the stream ended with, for why
 	// it ended (markStreamCallEnd). translatorEnded is set when the gateway's
@@ -1311,7 +1311,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			return
 		}
 		settled = true
-		if !callerStoppedStream(ctx, clientWriteFailed) {
+		if !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) {
 			opened.lease.Complete(ctx, upstreamErr)
 			h.recordProviderOutcome(ctx, opened.provider, opened.firstChunkLatency, upstreamErr)
 		} else {
@@ -1325,7 +1325,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		settle() // before the post-plugins: the caller may leave while they run
 		drainUsage()
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
-		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed))
+		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded, clientWriteFailed))
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		// After the usage: the tee has finished writing the capture.
 		giveChecksTheStreamedAnswer(rc, capture)
