@@ -42,6 +42,9 @@ export default function BulkExportButton({
     [filters, rowType, attributeKeys, bookmarkedOnly],
   );
   const exportFiltersKey = JSON.stringify(exportFilters);
+  // An export belongs to the project, rows and filters it was started for.
+  const scopeKey = JSON.stringify([projectId, rowType, exportFiltersKey]);
+  const scopeGen = useRef(0);
 
   useEffect(() => {
     setFields([]);
@@ -57,6 +60,16 @@ export default function BulkExportButton({
   const [pollAttempt, setPollAttempt] = useState(0);
   const creatingRef = useRef(false);
   const mounted = useRef(true);
+
+  useEffect(() => {
+    scopeGen.current += 1;
+    setJob(null);
+    setError("");
+    setPollAttempt(0);
+    creatingRef.current = false;
+    setCreating(false);
+    setDownloading(false);
+  }, [scopeKey]);
 
   useEffect(() => {
     mounted.current = true;
@@ -96,6 +109,8 @@ export default function BulkExportButton({
 
   const createExport = async () => {
     if (creatingRef.current || downloading || isPending(job)) return;
+    const gen = scopeGen.current;
+    const isCurrent = () => mounted.current && scopeGen.current === gen;
     creatingRef.current = true;
     setCreating(true);
     setError("");
@@ -109,23 +124,21 @@ export default function BulkExportButton({
           rowType,
           exportFiltersKey,
         );
+        if (!isCurrent()) return;
         const known = new Set(columns.map((c) => c.id));
         sendFields = fields.filter((id) => known.has(id));
         if (!sendFields.length) {
-          if (mounted.current)
-            setError(
-              "None of the picked fields are in this view any more. Open Export options and pick fields again.",
-            );
+          setError(
+            "None of the picked fields are in this view any more. Open Export options and pick fields again.",
+          );
           return;
         }
-        if (mounted.current) {
-          setFields(sendFields);
-          setFieldsFor(exportFiltersKey);
-          if (sendFields.length < fields.length)
-            setNotice(
-              "Fields no longer in this view were left out of the export.",
-            );
-        }
+        setFields(sendFields);
+        setFieldsFor(exportFiltersKey);
+        if (sendFields.length < fields.length)
+          setNotice(
+            "Fields no longer in this view were left out of the export.",
+          );
       }
       const { data } = await axios.post(endpoints.project.createBulkExport, {
         project_id: projectId,
@@ -136,9 +149,9 @@ export default function BulkExportButton({
           ? { fields: sendFields, compression }
           : {}),
       });
-      if (mounted.current) setJob(data);
+      if (isCurrent()) setJob(data);
     } catch (e) {
-      if (mounted.current) {
+      if (isCurrent()) {
         const reason = requestErrorMessage(e, "");
         setError(
           reason
@@ -147,13 +160,17 @@ export default function BulkExportButton({
         );
       }
     } finally {
-      creatingRef.current = false;
-      if (mounted.current) setCreating(false);
+      if (isCurrent()) {
+        creatingRef.current = false;
+        setCreating(false);
+      }
     }
   };
 
   const downloadExport = async () => {
     if (downloading || creatingRef.current) return;
+    const gen = scopeGen.current;
+    const isCurrent = () => mounted.current && scopeGen.current === gen;
     setDownloading(true);
     setError("");
     try {
@@ -162,7 +179,7 @@ export default function BulkExportButton({
       const { data } = await axios.get(
         endpoints.project.bulkExportStatus(job.id),
       );
-      if (!mounted.current) return;
+      if (!isCurrent()) return;
       if (data.status !== "completed" || !data.download_url)
         throw new Error("Download unavailable");
       setJob(data);
@@ -174,9 +191,9 @@ export default function BulkExportButton({
       link.click();
       link.remove();
     } catch {
-      if (mounted.current) setError("Could not download export. Please retry.");
+      if (isCurrent()) setError("Could not download export. Please retry.");
     } finally {
-      if (mounted.current) setDownloading(false);
+      if (isCurrent()) setDownloading(false);
     }
   };
 

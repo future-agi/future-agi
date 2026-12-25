@@ -63,9 +63,10 @@ spec:
       automountServiceAccountToken: {{ include "futureagi.automountServiceAccountToken" . }}
       {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
       # At least the preStop sleep + server.shutdown_timeout (30 s, in-flight
-      # streams) + 5 s to send the buffered request logs; with
-      # config.otel.exporter otlp, up to 15 s more for its last flush.
-      terminationGracePeriodSeconds: {{ $g.terminationGracePeriodSeconds | default 45 }}
+      # streams) + 5 s to end open voice sessions + 5 s to send the buffered
+      # request logs; with config.otel.exporter otlp, up to 15 s more for its
+      # last flush.
+      terminationGracePeriodSeconds: {{ $g.terminationGracePeriodSeconds | default 50 }}
       securityContext:
         {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 65532 "overrides" $g.podSecurityContext) | nindent 8 }}
       {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $g "spread" true "component" "agentcc-gateway" "multi" (include "futureagi.multiReplica" $g))) "indent" 6) }}

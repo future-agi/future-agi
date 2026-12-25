@@ -398,6 +398,28 @@ const TaskDetailPage = () => {
         return;
       }
 
+      const windowEdited = Boolean(
+        dirtyFields.startDate || dirtyFields.endDate || dirtyFields.datePreset,
+      );
+      if (
+        confirmMode === "save" &&
+        !windowEdited &&
+        Array.isArray(data.savedHistoricalWindow) &&
+        data.savedHistoricalWindow.length === 2 &&
+        filterFields.filters?.date_range
+      ) {
+        const nextFilters = {
+          ...filterFields.filters,
+          date_range: [...data.savedHistoricalWindow],
+        };
+        if (data.savedDatePreset !== undefined) {
+          nextFilters.date_preset = data.savedDatePreset;
+        } else {
+          delete nextFilters.date_preset;
+        }
+        filterFields = { ...filterFields, filters: nextFilters };
+      }
+
       const transformedData = {
         eval_task_id: taskId,
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
@@ -418,7 +440,7 @@ const TaskDetailPage = () => {
       updateTask({ payload: transformedData, mode: confirmMode });
       setConfirmMode(null);
     },
-    [formValues, updateTask, confirmMode, taskDetails, taskId],
+    [formValues, dirtyFields, updateTask, confirmMode, taskDetails, taskId],
   );
 
   if (isLoading && !taskDetails) {

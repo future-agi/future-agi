@@ -108,7 +108,7 @@ config:
   recaptcha: false
   # -- [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`).
   otel: false
-  # -- [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis.
+  # -- [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. Also points the gateway at the backend's Redis for usage pauses and free limits [AGENTCC_QUOTA_REDIS_URL]. A variable that an own REDIS_URL refers to reaches the gateway only from the extraEnv of config, backend or worker; give one from another source to agentccGateway as well, or the gateway stops at its start.
   usageEvents: false
   # -- [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data).
   cdcMode: outbox
@@ -942,8 +942,8 @@ agentccGateway:
   replicas: 1
   # -- Seconds each gateway pod waits before it stops (preStop, the kubelet's sleep action: Kubernetes 1.30 or newer, skipped on older clusters), so Services stop sending it requests first. 0: none.
   preStopSleepSeconds: 10
-  # -- Seconds a stopping gateway gets. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for in-flight streams) + 5 s (the gateway then sends its buffered request logs): 10 + 30 + 5 = 45. With `config.otel.exporter: otlp`, add up to 15 s for the exporter's last flush.
-  terminationGracePeriodSeconds: 45
+  # -- Seconds a stopping gateway gets. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for in-flight streams) + 5 s (to end open voice sessions) + 5 s (the gateway then sends its buffered request logs): 10 + 30 + 5 + 5 = 50. With `config.otel.exporter: otlp`, add up to 15 s for the exporter's last flush.
+  terminationGracePeriodSeconds: 50
   # -- Existing ConfigMap with the gateway configuration under the key `config.yaml`. Empty: rendered from `config`.
   existingConfigMap: ""
   tls:

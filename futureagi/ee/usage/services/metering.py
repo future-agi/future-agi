@@ -583,6 +583,23 @@ def publish_quota(org_id: str, dimension: str, limit_native: float) -> None:
     r.setex(key, QUOTA_KEY_TTL, str(limit_native))
 
 
+def _included_on_cloud_plans() -> frozenset[str]:
+    """Usage that the Cloud plans count but do not limit by number.
+
+    ``check_usage`` does not hold it against the old free allowance, so the
+    gateway and the trace collector must not get that allowance as a limit.
+    """
+    try:
+        from ee.cloud.billing import pricing_v2
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return frozenset()
+    return frozenset(getattr(pricing_v2, "V2_INFORMATIONAL_DIMENSIONS", ()))
+
+
 def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
     config = BillingConfig.get()
     if plan is None:
@@ -599,9 +616,19 @@ def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
         # check_usage admits it by its contract; the gateway and the collector
         # must not refuse it by the free limits of its stored plan.
         is_hard_cap = False
+    included = _included_on_cloud_plans() if is_hard_cap else frozenset()
+    if included:
+        from ee.usage.models.usage import OrganizationStatusChoices
+
+        # Nothing is included while an invoice is unpaid, as in check_usage.
+        if _get_cached_billing_status(org_id) == OrganizationStatusChoices.UNPAID:
+            included = frozenset()
+    # A free organization from before Pricing V2 keeps its monthly allowances.
+    # Gateway requests have no limit on the free plan now, so not for it either.
+    unlimited = included - (kept_allowances.keys() - {"gateway_requests"})
 
     for dim_key, dim_config in config.get_all_dimensions().items():
-        if is_hard_cap:
+        if is_hard_cap and dim_key not in unlimited:
             configured_allowance = kept_allowances.get(dim_key)
             if configured_allowance is None:
                 configured_allowance = _configured_free_allowance(config, dim_key, plan)

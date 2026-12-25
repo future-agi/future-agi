@@ -490,11 +490,7 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- if $collectorRedis }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
 {{- if and $redisTls $trajectoryOn }}{{ $_ := set $plain "FI_REDIS_TLS" "true" }}{{ end -}}
 {{- /* Match backend/worker REDIS_URL DB so collector usage:events reach the billing consumer in every mode. */ -}}
-{{- $usageRedisUrl := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
-{{- if not $usageRedisUrl }}{{- $usageRedisUrl = include "futureagi.redis.url" (dict "root" $root "db" 0) -}}{{- end -}}
-{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (toString $usageRedisUrl) "" -}}
+{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (include "futureagi.redis.usageUrl" $root) "" -}}
 {{- $usageRedisDbMatch := regexFind "/[0-9]+$" $usageRedisNoQuery -}}
 {{- $billingDB := ternary (trimPrefix "/" $usageRedisDbMatch) "0" (ne $usageRedisDbMatch "") -}}
 {{- $_ := set $plain "FI_AUTH_REDIS_DB" (toString $billingDB) -}}
@@ -656,5 +652,24 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
+{{- end }}
+{{- /* The backend writes usage pauses and free limits to its own Redis. Last in
+the list, and after each variable that its address uses: Kubernetes fills in
+only the variables that come earlier. */ -}}
+{{- if and (eq (include "futureagi.usageEvents" $root) "true") (not (hasKey $overrides "AGENTCC_QUOTA_REDIS_URL")) }}
+{{- $usageUrl := include "futureagi.redis.usageUrl" $root -}}
+{{- $backendEnv := merge (dict) ($v.worker.extraEnv | default dict) ($v.backend.extraEnv | default dict) ($v.config.extraEnv | default dict) -}}
+{{- range $ref := regexFindAll "\\$\\([A-Za-z_][A-Za-z0-9_]*\\)" $usageUrl -1 | uniq }}
+{{- $name := $ref | trimPrefix "$(" | trimSuffix ")" }}
+{{- if hasKey $plain $name }}
+{{- else if hasKey $backendEnv $name }}
+- name: {{ $name }}
+  value: {{ get $backendEnv $name | toString | quote }}
+{{- else if and (eq $name "REDIS_PASSWORD") (eq (include "futureagi.redis.auth" $root) "true") }}
+{{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" $name) }}
+{{- end }}
+{{- end }}
+- name: AGENTCC_QUOTA_REDIS_URL
+  value: {{ $usageUrl | quote }}
 {{- end }}
 {{- end -}}

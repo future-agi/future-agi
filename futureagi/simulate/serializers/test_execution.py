@@ -19,7 +19,10 @@ from simulate.models import (
 )
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
-from simulate.services.call_provider import call_agent_provider
+from simulate.services.call_provider import (
+    call_agent_provider,
+    public_provider_call_data,
+)
 from simulate.services.run_results_v3_scoring import HARNESS_PASSED
 from simulate.utils.chat_timeline import (
     ALK_REPORTED_DURATION_MS,
@@ -316,7 +319,17 @@ class CallBranchDeviationCreateResponseSerializer(serializers.Serializer):
     message = serializers.CharField(read_only=True)
 
 
-class CallExecutionSnapshotSerializer(serializers.ModelSerializer):
+class _PublicCallDataSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        if "provider_call_data" in result:
+            result["provider_call_data"] = public_provider_call_data(
+                result["provider_call_data"]
+            )
+        return result
+
+
+class CallExecutionSnapshotSerializer(_PublicCallDataSerializer):
     """Serializer for CallExecutionSnapshot model"""
 
     # Return customer_call_id from parent CallExecution for frontend compatibility
@@ -1997,7 +2010,7 @@ class OptimiserAnalysisRefreshResponseSerializer(serializers.Serializer):
     result = OptimiserAnalysisRefreshResultSerializer()
 
 
-class CallExecutionSerializer(serializers.ModelSerializer):
+class CallExecutionSerializer(_PublicCallDataSerializer):
     """Serializer for CallExecution model"""
 
     transcripts = serializers.SerializerMethodField()

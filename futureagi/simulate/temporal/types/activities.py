@@ -890,6 +890,9 @@ class FetchAndPersistCallResultOutput:
     # Set by a worker that checks the id for every provider. A worker of an
     # earlier version checks it for Vapi only and does not send this field.
     result_id_checked: bool = False
+    # Recording tracks that could not be made ({"code", "message", "tracks"});
+    # the call itself is persisted. Also in provider_call_data.<provider>.
+    recording_error: dict[str, Any] | None = None
 
 
 @dataclass

@@ -45,6 +45,12 @@ REFUSED_NOTE = re.compile(
     r"(?:1 row was not imported: its id is|[0-9]{1,12} rows were not imported: "
     r"their ids are) already used in another project\."
 )
+# A long Langfuse import that paused at its time budget and goes on from its
+# saved page (integrations/temporal/activities.py). It carries a count only.
+CONTINUES_NOTE = re.compile(
+    r"Backfill in progress: [0-9]{1,12} page\(s\) completed, "
+    r"continuing on next sync\."
+)
 
 
 def public_host(value: str) -> str:
@@ -76,6 +82,7 @@ def public_sync_message(log) -> str | None:
         raw_str in FIXED_NOTES
         or SKIPPED_NOTE.fullmatch(raw_str)
         or REFUSED_NOTE.fullmatch(raw_str)
+        or CONTINUES_NOTE.fullmatch(raw_str)
     ):
         return raw_str
     details = safe_details(log.error_details)
@@ -118,7 +125,7 @@ def stopped_import_sentence(connection, log) -> str:
 
 def public_status_message(connection) -> str | None:
     raw = connection.status_message
-    if not raw or raw in FIXED_NOTES:
+    if not raw or raw in FIXED_NOTES or CONTINUES_NOTE.fullmatch(raw):
         return str(raw) if raw is not None else None
     latest = getattr(connection, "latest_sync_log", None)
     log = latest[0] if latest else None

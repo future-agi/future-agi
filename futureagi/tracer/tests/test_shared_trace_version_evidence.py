@@ -667,6 +667,9 @@ def test_a_shared_trace_of_an_unknown_organization_reads_no_version_evidence(
     monkeypatch.setattr(
         simulation_recordings, "evidence_execute", evidence_execute_for({}, sent)
     )
+    monkeypatch.setattr(
+        "tracer.utils.shared_trace_projection._policy_mode", lambda _pid: None
+    )
     link = SimpleNamespace(
         id=uuid.uuid4(),
         resource_type="trace",
