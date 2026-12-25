@@ -37,6 +37,9 @@ type MessagesRequest struct {
 	// Output configuration (e.g., effort level).
 	OutputConfig *OutputConfig `json:"output_config,omitempty"`
 
+	// OutputFormat is the earlier place of output_config.format.
+	OutputFormat *AnswerFormat `json:"output_format,omitempty"`
+
 	// Metadata.
 	Metadata *RequestMetadata `json:"metadata,omitempty"`
 }
@@ -49,7 +52,14 @@ type ThinkingConfig struct {
 
 // OutputConfig controls optional output settings on /v1/messages.
 type OutputConfig struct {
-	Effort string `json:"effort,omitempty"` // "minimal", "low", "medium", "high", "max"
+	Effort string        `json:"effort,omitempty"` // "minimal", "low", "medium", "high", "max"
+	Format *AnswerFormat `json:"format,omitempty"`
+}
+
+// AnswerFormat is the shape that the answer must have.
+type AnswerFormat struct {
+	Type   string          `json:"type"` // "json_schema"
+	Schema json.RawMessage `json:"schema"`
 }
 
 // RequestMetadata holds optional user-id / request metadata.

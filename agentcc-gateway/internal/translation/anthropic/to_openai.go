@@ -22,6 +22,7 @@ import (
 //   - tool_use assistant blocks → message.tool_calls[]
 //   - base64 images            → data: URLs
 //   - thinking config          → Extra["anthropic_thinking_config"]
+//   - output_config.format     → response_format (json_schema)
 //   - top_k                    → dropped, recorded in drops
 //   - tool names > 64 chars    → truncated, mapping stored in Extra["tool_name_mapping"]
 func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequest, []string, error) {
@@ -56,6 +57,8 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		}
 		out.Stop = stopJSON
 	}
+
+	out.ResponseFormat = req.responseFormat()
 
 	// ── Tools + tool name truncation ───────────────────────────────────────────
 	toolNameMapping := map[string]string{} // short → original
@@ -831,4 +834,24 @@ func removeDrop(drops []string, target string) []string {
 		return nil
 	}
 	return out
+}
+
+// responseFormat is the caller's schema of the answer as a json_schema response
+// format. OpenAI requires a name; the Messages API has none to give.
+func (r *MessagesRequest) responseFormat() *models.ResponseFormat {
+	format := r.OutputFormat
+	if r.OutputConfig != nil && r.OutputConfig.Format != nil {
+		format = r.OutputConfig.Format
+	}
+	if format == nil || format.Type != "json_schema" || len(format.Schema) == 0 {
+		return nil
+	}
+	schema, err := json.Marshal(struct {
+		Name   string          `json:"name"`
+		Schema json.RawMessage `json:"schema"`
+	}{"response", format.Schema})
+	if err != nil {
+		return nil
+	}
+	return &models.ResponseFormat{Type: "json_schema", JSONSchema: schema}
 }
