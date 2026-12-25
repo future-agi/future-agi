@@ -87,7 +87,8 @@ _LISTED_SQL = (
     "OR ((m #> '{adaptation,mode}') = '\"review\"'::jsonb "
     f"AND NOT (s = '{_COMPLETED}')) "
     f"OR ({_UNSTARTED_AUTO_SQL})) "
-    "AND (m #> '{benchmark_job}') IS NULL"
+    "AND (m #> '{benchmark_job}') IS NULL "
+    "AND (m #> '{env_hub_job}') IS NULL"
 )
 _AUTO_FAILED_SQL = (
     f"{_UNSTARTED_AUTO_SQL} AND (s IN ('{_FAILED}', '{_CANCELED}') "

@@ -872,7 +872,13 @@ def _checked_suite(
 
     _check_entries(suite)
     proofs_doc = _read_object(suite_dir, "proofs.json")
-    is_bench = _has_bench_world_runtime(suite, environment_manifest)
+    is_env_package = (
+        allow_env_package_proof is True and suite.get("source") == ENV_PACKAGE_SOURCE
+    )
+    # Env packages also run on a world runtime but carry their own contrast proof.
+    is_bench = not is_env_package and _has_bench_world_runtime(
+        suite, environment_manifest
+    )
     is_public_benchmark = suite.get("source") == "public_benchmark"
     if is_bench or is_public_benchmark:
         parity_proof = proofs_doc.get("parity_proof") or {}
@@ -896,11 +902,7 @@ def _checked_suite(
                 "suite_runtime_unproved",
                 f"{suite['name']} has no passing benchmark grader parity proof",
             )
-    elif (
-        allow_env_package_proof is True
-        and suite.get("source") == ENV_PACKAGE_SOURCE
-        and _has_valid_env_package_contrast_proof(proofs_doc, suite)
-    ):
+    elif is_env_package and _has_valid_env_package_contrast_proof(proofs_doc, suite):
         pass
     else:
         runtime = proofs_doc.get("runtime") or {}

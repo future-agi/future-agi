@@ -8626,6 +8626,8 @@ class HostedHarnessGateway:
                     "allowed_egress_domains": sorted(allowed_domains),
                 },
             }
+            # job.json is built from effective_payload; an env hub job is never a website job.
+            effective_payload = payload
         simulator_only_hosts: set[str] = set()
         all_secrets_map = dict(secrets_map)
         is_cli_harness = bool(

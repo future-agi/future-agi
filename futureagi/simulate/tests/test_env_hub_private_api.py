@@ -156,10 +156,10 @@ def _create_sealed_release_pair(
     env_fields: dict[str, Any] = {
         "schema_version": harness_releases.ENVIRONMENT_RELEASE_SCHEMA,
         "name": name,
-        "world_runtime": "env_package_world"
-        if source == harness_releases.ENV_PACKAGE_SOURCE
-        else "postgres_world",
     }
+    # A manifest `world_runtime` marks a bench release; Postgres releases carry none.
+    if source == harness_releases.ENV_PACKAGE_SOURCE:
+        env_fields["world_runtime"] = "env_package_world"
     if source:
         env_fields["source"] = source
     env_manifest, env_archive = _sealed_manifest_archive(
