@@ -503,8 +503,8 @@ class GetKeysView(APIView):
         )
 
 
-# A session support started for the user may not switch or delete the
-# organization's keys. Every other sign-in, SSO included, keeps its access.
+# Switching or deleting an organization's keys requires an independent user
+# sign-in; support sessions and SAML-scoped sessions are refused.
 SUPPORT_REFUSED_ACTIONS = ("enable_key", "disable_key", "delete_secret_key")
 
 
@@ -519,6 +519,7 @@ class SecretKeyAPIViewSet(ViewSet):
             permission_classes.append(RequiresIndependentAuth)
         elif self.action in SUPPORT_REFUSED_ACTIONS:
             permission_classes.append(RefusesSupportSession)
+            permission_classes.append(RequiresIndependentAuth)
         return [permission() for permission in permission_classes]
 
     # Map frontend field names (camelCase) to database field names
