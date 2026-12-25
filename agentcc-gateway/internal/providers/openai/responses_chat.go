@@ -874,9 +874,9 @@ type responsesOutputItem struct {
 }
 
 type responsesUsage struct {
-	InputTokens        int `json:"input_tokens"`
-	OutputTokens       int `json:"output_tokens"`
-	TotalTokens        int `json:"total_tokens"`
+	InputTokens        *int `json:"input_tokens"`
+	OutputTokens       *int `json:"output_tokens"`
+	TotalTokens        int  `json:"total_tokens"`
 	InputTokensDetails *struct {
 		CachedTokens int `json:"cached_tokens"`
 		// CacheWriteTokens is nil for a model that does not report it.
@@ -959,14 +959,11 @@ func (u *responsesUsage) toChat() *models.Usage {
 	if u == nil {
 		return nil
 	}
-	total := u.TotalTokens
-	if total == 0 && (u.InputTokens > 0 || u.OutputTokens > 0) {
-		total = u.InputTokens + u.OutputTokens
-	}
-	usage := &models.Usage{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		TotalTokens:      total,
+	// NewUsage keeps that the provider reported these counts. Without that they are
+	// taken for missing, and an estimate from the visible text replaces them.
+	usage := models.NewUsage(u.InputTokens, u.OutputTokens)
+	if u.TotalTokens != 0 {
+		usage.TotalTokens = u.TotalTokens
 	}
 	if u.InputTokensDetails != nil {
 		b, _ := json.Marshal(u.InputTokensDetails)

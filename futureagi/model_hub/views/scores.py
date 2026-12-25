@@ -17,7 +17,13 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from model_hub.models.annotation_queues import QueueItem
-from model_hub.models.choices import AnnotationTypeChoices, QueueItemStatus, ScoreSource
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    AnnotationTypeChoices,
+    AnnotatorRole,
+    QueueItemStatus,
+    ScoreSource,
+)
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import SCORE_SOURCE_FK_MAP, Score
 from model_hub.serializers.scores import (
@@ -82,6 +88,70 @@ def _span_source_trace_id(source_type, source_obj):
     return span_source_trace_id(source_type, source_obj)
 
 
+class QueueItemAccessError(Exception):
+    """Raised when the caller cannot record a score on the requested queue item."""
+
+    def __init__(self, status_code: int, message: str):
+        self.status_code = status_code
+        self.message = message
+        super().__init__(message)
+
+
+def _check_explicit_queue_item_access(queue_item, user) -> None:
+    """Enforce queue archive, status, role, and rework checks on explicit items."""
+    from model_hub.views.annotation_queues import (
+        _has_queue_role,
+        _targeted_rework_denies_user,
+    )
+
+    queue = queue_item.queue
+    if queue.deleted:
+        if queue.is_default:
+            raise DefaultQueueArchived()
+        raise QueueItemAccessError(status.HTTP_404_NOT_FOUND, "Queue not found.")
+    if queue.is_default:
+        return
+
+    is_completed_skipped_retry = (
+        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+        and queue_item.status == QueueItemStatus.SKIPPED.value
+    )
+    is_completed_item_edit = (
+        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+        and queue_item.status == QueueItemStatus.COMPLETED.value
+    )
+    if (
+        queue.status != AnnotationQueueStatusChoices.ACTIVE.value
+        and not is_completed_skipped_retry
+        and not is_completed_item_edit
+    ):
+        raise QueueItemAccessError(
+            status.HTTP_400_BAD_REQUEST,
+            "Annotations can only be submitted when the queue is active.",
+        )
+
+    if not _has_queue_role(
+        queue.id,
+        user,
+        AnnotatorRole.ANNOTATOR.value,
+        AnnotatorRole.MANAGER.value,
+    ):
+        raise QueueItemAccessError(
+            status.HTTP_403_FORBIDDEN,
+            "Only queue annotators or managers can annotate items.",
+        )
+
+    if _targeted_rework_denies_user(
+        queue_item,
+        user,
+        allow_reviewer_override=True,
+    ):
+        raise QueueItemAccessError(
+            status.HTTP_403_FORBIDDEN,
+            "This item was sent back to a different annotator.",
+        )
+
+
 def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
     """Return a ``QueueItem`` to attribute a score to.
 
@@ -91,7 +161,7 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
     """
     if queue_item_id:
         try:
-            queue_item = QueueItem.objects.get(
+            queue_item = QueueItem.objects.select_related("queue").get(
                 pk=queue_item_id,
                 organization=organization,
                 deleted=False,
@@ -114,6 +184,7 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
                 queue_item_source_id=str(queue_item_source_id),
             )
             return None
+        _check_explicit_queue_item_access(queue_item, user)
         return queue_item
     return resolve_default_queue_item_for_source(
         source_type, source_obj, organization, user
@@ -202,6 +273,7 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     queue_items = QueueItem.objects.filter(
         **{f"{fk_field}_id": source_pk},
         deleted=False,
+        queue__deleted=False,
         status__in=[QueueItemStatus.PENDING.value, QueueItemStatus.IN_PROGRESS.value],
     ).select_related("queue")
 
@@ -228,10 +300,27 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     ):
         required_by_queue[ql.queue_id].add(ql.label_id)
 
+    from model_hub.views.annotation_queues import _has_queue_role
+
+    role_cache: dict[Any, bool] = {}
     for qi in queue_items:
         required_label_ids = required_by_queue.get(qi.queue_id, set())
         if not required_label_ids:
             continue
+        if not qi.queue.is_default:
+            if annotator is None:
+                continue
+            can_annotate = role_cache.get(qi.queue_id)
+            if can_annotate is None:
+                can_annotate = _has_queue_role(
+                    qi.queue_id,
+                    annotator,
+                    AnnotatorRole.ANNOTATOR.value,
+                    AnnotatorRole.MANAGER.value,
+                )
+                role_cache[qi.queue_id] = can_annotate
+            if not can_annotate:
+                continue
 
         # If all required labels are scored *for this queue_item*, mark it complete
         if required_label_ids <= scored_by_item.get(qi.id, set()):
@@ -717,6 +806,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
             )
         except DefaultQueueArchived:
             return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
+        except QueueItemAccessError as exc:
+            return self._gm.custom_error_response(exc.status_code, exc.message)
         if queue_item is None:
             return self._gm.bad_request(
                 "Cannot resolve a default annotation queue for this source. "
@@ -902,6 +993,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 )
             except DefaultQueueArchived:
                 return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
+            except QueueItemAccessError as exc:
+                return self._gm.custom_error_response(exc.status_code, exc.message)
             if queue_item is None:
                 return self._gm.bad_request(
                     "Cannot resolve a default annotation queue for this source. "

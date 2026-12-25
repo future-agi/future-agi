@@ -2235,13 +2235,13 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     keys = ["AGENTCC_STATE_DIR"]
     default = { S = "`/data/gateway`, on the `app-data` volume", D = "unset: in memory" }
     setups = ["S", "D"]
-    text = "Folder in which an LLM gateway without Redis (`AGENTCC_REDIS_ADDRESS`) keeps uploaded files (`/v1/files`) and stored responses (`/v1/responses`), so that they survive a restart. Unset or empty: they are kept in memory, and a restart loses them. In Distributed, mount a volume that uid 65532 can write into the gateway container and name a folder on it here. One gateway uses a folder; several replicas need Redis. A move to Redis does not take the folder's files along. The `hard_erase_organization` command removes the organization's files and responses here too, while the gateway uses the folder; for a folder it no longer uses, see the gateway README (State without Redis). The folder holds what callers upload and what models answer: protect it, and its backups, as you do the database."
+    text = "Folder in which an LLM gateway without Redis (`AGENTCC_REDIS_ADDRESS`) keeps uploaded files (`/v1/files`), stored responses (`/v1/responses`), batches (`/v1/batches`) and request logs that the backend has not taken yet, so that they survive a restart. Unset or empty: they are kept in memory, and a restart loses them. In Distributed, mount a volume that uid 65532 can write into the gateway container and name a folder on it here. One gateway uses a folder; several replicas need Redis. A move to Redis does not take the folder's files along. The `hard_erase_organization` command removes the organization's files, responses and batches here too, while the gateway uses the folder; for a folder it no longer uses, and for the waiting request logs, see the gateway README (State without Redis). The folder holds what callers upload, what models answer and, in the waiting request logs, client addresses, user ids, key names, metadata and error texts: protect it, and its backups, as you do the database."
 
     [[part.section.row]]
     keys = ["AGENTCC_STATE_DIR_MAX_MB"]
     default = "`4096`"
     setups = ["S", "D"]
-    text = "The most `AGENTCC_STATE_DIR` may take, in MB. Uploaded files get half of it, and one organization's files at most a quarter and 50,000 files; past that an upload is refused with `file_storage_full` until files are deleted. Files do not expire. Stored responses get a fifth, one organization's a tenth, and expire 24 hours after they were made; past that a new one is kept in memory only, and the gateway's log says so."
+    text = "The most `AGENTCC_STATE_DIR` may take, in MB. Uploaded files get half of it, and one organization's files at most a quarter and 50,000 files; past that an upload is refused with `file_storage_full` until files are deleted. Files do not expire. Stored responses get a fifth, one organization's a tenth, and expire 24 hours after they were made; past that a new one is kept in memory only, and the gateway's log says so. Batches get a tenth, one organization's half of that, and expire as `AGENTCC_BATCH_RESULT_RETENTION` says; past that a new one is kept in memory only, for an hour. Request logs get a fifth, which all organizations share; past that the oldest are dropped, and after a restart their spend counts only against budgets of the default period."
 
     [[part.section.row]]
     keys = ["AGENTCC_MAX_IN_FLIGHT", "AGENTCC_MAX_IN_FLIGHT_PER_ORG"]
@@ -3030,9 +3030,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["AGENTCC_BATCH_RESULT_RETENTION"]
-    default = "`24h` with Redis (`AGENTCC_REDIS_ADDRESS`), `1h` in memory"
+    default = "`24h` with Redis (`AGENTCC_REDIS_ADDRESS`) or `AGENTCC_STATE_DIR`, `1h` in memory"
     setups = ["S", "D", "H"]
-    text = "How long the LLM gateway keeps a finished batch and its results, as a Go duration from `1m` to `720h`. With another value the gateway does not start. A change needs a restart of the gateway. A batch says until when in `expires_at`. Without Redis the results are in the gateway's memory: a longer time takes more of it. Helm: `agentccGateway.extraEnv`."
+    text = "How long the LLM gateway keeps a finished batch and its results, as a Go duration from `1m` to `720h`. With another value the gateway does not start. A change needs a restart of the gateway. A batch says until when in `expires_at`. Without Redis and without `AGENTCC_STATE_DIR` the results are in the gateway's memory: a longer time takes more of it. Helm: `agentccGateway.extraEnv`."
 
     [[part.section.row]]
     keys = ["AGENTCC_ORG_SYNC_MAX_BYTES"]

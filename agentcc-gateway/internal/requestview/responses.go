@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Responses is a Responses API body.
@@ -67,6 +69,7 @@ func readResponses(d *doc) (*chat, error) {
 			if !ok {
 				return nil, readError(at, "is not a list of items")
 			}
+			b.grow(sureMessages(items))
 			for i, item := range items {
 				if err := responsesItem(b, item, at.to(i)); err != nil {
 					return nil, err
@@ -147,6 +150,55 @@ func responsesPrompt(b *builder, raw json.RawMessage) error {
 	}
 	b.add(m)
 	return nil
+}
+
+// sureMessages is how many messages items give at least. It stops at the first
+// item that may be an error, so an unreadable input takes no room for the items
+// after it.
+func sureMessages(items []json.RawMessage) int {
+	n := 0
+	for _, item := range items {
+		gives, readable := givesMessage(item)
+		if !readable {
+			break
+		}
+		if gives {
+			n++
+		}
+	}
+	return n
+}
+
+// givesMessage says whether responsesItem surely gives a message for item, and
+// whether it surely gives no error.
+func givesMessage(item json.RawMessage) (gives, readable bool) {
+	rawKind := models.FieldValue(item, "type")
+	kind, ok := asString(rawKind)
+	if first(item) != '{' || (!ok && !absent(rawKind)) {
+		return false, false
+	}
+	key := "output"
+	switch kind {
+	case "function_call", "custom_tool_call", "local_shell_call", "shell_call", "apply_patch_call", "code_interpreter_call":
+		return true, true
+	case "function_call_output", "custom_tool_call_output", "local_shell_call_output", "shell_call_output", "apply_patch_call_output":
+	case "message", "":
+		role := models.FieldValue(item, "role")
+		if kind == "" && role == nil {
+			return false, true
+		}
+		if !absent(role) && first(role) != '"' {
+			return false, false
+		}
+		key = "content"
+	default:
+		return false, kind != "mcp_call"
+	}
+	value := models.FieldValue(item, key)
+	if first(value) == '"' {
+		return string(value) != `""`, true
+	}
+	return false, absent(value) // a list of parts can have an error
 }
 
 // responsesItem reads one input item.

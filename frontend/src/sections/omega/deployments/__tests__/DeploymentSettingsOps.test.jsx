@@ -212,6 +212,82 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     expect(await screen.findByTestId("exec-output")).toHaveTextContent("v20.11.0");
   });
 
+  const openHealth = (healthCheck, overrides = {}) => {
+    const api = opsFakeApi(overrides);
+    renderDeployments(
+      <DeploymentEnvSecretsPane
+        deployment={detailView({ liveRevision: 2, healthCheck })}
+      />,
+      { api, route: `/dashboard/deployments/${ID}/settings?section=health` },
+    );
+    return api;
+  };
+  const values = async () =>
+    [
+      await screen.findByTestId("health-check-path"),
+      screen.getByTestId("health-check-interval"),
+      screen.getByTestId("health-check-timeout"),
+    ].map((field) => field.value);
+
+  it("fills in the health check that holds without a setting, and saving it changes nothing", async () => {
+    const api = openHealth(null);
+    // As an older server does it, which does not say it.
+    expect(await values()).toEqual(["/health", "1", "120"]);
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    expect(
+      await screen.findByText("Nothing to save: these values hold already."),
+    ).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+  });
+
+  it("takes the server's own word for it", async () => {
+    openHealth(null, {
+      limits: vi.fn(async () => ({
+        healthCheck: {
+          path: "/health",
+          intervalSeconds: 1,
+          timeoutSeconds: 600,
+        },
+      })),
+    });
+    await waitFor(async () =>
+      expect(await values()).toEqual(["/health", "1", "600"]),
+    );
+  });
+
+  it("does not save a wait in which no agent can start, and says what a saved one does", async () => {
+    const api = openHealth({
+      path: "/health",
+      intervalSeconds: 15,
+      timeoutSeconds: 5,
+    });
+    expect(await screen.findByTestId("health-check-short")).toHaveTextContent(
+      "The saved wait of 5 seconds is too short for a start.",
+    );
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    expect(
+      await screen.findByText(/never comes up/),
+    ).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+    const wait = screen.getByTestId("health-check-timeout");
+    await userEvent.clear(wait);
+    await userEvent.type(wait, "90");
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    await waitFor(() =>
+      expect(api.updateHealthCheck).toHaveBeenCalledWith(
+        ID,
+        {
+          healthCheck: {
+            path: "/health",
+            intervalSeconds: 15,
+            timeoutSeconds: 90,
+          },
+        },
+        expect.anything(),
+      ),
+    );
+  });
+
   it("configures health checks, auto-rollback, verified images, vulnerability gate, and alerts", async () => {
     const dep = detailView({ metadataVersion: 4 });
     const api = opsFakeApi();
@@ -432,6 +508,35 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     );
     expect(await screen.findByText(words)).toBeInTheDocument();
   });
+
+  it.each([
+    [0, 0, 40, "Tokens: not reported"],
+    [1500, 1, 3, "Tokens: 1,500 (not reported by 3 of 4 runs)"],
+    [1500, 4, 0, "Tokens: 1,500"],
+    // No run at all used none.
+    [0, 0, 0, "Tokens: 0"],
+  ])(
+    "shows %i tokens of %i runs that reported theirs and %i that did not as %s",
+    async (totalTokens, runsReporting, runsReportingNone, words) => {
+      const total = runsReporting + runsReportingNone;
+      const api = opsFakeApi({
+        getUsage: vi.fn(async () => ({
+          runs: { total, succeeded: total, failed: 0 },
+          reported: { totalTokens, runsReporting, runsReportingNone },
+        })),
+      });
+      renderDeployments(
+        <DeploymentEnvSecretsPane
+          deployment={detailView({ liveRevision: 2 })}
+        />,
+        {
+          api,
+          route: `/dashboard/deployments/${ID}/settings?section=activity`,
+        },
+      );
+      expect(await screen.findByText(words)).toBeInTheDocument();
+    },
+  );
 
   it("manages cron jobs (create, run now, history), deploy hooks, run webhooks, and notifications", async () => {
     const dep = detailView({ liveRevision: 2 });

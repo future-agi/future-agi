@@ -175,6 +175,7 @@ def _live_link(request, deployment_id: str):
         organization_id=organization.id,
         workspace_id=workspace.id,
         deleted=False,
+        project__deleted=False,
     ).first()
 
 

@@ -273,7 +273,7 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
   both listings. Before, a finished batch was gone after an hour, and nothing
   said so.
 - With Redis, finished batches are now kept for 24 hours. In the memory of a
-  gateway without Redis it is still 1 hour.
+  gateway without Redis and without a state folder it is still 1 hour.
 - `batches.result_retention`, or `AGENTCC_BATCH_RESULT_RETENTION`, sets another
   time, from `1m` to `720h`. With another value in the environment the gateway
   does not start, and says why. A change needs a restart. `GET /-/config` shows
@@ -623,6 +623,24 @@ Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
 **Who notices:** a gateway with many large chat requests at the same time.
 **What to do:** nothing.
 
+### Requests with long lists take less memory
+
+- A request with a long list of messages, tools, tool calls, Responses input
+  items or texts to embed needs less memory. The gateway gives each list its size
+  before it reads it, and it does not copy a list only to read it.
+- A check that needs a copy of the request gets it with less memory, too.
+- Reading a list with more than 1,000 entries takes longer than before, up to about
+  twice as long.
+- What the provider gets, and what each check finds, stays the same.
+
+Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInput`,
+`TestCloneOfALongListTakesLessThanJSON`,
+`TestChatRequestForUpstreamSharesOnlyAnUnchangedList`,
+`TestUserTurnWithToolResultsBetweenBlocks`.
+
+**Who notices:** a gateway with many requests with long lists at the same time.
+**What to do:** nothing.
+
 ### Calls to Bedrock with many tool results in a row are prepared faster
 
 - The gateway puts the tool results that follow each other into one message for
@@ -899,6 +917,28 @@ Proof: `TestKeyPolicyRedactReachesPassThroughUpstream`,
 requests. **What to do:** use `redact` only where a refusal is right for audio,
 documents and realtime sessions. Turn `fail_open` on where a failed check must not
 stop a request.
+
+### A check of a key policy that masks does so on every chat request
+
+- A check of a key policy that masks now does so on every chat request. This is for
+  `pii-detection`, `keyword-blocklist` and `secret-detection` with a `remediation` of
+  their own and an action other than `block`.
+- With a check of a key policy that masks, a tool call whose arguments are nested
+  more than 64 levels deep gets 403 `request_unavailable`, as with an organization
+  check.
+- When such a check fails or times out, `fail_open` decides, as on other chat
+  requests: off, the request gets 503 `guardrail_unavailable`; on, it goes on and the
+  log records the failure.
+- As in an organization check, an image, audio or a file beside a text that is masked stays
+  in a chat message only with `keep_non_text_parts` on.
+
+Proof: `TestKeyPolicyRemediation_MasksWhateverTheRequestHolds`,
+`TestKeyPolicyRemediation_FailureIsTheSameWhateverTheRequestHolds`,
+`TestKeyPolicyRemediation_BlockRefuses`,
+`TestKeyPolicyRemediation_DeeplyNestedArgumentsAreRefused`.
+
+**Who notices:** organizations with such a key policy. **What to do:** turn
+`keep_non_text_parts` on where images must reach the model.
 
 ### All guardrail checks read a message part in one way
 
@@ -2229,6 +2269,75 @@ output too, and its requests without `max_tokens` are refused every time
 when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
 
+### After a restart, budgets of every period wait for their recorded spend
+
+- At start the gateway reads what was already spent, so that a used-up budget
+  stays used up. It did so with retries for its default budget period only. The
+  spend of another period, such as a daily budget next to a monthly default, was
+  read once. When that failed, the gateway's own budgets of that period counted
+  from zero until the period ended. An organization's did so when the read of its
+  own spend failed too, until a later one worked.
+- Each period is now read until its spend is known, side by side with the others.
+  Until then a call held to a blocking budget of that period answers 503
+  `budget_state_unavailable` ("Retry shortly"), as one of the default period does.
+  A period that cannot be read does not hold the others, and an organization's
+  budgets stop waiting as soon as its own spend is read.
+- The reason in the metadata of that answer is now `spend_not_read`. It was
+  `redis_unavailable`, which still means that the gateway has lost its Redis.
+- With Redis, request logs that wait to be sent to the control plane count as
+  spent. They were counted twice when they were sent while the gateway was still
+  reading the spend. That is cured for every period, the default one too: while a
+  gateway reads the spend after its start, none of the gateways on that Redis
+  sends waiting logs, and they take turns when a read takes long. Logs of new
+  calls are sent as always.
+- A budget that is set or changed while waiting logs are sent counts what the
+  control plane has recorded at once, as before, and the waiting logs some seconds
+  later.
+- **When you update with many request logs waiting:** a gateway of an earlier
+  version sends them without a pause. A new one next to it can then answer 503
+  `budget_state_unavailable` for budgets with room, until those logs are sent. If
+  the control plane was away, update after the waiting logs are sent
+  (`agentcc_logspool_pending_batches` is 0). After a gateway was killed while it sent
+  waiting logs, the next start can answer so for about ten seconds.
+- A spend summary of the day, week or month before, as when the period ends
+  during the read, is read again and not counted in the new period. This too
+  holds for every period.
+- An organization with `budgets.fail_mode: open` and budgets that only warn or
+  throttle are not held, as before. A period that only they use is not reported
+  as held, and its failed reads are not logged as errors.
+- The app no longer sends its own model calls (prompt runs, evaluations) to the
+  provider directly when a budget holds them for this reason: they fail, and can
+  be run again.
+- `/readyz`, `/-/health` and the log name the periods that are held. `/readyz`
+  stays 200.
+- Not changed: the control plane sends no spend by team or tag. Such a budget
+  waits like the others, and then counts from zero after a restart without Redis.
+
+Proof: `TestUsedUpDailyBudgetIsHeldAfterARestartUntilItsSpendIsRead`,
+`TestAPeriodWhoseReadFailsTwiceIsReadByTheThirdTry`,
+`TestAPeriodThatCannotBeReadDoesNotHoldTheOthers`,
+`TestAHangingReadDelaysNoOtherPeriod`,
+`TestAnOrgsOwnReadEndsTheHoldForItAlone`,
+`TestLateOrgWithABudgetOfAnotherPeriodIsHeldUntilItsSpendIsRead`,
+`TestTheSeedDoesNotEndBeforeTheFullListOfSettings`,
+`TestNodeBudgetOfAnotherPeriodIsHeldUntilRead`,
+`TestWaitingLogsAreCountedOnceInEveryPeriod`,
+`TestCallsAreServedWhileManyWaitingLogsAreDelivered`,
+`TestReadsLeaveTheDeliveriesTheirTurn`,
+`TestSpendOfThePeriodBeforeIsReadAgain`,
+`TestAPeriodOfBudgetsThatOnlyWarnIsNotReportedAsHeld`,
+`test_fail_closed_gateway_policy_refusals_do_not_fall_back`.
+
+**Who notices:** callers with a blocking daily, weekly or total budget, in the
+first moments after a gateway starts, and for as long as the control plane does
+not answer. A budget with room left waits too, as the gateway cannot know that it
+has. So does one on a gateway with Redis: its counters survive the restart, and
+the budgets still wait for the read. Also a client that matches the reason
+`redis_unavailable` for such a call. **What to do:** nothing in the usual case.
+Match `spend_not_read` where you matched the old reason. Alert on
+`agentcc_budget_held_seconds`, and see the "Budget spend seed runbook" in the
+gateway README when it stays above zero.
+
 ### A rate limit per model holds with and without the provider in the name
 
 - `gpt-4o` and `openai/gpt-4o`, sent to the provider `openai`, are one model for
@@ -2486,6 +2595,26 @@ Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
 to its true amount, also in budgets. **What to do:** nothing.
 
+### Calls over the Responses API count the tokens that the provider reports
+
+- Some OpenAI models take tools on the Responses API only, and the gateway sends a chat
+  or `/v1/messages` request with tools for them there. The token counts of such an
+  answer were taken for missing, and an estimate from the visible text replaced them.
+  Reasoning tokens were not in it. So these calls were counted much too low on managed
+  credits, and in the budget of a gateway key when they were streamed, also on an
+  organization's own provider key. A budget did not stop them in time.
+- The reported counts are used now, streamed or not. The same holds for calls that run
+  on a subscription account and for runs of the Assistants API.
+
+Proof: `TestCallOverTheResponsesAPICostsTheTokensItReports`,
+`TestCallOverTheResponsesAPICountsInTheKeysBudget`,
+`TestReportedCountsAreNoPlainUsage`.
+
+**Who notices:** since version 1.68.0, callers that use tools with GPT-5.4 and later:
+the cost, the credits and the budgets show what these calls use. Nothing is charged
+afterwards for calls of the past. **What to do:** look at the budgets of keys that make
+such calls; they are used up faster than before.
+
 ### A limit refusal says which limit it is, also with a guardrail
 
 - With an enforced guardrail on a key, a request that a gateway limit refused
@@ -2578,6 +2707,44 @@ counts toward its budgets. Platform features that bill from the cost the
 gateway reports, such as the agent evaluator and Falcon chat, follow the new
 price. An organization that uses `gpt-6.2-astra` in the platform also pays more.
 **What to do:** check the limit of a budget that covers these models.
+
+### The recorded spend of a very long period is read in pieces
+
+- After a restart, and when an organization's budget changes, the gateway asks
+  the control plane what was spent in the budget's period. The control plane had
+  30 seconds to add it up. With very many requests in the period, such as a total
+  over years, it never did: each try began anew, and a call held to a blocking
+  budget of that period was refused until the period ended, for a total for good.
+- Such a period is now read by month, day or hour, each with its own 30 seconds,
+  and the parts are added up. A try that is cut off is followed by one that goes on
+  from the last finished part. Requests of the last hours, and those since the
+  oldest request log that still waits in Redis, are read anew by each try: a log
+  may arrive up to an hour after the longest time that a request may run. The logs
+  that wait are sent when a try has ended.
+- `GET /agentcc/spend-summary/` takes `since` and `until`: it then counts only the
+  requests of the period that started from `since` on and before `until`, and names
+  both in its answer.
+- Not changed: a period that fits one answer is read with one request as before.
+  Until the period is read, its blocking budgets answer 503
+  `budget_state_unavailable`, those of other periods do not wait for it, and an
+  organization does not wait for another one's.
+
+Proof: `TestALongPeriodIsReadInPieces`, `TestACutOffReadGoesOnFromTheLastPiece`,
+`TestWhatIsNotRecordedYetIsReadAgain`, `TestAPeriodThatEndsBetweenTwoPieces`,
+`TestPiecesAreShortOnlyWhereTheyHaveToBe`,
+`TestAReadInPiecesLetsTheOthersReadToo`,
+`TestAControlPlaneThatKnowsNoPieces`,
+`TestALongPeriodWhoseReadFailsTwiceIsReadByTheThirdTry`,
+`TestALongPeriodThatIsNeverReadHoldsOnlyItsOwnBudget`,
+`TestALogDeliveredBetweenTwoTriesOfALongPeriodIsCounted`,
+`test_the_windows_together_are_the_whole_summary`,
+`test_a_day_of_the_ledger_is_in_one_of_its_hours`.
+
+**Who notices:** operators of an install with very many request logs. After a
+restart, calls held to a long period's blocking budget are served again after some
+minutes. **What to do:** update the control plane with the gateway, or before it.
+An older one cannot answer for a part of a period: the log then says so, and such a
+period stays unread, as before.
 
 ### An organization's budget holds what each call in flight can cost
 
@@ -2789,6 +2956,83 @@ the gateway is back. The platform still shows the key or the workspace until
 then, and the gateway may already refuse the key, or some keys of the
 workspace.
 
+### Request logs survive a crash of the gateway without Redis
+
+- A gateway with a state folder (`AGENTCC_STATE_DIR`, set on the Standalone
+  install) now keeps there the request logs that the control plane has not
+  taken yet. Before, a gateway without Redis had them in memory: a kill lost
+  the last seconds, and a restart while the control plane was down lost all
+  that waited, with their spend.
+- After a restart the budgets count the recorded spend and that of the logs that
+  wait, also when the control plane comes back late. While the gateway reads the
+  recorded spend it sends no waiting logs, but for those that the control plane
+  may have already: a gateway was sending them when it was killed, or their send
+  got no answer. They go first. The control plane keeps one log for each request,
+  also when one is sent twice. When it does not take them at that moment, or
+  refuses them because of a wrong webhook secret, the budgets do not wait for it,
+  and such a log can count twice. Once the control plane has taken it, the
+  gateway reads the recorded spend again, usually within a minute, and takes from
+  its budgets what counted twice, and nothing else. Where it has lost other logs
+  of an organization since its start, it cannot know, and leaves the budgets of
+  that organization as they are until the next restart. The gateway's log says each
+  of these. The counters that several gateways share in Redis are never lowered.
+  So a budget that is set after the calls, or one with another period than the
+  default one, can be too strict until its period ends, as before.
+- With Redis the gateways can be updated one after the other, also while the
+  control plane is down. Logs that one of the earlier version stored count as such
+  that the control plane may have already: a budget of the gateway's default period
+  that was there before stays right. While both versions are at work, waiting logs can
+  still count twice in a shared counter, which then stays too high until its period
+  ends.
+- With Redis a killed gateway still loses the logs that it had not sent yet,
+  usually those of the last seconds, as before.
+- The copy has no request or answer body and no headers, so a log that comes
+  back this way shows none, as with Redis. It does hold the client's address,
+  the user id, the key's name, metadata, and the text of errors and guardrail
+  results.
+- Records of tool calls (MCP) and their usage, of feedback and outcomes, and
+  the notice of unusual spend wait for the same send, but have no copy: a kill,
+  or a stop while the control plane is down, still loses them.
+- The logs may take a fifth of `AGENTCC_STATE_DIR_MAX_MB`, which all
+  organizations share. When that is full, the oldest are dropped, and the
+  gateway's log says so. After a restart, the spend of dropped logs counts
+  against budgets of the default period only. A full disk drops none that are
+  there already; new ones then wait in memory only, and a restart while the
+  control plane is down forgets their spend.
+- A batch that the control plane refuses with 400 or 413 no longer holds the
+  others up: it is sent in parts. Only a log that the control plane calls
+  malformed on its own (`invalid_log_batch`) is given up, with one error in the
+  gateway's log. With a state folder it is kept in `logs-refused`. The others
+  wait and are sent again, less and less often. A gateway that stops with
+  thousands of waiting logs saves them in batches that the control plane takes.
+  All of this holds with Redis too.
+- A slow disk holds a call up by at most a tenth of a second.
+- A power cut can still lose the last seconds: the copy is not forced to the
+  disk for each request.
+
+Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
+`TestTheCopyOfALogEndsWithTheLog`,
+`TestFolderSpoolKeepsItsBatchesOverARestart`,
+`TestFullFolderSpoolDropsTheOldestAndKeepsItsSpend`,
+`TestSeedCountsWhatWaitedInAKilledGateway`,
+`TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate`,
+`TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce`,
+`TestLogsThatArrivedBeforeTheKillCountOnce`,
+`TestALogThatTheControlPlaneHadStopsCountingTwice`,
+`TestCallsThatAreLoggedOtherwiseStayCounted`,
+`TestEachReadInDoubtIsCorrectedOnItsOwn`,
+`TestALateOrgStopsCountingTwice`, `TestASharedCounterHasEveryCall`,
+`TestAnUpdateDuringAnOutageLeavesTheCounterInRedisRight`,
+`TestAStartReadsThousandsOfNotedBatchesInTime`,
+`TestWaitingLogsGoAlthoughTheSpendCannotBeRead`,
+`TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp`,
+`TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp`,
+`TestTheStopSpoolsBatchesThatTheWebhookTakes`,
+`TestTheJournalDoesNotHoldCallsUp`.
+
+**Who notices:** nobody, unless the gateway is killed or the control plane is
+down. **What to do:** nothing.
+
 ### A gateway that stops answers and logs the requests that it cuts
 
 When the gateway stops, open requests get `server.shutdown_timeout` (30 s by
@@ -2822,6 +3066,57 @@ Proof: `TestStreamLongerThanShutdownTimeoutLogsCostAndEmitsErrorEvent`,
 **Who notices:** a client with a request open while the gateway restarts, and
 whoever runs the gateway. **What to do:** retry a request that got the 503, and
 check the stop time of the container.
+
+### Batches survive a restart without Redis
+
+- A gateway with a state folder (`AGENTCC_STATE_DIR`, set on the Standalone
+  install) now keeps its batches there. Before, they were in memory, and a
+  restart or an update lost them, finished or not.
+- A finished batch is kept for 24 hours there, not for one. A retry with its
+  idempotency key gets it also after a restart, and nothing runs twice.
+- A batch that is running when the gateway stops is `failed` with the code
+  `owner_lost` after the restart, and has the results of the items that had
+  finished. The gateway does not run the others again, but those it was running
+  at that moment may have run to their end, and have been charged. The answer
+  says so in `error`, and the console shows it. Before, such a batch answered
+  404.
+- While the gateway is stopping, a new batch answers 503. Before, it was
+  accepted and lost.
+- Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`, and one organization's,
+  or those of one key without an organization, half of that. One that does not
+  fit is kept in memory only, for an hour, and the gateway's log says so.
+- Batches that an earlier version stored in Redis finish under its rules: let them
+  expire, within 24 hours, before you change the list of keys in `config.yaml`.
+- A batch is bound to the value of the key that submitted it. In the state folder
+  a key in `config.yaml` keeps its batches when others are added before it, and
+  loses them when its value is changed. With Redis, a batch that was submitted
+  under an idempotency key may no longer be found after the list of keys has
+  changed, and a retry can then run it again.
+- `GET /-/config` shows `batch.storage` as `disk`.
+- When an organization is erased (`DELETE /-/orgs/{org_id}/stored-content`), the
+  gateway stops its batches and removes them with their results, from the folder
+  and from memory. The answer has their number in `batches`. For an hour the
+  gateway takes no new ones of it. With Redis they go at their `expires_at`, and
+  the answer names them under `expiring`.
+
+Proof: `TestAFinishedBatchReadsTheSameAfterAKill`,
+`TestABatchThatAKillCutKeepsTheResultsItHad`,
+`TestANormalStopStoresTheItemsThatWereRunning`,
+`TestARetryUnderAKeyAfterARestartRunsNothing`, `TestExpiredBatchesLeaveTheDisk`,
+`TestABatchThatDoesNotFitIsInMemoryOnly`, `TestOneOwnerLeavesOthersRoom`,
+`TestEveryCancelOfAListedBatchStopsIt`, `TestAFileThatCannotBeReadGoesAtItsTime`,
+`TestAStoredBatchStaysWithItsKeyWhenTheKeyListChanges`,
+`TestAReplicatedBatchBelongsToTheValueOfItsKey`,
+`TestStateDirKeepsBatchesOverARestart`,
+`TestStateDirKeepsFilesWithoutItsBatchFolder`,
+`TestRemoveOrgLeavesNoBatchOfIt`, `TestNoSubmitOutlivesTheRemovalOfItsOrg`,
+`TestRemoveOrgLooksAtTheFilesWithoutABatch`,
+`TestStoredContentWithAFolderForBatchesThatIsNotInUse`.
+
+**Who notices:** a client that read a batch of before the restart: it now gets
+an answer, not 404. **What to do:** when a batch has the
+code `owner_lost`, submit the items without a result again, under a new
+idempotency key, if it is no problem that some of them run twice.
 
 ### Tool capabilities are on by default
 
@@ -3808,6 +4103,19 @@ Proof: `TestAKeysHoldOutlivesItsCall`,
 `TestAShortCallsHoldCoversAChargeThatWaits`,
 `TestAConfigBudgetsHoldLastsAsLongAsItsCall`,
 `TestHoldsInRedisLiveAsLongAsACallMayRun`.
+
+### A limit for one model also holds for a fallback at a router
+
+A budget in `config.yaml` can limit a single model (`per_model`). A call that falls
+back to that model holds its estimated cost there until it ends. Where the provider
+lists the model with its maker, such as `openai/gpt-4o` at a router, that cost was
+not found and nothing was held. The gateway now asks for the price of the name that
+it sends.
+
+**Who notices:** an operator with `per_model` limits in `config.yaml` and a fallback
+to a router. **What to do:** nothing.
+
+Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`.
 
 ### A charge on a prepaid key counts once
 
@@ -7949,17 +8257,14 @@ neither served nor named is dropped, as before.
 - **The gateway checks a budget against its own count of the spend.** The
   Budgets page's bars read the request logs; the gateway counts spend as it
   answers, and when it starts it reads this period's spend from the request
-  logs for its default budget period (monthly unless the gateway's config
-  sets another). Its count can be lower than the bar in these cases (the
-  page says it can be lower after a restart or a change of period):
-  - After a restart, a budget over another period (a daily or weekly
-    budget on a monthly gateway, or a monthly budget on a daily one)
-    counts from the restart. The logs count
-    spend by key id and by the body's user or the key's owner; key budgets
-    count by key name and user budgets by the request's user (C54), so a
-    key budget, and a user budget for a user named only in
-    `x-agentcc-user-id`, is not seeded either. The organization level is
-    seeded for every organization, its budgets on or off.
+  logs for each period that a budget uses. Its count can be lower than the bar
+  in these cases (the page says it can be lower after a restart or a change of
+  period):
+  - After a restart: the control plane sends the spend by key name and by the
+    body's user or the key's owner. So a budget for a user named only in
+    `x-agentcc-user-id` (C54), or for a key named by its ID or prefix, is not
+    seeded. Nor is a team or tag budget. The organization level is seeded for
+    every organization, its budgets on or off.
   - A budget whose period changes can count less than the new period's
     spend until that period next starts: the gateway counts the
     organization level in its current period only.

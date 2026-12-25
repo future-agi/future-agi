@@ -80,8 +80,8 @@ func TestConnectorProxyPCAEFailClosedIrreversibleHook(t *testing.T) {
 	}
 
 	// A limit refuses first, so the certificate is still good for the next try.
-	auth.Admit = func(context.Context) (func(bool), *mcp.Denial) {
-		return nil, &mcp.Denial{Code: "tool_rate_limited"}
+	auth.Admit = func(context.Context) (*mcp.AuthOverride, func(bool), *mcp.Denial) {
+		return nil, nil, &mcp.Denial{Code: "tool_rate_limited"}
 	}
 	reqLimited := httptest.NewRequest(http.MethodPost, "/v1/connectors/mine/proxy", strings.NewReader(payload))
 	reqLimited.Header.Set(pcae.HeaderTenantID, "tenant-fin")
