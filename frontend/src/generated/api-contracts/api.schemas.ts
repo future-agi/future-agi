@@ -63095,7 +63095,7 @@ export interface RlUiCompareScenarioApi {
 
 export interface RlUiCompareApi {
   runs: RlUiCompareRunApi[];
-  /** Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on the side that differs: its verdict is null, and counts are zero when training differs. */
+  /** Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training. */
   reward_versions_differ: boolean;
   headline: RlUiCompareHeadlineApi;
   counts: RlUiCompareCountsApi;
