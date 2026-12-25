@@ -714,15 +714,11 @@ class TestUserAlertMonitorListAPI:
             )
             recent = UserAlertMonitorLog.objects.create(
                 alert=monitor,
-                organization=organization,
-                workspace=workspace,
                 message="recent",
                 type="critical",
             )
             old = UserAlertMonitorLog.objects.create(
                 alert=monitor,
-                organization=organization,
-                workspace=workspace,
                 message="old",
                 type="critical",
             )
