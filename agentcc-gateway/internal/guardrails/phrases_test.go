@@ -94,6 +94,48 @@ func TestRemovedTextRemainsAnswersAsASearchForEachRun(t *testing.T) {
 	}
 }
 
+// wordsRemain is remainingWord for one check that made after of before.
+func wordsRemain(ctx context.Context, original, sent []byte, before, after []string) (bool, error) {
+	words, err := removedWords(ctx, before, after)
+	if err != nil {
+		return false, err
+	}
+	taken := map[string]wireRewriter{}
+	for word, n := range words {
+		if n > 0 {
+			taken[word] = wireRewriter{}
+		}
+	}
+	word, err := remainingWord(ctx, original, sent, before, after, taken)
+	return word != "", err
+}
+
+// Above 16 runs they are looked for in an index.
+func TestRemovedTextRemainsWithManyRuns(t *testing.T) {
+	var before, after, one []string
+	for i := range 17 {
+		value := fmt.Sprintf("user%d@example.com", i)
+		before, after = append(before, "mail "+value), append(after, "mail [R]")
+		one = append(one, "mail [R]")
+		if i == 11 {
+			one[i] = before[i]
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		sent []string
+		want bool
+	}{{"one left", one, true}, {"none left", after, false}} {
+		body, err := json.Marshal(map[string]any{"input": tc.sent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := removedTextRemains(context.Background(), body, before, after); got != tc.want || err != nil {
+			t.Errorf("%s: got %v, %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
 func TestRemovedWordsRemain(t *testing.T) {
 	for _, tc := range []struct {
 		name, original, sent, before, after string
@@ -116,7 +158,7 @@ func TestRemovedWordsRemain(t *testing.T) {
 		{name: "a body that is no JSON", original: `my token`, sent: `my token`, before: "my token", after: "my [R]", want: true},
 		{name: "nothing taken out", original: `{"t":"my token"}`, sent: `{"t":"my token"}`, before: "my token", after: "my token"},
 	} {
-		got, err := removedWordsRemain(context.Background(), []byte(tc.original), []byte(tc.sent), []string{tc.before}, []string{tc.after})
+		got, err := wordsRemain(context.Background(), []byte(tc.original), []byte(tc.sent), []string{tc.before}, []string{tc.after})
 		if got != tc.want || err != nil {
 			t.Errorf("%s: got %v, %v, want %v", tc.name, got, err, tc.want)
 		}
@@ -165,7 +207,7 @@ func TestRemainingTextIsLookedForInOnePass(t *testing.T) {
 	for _, kind := range remainsKinds {
 		original, sent, before, after := remainsCase(kind, 1<<20)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		if remains, err := removedWordsRemain(ctx, original, sent, before, after); remains || err != nil {
+		if remains, err := wordsRemain(ctx, original, sent, before, after); remains || err != nil {
 			t.Errorf("%s, words: got %v, %v", kind, remains, err)
 		}
 		if remains, err := removedTextRemains(ctx, sent, before, after); remains != strings.HasPrefix(kind, "one word") || err != nil {
@@ -238,7 +280,7 @@ func TestTheSearchForRemainingTextStopsWithItsContext(t *testing.T) {
 	original, sent, before, after := remainsCase("different values", 1<<10)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := removedWordsRemain(ctx, original, sent, before, after); !errors.Is(err, context.Canceled) {
+	if _, err := wordsRemain(ctx, original, sent, before, after); !errors.Is(err, context.Canceled) {
 		t.Errorf("words: got %v, want the error of the context", err)
 	}
 	if _, err := removedTextRemains(ctx, sent, before, after); !errors.Is(err, context.Canceled) {

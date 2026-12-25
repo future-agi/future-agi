@@ -7,6 +7,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -61,6 +62,67 @@ func TestKeyPolicyRedact_AWordThatIsAlsoElsewhereInTheBody(t *testing.T) {
 			masked := strings.ReplaceAll(g.calls.bodies[0], "[REDACTED:blocklist]", "***")
 			if !strings.Contains(masked, tc.sent) {
 				t.Errorf("sent %s, want %q in it", g.calls.bodies[0], tc.sent)
+			}
+		})
+	}
+}
+
+// Several checks redact one request, in one policy or in two, and the mask of
+// one holds the word that another takes out. The body is compared with what all
+// of them did.
+func TestKeyPolicyRedact_SeveralChecks(t *testing.T) {
+	const messages = `{"model":"` + postBlockClaude + `","max_tokens":9,"messages":[{"role":"user","content":"TEXT"}]}`
+	const reason = `{"model":"gpt-4o","input":[{"role":"user","content":"mail john@example.com"},{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"TEXT"}]}`
+	key := "AKIA" + "QZ7RT2MWX5VB3KNP" // synthetic
+	const personal, words, secret = "pii-detection", "keyword-blocklist", "secret-detection"
+	for _, tc := range []struct {
+		name     string
+		policies [][]string // the checks of each policy
+		word     string     // of the blocklist
+		path     string
+		body     string
+		text     string
+		gone     string // what must not be sent, "" when the request is refused
+	}{
+		{"two policies, a part of the value is elsewhere", [][]string{{personal}, {personal}}, "x", "/v1/messages", messages, "see foo.com or mail john@example.com", "john"},
+		{"two policies, a number", [][]string{{personal}, {personal}}, "x", "/v1/messages", messages, "45 people, ssn 123-45-6789", "6789"},
+		{"two policies, a field's name", [][]string{{words}, {words}}, "content", "/v1/messages", messages, "my content here", "my content"},
+		{"two policies, one check each", [][]string{{words}, {personal}}, "email", "/v1/messages", messages, "my email is john@example.com", "my email"},
+		{"two policies, the other order", [][]string{{personal}, {words}}, "email", "/v1/messages", messages, "my email is john@example.com", "my email"},
+		{"a mask with the word", [][]string{{words, personal}}, "email", "/v1/messages", messages, "my email is john@example.com", "my email"},
+		{"a secret's mask with the word", [][]string{{words, secret}}, "aws", "/v1/messages", messages, "my aws key " + key, key},
+		{"two policies, not reached", [][]string{{personal}, {personal}}, "x", "/v1/responses", reason, "mail jane@example.org", ""},
+		{"two policies, the second one's word is not reached", [][]string{{personal}, {words}}, "falcon", "/v1/responses", reason, "the falcon", ""},
+		{"two policies, the first one's word is not reached", [][]string{{words}, {personal}}, "falcon", "/v1/responses", reason, "the falcon", ""},
+		{"a mask with the word, not reached", [][]string{{words, personal}}, "email", "/v1/responses", reason, "my email", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := map[string]any{"words": []any{tc.word}, "whole_word": true}
+			s := postBlockSetup{checks: map[string]guardrails.Guardrail{personal: pii.New(nil), words: blocklist.New(cfg), secret: secrets.New(nil)}}
+			for i, names := range tc.policies {
+				id := string(rune('a' + i))
+				pol := &tenant.KeyGuardrailPolicy{ID: id, Name: id, Mode: "enforce", KeyIDs: []string{"cfg_1", "cfg_4"}, Checks: map[string]*tenant.GuardrailCheck{}}
+				for _, name := range names {
+					pol.Checks[name] = &tenant.GuardrailCheck{Enabled: true, Action: "redact", ConfidenceThreshold: 0.1}
+					if name == words {
+						pol.Checks[name].Config = cfg
+					}
+				}
+				s.keyPolicies = append(s.keyPolicies, pol)
+			}
+			g := newRF17Gateway(t, s)
+			code, body := g.send(t, postBlockKey, otherAPISurface{path: tc.path, body: func(string) string { return strings.ReplaceAll(tc.body, "TEXT", tc.text) }}, "", nil)
+			if tc.gone == "" {
+				if code != http.StatusForbidden || !strings.Contains(body, "remediation_unavailable") || g.providerCalls() != 0 {
+					t.Fatalf("status %d, provider calls %d, want 403 remediation_unavailable: %s", code, g.providerCalls(), body)
+				}
+				return
+			}
+			if code != http.StatusOK || g.providerCalls() != 1 {
+				t.Fatalf("status %d, provider calls %d, want 200: %s", code, g.providerCalls(), body)
+			}
+			if sent := g.calls.bodies[0]; strings.Contains(sent, tc.gone) || !strings.Contains(sent, "[REDACTED") {
+				t.Errorf("sent %s, want no %q in it", sent, tc.gone)
 			}
 		})
 	}

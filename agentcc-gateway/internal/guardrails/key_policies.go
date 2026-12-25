@@ -42,6 +42,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 	if cfg.TimeoutMs > 0 {
 		timeout = time.Duration(cfg.TimeoutMs) * time.Millisecond
 	}
+	var trail rewriteTrail
 	for _, entry := range resolved.policies {
 		pol := entry.policy
 		monitor := strings.EqualFold(pol.Mode, "monitor")
@@ -108,7 +109,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		if writesWire && blockIdx < 0 {
 			var failed orgCheck
 			var err error
-			if failed, blockIdx, err = p.writeKeyPolicyRewrites(ctx, rc, rewriters, checks, outcomes, input, timeout, failOpen); err != nil {
+			if failed, blockIdx, err = p.writeKeyPolicyRewrites(ctx, rc, rewriters, checks, outcomes, input, &trail, timeout, failOpen); err != nil {
 				return p.refuseKeyPolicyRewrite(rc, pol, failed, err)
 			}
 		}
@@ -397,7 +398,7 @@ func (p *GuardrailPlugin) redactingKeyChecks(ctx context.Context, rc *models.Req
 // blockIdx is the place of a check that follows fail_open and whose failure
 // blocks the request, else -1. The outcome of such a check becomes the one of
 // its run on the body, so the record says what was sent.
-func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models.RequestContext, rewriters []wireRewriter, checks []orgCheck, outcomes []*CheckResult, input *CheckInput, timeout time.Duration, failOpen bool) (failed orgCheck, blockIdx int, err error) {
+func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models.RequestContext, rewriters []wireRewriter, checks []orgCheck, outcomes []*CheckResult, input *CheckInput, trail *rewriteTrail, timeout time.Duration, failOpen bool) (failed orgCheck, blockIdx int, err error) {
 	req, reason := rc.PassThrough.ChatRequest(ctx)
 	if reason != "" {
 		return rewriters[0].orgCheck, -1, errors.New(reason)
@@ -440,10 +441,9 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 	if len(ran) == 0 {
 		return orgCheck{}, -1, nil
 	}
-	var original []byte
 	withBody, _ := rc.PassThrough.(interface{ Body() []byte })
-	if withBody != nil {
-		original = withBody.Body()
+	if withBody != nil && trail.body == nil {
+		trail.body = withBody.Body()
 	}
 	if err := rc.PassThrough.ApplyChecks(); err != nil {
 		return ran[0].orgCheck, -1, err
@@ -451,7 +451,7 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 	if withBody == nil || input.Request == nil || len(toConfirm) == 0 {
 		return orgCheck{}, -1, nil
 	}
-	c, cr, err := p.unwrittenProjectionRewrite(ctx, toConfirm, outcomes, input, original, withBody.Body(), timeout, failOpen)
+	c, cr, err := p.unwrittenProjectionRewrite(ctx, toConfirm, outcomes, input, trail, withBody.Body(), timeout, failOpen)
 	if cr != nil {
 		outcomes[c.at] = cr
 		return orgCheck{}, c.at, nil
@@ -459,65 +459,104 @@ func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models
 	return c.orgCheck, -1, err
 }
 
+// rewriteTrail is what the rewrites of all the key's policies are measured by:
+// the body and the projection before them, and the projection after them.
+type rewriteTrail struct {
+	body       []byte
+	first, now []models.Message
+}
+
 // unwrittenProjectionRewrite checks that what the rewriters change in the
 // policy's projection (input, which may read text the body's chat view does
 // not, such as a Responses MCP approval's reason) is no longer in the body
-// sent: they run again on a copy of the projection, and each run of text
-// they took out of it must be absent from the body. Otherwise the body
-// still holds content they rewrite and the request is refused. Without a
-// projection or a body to read, the body's chat view is all there is. It
-// returns the check and why, or its result when it failed and that blocks. A
-// failure that fail_open lets go on leaves the body as rewritten.
-func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewriters []wireRewriter, outcomes []*CheckResult, input *CheckInput, original, sent []byte, timeout time.Duration, failOpen bool) (wireRewriter, *CheckResult, error) {
+// sent: they run again on a copy of the projection, and what they took out of
+// it must be absent from the body. Otherwise the body still holds content they
+// rewrite and the request is refused. Without a projection or a body to read,
+// the body's chat view is all there is. It returns the check and why, or its
+// result when it failed and that blocks. A failure that fail_open lets go on
+// leaves the body as rewritten.
+func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewriters []wireRewriter, outcomes []*CheckResult, input *CheckInput, trail *rewriteTrail, sent []byte, timeout time.Duration, failOpen bool) (wireRewriter, *CheckResult, error) {
+	unwritten := errors.New("part of the request this check rewrites is not read from the body the gateway passes through, so the rewrite cannot be written")
 	owned, err := cloneCheckInput(&CheckInput{Request: input.Request})
 	if err != nil || owned.Request == nil {
 		return rewriters[0], nil, errors.New("the request's projection cannot be copied to confirm the rewrite")
 	}
-	before := append([]models.Message(nil), owned.Request.Messages...)
+	if trail.first == nil {
+		trail.first, trail.now = owned.Request.Messages, owned.Request.Messages
+	}
+	// unconfirmed is the result of c, which follows fail_open, when err kept it
+	// from confirming its rewrite and that blocks.
+	unconfirmed := func(c wireRewriter, err error) *CheckResult {
+		cr := &CheckResult{FailureAdmitted: failOpen && !errors.Is(err, ErrMisconfigured), Score: 1, Message: fmt.Sprintf("guardrail_unavailable: %q", c.name), Err: err}
+		if orgCheckBlocks(c.orgCheck, cr) {
+			return cr
+		}
+		outcomes[c.at].Message += " (its run to confirm the rewrite failed)"
+		return nil
+	}
+	taken := map[string]wireRewriter{} // each word that a check took out
+	var last wireRewriter
+	lastCtx := ctx
 	for _, c := range rewriters {
 		// The run and the search after it share the check's time limit.
 		runCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
+		owned.Request.Messages = append([]models.Message(nil), trail.now...)
 		cr, unapplied := p.runWireRewriter(runCtx, c.orgCheck, owned, timeout, failOpen)
 		if unapplied != "" {
 			return c, nil, errors.New(unapplied)
 		}
-		var texts, rewritten []string
-		for i, m := range owned.Request.Messages {
-			if i >= len(before) {
-				break
+		before, after := rewrittenTexts(trail.now, owned.Request.Messages)
+		trail.now = owned.Request.Messages
+		if !followsFailOpen(c.orgCheck) {
+			if remains, err := removedTextRemains(runCtx, sent, before, after); err != nil {
+				return c, nil, errors.New("the gateway could not confirm in time that the rewrite is in the body it passes through")
+			} else if remains {
+				return c, nil, unwritten
 			}
-			was, is := messageTexts(before[i]), messageTexts(m)
-			for len(is) < len(was) {
-				is = append(is, "")
-			}
-			texts, rewritten = append(texts, was...), append(rewritten, is[:len(was)]...)
+			continue
 		}
-		var remains bool
-		if followsFailOpen(c.orgCheck) {
-			remains, err = removedWordsRemain(runCtx, original, sent, texts, rewritten)
-		} else {
-			remains, err = removedTextRemains(runCtx, sent, texts, rewritten)
+		words, err := map[string]int(nil), cr.Err
+		if err == nil {
+			words, err = removedWords(runCtx, before, after)
 		}
-		if followsFailOpen(c.orgCheck) {
-			if err != nil {
-				cr = &CheckResult{FailureAdmitted: failOpen, Score: 1, Message: fmt.Sprintf("guardrail_unavailable: %q", c.name), Err: err}
-			}
-			if orgCheckBlocks(c.orgCheck, cr) {
+		if err != nil {
+			if cr = unconfirmed(c, err); cr != nil {
 				return c, cr, nil
 			}
-			if cr.Err != nil {
-				outcomes[c.at].Message += " (its run to confirm the rewrite failed)"
+			continue
+		}
+		for word, n := range words {
+			if n > 0 {
+				taken[word], last, lastCtx = c, c, runCtx
 			}
-		} else if err != nil {
-			return c, nil, errors.New("the gateway could not confirm in time that the rewrite is in the body it passes through")
 		}
-		if remains {
-			return c, nil, errors.New("part of the request this check rewrites is not read from the body the gateway passes through, so the rewrite cannot be written")
-		}
-		before = append(before[:0], owned.Request.Messages...)
+	}
+	if len(taken) == 0 {
+		return wireRewriter{}, nil, nil
+	}
+	before, after := rewrittenTexts(trail.first, trail.now)
+	word, err := remainingWord(lastCtx, trail.body, sent, before, after, taken)
+	if err != nil {
+		return last, unconfirmed(last, err), nil
+	}
+	if word != "" {
+		return taken[word], nil, unwritten
 	}
 	return wireRewriter{}, nil, nil
+}
+
+// rewrittenTexts is the texts of the messages before a rewrite, and each as
+// the rewrite left it.
+func rewrittenTexts(before, after []models.Message) (texts, rewritten []string) {
+	for i := range min(len(before), len(after)) {
+		was, is := messageTexts(before[i]), messageTexts(after[i])
+		for len(is) < len(was) {
+			is = append(is, "")
+		}
+		texts, rewritten = append(texts, was...), append(rewritten, is[:len(was)]...)
+	}
+	return texts, rewritten
 }
 
 // messageTexts is the texts of m a rewrite can change: its content's text
@@ -533,46 +572,56 @@ func messageTexts(m models.Message) []string {
 	return texts
 }
 
-// removedWordsRemain says whether words that a rewrite took out of the texts
-// (before, against after) left the body less often than the texts, and are
-// still in it. original is the body as the client sent it. The words are those
-// of the bodies' strings, so one is found whatever JSON makes of the text. It
-// returns the error of ctx when that ends first.
-func removedWordsRemain(ctx context.Context, original, sent []byte, before, after []string) (bool, error) {
-	var err error
-	each := func(text string, f func(word string)) {
-		if err == nil {
-			err = eachString(ctx, text, false, func(s string) {
-				for word := range strings.FieldsFuncSeq(s, betweenWords) {
-					f(word)
-				}
-			})
+// eachWord calls f with each word of text, or of its strings when it is JSON,
+// so a word is found whatever JSON makes of the text.
+func eachWord(ctx context.Context, text string, f func(word string)) error {
+	return eachString(ctx, text, false, func(s string) {
+		for word := range strings.FieldsFuncSeq(s, betweenWords) {
+			f(word)
 		}
-	}
-	removed, gone, left := map[string]int{}, map[string]int{}, map[string]int{}
+	})
+}
+
+// removedWords is how much more often each word is in the texts before a
+// rewrite than after it. It returns the error of ctx when that ends first.
+func removedWords(ctx context.Context, before, after []string) (map[string]int, error) {
+	removed := map[string]int{}
 	for k := range before {
-		if before[k] != after[k] {
-			each(before[k], func(word string) { removed[word]++ })
-			each(after[k], func(word string) { removed[word]-- })
+		if before[k] == after[k] {
+			continue
+		}
+		if err := errors.Join(eachWord(ctx, before[k], func(word string) { removed[word]++ }),
+			eachWord(ctx, after[k], func(word string) { removed[word]-- })); err != nil {
+			return nil, err
 		}
 	}
-	each(string(original), func(word string) {
-		if removed[word] > 0 {
-			gone[word]++
+	return removed, nil
+}
+
+// remainingWord is one of the words taken that is still in the body sent and
+// was taken out of it less often than out of the texts (before, against
+// after), or "". original is the body as the client sent it. It returns the
+// error of ctx when that ends first.
+func remainingWord(ctx context.Context, original, sent []byte, before, after []string, taken map[string]wireRewriter) (string, error) {
+	removed, err := removedWords(ctx, before, after)
+	gone, left := map[string]int{}, map[string]bool{}
+	count := func(word string, n int) {
+		if _, ok := taken[word]; ok {
+			gone[word] += n
+			left[word] = n < 0
 		}
-	})
-	each(string(sent), func(word string) {
-		if removed[word] > 0 {
-			gone[word]--
-			left[word]++
-		}
-	})
+	}
+	err = errors.Join(err, eachWord(ctx, string(original), func(word string) { count(word, 1) }),
+		eachWord(ctx, string(sent), func(word string) { count(word, -1) }))
+	if err != nil {
+		return "", err
+	}
 	for word := range left {
-		if err == nil && gone[word] < removed[word] {
-			return true, nil
+		if left[word] && gone[word] < removed[word] {
+			return word, nil
 		}
 	}
-	return false, err
+	return "", nil
 }
 
 // minPhrase is the length of the shortest run that removedTextRemains looks
