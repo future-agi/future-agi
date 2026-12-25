@@ -60,10 +60,10 @@ func TestChatNamesTheSettingsThatAProviderIsNotSent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
+				first := calls.Add(1) == 1
 				body, _ := io.ReadAll(r.Body)
-				if strings.Contains(string(body), `"seed"`) {
-					t.Errorf("the provider was sent a setting that is named as left out: %s", body)
+				if sent, named := strings.Contains(string(body), `"seed":7`), strings.Contains(tc.want, "seed_unsupported"); first && sent == named {
+					t.Errorf("seed sent: %v, named as left out: %v: %s", sent, named, body)
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(tc.answer))
