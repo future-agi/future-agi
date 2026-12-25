@@ -46,7 +46,7 @@ func (v *View) ApplyChecks() error {
 			return err
 		}
 		edits = append(edits, callEdits...)
-		if bytes.Equal(msgs[i].Content, c.read[i]) {
+		if sameContent(msgs[i].Content, c.read[i]) {
 			continue
 		}
 		rewritten, ok := contentText(msgs[i].Content)
@@ -179,6 +179,19 @@ func sameText(got, want []models.Message) error {
 		}
 	}
 	return nil
+}
+
+// sameContent says whether content is read, the content a message was built
+// with. The copy that an organization's check reads went through JSON, which
+// writes <, >, &, U+2028 and U+2029 as escapes: the same content in other
+// bytes, and no rewrite.
+func sameContent(content, read json.RawMessage) bool {
+	if bytes.Equal(content, read) {
+		return true
+	}
+	a, errA := json.Marshal(content)
+	b, errB := json.Marshal(read)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
 
 // contentText is the text a check reads in a message's content

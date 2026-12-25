@@ -838,6 +838,20 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### A check that finds nothing leaves the request as it was
+
+- With an organization's check that masks or redacts, a message with only an image
+  is sent when its link has a `&`, as each signed link does. It got 403
+  `remediation_unavailable`, although the check found nothing.
+- Texts with `<`, `>` or `&` in which the check finds nothing reach the provider in
+  the same bytes as without the check.
+
+Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
+`TestRequestCheck_RewriteBesideAnImageIsSent`.
+
+**Who notices:** organizations with a check that masks or redacts requests.
+**What to do:** nothing.
+
 ### The action `redact` applies on every route
 
 - `pii-detection`, `secret-detection` and `keyword-blocklist` can take the action
