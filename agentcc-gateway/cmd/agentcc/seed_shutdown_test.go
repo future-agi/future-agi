@@ -107,7 +107,7 @@ func TestOME1159SpendSeedStopsOnShutdownWhileFailing(t *testing.T) {
 		seeder, cancel, _ := shutdownSeeder(t, refuseToken)
 		retryLog := newSeedRetryLog(time.Now)
 		seeder.goBackground(func() { seeder.alarm(retryLog) })
-		seeder.goBackground(func() { seeder.retrySeedSummary("monthly", nil, time.Hour, seedQuickAttempts+1, retryLog) })
+		seeder.goBackground(func() { seeder.retrySeedSummary(time.Hour, seedQuickAttempts+1, retryLog) })
 		cancel()
 		waitClosed(t, "the background retry and the alarm", backgroundDone(seeder))
 		if held, _ := seeder.budgetPlugin.SpendSeedHold(); !held {
@@ -127,7 +127,7 @@ func TestOME1159SpendSeedStopsOnShutdownWhileFailing(t *testing.T) {
 		retryLog := newSeedRetryLog(time.Now)
 		seeder.goBackground(func() { seeder.alarm(retryLog) })
 		seeder.goBackground(func() {
-			seeder.retrySeedSummary("monthly", nil, time.Millisecond, seedQuickAttempts+1, retryLog)
+			seeder.retrySeedSummary(time.Millisecond, seedQuickAttempts+1, retryLog)
 		})
 		select {
 		case <-asked:
