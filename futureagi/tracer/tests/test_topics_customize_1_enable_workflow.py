@@ -71,6 +71,9 @@ class FakeStore:
     def lock_for_write(self, project, config):
         return config
 
+    def lock_project(self, project):
+        """No other writer here to wait for."""
+
     def __init__(self):
         self.rows: dict[str, SimpleNamespace] = {}
         self.assigned = []
