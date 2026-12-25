@@ -7,6 +7,23 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The key self-check says what the key's budget has spent
+
+- `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
+  its own budget: what that budget counted in its current period, and what is
+  left of the limit, never below zero. Before, it had only the limit.
+- Money held for requests that still run is not in `spent_usd`.
+- Both are left out while the gateway does not know the spend: right after a
+  start, and when it cannot read the shared ledger.
+- A key with a budget under its ID and another one under its name is held to
+  both. The answer shows the one under the ID, so less than `remaining_usd` can be
+  left for the key.
+
+Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
+`TestKeySelfCheckLeavesOutAnUnknownSpend`, `TestLevelSpendIsWhatTheBudgetCounted`.
+
+**Who notices:** programs that read `GET /v1/key`. **What to do:** nothing.
+
 ### An event from a connected app waits while its receiver is away
 
 - The gateway keeps an accepted trigger event and sends it again until the
@@ -782,6 +799,61 @@ too: it limits the providers of a model, not the chain. **What to do:** nothing.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
+### The maximum price of a call holds for its retries and fallbacks
+
+- A maximum (`x-agentcc-max-cost-usd`, `x-agentcc-budget-remaining-usd`, a run
+  budget, or the organization's `max_call_cost_usd` for calls on credits) was
+  compared with an estimate, and what earlier attempts can have cost did not
+  count. It is now checked before every attempt, against the most that the
+  attempt can cost. A dearer fallback gets a lower output limit, or is skipped.
+- Files, audio, video and images without a published size count as the model's
+  whole context. A model that may not keep `max_tokens` counts with its longest
+  answer: Claude and reasoning models on credits, and an own key at another
+  address than OpenAI, Azure OpenAI, Anthropic and Google.
+- Long text counts as one token for each byte. For English that is about four to
+  five times its usual number of tokens, so a call with a long prompt needs a
+  larger maximum than before.
+- `402 call_cap_unenforceable` says what is not known: the price, the maximum
+  output or the context of the model.
+- A run with a budget holds the most that each call can cost while it runs.
+- An async call with a maximum, and a scheduled call with one in a header, are
+  refused. Before, the maximum had no effect there. A scheduled call takes it in
+  `metadata.agent` of its request. The async refusal concerns internal
+  keys only: keys of an organization cannot make async calls.
+- An async call in a run with a budget was accepted, and the budget had no effect.
+  It now returns `402 run_budget_unenforceable`. Send the call without
+  `x-agentcc-async`, or take it out of the run. This concerns internal keys only:
+  keys of an organization cannot make async calls.
+- On an own key, a call with a maximum or a run budget returns
+  `402 call_cap_unenforceable` when `service_tier` or `speed` asks for more than
+  the standard tier: the price of the other tiers is not known.
+- On an own key, a call with `x-agentcc-max-cost-usd`,
+  `metadata.agent.max_cost_usd`, or `x-agentcc-budget-usd` without a run returns
+  the same 402 when the provider runs a tool for it, for example a web search.
+  In a run with a budget it is sent, and the fee counts after the call.
+- A prompt that Claude caches for one hour counts at the price of that cache.
+- When the connection to a provider breaks before an answer starts, the gateway
+  can send the call once more. The maximum counts it once.
+- A call without a maximum is sent and held as before.
+- A call that the provider took and dropped without an answer counts as sent.
+
+Proof: `TestDenseTextIsNotBilledAboveTheMaximum`,
+`TestAFallbackStaysUnderTheMaximum`,
+`TestARetryCountsAnAttemptWithoutAnAnswer`,
+`TestParallelCallsStayUnderTheLimitOfTheirRun`,
+`TestTheRunHasRoomForTheCallButNotForItsAttempt`,
+`TestAMaximumSaysWhatIsNotKnown`, `TestAScheduledCallKeepsItsMaximum`,
+`TestAnAsyncCallWithAMaximumIsRefused`,
+`TestAFieldThatRaisesThePriceIsRefusedUnderAMaximum`,
+`TestAToolThatTheProviderRunsIsRefusedUnderAMaximum`,
+`TestAnHourInTheCacheStaysUnderTheMaximum`,
+`TestACallWithoutAMaximumIsUnchanged`.
+
+**Who notices:** callers and organizations that set a maximum close to what a
+call usually costs: some calls get a shorter answer or a 402. **What to do:** raise
+the maximum. For a Claude or reasoning model on credits, or an own key at
+another address, set it above the price of the model's longest answer.
+
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
 - `/v1/responses` failover checks the key's access groups on the model of each
@@ -902,6 +974,20 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
 
 **Who notices:** organizations with a check that masks or redacts requests.
 **What to do:** nothing.
+
+### A tool policy that takes a tool out also works after a tool was used
+
+- An organization can have a tool policy that takes single tools out of a request
+  (`strip`). For a Claude model over `/v1/messages`, the request after a tool
+  result was refused with 400 `native_tool_policy_unavailable`, so an agent stopped
+  after its first call. The gateway now finds the call that a result belongs to in
+  the same request and takes the tools out as in the first one.
+- A result whose call is not in the request is refused, as before.
+
+**Who notices:** organizations with a tool policy that takes tools out. **What
+to do:** nothing.
+
+Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`.
 
 ### The action `redact` applies on every route
 
@@ -1060,6 +1146,25 @@ Proof: `TestSpeechRelayOrgBYOKRealtimeGuardrails`,
 **Who notices:** callers with voice sessions longer than that, in an
 organization with guardrails, and callers with a session open while the gateway
 restarts. **What to do:** connect again after `server_shutdown`.
+
+### DeepSeek: the call after a tool result works for every client
+
+- DeepSeek thinks unless a request says otherwise, and then refuses a request
+  with tools in which an earlier assistant turn comes without its
+  `reasoning_content`. A client of the Messages API or of the Gemini API has no
+  place for it, and many chat clients leave it out, so their second call failed
+  with 400. The gateway now sends the field with a space for such a turn. What a
+  client does send back goes on as it is.
+- The model does not see its earlier reasoning in such a conversation, as before
+  on the other routes. A client of `/v1/chat/completions` that sends
+  `reasoning_content` back keeps it.
+- A turn with tool calls and no text is sent to DeepSeek with `"content": null`,
+  which it requires.
+
+**Who notices:** agents that use tools with a DeepSeek model. **What to do:**
+nothing.
+
+Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`.
 
 ### Responses: background on Groq, the `store` field, and own-key labels
 
@@ -1719,6 +1824,19 @@ Proof: `TestLegacyFunctionCallReachesTheCaller`,
 `TestRequestCheck_LegacyFunctionsAreHeldToTheToolRules`,
 `TestLogMasksTheLegacyFunctionCall`, `TestSpanMasksTheLegacyFunctionCall`,
 `TestEstimateCountsLegacyFunctions`.
+
+### A streamed chat answer of a Gemini model names its role
+
+- The first `delta` of a streamed `/v1/chat/completions` answer from a Gemini or
+  Vertex AI model now has `"role": "assistant"`, as with every other provider.
+  The stream helpers of the OpenAI SDKs build the message from the deltas. Without
+  a role the turn with the tool call was lost from the next request, which Google
+  refused with 400.
+
+**Who notices:** programs that build the message from a stream of a Gemini
+model. **What to do:** nothing.
+
+Proof: `TestTheFirstDeltaNamesTheRole`.
 
 ### Chat streams: the config file's rules check the whole answer
 
@@ -2411,6 +2529,18 @@ to do:** save a limit for each name where they should differ. For up to two
 minutes, earlier requests with the plain name still count against the new limit of
 the full one.
 
+### Two gateways never give a held call the same name
+
+- With several gateways on one Redis, a call in flight is held against a budget
+  under a name made of the time and a counter. Two gateways could give the same
+  name to two calls that came in the same nanosecond, and one of them was then not
+  held. The names are random now.
+
+**Who notices:** nobody; it was seen only in a test that sends calls at the same
+instant, about once in 1,700 rounds. **What to do:** nothing.
+
+Proof: `TestGatewaysGiveTheirHoldsDifferentNames`.
+
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 
 - When an organization's config changes, the gateway reads the spend of that
@@ -2606,6 +2736,26 @@ Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 **Who notices:** callers that use tools with these models: their requests are
 answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
 to its true amount, also in budgets. **What to do:** nothing.
+
+### Calls over the Responses API count the tokens that the provider reports
+
+- Some OpenAI models take tools on the Responses API only, and the gateway sends a chat
+  or `/v1/messages` request with tools for them there. The token counts of such an
+  answer were taken for missing, and an estimate from the visible text replaced them.
+  Reasoning tokens were not in it. So these calls were counted much too low on managed
+  credits, and in the budget of a gateway key when they were streamed, also on an
+  organization's own provider key. A budget did not stop them in time.
+- The reported counts are used now, streamed or not. The same holds for calls that run
+  on a subscription account and for runs of the Assistants API.
+
+Proof: `TestCallOverTheResponsesAPICostsTheTokensItReports`,
+`TestCallOverTheResponsesAPICountsInTheKeysBudget`,
+`TestReportedCountsAreNoPlainUsage`.
+
+**Who notices:** since version 1.68.0, callers that use tools with GPT-5.4 and later:
+the cost, the credits and the budgets show what these calls use. Nothing is charged
+afterwards for calls of the past. **What to do:** look at the budgets of keys that make
+such calls; they are used up faster than before.
 
 ### A limit refusal says which limit it is, also with a guardrail
 
@@ -3070,8 +3220,7 @@ check the stop time of the container.
   `owner_lost` after the restart, and has the results of the items that had
   finished. The gateway does not run the others again, but those it was running
   at that moment may have run to their end, and have been charged. The answer
-  says so in `error`, and the console shows it. Before, such a batch answered
-  404.
+  says so in `error`, and the console shows it. Before, such a batch answered 404.
 - While the gateway is stopping, a new batch answers 503. Before, it was
   accepted and lost.
 - Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`, and one organization's,
@@ -4102,12 +4251,12 @@ A budget in `config.yaml` can limit a single model (`per_model`). A call that fa
 back to that model holds its estimated cost there until it ends. Where the provider
 lists the model with its maker, such as `openai/gpt-4o` at a router, that cost was
 not found and nothing was held. The gateway now asks for the price of the name that
-it sends.
+it sends. A model that is free under that name holds nothing.
 
 **Who notices:** an operator with `per_model` limits in `config.yaml` and a fallback
 to a router. **What to do:** nothing.
 
-Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`.
+Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`, `TestAFreeFallbackHoldsNothing`.
 
 ### A charge on a prepaid key counts once
 

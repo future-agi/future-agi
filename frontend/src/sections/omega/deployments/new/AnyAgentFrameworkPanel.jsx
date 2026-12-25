@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -150,10 +150,12 @@ export default function AnyAgentFrameworkPanel({
   tracingEnabled: controlledTracing,
   onToggleTracing,
   tracesSent,
+  tracingSavedOn = false,
   installsPackages,
   cliReleased = false,
   langgraphReleased = false,
 }) {
+  const notSentId = useId();
   const [detectInput, setDetectInput] = useState("");
   const [showLimits, setShowLimits] = useState(false);
   const [internalTracing, setInternalTracing] = useState(false);
@@ -348,9 +350,15 @@ export default function AnyAgentFrameworkPanel({
               <Checkbox
                 size="small"
                 checked={tracingEnabled}
-                disabled={tracesSent === false && !tracingEnabled}
+                disabled={
+                  tracesSent === false && !tracingEnabled && !tracingSavedOn
+                }
                 onChange={(e) => handleTracingChange(e.target.checked)}
-                inputProps={{ "data-testid": "preflight-tracing-checkbox" }}
+                inputProps={{
+                  "data-testid": "preflight-tracing-checkbox",
+                  "aria-describedby":
+                    tracesSent === false ? notSentId : undefined,
+                }}
               />
             }
             label="Send a trace of every run to Observe"
@@ -367,6 +375,7 @@ export default function AnyAgentFrameworkPanel({
         </Box>
         {tracesSent === false && (
           <Typography
+            id={notSentId}
             typography="s2"
             color="text.secondary"
             data-testid="preflight-tracing-not-sent"
@@ -446,6 +455,8 @@ AnyAgentFrameworkPanel.propTypes = {
   onToggleTracing: PropTypes.func,
   /** Whether traces can reach Observe (lib/observeState.js). */
   tracesSent: PropTypes.bool,
+  /** The deployment this is a new version of has tracing on. */
+  tracingSavedOn: PropTypes.bool,
   /** Whether the server installs packages; undefined when it does not say. */
   installsPackages: PropTypes.bool,
   cliReleased: PropTypes.bool,
