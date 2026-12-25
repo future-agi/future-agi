@@ -754,6 +754,34 @@ a shorter one ends it sooner, with its retries and a stream that is silent for
 that long. On `/v1/messages` such a timeout ends the whole call, so no fallback
 follows it. **What to do:** nothing, or save another timeout for the whole id.
 
+### A Gemini client can name every model of the gateway
+
+- `/v1beta/models/<provider>/<model>:<action>` also takes a model whose own name
+  has slashes, such as `groq/openai/gpt-oss-120b` or
+  `openrouter/anthropic/claude-sonnet-5.5`. Before, the answer was 404
+  `Unknown endpoint`. This holds for `generateContent` and
+  `streamGenerateContent`, and for `countTokens` and `embedContent` at a
+  provider in the Gemini format; other providers do not serve these two, as
+  before.
+- A key with access groups can use such a name when its groups allow it and the
+  provider lists the model. The rule is now the one of `/v1/chat/completions`:
+  a listed name that a conditional route sends to another provider is refused
+  with 403 on both.
+- A model name with a colon, such as `openai/gpt-oss-20b:free`, is held to the
+  metadata a key must send, as every other name is.
+- Some Gemini SDKs, the Vercel AI SDK among them, take a model name with a slash
+  for a whole path and leave out `models/`. The 404 now says so: write
+  `models/groq/openai/gpt-oss-120b`.
+
+**Who notices:** programs on a Gemini SDK that name a model with its provider,
+and keys that must send metadata and call a model with a colon in its name from
+such a program: without the metadata they now get 400 `metadata_required`.
+**What to do:** with the Vercel AI SDK, write `models/` in front of such a name;
+with such a key, send the metadata.
+
+Proof: `TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`, `TestGenAISlashNameIsHeldToChatsRules`,
+`TestGenAIListedNameSentToAnotherProviderIsHeldToChatsRules`, `TestDXUnknownEndpointHintsAtBaseURL`.
+
 ### A fallback chain covers the model named with its provider
 
 - A chain saved for `gpt-4o` (Fallbacks, or `routing.model_fallbacks` in
