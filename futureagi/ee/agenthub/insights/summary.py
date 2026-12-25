@@ -8,8 +8,9 @@ statistics, or, in a sentence of the detail that cites an example, against
 that example's words. A finding with a number in neither is dropped rather
 than shown; what its category counts takes its place when no other finding
 tells of it. A finding and a highlight carry the quotes of the examples they
-cite, each found verbatim in its example's text when the example was read;
-nothing here checks a finding's own words against them.
+cite, each found verbatim in its example's text when the example was read.
+What a finding or a highlight says of an example is checked afterwards,
+against the example's whole text (``statements``).
 """
 
 from __future__ import annotations
@@ -218,6 +219,12 @@ def verified(text: str, numbers: set[str]) -> bool:
     return True
 
 
+def numbers_in(text: str) -> set[str]:
+    """The numbers ``text`` holds, as ``verified`` looks them up."""
+    found = _NUMBER.findall(without_citations(text))
+    return {number.replace(",", "") for number in found}
+
+
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -231,11 +238,7 @@ def _verified_detail(detail: str, numbers: set[str], example_lines: list[str]) -
             for ref in re.findall(r"#(\d+)", sentence)
             if 0 < int(ref) <= len(example_lines)
         ]
-        in_them = {
-            found.replace(",", "")
-            for line in said
-            for found in _NUMBER.findall(without_citations(line))
-        }
+        in_them = {number for line in said for number in numbers_in(line)}
         if not verified(without_citations(sentence), numbers | in_them):
             return False
     return True

@@ -23,6 +23,7 @@ from ee.agenthub.insights import (  # noqa: E402
     clustering,
     facets,
     pipeline,
+    statements,
     summary,
 )
 from ee.agenthub.insights.llm import InsightModelError  # noqa: E402
@@ -78,10 +79,15 @@ class FakeModel:
             "organise": 0,
             "classify": 0,
             "summary": 0,
+            "check": 0,
         }
+        # The examples of which nothing the report says holds.
+        self.untrue = set()
         self._lock = threading.Lock()
 
     def __call__(self, system, prompt, *, tier, **_):
+        if system == statements._system("sessions", ""):
+            return self.check(prompt)
         if "<content>" in prompt:
             return self.extract(prompt)
         if system == clustering._NAME_SYSTEM:
@@ -178,6 +184,23 @@ class FakeModel:
             assignments[number] = id_of.get(NAMES.get(theme_of(text), ""), "none")
         return {"assignments": assignments}
 
+    def check(self, prompt):
+        """What the report says of an example, checked against its text."""
+        self._count("check")
+        ref = int(re.search(r"The report calls this conversation #(\d+)", prompt)[1])
+        so = "no" if ref in self.untrue else "yes"
+        listed = prompt.split("What it says of it:\n", 1)[1].split("\n\n", 1)[0]
+        return {
+            "statements": [
+                {
+                    "number": number,
+                    "parts": [{"says": "it", "shows": "what is so", "so": so}],
+                    "say": f"In #{ref} the agent asked again",
+                }
+                for number, _ in enumerate(listed.splitlines(), start=1)
+            ]
+        }
+
     def summary(self):
         self._count("summary")
         return {
@@ -214,7 +237,7 @@ def model(monkeypatch):
     monkeypatch.setattr(agent, "enabled", lambda: False)
     # The models are reachable: no licence to activate.
     monkeypatch.setattr(pipeline, "check_setup", lambda: None)
-    for module in (facets, clustering, summary):
+    for module in (facets, clustering, summary, statements):
         monkeypatch.setattr(module, "chat_json", fake)
     monkeypatch.setattr(serving_client, "serving_available", lambda: True)
     monkeypatch.setattr("tracer.queries.eval_clustering.embed_texts", fake_embeddings)
@@ -393,6 +416,60 @@ def test_a_first_run_reads_groups_and_freezes_its_categories(
     assert config.taxonomy["source_run_id"] == str(run.id)
     assert config.taxonomy["subs"] == taxonomy["subs"]
     assert config.taxonomy["tops"] == taxonomy["tops"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("fallen", ["untrue", "unanswered"])
+def test_what_does_not_hold_of_an_example_is_not_on_the_reports_front(
+    report, user, model, loaded, monkeypatch, fallen
+):
+    """The finding cites #1 and #2, the highlight #1. With #1 untrue, or never
+    answered, the finding is told by #2 alone, the highlight goes and the
+    report is complete all the same, with the check's spend in its cost."""
+    if fallen == "untrue":
+        model.untrue = {1}
+    check = model.check
+
+    def paid(prompt):
+        if fallen == "unanswered" and "conversation #1." in prompt:
+            raise InsightModelError("unavailable", unavailable=True)
+        return check(prompt)
+
+    monkeypatch.setattr(model, "check", paid)
+    asked = statements.chat_json
+
+    def spending(*args, spend, **kwargs):
+        spend.add(0.25)
+        return asked(*args, **kwargs)
+
+    monkeypatch.setattr(statements, "chat_json", spending)
+    run, _, _ = run_report(
+        report, user, ids(order=6, human=6, refund=6, stock=6), model=model
+    )
+
+    assert run.status == "completed"
+    written = run.result["summary"]
+    assert (written["status"], run.result["report_status"]) == ("complete", "complete")
+    (finding,) = written["findings"]
+    assert finding["detail"] == "In #2 the agent asked again."
+    assert [cited["ref"] for cited in finding["refs"]] == [2]
+    assert written["highlights"] == []
+    assert written["checks"]["status"] == (
+        "complete" if fallen == "untrue" else "incomplete"
+    )
+    verdicts = {(s["ref"], s["place"]): s for s in written["checks"]["statements"]}
+    assert verdicts[1, "highlight"]["verdict"] == (
+        "untrue" if fallen == "untrue" else "unchecked"
+    )
+    assert verdicts[1, "highlight"]["said"].startswith("Asked twice")
+    assert verdicts[2, "finding"] == {
+        "ref": 2,
+        "unit_id": finding["refs"][0]["unit_id"],
+        "place": "finding",
+        "verdict": "holds",
+    }
+    # Two examples stand on the front: two calls.
+    assert run.cost_usd == pytest.approx(0.5)
 
 
 @pytest.mark.django_db(transaction=True)
