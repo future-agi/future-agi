@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -478,14 +479,9 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 		if unapplied != "" {
 			return c, nil, errors.New(unapplied)
 		}
-		if followsFailOpen(c.orgCheck) && orgCheckBlocks(c.orgCheck, cr) {
-			return c, cr, nil
-		}
 		client := original
 		if !followsFailOpen(c.orgCheck) {
 			client = nil
-		} else if cr.Err != nil {
-			outcomes[c.at].Message += " (its run to confirm the rewrite failed)"
 		}
 		var texts, rewritten []string
 		for i, m := range owned.Request.Messages {
@@ -498,7 +494,23 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 			}
 			texts, rewritten = append(texts, was...), append(rewritten, is[:len(was)]...)
 		}
-		if removedTextRemains(client, sent, texts, rewritten) {
+		searchCtx, cancel := context.WithTimeout(ctx, timeout)
+		remains, err := removedTextRemains(searchCtx, client, sent, texts, rewritten)
+		cancel()
+		if followsFailOpen(c.orgCheck) {
+			if err != nil {
+				cr = &CheckResult{FailureAdmitted: failOpen, Score: 1, Message: fmt.Sprintf("guardrail_unavailable: %q", c.name), Err: err}
+			}
+			if orgCheckBlocks(c.orgCheck, cr) {
+				return c, cr, nil
+			}
+			if cr.Err != nil {
+				outcomes[c.at].Message += " (its run to confirm the rewrite failed)"
+			}
+		} else if err != nil {
+			return c, nil, errors.New("the gateway could not confirm in time that the rewrite is in the body it passes through")
+		}
+		if remains {
 			return c, nil, errors.New("part of the request this check rewrites is not read from the body the gateway passes through, so the rewrite cannot be written")
 		}
 		before = append(before[:0], owned.Request.Messages...)
@@ -521,67 +533,83 @@ func messageTexts(m models.Message) []string {
 
 // removedTextRemains says whether a run of words a rewrite took out of a text
 // (before, against after) is still in body, as written or JSON-escaped. Runs
-// shorter than five bytes are not looked for: they are too common to tell.
+// shorter than minPhrase are not looked for. It returns the error of ctx when
+// that ends first.
 //
 // With the body as the client sent it (original), a run that is in body does
 // not remain when it was taken out of body as often as out of the texts: what
 // is left is not in them, such as "token" in the field max_tokens.
-func removedTextRemains(original, body []byte, before, after []string) bool {
-	remains := func(phrase string, written []byte) bool {
-		if !bytes.Contains(body, written) {
-			return false
-		}
-		if original == nil {
-			return true
-		}
-		fromTexts := 0
-		for k := range before {
-			fromTexts += strings.Count(before[k], phrase) - strings.Count(after[k], phrase)
-		}
-		return bytes.Count(original, written)-bytes.Count(body, written) < fromTexts
-	}
+func removedTextRemains(ctx context.Context, original, body []byte, before, after []string) (bool, error) {
+	escaped := map[string]string{} // each run, and as it is in JSON
+	var was, is []string
 	for k := range before {
 		if k >= len(after) || before[k] == after[k] {
 			continue
 		}
+		was, is = append(was, before[k]), append(is, after[k])
 		kept := map[string]bool{}
 		for _, w := range strings.Fields(after[k]) {
 			kept[w] = true
 		}
 		var run []string
-		check := func() bool {
+		endRun := func() {
 			phrase := strings.Join(run, " ")
 			run = run[:0]
-			if len(phrase) < 5 {
-				return false
+			if _, seen := escaped[phrase]; len(phrase) >= minPhrase && !seen {
+				escaped[phrase] = jsonEscaped(phrase)
 			}
-			if remains(phrase, []byte(phrase)) {
-				return true
-			}
-			var buf bytes.Buffer
-			enc := json.NewEncoder(&buf)
-			enc.SetEscapeHTML(false)
-			if enc.Encode(phrase) == nil {
-				escaped := bytes.TrimSuffix(bytes.TrimSpace(buf.Bytes()), []byte(`"`))
-				escaped = bytes.TrimPrefix(escaped, []byte(`"`))
-				return remains(phrase, escaped)
-			}
-			return false
 		}
 		for _, w := range strings.Fields(before[k]) {
 			if !kept[w] {
 				run = append(run, w)
 				continue
 			}
-			if check() {
-				return true
+			endRun()
+		}
+		endRun()
+	}
+	if len(escaped) == 0 {
+		return false, nil
+	}
+	runs := newPhraseCounter(slices.Collect(maps.Keys(escaped)))
+	written := newPhraseCounter(slices.AppendSeq(slices.Clone(runs.phrases), maps.Values(escaped)))
+	inBody, err := written.count(ctx, string(body))
+	if err != nil || slices.Max(inBody) == 0 || original == nil {
+		return err == nil && slices.Max(inBody) > 0, err
+	}
+	inOriginal, err := written.count(ctx, string(original))
+	if err != nil {
+		return false, err
+	}
+	inBefore, err := runs.count(ctx, was...)
+	if err != nil {
+		return false, err
+	}
+	inAfter, err := runs.count(ctx, is...)
+	if err != nil {
+		return false, err
+	}
+	for k, phrase := range runs.phrases {
+		for _, form := range []string{phrase, escaped[phrase]} {
+			n, _ := slices.BinarySearch(written.phrases, form)
+			if inBody[n] > 0 && inOriginal[n]-inBody[n] < inBefore[k]-inAfter[k] {
+				return true, nil
 			}
 		}
-		if check() {
-			return true
-		}
 	}
-	return false
+	return false, nil
+}
+
+// jsonEscaped is text as it is inside a JSON string, with <, > and & as
+// written.
+func jsonEscaped(text string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(text) != nil {
+		return text
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(buf.String()), `"`), `"`)
 }
 
 // refuseKeyPolicyRewrite refuses a request whose Enforce key-policy rewrite
