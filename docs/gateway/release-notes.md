@@ -2700,9 +2700,9 @@ The figures, the machine and the command that reproduces them are in
 
 - `mcp.fair_use` (`org_rpm`, `key_rpm`, `max_concurrent`) was read and checked
   at start, and no tool call was ever limited by it. The limits you set now
-  apply to tool calls over MCP (not to `/v1/connectors/{serverId}/proxy`). A call
-  over one is refused with `tool_rate_limited`, whose `metadata` names the limit
-  and when to try again. Only a call that is sent to a tool server counts: one
+  apply to tool calls over MCP and to `/v1/connectors/{serverId}/proxy`. A call
+  over one is refused with `tool_rate_limited`. Over MCP its `metadata` names the
+  limit and when to try again; the route answers 429 with `Retry-After`. Only a call that is sent to a tool server counts: one
   that is refused, by these limits or by a later check such as the Run guard, a
   budget or a guardrail, gives its count back while that minute runs.
 - The calls a minute of a virtual server count the same way now. Before, a call
