@@ -1171,8 +1171,9 @@ type ProviderConfig struct {
 
 	// APIPathPrefix is the version segment placed between base_url and each
 	// endpoint — "/v1" unless the provider says otherwise. Set it to "" for an
-	// upstream that serves /chat/completions with no version (Perplexity's
-	// Sonar API), or to something else entirely (DeepInfra uses /v1/openai).
+	// upstream that serves /chat/completions with no version, or to something
+	// else entirely (DeepInfra uses /v1/openai). It does not count on
+	// api.perplexity.ai, whose APIs differ in it.
 	//
 	// nil takes the preset's value, or "/v1". A pointer because "" is a
 	// meaningful setting distinct from unset. openai-format providers only.

@@ -5,11 +5,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Perplexity serves two APIs from one host. Its Sonar models ("sonar",
-// "sonar-pro", ...) answer /v1/chat/completions. Its Agent API models, named
+// "sonar-pro", ...) answer chat completions. Its Agent API models, named
 // "<vendor>/<model>" ("openai/gpt-5.5", "perplexity/glm-5.3") or
 // "preset/<name>", answer only /v1/responses: on chat completions Perplexity
 // returns 404, which reads as a provider outage. The price table agrees: every
@@ -23,6 +24,21 @@ import (
 
 // perplexityAPIHost is the host of Perplexity's API.
 const perplexityAPIHost = "api.perplexity.ai"
+
+// perplexityEndpoint is the URL of path, such as "/v1/responses", on Perplexity's
+// own host. Chat completions are the one API there without a version segment:
+// POST /chat/completions, the same as POST /v1/sonar (its pages on the OpenAI SDK
+// and on the move from Sonar, read on 25 December 2026). The host answers 404 at
+// /v1/chat/completions, and at /responses, /models and /embeddings without the
+// segment. No api_path_prefix is right for both, so none counts here.
+func perplexityEndpoint(baseURL, path string) string {
+	const chat = "/v1/chat/completions"
+	prefix := config.DefaultAPIPathPrefix
+	if path == chat {
+		prefix, baseURL = "", strings.TrimSuffix(baseURL, config.DefaultAPIPathPrefix)
+	}
+	return config.JoinEndpoint(baseURL, prefix, path)
+}
 
 // isPerplexity reports whether p sends its requests to Perplexity: it is
 // configured as type "perplexity", or its base_url is Perplexity's host (a
@@ -70,5 +86,5 @@ func (p *Provider) chatProviderError(model string, status int, retryAfter string
 		return apiErr
 	}
 	return routeNotSupportedUpstream(status, fmt.Sprintf(
-		"Perplexity does not serve model %q on /v1/chat/completions (it answered 404). If it is an Agent API model, call /v1/responses.", model))
+		"Perplexity does not serve model %q on chat completions (it answered 404). If it is an Agent API model, call /v1/responses.", model))
 }

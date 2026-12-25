@@ -112,6 +112,16 @@ Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
 the backend may only reach listed hosts, allow `huggingface.co` beside
 `router.huggingface.co`, or the key is saved without this check.
 
+### Perplexity's chat completions and Responses at their own addresses
+
+- On `api.perplexity.ai`, chat completions go to `/chat/completions` and every
+  other API to its address with `/v1`, whatever `api_path_prefix` says. Before,
+  one prefix counted for all of them, and none was right: with `/v1`, which
+  `type: perplexity` sets, each chat call was answered 404, and with an empty one,
+  which the dashboard sets, each call to `/v1/responses` was.
+- Nothing has to be changed. An `api_path_prefix: ""` that was set for this can
+  stay or go. A `base_url` of another host keeps its prefix.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for

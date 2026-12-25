@@ -267,6 +267,9 @@ func (p *Provider) normalizeMaxTokens(req *models.ChatCompletionRequest) {
 // endpoint builds a full upstream URL for a path like "/v1/ocr", swapping the
 // assumed "/v1" for whatever version segment this provider actually uses.
 func (p *Provider) endpoint(path string) string {
+	if p.baseURLHost == perplexityAPIHost {
+		return perplexityEndpoint(p.baseURL, path)
+	}
 	return config.JoinEndpoint(p.baseURL, p.pathPrefix, path)
 }
 
