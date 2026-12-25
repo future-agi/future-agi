@@ -27,7 +27,14 @@ import {
   causeTip,
   unfilteredTip,
 } from "src/sections/topics/why/whyEntry";
-import { deltaText, highlights, metric, shortDay } from "./exploreModel";
+import {
+  UNPROVEN_CHANGE,
+  deltaText,
+  highlights,
+  metric,
+  shortDay,
+  signedChange,
+} from "./exploreModel";
 import { simulateTip } from "./topic/loop/loopModel";
 import OutcomeBar from "./OutcomeBars";
 import {
@@ -223,6 +230,30 @@ Delta.propTypes = {
   onWhy: PropTypes.func,
   /** What it opens, said after the change in the tooltip. */
   whyTip: PropTypes.string,
+};
+
+/**
+ * A change too small to call out, or one the server can't tell from the usual
+ * ups and downs (`strongChange` false): grey, with a sign for the arrow the
+ * others have.
+ */
+export function QuietChange({ delta, unit, unproven, variant = "s1" }) {
+  return (
+    <Typography
+      component="span"
+      variant={variant}
+      color="text.secondary"
+      title={unproven ? UNPROVEN_CHANGE : undefined}
+    >
+      {signedChange(deltaText(delta, unit))}
+    </Typography>
+  );
+}
+QuietChange.propTypes = {
+  delta: PropTypes.number.isRequired,
+  unit: PropTypes.string,
+  unproven: PropTypes.bool,
+  variant: PropTypes.string,
 };
 
 /**

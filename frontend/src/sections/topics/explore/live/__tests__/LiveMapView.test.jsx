@@ -1325,6 +1325,90 @@ describe("a group's panel and a selection", () => {
     ).toBeNull();
   });
 
+  // The Topics table draws such a change grey, and its Why page says that it is
+  // not a real one.
+  it("leaves a change within the usual ups and downs grey", () => {
+    const readingOf = (reading) =>
+      new Map([
+        [
+          "Refunds",
+          {
+            reading,
+            measure: {
+              id: "resolution_rate",
+              label: "Resolution rate",
+              unit: "pct",
+              higher_is_better: true,
+            },
+            comparison: "Previous 7 days",
+          },
+        ],
+      ]);
+    const fell = { value: 0.14, previous: 0.28, delta: -0.14 };
+    const { panel, shown } = openRefunds({
+      readings: readingOf({ ...fell, significant: false }),
+    });
+    expect(within(panel).queryByText("↓ 14")).toBeNull();
+    const quiet = within(panel).getByText("−14 pp");
+    expect(quiet).toHaveStyle({ color: theme.palette.text.secondary });
+    expect(quiet).toHaveAttribute("title", "Within the usual ups and downs");
+    shown.unmount();
+    // One that is real, but too small to call out.
+    const small = openRefunds({
+      readings: readingOf({
+        value: 0.61,
+        previous: 0.64,
+        delta: -0.03,
+        significant: true,
+      }),
+    });
+    expect(within(small.panel).getByText("−3 pp")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+    small.shown.unmount();
+    const real = openRefunds({
+      readings: readingOf({ ...fell, significant: true }),
+    });
+    expect(within(real.panel).getByText("↓ 14")).toHaveStyle({
+      color: theme.palette.error.main,
+    });
+  });
+
+  it("colours a group's own growth only where it grew against all", () => {
+    const failing = (flags) => {
+      const model = semanticCloud(
+        {
+          ...payload,
+          meta: { ...payload.meta, all_change: "all sessions +62%" },
+          clusters: payload.clusters.map((c) =>
+            c.id === "Refunds"
+              ? {
+                  ...c,
+                  size: 165,
+                  prev_size: 100,
+                  outcome_mix: { resolved: 40, unresolved: 125 },
+                  flags,
+                }
+              : c,
+          ),
+        },
+        7,
+      );
+      const shown = view({ model, shown: model.groups.map((g) => g.topic) });
+      fireEvent.click(
+        screen.getByRole("button", { name: /^Refunds, 165 sessions/ }),
+      );
+      const said = screen.getByText(/\+65% vs last week, all sessions \+62%/);
+      return { said, shown };
+    };
+    const along = failing({ grew: false });
+    expect(along.said).toHaveStyle({ color: theme.palette.text.secondary });
+    along.shown.unmount();
+    expect(failing({ grew: true }).said).toHaveStyle({
+      color: theme.palette.error.main,
+    });
+  });
+
   it("hides Why different? on a topic the list sent no answer for", () => {
     // A topic that did not move: the Topics list looks up no explanation.
     const { panel } = openRefunds({ onWhy: vi.fn() });

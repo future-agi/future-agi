@@ -178,6 +178,14 @@ export function badShare(mix) {
   return all ? bad / all : 0;
 }
 
+/**
+ * Whether a group's change in size is a worry: it grew by the one rule every
+ * page says it by (`flags.grew`, against all sessions), and half of it or
+ * more ended badly (`badShare`).
+ */
+export const worseGrowth = (topic, bad) =>
+  Boolean(topic.flags?.grew) && bad >= 0.5;
+
 // The share of a selection one group must hold for "mostly <group>".
 const MOSTLY = 0.5;
 
