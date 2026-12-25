@@ -6342,8 +6342,56 @@ class TestProgress:
 
         assert resp.status_code == status.HTTP_200_OK
         breakdown = _result(resp)["status_breakdown"]
-        assert breakdown["in_review"] == 2
-        assert "in_progress" not in breakdown
+        assert breakdown["in_review"] == 1
+        assert breakdown["in_progress"] == 1
+
+    def test_analytics_label_distribution_uses_valid_json_keys(
+        self, auth_client, queue_with_items, label_b
+    ):
+        queue_id, item_ids, label = queue_with_items
+        queue = AnnotationQueue.objects.get(pk=queue_id)
+        AnnotationQueueLabel.objects.create(
+            queue=queue,
+            label=label_b,
+            order=1,
+            required=False,
+        )
+        auth_client.post(
+            submit_annotations_url(queue_id, item_ids[0]),
+            {
+                "annotations": [
+                    {"label_id": str(label.id), "value": {"text": "it's fine"}},
+                    {
+                        "label_id": str(label_b.id),
+                        "value": {"selected": ["Don't know"]},
+                    },
+                ]
+            },
+            format="json",
+        )
+        auth_client.post(
+            submit_annotations_url(queue_id, item_ids[1]),
+            {
+                "annotations": [
+                    {"label_id": str(label.id), "value": {"value": None}},
+                    {"label_id": str(label_b.id), "value": {"text": ""}},
+                ]
+            },
+            format="json",
+        )
+
+        resp = auth_client.get(analytics_url(queue_id))
+
+        assert resp.status_code == status.HTTP_200_OK
+        dist = _result(resp)["label_distribution"]
+        assert dist[str(label.id)]["values"] == {
+            '{"text": "it\'s fine"}': 1,
+            '{"value": null}': 1,
+        }
+        assert dist[str(label_b.id)]["values"] == {
+            '{"selected": ["Don\'t know"]}': 1,
+            '{"text": ""}': 1,
+        }
 
     def test_analytics_annotator_performance_counts_completed_items_not_scores(
         self, auth_client, queue_with_items, label_b

@@ -757,6 +757,9 @@ class TestAnalyticsStatusBreakdown:
             return it
 
         _item()  # pending (default)
+        _item(
+            review_status="not_started", status=QueueItemStatus.IN_PROGRESS.value
+        )  # in_progress
         _item(status=QueueItemStatus.COMPLETED.value)
         _item(status=QueueItemStatus.SKIPPED.value)
         _item(
@@ -783,6 +786,7 @@ class TestAnalyticsStatusBreakdown:
         breakdown = _result(resp)["status_breakdown"]
 
         assert breakdown["pending"] == 1
+        assert breakdown["in_progress"] == 1
         assert breakdown["completed"] == 1
         assert breakdown["skipped"] == 1
         assert breakdown["needs_changes"] == 1
