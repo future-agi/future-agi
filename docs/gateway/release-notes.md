@@ -7,6 +7,18 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A model named with its provider in front reaches every provider
+
+- `openai/gpt-5.2`, `groq/llama-3.3-70b-versatile` and the like, the form that
+  the gateway's own error text names, now also work with a provider of
+  config.yaml that speaks the OpenAI format. The provider got the whole name
+  before, and most vendors do not know it. Providers with another format, and an
+  organization's own providers, were right already.
+- The part in front is taken off when the provider lists the model without it, in
+  `models` or by discovery, and does not list the whole name. A vendor's own names
+  such as `groq/compound-mini` and `openrouter/auto`, and names that the provider
+  does not list, are sent as they are.
+
 ### An event from a connected app waits while its receiver is away
 
 - The gateway keeps an accepted trigger event and sends it again until the

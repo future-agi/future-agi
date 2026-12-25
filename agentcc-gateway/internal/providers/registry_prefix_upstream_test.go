@@ -25,7 +25,7 @@ func TestResolveWithRouting_PrefixMatchRoutesWithTheUpstreamModel(t *testing.T) 
 	cfg := config.DefaultConfig()
 	cfg.Providers["alpha"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "k", APIFormat: "anthropic", Models: []string{"route-model"}, AutoDiscover: &off, Local: &off}
 	cfg.Providers["gem"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "k", APIFormat: "gemini", Models: []string{"gem-model"}, AutoDiscover: &off, Local: &off}
-	cfg.Providers["oai"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-4o"}, AutoDiscover: &off, Local: &off}
+	cfg.Providers["oai"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-4o", "vendor/long-name", "oai/own-name", "own-name"}, AutoDiscover: &off, Local: &off}
 	cfg.Providers["bedrock"] = config.ProviderConfig{BaseURL: mock.URL, APIFormat: "bedrock", AWSRegion: "us-east-1",
 		AWSAccessKeyID: "AKIAEXAMPLE", AWSSecretAccessKey: "secret", Models: []string{bedrockBare}, AutoDiscover: &off, Local: &off}
 	cfg.Providers["credits"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "k", APIFormat: "anthropic", Managed: true, Models: []string{"managed-model"}, AutoDiscover: &off, Local: &off}
@@ -48,8 +48,12 @@ func TestResolveWithRouting_PrefixMatchRoutesWithTheUpstreamModel(t *testing.T) 
 		// name another model upstream.
 		{"bedrock ARN is cut exactly once, by the adapter", "bedrock/" + arn, "bedrock", ""},
 		{"anthropic id with a slash of its own is cut once, by the adapter", "alpha/vendor/route-model", "alpha", ""},
-		// An adapter that sends its model as it is keeps the id as named.
-		{"openai adapter sends the model as it is", "oai/gpt-4o", "oai", ""},
+		// An adapter that sends its model as it is gets the id that the
+		// provider lists. The host of "oai" does not know "oai/gpt-4o".
+		{"openai adapter gets the listed id", "oai/gpt-4o", "oai", "gpt-4o"},
+		{"a listed id with a slash of its own", "oai/vendor/long-name", "oai", "vendor/long-name"},
+		{"an id that the host itself has with the prefix", "oai/own-name", "oai", ""},
+		{"an unlisted id stays as named", "oai/groq-like-compound", "oai", ""},
 		// A managed provider's id is cut by ResolveManaged, not here.
 		{"managed provider keeps the id as named", "credits/managed-model", "credits", ""},
 		// Direct lookups are not prefix matches.
