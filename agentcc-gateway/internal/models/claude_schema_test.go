@@ -36,6 +36,15 @@ func TestClaudeAnswerSchema(t *testing.T) {
 		{"an object without fields", object(`{"type":"object"}`), ""},
 		{"a format of its own", object(`{"type":"string","format":"int64"}`), ""},
 		{"a reference elsewhere", object(`{"$ref":"https://example.invalid/a.json"}`), ""},
+		{"a reference to nothing", object(`{"$ref":"#/$defs/day"}`), ""},
+		{"a definition that uses another one", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"},"b":{"$ref":"#/$defs/y"}},"$defs":{"x":{"type":"array","items":{"$ref":"#/$defs/y"}},"y":{"type":"string"}},"additionalProperties":false}`,
+			`{"type":"object","properties":{"a":{"$ref":"#/$defs/x"},"b":{"$ref":"#/$defs/y"}},"$defs":{"x":{"type":"array","items":{"$ref":"#/$defs/y"}},"y":{"type":"string"}},"additionalProperties":false}`},
+		{"a definition that comes back to itself", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"}},"$defs":{"x":{"type":"array","items":{"$ref":"#/$defs/y"}},"y":{"anyOf":[{"$ref":"#/$defs/x"},{"type":"null"}]}},"additionalProperties":false}`, ""},
+		{"choices beside a type", object(`{"type":"string","anyOf":[{"enum":["x"]},{"enum":["y"]}]}`), ""},
+		{"choices with a description", object(`{"description":"d","anyOf":[{"type":"string"},{"type":"null"}]}`), object(`{"description":"d","anyOf":[{"type":"string"},{"type":"null"}]}`)},
+		{"an enum of objects", object(`{"enum":[{"x":1}]}`), ""},
+		{"a constant list", object(`{"const":["x"]}`), ""},
+		{"the draft it is written in", `{"$schema":"https://json-schema.org/draft/2020-12/schema",` + many(1)[1:], many(1)},
 		{"no schema", `true`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -43,7 +52,7 @@ func TestClaudeAnswerSchema(t *testing.T) {
 			if got := string(ClaudeAnswerSchema(req)); got != tc.want {
 				t.Errorf("got  %s\nwant %s", got, tc.want)
 			}
-			for _, route := range []ChatRoute{RouteMessages, RouteMiniMax, RouteBedrock} {
+			for _, route := range []ChatRoute{RouteMessages, RouteMiniMax} {
 				if named := len(OmittedParams(route, req)) > 0; named != (tc.want == "") {
 					t.Errorf("%s: named %v", route, named)
 				}
@@ -54,5 +63,34 @@ func TestClaudeAnswerSchema(t *testing.T) {
 				t.Errorf("a chat client's schema was changed: %s", got)
 			}
 		})
+	}
+}
+
+// Bedrock takes half as many optional fields as Anthropic, for every model but
+// the Claude models after 5.5, which have no such limit on either.
+func TestOptionalFieldsOfAnAnswerSchema(t *testing.T) {
+	for _, tc := range []struct {
+		model  string
+		route  ChatRoute
+		fields int
+		taken  bool
+	}{
+		{"claude-haiku-4-5", RouteMessages, 24, true},
+		{"claude-haiku-4-5", RouteMessages, 25, false},
+		{"claude-sonnet-5-6", RouteMessages, 60, true},
+		{"us.anthropic.claude-haiku-4-5-20251001-v1:0", RouteBedrock, 12, true},
+		{"us.anthropic.claude-haiku-4-5-20251001-v1:0", RouteBedrock, 13, false},
+		{"openai.gpt-oss-20b-1:0", RouteBedrock, 13, false},
+		{"anthropic.claude-opus-5-6", RouteBedrock, 60, true},
+	} {
+		fields := make([]string, tc.fields)
+		for i := range fields {
+			fields[i] = fmt.Sprintf(`"f%d":{"type":"string"}`, i)
+		}
+		schema := `{"schema":{"type":"object","properties":{` + strings.Join(fields, ",") + `}}}`
+		req := &ChatCompletionRequest{Model: tc.model, TranslatedFrom: "google", ResponseFormat: &ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(schema)}}
+		if taken := len(OmittedParams(tc.route, req)) == 0; taken != tc.taken {
+			t.Errorf("%s over %s, %d fields: taken = %v", tc.model, tc.route, tc.fields, taken)
+		}
 	}
 }

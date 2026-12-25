@@ -283,7 +283,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		}
 	}
 
-	if schema := models.ClaudeAnswerSchema(req); len(schema) > 0 {
+	if schema := models.BedrockAnswerSchema(req); len(schema) > 0 {
 		br.OutputConfig = &bedrockOutputConfig{
 			Format: &bedrockOutputFormat{
 				Type:   "json_schema",

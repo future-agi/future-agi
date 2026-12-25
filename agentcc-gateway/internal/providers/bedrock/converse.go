@@ -221,7 +221,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 		}
 	}
 
-	if schema := models.ClaudeAnswerSchema(req); schema != nil {
+	if schema := models.BedrockAnswerSchema(req); schema != nil {
 		cr.OutputConfig = &converseOutputConfig{TextFormat: buildConverseOutputFormat(req.ResponseFormat, schema)}
 	}
 

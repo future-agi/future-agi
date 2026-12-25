@@ -12,6 +12,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
+	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
 	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	openaiprov "github.com/futureagi/agentcc-gateway/internal/providers/openai"
@@ -100,10 +101,16 @@ func TestAnswerSchemaThatWouldBeRefusedIsLeftOutAndNamed(t *testing.T) {
 		genai    = "/v1beta/models/MODEL:generateContent"
 		off      = `{"overrides":{"gpt-4o":{"capabilities":{"response_schema":false}}}}`
 		on       = `{"overrides":{"own-model":{"capabilities":{"response_schema":true}}}}`
+		nova     = "us.amazon.nova-pro-v1:0"
+		novaOn   = `{"overrides":{"us.amazon.nova-pro-v1:0":{"capabilities":{"response_schema":true}}}}`
 	)
 	openai := func(c config.ProviderConfig) (providers.Provider, error) { return openaiprov.New("openai", c) }
 	claude := func(c config.ProviderConfig) (providers.Provider, error) { return anthropic.New("anthropic", c) }
 	google := func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("gemini", c) }
+	aws := func(c config.ProviderConfig) (providers.Provider, error) {
+		c.AWSRegion, c.AWSAccessKeyID, c.AWSSecretAccessKey = "us-east-1", "test-id", "test-secret"
+		return bedrock.New("bedrock", c)
+	}
 	for _, tc := range []struct {
 		name, model, path, schema, org, answer string
 		open                                   func(config.ProviderConfig) (providers.Provider, error)
@@ -119,6 +126,11 @@ func TestAnswerSchemaThatWouldBeRefusedIsLeftOutAndNamed(t *testing.T) {
 		{"open objects are closed for Claude", "claude-haiku-4-5", genai, plain, "", messagesAnswer, claude,
 			`"schema":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false}`, ""},
 		{"limits that Claude refuses", "claude-haiku-4-5", genai, limited, "", messagesAnswer, claude, "", "json_schema"},
+		{"Messages to Nova", nova, messages, plain, "", converseAnswer, aws, "", "response_schema_unsupported"},
+		{"GenAI to Nova", nova, genai, plain, "", converseAnswer, aws, "", "response_schema_unsupported,response_format"},
+		{"Nova, when its organization says so", nova, messages, plain, novaOn, converseAnswer, aws, `"outputConfig":{"textFormat":{"type":"json_schema"`, ""},
+		{"Claude on Bedrock", "us.anthropic.claude-haiku-4-5-20251001-v1:0", messages, plain, "", converseAnswer, aws, `"outputConfig":{"textFormat":{"type":"json_schema"`, ""},
+		{"a Claude from before schemas", "us.anthropic.claude-sonnet-4-20250514-v1:0", messages, plain, "", converseAnswer, aws, "", "response_schema_unsupported"},
 		{"limits that OpenAI takes", "gpt-4o", genai, limited, "", chat, openai, `"schema":` + limited, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
