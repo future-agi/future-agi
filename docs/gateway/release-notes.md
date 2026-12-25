@@ -4104,12 +4104,12 @@ A budget in `config.yaml` can limit a single model (`per_model`). A call that fa
 back to that model holds its estimated cost there until it ends. Where the provider
 lists the model with its maker, such as `openai/gpt-4o` at a router, that cost was
 not found and nothing was held. The gateway now asks for the price of the name that
-it sends.
+it sends. A model that is free under that name holds nothing.
 
 **Who notices:** an operator with `per_model` limits in `config.yaml` and a fallback
 to a router. **What to do:** nothing.
 
-Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`.
+Proof: `TestAFallbackIsPricedUnderTheNameThatIsSent`, `TestAFreeFallbackHoldsNothing`.
 
 ### A charge on a prepaid key counts once
 
