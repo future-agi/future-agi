@@ -306,13 +306,50 @@ def _lower(one: Any, other: Mapping[str, Any]) -> dict[str, Any]:
     return limits
 
 
+def _hide_and_deny(bundle: dict[str, Any], server: str, own: Any) -> None:
+    """Add to ``bundle`` what the own virtual server ``own`` of a connector
+    hides and denies now. At every save, for every member: a tool somebody hides
+    there after the bundle was made is hidden here from the next save on. Only
+    added: what the bundle hides and denies by itself stays."""
+    own = _mapping(own)
+    exclude = _tool_names(server, _mapping(own.get("tools")).get("exclude"))
+    for name, override in _mapping(own.get("overrides")).items():
+        if name.startswith(f"{server}/") and _mapping(override).get("hidden") is True:
+            exclude.append(name)
+    if exclude:
+        tools = _mapping(bundle.get("tools"))
+        tools["exclude"] = _with(tools.get("exclude"), exclude)
+        bundle["tools"] = tools
+
+    access = _mapping(bundle.get("access"))
+    rules = [_mapping(rule) for rule in access.get("rules") or []]
+    for rule in _mapping(own.get("access")).get("rules") or []:
+        deny = _tool_names(server, _mapping(rule).get("deny"))
+        if not deny:
+            continue
+        match = _mapping(_mapping(rule).get("match"))
+        # One list for each group of people, however often the other one grows.
+        same = (
+            r
+            for r in rules
+            if r.get("match") == match and r.get("deny") and "allow" not in r
+        )
+        kept = next(same, None)
+        if kept is None:
+            rules.append({"match": match, "deny": deny})
+        else:
+            kept["deny"] = _with(kept["deny"], deny)
+    if rules:
+        bundle["access"] = {**access, "rules": rules}
+
+
 def _bring_member(
     bundle: dict[str, Any], member: str, own: Any, others: list[str]
 ) -> None:
-    """Add to ``bundle`` what holds for the tools of ``member``, which comes in,
-    on its own virtual server ``own``: what that one hides, denies and limits.
-    ``others`` are the other members of the bundle. Its approval rule is
-    ``_bundle_rule``'s."""
+    """Add to ``bundle`` what else holds for the tools of ``member``, which
+    comes in, on its own virtual server ``own``: which tools it shows, who may
+    use which, and its limits. ``others`` are the other members of the bundle.
+    Its approval rule is ``_bundle_rule``'s."""
     own = _mapping(own)
     every = f"{member}/*"
 
@@ -323,35 +360,19 @@ def _bring_member(
         # Without a list every tool is shown, so the first one names the rest.
         before = tools.get("include") or [f"{other}/*" for other in others]
         tools["include"] = _with(before, include or [every])
-    hidden = [
-        name
-        for name, override in _mapping(own.get("overrides")).items()
-        if name.startswith(f"{member}/")
-        and isinstance(override, Mapping)
-        and override.get("hidden") is True
-    ]
-    exclude = [*_tool_names(member, shown.get("exclude")), *hidden]
-    if exclude:
-        tools["exclude"] = _with(tools.get("exclude"), exclude)
-    if tools:
         bundle["tools"] = tools
 
-    rules = []
+    access = _mapping(bundle.get("access"))
+    rules = list(access.get("rules") or [])
     for rule in _mapping(own.get("access")).get("rules") or []:
-        rule = _mapping(rule)
-        brought: dict[str, Any] = {"match": _mapping(rule.get("match"))}
-        if allow := _tool_names(member, rule.get("allow")):
-            # A list of what somebody may use, and it is about this member only.
-            brought["allow"] = [*allow, *(f"{other}/*" for other in others)]
-        if deny := _tool_names(member, rule.get("deny")):
-            brought["deny"] = deny
-        if len(brought) > 1:
-            rules.append(brought)
+        if allow := _tool_names(member, _mapping(rule).get("allow")):
+            # What somebody may use of this member; of the others, everything.
+            allow += [f"{other}/*" for other in others]
+            brought = {"match": _mapping(_mapping(rule).get("match")), "allow": allow}
+            if brought not in rules:
+                rules.append(brought)
     if rules:
-        access = _mapping(bundle.get("access"))
-        have = access.get("rules") or []
-        access["rules"] = [*have, *(rule for rule in rules if rule not in have)]
-        bundle["access"] = access
+        bundle["access"] = {**access, "rules": rules}
 
     limits = _mapping(own.get("budgets"))
     per_tool = {
@@ -751,8 +772,9 @@ def save_virtual_bundle(
     """Persist a Virtual MCP bundle at ``mcp.virtual_servers[slug]`` and sync to gateway.
 
     A bundle that is there keeps everything the caller does not name, whatever
-    was set on it elsewhere; a member that comes in brings what holds for its
-    tools along (``_bring_member``).
+    was set on it elsewhere. A member that comes in brings what holds for its
+    tools along (``_bring_member``), and what the own server of any member hides
+    or denies now is hidden and denied here too (``_hide_and_deny``).
 
     ``require_approval_for_write`` None: not named, so a bundle that is there
     keeps its rule and a new one asks for approval. False does not take a rule
@@ -900,6 +922,9 @@ def save_virtual_bundle(
             if member not in had:
                 others = [other for other in members if other != member]
                 _bring_member(bundle_vs, member, vservers.get(member), others)
+            # With the label of an account it is still that server's tool.
+            server = member.split("@", 1)[0]
+            _hide_and_deny(bundle_vs, server, vservers.get(server))
         if allowed_groups is not None:
             access = _mapping(bundle_vs.get("access"))
             access["users"] = [

@@ -417,12 +417,14 @@ class TestABundleThatIsSavedAgain:
         ],
     )
     def test_keeps_what_it_does_not_name(self, auth_client, user, sent, changed):
-        # The server of its connector has rules too: they came in with it once.
+        # What the server of its connector shows, allows and limits came in with
+        # it once. The bundle may say something else since.
         self._seed(
             user.organization,
             self.BUNDLE,
             github={
-                "tools": {"exclude": ["github/read"]},
+                "tools": {"include": ["github/read"]},
+                "access": {"rules": [{"match": {}, "allow": ["github/read"]}]},
                 "budgets": {"rpm_per_key": 1},
             },
         )
@@ -456,6 +458,61 @@ class TestABundleThatIsSavedAgain:
             "users": ["user-1", "group:ws-2"],
         }
 
+    @pytest.mark.parametrize("member", ["github", "github@work"])
+    def test_what_is_hidden_or_denied_later_is_so_in_the_bundle_too(
+        self, auth_client, user, member
+    ):
+        self._seed(
+            user.organization,
+            {**self.BUNDLE, "members": [member]},
+            github={
+                "tools": {"exclude": ["github/ban", "github/delete_repo"]},
+                "overrides": {
+                    "github/wipe": {"hidden": True},
+                    "github/read": {"title": "Read", "hidden": False},
+                },
+                "access": {
+                    "rules": [
+                        {"match": {}, "deny": ["github/invite"]},
+                        {
+                            "match": {"key_ids": ["key-3"]},
+                            "allow": ["github/read"],
+                            "deny": ["github/post"],
+                        },
+                    ]
+                },
+            },
+        )
+        self._save(auth_client, [member])
+        desk = self._desk(user.organization)
+        allowed, denied = self.BUNDLE["access"]["rules"]
+        wanted = {
+            **self.BUNDLE,
+            "members": [member],
+            "tools": {
+                "include": ["github/*"],
+                "exclude": ["github/delete_repo", "github/ban", "github/wipe"],
+            },
+            "access": {
+                **self.BUNDLE["access"],
+                "rules": [
+                    allowed,
+                    {**denied, "deny": ["github/secrets", "github/invite"]},
+                    {"match": {"key_ids": ["key-3"]}, "deny": ["github/post"]},
+                ],
+            },
+        }
+        assert desk == wanted
+
+        # Shown again there, it stays hidden here: nothing is taken away.
+        config = AgentccOrgConfig.no_workspace_objects.get(
+            organization=user.organization, is_active=True
+        )
+        del config.mcp["virtual_servers"]["github"]
+        config.save()
+        self._save(auth_client, [member])
+        assert self._desk(user.organization) == wanted
+
     def test_a_connector_brings_what_holds_for_its_tools(self, auth_client, user):
         slack = {
             "tools": {
@@ -469,7 +526,11 @@ class TestABundleThatIsSavedAgain:
             "access": {
                 "rules": [
                     {"match": {}, "deny": ["slack/invite"]},
-                    {"match": {"key_ids": ["key-9"]}, "allow": ["slack/read"]},
+                    {
+                        "match": {"key_ids": ["key-9"]},
+                        "allow": ["slack/read"],
+                        "deny": ["slack/post"],
+                    },
                 ]
             },
             "budgets": {
@@ -492,8 +553,9 @@ class TestABundleThatIsSavedAgain:
             "exclude": ["slack/ban", "slack/wipe"],
         }
         assert desk["access"]["rules"] == [
-            {"match": {}, "deny": ["slack/invite"]},
             {"match": {"key_ids": ["key-9"]}, "allow": ["slack/read", "github/*"]},
+            {"match": {}, "deny": ["slack/invite"]},
+            {"match": {"key_ids": ["key-9"]}, "deny": ["slack/post"]},
         ]
         assert desk["budgets"] == {"per_tool": limits}
         assert "overrides" not in desk
@@ -514,7 +576,7 @@ class TestABundleThatIsSavedAgain:
         )
         self._save(auth_client, ["github", "slack"])
         desk = self._desk(user.organization)
-        rules = self.BUNDLE["access"]["rules"]
+        allowed, denied = self.BUNDLE["access"]["rules"]
         assert desk == {
             **self.BUNDLE,
             "members": ["github", "slack"],
@@ -525,7 +587,10 @@ class TestABundleThatIsSavedAgain:
             },
             "access": {
                 **self.BUNDLE["access"],
-                "rules": [*rules, {"match": {}, "deny": ["slack/invite"]}],
+                "rules": [
+                    allowed,
+                    {**denied, "deny": ["github/secrets", "slack/invite"]},
+                ],
             },
             "budgets": {
                 **self.BUNDLE["budgets"],
