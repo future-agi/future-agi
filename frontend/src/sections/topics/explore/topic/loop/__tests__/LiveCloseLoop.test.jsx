@@ -463,9 +463,12 @@ describe("Error Feed and the silent failure", () => {
   it("explains the silent failure when nothing logged an error", () => {
     mount({ lens: "short", errors: 0 });
     expect(screen.queryByTestId("close-loop-errors")).toBeNull();
-    expect(screen.getByTestId("close-loop-silent")).toHaveTextContent(
-      "No errors: these sessions end badly without an error",
+    const silent = screen.getByTestId("close-loop-silent");
+    expect(silent).toHaveTextContent(
+      "No errors: these sessions go wrong and no error is logged",
     );
+    // What users did makes it silent, not how the sessions ended.
+    expect(silent).not.toHaveTextContent("end badly");
   });
 
   it("explains a silent failure though a few of its sessions logged one", () => {

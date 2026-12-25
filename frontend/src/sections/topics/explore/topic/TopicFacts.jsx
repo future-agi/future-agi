@@ -20,7 +20,8 @@ export const FLAGS = [
   [
     "silent_failure",
     "No errors",
-    "These conversations end badly without an error, so only behaviour shows the problem",
+    // What users did, not how the sessions ended: they may all end well.
+    "Users struggle here and no error is logged, so only behaviour shows the problem",
   ],
   ["new", "New", null],
   [
