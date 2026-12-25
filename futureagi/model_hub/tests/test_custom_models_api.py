@@ -1945,6 +1945,8 @@ class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
         import json
         from unittest.mock import MagicMock, patch
 
+        from django.utils import timezone
+
         from model_hub.models.custom_models import (
             FI_PRICING_INVALIDATE_CHANNEL,
             custom_model_pricing_cache_key,
@@ -1985,7 +1987,15 @@ class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
 
             fake_client.publish.reset_mock()
             with self.captureOnCommitCallbacks(execute=True):
-                add_price(model, input_token_cost=5.0, output_token_cost=10.0)
+                add_price(
+                    model,
+                    {
+                        "effective_from": timezone.now(),
+                        "input_token_cost": 5.0,
+                        "output_token_cost": 10.0,
+                    },
+                    created_by=self.user,
+                )
             self.assertIsNone(cache.get(v4_key))
             self.assertIsNone(cache.get(v3_key))
             fake_client.publish.assert_called_once_with(
@@ -2007,7 +2017,15 @@ class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
             side_effect=RuntimeError("redis down"),
         ):
             with self.captureOnCommitCallbacks(execute=True):
-                add_price(model, input_token_cost=9.0, output_token_cost=18.0)
+                add_price(
+                    model,
+                    {
+                        "effective_from": timezone.now(),
+                        "input_token_cost": 9.0,
+                        "output_token_cost": 18.0,
+                    },
+                    created_by=self.user,
+                )
             self.assertEqual(self.cost("pub-model"), 9.0)
 
     def test_updating_cost_clears_cached_pricing(self):

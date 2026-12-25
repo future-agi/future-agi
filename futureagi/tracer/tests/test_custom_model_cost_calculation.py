@@ -1002,9 +1002,12 @@ def test_scheduled_custom_price_applies_from_its_effective_time(
         )
         add_price(
             model,
-            input_token_cost=100.0,
-            output_token_cost=200.0,
-            effective_from=now + timedelta(minutes=2),
+            {
+                "input_token_cost": 100.0,
+                "output_token_cost": 200.0,
+                "effective_from": now + timedelta(minutes=2),
+            },
+            created_by=user,
         )
 
     before = calculate_cost_from_tokens(
@@ -1042,8 +1045,6 @@ def test_backdated_late_spans_only_price_prices_late_spans_in_window(
 ):
     from datetime import timedelta
 
-    from django.utils import timezone
-
     from model_hub.services.custom_model_prices import add_price
 
     cache.clear()
@@ -1062,10 +1063,13 @@ def test_backdated_late_spans_only_price_prices_late_spans_in_window(
         created = model.created_at
         add_price(
             model,
-            input_token_cost=100.0,
-            output_token_cost=200.0,
-            effective_from=created - timedelta(hours=1),
-            late_spans_only=True,
+            {
+                "input_token_cost": 100.0,
+                "output_token_cost": 200.0,
+                "effective_from": created - timedelta(hours=1),
+                "late_spans_only": True,
+            },
+            created_by=user,
         )
 
     late = calculate_cost_from_tokens(
