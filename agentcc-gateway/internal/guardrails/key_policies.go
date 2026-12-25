@@ -496,7 +496,6 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 	}
 	taken := map[string]wireRewriter{} // each word that a check took out
 	var last wireRewriter
-	lastCtx := ctx
 	for _, c := range rewriters {
 		// The run and the search after it share the check's time limit.
 		runCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -528,7 +527,7 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 		}
 		for word, n := range words {
 			if n > 0 {
-				taken[word], last, lastCtx = c, c, runCtx
+				taken[word], last = c, c
 			}
 		}
 	}
@@ -536,7 +535,9 @@ func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rewrit
 		return wireRewriter{}, nil, nil
 	}
 	before, after := rewrittenTexts(trail.first, trail.now)
-	word, err := remainingWord(lastCtx, trail.body, sent, before, after, taken)
+	searchCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	word, err := remainingWord(searchCtx, trail.body, sent, before, after, taken)
 	if err != nil {
 		return last, unconfirmed(last, err), nil
 	}

@@ -276,6 +276,37 @@ func TestKeyPolicyRedactWhoseSearchTakesTooLong(t *testing.T) {
 	}
 }
 
+// slowRedactor is a secretRedactor that takes its time.
+type slowRedactor struct {
+	secretRedactor
+	name  string
+	takes time.Duration
+}
+
+func (g slowRedactor) Name() string { return g.name }
+func (g slowRedactor) Check(ctx context.Context, in *CheckInput) *CheckResult {
+	time.Sleep(g.takes)
+	return g.secretRedactor.Check(ctx, in)
+}
+
+// The check that took the text out is not refused for the time that the one
+// after it, which finds nothing left, takes.
+func TestKeyPolicyRedactBeforeASlowCheck(t *testing.T) {
+	redact := &tenant.GuardrailCheck{Enabled: true, Action: "redact"}
+	policy := &tenant.KeyGuardrailPolicy{ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"key-a"},
+		Checks: map[string]*tenant.GuardrailCheck{"a": redact, "b": redact}}
+	p := keyTestPlugin(&tenant.GuardrailConfig{TimeoutMs: 700, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{
+		"a": slowRedactor{secretRedactor{runs: &atomic.Int32{}}, "a", 300 * time.Millisecond},
+		"b": slowRedactor{secretRedactor{runs: &atomic.Int32{}}, "b", 500 * time.Millisecond}})
+	wire := &kpWireBody{}
+	rc := kpWireContext("my secret", &wire.kpWire)
+	rc.PassThrough = wire
+	defer rc.Release()
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil || wire.sent != `"my ***"` {
+		t.Errorf("sent %s, error %+v, want the text redacted", wire.sent, res.Error)
+	}
+}
+
 func TestTheSearchForRemainingTextStopsWithItsContext(t *testing.T) {
 	original, sent, before, after := remainsCase("different values", 1<<10)
 	ctx, cancel := context.WithCancel(context.Background())
