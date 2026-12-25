@@ -362,14 +362,16 @@ do:** get a plan that includes the feature, or leave the setting off.
   `agent_step`, `agent_run_id`, `api_key_id`, `api_key_name`, `billing_mode`,
   `credential_type`, `attempt_count`, `error_category`, `mcp_tool` and
   `denied_by` after the columns it had. The last three say which tool call was
-  refused, and by whom.
+  refused, and by whom: `denied_by` reads `guardrail` where a guardrail blocked
+  the call or its result, and `policy` for an access rule. They are empty for
+  every other request.
 - `attempt_count` is empty for a request stored before the gateway recorded
   attempts.
 - Each custom property your organization declared is a `metadata.<name>` column
   at the end of the CSV file, and a field of the `metadata` object of each JSON
   row. Metadata you did not declare as a custom property is not in the file. In
   the CSV file, a property declared as a number is written as one, also when it
-  is negative.
+  is negative or has an exponent.
 - `api_key_name` is the name the key had when the request was made. It is empty
   where the gateway recorded none, as for a refused tool call; `api_key_id` is
   still there.
@@ -380,6 +382,7 @@ Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
 `test_csv_keeps_its_first_columns_and_adds_only_declared_properties`,
 `test_json_holds_the_agent_the_key_and_the_custom_properties`,
 `test_a_refused_tool_call_names_the_tool_and_who_refused_it`,
+`test_a_call_that_a_guardrail_blocked_is_not_put_on_the_policy`,
 `test_attempts_are_empty_where_none_were_recorded`,
 `test_a_negative_number_stays_a_number`
 
@@ -634,6 +637,45 @@ Proof: `TestFailoverRefusesAnAliasTheKeyMayNotUse`,
 **Who notices:** a key with access groups whose model has routing targets with
 a `model_override`. **What to do:** if the key may use a target, add the
 target's model to one of the key's groups.
+
+### A provider's status follows your own requests
+
+- Status on Gateway > Providers, and `status` on
+  `GET /agentcc/gateways/{id}/providers/`, now count your organization's
+  requests to the provider in the last 24 hours: `unhealthy` when 50% or more
+  failed, `degraded` at 10% or more, both from 5 requests. Before, only the
+  gateway's circuit breaker decided, so a provider that failed almost half of
+  your requests read Healthy. An open or half-open breaker still counts.
+- `healthy` is false exactly when `status` is `unhealthy`.
+- Guardrail blocks, refusals by your own rate limits and budgets, other requests
+  that the gateway refused, requests that the caller ended, and requests on
+  Future AGI credits are left out of the status and of the request count,
+  latency and error rate beside it.
+- A request that failed at a provider and that a fallback to another provider
+  answered now counts as a failed request of the first one, once, in all these
+  numbers. Before, it counted only for the provider that answered, so a provider
+  that failed every time read "Too few requests".
+- **Recent failures (5 min)** now shows its numbers, `recent_calls` and
+  `recent_failures` in the answer. Before, it was always empty.
+- With log storage off the platform keeps only totals, which do not say why a
+  request failed, nor which provider a fallback replaced. The numbers beside the
+  status then hold every request, and the status follows the gateway's circuit
+  breaker alone, as before.
+- The window that shows a new key, and the Overview quickstart, still offer the
+  models of a degraded provider, after all others. When only unhealthy
+  providers are left, the key window says that most recent requests failed.
+
+Proof: `test_status_follows_the_share_of_failed_requests`,
+`test_status_does_not_need_the_gateways_health_answer`,
+`test_guardrail_blocks_are_not_failures_of_the_provider`,
+`test_requests_the_provider_did_not_fail_are_not_counted`,
+`test_requests_on_credits_say_nothing_about_the_organizations_provider`,
+`test_a_failure_that_a_fallback_saved_counts_for_the_provider_that_failed`,
+`test_recent_calls_are_those_of_the_last_five_minutes`,
+`test_totals_without_logs_are_shown_and_give_no_status`
+
+**Who notices:** a program that reads `status` or `healthy` of a provider.
+**What to do:** nothing, unless it expects a failing provider to read `healthy`.
 
 ### Connected accounts: a failed test names the provider's reason
 
@@ -1747,6 +1789,26 @@ Proof: `internal/server`
 **Who notices:** a caller that sends a longer name, or a whole document as a
 metadata value. **What to do:** shorten the name, and send long content in the
 request itself.
+
+### A saved request names the provider that failed
+
+- When the host of a provider does not resolve and a model fallback answers, the
+  request's attempts hold both: the provider, with its error, and then the
+  fallback. The log called the fallback the first and only attempt. This is what
+  a provider that refuses the connection already left.
+- The search in **Logs** also finds a request by the name of a provider that
+  failed in it.
+- `GET /agentcc/request-logs/export/` adds `failed_attempts` after the other
+  fixed columns: `provider/model (error class)` in the CSV file, and a list with
+  `provider`, `model`, `status_code` and `error_class` in the JSON one.
+
+Proof: `TestFallbackNamesTheProviderThatCouldNotBeSetUp`,
+`agentcc/tests/test_request_log_failed_attempts.py`.
+
+**Who notices:** an organization with a fallback: `attempt_count` of such a
+request is 2, not 1. A program that reads the CSV file by position and has
+custom properties: `failed_attempts` and the three columns on refused tool calls
+stand before them, so they move by four. **What to do:** read those by name.
 
 ### Evaluations and prompt runs stop when the gateway refuses them for an organization rule
 
