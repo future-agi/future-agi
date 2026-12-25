@@ -33,6 +33,7 @@ import {
   cardSpot,
   clickGate,
   dotLayers,
+  flightTarget,
   floorFade,
   groupCount,
   labelCandidates,
@@ -1036,6 +1037,32 @@ describe("camera", () => {
     expect(now.x).toBeCloseTo(400);
     expect(now.y).toBeCloseTo(200);
     expect(centred.zoom).toBeGreaterThan(1);
+  });
+
+  it("flies to where three in four of the dots are, not to the halo", () => {
+    // Twelve dots 100 px apart, whose halo is drawn at most 74 px wide.
+    const points = Array.from({ length: 12 }, (_, i) => ({
+      x: 100 * i,
+      y: 50,
+      lobeId: i >= 8 ? "fail" : null,
+    }));
+    const group = { x: 550, y: 50, radius: 74, points, rings: [] };
+    expect(flightTarget(group)).toEqual({
+      x: 600,
+      y: 50,
+      radius: 408,
+      share: 0.42,
+    });
+    // The room round them grows with the map: the same flight at any zoom.
+    expect(flightTarget(group, null, 3).radius).toBe(424);
+    // A failing part of its own is seen alone; one spread through its group
+    // with the whole group.
+    const ring = { lobe: { id: "fail" }, x: 1000, y: 50, r: 154 };
+    const alone = flightTarget({ ...group, rings: [ring] }, "fail");
+    expect(alone).toEqual({ x: 1000, y: 50, radius: 108, share: 0.3 });
+    const loose = { ...ring, r: 8, scattered: true };
+    const both = flightTarget({ ...group, rings: [loose] }, "fail");
+    expect(both).toEqual({ x: 1000, y: 50, radius: 708, share: 0.42 });
   });
 });
 

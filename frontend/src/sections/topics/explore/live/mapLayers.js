@@ -135,6 +135,43 @@ export function lobeRings(group) {
   return rings;
 }
 
+// A flight to a group holds this share of its dots, and this much round them
+// at zoom 1.
+const FLIGHT_HOLDS = 0.75;
+const FLIGHT_PAD = 8;
+
+/**
+ * Where Show me, a label, the list and Tab fly to: the middle of the group's
+ * dots on screen (of its failing part's, for one), and the radius that holds
+ * three in four of them, with the `share` of the view to give it. Not the
+ * halo: it is drawn between 11 and 74 pixels at any zoom, so a flight that
+ * framed it left a wide group's dots off the screen, and went closer with
+ * every click. A part spread through its group is seen with the whole group.
+ */
+export function flightTarget(group, lobeId, zoom = 1) {
+  const ring = group.rings?.find((r) => r.lobe.id === lobeId);
+  const part = ring && group.points.filter((p) => p.lobeId === lobeId);
+  const [dots, more] =
+    ring && !ring.scattered ? [part] : [part || group.points, group.points];
+  const middle = (axis) => {
+    const at = dots.map((p) => p[axis]).sort((a, b) => a - b);
+    return at[Math.floor(at.length / 2)];
+  };
+  const x = middle("x");
+  const y = middle("y");
+  const reach = (points) => {
+    const gaps = points.map((p) => Math.hypot(p.x - x, p.y - y));
+    gaps.sort((a, b) => a - b);
+    return gaps[Math.ceil(FLIGHT_HOLDS * gaps.length) - 1];
+  };
+  return {
+    x,
+    y,
+    radius: Math.max(reach(dots), reach(more ?? dots)) + FLIGHT_PAD * zoom,
+    share: more ? 0.42 : 0.3,
+  };
+}
+
 /**
  * The groups with the suggestions merged or ignored on this map no longer
  * drawn as islands (no dashed ring, halo or "Suggested" callout): their

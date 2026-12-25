@@ -852,6 +852,8 @@ export function MapView({
   const userCam = useRef(false);
   const steer = (next) => {
     userCam.current = true;
+    // The group flown to is let go: the map no longer frames it again.
+    setFocus(null);
     setCamera(next);
   };
   // The live map's lasso selection (ids), the failing part being read in
@@ -993,6 +995,7 @@ export function MapView({
     setPanelLobe(null);
     setPin(null);
     setIsolated(null);
+    setFocus(null);
     setFocusLobe(null);
     setReading(null);
     setMode((m) => (m === "sentiment" && lens !== "feel" ? "topic" : m));
@@ -1194,11 +1197,13 @@ export function MapView({
   const pick = (id, pinned) => {
     setSelection({ id, pinned });
     setPanelLobe(null);
+    setFocus(null);
     if (id) setPicked(null);
   };
   const clear = () => {
     setSelection({});
     setPanelLobe(null);
+    setFocus(null);
   };
   const finishSelection = (ids) => {
     setChosen(ids);
@@ -1336,6 +1341,7 @@ export function MapView({
   const home = is3d ? HOME : FLAT;
   const fit = () => {
     userCam.current = false;
+    setFocus(null);
     setFocusLobe(null);
     fly(home);
   };
