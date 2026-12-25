@@ -73,8 +73,7 @@ const ON_BUT_IDLE = {
   },
   daily_limit_reached: {
     why: "the limit for today is used. It goes on after midnight UTC",
-    // The limit for the amount grows with the reload amount.
-    next: "If you need credits before, add them yourself. Saving a larger reload amount can also start a reload today.",
+    next: "If you need credits before, add them yourself.",
     heldUp: true,
     agreed: true,
     again: "Once the limit for a day allows it",

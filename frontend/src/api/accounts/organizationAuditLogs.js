@@ -40,6 +40,8 @@ const ACTION_LABELS = Object.freeze({
   "gateway_api_key.secret_rotated": "Rotated gateway API key secret",
   "gateway_api_key.secret_grace_ended": "Ended gateway key rotation grace period",
   "gateway_api_key.secret_grace_expired": "Gateway key rotation grace period expired",
+  "gateway_settings.activated":
+    "Put a saved version of the gateway settings back into use",
   "api_key.created": "Created API key",
   "api_key.enabled": "Enabled API key",
   "api_key.disabled": "Disabled API key",

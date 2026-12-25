@@ -2128,6 +2128,26 @@ opt-out for a rolling upgrade from a release that cannot read `enc::`; before
 rolling back to such a release, set it and run
 `python manage.py encrypt_provider_credentials --reverse`.
 
+### The config history names the people
+
+- **Config history** shows who saved each version. A version that was put back
+  into use also shows when, by whom, and which version was in use before.
+- **Last updated** on the settings page is the time of that change too. It kept
+  the day on which the version was first saved.
+- `GET /agentcc/org-configs/` returns `created_by_name` and `last_activation`
+  (`at`, `by`, `from_version`) with each version. Owners and Admins get the
+  person's name, or the email of an account without one. Everybody else gets
+  null, and the page says "a colleague".
+- The same fact is kept in the audit log as `gateway_settings.activated`. A
+  version is not put back without that entry.
+
+Proof: `TestOrgConfigHistory`, `ConfigHistoryDrawer.test.jsx`,
+`OrgConfigSection.test.jsx`.
+
+**Who notices:** everyone who opens the history. A version that was put back
+into use before this release shows only who saved it: that was not kept. **What
+to do:** nothing.
+
 ### Response cache: a stored answer goes only to a request that asks the same
 
 - The exact cache compares the whole request. It had left out some settings,
