@@ -1466,10 +1466,11 @@ What this means:
   soon as it runs, and Omega EE sets no limit on its traffic. Whoever may make
   sandboxes in such a workspace can send data out, and other sites see your
   machine's address.
-- To limit a sandbox to certain addresses, make it through the API with a list.
-  It then reaches nothing else, and names do not resolve either:
+- To limit a sandbox to certain addresses, choose **Only listed addresses** in the
+  form and list them, or send the list through the API:
   `"networkPolicy": {"mode": "allow-list", "allow": [{"cidr": "192.0.2.10/32"}]}`
-  next to `"network": "full"`.
+  next to `"network": "full"`. It then reaches nothing else; a name works only
+  when its own address and those of the sandbox's name servers are listed.
 - Private addresses, the machine itself, the metadata address of cloud providers
   and all of IPv6 stay blocked.
 - The computer an agent works on in a Console chat has no internet access, with
