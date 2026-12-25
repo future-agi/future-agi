@@ -4,6 +4,8 @@ import {
   compareBundlePaths,
   exclusionFor,
   gzip,
+  buildStepsOf,
+  packagesToInstall,
   sha256Hex,
   LANGGRAPH_PROJECT_FILE,
   MAX_BUNDLE_BYTES,
@@ -165,6 +167,12 @@ export async function adaptHubBundle({
     files: included.map((m) => ({ path: m.path, size: m.data.length })),
     excluded: excluded.sort((a, b) => compareBundlePaths(a.path, b.path)),
     manifest: summary,
+    packages: packagesToInstall(
+      included.find((m) => m.path === "package.json")?.data,
+    ),
+    buildSteps: buildStepsOf(
+      (name) => included.find((m) => m.path === name)?.data,
+    ),
     provenance: {
       ref: exact.ref,
       version: exact.version,

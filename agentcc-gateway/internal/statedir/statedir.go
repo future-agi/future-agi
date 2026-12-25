@@ -5,6 +5,7 @@ package statedir
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,13 +23,14 @@ import (
 
 const (
 	recordSuffix = ".rec"
+	batchSuffix  = ".batch" // the files of the batches, which are no records of a Dir
 	tempPrefix   = ".tmp-"
 	// unreadableDir is where a Dir puts the records it cannot read.
 	unreadableDir = "unreadable"
 	// BlockBytes is the smallest space a file takes on the usual file systems.
 	BlockBytes = 4 << 10
 	// maxHeaderBytes bounds the header line that Load reads into memory.
-	maxHeaderBytes = 1 << 20
+	maxHeaderBytes = 16 << 20
 	// RefuseFor is how long a refusal lasts: longer than the gateway
 	// goes on accepting a key that was deleted.
 	RefuseFor = time.Hour
@@ -110,12 +112,56 @@ func (r *Root) Close() error {
 	return r.lock.Close()
 }
 
+// Share is a subfolder for state that is not kept as records.
+type Share struct {
+	Path string
+	// MaxBytes is the most the subfolder may take. Its user sees to it.
+	MaxBytes int64
+
+	root *Root // the folder stays locked while a Share is in use, see Dir
+}
+
+// Share is the subfolder name, which may take percent of the folder's limit.
+func (r *Root) Share(name string, percent int64) Share {
+	return Share{Path: filepath.Join(r.path, name), MaxBytes: r.maxBytes * percent / 100, root: r}
+}
+
+// Secret is a random key that stays the same for as long as the folder does.
+// The first call makes it.
+func (r *Root) Secret(name string) ([]byte, error) {
+	d := &Dir{path: r.path}
+	path := filepath.Join(r.path, name)
+	key, err := os.ReadFile(path)
+	if err == nil && len(key) == sha256.Size {
+		return key, nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	key = make([]byte, sha256.Size)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	temp, err := d.writeTemp(key)
+	if err == nil {
+		err = os.Rename(temp, path)
+	}
+	if err != nil {
+		if temp != "" {
+			_ = os.Remove(temp)
+		}
+		return nil, err
+	}
+	return key, d.Sync()
+}
+
 // Dir opens the subfolder name, which may take percent of the folder's limit.
 func (r *Root) Dir(name string, percent int64) (*Dir, error) {
+	share := r.Share(name, percent)
 	d := &Dir{
 		root:     r,
-		path:     filepath.Join(r.path, name),
-		maxBytes: r.maxBytes * percent / 100,
+		path:     share.Path,
+		maxBytes: share.MaxBytes,
 		records:  make(map[string]record),
 		owners:   make(map[string]usage),
 		removed:  make(Refused),
@@ -191,9 +237,20 @@ func Name(ids ...string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// RecordSize is the space that a record takes.
+func RecordSize(header, body []byte) int64 {
+	length := strconv.Itoa(len(body))
+	return SizeOnDisk(int64(len(length) + len(" ") + len(header) + len("\n") + len(body)))
+}
+
 // SizeOnDisk is the space that a file with size bytes takes.
 func SizeOnDisk(size int64) int64 {
 	return (size + BlockBytes - 1) / BlockBytes * BlockBytes
+}
+
+// Path is where the folder is.
+func (d *Dir) Path() string {
+	return d.path
 }
 
 // MaxBytes is the most the records may take together.
@@ -233,7 +290,7 @@ func (d *Dir) PutFor(owner, name string, header, body []byte) error {
 	line = append(line, header...)
 	line = append(line, '\n')
 
-	added := record{size: SizeOnDisk(int64(len(line) + len(body))), owned: true, owner: owner}
+	added := record{size: RecordSize(header, body), owned: true, owner: owner}
 	if err := d.reserve(name, added); err != nil {
 		return err
 	}
@@ -306,7 +363,7 @@ func (d *Dir) count(r record, sign int) {
 	d.owners[r.owner] = u
 }
 
-func (d *Dir) writeTemp(line, body []byte) (path string, err error) {
+func (d *Dir) writeTemp(parts ...[]byte) (path string, err error) {
 	f, err := os.CreateTemp(d.path, tempPrefix+"*")
 	if err != nil {
 		return "", err
@@ -316,7 +373,7 @@ func (d *Dir) writeTemp(line, body []byte) (path string, err error) {
 			err = closeErr
 		}
 	}()
-	for _, part := range [][]byte{line, body} {
+	for _, part := range parts {
 		if _, err := f.Write(part); err != nil {
 			return f.Name(), err
 		}
@@ -564,7 +621,7 @@ func RecordsOf(path, owner string, kinds ...string) (records, others int, err er
 			}
 			var names []string
 			for _, e := range entries {
-				if strings.HasSuffix(e.Name(), recordSuffix) || strings.HasPrefix(e.Name(), tempPrefix) {
+				if strings.HasSuffix(e.Name(), recordSuffix) || strings.HasSuffix(e.Name(), batchSuffix) || strings.HasPrefix(e.Name(), tempPrefix) {
 					names = append(names, e.Name())
 				}
 			}
@@ -595,6 +652,16 @@ func ownerIn(line []byte, owner string) (is, known bool) {
 	// The headers are JSON too, so the owner is written there as it is here.
 	want, err := json.Marshal(owner)
 	return known && err == nil && bytes.Equal(value, want[1:len(want)-1]), known
+}
+
+// IsOf reads whose the file at path is (ownerIn).
+func IsOf(path, owner string) (is, known bool, err error) {
+	line, err := firstLine(path)
+	if err != nil {
+		return false, false, unknownOwner(err)
+	}
+	is, known = ownerIn(line, owner)
+	return is, known, nil
 }
 
 // firstLine returns the start of a file up to its first line break.

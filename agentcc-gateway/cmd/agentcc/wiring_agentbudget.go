@@ -3,8 +3,10 @@ package main
 import (
 	"log/slog"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -58,6 +60,14 @@ func initAgentBudget(d *wiringDeps) error {
 			}
 			_, out, _ := db.GetLimits(model)
 			return out
+		},
+		OwnKeyHop: func(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) (admission.Hop, bool) {
+			cost := costPluginIn(d.plugins)
+			if cost == nil {
+				return admission.Hop{}, false
+			}
+			priced := cost.AdmissionPrice(rc, kind, providerID, model)
+			return admission.Hop{Cards: []models.PriceCard{priced.Card}, Tiered: priced.Tiered, Written: priced.Written}, priced.Basis == costplugin.PerToken
 		},
 		OrgConfig: func(orgID string) *tenant.OrgConfig {
 			if d.server == nil || d.server.TenantStore == nil {

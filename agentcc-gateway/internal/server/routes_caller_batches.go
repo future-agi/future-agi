@@ -68,7 +68,7 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	caller := batch.CallerForAPIKey(r, id.KeyID, id.OrgID)
+	caller := batch.CallerForAPIKey(r, id)
 	traceID := w.Header().Get("x-agentcc-trace-id")
 	var (
 		b   *batch.Batch
@@ -79,7 +79,7 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		// submitted and runs nothing new, on any replica (SubmitWithKeyAs).
 		// The keyed id is scoped to the org; the submitting key's id is added
 		// so another key of the same org never gets this key's batch.
-		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, id.KeyID+"\x00"+idempotencyKey, traceID, body.Requests, body.MaxConcurrency)
+		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, s.batchProcessor.KeyName(id)+"\x00"+idempotencyKey, traceID, body.Requests, body.MaxConcurrency)
 		if errors.Is(err, batch.ErrIdempotencyKeyReused) {
 			models.WriteError(w, models.ErrIdempotencyReused(batchIdempotencyKeyHeader+" was already used for a different batch request"))
 			return
@@ -124,7 +124,7 @@ func (s *Server) listCallerBatchesHandler(w http.ResponseWriter, r *http.Request
 	if id.OrgID != "" && !s.batchOrgNetworkAdmission(w, r, id.OrgID) {
 		return
 	}
-	rows, err := s.batchProcessor.ListForKey(id.OrgID, id.KeyID)
+	rows, err := s.batchProcessor.ListForKey(id)
 	if err != nil {
 		writeBatchStateUnavailable(w, batchStateUnreadable)
 		return
@@ -152,7 +152,7 @@ func (s *Server) getCallerBatchHandler(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, models.ErrBadRequest("invalid_request", "batch_id is required"))
 		return
 	}
-	b, err := s.batchProcessor.GetForKey(batchID, id.OrgID, id.KeyID)
+	b, err := s.batchProcessor.GetForKey(batchID, id)
 	if writeCallerBatchLookupError(w, err) {
 		return
 	}
@@ -176,7 +176,7 @@ func (s *Server) cancelCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		models.WriteError(w, models.ErrBadRequest("invalid_request", "batch_id is required"))
 		return
 	}
-	b, err := s.batchProcessor.CancelForKey(batchID, id.OrgID, id.KeyID)
+	b, err := s.batchProcessor.CancelForKey(batchID, id)
 	if writeCallerBatchLookupError(w, err) {
 		return
 	}

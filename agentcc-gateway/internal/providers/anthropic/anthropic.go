@@ -540,3 +540,8 @@ func (p *Provider) setHeaders(req *http.Request) {
 	}
 	p.applyOAuthBearerHeaders(req)
 }
+
+// OutputLimitVendor implements providers.OutputLimitVendor.
+func (p *Provider) OutputLimitVendor() string {
+	return common.VendorAt(p.baseURL, "anthropic", "api.anthropic.com")
+}

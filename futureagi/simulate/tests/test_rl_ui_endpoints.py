@@ -93,6 +93,46 @@ def _make_session(
     return session
 
 
+def _held_out_result(lock, key, run, rewards, version) -> RlEvaluation:
+    """A finished held-out result of ``run``: one test trial per reward, scored under
+    ``version``."""
+    env = lock.environment
+    passed = int(sum(rewards))
+    evaluation = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="ckpt-1",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=len(rewards),
+        total=len(rewards),
+        graded=len(rewards),
+        passed=passed,
+        failed=len(rewards) - passed,
+        training_run=run,
+        request_digest=f"held-out-{run.name}",
+    )
+    for reward in rewards:
+        session = _make_session(
+            lock,
+            api_key=key,
+            training_run=run,
+            reward=reward,
+            split="test",
+            test_evaluation=evaluation,
+        )
+        RlSession.no_workspace_objects.filter(id=session.id).update(
+            grading={**(session.grading or {}), "reward_definition": version}
+        )
+    return evaluation
+
+
 def test_rl_ui_auth_tenancy_and_lock_guards(signed_in_client, trainer, lock, user):
     env_id = lock.environment_id
     # Trainer keys are refused on UI endpoints.
@@ -880,6 +920,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "credits",
         "credits_partial",
         "held_out",
+        "reward_versions",
         "started_at",
         "ended_at",
     }
@@ -1123,6 +1164,25 @@ def test_compare_calls_first_against_last_whatever_a_run_between_them_names(
     for runs in ((between, first, last), (first, last, between)):
         assert compare(*runs)["headline"]["training"]["verdict"] is None
 
+    # The same holds for held-out: each run gets a result scored as its training was.
+    for run, version, rewards in (
+        (first, "futureagi.reward.v2", (0.0, 0.0, 0.0)),
+        (between, "futureagi.reward.v3", (1.0,)),
+        (last, "futureagi.reward.v2", (1.0, 1.0, 1.0)),
+    ):
+        _held_out_result(lock, key, run, rewards, version)
+
+    def held_out_call(*runs):
+        headline = compare(*runs)["headline"]
+        assert headline["basis"] == "held_out"
+        return headline["delta"], headline["verdict"], headline["verdict_reason"]
+
+    assert held_out_call(first, last) == (1.0, "improved", None)
+    assert held_out_call(first, between, last) == (1.0, "improved", None)
+    assert compare(first, between, last)["reward_versions_differ"] is True
+    for runs in ((between, first, last), (first, last, between)):
+        assert held_out_call(*runs)[1:] == (None, "reward_versions_differ")
+
 
 def test_compare_names_the_reward_versions_each_run_was_scored_with(
     signed_in_client, user, lock
@@ -1153,27 +1213,7 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
     attempt(unscored, scored=False)
 
     def held_out(run, version):
-        evaluation = RlEvaluation.no_workspace_objects.create(
-            organization=env.organization,
-            workspace=env.workspace,
-            mode=RlEvaluation.Mode.POLICY_ONLY,
-            state=RlEvaluation.State.COMPLETED,
-            checkpoint_id="ckpt-1",
-            env_name="retail",
-            locked_version=lock,
-            target_key=f"lock:{lock.id}",
-            api_key=key,
-            policy_base_url="https://checkpoint.example.com/v1",
-            trials=1,
-            test_tasks=1,
-            total=1,
-            graded=1,
-            passed=1,
-            failed=0,
-            training_run=run,
-            request_digest=f"versions-{run.name}",
-        )
-        attempt(run, version, split="test", test_evaluation=evaluation)
+        _held_out_result(lock, key, run, (1.0,), version)
 
     held_out(held_v3, "futureagi.reward.v3")
 
@@ -1241,6 +1281,22 @@ def test_compare_names_the_reward_versions_each_run_was_scored_with(
         ["futureagi.reward.v3"],
         [],
     ]
+
+    # Both run lists name each run's versions as Compare does.
+    listed = {
+        row["name"]: row["reward_versions"]
+        for row in signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    }
+    in_workspace = {
+        row["run"]["name"]: row["run"]["reward_versions"]
+        for row in signed_in_client.get(WORKSPACE_RUNS).json()["results"]
+        if row["run"]
+    }
+    assert listed == in_workspace
+    assert listed["versions-v1"] == ["futureagi.reward.v1"]
+    assert listed["versions-same"] == ["futureagi.reward.v2"]
+    assert listed["versions-held-v3"] == ["futureagi.reward.v2", "futureagi.reward.v3"]
+    assert listed["versions-unscored"] == listed["versions-old"] == []
 
 
 def test_test_evaluation_sessions_excluded_from_all_endpoints(
@@ -2283,6 +2339,13 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
     )
     # Its held-out evaluation, played as a hosted run, is counted.
     assert versions() == [[scored_under], [scored_under]]
+    # The runs list names them too, read from the hosted held-out run.
+    listed = {
+        row["run_ref"]: row["reward_versions"]
+        for row in signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    }
+    assert listed[f"hr_{hr_job.id}"] == [scored_under]
+    assert listed[f"tr_{tr_ev.training_run_id}"] == [scored_under]
 
     tr_ex = receipt(tr_job, "futureagi.reward.v2")
     attempt = signed_in_client.get(
@@ -2692,7 +2755,7 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
         run = _training_run(env, key, f"run-{env.id.hex[:6]}")
         _make_session(locked, api_key=key, training_run=run, round_num=1)
         _make_session(locked, api_key=key, reward=0.0)
-        RlEvaluation.no_workspace_objects.create(
+        return RlEvaluation.no_workspace_objects.create(
             organization=env.organization,
             workspace=env.workspace,
             mode=RlEvaluation.Mode.POLICY_ONLY,
@@ -2715,6 +2778,8 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
 
     # A finished policy-only held-out summary reads its trials and its exposure count.
     per_held_out = 2
+    # A running one reads its trials, its trials in flight and its exposure count.
+    per_running = 3
 
     def queries(params=""):
         """The read's queries less the cost of the held-out results it shows."""
@@ -2730,7 +2795,7 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
         ]
         return len(captured.captured_queries) - per_held_out * len(shown)
 
-    with_attempts(lock)
+    finished = with_attempts(lock)
     one = queries()
     for name in ("second", "third", "fourth", "fifth"):
         with_attempts(_locked_environment(user, workspace, storage, name))
@@ -2755,6 +2820,32 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
             _ui_url(environment_id, "runs/?page_size=200")
         ).json()["results"]
         assert sorted(runs, key=by_ref) == sorted(own, key=by_ref)
+
+    # A newer result still running heads the run's row. The row pays for its summary, and
+    # the finished one under it is still read once, for the reward versions it names.
+    trial = _make_session(
+        lock,
+        api_key=finished.api_key,
+        training_run=finished.training_run,
+        split="test",
+        test_evaluation=finished,
+    )
+    RlSession.no_workspace_objects.filter(id=trial.id).update(
+        grading={**(trial.grading or {}), "reward_definition": "futureagi.reward.v3"}
+    )
+    finished.pk = None
+    finished.state = RlEvaluation.State.RUNNING
+    finished.request_digest = "held-out-running"
+    finished.save(force_insert=True)
+    assert queries() == one + per_running
+    # The versions are the finished result's, not the running one's (it names none yet).
+    row = next(
+        row["run"]
+        for row in signed_in_client.get(WORKSPACE_RUNS).json()["results"]
+        if row["run"] and row["run"]["name"] == finished.training_run.name
+    )
+    assert row["held_out"]["state"] == "running"
+    assert row["reward_versions"] == ["futureagi.reward.v3"]
 
 
 def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(

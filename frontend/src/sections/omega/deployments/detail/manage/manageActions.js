@@ -76,4 +76,4 @@ export const DELETE_CONSEQUENCE =
   "This stops the agent and deletes its revisions, settings, logs, stored runs and files for good, and the preview deployments, hosted databases, custom domains and access keys that belong to it. Programs that call it get an error. Secrets in the workspace vault stay.";
 
 export const ASK_AN_ADMIN =
-  "Only workspace owners and admins can change this deployment. Ask one of them.";
+  "Only owners and admins of the organization can change this deployment. Ask one of them.";
