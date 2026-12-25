@@ -9,8 +9,8 @@ whether a topic is clearly worse on it:
 - ``rate_gap`` (every lens but ``short``): the topic's measure on the units
   that carry the release is at least 8 points worse than on its other units.
 - ``over_index`` (lens ``short``): the topic's share of the units on the
-  release is at least 2x its share of the other units, and the topic grew at
-  least 30% against the previous window of the same length.
+  release is at least 2x its share of the other units, and the topic grew
+  against the previous window of the same length (``growth``).
 
 Which units carry a release: when any fact in the window has
 ``attrs.service_version`` equal to the release's name, the units with that
@@ -59,7 +59,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.topics import freshness, measures, store
+from tracer.services.topics import freshness, growth, measures, store
 from tracer.services.why import events as why_events
 
 logger = structlog.get_logger(__name__)
@@ -69,7 +69,6 @@ OVER_INDEX = "over_index"
 
 RATE_GAP_POINTS = 0.08
 OVER_INDEX_RATIO = 2.0
-GROWTH_RATIO = 1.3
 MIN_UNITS = 30
 MIN_TOPIC_UNITS_ON_RELEASE = 10
 MAX_MARKERS = 50
@@ -552,15 +551,26 @@ class _Population:
         ).filter(fact__unit=self.unit)
         return store.with_fact_scope(members, self.project, self.window)
 
-    def previous_count(self, topic_id: str) -> int:
+    @property
+    def before(self) -> tuple[datetime, datetime]:
+        """The previous window of the same length."""
         start, end = self.window
-        before = (start - (end - start), start)
+        return start - (end - start), start
+
+    def previous_count(self, topic_id: str) -> int:
         count: int = store.assignments(
             self.project,
             self.lens,
-            window=before,
+            window=self.before,
             topic_ids=[topic_id],
             include_other=False,
+        ).count()
+        return count
+
+    def previous_units(self) -> int:
+        """Every unit of the previous window, in a topic or not."""
+        count: int = store.facts(
+            self.project, unit=self.unit, window=self.before
         ).count()
         return count
 
@@ -753,13 +763,14 @@ def _rate_gap(
 
 
 def _grew(population: _Population, topic, topic_id: str) -> bool:
-    """The topic holds at least 1.3x the units it held in the previous window
-    of the same length; never when it held none then."""
+    """Whether the topic grew against the previous window of the same length,
+    by the rule every page says it by (``growth``)."""
     previous = population.previous_count(topic_id)
-    if previous <= 0:
+    if previous < growth.MIN_BEFORE:
         return False
-    count: int = topic.count()
-    return count >= GROWTH_RATIO * previous - EPSILON
+    units, units_before = population.facts.count(), population.previous_units()
+    found: str = growth.kind(topic.count(), previous, units, units_before)
+    return found == growth.GROWN
 
 
 def _over_index(facts, topic, on: Q, off: Q, grew: bool) -> str | None:

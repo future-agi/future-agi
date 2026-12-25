@@ -51,6 +51,7 @@ import {
   AGENT_AFTER_SOURCE,
   ALL_STATES_SOURCES,
   ALSO_MOVED,
+  EVEN_SPLIT,
   MODEL_EVENT,
   PROMPT_EVENT,
   PROMPT_WATERFALL,
@@ -1715,7 +1716,92 @@ describe("whereModel", () => {
       ["refunds", "−28", false],
       ["orders", "−27", false],
       ["Not set", "−20", false],
+      // The rest together, so the rows account for the whole change.
+      ["Other", "−22", false],
     ]);
+  });
+
+  it("calls a split even only when its rows moved alike", () => {
+    // A few sessions each, −30 beside +6: no row stands out by more than
+    // chance, which is not the same as even.
+    const row = (key, n0, n1, r0, r1, extra = {}) => ({
+      key,
+      kind: "value",
+      n0,
+      n1,
+      w1: n1 / 90,
+      r0,
+      r1,
+      change: r1 - r0,
+      range: 30,
+      worst: false,
+      ...extra,
+    });
+    const countries = [
+      row("Russia", 17, 24, 47, 17),
+      row("China", 14, 13, 36, 15),
+      row("Egypt", 8, 1, 0, 0),
+      row(null, 40, 52, 17, 23, { kind: "other" }),
+    ];
+    const split = (segments, rest = {}) =>
+      whereModel(
+        resultWith({
+          decompose: serviceSplit(
+            { even: true, worst: null, segments, ...rest },
+            { segment_key: "attr:country" },
+          ),
+        }),
+      );
+    const where = split(countries);
+    expect(where.answer).toBe("No clear gap between countries · −31 overall");
+    expect(where.rows.map((r) => [r.label, r.changeText])).toEqual([
+      ["Russia", "−30"],
+      ["China", "−21"],
+      // One session after: its 0 points say nothing.
+      ["Egypt", "Too few"],
+      ["Other", "+6"],
+    ]);
+    const alike = [
+      row("Russia", 40, 50, 47, 17),
+      row("China", 40, 40, 46, 15),
+      row("Egypt", 8, 1, 0, 0),
+    ];
+    expect(split(alike).answer).toBe("Even across countries · −31 overall");
+    // Two rows to compare at least.
+    expect(split(alike.slice(1)).answer).toMatch(/^No clear gap between/);
+  });
+
+  it("names the days an older split left out of the change", () => {
+    const side = (n, start, end, mean) => ({ n, start, end, mean });
+    const stretch = (n1) =>
+      whereModel(
+        resultWith({
+          series: { unit: "%", points: [], as_of: "2026-12-24T00:00:00+00:00" },
+          change: {
+            onset: { t: "2026-12-17T23:00:00+00:00", delta: -11 },
+            segments: [
+              side(79, "2026-12-10T23:00:00Z", "2026-12-17T22:59:59Z", 27),
+              side(90, "2026-12-17T23:00:00Z", "2026-12-24T22:59:59Z", 16),
+            ],
+          },
+          decompose: serviceSplit(
+            {
+              ...EVEN_SPLIT,
+              delta: -9.1,
+              delta_display: -9,
+              segments: EVEN_SPLIT.segments
+                .slice(0, 2)
+                .map((row) => ({ ...row, n0: 40, n1 })),
+            },
+            { segment_key: "attr:country" },
+          ),
+        }),
+      ).answer;
+    expect(stretch(40)).toBe(
+      "Even across countries · −9 overall, without Dec 24",
+    );
+    // A split over both stretches whole leaves none out.
+    expect(stretch(45)).toBe("Even across countries · −9 overall");
   });
 
   it("says overall the change the title names, in its whole points", () => {
@@ -1788,7 +1874,7 @@ describe("whereModel", () => {
 
   it("says an even split is even, and marks no row", () => {
     const where = whereModel(
-      resultWith({ decompose: serviceSplit({ even: true, worst: null }) }),
+      resultWith({ decompose: serviceSplit(EVEN_SPLIT) }),
     );
     expect(where.answer).toBe("Even across services · −31 overall");
     expect(where.rows.some((row) => row.worst)).toBe(false);
@@ -1900,10 +1986,7 @@ describe("whereModel", () => {
   it("names an attribute's values when the split is even", () => {
     const where = whereModel(
       resultWith({
-        decompose: serviceSplit(
-          { even: true, worst: null },
-          { segment_key: "attr:channel" },
-        ),
+        decompose: serviceSplit(EVEN_SPLIT, { segment_key: "attr:channel" }),
       }),
     );
     expect(where.answer).toBe("Even across channels · −31 overall");
@@ -1931,7 +2014,7 @@ describe("whereModel", () => {
 
   it("offers the splits the run kept, and counts those that were even", () => {
     const base = serviceSplit({}, { segment_key: "attr:channel" });
-    const plan = serviceSplit({ even: true, worst: null });
+    const plan = serviceSplit(EVEN_SPLIT);
     const decompose = {
       ...base,
       scored: [
@@ -1947,6 +2030,10 @@ describe("whereModel", () => {
     expect(where.moreEven).toBe(2);
     // Named in words, as the opened line lists them.
     expect(where.evenSplits).toEqual(["plan", "language"]);
+    // The language split was not kept, so whether it was even is not known.
+    expect(where.evenWord).toBe("no clear gap");
+    const known = { ...decompose, scored: decompose.scored.slice(0, 2) };
+    expect(whereModel(resultWith({ decompose: known })).evenWord).toBe("even");
     const picked = keptWhereModel(result, "attr:plan");
     expect(picked).toMatchObject({ key: "attr:plan", by: "plan" });
     expect(picked.answer).toBe("Even across plans · −31 overall");
@@ -2273,6 +2360,11 @@ describe("the hand-off seeds", () => {
       false,
     );
     expect(asked({ ...topic, topic_id: "refund" }, { filter_count: 2 })).toBe(
+      false,
+    );
+    // Nor one that is no longer in the project.
+    const metric = { ...topic, topic_id: "refund" };
+    expect(asksAboutChange({ request: { metric }, topic_gone: true })).toBe(
       false,
     );
   });

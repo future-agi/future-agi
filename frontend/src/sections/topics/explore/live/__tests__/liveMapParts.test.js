@@ -285,6 +285,20 @@ describe("colour by", () => {
     expect(other.tip).toBe("Fits no group yet · 100 runs");
     const recent = marks.find((m) => m.id === "recent");
     expect(recent.tip).toContain("next to its group within about 15 minutes");
+    // Compare's rings say what all sessions did beside the groups' changes.
+    const before = (extra) =>
+      legendMarks({
+        groups,
+        lens: "want",
+        scale,
+        theme,
+        compare: true,
+        ...extra,
+      }).find((m) => m.id === "before").label;
+    expect(before({ allChange: "all runs +65%" })).toBe(
+      "Before · all runs +65%",
+    );
+    expect(before()).toBe("Before");
     const did = groups.map((g) => ({
       ...g,
       topic: { ...g.topic, region: "failed_quietly" },

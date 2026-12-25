@@ -41,6 +41,7 @@ import {
   AGENT_AFTER_SOURCE,
   ALL_STATES_SOURCES,
   ALSO_MOVED,
+  EVEN_SPLIT,
   MODEL_EVENT,
   PROMPT_CAUSE_SOURCES,
   PROMPT_DIFF,
@@ -1333,7 +1334,7 @@ describe("Where it dropped", () => {
   const noWhere = () =>
     screen.queryByRole("region", { name: "Where it dropped" });
 
-  it("answers in numbers and shows four rows, the worst one marked", () => {
+  it("answers in numbers and shows four rows and the rest, the worst one marked", () => {
     renderPage();
     expect(within(where()).getByTestId("why-where-answer")).toHaveTextContent(
       /^checkout −37 · overall −31$/,
@@ -1347,9 +1348,11 @@ describe("Where it dropped", () => {
       "refunds−28",
       "orders−27",
       "Not set−20",
+      "Other−22",
     ]);
     expect(rows.map((row) => row.dataset.worst ?? null)).toEqual([
       "true",
+      null,
       null,
       null,
       null,
@@ -1364,6 +1367,7 @@ describe("Where it dropped", () => {
       "refunds, −28",
       "orders, −27",
       "Not set, −20",
+      "Other, −22",
     ]);
     expect(rows[0]).toHaveAccessibleName("checkout, −37");
     fireEvent.mouseOver(rows[0]);
@@ -1407,7 +1411,7 @@ describe("Where it dropped", () => {
       }),
     );
     renderPage();
-    expect(within(where()).getAllByTestId("why-where-row")).toHaveLength(4);
+    expect(within(where()).getAllByTestId("why-where-row")).toHaveLength(5);
     // Auto names the saved key in its tooltip.
     fireEvent.mouseOver(
       within(where()).getByRole("button", { name: "Split by: Auto" }),
@@ -1922,15 +1926,23 @@ describe("Word caps", () => {
     ).toBeLessThanOrEqual(3);
   });
 
-  it("keeps an even split's answer line within 10 words", () => {
-    state.query = loaded(
-      breakdownExplanation({
-        result: { decompose: serviceSplit({ even: true, worst: null }) },
-      }),
-    );
-    renderPage();
-    const answer = screen.getByTestId("why-where-answer");
-    expect(answer).toHaveTextContent("Even across services · −31 overall");
-    expect(wordsIn(answer)).toBeLessThanOrEqual(10);
-  });
+  it.each([
+    ["even", EVEN_SPLIT, "Even across services · −31 overall"],
+    [
+      "unclear",
+      { even: true, worst: null },
+      "No clear gap between services · −31 overall",
+    ],
+  ])(
+    "keeps an %s split's answer line within 10 words",
+    (_label, split, said) => {
+      state.query = loaded(
+        breakdownExplanation({ result: { decompose: serviceSplit(split) } }),
+      );
+      renderPage();
+      const answer = screen.getByTestId("why-where-answer");
+      expect(answer).toHaveTextContent(said);
+      expect(wordsIn(answer)).toBeLessThanOrEqual(10);
+    },
+  );
 });

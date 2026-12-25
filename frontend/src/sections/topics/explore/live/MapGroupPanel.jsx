@@ -666,6 +666,7 @@ export default function MapGroupPanel({
               }
             >
               · {change.label} vs last week
+              {meta.all_change ? `, ${meta.all_change}` : ""}
             </Typography>
           )}
           {since && (

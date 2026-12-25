@@ -270,8 +270,23 @@ export const STATE_WORD = {
   [STATE.NOT_CONNECTED]: "Not connected",
 };
 
+/**
+ * A change the run found in the days, which fits by its timing and which no
+ * comparison settled: it was looked at, so it never reads "Not checked", the
+ * word for a source that could not be read.
+ */
+export const POSSIBLE = "Possible";
+
+/** A state's word; `named` when it is of a change the run names. */
+export const stateWord = (state, named = false) =>
+  named && state === STATE.NOT_TESTED ? POSSIBLE : STATE_WORD[state];
+
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+
+// The server ends such a change's words with ", not checked".
+const OPEN_TAIL = /, not checked$/;
+const openWords = (word, named) => (named ? word.replace(OPEN_TAIL, "") : word);
 
 // A release marker's origin as the server saves it.
 const MARKED_RELEASE = "from release markers";
@@ -296,13 +311,15 @@ export function originText(event) {
  * A chip's accessible name: the word it shows first (so a voice command
  * that says it matches), the lane's full name when that is not the same
  * word, then the state, e.g. "KB (Knowledge base), Not connected". A voice
- * project's model lane is named for its speech models too.
+ * project's model lane is named for its speech models too. `named` when the
+ * lane's state is of a change the run names.
  */
-export function chipName(lane, state, voice = false) {
+export function chipName(lane, state, voice = false, named = false) {
   const word = LANE_WORD[lane] ?? String(lane);
   const label = laneLabelFor(lane, voice) || word;
   const name = label.startsWith(word) ? label : `${word} (${label})`;
-  return STATE_WORD[state] ? `${name}, ${STATE_WORD[state]}` : name;
+  const said = stateWord(state, named);
+  return said ? `${name}, ${said}` : name;
 }
 
 // Lanes the run itself found with no data source (`result.lanes`).
@@ -338,35 +355,42 @@ export function stripSources(result) {
     if (state === STATE.NO_CHANGE && unconnected.has(lane)) {
       state = STATE.NOT_CONNECTED;
     }
+    const eventId = isText(row?.event_id) ? row.event_id : null;
     return {
       lane,
       state,
-      word: isText(row?.word) ? row.word : "",
+      word: isText(row?.word) ? openWords(row.word, eventId !== null) : "",
       reason: isText(row?.reason) ? row.reason : null,
       origin: isText(row?.origin) ? row.origin : "",
-      eventId: isText(row?.event_id) ? row.event_id : null,
+      eventId,
       index,
     };
   }).sort(
     (a, b) =>
       STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) ||
+      // Of the open ones, those with a change found come first.
+      (a.state === STATE.NOT_TESTED
+        ? Number(a.eventId === null) - Number(b.eventId === null)
+        : 0) ||
       a.index - b.index,
   );
 }
 
-/** Consecutive chips of one state, each group once with its label. */
+/**
+ * Consecutive chips of one state, each group once with its label: "Possible"
+ * for the open ones with a change found, apart from those that could not be
+ * read ("Not checked").
+ */
 export function groupSources(sources) {
   const groups = [];
   sources.forEach((source) => {
+    const possible =
+      source.state === STATE.NOT_TESTED && isText(source.eventId);
+    const label = possible ? POSSIBLE : GROUP_LABEL[source.state];
     const last = groups[groups.length - 1];
-    if (last && last.state === source.state) last.sources.push(source);
-    else {
-      groups.push({
-        state: source.state,
-        label: GROUP_LABEL[source.state],
-        sources: [source],
-      });
-    }
+    if (last && last.state === source.state && last.label === label)
+      last.sources.push(source);
+    else groups.push({ state: source.state, label, sources: [source] });
   });
   return groups;
 }
@@ -928,6 +952,20 @@ export function changeOf(result) {
  */
 export function comparesStretches(result) {
   return isNumber(result?.change?.segments?.[0]?.n);
+}
+
+/**
+ * The levels of two stretches of a topic's days whose gap is no real change,
+ * `{ before, after, delta }` as changeOf writes one: the page still shows
+ * them, in grey. Null for a real change, two groups, or a level not read.
+ */
+export function chanceChangeOf(result) {
+  if (!comparesStretches(result) || !result.change.is_noise) return null;
+  const [was, now] = result.change.segments;
+  if (isText(was.group) || !isNumber(was.mean) || !isNumber(now?.mean)) {
+    return null;
+  }
+  return { before: was.mean, after: now.mean, delta: now.mean - was.mean };
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -1683,6 +1721,11 @@ export function changeDayWindows(explanation) {
     const days = windowLabel(explanation?.request);
     return days ? { before: days, after: days, from: "" } : null;
   }
+  return daysOfSides(explanation);
+}
+
+function daysOfSides(explanation) {
+  const result = explanation.result;
   const segments = Array.isArray(result.change.segments)
     ? result.change.segments
     : [];
@@ -1738,11 +1781,12 @@ export function dailyOnset(result) {
 /**
  * The delta badge's hover text: the level before and after, then the two
  * stretches, e.g. "92% → 61% · Before Nov 18–24 · After Nov 25–Dec 1".
- * "" when nothing moved.
+ * "" when nothing moved and no two stretches were read.
  */
 export function deltaTip(explanation) {
   const result = explanation?.result;
-  const change = changeOf(result);
+  const chance = chanceChangeOf(result);
+  const change = changeOf(result) ?? chance;
   if (!change) return "";
   const unit = unitOf(result);
   const sides = groupSides(explanation);
@@ -1754,7 +1798,9 @@ export function deltaTip(explanation) {
     return `${pair} · ${sides.before} vs ${sides.after}`;
   }
   const levels = formatPair(change.before, change.after, unit).join(" → ");
-  const windows = changeDayWindows(explanation);
+  const windows = chance
+    ? daysOfSides(explanation)
+    : changeDayWindows(explanation);
   if (!windows) return levels;
   return `${levels} · Before ${windows.before} · After ${windows.after}`;
 }
@@ -3751,6 +3797,67 @@ const SPLIT_REASONS = {
   no_segments: "No values to split by in these windows",
 };
 
+// A rate read from fewer than FEW_ROWS on a side: its change says nothing.
+const TOO_FEW = "Too few";
+const isThinRow = (row, unit) =>
+  unit === "%" &&
+  isNumber(row.n0) &&
+  isNumber(row.n1) &&
+  Math.min(row.n0, row.n1) < FEW_ROWS;
+
+const EVENNESS = Object.freeze({
+  UNEVEN: "uneven",
+  EVEN: "even",
+  UNCLEAR: "unclear",
+});
+const NO_GAP = "No clear gap";
+// Rows that moved alike: each within this many points of the change typical
+// of them all (the server's MIN_POINTS), or for any other number within this
+// share of the whole change.
+const ALIKE_POINTS = 3;
+const ALIKE_SHARE = 0.25;
+
+/**
+ * Whether a split's values moved alike. The server's `even` only says that
+ * no value stands out from the others by more than chance gives, which of a
+ * few sessions each is also true of −30 beside +6: "even" when the rows
+ * did move alike, else "unclear"; "uneven" when one stands out, and null
+ * when the split does not say.
+ */
+function splitEvenness(split, unit) {
+  if (typeof split?.even !== "boolean") return null;
+  if (!split.even) return EVENNESS.UNEVEN;
+  const told = listOf(split.segments).filter(
+    (row) => isRow(row) && isNumber(row.change) && !isThinRow(row, unit),
+  );
+  const weight = (row) => (isNumber(row.w1) ? row.w1 : 1);
+  const whole = told.reduce((sum, row) => sum + weight(row), 0);
+  if (told.length < 2 || !whole) return EVENNESS.UNCLEAR;
+  const typical =
+    told.reduce((sum, row) => sum + weight(row) * row.change, 0) / whole;
+  const most =
+    unit === "%" ? ALIKE_POINTS : Math.abs(split.delta ?? 0) * ALIKE_SHARE;
+  return told.every((row) => Math.abs(row.change - typical) <= most)
+    ? EVENNESS.EVEN
+    : EVENNESS.UNCLEAR;
+}
+
+/**
+ * The days a saved split leaves out of the change the title gives, "Dec 24",
+ * or "". Explanations saved before the split read two stretches of days
+ * whole left out the day that was still filling.
+ */
+function daysLeftOut(result, split) {
+  if (!comparesStretches(result)) return "";
+  const after = result.change.segments?.[1];
+  const read = timeOf(result?.series?.as_of);
+  const until = timeOf(after?.end);
+  const rows = listOf(split?.segments).filter((row) => isNumber(row?.n1));
+  const counted = rows.reduce((sum, row) => sum + row.n1, 0);
+  if (!isNumber(after?.n) || counted >= after.n) return "";
+  return read === null || until === null ? "" : dayRange(read, until);
+}
+
 // Words a key names that are written in capitals: "ide" reads "IDE".
 const ACRONYMS = new Set(["ide", "api", "llm", "url", "sdk", "ui"]);
 
@@ -3824,10 +3931,13 @@ export function ownSplitKeys(result) {
  * that does not apply, or a split by the leading change's own attribute,
  * which the fork chart already draws. A split that could not be read keeps
  * its title, with the reason as the answer and no rows. The rows are the
- * values the split shows, at most four (the backend's Other row is left
- * out): `{ key, label, before, after, change, changeText, n, range, worst }`.
+ * values the split shows, at most four, and the rest together ("Other"), so
+ * they account for the whole change:
+ * `{ key, label, before, after, change, changeText, n, range, worst }`. A
+ * rate of a few sessions on a side reads "Too few", not its 0 points.
  * Numbers keep the split's own rounding (`digits`, `delta_display`); only an
- * uneven split has a worst row, read from the row's own flag.
+ * uneven split has a worst row, read from the row's own flag. The answer
+ * says "Even" only of rows that moved alike (splitEvenness).
  */
 export function whereModel(result, saved = result?.decompose) {
   if (!isRow(saved)) return null;
@@ -3835,9 +3945,12 @@ export function whereModel(result, saved = result?.decompose) {
   if (key && ownSplitKeys(result).includes(key)) return null;
   const split = isRow(saved.split) ? saved.split : null;
   const unit = isText(split?.unit) ? split.unit : unitOf(result);
+  // A gap that is no real change did not drop or rise anywhere: its rows are
+  // shown without a colour.
+  const chance = chanceChangeOf(result);
   const delta = isNumber(split?.delta) ? split.delta : changeOf(result)?.delta;
   const title =
-    !isNumber(delta) || delta === 0
+    chance || !isNumber(delta) || delta === 0
       ? "Where it changed"
       : delta < 0
         ? "Where it dropped"
@@ -3872,7 +3985,10 @@ export function whereModel(result, saved = result?.decompose) {
   // ↑$0.011"): a split rounded for a rate would write a $0.011 rise as $0.
   const digits = unit === "USD" ? Math.max(own, partDigits(delta, unit)) : own;
   const even = typeof split.even === "boolean" ? split.even : null;
-  const rows = segments.slice(0, WHERE_ROWS).map((row, i) => {
+  const others = listOf(split.segments).filter(
+    (row) => isRow(row) && row.kind === "other" && isNumber(row.change),
+  );
+  const rows = [...segments.slice(0, WHERE_ROWS), ...others].map((row, i) => {
     const before = isNumber(row.r0) ? row.r0 : null;
     const after = isNumber(row.r1) ? row.r1 : null;
     const change = isNumber(row.change) ? row.change : null;
@@ -3881,12 +3997,15 @@ export function whereModel(result, saved = result?.decompose) {
         ? String(row.key)
         : "";
     let changeText = "–";
-    if (change !== null) changeText = formatPart(change, unit, digits);
+    if (change !== null && isThinRow(row, unit)) changeText = TOO_FEW;
+    else if (change !== null) changeText = formatPart(change, unit, digits);
     else if (after !== null && before === null) changeText = "New";
     else if (before !== null && after === null) changeText = "Gone";
+    let label = named.trim() ? named : "Not set";
+    if (row.kind === "other") label = "Other";
     return {
       key: `${row.kind ?? "value"}-${named || i}`,
-      label: named.trim() ? named : "Not set",
+      label,
       before,
       after,
       change,
@@ -3900,7 +4019,7 @@ export function whereModel(result, saved = result?.decompose) {
   // rate that moved 10 points or more in whole points ("−31", beside "↓31"),
   // not the split's own reading of the same change (−31.41). A split that
   // reads another change (a picked one that rose) keeps its own.
-  const headline = changeOf(result);
+  const headline = changeOf(result) ?? chance;
   const sameChange =
     headline !== null &&
     isNumber(delta) &&
@@ -3914,18 +4033,23 @@ export function whereModel(result, saved = result?.decompose) {
       ? formatPart(points, unit, 0)
       : formatPart(unit === "USD" ? delta : shown, unit, digits);
   const worst = rows.find((row) => row.worst);
+  const alike = splitEvenness(split, unit);
   let answer = `${overall} overall`;
   if (worst) {
     answer = `${worst.label} ${worst.changeText} · overall ${overall}`;
-  } else if (even === true) {
-    answer = `Even across ${segmentPlural(key)} · ${overall} overall`;
+  } else if (alike !== null && alike !== EVENNESS.UNEVEN) {
+    const how = alike === EVENNESS.EVEN ? "Even across" : `${NO_GAP} between`;
+    answer = `${how} ${segmentPlural(key)} · ${overall} overall`;
   }
+  const without = daysLeftOut(result, split);
+  if (without) answer += `, without ${without}`;
   // The other attributes the run scored, which the page can show without a
   // read, and how many of them split evenly.
   const scored = listOf(saved.scored).filter(
     (item) => isRow(item) && isText(item.key) && item.key !== key,
   );
   const splits = isRow(saved.splits) ? saved.splits : {};
+  const flat = scored.filter((item) => item.even === true);
   return {
     title,
     key,
@@ -3934,11 +4058,17 @@ export function whereModel(result, saved = result?.decompose) {
     rows,
     even,
     unit,
-    moreEven: scored.filter((item) => item.even === true).length,
+    grey: chance !== null,
+    moreEven: flat.length,
+    // What can be said of all of them: even, or only that no value stands
+    // out from the others by more than chance.
+    evenWord: flat.every(
+      (item) => splitEvenness(splits[item.key], unit) === EVENNESS.EVEN,
+    )
+      ? "even"
+      : NO_GAP.toLowerCase(),
     // Which they are, in words, as the opened list names them.
-    evenSplits: scored
-      .filter((item) => item.even === true)
-      .map((item) => segmentName(item.key) || item.key),
+    evenSplits: flat.map((item) => segmentName(item.key) || item.key),
     options: [key, ...scored.map((item) => item.key)].filter(
       (option) => option === key || isRow(splits[option]),
     ),
@@ -4187,11 +4317,13 @@ export function versionSplit(result) {
  * number, a live topic's and a number over all topics of a grouping (Ask
  * reads it as the whole project's). Not for a report sample's topic, which
  * lives in its report run that Ask does not read, nor for a topic asked
- * inside filters, which would reach Ask whole.
+ * inside filters, which would reach Ask whole, nor for one that is no longer
+ * in the project.
  */
 export function asksAboutChange(explanation) {
   const metric = explanation?.request?.metric;
   if (metric?.type !== "topic_measure") return true;
+  if (explanation.topic_gone) return false;
   if (Number(explanation.request?.scope?.filter_count) > 0) return false;
   return Boolean(explainedTopic(explanation)) || isAllTopicsMetric(metric);
 }

@@ -488,6 +488,7 @@ export function legendMarks({
   theme,
   unit = "sessions",
   compare = false,
+  allChange = null,
 }) {
   const colors = mapColors(theme);
   const marks = [];
@@ -551,11 +552,13 @@ export function legendMarks({
       color: colors.failing,
       tip: "A part of a group that fails far more than the rest. Solid red ring; a red outline on the whole group when it is almost all of it",
     });
-  // Compare with last week: last week's dots as faint rings.
+  // Compare with last week: last week's dots as faint rings, and what every
+  // session together did meanwhile ("all sessions +65%"), beside the groups'
+  // own changes.
   if (compare)
     marks.push({
       id: "before",
-      label: "Before",
+      label: allChange ? `Before · ${allChange}` : "Before",
       mark: "hollow",
       color: colors.context,
       tip: `Rings: where last week’s ${unit} sat`,

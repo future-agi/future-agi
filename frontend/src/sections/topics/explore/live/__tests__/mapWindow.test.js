@@ -32,22 +32,19 @@ describe("the map's window of days", () => {
     expect(windowLabel(days, 7, 20, midnight)).toBe("Nov 25 – Dec 1");
   });
 
-  // The Topics list's Grew chip: 30% more, on 30 or more the week before.
-  it("says a group grew where the list says so", () => {
-    const badge = (size, prevSize) =>
-      compareBadge({ kind: "topic", flags: {}, size, prevSize });
-    expect(badge(130, 100)).toEqual({ text: "Grew +30%", up: true });
-    expect(badge(129, 100)).toBeNull();
-    expect(badge(70, 30)?.up).toBe(true);
-    expect(badge(70, 29)).toBeNull();
+  // The server sets a group against all sessions, as the list's Grew chip.
+  it("says a group grew where the server says so", () => {
+    const badge = (size, prevSize, grew) =>
+      compareBadge({ kind: "topic", flags: { grew }, size, prevSize });
+    expect(badge(130, 100, true)).toEqual({ text: "Grew +30%", up: true });
+    // Up 90% while all sessions rose 65%: no larger a part of them.
+    expect(badge(131, 69, false)).toBeNull();
+    // It kept its sessions while the others fell.
+    expect(badge(90, 100, true)).toEqual({ text: "Grew", up: true });
   });
 
-  it("marks what grew by half or more, and how much Other shrank", () => {
+  it("marks what grew, and how much Other shrank", () => {
     const topic = (extra) => ({ kind: "topic", flags: {}, ...extra });
-    expect(compareBadge(topic({ size: 150, prevSize: 100 }))).toEqual({
-      text: "Grew +50%",
-      up: true,
-    });
     expect(
       compareBadge(topic({ kind: "other", size: 59, prevSize: 100 })),
     ).toEqual({ text: "−41%", up: false });

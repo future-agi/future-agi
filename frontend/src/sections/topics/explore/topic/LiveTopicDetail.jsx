@@ -1407,14 +1407,28 @@ function ScopedTopic({
       value: metric(cell.value, cell.unit),
       tooltip: cell.hint || undefined,
       hint: change ? (
-        <ChangeChip
-          change={change}
-          to={explained}
-          state={whyState}
-          why={cell.why}
-          onStart={create ? () => startWhy(create) : null}
-          unfilteredUnits={cohort ? units : null}
-        />
+        <>
+          <ChangeChip
+            change={change}
+            to={explained}
+            state={whyState}
+            why={cell.why}
+            onStart={create ? () => startWhy(create) : null}
+            unfilteredUnits={cohort ? units : null}
+          />
+          {/* What every session together did meanwhile, beside the topic's
+              own change: "all sessions +65%". */}
+          {cell.id === "sessions" && cell.hint && (
+            <Typography
+              component="span"
+              variant="s3"
+              color="text.secondary"
+              sx={{ ml: 0.75, whiteSpace: "nowrap" }}
+            >
+              {cell.hint}
+            </Typography>
+          )}
+        </>
       ) : undefined,
     };
   });
@@ -1505,9 +1519,16 @@ function ScopedTopic({
           ? Math.round(point.measure * point.sessions)
           : null,
     }));
+  const { unresolved, escalated } = topic.outcomes ?? {};
   const endedBadly = badDays.some((day) => day.count != null)
     ? {
         days: badDays.map((day) => ({ ...day, count: day.count ?? 0 })),
+        // The range's own count, as the page's bar of outcomes adds up.
+        count: Number.isFinite(unresolved)
+          ? unresolved + (escalated ?? 0)
+          : null,
+        start,
+        end,
         release: marker?.cohorts?.[1] ?? null,
         fix: cohort ? null : String(topic.root_cause?.fix || "").trim(),
         onFixPlan: () => {

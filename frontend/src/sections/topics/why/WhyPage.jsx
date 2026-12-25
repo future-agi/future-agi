@@ -105,6 +105,7 @@ import {
   expectedReach,
   causeRows,
   changeIsWorse,
+  chanceChangeOf,
   changeOf,
   compareGroups,
   deltaChip,
@@ -237,15 +238,17 @@ function lensCrumb(lensId, lensName, projectId) {
 // The crumbs after the first: what the explanation is about. A topic's
 // explanation names the topic and opens its page as "Inside this topic"
 // does: on the saved run it was read from, or live over the same measure
-// and days; under Topics its lens comes first, as on the topic's own page.
+// and days (one no longer in the project has no page, and is named alone);
+// under Topics its lens comes first, as on the topic's own page.
 // Any other one names its number when opened from the project's changes,
 // and else goes to them.
 function subjectCrumbs(explanation, observeId, { root, lens = null }) {
   if (isTopic(explanation)) {
     const metric = explanation.request.metric;
     const projectId = explanation.project_id ?? observeId;
+    const named = isText(metric.lens) && isText(metric.topic_id);
     const topicPath =
-      projectId && isText(metric.lens) && isText(metric.topic_id)
+      projectId && named && !explanation.topic_gone
         ? paths.dashboard.insightsHub.topic(
             projectId,
             metric.lens,
@@ -1080,11 +1083,13 @@ ScopeRow.propTypes = {
 
 // The change once, as numbers: "61% ↓31 points". Colour on the change only.
 // Hovering or focusing it shows the level before and after, and the days
-// either side.
+// either side. Two stretches whose gap is no real change keep their numbers,
+// in grey.
 function DeltaBadge({ explanation, worse }) {
   const [params] = useSearchParams();
   const result = explanation?.result ?? null;
-  const found = changeOf(result);
+  const chance = chanceChangeOf(result);
+  const found = changeOf(result) ?? chance;
   if (!found) return null;
   const unit = unitOf(result);
   // Compare's "Previous 7 days" reads the numbers over the last 7 days
@@ -1116,7 +1121,11 @@ function DeltaBadge({ explanation, worse }) {
       >
         <Typography
           variant="s1"
-          sx={{ fontVariantNumeric: "tabular-nums", fontWeight: 600 }}
+          sx={{
+            fontVariantNumeric: "tabular-nums",
+            fontWeight: 600,
+            ...(chance && { color: "text.secondary" }),
+          }}
         >
           {/* The after level as the title and the hover write it. */}
           {formatPair(change.before, change.after, unit)[1]}

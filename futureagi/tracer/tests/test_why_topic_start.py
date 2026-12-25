@@ -21,6 +21,7 @@ from tracer.services.why import (
     events,
     explanations,
     lanes,
+    lookup,
     topic_series,
 )
 from tracer.services.why.collectors import agent as agent_lane
@@ -423,6 +424,35 @@ def test_failure_and_recovery_starts_from_the_levels_of_the_title(
     ]
 
 
+def test_the_split_reads_the_days_the_headline_reads(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """The day still filling counts in both, so Where it dropped gives the
+    page's own change, over all its sessions."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    _seeded(
+        observe_project,
+        subject,
+        now,
+        [(10, 80, 64), (5, 60, 30), (0.02, 20, 0)],
+        # Two values, so there is a split.
+        lambda at: "old" if at.minute % 2 else "new",
+    )
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch)
+
+    before, after = result["change"]["segments"]
+    split = result["decompose"]["split"]
+    assert (before["n"], after["n"]) == (80, 80)
+    for side, level in (("0", before), ("1", after)):
+        assert sum(part[f"n{side}"] for part in split["segments"]) == level["n"]
+    assert split["delta"] == pytest.approx(after["mean"] - before["mean"])
+    # The versions' own rates beside it are of the same sessions.
+    (models,) = [item for item in result["topic_evidence"] if item["key"] == "model"]
+    assert sum(group["n"] for group in models["groups"]) == 160
+
+
 def test_too_few_sessions_say_so_with_both_levels(
     auth_client, observe_project, subject, monkeypatch
 ):
@@ -457,6 +487,123 @@ def test_a_gap_that_can_be_chance_is_no_change(
     assert "went from 50% (60 sessions) to 55% (60 sessions)." in sentence
     assert "comes up by chance about 1 in 2 times." in sentence
     assert result["family"] == "noise"
+
+
+def _beside(project, now, n=13):
+    """``n`` more topics whose rates held, as the Topics list tests them."""
+    for i in range(n):
+        held = topic(project, f"Held {i}")
+        _seeded(project, held, now, [(10, 20, 10), (3, 20, 10)])
+
+
+def test_a_fall_the_list_calls_no_change_is_none_here(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """A fall that passes by itself (p 0.09) is one of fourteen topics'
+    changes: the list and the topic's page call it none, so the page behind
+    "Why it changed" says the same, and keeps both levels and the split."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    fell = [(10, 79, 21), (3, 90, 14)]
+    _seeded(observe_project, subject, now, fell, lambda at: str(at.minute % 2))
+    _beside(observe_project, now)
+    assert _on_the_page(observe_project, subject, now, 7)["significant"] is False
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch)
+    explanations.save(str(row.pk))
+    row.refresh_from_db()
+
+    change = result["change"]
+    assert change["is_noise"] is True and change["onset"] is None
+    assert [round(s["mean"], 1) for s in change["segments"]] == [26.6, 15.6]
+    assert change["p"] == pytest.approx(0.089, abs=1e-3)
+    assert change["among"]["topics"] == 14 and change["among"]["q"] > 0.5
+    assert result["family"] == "noise" and result["cause_event_id"] is None
+    assert result["verdict"]["headline"] == "Not a real change"
+    assert result["verdict"]["sentence"].endswith(
+        "went from 27% (79 sessions) to 16% (90 sessions). Set beside the changes "
+        "of the 13 other topics tested with it, a gap this size is within what "
+        "chance gives."
+    )
+    # Its odds by itself would read as a real change.
+    assert result["odds"] is None
+    assert result["decompose"]["split"]["delta"] == pytest.approx(-11.03, abs=0.01)
+    assert row.truth_status == "unknown"
+    # What changed does not count it as a number that moved.
+    assert lookup.moved_numbers(observe_project, now) == 0
+
+
+def test_the_same_fall_alone_is_a_change(
+    auth_client, observe_project, subject, monkeypatch
+):
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    _seeded(observe_project, subject, now, [(10, 79, 21), (3, 90, 14)])
+    assert _on_the_page(observe_project, subject, now, 7)["significant"] is True
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch)
+
+    assert result["change"]["onset"]["delta"] == pytest.approx(-11.03, abs=0.01)
+    assert result["change"]["among"]["topics"] == 1
+    assert result["family"] is None
+
+
+def test_a_fall_saved_before_it_was_judged_among_the_topics_is_judged_again(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """An explanation that called the fall a change by itself: the next check
+    reads it as the list does, once, and keeps what it measured."""
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    fell = [(10, 79, 21), (3, 90, 14)]
+    _seeded(observe_project, subject, now, fell, lambda at: str(at.minute % 2))
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    saved, _ = _explained(row, monkeypatch)
+    explanations.save(str(row.pk))
+    del saved["change"]["among"]
+    rows = WhyExplanation._base_manager.filter(pk=row.pk)
+    rows.update(result=saved)
+    row.refresh_from_db()
+    assert lookup.moved_numbers(observe_project, now) == 1
+    _beside(observe_project, now)
+
+    assert explanations.recheck(row) == "unknown"
+
+    row.refresh_from_db()
+    result = row.result
+    assert (row.truth_status, result["family"]) == ("unknown", "noise")
+    assert result["change"]["onset"] is None
+    assert result["change"]["segments"] == saved["change"]["segments"]
+    assert "within what chance gives" in result["verdict"]["sentence"]
+    assert result["decompose"] == saved["decompose"]
+    assert "change_journey" not in result
+    assert lookup.moved_numbers(observe_project, now) == 0
+
+    # Once: the next check does not ask again.
+    judged = []
+    monkeypatch.setattr(topic_series, "judged", lambda *args: judged.append(args) or {})
+    assert explanations.recheck(row) == "unknown"
+    assert judged == []
+
+
+def test_a_real_fall_saved_before_keeps_what_it_said(
+    auth_client, observe_project, subject, monkeypatch
+):
+    now = timezone.now().replace(minute=0, second=0, microsecond=0)
+    _seeded(observe_project, subject, now, [(10, 80, 72), (3, 80, 24)])
+    _beside(observe_project, now)
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    saved, _ = _explained(row, monkeypatch)
+    explanations.save(str(row.pk))
+    assert saved["change"]["among"]["topics"] == 14
+    del saved["change"]["among"]
+    WhyExplanation._base_manager.filter(pk=row.pk).update(result=saved)
+    row.refresh_from_db()
+
+    assert explanations.judge_again(row, now) is False
+
+    row.refresh_from_db()
+    assert row.result["change"].pop("among")["q"] < 0.01
+    assert row.result == saved
 
 
 def test_a_steady_topic_still_names_a_change_inside_its_days(

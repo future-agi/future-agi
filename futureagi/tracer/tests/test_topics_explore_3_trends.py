@@ -80,16 +80,20 @@ def test_the_buckets_are_24_hours_back_from_the_window_end():
     assert labels[-1] == date(2026, 12, 9)
 
 
-def test_trend_kind_uses_five_percent_and_the_poisson_floor():
+def test_trend_kind_is_the_topics_lists_rule():
     assert trend_kind(10, 0) == "new"
-    # +40% and +400 ≥ max(20, 2·√1000 ≈ 63): growing.
-    assert trend_kind(1400, 1000) == "grow"
-    # +5% but only +50 < 63: steady.
-    assert trend_kind(1050, 1000) == "steady"
-    # Below 20 sessions either way stays steady even at +50%.
-    assert trend_kind(15, 10) == "steady"
+    # 30% either way, on 30 sessions or more last week.
+    assert trend_kind(1300, 1000) == "grow"
+    assert trend_kind(1290, 1000) == "steady"
     assert trend_kind(700, 1000) == "fade"
-    assert trend_kind(980, 1000) == "steady"
+    assert trend_kind(710, 1000) == "steady"
+    assert trend_kind(60, 29) == "few"
+    assert trend_kind(18, 0, False) == "few"
+    # Against every session of the two weeks.
+    assert trend_kind(1900, 1000, units=(1650, 1000)) == "steady"
+    assert trend_kind(1000, 1000, units=(1650, 1000)) == "fade"
+    # More than in the part of last week that is held is no growth.
+    assert trend_kind(1300, 1000, whole=False) == "steady"
 
 
 def test_shape_orders_new_grow_fade_steady_then_size_of_change():
@@ -117,7 +121,13 @@ def test_shape_orders_new_grow_fade_steady_then_size_of_change():
     grow = out["items"][1]
     assert grow["this_week"] == 1400 and grow["last_week"] == 1000
     assert grow["pct_change"] == pytest.approx(0.4)
-    assert out["extra"]["counts"] == {"new": 1, "growing": 1, "fading": 1, "steady": 2}
+    assert out["extra"]["counts"] == {
+        "new": 1,
+        "growing": 1,
+        "fading": 1,
+        "steady": 2,
+        "too_few": 0,
+    }
     assert out["extra"]["row_lens"] == "want"
     assert len(out["extra"]["days"]) == 14
     assert out["scope_tag"] == (
@@ -162,6 +172,41 @@ def test_no_movement_says_every_topic_is_about_as_busy():
     )
     assert out["answer"]["text"] == "Every topic about as busy as last week"
     assert out["state"] == "weak"
+
+
+def test_topics_with_too_few_sessions_are_not_called_steady():
+    """With a filter: 0 to 18 sessions, and 14 to 20, say nothing."""
+
+    def shown(*weeks, **extra):
+        return shape_trends(
+            {f"t{i}": _daily(last, this) for i, (last, this) in enumerate(weeks)},
+            _topics(*(f"Topic {i}" for i in range(len(weeks)))),
+            DAYS,
+            "want",
+            "What users want",
+            # Seen before the week, so none is new.
+            new_since=None,
+            **extra,
+        )
+
+    out = shown((1, 18), (14, 20))
+    assert [i["kind"] for i in out["items"]] == ["few", "few"]
+    assert out["answer"]["text"] == (
+        "Too few sessions to judge: every topic had under 30 last week"
+    )
+    assert out["extra"]["counts"]["too_few"] == 2
+    assert out["scope_tag"].endswith("0 steady · 2 too few to judge")
+    assert out["state"] == "weak"
+
+    held = shown((14, 20), (40, 45), many="runs")
+    assert held["answer"]["text"] == (
+        "1 topic about as busy as last week · 1 with too few runs to judge"
+    )
+    together = shown((14, 20), (40, 66), units=(660, 400))
+    assert together["answer"]["text"] == (
+        "No topic moved more than the rest · 1 with too few sessions to judge"
+        " · all sessions +65%"
+    )
 
 
 def test_no_volume_cannot_draw():
@@ -483,6 +528,13 @@ def test_a_filter_is_read_over_the_week_before_too(observe_project, monkeypatch)
             f = _fact(project, uuid.uuid4(), END - timedelta(days=days_ago))
             _assign(project, "want", f, refund)
             if i < n:
+                kept[name].append(f.unit_id)
+        # The filters' other sessions, as many in both weeks: Refund status
+        # grew against those, not against the ones the filters leave out.
+        for i in range(90):
+            f = _fact(project, uuid.uuid4(), END - timedelta(days=days_ago))
+            _assign(project, "want", f, None)
+            if i < 60:
                 kept[name].append(f.unit_id)
     filters = [{"column_id": "country", "filter_config": {"filter_value": "China"}}]
     asked = []

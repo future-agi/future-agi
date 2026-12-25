@@ -1649,10 +1649,14 @@ describe("the map's days", () => {
   });
 
   it("compares with last week: rings, a Before row and what grew", () => {
-    view();
+    const [refunds, ...rest] = payload.clusters;
+    const grown = { ...refunds, flags: { grew: true } };
+    view({
+      model: semanticCloud({ ...payload, clusters: [grown, ...rest] }, 7),
+    });
     fireEvent.click(screen.getByLabelText("Compare"));
     expect(screen.getByText("Before")).toBeInTheDocument();
-    // Refunds: 12,480 this week against 50 last week.
+    // Refunds: 12,480 this week against 50 last week, more than the rest.
     expect(
       screen.getByRole("button", {
         name: "Refunds, 12,480 sessions, Grew +24860%",

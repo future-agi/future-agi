@@ -20,6 +20,7 @@ import { useRecentChanges } from "./whatChanged";
 import { rescoreModel, rescoredResult } from "./whyRescore";
 import {
   causeHeadline,
+  chanceChangeOf,
   checkedFooter,
   confidenceLine,
   costFactorsModel,
@@ -148,6 +149,10 @@ export default function Hero({
   const recent = useRecentChanges(changesOf, { enabled: Boolean(changesOf) });
   const saved = explanation?.result;
   const result = saved ?? {};
+  // Two stretches of days with no real change between them: why it is not
+  // called one stands on the page, as the title still shows their numbers.
+  const sentence = verdictSentence(explanation);
+  const told = chanceChangeOf(saved) ? sentence : "";
   // How sure and the checks as a finished re-score proves them.
   const proved = rescoredResult(explanation) ?? result;
   const sure = confidenceLine(proved, sources);
@@ -206,7 +211,7 @@ export default function Hero({
             <Tooltip
               title={
                 <HowWeKnow
-                  sentence={verdictSentence(explanation)}
+                  sentence={told ? "" : sentence}
                   sure={sure}
                   points={points}
                   checks={checks}
@@ -225,6 +230,16 @@ export default function Hero({
               </IconButton>
             </Tooltip>
           </Stack>
+          {told && (
+            <Typography
+              variant="s1"
+              component="p"
+              data-testid="why-not-real"
+              sx={{ color: "text.secondary", mt: 0.5, maxWidth: 640 }}
+            >
+              {told}
+            </Typography>
+          )}
           {/* The strip is always at rest under the headline. */}
           <Box sx={{ mt: 1 }} data-testid="why-strip">
             <CheckedStrip

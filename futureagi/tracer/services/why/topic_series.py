@@ -298,21 +298,28 @@ def _reading(metric, value):
     return value * (100 if unit_of(metric) == "%" else 1)
 
 
+def _unit_ids(project, metric, side: dict) -> set[str] | None:
+    """The sessions the question's Topics filters keep in ``side``'s days
+    (``start`` to ``end``); None without filters."""
+    if not metric.get("topic_filters"):
+        return None
+    unit_ids: set[str] | None = scope.matching_unit_ids(
+        str(project.pk),
+        metric["unit"],
+        metric["topic_filters"],
+        (side["start"], side["end"]),
+        limit=MAX_FILTERED + 1,
+    )
+    if unit_ids is None or len(unit_ids) > MAX_FILTERED:
+        raise ValueError("Cannot resolve the full filtered topic for this window.")
+    return unit_ids
+
+
 def _facts(project, metric, start, end):
     # Use the same topic expansion (including merged topics and subtopics)
     # as the topic page. Restrict facts separately, even for imported data.
     window = (start, end)
-    unit_ids = None
-    if metric.get("topic_filters"):
-        unit_ids = scope.matching_unit_ids(
-            str(project.pk),
-            metric["unit"],
-            metric["topic_filters"],
-            window,
-            limit=MAX_FILTERED + 1,
-        )
-        if unit_ids is None or len(unit_ids) > MAX_FILTERED:
-            raise ValueError("Cannot resolve the full filtered topic for this window.")
+    unit_ids = _unit_ids(project, metric, {"start": start, "end": end})
     facts = store.facts(project, unit=metric["unit"], window=window, unit_ids=unit_ids)
     # One group of a group comparison (``groups.side_metric``): the sessions
     # whose attribute holds the group's value.
@@ -431,22 +438,82 @@ def level(project, metric, start, end) -> dict:
     return {"start": start, "end": end, "value": value, "n": count}
 
 
-def moved(metric, before: dict, after: dict) -> tuple[bool, float | None]:
-    """Whether the topic's page calls the gap between two ``level``s a change
-    (``topic_detail.significant``), and a rate's chance of it by the same
-    test, Fisher's. Any other measure has none."""
-    from tracer.services.topics import stats, topic_detail
+def judged(project, metric, before: dict, after: dict) -> dict:
+    """``{moved, p, among}``: whether the Topics list and the topic's page call
+    the gap between two ``level``s a change (``analytics.topic_rows``), a
+    rate's chance of it by itself (Fisher's test; any other measure has none),
+    and, for a rate that would pass by itself, ``among``: ``{q, topics}``, its
+    chance among the changes of all the topics the list tests at once, or of a
+    sub-topic's topic's others. Of fourteen topics that all held, one or two
+    show a gap that passes alone.
 
+    A number over every topic is no one of them: it is judged by itself, by
+    the topic page's floor (``topic_detail.significant``)."""
+    from tracer.services.topics import analytics, stats, topic_detail
+
+    nothing: dict = {"moved": False, "p": None, "among": None}
     if before["value"] is None or after["value"] is None:
-        return False, None
+        return nothing
     unit = measures.unit_of(metric["id"])
-    scale = 100 if unit_of(metric) == "%" else 1
+    rate = unit_of(metric) == "%"
+    scale = 100 if rate else 1
     now, was = after["value"] / scale, before["value"] / scale
-    found = topic_detail.significant(unit, now, was, after["n"], before["n"])
-    if scale == 1:
-        return found, None
-    hits = [round(rate * side["n"]) for rate, side in ((now, after), (was, before))]
-    return found, stats.fisher_p(hits[0], after["n"], hits[1], before["n"])
+    n1, n0 = after["n"], before["n"]
+    if not rate:
+        if is_all_topics(metric):
+            told = topic_detail.significant(unit, now, was, n1, n0)
+        else:
+            enough = min(n1, n0) >= analytics.MIN_N
+            told = enough and bool(was) and _moved_by(now, was) >= analytics.REL_CHANGE
+        return {**nothing, "moved": bool(told)}
+    k1, k0 = round(now * n1), round(was * n0)
+    p = stats.fisher_p(k1, n1, k0, n0)
+    if is_all_topics(metric):
+        return {
+            **nothing,
+            "moved": topic_detail.significant(unit, now, was, n1, n0),
+            "p": p,
+        }
+
+    def told_at(chance: float) -> bool:
+        return stats.significant_rate_change(
+            k1, n1, k0, n0, min_points=analytics.RATE_POINTS, q=chance
+        )
+
+    if not told_at(p):
+        return {**nothing, "p": p}
+    among = _among(project, metric, before, after)
+    moved = told_at(among["q"]) if among else True
+    return {"moved": moved, "p": p, "among": among}
+
+
+def _moved_by(now: float, was: float) -> float:
+    return abs(now - was) / abs(was)
+
+
+def _among(project, metric, before: dict, after: dict) -> dict | None:
+    """``{q, topics}`` of the topic's change among those of all topics of its
+    grouping between the same two stretches of days, or, of a sub-topic, of
+    its topic's (``analytics.listed_q``); None when the topic is none of
+    them."""
+    from tracer.services.topics import analytics
+
+    topic_id = str(metric["topic_id"])
+    parent = (
+        Topic.no_workspace_objects.filter(project_id=project.pk, id=topic_id)
+        .values_list("parent_id", flat=True)
+        .first()
+    )
+    spans = [
+        ((side["start"], side["end"]), _unit_ids(project, metric, side))
+        for side in (after, before)
+    ]
+    measure_id = analytics.resolved_measure(project, metric["id"], spans[0][0])
+    listed = analytics.listed_q(
+        project, metric["lens"], measure_id, *spans, parent=parent
+    )
+    q = listed.get(topic_id)
+    return None if q is None else {"q": q, "topics": len(listed)}
 
 
 def _groups(project, metric, start, end, key, between=None):

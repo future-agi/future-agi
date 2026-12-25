@@ -48,6 +48,7 @@ from tracer.services.topics import (
     analytics,
     first_seen,
     freshness,
+    growth,
     hour_counts,
     measures,
     pg_memory,
@@ -281,6 +282,11 @@ def load_topic(project, topic_id: str):
 
 def load_seen(project, row_lens: str, topic_ids) -> first_seen.Seen:
     return first_seen.read(project, row_lens, topic_ids)
+
+
+def all_units(project, unit: str, window, unit_ids) -> int:
+    """How many units the window holds, in a topic or not."""
+    return int(analytics.unit_counts(project, unit, window, unit_ids)["_units"] or 0)
 
 
 def project_value(project, config, window, unit_ids, measure_id) -> float | None:
@@ -727,12 +733,16 @@ def answer_for(
     unit: str,
     hib: bool,
     unit_many: str = "sessions",
-    growth: bool = True,
+    whole: bool = True,
+    volume: str = growth.STEADY,
+    all_words: str = "",
 ) -> dict:
     """The one-line answer (explore.js:718-737). ``steps`` are the named
     step items; ``start`` and ``end`` are the anchors in their item units.
-    ``growth``: whether more units than before are growth
-    (``first_seen.Seen.tells_growth``); else the two counts are named alone."""
+    For the units counted: ``whole``, whether more than before are growth
+    (``first_seen.Seen.tells_growth``), else the two counts are named alone;
+    ``volume``, whether the topic grew or is fading (``growth.kind``), which
+    gives the tone; ``all_words``, what all units did meanwhile."""
     named = sorted(
         [s for s in steps if not s.get("np")], key=lambda s: -abs(s["value"])
     )
@@ -757,24 +767,31 @@ def answer_for(
         up = d >= 0
         top = max(named, key=lambda s: s["value"] if up else -s["value"], default=None)
         text = f"{start:,} → {end:,} {unit_many}"
-        if d > 0 and not growth:
+        if d > 0 and not whole:
             return {"text": text, "value": d, "tone": "neutral"}
         if start:
             change = round(d / start * 100)
-            text += f" ({'+' if change >= 0 else '−'}{abs(change)}%)"
+            words = f"{'+' if change >= 0 else '−'}{abs(change)}%"
+            text += f" ({words}, {all_words})" if all_words else f" ({words})"
         if top is not None and (top["value"] > 0 if up else top["value"] < 0):
             text += f" · most from {top['name']}"
-        tone = "neutral" if d == 0 else ("bad" if d > 0 else "good")
+        tone = "neutral"
+        if d > 0 and volume == growth.GROWN:
+            tone = "bad"
+        elif d < 0 and volume == growth.FADING:
+            tone = "good"
         return {"text": text, "value": d, "tone": tone}
 
     noun = re.sub(r"\s+rate$", "", label, flags=re.IGNORECASE)
-    t1 = named[0]["name"] if named else None
-    t2 = named[1]["name"] if len(named) > 1 else None
+    # Only a topic that moved the number the way it went is named beside it:
+    # one that went the other way held it back.
+    drove = [s for s in named if d * s["value"] > 0]
+    t1 = drove[0]["name"] if drove else None
+    t2 = drove[1]["name"] if len(drove) > 1 else None
     if t1 and t2 and _words(f"{noun} {t1} {t2}") > 8:
         t2 = None
     if d == 0:
-        text = f"{noun} · no change" + (f" · {t1}" if t1 else "")
-        return {"text": text, "value": 0.0, "tone": "neutral"}
+        return {"text": f"{noun} · no change", "value": 0.0, "tone": "neutral"}
     glyph = _delta_text(d, unit)
     if unit == "pct" and abs(d) * 100 < 1.5:
         text = f"{noun} {glyph} · barely moved" + (f" · {t1}" if t1 else "")
@@ -1070,6 +1087,7 @@ def _compute(
     note = None
     cw = None
     prev = None
+    whole, volume, meanwhile = True, growth.STEADY, ""
     if compare != "none":
         try:
             cw = analytics.compare_window(project, window, compare)
@@ -1127,6 +1145,20 @@ def _compute(
         if cw and scale < 1:
             cw = analytics._held_scale(project, config, cw, window)
             scale = cw["scale"]
+        # Whether the topic grew, as its page says it: against all units.
+        whole = load_seen(project, row_lens, [tid]).tells_growth(cw or {})
+        units = all_units(project, unit, window, unit_ids)
+        units_before = all_units(project, unit, prior_window, prior_ids)
+        volume = growth.kind(
+            sum(r.get("n") or 0 for r in now),
+            sum(p.get("n") or 0 for p in prev),
+            units,
+            units_before,
+            whole=whole,
+        )
+        meanwhile = growth.all_words(
+            growth.all_change(units, units_before * scale), many
+        )
         if scale != 1:
             prev = [{**p, "n": round((p.get("n") or 0) * scale)} for p in prev]
         res, mode = count_steps(now, prev), "count"
@@ -1204,8 +1236,9 @@ def _compute(
         unit="count" if count_mode else meta["unit"],
         hib=False if count_mode else hib,
         unit_many=many,
-        growth=not count_mode
-        or load_seen(project, row_lens, [tid]).tells_growth(cw or {}),
+        whole=whole,
+        volume=volume,
+        all_words=meanwhile,
     )
     compare_range = None
     if cw and mode in ("compare", "count") and cw.get("start") and cw.get("end"):

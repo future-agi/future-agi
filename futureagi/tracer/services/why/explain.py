@@ -1220,15 +1220,17 @@ def _quiet(at, delta, later, unread, missing, partly=(), stretch=None) -> str:
 
 # The sessions a side of two compared stretches needs before a gap between
 # them is read as a change, and the least a rate has to move to be one: the
-# topic page's own floor (``topic_detail.MIN_N``, ``RATE_POINTS``).
+# Topics list's own floor (``analytics.MIN_N``, ``RATE_POINTS``).
 STRETCH_MIN = 30
-STRETCH_POINTS = 3
+STRETCH_POINTS = 5
 TOO_FEW_TO_TELL = "Too few to tell"
 
 
-def _stretch_noise(metric, segments, unit, p, units) -> tuple[str, str]:
+def _stretch_noise(metric, segments, unit, p, units, among=None) -> tuple[str, str]:
     """The headline and sentence of two compared stretches whose gap is no
-    change: both levels with their sessions, and why it is not called one."""
+    change: both levels with their sessions, and why it is not called one.
+    ``among`` (``topic_series.judged``) when it would pass by itself, and
+    does not among the changes of the topics tested with it."""
     name = f"{metric[:1].upper()}{metric[1:]}"
     if len(segments) < 2:
         return TOO_FEW_TO_TELL, (
@@ -1247,7 +1249,14 @@ def _stretch_noise(metric, segments, unit, p, units) -> tuple[str, str]:
             "like this can be chance."
         )
     small = abs(after["mean"] - before["mean"]) < STRETCH_POINTS
-    if p is None or (unit == "%" and small):
+    if among:
+        others = int(among["topics"]) - 1
+        one = "topic" if others == 1 else "topics"
+        why = (
+            f"Set beside the changes of the {others} other {one} tested with it, "
+            "a gap this size is within what chance gives."
+        )
+    elif p is None or (unit == "%" and small):
         why = "That is too small a move to call a change."
     else:
         why = f"A gap this size comes up by chance about {odds(p)} times."
@@ -1874,8 +1883,8 @@ def explain(
         )
     if noise and stretch:
         # Read by the two levels and their sessions, not by a normal range.
-        p = change.get("p")
-        headline, sentence = _stretch_noise(metric, segments, unit, p, units)
+        p, among = change.get("p"), change.get("among")
+        headline, sentence = _stretch_noise(metric, segments, unit, p, units, among)
         verdict.update(headline=headline, sentence=sentence)
         few = headline == TOO_FEW_TO_TELL
         checks[0].update(
@@ -1883,7 +1892,8 @@ def explain(
             state=NOT_APPLICABLE if few else FAIL,
             text=sentence,
         )
-        chance = None if few else _chance(p)
+        # The odds of a gap that passes by itself would read as a real one.
+        chance = None if few or among else _chance(p)
         family = None if few else family
     elif noise and change.get("thin"):
         sentence = _too_thin(metric, bucket)

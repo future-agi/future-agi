@@ -319,8 +319,9 @@ Frame.propTypes = {
 };
 
 // How sure, as a chip, "Replayed" once a replay of the same conversations
-// confirmed the cause, then the run's state, or whether the change has held
-// and when the numbers are from, as small text. The row is a link, so
+// confirmed the cause, then the run's state, that its topic is no longer in
+// the project, or whether the change has held and when the numbers are from,
+// as small text. The row is a link, so
 // nothing here has a tooltip of its own: the visible text is its name.
 function RowEnd({ row, replayed = false, snapshot = null }) {
   const chip = rowChip(row, snapshot);
@@ -357,6 +358,16 @@ function RowEnd({ row, replayed = false, snapshot = null }) {
       )}
       {badge && (
         <StatusBadge status={badge.status} label={badge.label} variant="dot" />
+      )}
+      {row.topic_gone && (
+        <Typography
+          variant="s3"
+          noWrap
+          data-testid="why-row-topic-gone"
+          sx={{ color: "text.secondary" }}
+        >
+          Topic removed
+        </Typography>
       )}
       {truth?.key === "recovered" && (
         <StatusBadge

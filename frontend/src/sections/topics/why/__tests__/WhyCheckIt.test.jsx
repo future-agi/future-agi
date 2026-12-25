@@ -147,7 +147,7 @@ describe("Check it", () => {
     state.query = loaded(unchecked());
     renderPage();
     fireEvent.click(
-      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+      screen.getByRole("button", { name: "Model & provider, Possible" }),
     );
     const popover = screen.getByTestId("why-chip-popover");
     const button = within(popover).getByRole("button", { name: "Check it" });
@@ -176,7 +176,7 @@ describe("Check it", () => {
     state.query = loaded(unchecked());
     renderPage();
     fireEvent.click(
-      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+      screen.getByRole("button", { name: "Model & provider, Possible" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Check it" }));
     await waitFor(() =>

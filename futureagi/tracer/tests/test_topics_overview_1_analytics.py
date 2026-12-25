@@ -163,9 +163,12 @@ def test_compare_previous_30_days_is_the_30_days_before(observe_project, window_
 def test_grew_is_read_per_day_against_a_longer_compare(observe_project):
     live(observe_project)
     owner = topic(observe_project, "Refunds", first_seen_at=NOW - timedelta(days=60))
-    # 40 this week; 121 over the 30 days before: 28 a week, so +42%: grew.
-    many(observe_project, owner, 40, 40)
+    # 60 this week; 121 over the 30 days before: 28 a week, so twice as many.
+    # All sessions rose from 86 a week to 118, 36%: it grew against those.
+    many(observe_project, owner, 60, 60)
     many(observe_project, owner, 120, 120, started_at=NOW - timedelta(days=20))
+    many(observe_project, None, 58, 58)
+    many(observe_project, None, 249, 249, started_at=NOW - timedelta(days=20))
     # The 30 days hold data from their first day: a full baseline, scaled by
     # its 30 days (one that held fewer days is scaled by those instead).
     fact(observe_project, owner, started_at=NOW - timedelta(days=36, hours=12))

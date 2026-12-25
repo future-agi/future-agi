@@ -877,7 +877,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Earlier versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Not checked: refund_lookup slower, Nov 25, not checked.",
+      "Earlier versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Possible: refund_lookup slower, Nov 25.",
     );
   });
 

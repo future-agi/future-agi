@@ -1686,6 +1686,72 @@ def test_the_list_and_detail_say_when_an_explanation_was_saved(
 
 
 @pytest.mark.django_db
+def test_the_list_and_detail_say_when_the_topic_is_no_longer_there(
+    auth_client, observe_project, licensed
+):
+    """An erased or removed topic has no page to open, nor has one a change
+    of the snapshot names; a hidden one still has its own."""
+    from tracer.models.topics import Topic, TopicStatus
+    from tracer.tests._topics import topic
+
+    erased = topic(observe_project, "Erased")
+    removed = topic(observe_project, "Removed")
+    removed.status, removed.origin_ref = TopicStatus.HIDDEN, {"removed": True}
+    removed.save()
+    hidden = topic(observe_project, "Hidden")
+    hidden.status = TopicStatus.HIDDEN
+    hidden.save()
+
+    def explained(one):
+        metric = {
+            "type": "topic_measure",
+            "id": "resolution_rate",
+            "topic_id": str(one.pk),
+            "lens": one.lens,
+            "name": one.name,
+        }
+        named = [
+            {
+                "id": f"traffic:{t.pk}",
+                "kind": "traffic",
+                "diff": {"topic_id": str(t.pk)},
+            }
+            for t in (erased, hidden)
+        ]
+        row = _explanation(
+            observe_project,
+            status=COMPLETED,
+            result={"verdict": {"headline": HEADLINE}, "events": named},
+            snapshot_at=END,
+        )
+        asked = explanations.request_for(metric, one.name, T0, END, "day")
+        WhyExplanation._base_manager.filter(pk=row.pk).update(request=asked)
+        return row
+
+    rows = {one.name: explained(one) for one in (erased, removed, hidden)}
+    other = _explanation(observe_project, status=COMPLETED, snapshot_at=END)
+    Topic._base_manager.filter(pk=erased.pk).delete()
+
+    listed = auth_client.get(EXPLANATIONS, {"project_id": str(observe_project.id)})
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    said = {
+        row["id"]: row["topic_gone"] for row in listed.json()["result"]["explanations"]
+    }
+    assert said == {
+        str(rows["Erased"].id): True,
+        str(rows["Removed"].id): True,
+        str(rows["Hidden"].id): False,
+        str(other.id): False,
+    }
+    detail = auth_client.get(f"{EXPLANATIONS}{rows['Erased'].id}/").json()["result"]
+    assert detail["topic_gone"] is True
+    detail = auth_client.get(f"{EXPLANATIONS}{rows['Hidden'].id}/").json()["result"]
+    assert detail["topic_gone"] is False
+    named = [event["diff"]["topic_id"] for event in detail["result"]["events"]]
+    assert named == [None, str(hidden.pk)]
+
+
+@pytest.mark.django_db
 def test_explanations_keep_to_the_callers_projects(
     auth_client, observe_project, organization, user, licensed
 ):

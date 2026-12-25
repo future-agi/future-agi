@@ -158,6 +158,10 @@ MARKER_SIDE = timedelta(days=21)
 SAME_WEEKDAY = "same_weekday_4w"
 BEFORE_AFTER = "before_after"
 BASELINE = "baseline"
+# Where a change between two stretches of a topic's days keeps what it is
+# among the topics' changes (``topic_series.judged``): there from the first
+# time it is judged so, None when it is judged by itself.
+AMONG = "among"
 
 logger = structlog.get_logger(__name__)
 
@@ -705,22 +709,30 @@ def _compared_sides(explanation):
 def _topic_change(explanation, metric, sides, closed) -> dict:
     """The change between the two stretches ``sides`` over a topic's
     sessions: each one's level over all of them, the change the topic's page
-    shows, and whether that page calls it one."""
+    shows, and whether that page and the Topics list call it one
+    (``topic_series.judged``). ``among`` is what the change is among those of
+    the topics tested with it, None for one judged by itself."""
     topic = _topic_metric(explanation, metric)
     before, after = (
         topic_series.level(explanation.project, topic, *side) for side in sides
     )
-    moved, p = topic_series.moved(topic, before, after)
+    found = topic_series.judged(explanation.project, topic, before, after)
     timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
-    found: dict = change_points.level_split(
+    change: dict = change_points.level_split(
         timed,
         before,
         after,
-        moved=moved,
-        p=p,
+        moved=found["moved"],
+        p=found["p"],
         fewest=_fewest(topic_series.unit_of(topic)),
     )
-    return found
+    return {**change, AMONG: found["among"]}
+
+
+def _by_chance(change: dict) -> bool:
+    """Whether the gap would pass by itself and is only within what chance
+    gives among the topics' changes. Its split still reads, in grey."""
+    return bool(change.get("is_noise") and change.get(AMONG))
 
 
 def _fewest(unit: str) -> int:
@@ -1468,8 +1480,13 @@ def compare_candidates(explanation_id: str) -> None:
             compare_skipped=skipped,
             compare_reason=reason,
             not_compared=left_out,
+            # Of two stretches of days, over all of both, as the headline.
             topic_evidence=topic_series.evidence(
-                explanation.project, topic, start, min(end, as_of), between
+                explanation.project,
+                topic,
+                start,
+                end if sides is not None else min(end, as_of),
+                between,
             ),
         )
         return
@@ -1625,7 +1642,7 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
     empty = {"segment_key": None, "split": None}
     if metric.get("run_id"):
         return {**empty, "reason": SCOPE_NOT_SUPPORTED}
-    if onset is None:
+    if onset is None and not _by_chance(change):
         return {**empty, "reason": NO_CHANGE}
     if not topic_compare.supported(metric):
         return {**empty, "reason": METRIC_NOT_SUPPORTED}
@@ -1633,10 +1650,11 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
     as_of = (explanation.result.get("series") or {}).get("as_of")
     if as_of:
         end = min(end, _at(as_of))
-    before, after = split_windows(change, onset, start, end, bucket)
-    sides = _compared_sides(explanation)
-    if sides is not None:
-        before = sides[0]
+    # Two stretches of days are split whole, the day still filling included, as
+    # the headline reads them (``_topic_change``): one period, one total.
+    before, after = _compared_sides(explanation) or split_windows(
+        change, onset, start, end, bucket
+    )
     found = _events_back(explanation.result.get("events") or [])
     compared = explanation.result.get("comparisons") or {}
     skip: set[str] = set()
@@ -2426,6 +2444,63 @@ def judge(
     return RECOVERED, lanes.utc(closed[first]["t"])
 
 
+def judge_again(explanation: WhyExplanation, now: datetime) -> bool:
+    """Judges a saved change between two stretches of a topic's days as the
+    Topics list and the topic's page judge it (``topic_series.judged``), once:
+    an explanation saved before runs did so judged it by itself. Its levels,
+    split and comparisons stay as saved. Where the list calls the change none,
+    the answer is decided again from them, as a run decides it now. Returns
+    whether that is so. Written through the base manager, as ``relane`` writes
+    a lane read again."""
+    result = dict(explanation.result or {})
+    change = result.get("change") or {}
+    kept = _change_back(change)
+    segments = kept["segments"]
+    if AMONG in change or _onset(kept) is None or _compared_sides(explanation) is None:
+        return False
+    if len(segments) != 2 or not all("n" in segment for segment in segments):
+        return False
+    before, after = (
+        {
+            "start": segment["start"],
+            # A segment ends a second before the next one starts.
+            "end": segment["end"] + timedelta(seconds=1),
+            "value": segment["mean"],
+            "n": segment["n"],
+        }
+        for segment in segments
+    )
+    topic = _topic_metric(explanation, explanation.request["metric"])
+    try:
+        found = topic_series.judged(explanation.project, topic, before, after)
+    except ValueError:
+        # A filtered topic whose sessions could not all be resolved.
+        return False
+    fresh = {**result, "change": {**change, AMONG: found["among"]}}
+    fields: dict[str, Any] = {}
+    if not found["moved"]:
+        fresh["change"].update(
+            onset=None, is_noise=True, normal_band=change_points.NO_BAND, p=found["p"]
+        )
+        fresh.pop("change_journey", None)
+        fresh.update(_explained(explanation, fresh))
+        fields = {
+            "truth_status": UNKNOWN,
+            "truth_checked_at": now,
+            "recovered_at": None,
+            "recovery_evidence": None,
+            "updated_at": now,
+        }
+    fresh = plain(fresh)
+    WhyExplanation._base_manager.filter(pk=explanation.pk, status=COMPLETED).update(
+        result=fresh, **fields
+    )
+    explanation.result = fresh
+    for name, value in fields.items():
+        setattr(explanation, name, value)
+    return not found["moved"]
+
+
 def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     """Recomputes whether a completed explanation's change still holds, from
     the series since its onset (at most TRUTH_WINDOW of it), and writes the
@@ -2451,6 +2526,9 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     if groups.is_groups(explanation.request):
         # A gap between two groups has no onset to recover from.
         return str(explanation.truth_status)
+    if judge_again(explanation, now):
+        # No longer called a change: there is nothing to recover from.
+        return UNKNOWN
     _, _, bucket = _window(explanation)
     onset = _onset(_change_back(explanation.result.get("change") or {}))
     points: list[dict] = []

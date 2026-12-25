@@ -28,13 +28,16 @@ export default function TopicEvidence({ explanation }) {
   const cohort =
     scoped && state?.scopeId === explanation.id ? state?.cohort : null;
   const selection = useLiveCohort(explanation.project_id, cohort);
+  // An erased or removed topic has no page: nothing here opens it.
+  const gone = explanation.topic_gone === true;
   const mayOpen =
-    !scoped ||
-    Boolean(
-      cohort &&
-        !selection.missing &&
-        selection.filters.length === explanation.request.scope.filter_count,
-    );
+    !gone &&
+    (!scoped ||
+      Boolean(
+        cohort &&
+          !selection.missing &&
+          selection.filters.length === explanation.request.scope.filter_count,
+      ));
   const metric = explanation.request?.metric;
   // A number over every topic has no one fix plan: the button says to pick
   // a topic first (whypage.js:848-852). This page's Scope is fixed for a
@@ -145,8 +148,9 @@ export default function TopicEvidence({ explanation }) {
           </Button>
         ) : (
           <Typography variant="s1" color="text.secondary">
-            Reapply the original filters in Topics to open the selected
-            conversations.
+            {gone
+              ? "This topic is no longer in the project."
+              : "Reapply the original filters in Topics to open the selected conversations."}
           </Typography>
         )}
         {exportable && (

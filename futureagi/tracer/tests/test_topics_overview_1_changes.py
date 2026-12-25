@@ -146,6 +146,13 @@ def many(
     ]
 
 
+def as_many_others(project, n=100):
+    """``n`` sessions in no topic, this week and the week before: what a topic
+    grew against."""
+    for started_at in (THIS_WEEK, LAST_WEEK):
+        many(project, None, n, n, started_at=started_at)
+
+
 def also_in(project, facts, lens, owner):
     for made in facts:
         store.assign(
@@ -761,6 +768,7 @@ def test_a_count_story_leads_though_its_rate_fell(observe_project):
     broke = topic(observe_project, "Said done, tool failed", lens="short")
     many(observe_project, broke, 100, 50, lens="short")
     many(observe_project, broke, 40, 4, lens="short", started_at=LAST_WEEK)
+    as_many_others(observe_project)
     weeks_ago(observe_project, broke, lens="short")
     result = cards(observe_project, lens="short")
     first = result["cards"][0]
@@ -775,6 +783,7 @@ def test_a_count_drop_on_falls_short(observe_project):
     broke = topic(observe_project, "Said done, tool failed", lens="short")
     many(observe_project, broke, 100, 0, lens="short")
     many(observe_project, broke, 40, 0, lens="short", started_at=LAST_WEEK)
+    as_many_others(observe_project)
     weeks_ago(observe_project, broke, lens="short")
     first = cards(observe_project, lens="short")["cards"][0]
     assert first["kind"] == "regression"
@@ -804,6 +813,8 @@ def test_the_custom_lens_generator(observe_project):
     also_in(observe_project, peaked, "want", billing)
     many(observe_project, grew, 60, 60, lens="reason")
     many(observe_project, grew, 40, 40, lens="reason", started_at=LAST_WEEK)
+    # As many sessions in all as this week: Bigger grew against them.
+    many(observe_project, None, 60, 60, lens="reason", started_at=LAST_WEEK)
 
     result = cards(observe_project, lens="reason")
     kinds = [card["kind"] for card in result["cards"]]

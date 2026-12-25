@@ -31,10 +31,12 @@ marker list, answer 404 while the explainer is off for the organization
 """
 
 import math
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from hashlib import sha256
 from typing import NamedTuple
+from uuid import UUID
 
 import structlog
 from django.core.cache import cache
@@ -1382,8 +1384,40 @@ def _read_result(explanation: WhyExplanation) -> dict:
     return {**result, **explanations._no_data(result)}
 
 
-def _summary(explanation: WhyExplanation) -> dict:
-    """What a list row shows; the snapshot's numbers only once completed."""
+def _topic_id(value) -> str:
+    """A topic's id as it is saved, or "" for a value that is none."""
+    try:
+        return str(UUID(str(value)))
+    except ValueError:
+        return ""
+
+
+def _topic_of(explanation: WhyExplanation) -> str:
+    """The id of the topic the number is of, or "": any other number, and a
+    report sample's topic, which lives in its run."""
+    metric = (explanation.request or {}).get("metric") or {}
+    if metric.get("type") != topic_series.TYPE or metric.get("run_id"):
+        return ""
+    return _topic_id(metric.get("topic_id"))
+
+
+def _topics_gone(project_id, topic_ids) -> set[str]:
+    """Those of ``topic_ids`` that are no longer in the project: erased, or
+    removed. Their page answers "Topic not found", so nothing links to it."""
+    asked = {topic_id for topic_id in topic_ids if topic_id}
+    if not asked:
+        return set()
+    from tracer.models.topics import Topic
+    from tracer.views.topics.topic import _removed
+
+    found = Topic.no_workspace_objects.filter(project_id=project_id, id__in=asked)
+    kept = found.only("id", "status", "origin_ref")
+    return asked - {str(topic.pk) for topic in kept if not _removed(topic)}
+
+
+def _summary(explanation: WhyExplanation, gone: Collection[str] = ()) -> dict:
+    """What a list row shows; the snapshot's numbers only once completed.
+    ``gone`` is ``_topics_gone``."""
     asked = explanation.request or {}
     result = _read_result(explanation) if explanation.status == COMPLETED else {}
     verdict = result.get("verdict") or {}
@@ -1404,6 +1438,7 @@ def _summary(explanation: WhyExplanation) -> dict:
         "snapshot_at": explanation.snapshot_at,
         "saved_at": explanation.saved_at,
         "created_at": explanation.created_at,
+        "topic_gone": _topic_of(explanation) in gone,
     }
 
 
@@ -1416,9 +1451,26 @@ def _without_answer(summary: dict) -> dict:
     return {**summary, "metric": metric, "label": "", "headline": None}
 
 
-def _served(result: dict) -> dict:
+def _event_topics(result: dict) -> list[str]:
+    """The topics the snapshot's changes name (a new kind of request)."""
+    found = [event for event in result.get("events") or [] if _is_dict(event)]
+    diffs = [event.get("diff") for event in found]
+    return [_topic_id(diff.get("topic_id")) for diff in diffs if _is_dict(diff)]
+
+
+def _served(result: dict, gone: Collection[str] = ()) -> dict:
     """A saved snapshot as the API serves it: its example pair without when
-    the pair's runs arrived, which only source retention reads."""
+    the pair's runs arrived, which only source retention reads, and a change
+    that names a topic in ``gone`` without its id, which only opens its
+    page."""
+    if gone and result.get("events"):
+        events_shown = []
+        for event in result["events"]:
+            diff = event.get("diff") if isinstance(event, dict) else None
+            if isinstance(diff, dict) and _topic_id(diff.get("topic_id")) in gone:
+                event = {**event, "diff": {**diff, "topic_id": None}}
+            events_shown.append(event)
+        result = {**result, "events": events_shown}
     behaviour = result.get("behaviour")
     summary = behaviour.get("summary") if isinstance(behaviour, dict) else None
     if not isinstance(behaviour, dict) or not isinstance(summary, dict):
@@ -1437,11 +1489,15 @@ def _detail(explanation: WhyExplanation) -> dict:
         # The worker needs the exact selection for later checks. Project
         # viewers only receive its size, never user-entered filter values.
         asked = {**asked, "scope": {**scope, "filter_count": len(filters)}}
+    result = _read_result(explanation) if done else {}
+    gone = _topics_gone(
+        explanation.project_id, [_topic_of(explanation), *_event_topics(result)]
+    )
     return {
-        **_summary(explanation),
+        **_summary(explanation, gone),
         "progress": progress,
         "request": asked,
-        "result": _served(_read_result(explanation)) if done else {},
+        "result": _served(result, gone) if done else {},
         "error": explanation.error,
         "error_code": code,
     }
@@ -1747,6 +1803,9 @@ class WhyExplanationSummarySerializer(serializers.Serializer):
     # there.
     saved_at = serializers.DateTimeField(allow_null=True)
     created_at = serializers.DateTimeField()
+    # Whether the topic the number is of is no longer in the project, so it
+    # has no page to open. Read live, not part of the snapshot.
+    topic_gone = serializers.BooleanField()
 
 
 class WhyExplanationListResultSerializer(serializers.Serializer):
@@ -1876,8 +1935,11 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
         asks = [_explains_ask_answer(row) for row in rows]
         # One entitlement check, and only when an Ask answer is listed.
         hidden = any(asks) and not _instant_eval_allowed(project)
+        gone = _topics_gone(project.pk, [_topic_of(row) for row in rows])
         listed = [
-            _without_answer(_summary(row)) if hidden and ask else _summary(row)
+            _without_answer(_summary(row, gone))
+            if hidden and ask
+            else _summary(row, gone)
             for row, ask in zip(rows, asks, strict=True)
         ]
         return self._gm.success_response({"explanations": listed})

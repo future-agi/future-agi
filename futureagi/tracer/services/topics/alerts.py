@@ -8,7 +8,8 @@ existing senders. One monitor holds one condition:
     measure_below        topic_measure   a fraction (0.85 = 85%)
     measure_above        topic_measure   a fraction; fires on below → above
     measure_drop_points  topic_measure   fraction points (0.10 = 10 points)
-    volume_jump          topic_volume    a percent (50 = +50% in a day)
+    volume_jump          topic_volume    a percent (50 = +50% in a day; a
+                                         topic's against all units as well)
     new_topic            topic_new       0 (any new topic in the lens)
 
 ``monitor.metric`` holds the topic id ("" for a project-wide alert), and
@@ -38,6 +39,7 @@ from tracer.models.topics import (
     TopicReviewState,
     TopicStatus,
 )
+from tracer.services.topics import growth
 
 logger = structlog.get_logger(__name__)
 
@@ -279,6 +281,34 @@ def unit_count(project, topic_id: str | None, lens: str, window) -> int:
     return count
 
 
+def day_growth(
+    project, topic_id: str | None, today: int, daily: float, windows
+) -> tuple[float, str]:
+    """``(percent, what all units did)``: how much a day's units are over the
+    ``daily`` average of the week before. A topic's counts only as far as it
+    also grew against all units (``growth.times``): a rise every topic shares
+    is not the topic's. The second is "all sessions +65%", or "". ``windows``
+    are the day and that week."""
+    own = (today - daily) / daily * 100
+    if topic_id is None:
+        return own, ""
+    config = TopicConfig.objects.filter(project_id=project.pk).first()
+    day, week = (all_units(project, config, window) for window in windows)
+    times = growth.times(today, daily, day, week / 7)
+    _, many = unit_words(project, config)
+    meanwhile = growth.all_words(growth.all_change(day, week / 7), many)
+    return own if times is None else min(own, (times - 1) * 100), meanwhile
+
+
+def all_units(project, config, window) -> int:
+    """Every unit in ``window``, in a topic or not."""
+    from tracer.services.topics import store
+
+    unit = getattr(config, "unit", None) or "sessions"
+    count: int = store.facts(project, unit=unit, window=window).count()
+    return count
+
+
 def current_reading(
     project, topic_id: str | None, lens: str, measure_id: str, window
 ) -> tuple[float | None, int]:
@@ -355,7 +385,7 @@ def _live_value(monitor, kind, now) -> float | None:
         daily = unit_count(project, topic_id, lens, base) / 7
         if not daily:
             return None
-        return (today - daily) / daily * 100
+        return day_growth(project, topic_id, today, daily, (window, base))[0]
     if kind == "volume_below":
         return float(unit_count(project, topic_id, lens, window))
     return None
@@ -957,12 +987,17 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         daily = unit_count(project, topic_id, lens, base) / 7
         if daily < VOLUME_MIN_BASE:
             return None
-        growth = (today - daily) / daily * 100
-        if not growth > threshold:
+        own = (today - daily) / daily * 100
+        if not own > threshold:
             return None
+        # And against all units: a day busier for every topic sends nothing.
+        up, meanwhile = day_growth(project, topic_id, today, daily, (window, base))
+        if not up > threshold:
+            return None
+        beside = f", {meanwhile}" if meanwhile else ""
         message = (
-            f"{where}: {today:,} {many} in the last 24 hours, up {round(growth)}% "
-            f"on the daily average of the week before (alert above "
+            f"{where}: {today:,} {many} in the last 24 hours, up {round(own)}% "
+            f"on the daily average of the week before{beside} (alert above "
             f"{whole(threshold)}%).\n{link}"
         )
         return _fire(
@@ -970,7 +1005,7 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
             message,
             now=now,
             window_start=window_start,
-            value=growth,
+            value=up,
             threshold=threshold,
         )
 

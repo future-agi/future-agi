@@ -129,6 +129,29 @@ def test_a_move_is_answered_only_by_a_run_that_found_that_move(
     assert answer([held, rise], moved=None)["explanation_id"] == str(held.pk)
 
 
+def test_a_number_that_held_opens_no_run_that_found_it_moving(
+    monkeypatch, timed, window
+):
+    """The page calls the change none: a run over other days that found a fall
+    would open "Why did it drop?" from it. A comparison of two groups makes no
+    such claim, and still answers Why different?."""
+    metric = {"type": "topic_measure", "id": "resolution_rate"}
+    monkeypatch.setattr(lookup, "_topics", lambda *_: {})
+    fall, held = _run(metric, window, "down"), _noise(metric, window)
+    groups = _run(metric, window, "down", compare={"mode": lookup.groups.GROUPS})
+    query = {"key": "n", "metric": metric, **window, "saved_only": True}
+
+    def answer(*saved):
+        monkeypatch.setattr(lookup, "_saved", lambda *_: list(saved))
+        return lookup.lookup(SimpleNamespace(pk=uuid4()), [query])["n"]
+
+    assert answer(fall)["explanation_id"] is None
+    assert answer(fall)["clickable"] is False
+    assert answer(fall, held)["explanation_id"] == str(held.pk)
+    assert answer(fall, groups)["explanation_id"] == str(groups.pk)
+    assert timed == []
+
+
 def test_a_move_starts_the_question_the_page_asks(now):
     """This week against the one before it, across the day they meet."""
     start, against = now - timedelta(days=7), now - timedelta(days=14)

@@ -1456,12 +1456,22 @@ def test_auto_picks_skip_model_and_provider(observe_project, config, monkeypatch
         ),
         (
             {
-                "topic": {"chips": []},
+                "topic": {"chips": ["grew"]},
                 "lens": {"id": "want"},
                 "metrics": [{"id": "sessions", "delta": 0.4}],
                 "concentration": [{"values": [{"worse": True}]}],
             },
             "default",
+        ),
+        (
+            # Up with all sessions, which is not growth.
+            {
+                "topic": {"chips": []},
+                "lens": {"id": "want"},
+                "metrics": [{"id": "sessions", "delta": 0.4}],
+                "concentration": [{"values": [{"worse": True}]}],
+            },
+            "concentrated",
         ),
         ({"topic": {}, "lens": {"id": "want"}}, "default"),
     ],
@@ -2207,6 +2217,53 @@ def test_a_change_is_as_real_on_its_page_as_in_the_list(
     assert row["q"] == pytest.approx(listed()["q"], abs=1e-3)
     assert row["q"] > 0.5
     assert row["significant"] is listed()["significant"] is False
+    assert metric(among, "measure")["significant"] is False
+    assert "got_worse" not in among["topic"]["chips"]
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_a_sub_topics_change_is_judged_with_the_topics_others(
+    observe_project, config, monkeypatch, filtered
+):
+    """As a topic's among the topics: a fall that passes by itself is one of
+    ten sub-topics' changes, nine of which held."""
+    from django.core.cache import cache
+
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    writing = make_topic(observe_project, "Writing")
+    essays = make_topic(observe_project, "Essays", parent=writing)
+    kept = []
+
+    def week(sub, resolved, n, days_ago):
+        facts = add_facts(
+            observe_project,
+            writing,
+            n,
+            days_ago=days_ago,
+            sub_topic=sub,
+            outcome=lambda i: "resolved" if i < resolved else "unresolved",
+        )
+        kept.extend(fact.unit_id for fact in facts)
+
+    def page():
+        cache.clear()
+        return read(observe_project, essays, unit_ids=set(kept) if filtered else None)
+
+    week(essays, 21, 79, 9)
+    week(essays, 14, 90, 1)
+    # Another topic's many are none of its others.
+    for i in range(3):
+        add_facts(observe_project, make_topic(observe_project, f"Topic {i}"), 5)
+    assert metric(page(), "measure")["significant"] is True
+
+    for i in range(9):
+        steady = make_topic(observe_project, f"Letters {i}", parent=writing)
+        week(steady, 5, 10, 9)
+        week(steady, 5, 10, 1)
+    among = page()
+    row = among["topic"]["measure"]
+    assert row["delta"] == pytest.approx(14 / 90 - 21 / 79, abs=1e-3)
+    assert row["q"] > 0.5 and row["significant"] is False
     assert metric(among, "measure")["significant"] is False
     assert "got_worse" not in among["topic"]["chips"]
 

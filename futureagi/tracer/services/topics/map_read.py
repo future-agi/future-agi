@@ -54,7 +54,7 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import MD5, Cast, RowNumber
 from django.utils import timezone
 
-from tracer.services.topics import first_seen, pg_memory
+from tracer.services.topics import first_seen, growth, pg_memory
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -194,7 +194,6 @@ STORY_KEYS_MAX = 3
 NEIGHBOURS = 3
 LINKS_TOP = 3
 PARTS_TOP = 3
-GREW = 1.5
 NO_TOOL_SHARE = 0.6
 WANT_MIN_SHARE = 0.01
 # Fewer units than this are too few to call a request's rate bad (as the
@@ -560,6 +559,9 @@ def _meta(project, lens: str, unit: str, day0: datetime) -> dict:
         "min_dots": MIN_DOTS,
         "total": 0,
         "total_all": 0,
+        # "all sessions +65%", where every unit together moved as well: said
+        # beside a group's own change (``growth.all_words``).
+        "all_change": None,
         "days": day_names(day0),
         "starts_at": day0.isoformat(),
         "window": {"this": [WEEK, DAYS - 1], "last": [0, WEEK - 1]},
@@ -649,13 +651,13 @@ def _sorting_pct(project) -> float | None:
 
 def _week_counts(
     project, lens, unit, window, this_start, resolve
-) -> tuple[dict[str, dict], int, list[list], int]:
-    """``(counts, total_all, subs, unfelt)``: exact per-cluster counts (this
+) -> tuple[dict[str, dict], tuple[int, int], list[list], int]:
+    """``(counts, all_units, subs, unfelt)``: exact per-cluster counts (this
     week, last week, this week's outcome buckets and units without a tool
-    call), the units of ``unit`` this week, held by the grouping or not, this
-    week's units by ``[topic id, subtopic id, units]`` (a topic page's
-    subtopics, ``_focus``), and those of How users feel the counts leave out
-    (``_felt``), 0 for any other grouping.
+    call), the units of ``unit`` this week and last week, held by the
+    grouping or not, this week's units by ``[topic id, subtopic id, units]``
+    (a topic page's subtopics, ``_focus``), and those of How users feel the
+    counts leave out (``_felt``), 0 for any other grouping.
 
     One grouped read of the window's facts (as ``store.facts`` reads them),
     each joined to its assignment in the grouping when it has one (Where it
@@ -691,6 +693,7 @@ def _week_counts(
         "last": Count("held__fact_id", filter=last),
         "no_tool": Count("held__fact_id", filter=this & Q(no_tool=True)),
         "units": Count("id", filter=Q(started_at__gte=this_start, unit=unit)),
+        "units_last": Count("id", filter=Q(started_at__lt=this_start, unit=unit)),
     }
     if lens == "feel":
         aggregates["unfelt"] = Count("held__fact_id", filter=in_none)
@@ -709,13 +712,14 @@ def _week_counts(
         .annotate(**aggregates)
     )
     counts: dict[str, dict] = {}
-    total_all = unfelt = 0
+    total_all = total_last = unfelt = 0
     subs: list[list] = []
     for row in rows:
         total_all += row["units"]
+        total_last += row["units_last"]
         unfelt += row.get("unfelt", 0)
         if not row["this"] and not row["last"]:
-            # The facts the grouping doesn't hold count in total_all only.
+            # The facts the grouping doesn't hold count in the totals only.
             continue
         held_topic = row["held__topic_id"]
         topic_id = str(held_topic) if held_topic else None
@@ -729,7 +733,7 @@ def _week_counts(
         for bucket in BUCKETS:
             entry["mix"][bucket] += row[f"o_{bucket}"]
             entry["mix_last"][bucket] += row[f"l_{bucket}"]
-    return counts, total_all, subs, unfelt
+    return counts, (total_all, total_last), subs, unfelt
 
 
 def _felt(topic: str, feeling: str) -> Q:
@@ -1541,11 +1545,13 @@ def answer(
     unit_label: dict,
     standouts: Mapping[str, dict] | None = None,
     quiet: Mapping[str, Any] | None = None,
+    all_change: str | None = None,
 ) -> dict | None:
     """The one line above the map, and the part of it that is bad.
     ``standouts`` (cluster_id → its stand-out value) lead the short lens's
     share, as mapdata.js answerOf's ``lc.topAttrs`` "more" row does.
-    ``quiet`` counts the units that failed quietly (``_quiet_failures``)."""
+    ``quiet`` counts the units that failed quietly (``_quiet_failures``).
+    ``all_change``: what every unit did meanwhile, beside a group's growth."""
     many = unit_label["many"]
     live = [c for c in clusters if c["size"] > 0 and not c["flags"]["merged"]]
     if not live:
@@ -1592,9 +1598,10 @@ def answer(
         else:
             bad = f"{_fmt(pick['size'])} {many}"
         text = f"{pick['name']} · {bad}"
-        times = pick["size"] / pick["prev_size"] if pick["prev_size"] else 0
-        if times >= GREW and not pick["flags"].get("part_before"):
+        if pick["flags"].get("grew"):
             text += f" · {round(pick['size'] / pick['prev_size'], 1)}x last week"
+            if all_change:
+                text += f" · {all_change}"
         return {"text": text, "bad": bad, "cluster_id": pick["id"]}
     elif lens == "feel":
         # The answer is about the frustrated (mapdata.js answerOf), the
@@ -2514,7 +2521,7 @@ def _build(
     for part, read_part in reads.items():
         if part not in got:
             read_part()
-    counts, total_all, subs, unfelt = got["counts"]
+    counts, (total_all, total_last), subs, unfelt = got["counts"]
     pair_rows = got["pairs"]
     for t in tops:
         counts.setdefault(str(t.id), _no_counts())
@@ -2690,6 +2697,7 @@ def _build(
         day0,
         meta["days"],
     )
+    all_change = _flag_growth(clusters, total_all, total_last)
     if islands:
         _island_mixes(clusters, pts, islands)
     _flag_since_layout(clusters, by_id, layout)
@@ -2727,6 +2735,9 @@ def _build(
         total_all=total_all,
         unit_label=unit_words(project, unit),
     )
+    meta["all_change"] = (
+        growth.all_words(all_change, meta["unit_label"]["many"]) or None
+    )
     if lens == "short":
         # The map draws the ones a topic holds; its line counts them all.
         wrong = max(total, got["fell_short"])
@@ -2755,7 +2766,9 @@ def _build(
         if lens == "did"
         else None
     )
-    meta["answer"] = answer(lens, clusters, meta["unit_label"], standouts, quiet)
+    meta["answer"] = answer(
+        lens, clusters, meta["unit_label"], standouts, quiet, meta["all_change"]
+    )
 
     if pts:
         bounds: dict | None = {
@@ -2862,7 +2875,7 @@ def _date_of(at) -> str | None:
 def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0, days):
     """``seen``: when the lens's topics were first seen (``first_seen.Seen``)."""
     week = (day0 + timedelta(days=DAYS - WEEK), day0 + timedelta(days=DAYS))
-    growth = seen.tells_growth({"start": day0, "end": week[0]})
+    whole = seen.tells_growth({"start": day0, "end": week[0]})
     sorting = _sorting(topic) if topic else False
     status = getattr(topic, "status", "") if topic else ""
     new = bool(topic) and seen.new(topic.id, week)
@@ -2888,9 +2901,10 @@ def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0
         "flags": {
             "new": new,
             "no_tool": bool(size and no_tool >= NO_TOOL_SHARE * size),
-            "grew": bool(growth and prev and size / prev >= GREW),
+            # Told once every group is counted (``_flag_growth``).
+            "grew": False,
             # ``prev_size`` is of a part of last week: more is no growth.
-            "part_before": not growth,
+            "part_before": not whole,
             "handoff_expected": bool(getattr(topic, "expected_handoff", False)),
             "hidden": status == "hidden",
             "merged": status == "merged",
@@ -2905,6 +2919,23 @@ def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0
         "merged_into": None,
         "color_index": None,
     }
+
+
+def _flag_growth(clusters: list[dict], units: int, before: int) -> float | None:
+    """Marks the groups that grew, by the rule of the Topics list's Grew chip
+    (``growth``): against every unit, ``units`` this week and ``before`` last
+    week. Other is no topic, so it is not marked. Returns what every unit did
+    between the two, None where they held, or where the grouping holds only
+    a part of last week."""
+    whole = all(not c["flags"]["part_before"] for c in clusters)
+    for cluster in clusters:
+        if cluster["kind"] == "other":
+            continue
+        found = growth.kind(
+            cluster["size"], cluster["prev_size"], units, before, whole=whole
+        )
+        cluster["flags"]["grew"] = found == growth.GROWN
+    return growth.all_change(units, before) if whole else None
 
 
 def _clusters(

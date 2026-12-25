@@ -61,7 +61,7 @@ from django.utils.dateparse import parse_datetime
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
-from tracer.services.topics import freshness, measures, pg_memory
+from tracer.services.topics import freshness, growth, measures, pg_memory
 from tracer.services.topics.alerts import ALERT_ORDER
 from tracer.services.topics.alerts import status_of as alert_status
 from tracer.services.topics.measures import error_q, signal_q
@@ -110,10 +110,10 @@ COMPARE_DAYS = {"prev7": 7, "prev30": 30}
 GOAL_WEEK_DAYS = 8
 # A rate moves when it changes by 3 points and the change is significant;
 # money and time move at 8% on 30 or more units in both windows (topic.js
-# 1033-1038). On a falls-short topic, a 15% volume move takes a tone.
+# 1033-1038). On a falls-short topic, a volume that grew or is fading takes a
+# tone, by the rule the topic's row says it by (``growth``).
 RATE_POINTS = 0.03
 RELATIVE_MOVE = 0.08
-VOLUME_MOVE = 0.15
 MIN_N = 30
 # A cheaper route is offered only when it saves at least this share of the
 # cost a unit (new: the prototype's routes save 52-68%).
@@ -733,6 +733,19 @@ class _Context:
         seen = (self.row_context or {}).get("seen") or _seen(self.topic)
         told: bool = seen.tells_growth(cw)
         return told
+
+    @property
+    def volume(self) -> str | None:
+        """Whether the topic grew or is fading, as its row says it
+        (``growth.kind``); None without that read."""
+        found: dict = (self.row_context or {}).get("volume") or {}
+        return found.get(self.tid)
+
+    @property
+    def all_words(self) -> str:
+        """What every unit together did meanwhile ("all sessions +65%"), or ""."""
+        change = (self.row_context or {}).get("all_change")
+        return growth.all_words(change, self.unit_label["many"])
 
     @_read_once
     def prev_window(self):
@@ -1610,9 +1623,12 @@ def _metrics(ctx, row: dict) -> list[dict]:
     # 1. Units: only a falls-short topic's volume takes a tone. More than in a
     # part of the period before is no change, of them or of their users.
     rel = (n_now / units_before - 1) if compare_on and units_before else None
-    growth = not rel or rel < 0 or ctx.tells_growth(ctx.cw)
-    if not growth:
+    whole = not rel or rel < 0 or ctx.tells_growth(ctx.cw)
+    if not whole:
         rel = None
+    # The tone goes with the change shown: grew and up, or fading and down.
+    moved = rel and ctx.volume == (growth.GROWN if rel > 0 else growth.FADING)
+    meanwhile = ctx.all_words if rel is not None else ""
     cells.append(
         _cell(
             "sessions",
@@ -1622,8 +1638,9 @@ def _metrics(ctx, row: dict) -> list[dict]:
             "count",
             higher_is_better=not short,
             compare_on=compare_on,
-            is_significant=short and rel is not None and abs(rel) >= VOLUME_MOVE,
+            is_significant=short and bool(moved),
             delta=rel,
+            hint=meanwhile or None,
         )
     )
     # 2. Ended badly, on falls-short topics.
@@ -1672,7 +1689,7 @@ def _metrics(ctx, row: dict) -> list[dict]:
             "count",
             higher_is_better=True,
             compare_on=compare_on,
-            delta=_AUTO if growth else None,
+            delta=_AUTO if whole else None,
         )
     )
     # 5. Escalated: the count, moved by its rate in points. A topic with no
@@ -3147,15 +3164,11 @@ def story_of(detail: dict) -> str:
     chips = topic.get("chips") or []
     if topic.get("silent_failure") or "silent_failure" in chips:
         return "silent"
-    sessions = next(
-        (m for m in detail.get("metrics") or [] if m.get("id") == "sessions"), None
-    )
-    rel = sessions.get("delta") if sessions else None
     concentrated = any(
         any(value.get("worse") for value in card.get("values") or [])
         for card in detail.get("concentration") or []
     )
-    if concentrated and "grew" not in chips and (rel is None or rel < VOLUME_MOVE):
+    if concentrated and "grew" not in chips:
         return "concentrated"
     if (detail.get("lens") or {}).get("id") == SHORT:
         return "falls_short"

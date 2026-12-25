@@ -35,6 +35,7 @@ from django.db.models.functions import TruncDate
 from tracer.services.topics import (
     first_seen,
     freshness,
+    growth,
     hour_counts,
     measures,
     pg_memory,
@@ -176,7 +177,6 @@ SILENT_POINTS = 0.10  # new
 SILENT_MAX_ERRORS = 0.02  # new
 MIN_N = 30
 COSTS_MOST_SHARE = 0.20  # new
-VOLUME_CHANGE = 0.30  # new
 REL_CHANGE = 0.12
 RATE_POINTS = 0.05
 ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "from_ask"}
@@ -1617,6 +1617,18 @@ def _open_topics(project, lens: str):
     )
 
 
+def _open_sub_topics(project, lens: str, parent_id):
+    """A topic's open sub-topics."""
+    from tracer.models.topics import Topic
+
+    return Topic.objects.filter(
+        project=project,
+        lens=lens,
+        status__in=("active", "candidate"),
+        parent_id=parent_id,
+    )
+
+
 def _facts_of(qs, unit_ids, *, joined: bool = True):
     """What a grouped read of the assignments ``qs`` with their facts runs
     under (``joined`` False: it reads no fact). Under a hub filter each unit's
@@ -1940,19 +1952,15 @@ def _chips(
     *,
     new: bool,
     now_group,
-    prev_group,
     change,
     hib,
     silent,
     costs_most,
-    scale: float = 1.0,
-    growth: bool = True,
+    volume: str = growth.STEADY,
 ) -> list:
     """The row's chips in CHIP_ORDER, at most MAX_CHIPS. ``new``: the topic was
-    first seen in the window (``first_seen.Seen.new``). ``scale`` sets the
-    compare window's count against the window's (a week against the 30 days
-    before it) for Grew and Fewer; ``growth``: whether more units than there
-    are growth (``first_seen.Seen.tells_growth``)."""
+    first seen in the window (``first_seen.Seen.new``). ``volume``: whether it
+    grew or is fading (``growth.kind``), for Grew and Fewer."""
     n = int(now_group.get("n") or 0) if now_group else 0
     found = set()
     if _sorting(topic):
@@ -1971,14 +1979,10 @@ def _chips(
         found.add("expected_handoff")
     if costs_most:
         found.add("costs_most")
-    prev_n = int(prev_group.get("n") or 0) if prev_group else 0
-    if prev_n >= MIN_N:
-        expected = prev_n * scale
-        jump = (n - expected) / expected
-        if growth and jump >= VOLUME_CHANGE:
-            found.add("grew")
-        elif jump <= -VOLUME_CHANGE:
-            found.add("fewer")
+    if volume == growth.GROWN:
+        found.add("grew")
+    elif volume == growth.FADING:
+        found.add("fewer")
     origin_chip = ORIGIN_CHIPS.get(getattr(topic, "origin", "") or "")
     if origin_chip:
         found.add(origin_chip)
@@ -2100,31 +2104,79 @@ def why_refs(
     return {str(key): ref for key, ref in found.items() if isinstance(ref, dict)}
 
 
-def _listed_q(project, lens: str, measure_id, now, prior, stamp) -> dict[str, float]:
+def listed_q(
+    project, lens: str, measure_id, now, prior, *, parent=None, stamp=None
+) -> dict[str, float]:
     """{topic id: q} of the changes the Topics list tests, all of its topics'
-    at once. ``now`` and ``prior``: ``(window, unit ids)`` each. With the
+    at once; with a ``parent``, of its sub-topics', judged together the same
+    way. ``now`` and ``prior``: ``(window, unit ids)`` each. With the
     ``stamp``, from the list's own copies of the same reads."""
+    if parent is None:
+        topics = _open_topics(project, lens)
+    else:
+        topics = _open_sub_topics(project, lens, parent)
+    ids = [str(pk) for pk in topics.values_list("id", flat=True)]
 
-    def counted(span) -> dict:
+    def counted(span, sub: str | None = None) -> dict:
         return topic_aggregates(
             project,
             lens,
             window=span[0],
             unit_ids=span[1],
             measure_id=measure_id,
+            topic_ids=[sub] if sub else None,
             with_users=False,
+            # A sub-topic's units are its topic's too: each is read by itself,
+            # as on its own page.
+            under=sub,
             _stamp=stamp,
         )
 
+    subs: list[str | None] = [None] if parent is None else [*ids]
     if stamp is not None:
-        prefetch([lambda: counted(now), lambda: counted(prior)])
-    after, before = counted(now), counted(prior)
+        prefetch(
+            [
+                functools.partial(counted, span, sub)
+                for sub in subs
+                for span in (now, prior)
+            ]
+        )
+    after: dict = {}
+    before: dict = {}
+    for sub in subs:
+        after.update(counted(now, sub))
+        before.update(counted(prior, sub))
     p_values = {}
-    for pk in _open_topics(project, lens).values_list("id", flat=True):
-        p = _p_value(measure_id, after.get(str(pk)), before.get(str(pk)))
+    for pk in ids:
+        p = _p_value(measure_id, after.get(pk), before.get(pk))
         if p is not None:
-            p_values[str(pk)] = p
+            p_values[pk] = p
     return dict(zip(p_values, stats.bh(list(p_values.values())), strict=True))
+
+
+def _prior_counts(project, lens: str, unit: str, prior, prior_ids, stamp) -> dict:
+    """The compare window's ``unit_counts``, kept once with the ``stamp``
+    (``shared_read``) for every derivable rate and for how many units it held
+    in all (``growth``)."""
+
+    def compute() -> dict:
+        return unit_counts(project, unit, prior, prior_ids)
+
+    if stamp is None:
+        return compute()
+    counts: dict = shared_read(
+        "prior-counts",
+        project,
+        lens,
+        {
+            "window": [_iso(prior[0]), _iso(prior[1])],
+            "ids": ids_digest(prior_ids),
+            "unit": unit,
+        },
+        compute,
+        stamp=stamp,
+    )
+    return counts
 
 
 def _matched_total(project, config, window, unit_ids) -> int:
@@ -2258,12 +2310,23 @@ def topic_rows(
             _stamp=stamp,
         )
 
+    def read_before() -> int:
+        """How many units the compare window held in all, in a topic or not:
+        under the list's own filters, on a topic's page too. Not read for a
+        caller that leaves the window's own out (``matched`` 0)."""
+        if prior is None or (_context or {}).get("matched") == 0:
+            return 0
+        every = (_context or {}).get("list_unit_ids", prior_ids)
+        counts = _prior_counts(project, lens, _unit(config), prior, every, stamp)
+        return int(counts.get("_units") or 0)
+
     if stamp is not None:
-        # Kept under the stamp, the three grouped reads run at once; each is
-        # then read from its copy.
-        prefetch([read_now, read_prev, read_series])
+        # Kept under the stamp, the grouped reads run at once; each is then
+        # read from its copy.
+        prefetch([read_now, read_prev, read_series, read_before])
     now = read_now()
     prev = read_prev()
+    all_before = read_before()
 
     matched = (_context or {}).get("matched")
     matched_of = (_context or {}).get("matched_of")
@@ -2289,10 +2352,11 @@ def topic_rows(
     tested = [i for i, p in enumerate(p_values) if p is not None]
     known = [p for p in p_values if p is not None]
     q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
-    if topic_ids and not under and prior is not None:
+    if topic_ids and prior is not None:
         # Read by itself (its page), a change is judged as the list judges it,
-        # among every topic's: alone it would be told from chance more easily.
-        # Only one that passes alone can pass there.
+        # among every topic's, and a sub-topic's among its topic's others:
+        # alone it would be told from chance more easily. Only one that passes
+        # alone can pass there.
         passes = [
             index
             for index in tested
@@ -2302,15 +2366,32 @@ def topic_rows(
         ]
         if passes:
             every = (_context or {}).get("list_unit_ids", unit_ids)
-            listed = _listed_q(
-                project, lens, agg_measure, (window, every), (prior, every), stamp
+            listed = listed_q(
+                project,
+                lens,
+                agg_measure,
+                (window, every),
+                (prior, every),
+                parent=topics[0].parent_id if under else None,
+                stamp=stamp,
             )
             for index in passes:
                 q_values[index] = listed.get(ids[index], q_values[index])
 
     series = read_series()
     seen = first_seen.read(project, lens, ids)
-    growth = seen.tells_growth(compared)
+    whole = seen.tells_growth(compared)
+    # Whether each topic grew or is fading, against what all units did.
+    volume = {
+        tid: growth.kind(
+            int((now.get(tid) or {}).get("n") or 0),
+            int((prev.get(tid) or {}).get("n") or 0),
+            matched,
+            all_before,
+            whole=whole,
+        )
+        for tid in ids
+    }
     parents = {
         str(p)
         for p in Topic.objects.filter(
@@ -2374,13 +2455,11 @@ def topic_rows(
                     topic,
                     new=seen.new(tid, window),
                     now_group=now_group,
-                    prev_group=prev_group,
                     change=change,
                     hib=hib,
                     silent=bool(silent_signal(now_group, lens_rates)),
                     costs_most=costs_most_id == tid,
-                    scale=count_scale(compared),
-                    growth=growth,
+                    volume=volume[tid],
                 ),
                 # The No errors chip's signal and its rates, for its words.
                 "silent": silent_detail(now_group, lens_rates),
@@ -2409,6 +2488,14 @@ def topic_rows(
                 "matched": matched,
                 "series": series if with_measure else None,
                 "seen": seen,
+                "volume": volume,
+                # What all units did meanwhile, said beside a topic's own
+                # change; None where they held, or a part is held of before.
+                "all_change": (
+                    growth.all_change(matched, all_before * count_scale(compared))
+                    if whole
+                    else None
+                ),
             }
         )
     return rows
@@ -3038,16 +3125,7 @@ def _overview_body(
         return shared_read(kind, project, lens, payload, compute, stamp=stamp)
 
     def prior_counts(prior, prior_ids):
-        """The prior window's counts, kept once for every derivable rate."""
-        return shared(
-            "prior-counts",
-            {
-                "window": [_iso(prior[0]), _iso(prior[1])],
-                "ids": ids_digest(prior_ids),
-                "unit": unit,
-            },
-            lambda: unit_counts(project, unit, prior, prior_ids),
-        )
+        return _prior_counts(project, lens, unit, prior, prior_ids, stamp)
 
     def every_unit() -> int:
         """The window's units before any filter."""
@@ -3121,8 +3199,8 @@ def _overview_body(
                     _stamp=stamp,
                 )
             )
-            if agg_measure and derived_parts(agg_measure):
-                calls.append(lambda: prior_counts(prior, prior_ids))
+            # Its units, and with them every derivable rate over them.
+            calls.append(lambda: prior_counts(prior, prior_ids))
         if unit_ids is not None:
             calls.append(every_unit)
         if daily_measure:
