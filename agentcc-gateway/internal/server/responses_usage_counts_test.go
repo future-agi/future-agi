@@ -1,0 +1,146 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
+	keyscopeplugin "github.com/futureagi/agentcc-gateway/internal/plugins/keyscope"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+)
+
+// reportingOpenAI answers "hello" and says that it used in and out tokens, nearly all of
+// them for reasoning: on the Responses API and on chat completions, each in its form.
+func reportingOpenAI(t *testing.T, in, out int) (upstream *httptest.Server, overResponses, overChat *atomic.Int32) {
+	t.Helper()
+	overResponses, overChat = new(atomic.Int32), new(atomic.Int32)
+	upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		stream := strings.Contains(string(body), `"stream":true`)
+		w.Header().Set("Content-Type", "application/json")
+		if stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/responses"):
+			overResponses.Add(1)
+			final := fmt.Sprintf(`{"id":"resp_1","object":"response","created_at":1790000000,"status":"completed","model":"m","output":[{"id":"msg_1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"hello","annotations":[]}]}],"usage":{"input_tokens":%d,"input_tokens_details":{"cached_tokens":0},"output_tokens":%d,"output_tokens_details":{"reasoning_tokens":%d},"total_tokens":%d}}`, in, out, out-2, in+out)
+			if !stream {
+				fmt.Fprint(w, final)
+				return
+			}
+			fmt.Fprintf(w, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\ndata: {\"type\":\"response.completed\",\"response\":%s}\n\n", final)
+		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
+			overChat.Add(1)
+			usage := fmt.Sprintf(`"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"completion_tokens_details":{"reasoning_tokens":%d}}`, in, out, in+out, out-2)
+			if !stream {
+				fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],%s}`, usage)
+				return
+			}
+			fmt.Fprintf(w, "data: {\"id\":\"c\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"c\",\"model\":\"m\",\"choices\":[],%s}\n\ndata: [DONE]\n\n", usage)
+		default:
+			fmt.Fprint(w, `{"object":"list","data":[]}`)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	return upstream, overResponses, overChat
+}
+
+// atOpenAI is an entry at OpenAI's own host, whose connections go to upstream. Only
+// there does a chat request with tools go over the Responses API.
+func atOpenAI(upstream *httptest.Server) config.ProviderConfig {
+	off := false
+	return config.ProviderConfig{BaseURL: "http://api.openai.com", APIKey: "dummy", APIFormat: "openai", Type: "openai", AutoDiscover: &off,
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, strings.TrimPrefix(upstream.URL, "http://"))
+		}}
+}
+
+// On credits a call with tools that goes over the Responses API costs what the same
+// tokens cost on chat completions, to the micro: not an estimate from the visible text.
+func TestCallOverTheResponsesAPICostsTheTokensItReports(t *testing.T) {
+	const want = 16800 // 1200 tokens in, 400 out
+	for name, surface := range map[string]struct{ path, tool string }{
+		"chat":     {"/v1/chat/completions", `{"type":"function","function":{"name":"f"}}`},
+		"messages": {"/v1/messages", `{"name":"f","input_schema":{"type":"object"}}`},
+	} {
+		for _, tools := range []bool{false, true} {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/tools %t/stream %t", name, tools, stream), func(t *testing.T) {
+					upstream, overResponses, overChat := reportingOpenAI(t, 1200, 400)
+					org := managedOptIn()
+					org.ManagedModels.AllowDataCollection = true
+					g := newManagedTestGatewayWith(t, org, managedGatewayOptions{configure: func(cfg *config.Config) {
+						entry := atOpenAI(upstream)
+						entry.Managed = true
+						cfg.Providers["openrouter"] = entry
+					}})
+					g.ledger.SetMicros("org-m", auth.USDToMicros(1))
+					body := fmt.Sprintf(`{"model":"openai/gpt-6-sol","stream":%t,"max_tokens":500,"messages":[{"role":"user","content":"hi"}]`, stream)
+					if tools {
+						body += `,"tools":[` + surface.tool + `]`
+					}
+					w := postAs(g.srv, managedOrgKey, surface.path, body+"}")
+					spent, held := settledAccount(t, g)
+					records := g.outbox("org-m")
+					if w.Code != http.StatusOK || overResponses.Load()+overChat.Load() != 1 || (overResponses.Load() == 1) != tools {
+						t.Fatalf("status %d, %d calls over the Responses API and %d on chat completions: %s", w.Code, overResponses.Load(), overChat.Load(), w.Body.String())
+					}
+					if spent != want || held != 0 || len(records) != 1 || records[0]["usage_estimated"] == "1" {
+						t.Errorf("charged %d, held %d, records %v; want %d, not estimated", spent, held, records, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+// The budget of a gateway key counts such a call in full, streamed or not, also on the
+// organization's own provider key: the call after the one that used it up is refused.
+func TestCallOverTheResponsesAPICountsInTheKeysBudget(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream %t", stream), func(t *testing.T) {
+			upstream, overResponses, _ := reportingOpenAI(t, 100_000, 100_000)
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "one", Key: budgetStreamKey, KeyType: "internal", Metadata: map[string]string{
+				"org_id": budgetStreamOrg, "scopes": "mcp,models", "budget_limit_usd": "2", "budget_period": "monthly"}}}
+			entry := atOpenAI(upstream)
+			entry.Models = []string{"gpt-5.5"}
+			cfg.Providers["openai"] = entry
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys, prices, spend := auth.NewKeyStore(cfg.Auth), testModelDBPtr(), ks.NewSpend(nil)
+			engine := pipeline.NewEngine(authplugin.New(keys, true), costplugin.New(true, prices.Load, nil, nil), keyscopeplugin.New(keys, spend))
+			srv := New(cfg, "", registry, engine, keys, nil, nil, metrics.NewRegistry(), prices, nil, nil)
+			releaseTestServer(t, srv)
+			srv.ready.Store(true)
+
+			body := fmt.Sprintf(`{"model":"gpt-5.5","stream":%t,"reasoning_effort":"low","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"}}]}`, stream)
+			if w := postAs(srv, budgetStreamKey, "/v1/chat/completions", body); w.Code != http.StatusOK || overResponses.Load() != 1 {
+				t.Fatalf("first call: %d, %d over the Responses API: %s", w.Code, overResponses.Load(), w.Body.String())
+			}
+			if spent := keySpent(spend, "cfg_1", "2"); spent != 3_500_000 {
+				t.Errorf("the key's spend is %d micros after the first call, want 3500000", spent)
+			}
+			if w := postAs(srv, budgetStreamKey, "/v1/chat/completions", body); w.Code != http.StatusPaymentRequired || overResponses.Load() != 1 {
+				t.Errorf("second call: %d, %d over the Responses API; want 402 and no call", w.Code, overResponses.Load())
+			}
+		})
+	}
+}

@@ -24,6 +24,7 @@ describe("why automatic reload is off or adds nothing", () => {
     ["reload_unsettled", true],
     ["no_billing_customer", true],
     ["daily_limit_reached", true],
+    ["card_declined", true],
     ["consent_missing", false],
     ["consent_actor_not_admin", false],
     ["daily_caps_required", false],
@@ -65,6 +66,7 @@ describe("why automatic reload is off or adds nothing", () => {
     ["some_new_code", /something holds it up right now.*contact support/],
     ["daily_amount_cap_below_reload", /lower than one reload.*smaller amount/],
     ["marketplace_billed", /through a cloud marketplace.*turn it off/],
+    ["card_declined", /card was declined\. Choose another default card/],
     ["reload_unsettled", /earlier reload has no result yet.*Contact support/],
     [
       "daily_limit_reached",

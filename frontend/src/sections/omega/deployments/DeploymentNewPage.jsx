@@ -38,6 +38,7 @@ import { ConfirmDangerDialog } from "./detail/settings/SettingsPrimitives";
 import { deploymentNameFrom } from "./lib/bundle";
 import { deploymentPath, deploymentsPath } from "./lib/links";
 import { lowerMaximumQuestion } from "./lib/lowerMaximum";
+import { tracesAreSent } from "./lib/observeState";
 import {
   deployInput,
   formSettings,
@@ -169,6 +170,7 @@ function Wizard({ linked = null, initialBundle = null }) {
   );
   const [key, renewKey] = useRequestKey(input);
   const replicaFiles = base?.replicaFiles ?? newLimits.replicaFiles;
+  const tracesSent = tracesAreSent(newLimits, base?.observe);
 
   const create = useDeploymentMutation(
     (api) => api.create(input, { idempotencyKey: key }),
@@ -264,6 +266,12 @@ function Wizard({ linked = null, initialBundle = null }) {
           </Step>
         ))}
       </Stepper>
+      {!canManage && (
+        <Alert severity="info" data-testid="deploy-needs-admin">
+          Only workspace owners and admins can deploy. Ask one of them to deploy
+          this project.
+        </Alert>
+      )}
       <Box data-testid={`wizard-step-${STEPS[step].toLowerCase()}`}>
         {step === 0 && (
           <>
@@ -273,6 +281,8 @@ function Wizard({ linked = null, initialBundle = null }) {
               onBundle={chooseBundle}
               tracingEnabled={Boolean(settings.tracing?.enabled)}
               onToggleTracing={togglePreflightTracing}
+              tracesSent={tracesSent}
+              installsPackages={newLimits.installsPackages}
             />
           </>
         )}
@@ -284,6 +294,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             replicaLimit={replicaLimit}
             grandfatheredMaxReplicas={existingMaxReplicas}
             replicaFiles={replicaFiles}
+            tracesSent={tracesSent}
             hostOnly={base?.hostOnly}
             nameLocked={Boolean(linked)}
             existing={existing}
@@ -311,6 +322,7 @@ function Wizard({ linked = null, initialBundle = null }) {
                 settings={settings}
                 checks={checks}
                 replicaFiles={replicaFiles}
+                tracesSent={tracesSent}
               />
               {outdated && (
                 <Alert severity="warning" data-testid="review-outdated">

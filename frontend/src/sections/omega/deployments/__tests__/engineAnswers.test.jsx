@@ -157,6 +157,66 @@ describe("Deployment page read from a real server's answers", () => {
     expect(grid).not.toHaveTextContent(/restart/i);
   });
 
+  const hour = {
+    from: "2026-12-25T09:00:00.000Z",
+    to: "2026-12-25T10:00:00.000Z",
+  };
+  const runs = { coveredFrom: hour.from, total: 56, succeeded: 22, failed: 34 };
+  const openWithRuns = async (usage) => {
+    const getUsage = vi.fn(async () => ({ ...hour, ...usage }));
+    // Each run was answered, so no call failed.
+    const requests = { ...answers.metrics.requests, calls: 56, errorRate: 0 };
+    Object.assign(requests, { client4xx: 0, server5xx: 0, cut: 0 });
+    await openPage(live, {
+      metrics: vi.fn(async () => ({ ...answers.metrics, requests })),
+      getUsage,
+    });
+    const grid = screen.getByTestId("deployment-metrics-grid");
+    await waitFor(() => expect(grid).toHaveTextContent("Calls (last hour)56"));
+    await waitFor(() => expect(getUsage).toHaveBeenCalled());
+    return { grid, getUsage };
+  };
+
+  it("shows the runs that failed, whose calls were answered without an error code", async () => {
+    const { grid, getUsage } = await openWithRuns({ runs });
+    await waitFor(() =>
+      expect(grid).toHaveTextContent(
+        "Failed runs (last hour)34 (60.7%)Of 56 runs",
+      ),
+    );
+    expect(grid).toHaveTextContent(
+      "Failed calls (last hour)0 (0%)Error code or cut off",
+    );
+    const [id, { from, to }] = getUsage.mock.calls[0];
+    expect(id).toBe(live.id);
+    expect(Math.abs(Date.now() - 3_600_000 - Date.parse(from))).toBeLessThan(
+      60_000,
+    );
+    // The server ends the hour, not the browser's clock.
+    expect(to).toBeUndefined();
+  });
+
+  it.each([
+    ["no run ended", { total: 0, failed: 0 }, "—No runs in the last hour"],
+    ["one did", { total: 1, failed: 0 }, "0 (0%)Of 1 run"],
+    [
+      "the server kept the newest ones only",
+      { total: 9999, failed: 3, coveredFrom: "2026-12-25T09:40:00.001Z" },
+      "3 (0%)Of the newest 9,999 runs",
+    ],
+  ])("says so when %s", async (_name, counts, words) => {
+    const { grid } = await openWithRuns({ runs: { ...runs, ...counts } });
+    await waitFor(() =>
+      expect(grid).toHaveTextContent(`Failed runs (last hour)${words}`),
+    );
+  });
+
+  it("claims nothing about runs on a server that does not count them", async () => {
+    const { grid } = await openWithRuns({ runs: null, reported: null });
+    expect(grid).toHaveTextContent("Error code or cut off");
+    expect(grid).not.toHaveTextContent(/runs/i);
+  });
+
   it("shows the restarts the server counted", async () => {
     const restarts = { count: 2, lastAt: live.updatedAt, lastReason: "exit" };
     await openPage(live, {

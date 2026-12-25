@@ -23,6 +23,7 @@ import FilesTab from "./detail/FilesTab";
 import OverviewTab from "./detail/OverviewTab";
 import RunTab from "./detail/RunTab";
 import SnapshotsTab from "./detail/SnapshotsTab";
+import { AGENT_COMPUTER_TAG, isAgentComputer } from "./lib/agentComputer";
 import {
   SANDBOX_TABS,
   isSandboxId,
@@ -270,6 +271,9 @@ function DetailBody({ id, tab }) {
             <QuietTag>
               {sandbox.readOnly ? "Agent run · read-only" : "Agent run"}
             </QuietTag>
+          )}
+          {isAgentComputer(sandbox) && (
+            <QuietTag>{AGENT_COMPUTER_TAG}</QuietTag>
           )}
           {sandbox.origin === "restored" && <QuietTag>Restored</QuietTag>}
           <Box

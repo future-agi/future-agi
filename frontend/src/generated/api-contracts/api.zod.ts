@@ -140318,6 +140318,22 @@ export const SimulateApiRlAccessReadResponse = zod.object({
       "Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this.",
     ),
   reason: zod.union([zod.string().min(1), zod.null()]),
+  unavailable_reason: zod.union([
+    zod
+      .enum([
+        "voice",
+        "live_site",
+        "cua_uncertified",
+        "not_locked",
+        "not_built",
+        "compose_unsupported",
+        "other",
+      ])
+      .describe(
+        "The code of ``reason``; null when rl_available is true. ``other`` is a refusal with no code of its own: show ``reason``.",
+      ),
+    zod.null(),
+  ]),
   sessions: zod.array(
     zod.object({
       kind: zod.string().min(1).optional(),
@@ -140578,18 +140594,44 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
         zod.null(),
       ]),
       training_pass_rate: zod.union([zod.number(), zod.null()]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored held-out and training attempts name; empty when none names one.",
+        ),
     }),
   ),
+  reward_versions_differ: zod
+    .boolean()
+    .describe(
+      "Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training.",
+    ),
   headline: zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.union([zod.number(), zod.null()]),
-    verdict: zod
-      .string()
-      .min(1)
-      .describe(
-        'The call on ``delta``: "no_held_out" when the basis is training.',
-      ),
+    verdict: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          'The call on ``delta``: "no_held_out" when the basis is training; null when reward_versions_differ.',
+        ),
+      zod.null(),
+    ]),
+    verdict_reason: zod.union([
+      zod
+        .enum([
+          "too_few_scored",
+          "change_too_small",
+          "no_held_out",
+          "reward_versions_differ",
+        ])
+        .describe(
+          "Why no call was made; null when verdict is improved or worse.",
+        ),
+      zod.null(),
+    ]),
     training: zod
       .object({
         delta: zod.union([
@@ -140600,11 +140642,26 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
             ),
           zod.null(),
         ]),
-        verdict: zod
-          .enum(["improved", "worse", "not enough to tell"])
-          .describe(
-            "A change of 10 points or more with 3 or more scored on each side is a call.",
-          ),
+        verdict: zod.union([
+          zod
+            .enum(["improved", "worse", "not enough to tell"])
+            .describe(
+              "A change of 10 points or more with 3 or more scored on each side is a call; null when reward_versions_differ.",
+            ),
+          zod.null(),
+        ]),
+        verdict_reason: zod.union([
+          zod
+            .enum([
+              "too_few_scored",
+              "change_too_small",
+              "reward_versions_differ",
+            ])
+            .describe(
+              "Why no call was made; null when verdict is improved or worse.",
+            ),
+          zod.null(),
+        ]),
       })
       .describe(
         "The training change and its own call, whichever basis the headline takes.",
@@ -140954,6 +141011,11 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
@@ -141277,6 +141339,11 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
             }),
             zod.null(),
           ]),
+          reward_versions: zod
+            .array(zod.string().min(1))
+            .describe(
+              "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+            ),
           started_at: zod.iso.datetime({ offset: true }),
           ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
         }),
@@ -141517,18 +141584,44 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
         zod.null(),
       ]),
       training_pass_rate: zod.union([zod.number(), zod.null()]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored held-out and training attempts name; empty when none names one.",
+        ),
     }),
   ),
+  reward_versions_differ: zod
+    .boolean()
+    .describe(
+      "Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training.",
+    ),
   headline: zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.union([zod.number(), zod.null()]),
-    verdict: zod
-      .string()
-      .min(1)
-      .describe(
-        'The call on ``delta``: "no_held_out" when the basis is training.',
-      ),
+    verdict: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          'The call on ``delta``: "no_held_out" when the basis is training; null when reward_versions_differ.',
+        ),
+      zod.null(),
+    ]),
+    verdict_reason: zod.union([
+      zod
+        .enum([
+          "too_few_scored",
+          "change_too_small",
+          "no_held_out",
+          "reward_versions_differ",
+        ])
+        .describe(
+          "Why no call was made; null when verdict is improved or worse.",
+        ),
+      zod.null(),
+    ]),
     training: zod
       .object({
         delta: zod.union([
@@ -141539,11 +141632,26 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
             ),
           zod.null(),
         ]),
-        verdict: zod
-          .enum(["improved", "worse", "not enough to tell"])
-          .describe(
-            "A change of 10 points or more with 3 or more scored on each side is a call.",
-          ),
+        verdict: zod.union([
+          zod
+            .enum(["improved", "worse", "not enough to tell"])
+            .describe(
+              "A change of 10 points or more with 3 or more scored on each side is a call; null when reward_versions_differ.",
+            ),
+          zod.null(),
+        ]),
+        verdict_reason: zod.union([
+          zod
+            .enum([
+              "too_few_scored",
+              "change_too_small",
+              "reward_versions_differ",
+            ])
+            .describe(
+              "Why no call was made; null when verdict is improved or worse.",
+            ),
+          zod.null(),
+        ]),
       })
       .describe(
         "The training change and its own call, whichever basis the headline takes.",
@@ -141922,6 +142030,11 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
@@ -142167,6 +142280,8 @@ export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault = 1
 export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMin = 8192;
 export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMax = 1048576;
 
+export const simulateApiRlV1EvaluationsCreateBodyTrainingRunMax = 128;
+
 export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
   env_name: zod.string().optional(),
   checkpoint_id: zod
@@ -142219,6 +142334,11 @@ export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
           simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault,
         ),
     })
+    .optional(),
+  training_run: zod
+    .string()
+    .min(1)
+    .max(simulateApiRlV1EvaluationsCreateBodyTrainingRunMax)
     .optional(),
 });
 

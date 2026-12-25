@@ -341013,6 +341013,7 @@
                 "trainer_key",
                 "rl_available",
                 "reason",
+                "unavailable_reason",
                 "sessions"
             ],
             "type": "object",
@@ -341050,6 +341051,21 @@
                     "title": "Reason",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "unavailable_reason": {
+                    "title": "Unavailable reason",
+                    "description": "The code of ``reason``; null when rl_available is true. ``other`` is a refusal with no code of its own: show ``reason``.",
+                    "type": "string",
+                    "enum": [
+                        "voice",
+                        "live_site",
+                        "cua_uncertified",
+                        "not_locked",
+                        "not_built",
+                        "compose_unsupported",
+                        "other"
+                    ],
                     "x-nullable": true
                 },
                 "sessions": {
@@ -341587,7 +341603,8 @@
                 "run_ref",
                 "name",
                 "held_out",
-                "training_pass_rate"
+                "training_pass_rate",
+                "reward_versions"
             ],
             "type": "object",
             "properties": {
@@ -341608,6 +341625,14 @@
                     "title": "Training pass rate",
                     "type": "number",
                     "x-nullable": true
+                },
+                "reward_versions": {
+                    "description": "The reward definitions its scored held-out and training attempts name; empty when none names one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -341615,7 +341640,8 @@
             "description": "The training change and its own call, whichever basis the headline takes.",
             "required": [
                 "delta",
-                "verdict"
+                "verdict",
+                "verdict_reason"
             ],
             "type": "object",
             "properties": {
@@ -341627,13 +341653,25 @@
                 },
                 "verdict": {
                     "title": "Verdict",
-                    "description": "A change of 10 points or more with 3 or more scored on each side is a call.",
+                    "description": "A change of 10 points or more with 3 or more scored on each side is a call; null when reward_versions_differ.",
                     "type": "string",
                     "enum": [
                         "improved",
                         "worse",
                         "not enough to tell"
-                    ]
+                    ],
+                    "x-nullable": true
+                },
+                "verdict_reason": {
+                    "title": "Verdict reason",
+                    "description": "Why no call was made; null when verdict is improved or worse.",
+                    "type": "string",
+                    "enum": [
+                        "too_few_scored",
+                        "change_too_small",
+                        "reward_versions_differ"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -341643,6 +341681,7 @@
                 "baseline",
                 "delta",
                 "verdict",
+                "verdict_reason",
                 "training"
             ],
             "type": "object",
@@ -341664,9 +341703,22 @@
                 },
                 "verdict": {
                     "title": "Verdict",
-                    "description": "The call on ``delta``: \"no_held_out\" when the basis is training.",
+                    "description": "The call on ``delta``: \"no_held_out\" when the basis is training; null when reward_versions_differ.",
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "verdict_reason": {
+                    "title": "Verdict reason",
+                    "description": "Why no call was made; null when verdict is improved or worse.",
+                    "type": "string",
+                    "enum": [
+                        "too_few_scored",
+                        "change_too_small",
+                        "no_held_out",
+                        "reward_versions_differ"
+                    ],
+                    "x-nullable": true
                 },
                 "training": {
                     "$ref": "#/definitions/RlUiCompareTraining"
@@ -341753,6 +341805,7 @@
         "RlUiCompare": {
             "required": [
                 "runs",
+                "reward_versions_differ",
                 "headline",
                 "counts",
                 "scenarios"
@@ -341764,6 +341817,11 @@
                     "items": {
                         "$ref": "#/definitions/RlUiCompareRun"
                     }
+                },
+                "reward_versions_differ": {
+                    "title": "Reward versions differ",
+                    "description": "Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training.",
+                    "type": "boolean"
                 },
                 "headline": {
                     "$ref": "#/definitions/RlUiCompareHeadline"
@@ -342288,6 +342346,7 @@
                 "credits",
                 "credits_partial",
                 "held_out",
+                "reward_versions",
                 "started_at",
                 "ended_at"
             ],
@@ -342370,6 +342429,14 @@
                 },
                 "held_out": {
                     "$ref": "#/definitions/RlUiHeldOutSummary"
+                },
+                "reward_versions": {
+                    "description": "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "started_at": {
                     "title": "Started at",
@@ -343232,6 +343299,12 @@
                 },
                 "harness": {
                     "$ref": "#/definitions/RlHarness"
+                },
+                "training_run": {
+                    "title": "Training run",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
                 }
             }
         },

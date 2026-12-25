@@ -423,10 +423,14 @@ export function createRefusalText(refusal) {
  * at least that, so "at its limit" holds for a member who sees only their own.
  * `limit` is of runningLimit.js: a plan counts more than this workspace.
  */
-export const capReason = (limit) =>
+export const capReason = (limit, { own, others = 0 } = {}) =>
   limitReached(
     limit,
-    "Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
+    others === 0
+      ? "Hibernate or delete one to start another; hibernated and paused sandboxes don't count."
+      : own > 0
+        ? "Hibernate or delete one of yours, or ask an owner or admin to stop another."
+        : "None of them is yours: ask an owner or admin to stop one.",
   );
 
 /** The code EE answers with when sandboxes can't run on this deployment. */
@@ -503,9 +507,20 @@ export function isSandboxesOff(error) {
   );
 }
 
+/**
+ * 402: the organization has no credit left, or its account is on hold. The
+ * server's sentence says which; an older server sends only a code word.
+ */
+export const isOutOfCredit = (error) => error?.status === 402;
+const outOfCreditText = (error) =>
+  /\s/.test(error.message || "")
+    ? error.message
+    : "Your organization has no credit left, so nothing was started. An owner can add credit or choose a plan.";
+
 /** The message for a failed create, resume or restore, in words that fit it. */
 export function sandboxErrorText(error) {
   if (!error) return null;
+  if (isOutOfCredit(error)) return outOfCreditText(error);
   if (
     error.code === SANDBOXES_UNAVAILABLE &&
     NETWORK_ON_REASONS.has(error.reason)
@@ -528,7 +543,11 @@ export const PAUSE_HELPER =
  * next step.
  */
 export const PAUSE_UNAVAILABLE_TEXT =
-  "Pausing isn't available on this deployment. Hibernate instead: it stops this sandbox and keeps its files, and Resume starts it again.";
+  "Pausing isn't available on this deployment. Hibernate instead: it ends the programs running in this sandbox and keeps its files, and Resume starts it again.";
+
+/** Said once a sandbox is hibernated: a job that ran in it does not go on. */
+export const hibernatedText = (name) =>
+  `Hibernated ${name}. Programs that ran in it have ended; its files are kept.`;
 
 /** True when EE refused a Pause because the deployment has pause turned off. */
 export function isPauseUnavailable(error) {
@@ -600,7 +619,7 @@ export function pauseErrorText(error, state) {
 
 /** The message for a failed Resume: the running-sandbox limit gets its own words. */
 export function resumeErrorText(error) {
-  if (error?.code === "quota_exceeded") {
+  if (error?.code === "quota_exceeded" && !isOutOfCredit(error)) {
     return "You're at your running-sandbox limit. Stop or hibernate another sandbox, then resume this one.";
   }
   return sandboxErrorText(error);
