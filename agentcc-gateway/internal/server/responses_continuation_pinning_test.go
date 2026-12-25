@@ -124,11 +124,8 @@ func TestCreateResponse_PrePluginGuardrailRefusalPrecedesContinuationLookup(t *t
 
 	// With an enforcing input guardrail pre-plugin, 403 input_guardrail_unsupported
 	// must win over 404 response_not_found for an unknown previous_response_id.
-	hBlocked := &Handlers{
-		registry:       reg,
-		engine:         pipeline.NewEngine(inputGuardrailUnsupportedPlugin{}),
-		responsesStore: store,
-	}
+	hBlocked := NewHandlers(reg, pipeline.NewEngine(inputGuardrailUnsupportedPlugin{}), 1<<20, 5*time.Second, 10*time.Second, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, nil, nil, nil)
+	hBlocked.responsesStore = store
 	reqBlocked := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
 	wBlocked := httptest.NewRecorder()
 	hBlocked.CreateResponse(wBlocked, reqBlocked)
@@ -141,11 +138,8 @@ func TestCreateResponse_PrePluginGuardrailRefusalPrecedesContinuationLookup(t *t
 
 	// Without a pre-plugin refusal, unknown previous_response_id still fails
 	// with 404 response_not_found before any upstream dispatch.
-	hAllowed := &Handlers{
-		registry:       reg,
-		engine:         pipeline.NewEngine(),
-		responsesStore: store,
-	}
+	hAllowed := NewHandlers(reg, pipeline.NewEngine(), 1<<20, 5*time.Second, 10*time.Second, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, nil, nil, nil)
+	hAllowed.responsesStore = store
 	reqAllowed := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
 	wAllowed := httptest.NewRecorder()
 	hAllowed.CreateResponse(wAllowed, reqAllowed)
