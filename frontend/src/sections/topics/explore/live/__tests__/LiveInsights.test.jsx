@@ -682,6 +682,33 @@ describe("Trends", () => {
     ])
       expect(screen.getByRole("button", { name })).toBeVisible();
   });
+
+  it("calls no topic steady beside a change of its own", () => {
+    const item = (id, name, last_week, this_week) => ({
+      topic_id: id,
+      name,
+      daily: [...Array(13).fill(0), this_week],
+      this_week,
+      last_week,
+      pct_change: this_week / last_week - 1,
+      is_new: false,
+      kind: "steady",
+    });
+    // All sessions fell by 73%: none of these grew or is fading against them.
+    reads.views.trends = envelope("trends", {
+      items: [
+        item("login", "Login and password", 12652, 5747),
+        item("promo", "Promo code", 100, 97),
+      ],
+      extra: { row_lens: "want", days },
+    });
+    setup("trends");
+    for (const name of [
+      "Login and password: 5,747 this week, −55%",
+      "Promo code: 97 this week, −3%, Steady",
+    ])
+      expect(screen.getByRole("button", { name })).toBeVisible();
+  });
 });
 
 describe("Who is hit hardest", () => {

@@ -764,6 +764,20 @@ def test_a_count_is_set_against_the_days_the_30_hold(fakes, monkeypatch):
         compare="prev30",
     )
     assert out["answer"]["text"].startswith("84 → 168 sessions (+100%)")
+    # More than the 84 a week of the nine days, and fewer than their 108: it
+    # grew, as all sessions fell.
+    fakes.rows[WEEK] = [row("s1", 96, 0.2)]
+    fakes.units = (18_000, 10_000)
+    out = run(
+        lens="short",
+        topic_id="t-short",
+        measure_id="ended_badly",
+        compare="prev30",
+    )
+    assert out["answer"]["text"].startswith(
+        "84 → 96 sessions (+14%, all sessions −29%)"
+    )
+    assert out["answer"]["tone"] == "bad"
 
 
 def test_new_topic_pulls_from_the_project_average(fakes):

@@ -1155,6 +1155,7 @@ def _compute(
             units,
             units_before,
             whole=whole,
+            scale=scale,
         )
         meanwhile = growth.all_words(
             growth.all_change(units, units_before * scale), many

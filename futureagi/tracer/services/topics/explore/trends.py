@@ -546,9 +546,7 @@ def shape_trends(
         bits.append([strong(by_kind["new"][0]["name"]), " new"])
     grower = by_kind["grow"][0] if by_kind["grow"] else None
     if grower:
-        # Its own change, which is a fall where every other unit fell further.
-        own = round_half(grower["pct_change"] * 100)
-        change = f"{'−' if own < 0 else '+'}{abs(own)}%"
+        change = f"+{round_half(grower['pct_change'] * 100)}%"
         bits.append(
             [strong(grower["name"]), " ", strong(change, "bad" if short else None)]
         )

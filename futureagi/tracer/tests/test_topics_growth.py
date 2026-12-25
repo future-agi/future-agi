@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 
-from tracer.services.topics import growth, topic_detail
+from tracer.services.topics import growth, map_read, topic_detail
 from tracer.services.topics.explore import moved
 from tracer.tests._topics import live, topic
 from tracer.tests.test_topics_first_seen import cards_of, rows, sessions, trends_of
@@ -25,8 +25,17 @@ from tracer.tests.test_topics_overview_2_reads import WINDOW
         # Up 65% with everything else: no larger a part of it than before.
         (66, 40, 330, 200, growth.STEADY),
         (90, 40, 330, 200, growth.GROWN),
-        # As busy as last week while everything else rose.
-        (40, 40, 330, 200, growth.FADING),
+        # As busy as last week, or a little busier, while everything else rose:
+        # a smaller part of them, and not fading beside its own count.
+        (40, 40, 330, 200, growth.STEADY),
+        (43, 40, 330, 200, growth.STEADY),
+        (38, 40, 330, 200, growth.FADING),
+        # Down 55% while everything is down 73%: a larger part, and no growth.
+        (45, 100, 270, 1000, growth.STEADY),
+        (110, 100, 270, 1000, growth.GROWN),
+        # A change that reads 0% is neither.
+        (1004, 1000, 270, 1000, growth.STEADY),
+        (996, 1000, 1650, 1000, growth.STEADY),
         # Too few before to say, and nothing to set it against.
         (200, 29, 200, 200, growth.FEW),
         (0, 0, 200, 200, growth.FEW),
@@ -40,6 +49,15 @@ def test_a_topic_grows_against_all_sessions(now, before, all_now, all_before, ki
 def test_more_than_in_a_part_of_the_week_before_is_no_growth():
     assert growth.kind(90, 40, 200, 200, whole=False) == growth.STEADY
     assert growth.kind(20, 40, 200, 200, whole=False) == growth.FADING
+
+
+def test_a_topics_own_change_is_over_periods_of_the_same_length():
+    """A week against the 30 days before: 60 sessions after 120 in 30 days (28
+    a week) are more, and 25 are fewer than 28, not than 120."""
+    week = 7 / 30
+    assert growth.kind(60, 120, 100, 400, scale=week) == growth.GROWN
+    assert growth.kind(60, 120, 400, 400, scale=week) == growth.STEADY
+    assert growth.kind(25, 120, 130, 400, scale=week) == growth.FADING
 
 
 def test_all_sessions_are_named_from_a_tenth():
@@ -125,6 +143,44 @@ def test_every_page_says_the_same_topics_grew(busier):
         assert cell["significant"] is significant
         assert cell["delta"] == pytest.approx(1.5 if significant else 2 / 3, abs=1e-3)
         assert cell["hint"] == "all sessions +65%"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "own, rest, change",
+    [
+        # Up 10% while all sessions doubled: a smaller part of them.
+        ((40, 44), (60, 156), "all sessions +100%"),
+        # Down half while all fell by 70%: a larger part.
+        ((100, 50), (100, 10), "all sessions −70%"),
+    ],
+)
+def test_no_page_calls_growth_what_the_topics_own_count_denies(
+    observe_project, own, rest, change
+):
+    project = observe_project
+    live(project)
+    refunds = topic(project, "Refunds")
+    sessions(project, refunds, [20])
+    for owner, (before, now) in ((refunds, own), (None, rest)):
+        sessions(project, owner, [9], each=before)
+        sessions(project, owner, [2], each=now)
+
+    assert not {"grew", "fewer"} & set(rows(project)["Refunds"]["chips"])
+    out, items = trends_of(project)
+    assert items["Refunds"]["kind"] == "steady"
+    assert items["Refunds"]["pct_change"] == pytest.approx(own[1] / own[0] - 1)
+    assert out["answer"]["text"] == f"No topic moved more than the rest · {change}"
+    (cluster,) = clusters = [
+        {
+            "kind": "topic",
+            "size": own[1],
+            "prev_size": own[0],
+            "flags": {"part_before": False},
+        }
+    ]
+    map_read._flag_growth(clusters, own[1] + rest[1], own[0] + rest[0])
+    assert cluster["flags"]["grew"] is False
 
 
 @pytest.mark.django_db

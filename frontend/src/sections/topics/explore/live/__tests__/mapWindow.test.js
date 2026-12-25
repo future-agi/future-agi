@@ -39,8 +39,8 @@ describe("the map's window of days", () => {
     expect(badge(130, 100, true)).toEqual({ text: "Grew +30%", up: true });
     // Up 90% while all sessions rose 65%: no larger a part of them.
     expect(badge(131, 69, false)).toBeNull();
-    // It kept its sessions while the others fell.
-    expect(badge(90, 100, true)).toEqual({ text: "Grew", up: true });
+    // Never beside a count that fell.
+    expect(badge(90, 100, true)).toBeNull();
   });
 
   it("marks what grew, and how much Other shrank", () => {

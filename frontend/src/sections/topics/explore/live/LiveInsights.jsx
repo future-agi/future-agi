@@ -103,7 +103,7 @@ const VIEW_HOW = {
   moved:
     "Each bar is one topic's share of the change, from the number before to the number now. Red was served worse, green better, grey is more or fewer asking.",
   trends:
-    "One small chart per topic: 14 days of volume, last week in grey and this week in colour. Growing or fading: 30% or more, compared with all sessions.",
+    "One small chart per topic: 14 days of volume, last week in grey and this week in colour. Growing or fading: more or fewer than last week, by 30% or more compared with all sessions.",
   hurt: "Each row is one group of a topic against the rest of that topic: the bar is the group, the tick everyone else. Only clear gaps are listed.",
   evals: "Each topic: what your eval says against what users got.",
   fixfirst:
@@ -901,6 +901,10 @@ const KIND_WORDS = {
   steady: "Steady",
   few: "Too few to judge",
 };
+// A topic is steady against all sessions. One whose own count changed by this
+// much or more (where the server names what all sessions did) isn't called so
+// beside that change.
+const OWN_CHANGE = 0.1;
 
 function TrendTile({ item, days, startsAt, now, before, short, onOpen }) {
   const daily = Array.isArray(item.daily) ? item.daily : [];
@@ -914,7 +918,8 @@ function TrendTile({ item, days, startsAt, now, before, short, onOpen }) {
   const moving = ["grow", "fade"].includes(item.kind);
   let badge = amount && !moving ? signedChange(amount) : amount;
   if (item.kind === "few") badge = `${formatCount(item.last_week)} last week`;
-  const kind = KIND_WORDS[item.kind];
+  const changed = item.kind === "steady" && Math.abs(change) >= OWN_CHANGE;
+  const kind = changed ? null : KIND_WORDS[item.kind];
   const bar = (n, j, color) => (
     <Box
       key={j}

@@ -2389,6 +2389,7 @@ def topic_rows(
             matched,
             all_before,
             whole=whole,
+            scale=count_scale(compared),
         )
         for tid in ids
     }

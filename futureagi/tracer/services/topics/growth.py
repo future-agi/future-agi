@@ -6,12 +6,17 @@ did is taken out: a topic up 65% while all sessions are up 65% is as large a
 part of them as before, and did not grow. FADED is the mirror. With steady
 traffic that is the plain change of its own count.
 
-``all_now`` and ``all_before`` count every unit the project holds in the two
-periods, in a topic or not, under the same filters. Two periods of other
-lengths need no scaling here: it is the same for the topic and for all.
+The pages show a topic's plain change beside the word, so its own count has
+to have gone the same way: one up 6% while all sessions are up 62% is not
+fading, and one down 55% while all are down 73% did not grow.
 
-The pages still show a topic's plain change. Where all units moved by
-ALL_MOVED or more they say so beside it (``all_words``)."""
+``all_now`` and ``all_before`` count every unit the project holds in the two
+periods, in a topic or not, under the same filters. Against all units, two
+periods of other lengths need no scaling: it is the same for the topic and for
+all. A topic's own change does (``scale``).
+
+Where all units moved by ALL_MOVED or more the pages say so beside a topic's
+plain change (``all_words``)."""
 
 from __future__ import annotations
 
@@ -21,6 +26,8 @@ MIN_BEFORE = 30
 GREW = 1.3
 FADED = 0.7
 ALL_MOVED = 0.10
+# A topic's own change below this reads as 0%: it went neither way.
+OWN_MOVED = 0.005
 
 GROWN = "grew"
 FADING = "faded"
@@ -47,19 +54,25 @@ def kind(
     all_before: float,
     *,
     whole: bool = True,
+    scale: float = 1.0,
 ) -> str:
     """GROWN, FADING, STEADY or, with under MIN_BEFORE units before, FEW.
     ``whole``: whether the lens holds the period before
     (``first_seen.Seen.tells_growth``); more than in a part of it is no
-    growth, fewer than in a part of it is fewer all the same."""
+    growth, fewer than in a part of it is fewer all the same. ``scale``: what
+    ``before`` is multiplied by to stand beside ``now`` where that period is
+    the longer one (``analytics.count_scale``)."""
     if before < MIN_BEFORE:
         return FEW
     found = times(now, before, all_now, all_before)
     if found is None:
         return STEADY
-    if found >= GREW - EPSILON:
+    own = now / (before * scale) - 1
+    if found >= GREW - EPSILON and own >= OWN_MOVED - EPSILON:
         return GROWN if whole else STEADY
-    return FADING if found <= FADED + EPSILON else STEADY
+    if found <= FADED + EPSILON and own <= -OWN_MOVED + EPSILON:
+        return FADING
+    return STEADY
 
 
 def all_change(all_now: float, all_before: float) -> float | None:

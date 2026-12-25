@@ -91,7 +91,10 @@ def test_trend_kind_is_the_topics_lists_rule():
     assert trend_kind(18, 0, False) == "few"
     # Against every session of the two weeks.
     assert trend_kind(1900, 1000, units=(1650, 1000)) == "steady"
-    assert trend_kind(1000, 1000, units=(1650, 1000)) == "fade"
+    assert trend_kind(900, 1000, units=(1650, 1000)) == "fade"
+    # And its own count went that way: the tile shows it beside the word.
+    assert trend_kind(1060, 1000, units=(1650, 1000)) == "steady"
+    assert trend_kind(450, 1000, units=(270, 1000)) == "steady"
     # More than in the part of last week that is held is no growth.
     assert trend_kind(1300, 1000, whole=False) == "steady"
 
