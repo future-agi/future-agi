@@ -2479,6 +2479,18 @@ to do:** save a limit for each name where they should differ. For up to two
 minutes, earlier requests with the plain name still count against the new limit of
 the full one.
 
+### Two gateways never give a held call the same name
+
+- With several gateways on one Redis, a call in flight is held against a budget
+  under a name made of the time and a counter. Two gateways could give the same
+  name to two calls that came in the same nanosecond, and one of them was then not
+  held. The names are random now.
+
+**Who notices:** nobody; it was seen only in a test that sends calls at the same
+instant, about once in 1,700 rounds. **What to do:** nothing.
+
+Proof: `TestGatewaysGiveTheirHoldsDifferentNames`.
+
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 
 - When an organization's config changes, the gateway reads the spend of that
