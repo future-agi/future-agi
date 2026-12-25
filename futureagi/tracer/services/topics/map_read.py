@@ -197,6 +197,9 @@ PARTS_TOP = 3
 GREW = 1.5
 NO_TOOL_SHARE = 0.6
 WANT_MIN_SHARE = 0.01
+# Fewer units than this are too few to call a request's rate bad (as the
+# Topics list judges one, ``analytics.MIN_N``).
+WANT_MIN_UNITS = 30
 ASSIGN_MIN_SIM = {"hash-v1": 0.30, "*": 0.55}
 POINT_FIELDS = (
     "unit_id",
@@ -1549,18 +1552,22 @@ def answer(
         return None
     largest = max(live, key=lambda c: (c["size"], c["id"]))
     named = [c for c in live if c["kind"] not in ("other", "emerging")]
+    more = ""
     if lens == "want":
-        candidates = [c for c in named if c["share"] >= WANT_MIN_SHARE]
+        candidates = [
+            c
+            for c in named
+            if c["share"] >= WANT_MIN_SHARE and c["size"] >= WANT_MIN_UNITS
+        ]
         suggested = sum(1 for c in clusters if c["kind"] == "emerging")
+        more = f" · {suggested} suggested" if suggested else ""
         if candidates:
             worst = max(
                 candidates,
                 key=lambda c: (c["outcome_mix"]["unresolved"] / c["size"], c["size"]),
             )
             bad = f"{_pct(worst['outcome_mix']['unresolved'] / worst['size'])}% unresolved"
-            text = f"{worst['name']} · {bad}"
-            if suggested:
-                text += f" · {suggested} suggested"
+            text = f"{worst['name']} · {bad}{more}"
             return {"text": text, "bad": bad, "cluster_id": worst["id"]}
     elif lens == "short":
         failing = [c for c in named if c.get("lobes")]
@@ -1615,7 +1622,7 @@ def answer(
             return {"text": text, "bad": bad, "cluster_id": top["id"]}
     pick = max(named, key=lambda c: c["size"]) if named else largest
     return {
-        "text": f"{pick['name']} · {_fmt(pick['size'])} {many}",
+        "text": f"{pick['name']} · {_fmt(pick['size'])} {many}{more}",
         "bad": None,
         "cluster_id": pick["id"],
     }

@@ -144,8 +144,9 @@ def test_the_map_is_drawn_with_every_contract_key(auth_client, observe_project):
     cluster = next(c for c in result["clusters"] if c["id"] == str(refunds.id))
     assert cluster["size"] == 12
     assert cluster["outcome_mix"]["unresolved"] == 6
-    assert result["meta"]["answer"]["text"] == "Refund status · 50% unresolved"
-    assert result["meta"]["answer"]["bad"] == "50% unresolved"
+    # Half of 12 ended unresolved: too few to call the request bad.
+    assert result["meta"]["answer"]["text"] == "Refund status · 12 sessions"
+    assert result["meta"]["answer"]["bad"] is None
     assert set(result["bounds"]) == {"min", "max"}
 
 

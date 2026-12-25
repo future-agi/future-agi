@@ -168,6 +168,16 @@ def test_the_want_answer_names_the_worst_topic():
         "bad": "34% unresolved",
         "cluster_id": "refund",
     }
+    # 7 of 23 are too few to call bad: the worst of those with enough is
+    # named, and with none of them only the biggest.
+    few = _c("access", 23, share=0.03)
+    few["outcome_mix"].update(resolved=16, unresolved=7)
+    assert answer("want", [*clusters, few], UNITS) == result
+    assert answer("want", [few], UNITS) == {
+        "text": "Access · 23 sessions",
+        "bad": None,
+        "cluster_id": "access",
+    }
 
 
 def test_the_short_answer_prefers_a_failing_part_and_growth():
