@@ -40,17 +40,16 @@ func TestEngineProcessResolvesBudgetHopRefusalBeforePostPlugins(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		post := &capturePostPlugin{}
 		eng := NewEngine(post)
-		rc := &models.RequestContext{
-			RequestID: "req-budget-hop",
-			Model:     "gpt-4o",
-			IsStream:  stream,
-			Metadata:  map[string]string{},
-		}
+		rc := models.AcquireRequestContext()
+		rc.RequestID = "req-budget-hop"
+		rc.Model = "gpt-4o"
+		rc.IsStream = stream
 		rc.BudgetHopRefusal = refusal
 
 		err := eng.Process(context.Background(), rc, func(context.Context, *models.RequestContext) error {
 			return routing.SkipHop(nil, models.ReasonSkippedBudget)
 		})
+		rc.Release()
 		var apiErr *models.APIError
 		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests || apiErr.Code != "budget_throttled" {
 			t.Fatalf("stream=%t: err=%v, want 429 budget_throttled", stream, err)
