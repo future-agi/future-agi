@@ -109,6 +109,11 @@ func ownSentence(err error) string {
 	if errors.As(err, &own) {
 		return string(own)
 	}
+	// An error of another package that has its own fixed sentence, or "".
+	var said interface{ OwnWords() string }
+	if errors.As(err, &said) {
+		return said.OwnWords()
+	}
 	return ""
 }
 

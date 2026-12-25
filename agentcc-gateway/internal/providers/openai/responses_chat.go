@@ -230,9 +230,12 @@ type responsesRequest struct {
 	User              string              `json:"user,omitempty"`
 	ServiceTier       string              `json:"service_tier,omitempty"`
 	// Carried from chat fields of the same name.
-	PromptCacheKey   json.RawMessage `json:"prompt_cache_key,omitempty"`
-	SafetyIdentifier json.RawMessage `json:"safety_identifier,omitempty"`
-	Metadata         json.RawMessage `json:"metadata,omitempty"`
+	PromptCacheKey       json.RawMessage `json:"prompt_cache_key,omitempty"`
+	PromptCacheRetention json.RawMessage `json:"prompt_cache_retention,omitempty"`
+	PromptCacheOptions   json.RawMessage `json:"prompt_cache_options,omitempty"`
+	Moderation           json.RawMessage `json:"moderation,omitempty"`
+	SafetyIdentifier     json.RawMessage `json:"safety_identifier,omitempty"`
+	Metadata             json.RawMessage `json:"metadata,omitempty"`
 	// Store is the caller's store, false when not set: chat completions store
 	// nothing by default, and the Responses API stores unless told not to.
 	Store  bool `json:"store"`
@@ -277,6 +280,8 @@ type responsesContent struct {
 	FileID   string `json:"file_id,omitempty"`
 	Filename string `json:"filename,omitempty"`
 	Refusal  string `json:"refusal,omitempty"`
+	// CacheBreakpoint is the caller's prompt_cache_breakpoint on this part.
+	CacheBreakpoint *json.RawMessage `json:"prompt_cache_breakpoint,omitempty"`
 }
 
 type responsesFunctionCall struct {
@@ -313,7 +318,7 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 	// request can set reasoning_effort.
 	defer func() {
 		if apiErr != nil && apiErr.Code == unsupportedCode {
-			apiErr.Message += overResponsesRemedy(req)
+			apiErr.Message = overResponsesReason(req) + apiErr.Message + overResponsesRemedy(req)
 		}
 	}()
 	out := &responsesRequest{
@@ -347,6 +352,9 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 	}
 
 	out.PromptCacheKey = req.Extra["prompt_cache_key"]
+	out.PromptCacheRetention = req.Extra["prompt_cache_retention"]
+	out.PromptCacheOptions = req.Extra["prompt_cache_options"]
+	out.Moderation = req.Extra["moderation"]
 	out.SafetyIdentifier = req.Extra["safety_identifier"]
 	out.Metadata = req.Extra["metadata"]
 
@@ -404,8 +412,20 @@ func unsupportedToolOverResponses(what string) *models.APIError {
 }
 
 func unsupportedOverResponsesMessage(what string) string {
-	return fmt.Sprintf(
-		"This request has function tools for a model that takes them only over the Responses API, which cannot carry %s.", what)
+	return fmt.Sprintf("only over the Responses API, which cannot carry %s.", what)
+}
+
+// overResponsesReason says why the request goes over the Responses API, in front of
+// unsupportedOverResponsesMessage.
+func overResponsesReason(req *models.ChatCompletionRequest) string {
+	reason := "This request has function tools for a model that takes them "
+	switch toolRouteOf(resolveModelName(req.Model)) {
+	case toolsWithoutEffort:
+		return reason + "beside a reasoning effort "
+	case toolsOnlyWithNone:
+		return reason + "with reasoning "
+	}
+	return reason
 }
 
 const unsupportedCode = "unsupported_over_responses"
@@ -536,6 +556,7 @@ type chatContentPart struct {
 		FileID   string `json:"file_id"`
 		Filename string `json:"filename"`
 	} `json:"file"`
+	CacheBreakpoint *json.RawMessage `json:"prompt_cache_breakpoint"`
 }
 
 // contentParts reads chat content: a string is one text part. ok is false for
@@ -587,20 +608,22 @@ func inputContent(raw json.RawMessage) ([]responsesContent, *models.APIError) {
 		switch {
 		case part.Type == "text":
 			if part.Text != "" {
-				out = append(out, responsesContent{Type: "input_text", Text: part.Text})
+				out = append(out, responsesContent{Type: "input_text", Text: part.Text, CacheBreakpoint: part.CacheBreakpoint})
 			}
 		case part.Type == "image_url" && part.ImageURL != nil:
 			detail := part.ImageURL.Detail
 			if detail == "" {
 				detail = "auto"
 			}
-			out = append(out, responsesContent{Type: "input_image", ImageURL: part.ImageURL.URL, Detail: detail})
+			out = append(out, responsesContent{Type: "input_image", ImageURL: part.ImageURL.URL, Detail: detail, CacheBreakpoint: part.CacheBreakpoint})
 		case part.Type == "file" && part.File != nil && (part.File.FileData != "" || part.File.FileID != ""):
 			out = append(out, responsesContent{
 				Type:     "input_file",
 				FileData: part.File.FileData,
 				FileID:   part.File.FileID,
 				Filename: part.File.Filename,
+
+				CacheBreakpoint: part.CacheBreakpoint,
 			})
 		default:
 			return nil, unsupportedOverResponses(fmt.Sprintf("a %q content part", part.Type))
@@ -768,6 +791,35 @@ type responsesResponse struct {
 	Output            []responsesOutputItem `json:"output"`
 	Usage             *responsesUsage       `json:"usage"`
 	Error             *responsesError       `json:"error"`
+	// Moderation is what the caller's moderation found.
+	Moderation *struct {
+		Input  json.RawMessage `json:"input"`
+		Output json.RawMessage `json:"output"`
+	} `json:"moderation"`
+}
+
+// chatExtra is the answer's fields that a chat completion has under the same name:
+// moderation, whose one result is a list there.
+func (r *responsesResponse) chatExtra() map[string]json.RawMessage {
+	if r.Moderation == nil {
+		return nil
+	}
+	asChat := func(raw json.RawMessage) json.RawMessage {
+		var found struct {
+			Type  string `json:"type"`
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(raw, &found) != nil || found.Type != "moderation_result" {
+			return raw // an error has one shape on both
+		}
+		b, _ := json.Marshal(map[string]any{"type": "moderation_results", "model": found.Model, "results": []json.RawMessage{raw}})
+		return b
+	}
+	b, err := json.Marshal(map[string]json.RawMessage{"input": asChat(r.Moderation.Input), "output": asChat(r.Moderation.Output)})
+	if err != nil {
+		return nil
+	}
+	return map[string]json.RawMessage{"moderation": b}
 }
 
 type responsesIncomplete struct {
@@ -798,6 +850,8 @@ type responsesUsage struct {
 	TotalTokens        int `json:"total_tokens"`
 	InputTokensDetails *struct {
 		CachedTokens int `json:"cached_tokens"`
+		// CacheWriteTokens is nil for a model that does not report it.
+		CacheWriteTokens *int `json:"cache_write_tokens,omitempty"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
@@ -841,6 +895,7 @@ func (r *responsesResponse) toChat() (*models.ChatCompletionResponse, error) {
 			FinishReason: r.finishReason(len(msg.ToolCalls) > 0),
 		}},
 		Usage: r.Usage.toChat(),
+		Extra: r.chatExtra(),
 	}, nil
 }
 
@@ -885,9 +940,13 @@ func (u *responsesUsage) toChat() *models.Usage {
 		TotalTokens:      total,
 	}
 	if u.InputTokensDetails != nil {
-		raw := json.RawMessage(fmt.Sprintf(`{"cached_tokens":%d}`, u.InputTokensDetails.CachedTokens))
+		b, _ := json.Marshal(u.InputTokensDetails)
+		raw := json.RawMessage(b)
 		usage.PromptTokensDetails = &raw
 		usage.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens
+		if written := u.InputTokensDetails.CacheWriteTokens; written != nil {
+			usage.PromptDetails.CacheWriteTokens = *written
+		}
 	}
 	if u.OutputTokensDetails != nil {
 		raw := json.RawMessage(fmt.Sprintf(`{"reasoning_tokens":%d}`, u.OutputTokensDetails.ReasoningTokens))
@@ -1026,6 +1085,7 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 			Model:   c.model,
 			Choices: []models.StreamChoice{},
 			Usage:   resp.Usage.toChat(),
+			Extra:   resp.chatExtra(),
 		}
 		return append(out, final, usage), nil
 

@@ -31,6 +31,7 @@ vi.mock("src/hooks/useDashboards", () => ({
 }));
 
 import TaskFilterBar from "../TaskFilterBar";
+import { FILTER_VALUE_PAGE_SIZE } from "src/config/runtime_limits";
 import { SESSION_RULE_FILTER_FIELDS } from "src/sections/annotations/queues/constants";
 
 describe("TaskFilterBar rendered catalog adapters", () => {
@@ -165,4 +166,138 @@ describe("TaskFilterBar rendered catalog adapters", () => {
       expect(lastPanelProps(rowType).propertyFilter).toBeUndefined();
     },
   );
+
+  it("pages annotator filter values with FILTER_VALUE_PAGE_SIZE until selected UUIDs resolve", () => {
+    const selectedUuid = "11111111-1111-4111-8111-111111111112";
+    const tryStartNextPage = vi.fn(() => Promise.resolve());
+    testState.formFilters = [
+      {
+        property: "annotator",
+        propertyId: "annotator",
+        fieldCategory: "annotation",
+        apiColType: "ANNOTATION",
+        filterConfig: {
+          filterType: "annotator",
+          filterOp: "in",
+          filterValue: [selectedUuid],
+          colType: "ANNOTATION",
+        },
+      },
+    ];
+
+    useDashboardFilterValuesMock.mockReturnValue({
+      data: [
+        {
+          value: "00000000-0000-4000-8000-000000000001",
+          label: "First Annotator",
+          email: "first@example.com",
+        },
+      ],
+      hasNextPage: true,
+      continuationKey: "cursor-page-2",
+      pageCount: 1,
+      queryIdentity: "annotator-q1",
+      tryStartNextPage,
+    });
+
+    const view = render(
+      <TaskFilterBar
+        control={{}}
+        setValue={vi.fn()}
+        projectId="proj-1"
+        rowType="traces"
+      />,
+    );
+
+    expect(useDashboardFilterValuesMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metricName: "annotator",
+        metricType: "annotation_metric",
+        projectIds: ["proj-1"],
+        source: "traces",
+        pageSize: FILTER_VALUE_PAGE_SIZE,
+        enabled: true,
+      }),
+    );
+    expect(tryStartNextPage).toHaveBeenCalledTimes(1);
+
+    // Once the next page lands with the selected annotator, the chip displays
+    // "Name (email)" and stops requesting further pages.
+    useDashboardFilterValuesMock.mockReturnValue({
+      data: [
+        {
+          value: "00000000-0000-4000-8000-000000000001",
+          label: "First Annotator",
+          email: "first@example.com",
+        },
+        {
+          value: selectedUuid,
+          label: "Twelfth Annotator",
+          email: "twelfth@example.com",
+        },
+      ],
+      hasNextPage: true,
+      continuationKey: "cursor-page-3",
+      pageCount: 2,
+      queryIdentity: "annotator-q1",
+      tryStartNextPage,
+    });
+
+    view.rerender(
+      <TaskFilterBar
+        control={{}}
+        setValue={vi.fn()}
+        projectId="proj-1"
+        rowType="traces"
+      />,
+    );
+
+    expect(
+      view.getByText(/Twelfth Annotator \(twelfth@example\.com\)/),
+    ).toBeTruthy();
+    expect(tryStartNextPage).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it("does not page further when cursor chain stopped or next-page errored", () => {
+    const selectedUuid = "22222222-2222-4222-8222-222222222222";
+    const tryStartNextPage = vi.fn(() => Promise.resolve());
+    testState.formFilters = [
+      {
+        property: "annotator",
+        propertyId: "annotator",
+        fieldCategory: "annotation",
+        apiColType: "ANNOTATION",
+        filterConfig: {
+          filterType: "annotator",
+          filterOp: "in",
+          filterValue: [selectedUuid],
+          colType: "ANNOTATION",
+        },
+      },
+    ];
+
+    useDashboardFilterValuesMock.mockReturnValue({
+      data: [],
+      hasNextPage: true,
+      continuationKey: "cursor-err",
+      cursorChainStopped: false,
+      isFetchNextPageError: true,
+      pageCount: 1,
+      queryIdentity: "annotator-q2",
+      tryStartNextPage,
+    });
+
+    const view = render(
+      <TaskFilterBar
+        control={{}}
+        setValue={vi.fn()}
+        projectId="proj-2"
+        rowType="traces"
+      />,
+    );
+
+    expect(tryStartNextPage).not.toHaveBeenCalled();
+    view.unmount();
+  });
 });

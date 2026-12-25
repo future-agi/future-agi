@@ -329,6 +329,7 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 	msgs := make([]Message, 0)
 	var walk keyWalk
 	hasUnknown := false
+	entries := 0
 	pos := skipJSONWS(trimmed, 1)
 	for pos < len(trimmed) && trimmed[pos] != ']' {
 		elemEnd := skipJSONValue(trimmed, pos)
@@ -423,8 +424,8 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				}
 				msg.Content = OneKeyPerField(msg.Content, ContentPartShape)
 			}
-			if len(msg.Content) > 0 {
-				registerContentCache(msg.Content)
+			if entries < maxRequestEntries && registerContentCache(msg.Content) {
+				entries++
 			}
 			msgs = append(msgs, msg)
 		}

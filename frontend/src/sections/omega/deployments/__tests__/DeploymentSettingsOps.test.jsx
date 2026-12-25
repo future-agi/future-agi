@@ -9,6 +9,7 @@ import {
   detailView,
   fakeApi,
   questionIsRead,
+  realApi,
   renderDeployments,
 } from "./helpers";
 import { session, workspace } from "./session-mock";
@@ -414,6 +415,22 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
       );
       expect(card).not.toHaveTextContent(/No alert rules|Loading alert/);
     });
+  });
+
+  it.each([
+    [{ integrity: { verified: true } }, "Chain verified"],
+    [{ integrity: { verified: false } }, "Chain unverified"],
+  ])("says whether the activity verifies, from the answer as the server sends it: %j", async (sent, words) => {
+    const { api } = realApi((route) =>
+      route.endsWith("/events")
+        ? [200, { events: [], ...sent }]
+        : [404, { error: { code: "not_found", message: "Not found." } }],
+    );
+    renderDeployments(
+      <DeploymentEnvSecretsPane deployment={detailView({ liveRevision: 2 })} />,
+      { api, route: `/dashboard/deployments/${ID}/settings?section=activity` },
+    );
+    expect(await screen.findByText(words)).toBeInTheDocument();
   });
 
   it("manages cron jobs (create, run now, history), deploy hooks, run webhooks, and notifications", async () => {

@@ -2,6 +2,7 @@
 // after it ran again, and once it runs no more.
 import React from "react";
 import { cleanup, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
@@ -219,9 +220,7 @@ describe("An agent that sleeps after a delete that failed", () => {
       cleanup();
       renderDeployments(<DeploymentsListPage />, { api: apiFor(detail) });
       await waitFor(() =>
-        expect(screen.getByTestId("deployment-status")).not.toHaveTextContent(
-          "Asleep",
-        ),
+        expect(screen.getByTestId("deployment-status")).toHaveTextContent(only),
       );
     },
   );
@@ -243,6 +242,37 @@ describe("An agent that sleeps after a delete that failed", () => {
     await openPage(asleep(over), "/logs");
     expect(await screen.findByText(new RegExp(says))).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("why the last start failed");
+  });
+
+  it.each([
+    ["is not running", { scale: { min: 1, max: 1 } }],
+    ["rests", {}],
+  ])("offers no restart in its log when nothing is live and it %s", async (_, over) => {
+    await openPage(
+      asleep({ liveRevision: null, status: "failed", ...over }),
+      "/logs",
+    );
+    await userEvent.click(screen.getByTestId("logs-runtime"));
+    expect(
+      await screen.findByText(
+        "Nothing is running, and a delete of it did not finish, so there is no output to read.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["ran since then", ago(10), "It has run since then", "may not start"],
+    ["did not", ago(60), "so it may not start again", "has run since"],
+  ])("says of a paused one what is known when it %s", async (_, liveAt, says, not) => {
+    await openPage(
+      asleep({
+        suspended: { at: ago(5) },
+        revisions: [revisionView(2, { status: "live", liveAt })],
+      }),
+    );
+    const note = screen.getByTestId("delete-failed-notice");
+    expect(note).toHaveTextContent(says);
+    expect(note).not.toHaveTextContent(not);
   });
 
   // No call and no restart starts it before it is started again or resumed.

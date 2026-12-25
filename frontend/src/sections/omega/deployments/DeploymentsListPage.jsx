@@ -16,6 +16,7 @@ import CodeButton from "../code/CodeButton";
 import { deploymentListRequests } from "../code/deploymentRequests";
 import {
   useCredentials,
+  useDeployment,
   useDeploymentList,
   useRowsAfterDelete,
 } from "./api/queries";
@@ -28,6 +29,7 @@ import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
 import ManageDialog from "./detail/manage/ManageDialog";
+import { usableToken } from "./lib/accessTokens";
 import {
   WAITING_LABEL,
   deriveDeploymentStatus,
@@ -36,6 +38,7 @@ import {
 import { UNDELETED, UNDELETED_LABEL, isBusy } from "./lib/format";
 import { deleteFailureOf, holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
+import { useAccessTokenEntry } from "./lib/useAccessToken";
 import { useNamedChanges } from "./lib/useNamedChanges";
 import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
@@ -295,7 +298,7 @@ function ListBody() {
         }}
       >
         {deployments.map(({ id, name }) => (
-          <AccessTokenNotice key={id} id={id} name={name} />
+          <HeldToken key={id} id={id} name={name} />
         ))}
       </Box>
       {content}
@@ -312,6 +315,22 @@ function ListBody() {
     </DeploymentsFrame>
   );
 }
+
+/**
+ * The token this tab holds for a deployment of the list. That a newer one was
+ * made in another tab or by somebody else stands only in the deployment's own
+ * detail, so that is read for as long as the token is shown as good.
+ */
+function HeldToken({ id, name }) {
+  const isGood = usableToken(useAccessTokenEntry(id)) !== null;
+  useDeployment(id, { enabled: isGood });
+  return <AccessTokenNotice id={id} name={name} />;
+}
+
+HeldToken.propTypes = {
+  id: PropTypes.string.isRequired,
+  name: PropTypes.string,
+};
 
 export default function DeploymentsListPage() {
   const words = useProjectWords();

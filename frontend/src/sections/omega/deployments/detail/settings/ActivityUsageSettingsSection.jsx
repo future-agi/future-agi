@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useReducer, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -19,6 +19,7 @@ import {
   FeedbackBanners,
   MONO_FONT,
   SettingsCard,
+  Unread,
   errorText,
   formatUsdMicros,
   isFeatureUnavailable,
@@ -26,15 +27,16 @@ import {
 
 function ActivityEventsCard({ deployment }) {
   const api = useDeploymentsApi();
-  const [events, setEvents] = useState([]);
+  const [events, setEvents] = useState(null);
   const [verified, setVerified] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState("");
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
 
   useEffect(() => {
     let cancelled = false;
     if (typeof api?.getActivityEvents !== "function") return undefined;
-    setLoading(true);
+    setError("");
     api
       .getActivityEvents(deployment.id)
       .then((res) => {
@@ -43,17 +45,14 @@ function ActivityEventsCard({ deployment }) {
         setVerified(res?.verified ?? null);
       })
       .catch((err) => {
-        if (!cancelled && !isFeatureUnavailable(err)) {
-          setError(errorText(err, "Failed to load activity log."));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (cancelled) return;
+        if (isFeatureUnavailable(err)) setUnavailable(true);
+        else setError(errorText(err, "Failed to load activity log."));
       });
     return () => {
       cancelled = true;
     };
-  }, [api, deployment.id]);
+  }, [api, deployment.id, tries]);
 
   return (
     <SettingsCard
@@ -71,10 +70,12 @@ function ActivityEventsCard({ deployment }) {
       }
       testId="settings-activity-events"
     >
-      {loading ? (
+      {unavailable ? (
         <Typography typography="s2" color="text.secondary">
-          Loading activity…
+          This server keeps no activity log.
         </Typography>
+      ) : !events ? (
+        <Unread error={error} />
       ) : events.length === 0 ? (
         <Typography typography="s2" color="text.secondary">
           No audit events recorded yet.
@@ -107,7 +108,11 @@ function ActivityEventsCard({ deployment }) {
           </Table>
         </Box>
       )}
-      <FeedbackBanners error={error} testIdPrefix="activity-events" />
+      <FeedbackBanners
+        error={error}
+        onRefresh={readAgain}
+        testIdPrefix="activity-events"
+      />
     </SettingsCard>
   );
 }
@@ -122,16 +127,24 @@ function UsageAndMetricsCard({ deployment }) {
   const [usage, setUsage] = useState(null);
   const [metrics, setMetrics] = useState(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [error, setError] = useState("");
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
 
   useEffect(() => {
     let cancelled = false;
     const now = Date.now();
     const from = new Date(now - Number(days) * 86_400_000).toISOString();
     const to = new Date(now).toISOString();
+    // The numbers of another window are not those of this one.
+    setUsage(null);
+    setUnavailable(false);
+    setError("");
     Promise.all([
       typeof api?.getUsage === "function"
         ? api.getUsage(deployment.id, { from, to }).catch((err) => {
-            if (isFeatureUnavailable(err)) return { __unavailable: true };
+            if (cancelled) return null;
+            if (isFeatureUnavailable(err)) setUnavailable(true);
+            else setError(errorText(err, "Failed to load the usage."));
             return null;
           })
         : Promise.resolve(null),
@@ -140,18 +153,13 @@ function UsageAndMetricsCard({ deployment }) {
         : Promise.resolve(null),
     ]).then(([u, m]) => {
       if (cancelled) return;
-      if (u?.__unavailable) {
-        setUnavailable(true);
-      } else {
-        setUnavailable(false);
-        setUsage(u);
-      }
+      setUsage(u);
       setMetrics(m);
     });
     return () => {
       cancelled = true;
     };
-  }, [api, days, deployment.id]);
+  }, [api, days, deployment.id, tries]);
 
   return (
     <SettingsCard
@@ -177,23 +185,23 @@ function UsageAndMetricsCard({ deployment }) {
         <Typography typography="s2" color="text.secondary">
           Usage summaries are not enabled on this server.
         </Typography>
+      ) : !usage ? (
+        <Unread error={error} />
       ) : (
         <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}>
-          <Chip
-            size="small"
-            variant="outlined"
-            label={`Runs: ${usage?.runs?.total ?? 0}`}
-          />
-          <Chip
-            size="small"
-            variant="outlined"
-            label={`Succeeded: ${usage?.runs?.succeeded ?? 0}`}
-          />
-          <Chip
-            size="small"
-            variant="outlined"
-            label={`Failed: ${usage?.runs?.failed ?? 0}`}
-          />
+          {/* Only numbers that the server gave. */}
+          {[
+            ["Runs", usage.runs?.total],
+            ["Succeeded", usage.runs?.succeeded],
+            ["Failed", usage.runs?.failed],
+          ].map(([label, count]) => (
+            <Chip
+              key={label}
+              size="small"
+              variant="outlined"
+              label={`${label}: ${count ?? "not known"}`}
+            />
+          ))}
           {usage?.reported?.totalTokens !== undefined ? (
             <Chip
               size="small"
@@ -218,6 +226,11 @@ function UsageAndMetricsCard({ deployment }) {
           ) : null}
         </Box>
       )}
+      <FeedbackBanners
+        error={error}
+        onRefresh={readAgain}
+        testIdPrefix="usage"
+      />
     </SettingsCard>
   );
 }

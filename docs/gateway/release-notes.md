@@ -853,6 +853,20 @@ Proof: `TestAnswerChecksRunToTheirEndWhenTheClientLeaves`,
 **Who notices:** a client that still waits when the gateway stops gets 503
 `guardrail_unavailable` if a check did not finish. **What to do:** nothing.
 
+### A check that finds nothing leaves the request as it was
+
+- With an organization's check that masks or redacts, a message with only an image
+  is sent when its link has a `&`, as each signed link does. It got 403
+  `remediation_unavailable`, although the check found nothing.
+- Texts with `<`, `>` or `&` in which the check finds nothing reach the provider in
+  the same bytes as without the check.
+
+Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
+`TestRequestCheck_RewriteBesideAnImageIsSent`.
+
+**Who notices:** organizations with a check that masks or redacts requests.
+**What to do:** nothing.
+
 ### The action `redact` applies on every route
 
 - `pii-detection`, `secret-detection` and `keyword-blocklist` can take the action
@@ -1722,6 +1736,12 @@ refused for those other reasons. **What to do:** nothing.
   as `initialize https://mcp.example.com: http 401`. What the server itself
   answered is not passed on. The gateway's log lines about a server that does not
   connect, and about a lost connection, follow the same rule.
+- A server that refuses the credential only when it is asked for its tools, or
+  that begins to refuse it later, reads Unhealthy with the reason, such as
+  `tools/list https://mcp.example.com: http 401`. So does one that worked and
+  went down, and one whose signed-in account must be signed in again. The gateway
+  asks such a server again with every health check, every 30 seconds, until it
+  names its tools.
 - When the settings of a working server are changed and the new ones do not
   connect, the gateway goes on with the earlier ones. The page says "Healthy, the
   new settings do not connect".
@@ -1809,13 +1829,24 @@ sooner than after 5 minutes still ends a test early.
 
 ### Webhooks are sent side by side
 
-- A webhook URL that answers slowly, or not at all, no longer holds up the
-  webhooks of other organizations. Before, one delivery run sent them one
-  after another, and each such URL cost it up to 20 seconds.
+- A webhook URL that does not answer, or fails after a long wait, no longer
+  holds up the webhooks of other organizations. Before, one delivery run sent
+  them one after another, and each such URL cost it up to 20 seconds.
 - Each webhook still gets its events one at a time, the oldest first.
-- One run has at most 12 requests open, at most 4 of them of one organization
-  and at most 6 to URLs that did not answer in time before. An event that becomes due while it waits for a slow URL is sent in the same
+- One run has at most 12 requests open, at most 4 of them of one organization.
+  An event that becomes due while it waits for a slow URL is sent in the same
   run, however many events wait for that URL.
+- URLs that fail slowly get at most 6 of the 12 requests, so the others keep 6. A
+  URL belongs to them when a quarter or more of its last 16 requests failed after 5
+  seconds or more, the last of them in the last 10 minutes. One late error now and
+  then does not count. URLs whose last 5 requests all failed so get at most 4,
+  until they accept an event or fail in less than 5 seconds. In one organization,
+  URLs whose last request failed so get at most 3 of its 4 requests, and those
+  whose last 5 did at most 2.
+- The price: when many URLs fail slowly, their events wait longer than before,
+  also those of a URL that has just begun to work again.
+- Many URLs that accept events, but only after some seconds, or fail a little
+  before 5 seconds, can still hold up others: they are not counted as slow.
 - One run sends at most 500 events of one webhook. Before, the 500 were for all
   webhooks together.
 - When the process is stopped or the database connection is lost in the middle
@@ -1832,8 +1863,16 @@ Proof: `test_webhooks_are_sent_side_by_side`,
 `test_a_busy_webhook_at_its_limit_leaves_the_run_to_the_others`,
 `test_a_stop_during_a_run_keeps_the_answers_and_starts_nothing_more`,
 `test_a_lost_database_connection_during_a_run_keeps_the_answers`,
-`test_silent_webhooks_leave_room_for_the_others`,
-`test_answers_are_stored_when_the_database_comes_back`
+`test_slow_webhooks_leave_room_for_the_others`,
+`test_slow_webhooks_leave_room_for_the_others_of_their_organization`,
+`test_a_webhook_that_fails_now_and_then_does_not_wait_for_dead_ones`,
+`test_a_webhook_with_many_slow_failures_in_a_row_gets_fewer_places`,
+`test_a_webhook_that_answers_again_leaves_the_dead_ones_in_the_same_run`,
+`test_webhooks_that_answer_only_some_requests_leave_room_for_the_others`,
+`test_webhooks_that_work_keep_half_of_the_places`,
+`test_a_webhook_with_one_late_error_in_twenty_is_not_a_slow_one`,
+`test_answers_are_stored_when_the_database_comes_back`,
+`test_an_answer_that_cannot_be_stored_holds_back_no_other`
 in `agentcc/tests/test_webhook_delivery_claims.py`.
 
 **Who notices:** an organization with several webhooks on one server: up to 4
@@ -2423,16 +2462,23 @@ give the cache.
   scheduled requests, async jobs and fallbacks. A GPT-6 or later name that the
   gateway does not know yet goes there too.
 - On that way `stop`, `seed`, `logprobs`, `top_logprobs`, the penalties,
-  `logit_bias` and `n` above 1 are left out, and `x-agentcc-translation-drops`
-  names them. Custom tools beside function tools are refused with a 400.
-- This is for providers at `api.openai.com`. Azure OpenAI has the same limits, and
+  `logit_bias`, `n` above 1, `prediction` and `web_search_options` are left out,
+  and `x-agentcc-translation-drops` names them. Custom tools beside function tools
+  are refused with a 400.
+- The tokens that such a call writes to the prompt cache are counted and priced as
+  on chat completions, also for GPT-5.6. Before, they were taken for ordinary input,
+  so the cost of these calls was recorded too low. The answer names them in
+  `prompt_tokens_details.cache_write_tokens`.
+- This is for providers at `api.openai.com` and OpenAI's regional hosts, such as
+  `eu.api.openai.com`. Azure OpenAI has the same limits, and
   the gateway still sends its chat requests to chat completions there.
 
 Proof: `TestToolRouteOfEachModel`, `TestGPT6ToolsOnEveryWayIn`,
 `TestToolsWithAReasoningEffortReachAnEndpointThatTakesThem`.
 
 **Who notices:** callers that use tools with these models: their requests are
-answered. **What to do:** nothing.
+answered. The recorded cost of GPT-5.6 calls with tools and long prompts can rise
+to its true amount, also in budgets. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 
