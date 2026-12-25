@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -214,6 +215,7 @@ type geminiGenerationConfig struct {
 	StopSequences      []string              `json:"stopSequences,omitempty"`
 	ResponseMimeType   string                `json:"responseMimeType,omitempty"`
 	ResponseSchema     json.RawMessage       `json:"responseSchema,omitempty"`
+	ResponseJSONSchema json.RawMessage       `json:"responseJsonSchema,omitempty"`
 	ResponseModalities []string              `json:"responseModalities,omitempty"`
 	SpeechConfig       *geminiSpeechConfig   `json:"speechConfig,omitempty"`
 	ThinkingConfig     *geminiThinkingConfig `json:"thinkingConfig,omitempty"`
@@ -600,13 +602,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 			gc.ResponseMimeType = "application/json"
 			if len(req.ResponseFormat.JSONSchema) > 0 {
 				// Extract the schema object from the json_schema wrapper.
+				schema := req.ResponseFormat.JSONSchema
 				var schemaWrapper struct {
 					Schema json.RawMessage `json:"schema"`
 				}
-				if json.Unmarshal(req.ResponseFormat.JSONSchema, &schemaWrapper) == nil && len(schemaWrapper.Schema) > 0 {
-					gc.ResponseSchema = schemaWrapper.Schema
+				if json.Unmarshal(schema, &schemaWrapper) == nil && len(schemaWrapper.Schema) > 0 {
+					schema = schemaWrapper.Schema
+				}
+				if genaifmt.FitsResponseSchema(schema) {
+					gc.ResponseSchema = schema
 				} else {
-					gc.ResponseSchema = req.ResponseFormat.JSONSchema
+					gc.ResponseJSONSchema = genaifmt.AnswerJSONSchema(schema)
 				}
 			}
 		}
