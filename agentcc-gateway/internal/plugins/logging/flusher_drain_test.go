@@ -765,3 +765,40 @@ func TestALogStaysUncertainUntilItIsSent(t *testing.T) {
 		}
 	})
 }
+
+// askedSpool counts how often it was asked for all batches that are in doubt.
+type askedSpool struct {
+	logspool.Spool
+	times int
+}
+
+func (s *askedSpool) Unsure(ctx context.Context) ([]string, error) {
+	s.times++
+	return s.Spool.Unsure(ctx)
+}
+
+// After an update every batch of the older gateway is in doubt, and there can be
+// thousands. They are named once, not again for every few that are sent.
+func TestManyLogsInDoubtAreNamedOnce(t *testing.T) {
+	bothSpools(t, func(t *testing.T, store logspool.Spool) {
+		wh := newPickyWebhook(t, takeAll)
+		asked := &askedSpool{Spool: store}
+		f := spooledFlusher(t, wh.URL, asked, 100)
+		want := logIDs("waits", 10*unsureBatches+1)
+		for _, id := range want {
+			raw, _ := spoolEntry(spoolRecord(id), nil)
+			if err := f.spoolBatch([]json.RawMessage{raw}, nil, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !sendUnsure(t, f, asked) || uncertain(t, store) != 0 {
+			t.Error("the webhook took everything it was sent, and logs are in doubt")
+		}
+		if _, taken := wh.got(); !slices.Equal(taken, want) {
+			t.Errorf("the webhook took %v, want %v", taken, want)
+		}
+		if asked.times != 2 {
+			t.Errorf("asked %d times which are in doubt, want before the first and after the last", asked.times)
+		}
+	})
+}

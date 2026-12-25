@@ -2954,7 +2954,10 @@ workspace.
   default one, can be too strict until its period ends, as before.
 - With Redis the gateways can be updated one after the other, also while the
   control plane is down. Logs that one of the earlier version stored count as such
-  that the control plane may have already: a budget that was there before stays right.
+  that the control plane may have already: a budget of the gateway's default period
+  that was there before stays right. While both versions are at work, waiting logs can
+  still count twice in a shared counter, which then stays too high until its period
+  ends.
 - With Redis a killed gateway still loses the logs that it had not sent yet,
   usually those of the last seconds, as before.
 - The copy has no request or answer body and no headers, so a log that comes
@@ -2994,6 +2997,7 @@ Proof: `TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext`,
 `TestEachReadInDoubtIsCorrectedOnItsOwn`,
 `TestALateOrgStopsCountingTwice`, `TestASharedCounterHasEveryCall`,
 `TestAnUpdateDuringAnOutageLeavesTheCounterInRedisRight`,
+`TestAStartReadsThousandsOfNotedBatchesInTime`,
 `TestWaitingLogsGoAlthoughTheSpendCannotBeRead`,
 `TestALogTheWebhookCallsMalformedDoesNotHoldTheOthersUp`,
 `TestALogTheWebhookRefusesWaitsAndDoesNotHoldTheOthersUp`,

@@ -64,12 +64,17 @@ func TestOnlyADeliveredBatchCountsAsDelivered(t *testing.T) {
 	want("one was delivered", true, 3)
 }
 
-// redisHook sees each command before it runs, but for those of transactions.
+// redisHook sees each command before it runs, also those that are sent together.
 type redisHook func(cmd redis.Cmder)
 
 func (redisHook) DialHook(next redis.DialHook) redis.DialHook { return next }
-func (redisHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
-	return next
+func (h redisHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		for _, cmd := range cmds {
+			h(cmd)
+		}
+		return next(ctx, cmds)
+	}
 }
 func (h redisHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {

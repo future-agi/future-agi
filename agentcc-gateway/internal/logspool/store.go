@@ -607,42 +607,34 @@ func (s *Store) All(ctx context.Context) ([]Stored, error) {
 }
 
 func (s *Store) read(ctx context.Context, rdb redis.UniversalClient, ids []string) ([]Stored, error) {
-	raws, err := rdb.HMGet(ctx, s.bKey(), ids...).Result()
-	if err != nil {
-		return nil, err
+	pipe := rdb.Pipeline()
+	raws, metas := pipe.HMGet(ctx, s.bKey(), ids...), pipe.HMGet(ctx, s.sKey(), ids...)
+	delivered := pipe.SMembersMap(ctx, s.dKey())
+	// Of these batches only: a start reads thousands of them, a few at a time, and
+	// the set can name them all.
+	known := make([]*redis.BoolCmd, len(ids))
+	for i, id := range ids {
+		known[i] = pipe.SIsMember(ctx, s.kKey(), id)
 	}
-	metas, err := rdb.HMGet(ctx, s.sKey(), ids...).Result()
-	if err != nil {
-		return nil, err
-	}
-	delivered, err := rdb.SMembers(ctx, s.dKey()).Result()
-	if err != nil {
-		return nil, err
-	}
-	done := make(map[string]bool, len(delivered))
-	for _, id := range delivered {
-		done[id] = true
-	}
-	known, err := rdb.SMembersMap(ctx, s.kKey()).Result()
-	if err != nil {
+	if _, err := pipe.Exec(ctx); err != nil {
 		return nil, err
 	}
 	out := make([]Stored, 0, len(ids))
 	for i, id := range ids {
-		raw, ok := raws[i].(string)
+		raw, ok := raws.Val()[i].(string)
 		if !ok {
 			continue // removed meanwhile
 		}
-		st := Stored{ID: id, Delivered: done[id]}
+		_, done := delivered.Val()[id]
+		st := Stored{ID: id, Delivered: done}
 		var b Batch
 		if err := json.Unmarshal([]byte(raw), &b); err != nil || b.ID != id {
 			st.Corrupt = true
 		} else {
-			_, sure := known[id]
-			b.Unsure = !sure
+			b.Unsure = !known[i].Val()
 			st.Batch = &b
 		}
-		if m, ok := metas[i].(string); ok {
+		if m, ok := metas.Val()[i].(string); ok {
 			var mm meta
 			if json.Unmarshal([]byte(m), &mm) == nil && mm.ExpireAt > 0 {
 				st.ExpireAt = time.Unix(mm.ExpireAt, 0)

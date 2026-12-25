@@ -2165,20 +2165,22 @@ func (f *LogFlusher) SendUnsure(ctx context.Context, lease logspool.Lease) bool 
 		if len(ids) == 0 {
 			return true
 		}
-		batches, err := f.spool.Read(ctx, ids[:min(len(ids), unsureBatches)])
-		if err != nil || len(batches) == 0 {
-			return false
-		}
-		for _, st := range batches {
-			if !lease.Renew(ctx) {
+		for some := range slices.Chunk(ids, unsureBatches) {
+			batches, err := f.spool.Read(ctx, some)
+			if err != nil || len(batches) == 0 {
 				return false
 			}
-			switch f.drainOne(ctx, lease, st) {
-			case drainStop:
-				return false
-			case drainSkip:
-				if refused++; refused == drainSkips {
+			for _, st := range batches {
+				if !lease.Renew(ctx) {
 					return false
+				}
+				switch f.drainOne(ctx, lease, st) {
+				case drainStop:
+					return false
+				case drainSkip:
+					if refused++; refused == drainSkips {
+						return false
+					}
 				}
 			}
 		}

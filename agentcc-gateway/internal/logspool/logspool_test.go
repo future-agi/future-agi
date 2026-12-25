@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -477,5 +478,34 @@ func TestABatchThatAnOlderGatewayStoredIsInDoubt(t *testing.T) {
 	putBatch(t, s, last)
 	if ids, _ := rdb.SMembers(ctx, s.kKey()).Result(); len(ids) != 3 || slices.Contains(ids, "gone-1") {
 		t.Errorf("the set has %v, want the three batches that wait", ids)
+	}
+}
+
+// A long outage leaves thousands of small batches. A start reads them a few at a time,
+// and calls wait for it. The set of notes names them all, so it is not read each time.
+func TestAStartReadsThousandsOfNotedBatchesInTime(t *testing.T) {
+	const batches = 5000
+	s, rdb := testStore(t, "monthly", DefaultMaxBytes)
+	for i := range batches {
+		putBatch(t, s, batch(t, entry("org-a", fmt.Sprint("req-", i), 1, time.Now())))
+	}
+	all := 0
+	rdb.AddHook(redisHook(func(cmd redis.Cmder) {
+		if cmd.Name() == "smembers" && cmd.Args()[1] == s.kKey() {
+			all++
+		}
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	raw, err := s.Snapshot(ctx, nil, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, doubt := raw.Parts("org-a", "monthly", PeriodStart("monthly", time.Now()))
+	if total(x, "org-a") != batches || !doubt.Empty() {
+		t.Errorf("%v is spent for sure and %v in doubt, want %d and nothing", total(x, "org-a"), total(doubt, "org-a"), batches)
+	}
+	if all != 2 {
+		t.Errorf("the notes of all batches were read %d times, want once before and once after the batches", all)
 	}
 }

@@ -550,14 +550,22 @@ type batchReads struct {
 }
 
 func (batchReads) DialHook(next goredis.DialHook) goredis.DialHook { return next }
-func (batchReads) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
-	return next
+func (h batchReads) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []goredis.Cmder) error {
+		for _, cmd := range cmds {
+			h.see(cmd)
+		}
+		return next(ctx, cmds)
+	}
 }
 func (h batchReads) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
 	return func(ctx context.Context, cmd goredis.Cmder) error {
-		if args := cmd.Args(); cmd.Name() == "hmget" && args[1] == h.key {
-			h.n.Add(int64(len(args) - 2))
-		}
+		h.see(cmd)
 		return next(ctx, cmd)
+	}
+}
+func (h batchReads) see(cmd goredis.Cmder) {
+	if args := cmd.Args(); cmd.Name() == "hmget" && args[1] == h.key {
+		h.n.Add(int64(len(args) - 2))
 	}
 }
