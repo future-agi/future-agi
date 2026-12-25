@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -866,15 +867,19 @@ func mustMarshal(v interface{}) string {
 
 // askedModelID is the id Bedrock is asked for: model without the provider's name
 // in front. An ARN has a slash of its own and is an id as it stands, but for the one
-// of a Claude itself: what stands behind its slash is the model's plain id, which
-// InvokeModel takes. Routing goes by UpstreamModelName, which cuts that one too (see
-// orgModelFor).
+// that names a Claude, a model or an inference profile: what stands behind its slash is
+// the plain id, and by that it is decided how to ask (usesConverse), as before.
+// Routing goes by UpstreamModelName, which cuts that one too (see orgModelFor).
 func askedModelID(model string) string {
-	if strings.HasPrefix(model, "arn:") && !strings.Contains(model, ":foundation-model/anthropic.") {
+	plain := resolveModelName(model)
+	if strings.HasPrefix(model, "arn:") && !claudeID.MatchString(plain) {
 		return model
 	}
-	return resolveModelName(model)
+	return plain
 }
+
+// claudeID is Bedrock's own id of a Claude, with or without a region in front.
+var claudeID = regexp.MustCompile(`^(?:[a-z-]+\.)?anthropic\.`)
 
 func resolveModelName(model string) string {
 	for i := 0; i < len(model); i++ {

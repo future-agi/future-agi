@@ -670,8 +670,9 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
   model itself, such as `my.model` or `prod.claude-sonnet-4-5`: only the makers that
   Bedrock has count.
 - An ARN is asked for as it stands when the request names it without `bedrock/`
-  in front. Before, only its last part was sent. The ARN of a Claude itself
-  (`foundation-model/anthropic.…`) is asked for as before.
+  in front. Before, only its last part was sent. An ARN that names a Claude, a
+  model (`foundation-model/anthropic.…`) or an inference profile
+  (`inference-profile/apac.anthropic.…`), is asked for as before.
 
 **Who notices:** callers of Nova, Llama, Mistral, gpt-oss and other models at
 Bedrock. **What to do:** nothing.

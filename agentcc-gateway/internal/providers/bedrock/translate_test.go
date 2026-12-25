@@ -2028,10 +2028,14 @@ func TestAskedModelID(t *testing.T) {
 	for model, want := range map[string]string{
 		profile: profile, "bedrock/" + profile: profile,
 		"bedrock/amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0", "amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0",
-		// The ARN of a Claude itself: InvokeModel is asked for its plain id, as before.
-		"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0":         "anthropic.claude-3-5-sonnet-20240620-v1:0",
-		"arn:aws-us-gov:bedrock:us-gov-west-1::foundation-model/anthropic.claude-3-haiku-20240307-v1:0": "anthropic.claude-3-haiku-20240307-v1:0",
-		"arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0":                              "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0",
+		// The ARN that names a Claude: Bedrock is asked for the plain id, as before.
+		"arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0":         "apac.anthropic.claude-sonnet-4-20250514-v1:0",
+		"arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0":               "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+		"bedrock/arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0": "arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0",
+		"arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.amazon.nova-pro-v1:0":                            "arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.amazon.nova-pro-v1:0",
+		"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0":                              "anthropic.claude-3-5-sonnet-20240620-v1:0",
+		"arn:aws-us-gov:bedrock:us-gov-west-1::foundation-model/anthropic.claude-3-haiku-20240307-v1:0":                      "anthropic.claude-3-haiku-20240307-v1:0",
+		"arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0":                                                   "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0",
 	} {
 		if got := askedModelID(model); got != want {
 			t.Errorf("askedModelID(%q) = %q, want %q", model, got, want)

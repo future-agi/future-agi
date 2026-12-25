@@ -91,3 +91,53 @@ func TestModelsOfOtherFamiliesAreAskedInConversesForm(t *testing.T) {
 		}
 	}
 }
+
+// A Claude that is named by its ARN is asked with InvokeModel by its plain id, so a
+// request that allows one call at a time is not refused.
+func TestARNsThatNameAClaudeAreAskedByThePlainID(t *testing.T) {
+	one := false
+	for _, resource := range []string{
+		"foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0",
+		"inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0",
+		"inference-profile/jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
+		"inference-profile/au.anthropic.claude-sonnet-4-5-20250929-v1:0",
+		"inference-profile/ca.anthropic.claude-sonnet-4-5-20250929-v1:0",
+		"inference-profile/us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+	} {
+		for _, stream := range []bool{false, true} {
+			_, id, _ := strings.Cut(resource, "/")
+			want := "/model/" + id + "/invoke"
+			if stream {
+				want += "-with-response-stream"
+			}
+			t.Run(want, func(t *testing.T) {
+				var path, body string
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					b, _ := io.ReadAll(r.Body)
+					path, body = r.URL.Path, string(b)
+					w.WriteHeader(http.StatusBadRequest) // the call is enough here
+				}))
+				defer server.Close()
+				p := newTestProvider(t, server.URL)
+				defer p.Close()
+				req := &models.ChatCompletionRequest{
+					Model: "arn:aws:bedrock:us-east-1:123456789012:" + resource, Stream: stream, ParallelToolCalls: &one,
+					Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+					Tools: []models.Tool{{Type: "function", Function: models.ToolFunction{
+						Name: "get_weather", Parameters: json.RawMessage(`{"type":"object"}`)}}},
+				}
+				if stream {
+					chunks, errs := p.StreamChatCompletion(t.Context(), req)
+					for range chunks {
+					}
+					<-errs
+				} else {
+					_, _ = p.ChatCompletion(t.Context(), req)
+				}
+				if path != want || !strings.Contains(body, `"disable_parallel_tool_use":true`) {
+					t.Errorf("asked %q with %s, want %s", path, body, want)
+				}
+			})
+		}
+	}
+}
