@@ -52,6 +52,11 @@ func (u *routeR2Wire) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	u.paths = append(u.paths, r.URL.Path)
 	u.bodies = append(u.bodies, append([]byte(nil), body...))
 	u.mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, ":embedContent") {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"embedding":{"values":[0.1,0.2]}}`)
+		return
+	}
 	switch r.URL.Path {
 	case "/v1/completions":
 		fmt.Fprint(w, `{"id":"r2","object":"text_completion","model":"gpt-5.5","choices":[{"index":0,"text":"safe reply","finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`)
@@ -60,9 +65,6 @@ func (u *routeR2Wire) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/audio/speech":
 		w.Header().Set("Content-Type", "audio/mpeg")
 		fmt.Fprint(w, routeR2Audio)
-	case "/v1beta/models/gemini-3.8-flash:embedContent":
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"embedding":{"values":[0.1,0.2]}}`)
 	default:
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		(&dialectUpstream{reply: "safe reply"}).ServeHTTP(w, r)
@@ -100,7 +102,7 @@ func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *r
 	}
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-5.5", "gpt-3.5-turbo-instruct", "text-embedding-3-small", "tts-1"}}
 	if opts.nativeGenAI {
-		cfg.Providers["google_fixture"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
+		cfg.Providers["google_fixture"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "gemini", Models: []string{"gemini-3.8-flash", "team/gemini-3.8-flash:next"}}
 	}
 	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
 	static := map[string]guardrails.Guardrail{}

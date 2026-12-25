@@ -20,6 +20,7 @@ type streamState struct {
 	pendingThoughtSig string                  // signature seen on a preceding non-call part
 	media             *models.MediaEvidence   // of every chunk so far
 	begun             bool                    // the model has begun, if only to think, which can give no chunk
+	roleSent          bool                    // a chunk has said whose message this is
 	serverToolUse     *models.ServerToolUsage // grounding usage seen in any chunk so far
 }
 
@@ -191,6 +192,12 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		// is metered and the stream closes as a finished, empty answer.
 		reason := promptBlockedFinish
 		chunk.Choices = []models.StreamChoice{{Index: 0, FinishReason: &reason, NativeFinishReason: &rawReason}}
+	}
+	// As in OpenAI's own stream, the first delta names the role. A client that
+	// builds the message from the deltas has none without it, and its next
+	// request sends a message without a role.
+	if len(chunk.Choices) > 0 && !s.roleSent {
+		chunk.Choices[0].Delta.Role, s.roleSent = "assistant", true
 	}
 
 	return chunk, nil

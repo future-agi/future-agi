@@ -220,6 +220,14 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The provider of a message thread keeps the conversation, and a later turn
+	// brings only its new messages. No other API than Anthropic's own does that.
+	if messagesThreaded(body) {
+		anthropicfmt.WriteThreadUnsupported(w, fmt.Sprintf(
+			"thread: the model %q is not served over the Anthropic Messages API here, so there is no thread for it. Send the full conversation without `thread`.", rc.Model))
+		return
+	}
+
 	// Every canonical route extracts only text from nested tool results. Refuse
 	// incompatible content before translation, pipeline credit holds or attempts,
 	// regardless of the primary provider, funding source or fallback config.
@@ -781,7 +789,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// stream cut before message_delta reported its output_tokens.
 	output := responsesStreamOutput{blocks: true}
 	// The text the stream sends, for an output check that reads the answer.
-	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, anthropicStreamDelta)
+	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newAnthropicEvents)
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
@@ -886,7 +894,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if anthropicTerminalEvent(ev.Name, ev.Data()) && (readErr == nil || json.Valid(ev.Data())) {
 			nativeReason = capbudget.NativeCompleted
 			ev = redactAnthropicRelayedEvent(ev, providerSecrets...)
-			answer.Write(ev.Raw)
+			answer.read(ev)
 			ttft.Write(ev.Raw)
 			closeUpstream := closeStream
 			if wantsStreamMetadata(rc) {
@@ -905,11 +913,13 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			rc.AddError(anthropicUpstreamStreamError(ev.Data()))
+			held.failedWith(ev.Raw)
 		} else if anthropicUnnamedErrorFrame(ev) {
 			// An error frame with no event: line is relayed as sent too,
 			// its credentials removed.
 			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
+			held.failedWith(ev.Raw)
 		} else {
 			// Bytes that are not SSE framing (a raw JSON error body, plain
 			// text), and a frame that is not one of the stream's events, are
@@ -917,7 +927,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			ev = redactAnthropicRelayedEvent(ev, providerSecrets...)
 		}
 		if len(ev.Raw) > 0 {
-			answer.Write(ev.Raw)
+			answer.read(ev)
 			ttft.Write(ev.Raw)
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
 				slog.Warn("error writing anthropic stream", "request_id", rc.RequestID, "error", writeErr)
@@ -1824,4 +1834,18 @@ func setUsageResponse(rc *models.RequestContext, usage *models.Usage) {
 		model = rc.Model
 	}
 	rc.Response = &models.ChatCompletionResponse{Model: model, Usage: usage}
+}
+
+// messagesThreaded reports whether a Messages request asks for a message thread,
+// a new one or one to continue. Another value asks for nothing that Anthropic
+// documents, and is left out for another API as every unknown field is.
+func messagesThreaded(body []byte) bool {
+	var top struct {
+		Thread json.RawMessage `json:"thread"`
+	}
+	var thread struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(body, &top) == nil && json.Unmarshal(top.Thread, &thread) == nil &&
+		(thread.Type == "create" || thread.Type == "continue")
 }

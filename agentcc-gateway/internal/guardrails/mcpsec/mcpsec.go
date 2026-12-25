@@ -178,6 +178,9 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 	if input.Response != nil {
 		for _, choice := range input.Response.Choices {
 			for _, call := range choice.Message.FunctionCalls() {
+				if strings.TrimSpace(call.Name) == "" && call.Arguments != "" && len(g.blockedTools) > 0 {
+					violations = append(violations, "the calls this answer makes cannot be read: each needs a name")
+				}
 				if g.isBlockedTool(call.Name) {
 					violations = append(violations, fmt.Sprintf("blocked response tool call: %s", call.Name))
 				}

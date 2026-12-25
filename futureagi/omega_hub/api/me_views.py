@@ -88,7 +88,8 @@ class MeView(HubView):
             {
                 "user": {"id": str(user.pk), "email": user.email, "name": user.name},
                 "publishers": [
-                    owned(p)
+                    # The count of what is on the Hub: settings show no badge before the first.
+                    {**owned(p), "entryCount": community.listed_entries(p).count()}
                     for p in publisher_service.publishers_for(
                         user, bound_org_id=bound_org_id
                     )

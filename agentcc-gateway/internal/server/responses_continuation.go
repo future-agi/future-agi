@@ -23,6 +23,7 @@ const (
 	responseStoreRetryBudget    = 250 * time.Millisecond
 	responseStoreMaxAttempts    = 3
 	responseStoreInitialBackoff = 25 * time.Millisecond
+	keptResponseWait            = time.Second
 )
 
 type responseContinuation struct {
@@ -79,6 +80,33 @@ func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers
 		}
 	}
 	return c, nil
+}
+
+// keptResponse is the body of response id as the gateway keeps it for ownerOrgID, or
+// nil. The body of a streamed answer is kept a moment after its last event, when the
+// checks on it are through, and a quick client continues it before: one that is on
+// its way is waited for.
+func (h *Handlers) keptResponse(ctx context.Context, rp providers.ResponsesProvider, id, ownerOrgID string) []byte {
+	if h.responsesStore == nil {
+		return nil
+	}
+	binding := ""
+	if bound, ok := rp.(providers.ResponsesBindingProvider); ok {
+		binding = bound.ResponsesBinding(ctx)
+	}
+	for until := time.Now().Add(keptResponseWait); ; {
+		if kept := h.responsesStore.Get(id, ownerOrgID); kept != nil {
+			return kept.Body
+		}
+		if time.Now().After(until) || !h.responsesStore.CanContinue(id, ownerOrgID, binding) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // refuseContinuation is a refusal of prepareResponseContinuation as the error

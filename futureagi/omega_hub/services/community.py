@@ -54,6 +54,15 @@ AFTER_AN_APPEAL = {
 NAMED = 8
 
 
+def listed_entries(publisher: Publisher):
+    """What a visitor of the publisher's page finds."""
+    return Entry.objects.filter(
+        publisher=publisher,
+        status=Entry.Status.LISTED,
+        latest_version__isnull=False,
+    )
+
+
 def _listed(entry: Entry) -> Entry:
     if entry.status != Entry.Status.LISTED:
         raise HubError("OMEGA_HUB_GONE", 410)
@@ -297,7 +306,30 @@ def _entry_step(entry: Entry) -> str | None:
         # Its page has nothing to rank then. The lower rank would still be there when a new
         # version lists it again.
         return None if entry.ranked else RANK_LATER
-    return _restore_step(entry)
+    blocked = [entry.name] if _blocked_besides_its_removal(entry) else []
+    return f"{_restore_step(entry)}{_and_blocked(blocked)}"
+
+
+def _blocked_besides_its_removal(entry: Entry) -> bool:
+    """Whether the files of a removed entry stay on the blocklist when it is restored."""
+    together = moderation.removed_by_suspension(entry.publisher)
+    entries = together if entry in together else [entry]
+    return entry.pk in blocklist.blocked_besides(entries)
+
+
+def _and_blocked(names: list[str]) -> str:
+    """A restore lifts the blocks of the removal, not one that somebody set for another reason."""
+    if not names:
+        return ""
+    return (
+        f" The files of {_named(names)} are on the blocklist for another reason. Lift the block "
+        "if it is wrong, or yank the blocked version after the restore."
+    )
+
+
+def _named(names: list[str]) -> str:
+    more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+    return f"{', '.join(names[:NAMED])}{more}"
 
 
 def _restore_step(entry: Entry) -> str:
@@ -327,21 +359,24 @@ def _version_step(version: Version) -> str:
 def _entries_to_restore(publisher: Publisher) -> str | None:
     """A suspension can end without bringing back the entries it removed."""
     left = moderation.left_by_suspension(publisher)
-    names = [moderation.called(entry, publisher) for entry in left]
-    if not names:
+    if not left:
         return None
-    more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+    names = {entry.pk: moderation.called(entry, publisher) for entry in left}
+    off = blocklist.blocked_besides(left)
+    blocked = [name for key, name in names.items() if key in off]
     return (
         "Restore the entries that the suspension removed, each on its page: "
-        f"{', '.join(names[:NAMED])}{more}."
+        f"{_named(list(names.values()))}.{_and_blocked(blocked)}"
     )
 
 
 def _unsuspend_first(entry: Entry) -> str:
     """While its publisher is suspended an entry cannot be restored."""
     publisher = entry.publisher
-    if not moderation.files_may_be_gone(publisher) and entry in (
-        moderation.removed_by_suspension(publisher)
+    if (
+        not moderation.files_may_be_gone(publisher)
+        and entry in moderation.removed_by_suspension(publisher)
+        and not _blocked_besides_its_removal(entry)
     ):
         return f"{UNSUSPEND} and bring back the entries there."
     return f"{UNSUSPEND}, then restore the entry on its page."
@@ -376,6 +411,12 @@ def add_pick(user, entry: Entry, *, week, why) -> Pick:
     _listed(entry)
     if not entry.ranked:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "an unranked entry cannot be a pick")
+    if entry.latest_version_id is None:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "Every version of this entry is yanked, so nobody could use the pick.",
+        )
     try:
         week_date = date.fromisoformat(str(week)) if week else monday()
     except ValueError as exc:

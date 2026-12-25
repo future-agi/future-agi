@@ -101,6 +101,7 @@ func inspectionRequest(body []byte) (*models.ChatCompletionRequest, []string, er
 	if cached != "" {
 		drops = append(drops, "cached_content_unsupported")
 	}
+	drops = append(drops, omittedFieldDrops(body)...)
 	return view, drops, err
 }
 

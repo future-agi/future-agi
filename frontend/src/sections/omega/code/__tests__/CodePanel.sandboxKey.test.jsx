@@ -23,7 +23,7 @@ const keyIn = (one) => {
   const { unmount } = renderSandboxes(<CodePanel requests={[one]} />);
   const line = screen
     .getByTestId("code-panel")
-    .textContent.match(/-H ['"]Idempotency-Key: [^'"]+['"]/)[0];
+    .textContent.match(/-H (['"])Idempotency-Key: .+?\1/)[0];
   unmount();
   return line;
 };
@@ -31,7 +31,7 @@ const keyIn = (one) => {
 describe("The key in the code of a page", () => {
   it("is new at every run where each run makes another sandbox", () => {
     expect(keyIn(request("sandbox", "/workspace/sandboxes"))).toBe(
-      '-H "Idempotency-Key: $(date +%s)-$$-$RANDOM"',
+      `-H "Idempotency-Key: $(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')"`,
     );
   });
 
