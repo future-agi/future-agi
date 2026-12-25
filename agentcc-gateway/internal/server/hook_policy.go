@@ -68,6 +68,7 @@ func (v *Verdict) apiError() *models.APIError {
 // auto candidate and takes nothing. Keep observeHookAt as its first call.
 func (h *Handlers) checkEligibility(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, selected ...providers.Provider) *Verdict {
 	h.observeHookAt(hookCheckEligibility, rc, providerID, model)
+	h.leaveOutWhatTheModelLacks(rc, rc.Request, orgCfg)
 	auto := routing.IsAutoModel(rc.Model)
 	aclModel := model
 	if !auto {

@@ -221,8 +221,8 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 		}
 	}
 
-	if format := buildConverseOutputFormat(req.ResponseFormat); format != nil {
-		cr.OutputConfig = &converseOutputConfig{TextFormat: format}
+	if schema := models.ClaudeAnswerSchema(req); schema != nil {
+		cr.OutputConfig = &converseOutputConfig{TextFormat: buildConverseOutputFormat(req.ResponseFormat, schema)}
 	}
 
 	if cr.ToolConfig != nil {
@@ -236,25 +236,14 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	return cr, modelID
 }
 
-func buildConverseOutputFormat(rf *models.ResponseFormat) *converseTextFormat {
-	if rf == nil || rf.Type != "json_schema" || len(rf.JSONSchema) == 0 {
-		return nil
-	}
+// buildConverseOutputFormat is schema, the one in rf, with the name and the
+// description that rf gives it.
+func buildConverseOutputFormat(rf *models.ResponseFormat, schema json.RawMessage) *converseTextFormat {
 	var wrapper struct {
-		Name        string          `json:"name"`
-		Description string          `json:"description"`
-		Schema      json.RawMessage `json:"schema"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
 	}
-	schema := rf.JSONSchema
-	name := ""
-	description := ""
-	if json.Unmarshal(rf.JSONSchema, &wrapper) == nil {
-		if len(wrapper.Schema) > 0 {
-			schema = wrapper.Schema
-		}
-		name = wrapper.Name
-		description = wrapper.Description
-	}
+	_ = json.Unmarshal(rf.JSONSchema, &wrapper)
 	// Bedrock's Converse outputConfig requires `additionalProperties: false` on
 	// every `object` schema. Inject it transparently so callers can ship
 	// OpenAI-shape json_schema without provider-specific tweaks.
@@ -264,8 +253,8 @@ func buildConverseOutputFormat(rf *models.ResponseFormat) *converseTextFormat {
 		Structure: converseTextStructure{
 			JSONSchema: converseJSONSchema{
 				Schema:      string(schema),
-				Name:        name,
-				Description: description,
+				Name:        wrapper.Name,
+				Description: wrapper.Description,
 			},
 		},
 	}
@@ -734,7 +723,11 @@ func ensureObjectAdditionalPropertiesFalse(schema json.RawMessage) json.RawMessa
 	if err := json.Unmarshal(schema, &node); err != nil {
 		return schema
 	}
-	walked := walkSchemaAddObjectAP(node)
+	added := false
+	walked := walkSchemaAddObjectAP(node, &added)
+	if !added {
+		return schema // as it came, with the order of its fields
+	}
 	out, err := json.Marshal(walked)
 	if err != nil {
 		return schema
@@ -742,21 +735,22 @@ func ensureObjectAdditionalPropertiesFalse(schema json.RawMessage) json.RawMessa
 	return out
 }
 
-func walkSchemaAddObjectAP(n interface{}) interface{} {
+func walkSchemaAddObjectAP(n interface{}, added *bool) interface{} {
 	switch v := n.(type) {
 	case map[string]interface{}:
 		if t, ok := v["type"].(string); ok && t == "object" {
 			if _, has := v["additionalProperties"]; !has {
 				v["additionalProperties"] = false
+				*added = true
 			}
 		}
 		for k, vv := range v {
-			v[k] = walkSchemaAddObjectAP(vv)
+			v[k] = walkSchemaAddObjectAP(vv, added)
 		}
 		return v
 	case []interface{}:
 		for i, x := range v {
-			v[i] = walkSchemaAddObjectAP(x)
+			v[i] = walkSchemaAddObjectAP(x, added)
 		}
 		return v
 	default:

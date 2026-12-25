@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // maxSchemaDepth is how deep a schema is read. Gemini takes 32 nested objects;
@@ -24,48 +26,6 @@ func AnswerJSONSchema(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
-type member struct {
-	name  string
-	value json.RawMessage
-}
-
-// members reads an object with the order of its fields.
-func members(raw json.RawMessage) ([]member, bool) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
-		return nil, false
-	}
-	var out []member
-	for dec.More() {
-		name, err := dec.Token()
-		if err != nil {
-			return nil, false
-		}
-		var value json.RawMessage
-		if dec.Decode(&value) != nil {
-			return nil, false
-		}
-		out = append(out, member{name.(string), value})
-	}
-	return out, true
-}
-
-func object(list []member) json.RawMessage {
-	var b bytes.Buffer
-	b.WriteByte('{')
-	for i, m := range list {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		name, _ := json.Marshal(m.name)
-		b.Write(name)
-		b.WriteByte(':')
-		b.Write(m.value)
-	}
-	b.WriteByte('}')
-	return b.Bytes()
-}
-
 func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
 
 func text(raw json.RawMessage) (string, bool) {
@@ -79,7 +39,7 @@ func jsonSchema(raw json.RawMessage, depth int) (out json.RawMessage, changed, o
 	if depth > maxSchemaDepth {
 		return nil, false, false
 	}
-	fields, isObject := members(raw)
+	fields, isObject := models.ObjectMembers(raw)
 	if !isObject { // true, false or something that is no schema
 		return raw, false, true
 	}
@@ -88,7 +48,7 @@ func jsonSchema(raw json.RawMessage, depth int) (out json.RawMessage, changed, o
 	var order []string
 	kept := fields[:0:0]
 	for _, field := range fields {
-		name, value := field.name, field.value
+		name, value := field.Name, field.Value
 		switch name {
 		case "any_of", "additional_properties", "min_items", "max_items", "min_length", "max_length", "min_properties", "max_properties", "property_ordering":
 			head, tail, _ := strings.Cut(name, "_")
@@ -121,20 +81,20 @@ func jsonSchema(raw json.RawMessage, depth int) (out json.RawMessage, changed, o
 				continue
 			}
 		case "properties":
-			children, isMap := members(value)
+			children, isMap := models.ObjectMembers(value)
 			if !isMap {
 				break
 			}
 			inside := false
 			for i, child := range children {
-				sub, subChanged, subOK := jsonSchema(child.value, depth+1)
+				sub, subChanged, subOK := jsonSchema(child.Value, depth+1)
 				if !subOK {
 					return nil, false, false
 				}
-				children[i].value, inside = sub, inside || subChanged
+				children[i].Value, inside = sub, inside || subChanged
 			}
 			if inside {
-				value, changed = object(children), true
+				value, changed = models.JoinMembers(children), true
 			}
 		case "items", "additionalProperties":
 			sub, subChanged, subOK := jsonSchema(value, depth+1)
@@ -174,17 +134,17 @@ func jsonSchema(raw json.RawMessage, depth int) (out json.RawMessage, changed, o
 				continue
 			}
 		}
-		kept = append(kept, member{name, value})
+		kept = append(kept, models.Member{Name: name, Value: value})
 	}
 	for i := range kept {
-		switch kept[i].name {
+		switch kept[i].Name {
 		case "enum":
-			if values, typed := typedEnum(kept[i].value, kind); typed {
-				kept[i].value, changed = values, true
+			if values, typed := typedEnum(kept[i].Value, kind); typed {
+				kept[i].Value, changed = values, true
 			}
 		case "properties":
-			if children, isMap := members(kept[i].value); isMap && len(order) > 0 {
-				kept[i].value = object(ordered(children, order))
+			if children, isMap := models.ObjectMembers(kept[i].Value); isMap && len(order) > 0 {
+				kept[i].Value = models.JoinMembers(ordered(children, order))
 			}
 		}
 	}
@@ -192,18 +152,18 @@ func jsonSchema(raw json.RawMessage, depth int) (out json.RawMessage, changed, o
 		return raw, false, true
 	}
 	if nullable {
-		return slices.Concat([]byte(`{"anyOf":[`), object(kept), []byte(`,{"type":"null"}]}`)), true, true
+		return slices.Concat([]byte(`{"anyOf":[`), models.JoinMembers(kept), []byte(`,{"type":"null"}]}`)), true, true
 	}
-	return object(kept), true, true
+	return models.JoinMembers(kept), true, true
 }
 
 // ordered puts the properties that order names first, in that order.
-func ordered(properties []member, order []string) []member {
+func ordered(properties []models.Member, order []string) []models.Member {
 	place := make(map[string]int, len(order))
 	for i, name := range order {
 		place[name] = i - len(order)
 	}
-	slices.SortStableFunc(properties, func(a, b member) int { return place[a.name] - place[b.name] })
+	slices.SortStableFunc(properties, func(a, b models.Member) int { return place[a.Name] - place[b.Name] })
 	return properties
 }
 
@@ -238,39 +198,39 @@ func typedEnum(raw json.RawMessage, kind string) (json.RawMessage, bool) {
 func FitsResponseSchema(raw json.RawMessage) bool { return fits(raw, 0) }
 
 func fits(raw json.RawMessage, depth int) bool {
-	fields, ok := members(raw)
+	fields, ok := models.ObjectMembers(raw)
 	if !ok || depth > maxSchemaDepth {
 		return false
 	}
 	var kind string
 	var properties, items bool
 	for _, field := range fields {
-		switch field.name {
+		switch field.Name {
 		case "type":
-			native, isText := text(field.value)
+			native, isText := text(field.Value)
 			if !isText {
 				return false
 			}
 			kind = strings.ToLower(native)
 		case "properties":
-			children, isMap := members(field.value)
+			children, isMap := models.ObjectMembers(field.Value)
 			if !isMap {
 				return false
 			}
 			for _, child := range children {
-				if !fits(child.value, depth+1) {
+				if !fits(child.Value, depth+1) {
 					return false
 				}
 			}
 			properties = len(children) > 0
 		case "items":
 			items = true
-			if !fits(field.value, depth+1) {
+			if !fits(field.Value, depth+1) {
 				return false
 			}
 		case "anyOf":
 			var branches []json.RawMessage
-			if json.Unmarshal(field.value, &branches) != nil {
+			if json.Unmarshal(field.Value, &branches) != nil {
 				return false
 			}
 			for _, branch := range branches {
@@ -280,7 +240,7 @@ func fits(raw json.RawMessage, depth int) bool {
 			}
 		case "enum":
 			var values []*string
-			if json.Unmarshal(field.value, &values) != nil || slices.Contains(values, nil) {
+			if json.Unmarshal(field.Value, &values) != nil || slices.Contains(values, nil) {
 				return false
 			}
 		case "title", "description", "format", "nullable", "required", "propertyOrdering", "pattern", "default", "example",

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,11 +9,13 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	openaiprov "github.com/futureagi/agentcc-gateway/internal/providers/openai"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // The schema that a Messages or a GenAI client wants its answer in reaches a
@@ -38,6 +41,8 @@ func TestAnswerSchemaOfMessagesAndGenAIClientsReachesTheProvider(t *testing.T) {
 		"gemini": {geminiAnswer, `"responseMimeType":"application/json","responseJsonSchema":` + schema,
 			func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("gemini", c) }},
 	}
+	// Models that the model database knows to take a schema.
+	modelOf := map[string]string{"openai": "gpt-4o", "anthropic": "claude-haiku-4-5", "cohere": "command-a-03-2025", "gemini": "gemini-2.5-flash"}
 	for _, tc := range []struct{ name, provider, path, body string }{
 		{"Messages to OpenAI", "openai", "/v1/messages", messages + `"output_config":{"format":{"type":"json_schema","schema":` + schema + `}}}`},
 		{"Messages with the earlier field to OpenAI", "openai", "/v1/messages", messages + `"output_format":{"type":"json_schema","schema":` + schema + `}}`},
@@ -64,8 +69,8 @@ func TestAnswerSchemaOfMessagesAndGenAIClientsReachesTheProvider(t *testing.T) {
 				t.Fatal(err)
 			}
 			srv, _ := newCachedResponsesBridgeServer(t)
-			srv.registry.RegisterProvider(tc.provider, p, []string{"schema-model"})
-			path, body := strings.Replace(tc.path, "MODEL", "schema-model", 1), strings.Replace(tc.body, "MODEL", "schema-model", 1)
+			srv.registry.RegisterProvider(tc.provider, p, []string{modelOf[tc.provider]})
+			path, body := strings.Replace(tc.path, "MODEL", modelOf[tc.provider], 1), strings.Replace(tc.body, "MODEL", modelOf[tc.provider], 1)
 			w := postCachedBridge(t, srv, path, body)
 			if len(sent) != 1 || !strings.Contains(sent[0], provider.want) {
 				t.Fatalf("sent %s\nwant %s", sent, provider.want)
@@ -79,5 +84,98 @@ func TestAnswerSchemaOfMessagesAndGenAIClientsReachesTheProvider(t *testing.T) {
 				t.Errorf("the second schema did not reach the provider: %s", sent)
 			}
 		})
+	}
+}
+
+// Before the schema was carried over, these requests were answered without it.
+// They still are where the model or its API would refuse it, and the answer
+// names it.
+func TestAnswerSchemaThatWouldBeRefusedIsLeftOutAndNamed(t *testing.T) {
+	const (
+		plain    = `{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`
+		limited  = `{"type":"object","properties":{"age":{"type":"integer","minimum":1}},"required":["age"]}`
+		list     = `{"type":"array","items":` + plain + `}`
+		chat     = `{"id":"c","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"{}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
+		messages = "/v1/messages"
+		genai    = "/v1beta/models/MODEL:generateContent"
+		off      = `{"overrides":{"gpt-4o":{"capabilities":{"response_schema":false}}}}`
+		on       = `{"overrides":{"own-model":{"capabilities":{"response_schema":true}}}}`
+	)
+	openai := func(c config.ProviderConfig) (providers.Provider, error) { return openaiprov.New("openai", c) }
+	claude := func(c config.ProviderConfig) (providers.Provider, error) { return anthropic.New("anthropic", c) }
+	google := func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("gemini", c) }
+	for _, tc := range []struct {
+		name, model, path, schema, org, answer string
+		open                                   func(config.ProviderConfig) (providers.Provider, error)
+		sent, drops                            string
+	}{
+		{"a model that has no schemas", "gpt-4", messages, plain, "", chat, openai, "", "response_schema_unsupported"},
+		{"a model that nobody knows", "own-model", messages, plain, "", chat, openai, "", "response_schema_unsupported"},
+		{"one that its organization knows", "own-model", messages, plain, on, chat, openai, `"json_schema":{"name":"response","schema":` + plain + `}`, ""},
+		{"switched off by the organization", "gpt-4o", messages, plain, off, chat, openai, "", "response_schema_unsupported"},
+		{"Gemini client, a model without schemas", "gpt-4", genai, plain, "", chat, openai, `"response_format":{"type":"json_object"}`, "response_schema_unsupported"},
+		{"a list at the top, to OpenAI", "gpt-4o", genai, list, "", chat, openai, `"response_format":{"type":"json_object"}`, "response_schema_unsupported"},
+		{"a list at the top, to Gemini", "gemini-2.5-flash", messages, list, "", geminiAnswer, google, `"responseSchema":` + list, ""},
+		{"open objects are closed for Claude", "claude-haiku-4-5", genai, plain, "", messagesAnswer, claude,
+			`"schema":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false}`, ""},
+		{"limits that Claude refuses", "claude-haiku-4-5", genai, limited, "", messagesAnswer, claude, "", "json_schema"},
+		{"limits that OpenAI takes", "gpt-4o", genai, limited, "", chat, openai, `"schema":` + limited, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				sent = string(body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, tc.answer)
+			}))
+			t.Cleanup(upstream.Close)
+			p, err := tc.open(config.ProviderConfig{BaseURL: upstream.URL, APIKey: "test-key"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv, _ := newCachedResponsesBridgeServer(t)
+			srv.registry.RegisterProvider("refusing", p, []string{tc.model})
+			if tc.org != "" {
+				var own tenant.ModelDatabaseOrgConfig
+				if err := json.Unmarshal([]byte(tc.org), &own); err != nil {
+					t.Fatal(err)
+				}
+				srv.handlers.tenantStore.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}, ModelDatabase: &own})
+			}
+			body := `{"model":"` + tc.model + `","max_tokens":20,"messages":[{"role":"user","content":"where?"}],"output_config":{"format":{"type":"json_schema","schema":` + tc.schema + `}}}`
+			if tc.path == genai {
+				body = `{"contents":[{"role":"user","parts":[{"text":"where?"}]}],"generationConfig":{"responseMimeType":"application/json","responseJsonSchema":` + tc.schema + `}}`
+			}
+			for _, status := range []string{"miss", "hit_exact"} {
+				w := postCachedBridge(t, srv, strings.Replace(tc.path, "MODEL", tc.model, 1), body)
+				if got := w.Header().Get("x-agentcc-translation-drops"); got != tc.drops || w.Header().Get("x-agentcc-cache") != status {
+					t.Errorf("%s: named %q, want %q", w.Header().Get("x-agentcc-cache"), got, tc.drops)
+				}
+			}
+			if !strings.Contains(sent, tc.sent) || tc.drops != "" && strings.Contains(sent, "schema") {
+				t.Errorf("sent %s, want %s", sent, tc.sent)
+			}
+		})
+	}
+}
+
+// The model can take schemas, and the API that it is reached by cannot.
+func TestAnswerSchemaIsNotSentToAnAPIWithoutSchemas(t *testing.T) {
+	for host, want := range map[string]bool{"https://api.deepseek.com": true, "https://api.z.ai/api/paas/v4": true, "https://open.bigmodel.cn/api": true, "https://api.together.xyz": false, "https://deepseek.com.example.invalid": false} {
+		srv, _ := newCachedResponsesBridgeServer(t)
+		p, err := openaiprov.New("hosted", config.ProviderConfig{BaseURL: host, APIKey: "test-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.registry.RegisterProvider("hosted", p, []string{"gpt-4o"})
+		req := &models.ChatCompletionRequest{Model: "gpt-4o", TranslatedFrom: "anthropic", ResponseFormat: &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"schema":{"type":"object"}}`)}}
+		rc := models.AcquireRequestContext()
+		rc.Model, rc.Provider, rc.Request = req.Model, "hosted", req
+		srv.handlers.leaveOutWhatTheModelLacks(rc, req, nil)
+		if left := req.ResponseFormat == nil; left != want {
+			t.Errorf("%s: left out = %v, want %v", host, left, want)
+		}
+		rc.Release()
 	}
 }

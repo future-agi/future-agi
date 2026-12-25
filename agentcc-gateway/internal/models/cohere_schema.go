@@ -16,13 +16,7 @@ func CohereAnswerSchema(req *ChatCompletionRequest) json.RawMessage {
 	if req == nil || req.ResponseFormat == nil || req.ResponseFormat.Type != "json_schema" || len(req.Tools) > 0 {
 		return nil
 	}
-	schema := req.ResponseFormat.JSONSchema
-	var wrapper struct {
-		Schema json.RawMessage `json:"schema"`
-	}
-	if json.Unmarshal(schema, &wrapper) == nil && len(wrapper.Schema) > 0 {
-		schema = wrapper.Schema
-	}
+	schema := AnswerSchema(req.ResponseFormat)
 	var root map[string]any
 	if json.Unmarshal(schema, &root) != nil || root["type"] != "object" || !cohereTakesSchema(root) {
 		return nil
