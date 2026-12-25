@@ -658,7 +658,8 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
                 title=data.get("title") or data.get("name") or "",
                 description=data.get("description", ""),
                 connectors=data["connectors"],
-                mode=data.get("mode", "search"),
+                # The default is for a new bundle: one that is there keeps its mode.
+                mode=data["mode"] if "mode" in request.data else None,
                 require_approval_for_write=req_write,
                 take_approval_away=policy_mode == "none",
                 allowed_groups=data.get("allowed_groups"),

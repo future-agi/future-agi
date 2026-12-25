@@ -520,14 +520,21 @@ describe.each([
   let bundles;
 
   // The endpoint as the server answers it: what is saved is read back.
-  const open = (approval, answer = approval) => {
+  const open = (approval, answer = approval, more = {}) => {
     store.missing = missing;
-    bundles = approval ? [{ slug: SLUG, approval }] : [];
+    bundles = approval ? [{ slug: SLUG, approval, ...more }] : [];
     axios.get.mockImplementation(async (url) => ({
       data: { result: url.includes("virtual-bundles") ? { bundles } : [] },
     }));
     axios.post.mockImplementation(async (_url, body) => {
-      bundles = [{ slug: body.slug, approval: answer }];
+      bundles = [
+        {
+          slug: body.slug,
+          members: body.connectors,
+          mode: body.mode,
+          approval: answer,
+        },
+      ];
       return {
         data: {
           result: {
@@ -609,6 +616,44 @@ describe.each([
     expect(ask()).not.toBeChecked();
   });
 
+  it("starts from the connectors and the mode the bundle has", async () => {
+    open({ require: "write" }, undefined, {
+      members: ["slack@work"],
+      mode: "direct",
+    });
+    const save = await saveButton();
+    const direct = () => screen.getByRole("button", { name: /Direct tools/ });
+    expect(direct()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/Bundle connectors \(1 selected\)/)).toBeVisible();
+    fireEvent.click(save);
+    await screen.findByTestId("virtual-mcp-saved-banner");
+    // Its address in the name field is no new title.
+    expect(sent()).toEqual({
+      slug: SLUG,
+      connectors: ["slack@work"],
+      mode: "direct",
+      require_approval_for_write: true,
+    });
+
+    fireEvent.click(screen.getByText("Docs (docs)"));
+    expect(screen.queryByTestId("virtual-mcp-saved-banner")).toBeNull();
+    fireEvent.click(save);
+    await screen.findByTestId("virtual-mcp-saved-banner");
+    expect(sent().connectors).toEqual(["slack@work", "docs"]);
+
+    // A new bundle starts from the connected apps.
+    fireEvent.change(screen.getByLabelText("Virtual MCP bundle name"), {
+      target: { value: "Another one" },
+    });
+    fireEvent.click(await saveButton());
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(3));
+    expect(sent()).toMatchObject({
+      title: "Another one",
+      connectors: ["docs"],
+      mode: "search",
+    });
+  });
+
   it("does not switch on what is off", async () => {
     open({ require: "none" });
     fireEvent.click(await saveButton());
@@ -648,12 +693,12 @@ describe.each([
   });
 });
 
-it("does not name the rule when the saved bundles could not be read", async () => {
+it("holds Save until the saved bundles could be read", async () => {
+  let down = true;
   axios.get.mockImplementation(async (url) => {
-    if (url.includes("virtual-bundles")) throw new Error("down");
+    if (url.includes("virtual-bundles") && down) throw new Error("down");
     return { data: { result: [] } };
   });
-  axios.post.mockResolvedValue({ data: { result: { slug: "x" } } });
   renderMcp(
     <ToolRouterDrawer
       open
@@ -663,13 +708,13 @@ it("does not name the rule when the saved bundles could not be read", async () =
     />,
   );
   fireEvent.click(screen.getByRole("tab", { name: /Virtual MCP/i }));
-  await waitFor(
-    () => expect(screen.getByTestId("save-virtual-mcp-bundle")).toBeEnabled(),
-    { timeout: 4000 },
-  );
-  fireEvent.click(screen.getByTestId("save-virtual-mcp-bundle"));
-  await waitFor(() => expect(axios.post).toHaveBeenCalled());
-  expect(axios.post.mock.calls[0][1]).not.toHaveProperty(
-    "require_approval_for_write",
-  );
+  const error = await screen.findByTestId("saved-bundles-error", undefined, {
+    timeout: 4000,
+  });
+  expect(error).toHaveTextContent("The saved bundles could not be loaded.");
+  expect(screen.getByTestId("save-virtual-mcp-bundle")).toBeDisabled();
+  down = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await saveButton();
+  expect(screen.queryByTestId("saved-bundles-error")).toBeNull();
 });

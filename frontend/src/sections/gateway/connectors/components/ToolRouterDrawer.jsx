@@ -147,9 +147,8 @@ export default function ToolRouterDrawer({
   const [query, setQuery] = useState(SAMPLE_QUERIES[0]);
   const [readOnlyOnly, setReadOnlyOnly] = useState(false);
   const [bundleName, setBundleName] = useState("enterprise-agent-bundle");
-  const [bundleMode, setBundleMode] = useState("router");
-  const [approvalChoice, setApprovalChoice] = useState(null);
-  const [selectedApps, setSelectedApps] = useState(initialSelectedApps);
+  // What the person chose, and for which saved bundle (null: a new one).
+  const [draft, setDraft] = useState({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const [savedBundle, setSavedBundle] = useState(null);
@@ -163,7 +162,7 @@ export default function ToolRouterDrawer({
   });
 
   // The bundles that are saved already: a save under one of their names
-  // changes that bundle, so its approval rule is shown and kept.
+  // changes that bundle, so the form starts from what it has.
   const bundlesKey = [VIRTUAL_BUNDLES_KEY, gatewayId || "default"];
   const savedBundlesQuery = useQuery({
     queryKey: bundlesKey,
@@ -226,18 +225,30 @@ export default function ToolRouterDrawer({
   const storedBundle = savedBundlesQuery.data?.find(
     (bundle) => bundle.slug === bundleSlug.replace(/_/g, "-"),
   );
+  const storedSlug = storedBundle?.slug ?? null;
+  const chosen = draft.bundle === storedSlug ? draft : {};
+  const choose = (choice) =>
+    setDraft({ ...chosen, bundle: storedSlug, ...choice });
+  const selectedApps =
+    chosen.apps ?? storedBundle?.members ?? initialSelectedApps;
+  const bundleMode =
+    chosen.mode ?? (storedBundle?.mode === "direct" ? "direct" : "router");
   const storedRule = ruleOf(storedBundle);
   const storedHoldsWrites = holdsWrites(storedRule);
   // Approval cannot be switched on where the gateway has nowhere to keep it.
   const { approvalStoreMissing } = releaseFeatures;
   const approvalLocked = Boolean(approvalStoreMissing) && !storedHoldsWrites;
-  // A choice made for a bundle that has a rule is a choice for that one only.
-  const choiceFor = storedHoldsWrites ? storedBundle.slug : null;
-  const chosen =
-    approvalChoice?.bundle === choiceFor ? approvalChoice.on : undefined;
   const requireWriteApproval =
-    !approvalLocked && (chosen ?? (storedBundle ? storedHoldsWrites : true));
+    !approvalLocked &&
+    (chosen.approval ?? (storedBundle ? storedHoldsWrites : true));
   const takesRuleAway = storedHoldsWrites && !requireWriteApproval;
+  // The saved bundle can have one that is not in the list of connected apps.
+  const bundleServers = [
+    ...connectedServers,
+    ...(storedBundle?.members || [])
+      .filter((id) => !connectedServers.some((srv) => srv.id === id))
+      .map((id) => ({ id, label: id })),
+  ];
 
   const currentSignature = useMemo(
     () =>
@@ -329,7 +340,7 @@ export default function ToolRouterDrawer({
         mode: bundleMode,
         requireApprovalForWrite: requireWriteApproval,
         baseUrl,
-        allowDynamicConnectors: connectedServers.length > 0,
+        allowDynamicConnectors: bundleServers.length > 0,
         connectorToolCounts,
       }),
     [
@@ -340,18 +351,18 @@ export default function ToolRouterDrawer({
       bundleMode,
       requireWriteApproval,
       baseUrl,
-      connectedServers.length,
+      bundleServers.length,
       connectorToolCounts,
     ],
   );
 
   const toggleBundleApp = (appId) => {
     setSaveError(null);
-    setSelectedApps((prev) =>
-      prev.includes(appId)
-        ? prev.filter((item) => item !== appId)
-        : [...prev, appId],
-    );
+    choose({
+      apps: selectedApps.includes(appId)
+        ? selectedApps.filter((item) => item !== appId)
+        : [...selectedApps, appId],
+    });
   };
 
   const handleSaveBundle = async () => {
@@ -361,14 +372,13 @@ export default function ToolRouterDrawer({
     try {
       const response = await axios.post(VIRTUAL_BUNDLES_URL, {
         slug: bundleSlug,
-        title: bundleName.trim() || bundleSlug,
+        // Its address typed for its name is no new title.
+        ...(storedBundle && bundleName.trim() === storedSlug
+          ? {}
+          : { title: bundleName.trim() || bundleSlug }),
         connectors: bundlePlan.connectors,
         mode: bundleMode === "router" ? "search" : "direct",
-        // Not known whether the bundle has a rule, and nothing chosen: not
-        // named, so the server keeps what is there.
-        ...(savedBundlesQuery.isError && requireWriteApproval && !chosen
-          ? {}
-          : { require_approval_for_write: requireWriteApproval }),
+        require_approval_for_write: requireWriteApproval,
         // Said outright: the server refuses to drop a rule without it.
         ...(takesRuleAway && { approval_policy: { mode: "none" } }),
       });
@@ -381,10 +391,15 @@ export default function ToolRouterDrawer({
       queryClient.setQueryData(bundlesKey, (bundles) =>
         (bundles || [])
           .filter((bundle) => bundle.slug !== persistedSlug)
-          .concat({ slug: persistedSlug, approval: savedRule }),
+          .concat({
+            slug: persistedSlug,
+            members: selectedApps,
+            mode: bundleMode === "router" ? "search" : "direct",
+            approval: savedRule,
+          }),
       );
       queryClient.invalidateQueries({ queryKey: bundlesKey });
-      setApprovalChoice(null);
+      setDraft({});
       setSavedBundle({
         slug: persistedSlug,
         virtualServerId: result.virtual_server_id || null,
@@ -682,7 +697,7 @@ export default function ToolRouterDrawer({
                 exclusive
                 size="small"
                 value={bundleMode}
-                onChange={(_, next) => next && setBundleMode(next)}
+                onChange={(_, next) => next && choose({ mode: next })}
                 aria-label="Virtual MCP exposure mode"
               >
                 <ToggleButton value="router">
@@ -702,10 +717,7 @@ export default function ToolRouterDrawer({
                     checked={requireWriteApproval}
                     disabled={approvalLocked}
                     onChange={(event) =>
-                      setApprovalChoice({
-                        bundle: choiceFor,
-                        on: event.target.checked,
-                      })
+                      choose({ approval: event.target.checked })
                     }
                   />
                 }
@@ -793,8 +805,8 @@ export default function ToolRouterDrawer({
                 Bundle connectors ({bundlePlan.connectors.length} selected)
               </Typography>
               <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-                {connectedServers.length > 0
-                  ? connectedServers.map((srv) => {
+                {bundleServers.length > 0
+                  ? bundleServers.map((srv) => {
                       const active = selectedApps.includes(srv.id);
                       return (
                         <Chip
@@ -880,6 +892,25 @@ export default function ToolRouterDrawer({
               </Box>
             </Box>
 
+            {savedBundlesQuery.isError && !virtualServersDisabled && (
+              <Alert
+                severity="error"
+                data-testid="saved-bundles-error"
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={() => savedBundlesQuery.refetch()}
+                  >
+                    Retry
+                  </Button>
+                }
+              >
+                The saved bundles could not be loaded. Save waits for them, so
+                that it does not change one of them by mistake.
+              </Alert>
+            )}
+
             {saveError && (
               <Alert severity="error" data-testid="virtual-mcp-save-error">
                 {saveError}
@@ -944,7 +975,7 @@ export default function ToolRouterDrawer({
                 disabled={
                   virtualServersDisabled ||
                   saving ||
-                  savedBundlesQuery.isLoading ||
+                  !savedBundlesQuery.isSuccess ||
                   bundlePlan.connectors.length === 0
                 }
                 onClick={handleSaveBundle}
