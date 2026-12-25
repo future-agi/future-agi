@@ -1519,9 +1519,16 @@ function ScopedTopic({
           ? Math.round(point.measure * point.sessions)
           : null,
     }));
+  const { unresolved, escalated } = topic.outcomes ?? {};
   const endedBadly = badDays.some((day) => day.count != null)
     ? {
         days: badDays.map((day) => ({ ...day, count: day.count ?? 0 })),
+        // The range's own count, as the page's bar of outcomes adds up.
+        count: Number.isFinite(unresolved)
+          ? unresolved + (escalated ?? 0)
+          : null,
+        start,
+        end,
         release: marker?.cohorts?.[1] ?? null,
         fix: cohort ? null : String(topic.root_cause?.fix || "").trim(),
         onFixPlan: () => {

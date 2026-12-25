@@ -2886,15 +2886,64 @@ describe("live topic conversations", () => {
         links: {},
       },
     });
-    mount({ example: "u1" });
+    mount({ example: "u1", start: "2026-11-25T00:00:00.000Z" });
     const card = screen.getByRole("region", { name: "Ended badly" });
     // This week: the last 7 days, 20 a day.
     expect(within(card).getByText("140")).toBeVisible();
+    expect(card).toHaveTextContent("140 this week");
     expect(within(card).getByTestId("ended-badly-release")).toBeTruthy();
     expect(
       within(card).getByRole("button", { name: "Fix plan" }),
     ).toBeVisible();
   });
+
+  it.each([
+    ["2026-11-24T04:00:00.000Z", "2026-12-01T04:00:00.000Z", "23 this week", 8],
+    // Any other range is named for what it is.
+    [range.start, range.end, "23 in this time range", 14],
+  ])(
+    "counts the ones that ended badly from %s as the page does",
+    (start, end, words, darker) => {
+      // Three of the 23 are of the range's first day, which starts at 04:00:
+      // eight dates, of which the last seven held 20.
+      const bad = [3, 5, 1, 4, 2, 3, 4, 1];
+      h.detail.mockReturnValue({
+        data: detail({
+          series: series.map((point, i) => ({
+            ...point,
+            ended_badly: i < 6 ? 9 : bad[i - 6],
+          })),
+          topic: {
+            outcomes: {
+              resolved: 14,
+              partial: 40,
+              escalated: 2,
+              unresolved: 21,
+            },
+          },
+        }),
+      });
+      h.transcript.mockReturnValue({
+        data: {
+          unit_id: "u1",
+          outcome: "unresolved",
+          topic: { id: "t1", name: "Refund status", lens: "want" },
+          turns: [
+            { index: 0, role: "agent", text: "It is done.", broke: true },
+          ],
+          links: {},
+        },
+      });
+      mount({ example: "u1", start, end });
+      const card = screen.getByRole("region", { name: "Ended badly" });
+      expect(card).toHaveTextContent(words);
+      // The bars of the range are the darker ones.
+      const opacity = [...card.querySelectorAll("[title]")].map(
+        (bar) => getComputedStyle(bar).opacity,
+      );
+      expect(opacity.filter((value) => value === "0.85")).toHaveLength(darker);
+    },
+  );
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {
     h.detail.mockReturnValue({

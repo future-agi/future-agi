@@ -45,6 +45,7 @@ const ROLES = { user: "User", agent: "Agent", tool: "Tool" };
 const UNAVAILABLE_TEXT = "This conversation's text can't be shown.";
 const DAYS_SHOWN = 14;
 const WEEK = 7;
+const DAY_MS = 86400000;
 // A message longer than this opens folded, so the next one is in reach.
 const LONG_CHARS = 1200;
 const LONG_LINES = 20;
@@ -162,19 +163,41 @@ function TurnText({ text }) {
 TurnText.propTypes = { text: PropTypes.string.isRequired };
 
 /**
- * "Ended badly · N this week": the topic's sessions that ended badly, per
- * day for the last 14 days (this week darker, a release dashed), with Fix
- * plan → (the suggested fix in its tooltip) and Open all →.
+ * "Ended badly · N this week": the topic's sessions that ended badly in the
+ * page's time range (`start` to `end`), as the page counts them (`count`),
+ * with a bar for each of the last 14 days (the range's darker, a release
+ * dashed), Fix plan → (the suggested fix in its tooltip) and Open all →. A
+ * range of 7 days that starts partway through a day touches 8 dates, so the
+ * bars alone do not add up to its count.
  */
-export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
+export function EndedBadly({
+  days,
+  count = null,
+  start = null,
+  end = null,
+  release,
+  fix,
+  onFixPlan,
+  openAll,
+  units,
+}) {
   const shown = (days ?? []).slice(-DAYS_SHOWN);
   if (!shown.length) return null;
   const counts = shown.map((day) => Number(day.count) || 0);
-  const week = counts.slice(-WEEK).reduce((sum, n) => sum + n, 0);
   const max = Math.max(1, ...counts);
-  const from = shown.length - WEEK;
+  const first = Date.parse(start);
+  const since = Number.isFinite(first)
+    ? new Date(first).toISOString().slice(0, 10)
+    : shown[Math.max(0, shown.length - WEEK)].date;
+  const inRange = shown.map((day) => day.date >= since);
+  const total = Number.isFinite(count)
+    ? count
+    : counts.reduce((sum, n, i) => sum + (inRange[i] ? n : 0), 0);
+  const span = Math.round((Date.parse(end) - first) / DAY_MS);
+  const when =
+    Number.isFinite(span) && span !== WEEK ? "in this time range" : "this week";
   const at = release ? shown.findIndex((day) => day.date === release.date) : -1;
-  const tip = `Similar ${units} in this topic that ended badly, per day for the last ${shown.length} days. Darker bars = this week${at >= 0 ? `; dashed line = ${release.label}` : ""}.`;
+  const tip = `Similar ${units} in this topic that ended badly, per day for the last ${shown.length} days. Darker bars = ${when.replace(/^in /, "")}${at >= 0 ? `; dashed line = ${release.label}` : ""}.`;
   return (
     <Stack
       gap={1}
@@ -191,9 +214,9 @@ export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
         <Box sx={{ flex: 1 }} />
         <Typography variant="s1" color="text.secondary">
           <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>
-            {formatCount(week)}
+            {formatCount(total)}
           </Box>{" "}
-          this week
+          {when}
         </Typography>
       </Stack>
       <Box
@@ -214,8 +237,8 @@ export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
               flex: "1 1 0",
               height: `${Math.max(2, ((Number(day.count) || 0) / max) * 100)}%`,
               borderRadius: "2px 2px 0 0",
-              bgcolor: i >= from ? "error.main" : "status.neutral.border",
-              opacity: i >= from ? 0.85 : 0.6,
+              bgcolor: inRange[i] ? "error.main" : "status.neutral.border",
+              opacity: inRange[i] ? 0.85 : 0.6,
             }}
           />
         ))}
@@ -272,6 +295,11 @@ export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
 EndedBadly.propTypes = {
   // [{date, count}], oldest first.
   days: PropTypes.array,
+  // How many ended badly in the time range, as the page counts them.
+  count: PropTypes.number,
+  // The page's time range, ISO.
+  start: PropTypes.string,
+  end: PropTypes.string,
   // {date, label}: a release on one of the days.
   release: PropTypes.object,
   fix: PropTypes.string,
