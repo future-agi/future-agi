@@ -109,6 +109,13 @@ func (g *SecretsGuardrail) remediateRequestMessages(ctx context.Context, message
 		if mutated {
 			messages[i].Content = updated
 		}
+		guardrails.RewriteCallArguments(ctx, &messages[i], func(text string, again bool) string {
+			found := g.detectSpans(ctx, text, rem)
+			if !again {
+				all = append(all, found...)
+			}
+			return applySpanReplacements(text, found)
+		})
 	}
 	return all
 }

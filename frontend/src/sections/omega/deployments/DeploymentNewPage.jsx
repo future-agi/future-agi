@@ -194,7 +194,7 @@ function Wizard({ linked = null, initialBundle = null }) {
   // Asked once for each request: the same one is sent again without a word.
   // The server counts what the replicas keep only for a change of the limits
   // alone, so the question names no numbers here.
-  const lowered = loweredMaximum(settings);
+  const lowered = loweredMaximum(input.scaling, current);
   const [question, setQuestion] = useState({ open: false, answered: null });
   const handleDeploy = () => {
     if (!lowered || question.answered === key) create.mutate();
@@ -284,6 +284,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             replicaLimit={replicaLimit}
             grandfatheredMaxReplicas={existingMaxReplicas}
             replicaFiles={replicaFiles}
+            hostOnly={base?.hostOnly}
             nameLocked={Boolean(linked)}
             existing={existing}
             lookup={lookup}

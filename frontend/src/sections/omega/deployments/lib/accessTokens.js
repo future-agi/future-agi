@@ -202,7 +202,9 @@ export function keepAccessToken(detail, owner, session = sessionEpoch) {
       userId,
       organizationId,
       seq: rest.operation?.seq ?? null,
-      by: rest.operation?.by ?? null,
+      // Who made it stands in the change that made it. Without a live revision
+      // there is none, and the last change, long over, may be a colleague's.
+      by: isBusy(rest.operation?.status) ? rest.operation.by ?? null : null,
       restart: pendingRestart(rest),
       saved: false,
       hidden: false,

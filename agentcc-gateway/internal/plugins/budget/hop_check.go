@@ -24,7 +24,7 @@ import (
 // seeded period exactly as the first attempt is (unseededBudget, OME-1159):
 // that level's counter starts from zero, so an exhausted budget would admit
 // the hop's call.
-func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string, model string) *models.APIError {
+func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, providerID string, model string) *models.APIError {
 	if model == "" || models.PlatformFunded(rc) || rc.Flags.NoSpend {
 		return nil
 	}
@@ -38,9 +38,24 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 		if err := p.nodeSeedHold(rc, hopID); err != nil {
 			return err
 		}
-		if result := p.tracker.CheckBudgetUsers(id.team, id.users, id.keyName, model, id.tags); !result.Allowed {
-			return trackerBudgetBlock(fmt.Sprintf("a fallback model of '%s'", rc.Model), fmt.Sprintf("budget exceeded: the per-model budget of a model the request for model '%s' would fall back to is spent", rc.Model),
-				result.BlockedPeriod, result.BlockedPeriodStart, p.clock())
+		var est float64
+		longPrompt := false
+		if p.estimate != nil && isChat(rc) && rc.Request != nil {
+			if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: model, FullOutput: true}); e.State == Estimated && e.USD > 0 {
+				est, longPrompt = e.USD, e.LongPrompt
+			}
+		}
+		result, hold := p.tracker.ReserveModelHoldUsers(id.team, id.users, id.keyName, model, id.tags, est)
+		if !result.Allowed {
+			scope := fmt.Sprintf("a fallback model of '%s'", rc.Model)
+			msg := fmt.Sprintf("budget exceeded: the per-model budget of a model the request for model '%s' would fall back to is spent", rc.Model)
+			if result.OnEstimate {
+				return trackerEstimateBlock(scope, msg, est, result.Left, longPrompt, result.BlockedPeriod, result.BlockedPeriodStart, p.clock())
+			}
+			return trackerBudgetBlock(scope, msg, result.BlockedPeriod, result.BlockedPeriodStart, p.clock())
+		}
+		if hold != nil {
+			p.addTrackerHold(rc, hold)
 		}
 	}
 	if p.tenantStore == nil {

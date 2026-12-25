@@ -9,6 +9,7 @@ import {
   detailView,
   fakeApi,
   questionIsRead,
+  realApi,
   renderDeployments,
 } from "./helpers";
 import { session, workspace } from "./session-mock";
@@ -272,6 +273,14 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
       return screen.findByTestId("settings-alerts");
     };
     const NOBODY = "No message, only shown in the app";
+    const NONE_TO_CHOOSE =
+      "you have no webhook subscription that is active and has a signing secret.";
+    const TARGETS = [{ id: "sub-1", name: "PagerDuty", channel: "webhook" }];
+    const field = (name) => screen.findByRole("combobox", { name });
+    const choose = async (name, option) => {
+      await userEvent.click(await field(name));
+      await userEvent.click(await screen.findByRole("option", { name: option }));
+    };
 
     it("says that an alert without a target sends no message", async () => {
       const card = await show({
@@ -280,9 +289,7 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
           { ...RULE, id: "al-2", notificationSubscriptionId: "sub-1" },
           { ...RULE, id: "al-3", notificationSubscriptionId: "sub-9" },
         ],
-        listAlertNotificationTargets: async () => [
-          { id: "sub-1", name: "PagerDuty", channel: "webhook" },
-        ],
+        listAlertNotificationTargets: async () => TARGETS,
       });
       expect(await screen.findByTestId("alert-row-al-1")).toHaveTextContent(
         "Lifecycle: deploy_failedsends no message",
@@ -290,8 +297,9 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
       expect(screen.getByTestId("alert-row-al-2")).toHaveTextContent(
         "to PagerDuty",
       );
+      // Somebody else's, or switched off: this list cannot tell.
       expect(screen.getByTestId("alert-row-al-3")).toHaveTextContent(
-        "to a webhook subscription",
+        "to a webhook subscription that is not in your list: a colleague's, or one that is switched off",
       );
       const target = await within(card).findByRole("combobox", {
         name: "Notification target",
@@ -307,7 +315,7 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
       [
         "there is none",
         async () => [],
-        "A new alert sends no message, it is only shown in the app: you have no webhook subscription that is active and has a signing secret.",
+        `A new alert sends no message, it is only shown in the app: ${NONE_TO_CHOOSE}`,
       ],
       [
         "they could not be read",
@@ -323,6 +331,77 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
       );
     });
 
+    it("does not promise a mark in the app for an event, which leaves none", async () => {
+      await show({ listAlertNotificationTargets: async () => [] });
+      await choose("Rule type", "Lifecycle event");
+      expect(screen.getByTestId("alert-no-target")).toHaveTextContent(
+        `A new alert sends no message: ${NONE_TO_CHOOSE}`,
+      );
+    });
+
+    it("offers an event no message in the app either", async () => {
+      await show({ listAlertNotificationTargets: async () => TARGETS });
+      await choose("Rule type", "Lifecycle event");
+      expect((await field("Notification target")).textContent).toBe(
+        "No message",
+      );
+    });
+
+    it("says only what it knows of a target while its list is unread", async () => {
+      await show({
+        listAlerts: async () => [
+          { ...RULE, notificationSubscriptionId: "sub-9" },
+        ],
+        listAlertNotificationTargets: async () => {
+          throw new Error("Try again.");
+        },
+      });
+      const row = await screen.findByTestId("alert-row-al-1");
+      expect(row).toHaveTextContent("to a webhook subscription");
+      expect(row).not.toHaveTextContent("your list");
+    });
+
+    it.each([
+      [
+        "keeps the choice and the field when a later reading fails",
+        () => Promise.reject(new Error("Try again.")),
+        "PagerDuty (webhook)",
+        "sub-1",
+      ],
+      [
+        "drops a choice that is no longer offered",
+        async () => [{ id: "sub-2", name: "Ops", channel: "webhook" }],
+        NOBODY,
+        undefined,
+      ],
+      [
+        "drops a choice when nobody is offered any more",
+        async () => [],
+        null,
+        undefined,
+      ],
+    ])("%s", async (_, later, shown, sent) => {
+      const createAlert = vi.fn(async () => ({ id: "al-2" }));
+      const targets = vi.fn(later).mockResolvedValueOnce(TARGETS);
+      await show({ createAlert, listAlertNotificationTargets: targets });
+      await choose("Notification target", "PagerDuty (webhook)");
+      const add = screen.getByTestId("alert-create-btn");
+      await userEvent.click(add);
+      await waitFor(() => expect(targets).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(add).toBeEnabled());
+      if (shown)
+        expect(await field("Notification target")).toHaveTextContent(shown);
+      else
+        expect(screen.getByTestId("alert-no-target")).toHaveTextContent(
+          "A new alert sends no message",
+        );
+      await userEvent.click(add);
+      await waitFor(() => expect(createAlert).toHaveBeenCalledTimes(2));
+      const [first, second] = createAlert.mock.calls.map(([, input]) => input);
+      expect(first.notificationSubscriptionId).toBe("sub-1");
+      expect(second.notificationSubscriptionId).toBe(sent);
+    });
+
     it("does not say that there are no rules before it knows", async () => {
       let answer;
       const card = await show({
@@ -336,6 +415,22 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
       );
       expect(card).not.toHaveTextContent(/No alert rules|Loading alert/);
     });
+  });
+
+  it.each([
+    [{ integrity: { verified: true } }, "Chain verified"],
+    [{ integrity: { verified: false } }, "Chain unverified"],
+  ])("says whether the activity verifies, from the answer as the server sends it: %j", async (sent, words) => {
+    const { api } = realApi((route) =>
+      route.endsWith("/events")
+        ? [200, { events: [], ...sent }]
+        : [404, { error: { code: "not_found", message: "Not found." } }],
+    );
+    renderDeployments(
+      <DeploymentEnvSecretsPane deployment={detailView({ liveRevision: 2 })} />,
+      { api, route: `/dashboard/deployments/${ID}/settings?section=activity` },
+    );
+    expect(await screen.findByText(words)).toBeInTheDocument();
   });
 
   it("manages cron jobs (create, run now, history), deploy hooks, run webhooks, and notifications", async () => {

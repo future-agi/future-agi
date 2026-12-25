@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -75,10 +76,12 @@ func TestLongTextTakesTimeInProportion(t *testing.T) {
 				"arguments": {Role: "assistant", ToolCalls: []models.ToolCall{{ID: "c", Type: "function", Function: models.FunctionCall{Name: "f", Arguments: string(arguments)}}}},
 			} {
 				t.Run(name+", "+remediation+", "+where, func(t *testing.T) {
-					start := time.Now()
+					var start, end syscall.Rusage // processor time: a busy machine does not count
+					_ = syscall.Getrusage(syscall.RUSAGE_SELF, &start)
 					input := &guardrails.CheckInput{Request: &models.ChatCompletionRequest{Messages: []models.Message{message}}}
 					result := New(map[string]interface{}{"remediation": remediation, "entities": []interface{}{"phone"}}).Check(context.Background(), input)
-					if took := time.Since(start); result.Err != nil || result.Score == 0 || took > longTextLimit {
+					_ = syscall.Getrusage(syscall.RUSAGE_SELF, &end)
+					if took := time.Duration(end.Utime.Nano() - start.Utime.Nano()); result.Err != nil || result.Score == 0 || took > longTextLimit {
 						t.Fatalf("after %v: %v, score %v", took, result.Err, result.Score)
 					}
 				})

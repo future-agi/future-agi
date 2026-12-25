@@ -21,6 +21,7 @@ from integrations.models import (
 from integrations.services.credentials import CredentialManager
 from tfc.temporal import temporal_activity
 from tracer.models.feed_alert import (
+    DELIVERY_SKIPPED_RULE_DISABLED,
     ErrorFeedAlertDelivery,
     ErrorFeedAlertIssueState,
     ErrorFeedAlertRule,
@@ -305,7 +306,7 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
             or not recipients
         ):
             delivery.status = FeedAlertDeliveryStatus.FAILED
-            delivery.error_code = "rule_or_integration_unavailable"
+            delivery.error_code = DELIVERY_SKIPPED_RULE_DISABLED
         else:
             from tfc.utils.email import email_helper
             from tfc.utils.email_unsubscribe import ERROR_FEED_ALERTS
@@ -391,12 +392,10 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
             if rule.slack_connection_id
             else None
         )
-        if (
-            not rule.enabled
-            or rule.deleted
-            or not getattr(rule, "slack_enabled", True)
-            or connection is None
-        ):
+        if not rule.enabled or rule.deleted or not getattr(rule, "slack_enabled", True):
+            delivery.status = FeedAlertDeliveryStatus.FAILED
+            delivery.error_code = DELIVERY_SKIPPED_RULE_DISABLED
+        elif connection is None:
             delivery.status = FeedAlertDeliveryStatus.FAILED
             delivery.error_code = "rule_or_integration_unavailable"
         else:

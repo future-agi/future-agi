@@ -16,6 +16,7 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.db import DatabaseError, connection, transaction
+from django.db.models import F
 from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -6774,18 +6775,25 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Duplicate a widget."""
         try:
             instance = self.get_object()
-            new_widget = DashboardWidget.objects.create(
-                dashboard=instance.dashboard,
-                name=f"{instance.name} (Copy)",
-                position=instance.position + 1,
-                width=instance.width,
-                height=instance.height,
-                query_config=instance.query_config,
-                chart_config=instance.chart_config,
-                created_by=request.user,
-            )
-            instance.dashboard.updated_by = request.user
-            instance.dashboard.save(update_fields=["updated_by", "updated_at"])
+            with transaction.atomic():
+                DashboardWidget.objects.filter(
+                    dashboard=instance.dashboard,
+                    deleted=False,
+                    position__gt=instance.position,
+                ).update(position=F("position") + 1)
+                new_widget = DashboardWidget.objects.create(
+                    dashboard=instance.dashboard,
+                    name=f"{instance.name} (Copy)",
+                    description=instance.description,
+                    position=instance.position + 1,
+                    width=instance.width,
+                    height=instance.height,
+                    query_config=instance.query_config,
+                    chart_config=instance.chart_config,
+                    created_by=request.user,
+                )
+                instance.dashboard.updated_by = request.user
+                instance.dashboard.save(update_fields=["updated_by", "updated_at"])
             return self._gm.success_response(DashboardWidgetSerializer(new_widget).data)
         except Http404:
             return self._gm.not_found("Widget not found.")

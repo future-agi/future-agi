@@ -9,6 +9,7 @@ import { loadRoutePolicy, checkPolicyAgainstManifest } from "../src/route-policy
 import { decideProduct, productsForPath } from "../src/product-wall.mjs";
 import { compileConsoleRouteManifest } from "../src/manifest.mjs";
 import { decideRoute } from "../src/routes.mjs";
+import { decideSessionOnly } from "../src/session-only.mjs";
 import { readSigningKey } from "../src/manifest-source.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -214,3 +215,45 @@ test("selfhost-route-policy admits deployment /scaling and /playground/invoke un
   assert.equal(decideRoute("POST", playgroundPath, manifest).allowed, true);
 });
 
+test("selfhost-route-policy lets only a person in a session make the code that links a Slack account", () => {
+  const { policy, reason } = loadRoutePolicy(POLICY_FILE);
+  assert.equal(reason, undefined);
+  const link = "/workspace/teammates/slack/link";
+  const route = (method, body) => ({
+    method,
+    path: link,
+    role: "member",
+    body,
+    timeout: "write",
+    rate: "write",
+  });
+  const manifest = compileConsoleRouteManifest({
+    schemaVersion: "console-route-manifest/v1",
+    about: "slack account link test",
+    params: {},
+    scopeParams: {},
+    classes: {
+      role: ["member"],
+      body: ["none", "json"],
+      timeout: ["write"],
+      rate: ["write"],
+    },
+    hidden: {},
+    routes: [route("POST", "json"), route("DELETE", "none")],
+    eeOnly: [],
+  });
+  checkPolicyAgainstManifest(policy, manifest);
+
+  // Both belong to the Console, and reach EE once its manifest lists them.
+  assert.deepEqual(productsForPath(policy.products, link), ["console"]);
+  const answer = (method, auth_method) =>
+    decideSessionOnly(
+      decideRoute(method, link, manifest).route,
+      { auth_method },
+      policy.sessionOnly,
+    );
+  assert.equal(answer("POST", "session"), null);
+  assert.equal(answer("POST", "api_key").reason, "session_only_verb");
+  // Ending the link takes access away, so a key of that person may do it, as in EE.
+  assert.equal(answer("DELETE", "api_key"), null);
+});

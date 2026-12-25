@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unsafe"
 )
 
 // viaJSON is the copy Clone must equal.
@@ -307,5 +308,44 @@ func BenchmarkClone(b *testing.B) {
 				}
 			})
 		}
+	}
+}
+
+// A copy of a long chat has no more entries than the chat has, however its
+// messages are copied. See TestShortMessagesTakeLittleMemory.
+func TestCloneOfShortMessagesTakesLittleMemory(t *testing.T) {
+	const messages, most = 20_000, 120
+	inUse := func() int64 {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	const image = `"content":[{"type":"image_url","image_url":{"url":"a"}}]}`
+	for name, message := range map[string]string{
+		"copied directly": `{"role":"user",` + image,
+		"through JSON":    `{"role":"tool","tool_call_id":"c",` + image,
+	} {
+		var req ChatCompletionRequest
+		if err := json.Unmarshal([]byte(`{"messages":[`+strings.Repeat(message+",", messages-1)+message+`]}`), &req); err != nil {
+			t.Fatal(err)
+		}
+		before := inUse()
+		own, err := req.Clone()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range own.Messages {
+			m.ParsedContent()
+		}
+		list := int64(cap(own.Messages)) * int64(unsafe.Sizeof(Message{}))
+		beside := (inUse() - before - list) / messages
+		t.Logf("%s: %d bytes for each message beside the list", name, beside)
+		if beside > most {
+			t.Errorf("%s: %d bytes for each message beside the list, want at most %d", name, beside, most)
+		}
+		runtime.KeepAlive(&req)
+		runtime.KeepAlive(own)
 	}
 }

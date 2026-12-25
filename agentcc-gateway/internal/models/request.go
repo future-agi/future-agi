@@ -210,7 +210,8 @@ func unmarshalList[T any](data []byte, list *[]T, checked bool) error {
 	return json.Unmarshal(data, list)
 }
 
-// checkList is the error of json.Unmarshal into a []T, without the list.
+// checkList is the error of json.Unmarshal into a []T. A list without an error is
+// not built.
 func checkList[T any](data []byte) error {
 	if countJSONItems(data) > 0 && readableItems[T](data) {
 		return nil
@@ -275,7 +276,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "messages":
 			var msgs []Message
 			var hasUnknown bool
-			msgs, hasUnknown, err = decodeMessagesWithWireCheck(v, nil)
+			msgs, hasUnknown, err = decodeMessagesWithWireCheck(v, nil, new(int))
 			if err == nil {
 				r.Messages = msgs
 				r.HasUnknownMessageFields = hasUnknown
@@ -378,14 +379,15 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 
 // decodeMessagesWithWireCheck adds the messages of raw to msgs, or to a new list
 // of their number when msgs is nil, as it is for a body. Clone gives it the list
-// that it fills. The bool is for HasUnknownMessageFields.
-func decodeMessagesWithWireCheck(raw json.RawMessage, msgs []Message) ([]Message, bool, error) {
-	return decodeMessages(raw, msgs, true)
+// that it fills. entries counts the messages of the request that have an entry
+// (maxRequestEntries). The bool is for HasUnknownMessageFields.
+func decodeMessagesWithWireCheck(raw json.RawMessage, msgs []Message, entries *int) ([]Message, bool, error) {
+	return decodeMessages(raw, msgs, entries, true)
 }
 
 // decodeMessages is decodeMessagesWithWireCheck. Without keep it only reads: it
 // gives no messages, and the error if there is one.
-func decodeMessages(raw json.RawMessage, msgs []Message, keep bool) ([]Message, bool, error) {
+func decodeMessages(raw json.RawMessage, msgs []Message, entries *int, keep bool) ([]Message, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if bytes.Equal(trimmed, []byte("null")) {
 		return nil, false, nil
@@ -399,7 +401,7 @@ func decodeMessages(raw json.RawMessage, msgs []Message, keep bool) ([]Message, 
 	if msgs == nil && keep {
 		n := countJSONItems(trimmed)
 		if n > unreadRoom {
-			if _, _, err := decodeMessages(trimmed, nil, false); err != nil {
+			if _, _, err := decodeMessages(trimmed, nil, nil, false); err != nil {
 				return nil, false, err
 			}
 			checked = true
@@ -515,8 +517,8 @@ func decodeMessages(raw json.RawMessage, msgs []Message, keep bool) ([]Message, 
 				msg.Content = OneKeyPerField(msg.Content, ContentPartShape)
 			}
 			if keep {
-				if len(msg.Content) > 0 {
-					registerContentCache(msg.Content)
+				if *entries < maxRequestEntries && registerContentCache(msg.Content) {
+					*entries++
 				}
 				msgs = append(msgs, msg)
 			}

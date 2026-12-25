@@ -32,9 +32,10 @@ func (r *ChatCompletionRequest) Clone() (*ChatCompletionRequest, error) {
 		return &out, nil
 	}
 	out.Messages = make([]Message, 0, len(r.Messages))
+	entries := 0
 	for i := 0; i < len(r.Messages); {
 		if m := r.Messages[i]; m.onlyContent() {
-			out.Messages = append(out.Messages, Message{Role: m.Role, Name: m.Name, Content: cloneContent(m.Content)})
+			out.Messages = append(out.Messages, Message{Role: m.Role, Name: m.Name, Content: cloneContent(m.Content, &entries)})
 			i++
 			continue
 		}
@@ -50,7 +51,7 @@ func (r *ChatCompletionRequest) Clone() (*ChatCompletionRequest, error) {
 		if err := checkJSONDepth(data, maxJSONNestingDepth-1); err != nil {
 			return nil, err
 		}
-		messages, hasUnknown, err := decodeMessagesWithWireCheck(data, out.Messages)
+		messages, hasUnknown, err := decodeMessagesWithWireCheck(data, out.Messages, &entries)
 		if err != nil {
 			return nil, err
 		}
@@ -83,8 +84,9 @@ func (m Message) onlyContent() bool {
 }
 
 // cloneContent is a copy of a message's content, which is valid JSON, with the
-// bytes that encoding and decoding the message gives it.
-func cloneContent(content json.RawMessage) json.RawMessage {
+// bytes that encoding and decoding the message gives it. entries counts the
+// messages of the copy that have an entry (maxRequestEntries).
+func cloneContent(content json.RawMessage, entries *int) json.RawMessage {
 	if len(content) == 0 {
 		return nil
 	}
@@ -94,6 +96,8 @@ func cloneContent(content json.RawMessage) json.RawMessage {
 		return content
 	}
 	content = OneKeyPerField(content, ContentPartShape)
-	registerContentCache(content)
+	if *entries < maxRequestEntries && registerContentCache(content) {
+		*entries++
+	}
 	return content
 }

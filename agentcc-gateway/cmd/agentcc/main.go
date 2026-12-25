@@ -1078,6 +1078,7 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 	var tracker *budgetpkg.Tracker
 	if cfg.Budgets.Enabled {
 		tracker = budgetpkg.NewTracker(cfg.Budgets)
+		tracker.SetMaxCallTime(longestCall(cfg))
 	}
 	pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
 	p := budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
@@ -1101,6 +1102,11 @@ func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudge
 		slog.Info("budgets enabled", "scope", "org", "node_rules", false, "redis", redisBudgetStore != nil)
 	}
 	return p, tracker
+}
+
+// longestCall is how long a call may run: a request or an async job.
+func longestCall(cfg *config.Config) time.Duration {
+	return max(cfg.Server.MaxRequestTimeout, server.MaxAsyncJobTimeout(cfg))
 }
 
 // seedBudgetSpend runs the start-up spend seed (spendSeeder.run) to the end,

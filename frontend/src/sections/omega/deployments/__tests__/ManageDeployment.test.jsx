@@ -319,6 +319,38 @@ describe("Pause and start again", () => {
     expect(dialog).not.toHaveTextContent("answers calls again");
   });
 
+  // Without a public address a newer server also shuts the agent down.
+  it.each([
+    ["always runs", {}],
+    [
+      "may rest at zero",
+      {
+        scale: { min: 0, max: 2 },
+        replicas: [{ index: 0, state: "stopped" }],
+      },
+    ],
+  ])(
+    "says that a stopped agent that %s answers no calls once nothing of it runs",
+    async (_, over) => {
+      const { api } = engine(
+        detailView({
+          url: "http://127.0.0.1:4111",
+          urlReach: "deployment-host",
+          stopped: { at: minutesAgo(3), reason: null },
+          health: { status: "unreachable", httpStatus: null },
+          ...over,
+        }),
+      );
+      openDetail(api);
+      const notice = await screen.findByTestId("hold-notice");
+      expect(notice).toHaveTextContent("it answers no calls");
+      expect(notice).not.toHaveTextContent("can still call it");
+      await userEvent.click(within(notice).getByTestId("notice-resume"));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("answers calls again");
+    },
+  );
+
   it("does not call an agent stopped that is still stopping, as its chip says", async () => {
     const stopped = { at: minutesAgo(0), reason: null, closing: true };
     const { api } = engine(detailView({ ...PUBLIC, stopped }));
@@ -1153,6 +1185,29 @@ describe("A delete that failed", () => {
 
 describe("Access token", () => {
   const minted = (s) => [202, { ...s.detail, accessToken: "new-token" }];
+
+  it("reads the deployment again and closes on Refresh, when another change still runs", async () => {
+    const { api, state } = engine(detailView(), {
+      "access-token": (s) => {
+        s.detail = detailView({ status: "deploying" });
+        return [409, { error: { code: "deployment_busy" } }];
+      },
+    });
+    openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    const error = await within(dialog).findByTestId("action-error");
+    await userEvent.click(
+      within(error).getByRole("button", { name: "Refresh" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(state.writes).toHaveLength(1);
+    await userEvent.click(screen.getByTestId("manage-menu"));
+    expect(await screen.findByTestId("manage-token")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
 
   it("makes a new one, says the old one stops at once, and shows it", async () => {
     keepAccessToken({ id: ID, accessToken: "old-token" }, TOKEN_OWNER);

@@ -451,12 +451,34 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
       expect(screen.getByTestId("general-studio-toggle")).toBeDisabled();
     });
 
+    it("names no live revision once a stop has shut the agent down", async () => {
+      openWith({
+        stopped: { at: "2026-09-01T10:00:00Z" },
+        health: { status: "unreachable", httpStatus: null },
+      });
+      expect(
+        await screen.findByTestId("settings-general-serving"),
+      ).toHaveTextContent(
+        "Live revision: None (Stopped, revision 3 is kept)",
+      );
+    });
+
+    it("does not say that it keeps running while a stop shuts it down", async () => {
+      openWith({
+        stopped: { at: "2026-09-01T10:00:00Z", closing: true },
+        health: { status: "ok", httpStatus: 200 },
+      });
+      expect(
+        await screen.findByTestId("settings-general-serving"),
+      ).toHaveTextContent("Live revision: None (Stopping, revision 3 is kept)");
+    });
+
     it("says how to go on while calls are held", async () => {
       openWith({ stopped: { at: "2026-09-01T10:00:00Z" } });
       const card = await screen.findByTestId("settings-general-serving");
       expect(card).toHaveTextContent(
         // A stop holds the calls; the agent itself runs on.
-        "Live revision: 3 (Stopped)",
+        "Live revision: None (Stopped, revision 3 keeps running)",
       );
       expect(card).toHaveTextContent("Resume it first.");
       expect(

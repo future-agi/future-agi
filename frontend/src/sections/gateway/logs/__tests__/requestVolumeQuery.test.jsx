@@ -54,7 +54,7 @@ beforeEach(() => {
 // filters by time and API key only. GET /agentcc/request-logs/volume/ takes
 // the list's own filters, so the strip counts what the table lists.
 describe("useRequestVolume", () => {
-  it("updates the unbounded end from the owner's clock and keeps failed refresh data explicitly stale", async () => {
+  it("reads an open window again at the owner's clock, leaves its end to the API, and keeps failed refresh data explicitly stale", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -70,20 +70,16 @@ describe("useRequestVolume", () => {
     );
     const { rerender } = render(view(Date.parse(WINDOW.end)));
     await screen.findByTestId("volume-chart");
+    expect(api.get).toHaveBeenCalledTimes(1);
     const nextEnd = Date.parse(WINDOW.end) + 10000;
     api.get.mockRejectedValue(new Error("Read failed"));
     rerender(view(nextEnd));
-    await waitFor(() =>
-      expect(api.get).toHaveBeenLastCalledWith(
-        "/agentcc/request-logs/volume/",
-        {
-          params: expect.objectContaining({
-            start: WINDOW.start,
-            end: new Date(nextEnd).toISOString(),
-          }),
-        },
-      ),
-    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    api.get.mock.calls.forEach(([url, { params }]) => {
+      expect(url).toBe("/agentcc/request-logs/volume/");
+      expect(params.start).toBe(WINDOW.start);
+      expect(params).not.toHaveProperty("end");
+    });
     expect(
       await screen.findByText(/Request volume could not be refreshed/),
     ).toHaveTextContent("stale");
