@@ -186,6 +186,19 @@ Proof: `test_an_unknown_cost_is_null`,
 price. **What to do:** treat `null` as "not known", or set a price for the model
 in the gateway's settings.
 
+### A model named with its provider in front reaches every provider
+
+- `openai/gpt-5.2`, `groq/llama-3.3-70b-versatile` and the like, the form that
+  the gateway's own error text names, now also work with a provider of
+  config.yaml that speaks the OpenAI format. The provider got the whole name
+  before, and most vendors do not know it. Providers with another format, and an
+  organization's own providers, were right already.
+- The part in front is taken off when the provider lists the model without it, in
+  `models` or by discovery, and does not list the whole name. A vendor's own names
+  such as `groq/compound-mini` and `openrouter/auto`, and names that the provider
+  does not list, are sent as they are. Perplexity gets every name as it is, since its
+  Agent API knows `perplexity/sonar` and not `sonar`.
+
 ### Some refusals change their status and code
 
 - A model id in another letter case than the one your provider lists answers 404
@@ -320,6 +333,27 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestMaxInFlightPerOrgValueWithTheOperatorsLimit`,
 `TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
 `TestMaxInFlightPerOrgRefusalShape`.
+
+### A chat request reaches a model that only the Responses API serves
+
+- `gpt-5-pro`, `gpt-5.2-pro`, `gpt-5.4-pro`, `gpt-5.5-pro` and `gpt-5.3-codex` are
+  served on the Responses API only, and Azure has further ones: `gpt-5-codex`, the
+  Codex models of GPT-5.1 and GPT-5.2, `codex-mini` and `o3-pro`. A chat request for
+  one of them now goes there, on OpenAI's own API and on Azure OpenAI, streamed or
+  not, and its answer comes back as a chat completion. Before, only a request with
+  tools for `gpt-5.4-pro` and `gpt-5.5-pro` did; the others were refused by the
+  provider.
+- An Azure deployment with a name of its own is found by Azure's refusal: the first
+  request is sent twice, the next ones go to the right API at once.
+- Settings that the Responses API does not have are left out and named in
+  `x-agentcc-translation-drops`, as for a request with tools.
+- `/v1/responses` for these models is unchanged.
+
+Proof: `TestToolRouteOfEachModel`, `TestModelsThatAzureServesOnResponsesOnly`,
+`TestAModelThatIsNotOnChatCompletions`.
+
+**Who notices:** clients that ask one of these models with chat completions or
+`/v1/messages`. **What to do:** nothing.
 
 ### Finished batches say until when they are kept, and there is a setting
 
@@ -750,6 +784,39 @@ Bedrock. **What to do:** nothing.
 
 Proof: `TestEveryFamilyButClaudeUsesConverse`,
 `TestModelsOfOtherFamiliesAreAskedInConversesForm`.
+
+### Pictures in tool results, and tools that failed
+
+- A Messages client whose model is not reached natively, or that has fallbacks,
+  got a 400 when a tool result had a picture in it, such as a screenshot. The
+  picture is now sent. Claude, Bedrock and Gemini 3 and later models get it
+  inside the tool result. For OpenAI and the providers that speak its chat API,
+  Cohere and older Gemini models, which take text only there, it goes into the
+  user message after the results, under the id of its call.
+- The same holds for a Gemini client's `functionResponse.parts` and for a chat
+  client's tool message to Claude, Bedrock, Gemini and Cohere. Both lost the
+  picture without a word. A chat client's request to an OpenAI-compatible
+  provider goes on as it was sent.
+- What the gateway adds to a request is not the reason that it fails. When a
+  provider refuses a request with a picture or a mark that was lost before, the same
+  attempt is made once more without them, as the gateway sent it before, and the
+  answer names them. This is one attempt in the log, with one hold and one charge.
+- To save such calls, a picture that was lost before is left out and named at once
+  (`image_unsupported` or `image`) where the provider's pages say that it is not
+  taken: for a model that the model catalogue does not know to take pictures and
+  that the organization did not mark with Vision in its Model Database, in another
+  format than PNG, JPEG, WebP or GIF (GIF not to Gemini), over 5 MB in base64, with
+  a side over 8,000 pixels, or behind an address. With more than 20 pictures in a
+  request, Claude takes sides up to 3,000 pixels, and Bedrock's Converse API and
+  Cohere take none of them.
+- `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
+  providers that have a field for it: Claude, Claude and Nova on Bedrock, and
+  Gemini. For the others the answer names `is_error` in
+  `x-agentcc-translation-drops`.
+- Cohere's models with vision get the pictures of a user message. They were sent
+  only the text before. For Cohere's other models the answer names the loss.
+- A document, audio or video in a tool result is refused as before.
+- A picture counts as input, also in the hold for a managed price.
 
 ### Calls to Bedrock with many tool results in a row are prepared faster
 
@@ -1245,16 +1312,23 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 - A `json_schema` with `additionalProperties`, `$ref`, `const` or a list of types
   was refused by Gemini. The gateway now sends such a schema in
   `responseJsonSchema`. A schema that worked before is sent as before.
-- A request of a Messages or Gemini client that was answered before is not refused
-  for its schema now. The schema is sent to a model that the model database knows
-  to take one. For any other model, for one where the organization switched
+- What the gateway adds to a request is not the reason that it fails. When a
+  provider refuses a request with such a schema (status 400, 404, 406, 413, 415 or
+  422), the same attempt is made once more in the form in which the gateway sent it
+  before. The client gets the answer or the error of that second call, and the
+  answer names `response_schema_unsupported` in `x-agentcc-translation-drops`. The two calls
+  are one attempt in the log, with one hold and one charge. A model that refused a
+  schema and answered without it is asked without it for an hour, for that schema.
+- To save such calls, the schema of a Messages or Gemini client is left out and named
+  at once where the provider's pages say that it is not taken: for a model that the
+  model database does not know to take one (other than a Gemini client's
+  `responseSchema`, which was always sent), for one where the organization switched
   Response Schema off, for a schema that is not an object at the top (except to
-  Gemini), and for one with something that Claude refuses, such as `minimum`
-  or a definition that uses itself, the request goes out as before and the answer
-  names `response_schema_unsupported` or `json_schema`. Amazon Nova and the Claude
-  models before 4.5 take no schema, whatever a model catalog says of them. Bedrock
-  takes no `maxLength` and at most 12 optional fields, Anthropic 24. For a model
-  of your own that takes schemas, switch Response Schema on in the Model Database.
+  Gemini), beside tools where a provider takes one or the other, and for one with
+  something that Claude refuses, such as `minimum`. For a model of your own that
+  takes schemas, switch Response Schema on in the Model Database.
+- A fallback model gets the schema when it takes one, also when the first model did
+  not, and the other way round.
 - Claude wants every object closed. The gateway adds `additionalProperties: false`
   to the schema of a Gemini client where it is missing.
 - Neither API has a mark for OpenAI's strict rules, so the schema goes to OpenAI
@@ -1265,8 +1339,8 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 - The checks on a request look at a Gemini client's schema as it was sent.
 - Cohere: an answer in plain JSON mode that the response cache holds from before
   the update is served until it expires.
-- The schema counts as input tokens, also in the hold for a managed price. One
-  that is left out does not count.
+- The schema counts as input tokens. The hold for a managed price counts it also when
+  it is left out later; the charge is for what the provider was sent.
 - The answer to a Messages client whose request is translated for another provider
   now also names the request fields that have no place there, for example
   `service_tier_unsupported`, `container_unsupported` or `mcp_servers_unsupported`.
@@ -1352,11 +1426,21 @@ restarts. **What to do:** connect again after `server_shutdown`.
   `reasoning_content` back keeps it.
 - A turn with tool calls and no text is sent to DeepSeek with `"content": null`,
   which it requires.
+- This holds for the address of DeepSeek and for an entry of type `deepseek`. The space
+  is not added when the request turns thinking off (`thinking` of type `disabled`, or
+  `reasoning_effort` `none` without `thinking`).
+- Behind any other address, such as an organization's own proxy, a request goes out as
+  before. When the server answers 400 because `reasoning_content` is missing, the gateway
+  asks once more with the field, and sends it at once from then on for this model of this
+  provider. The refused request ran nothing and costs nothing.
 
 **Who notices:** agents that use tools with a DeepSeek model. **What to do:**
-nothing.
+nothing. Give the type `deepseek` only to an entry whose server knows the field
+`reasoning_content`.
 
-Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`.
+Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`,
+`TestDeepSeekOfAnOrganizationBehindItsOwnAddress`,
+`TestDeepSeekBehindAnOwnAddressAnswersAfterAToolResult`.
 
 ### Responses: background on Groq, the `store` field, and own-key labels
 
@@ -2512,6 +2596,20 @@ Proof: `ee/usage/tests/test_low_balance_alerts.py`,
 first email comes when the balance is below the default level.
 **What to do:** nothing, or choose another level. A self-hosted install needs
 email delivery set up.
+
+### Google's SDK works without naming the API version
+
+- A call of Google's API is also served under `/v1`: `POST
+  /v1/models/<model>:generateContent`, `:streamGenerateContent`, `:countTokens`
+  and `:embedContent`, with the key where Google's SDKs send it. The `google-genai`
+  SDK from version 3 asks for `v1` when its user names no version. Before, such a
+  call was answered 401 "No API key was sent", also with a key.
+- `/v1beta` stays as it is, and so do the OpenAI routes under `/v1/models`.
+
+**Who notices:** programs on `google-genai` 3 that set only the address of the
+gateway. **What to do:** nothing; `api_version="v1beta"` is no longer needed.
+
+Proof: `TestGoogleSDKWithoutAVersionIsServed`.
 
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 

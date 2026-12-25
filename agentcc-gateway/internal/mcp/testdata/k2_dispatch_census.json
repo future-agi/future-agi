@@ -663,7 +663,7 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/providers/openai/openai.go|*Provider.ChatCompletion|AuthorizationSet": {
+  "internal/providers/openai/openai.go|*Provider.sendChat|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -711,7 +711,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/providers/openai/openai.go|*Provider.StreamChatCompletion|AuthorizationSet": {
+  "internal/providers/openai/openai.go|*Provider.openChatStream|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },

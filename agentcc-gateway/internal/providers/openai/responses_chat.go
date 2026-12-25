@@ -38,7 +38,8 @@ func (p *Provider) ChatNeedsResponses(req *models.ChatCompletionRequest) bool {
 }
 
 // NeedsResponses reports whether chat completions refuse req, whatever the
-// host, by OpenAI's rule for its model (ToolRoute.Refuses). Where the model takes
+// host, by OpenAI's rule for its model (ToolRoute.Refuses): for its tools, or
+// because they do not serve the model. Where the model takes
 // tools with reasoning_effort "none", a caller who sends that stays on chat
 // completions as asked.
 func NeedsResponses(req *models.ChatCompletionRequest) bool {
@@ -447,6 +448,9 @@ func unsupportedOverResponsesMessage(what string) string {
 // overResponsesReason says why the request goes over the Responses API, in front of
 // unsupportedOverResponsesMessage.
 func overResponsesReason(route ToolRoute) string {
+	if route == NotOnChat {
+		return "This model is served "
+	}
 	reason := "This request has function tools for a model that takes them "
 	switch route {
 	case ToolsWithoutEffort:
@@ -463,6 +467,9 @@ const unsupportedCode = "unsupported_over_responses"
 // carry, for the route the caller used. With reasoning_effort "none" most models
 // keep the request on chat completions as sent, unless it was refused with that.
 func overResponsesRemedy(req *models.ChatCompletionRequest, route ToolRoute) string {
+	if route == NotOnChat {
+		return " Remove it from the request."
+	}
 	if req.TranslatedFrom != "" || route == ToolsOnResponses || reasoningEffort(req) == effortNone {
 		return " Remove it from the request, or send it without function tools."
 	}

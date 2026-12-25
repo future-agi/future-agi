@@ -75,6 +75,15 @@ type SentForms struct{ latest atomic.Pointer[SentForm] }
 
 func (s *SentForms) Set(form SentForm) { s.latest.Store(&form) }
 
+// SentRequest is the request as the latest call sent it, which can lack a part that
+// was left out, for an estimate of what the provider read.
+func (rc *RequestContext) SentRequest() *ChatCompletionRequest {
+	if sent := rc.Sent.Get(); sent != nil && sent.Request != nil {
+		return sent.Request
+	}
+	return rc.Request
+}
+
 // Get is the latest form, or nil when nothing was sent.
 func (s *SentForms) Get() *SentForm {
 	if s == nil {

@@ -110,6 +110,12 @@ func TestNeedsResponsesIgnoresTheHost(t *testing.T) {
 	}
 }
 
+func plainRequest(model string) *models.ChatCompletionRequest {
+	req := toolTurnRequest(model)
+	req.Tools = nil
+	return req
+}
+
 func TestChatNeedsResponses(t *testing.T) {
 	withTools := toolTurnRequest("gpt-5.6-terra")
 	noTools := toolTurnRequest("gpt-5.6-terra")
@@ -124,6 +130,8 @@ func TestChatNeedsResponses(t *testing.T) {
 		{"gpt-5.6 with tools on the official API", true, withTools, true},
 		{"the family name alone", true, toolTurnRequest("gpt-5.6"), true},
 		{"gpt-5.6 without tools stays on chat completions", true, noTools, false},
+		{"gpt-5.5-pro without tools is not on chat completions", true, plainRequest("gpt-5.5-pro"), true},
+		{"gpt-5.5-pro at another host stays there", false, plainRequest("gpt-5.5-pro"), false},
 		{"gpt-5.5 takes tools on chat completions", true, toolTurnRequest("gpt-5.5"), false},
 		{"a longer version number is another family", true, toolTurnRequest("gpt-5.60"), false},
 		{"another OpenAI-format upstream may not serve /v1/responses", false, withTools, false},
