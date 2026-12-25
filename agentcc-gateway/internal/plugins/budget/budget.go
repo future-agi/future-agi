@@ -728,7 +728,7 @@ func (p *Plugin) checkLevel(hc *orgHierarchyCounters, rc *models.RequestContext,
 // routed, never the routed target, as the other OME-1005 refusals do
 // (OME-1057). BlockedBy, read only by the audit log, keeps the routed name.
 func asRequested(r budgetpkg.CheckResult, routed, requested string) budgetpkg.CheckResult {
-	name := budgetpkg.CanonicalModel(routed)
+	name := budgetpkg.NodeModel(routed)
 	if r.Allowed || !strings.HasSuffix(r.BlockedBy, ":model:"+name) {
 		return r
 	}

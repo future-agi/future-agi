@@ -62,7 +62,7 @@ type LogFlusher struct {
 	// new records is watched (Watch). Both under mu.
 	later *laterRecords
 	watch SpendWatcher
-	// states holds, by request id, the v2 state captured with each buffered
+	// states holds, by stateKey, the v2 state captured with each buffered
 	// or in-flight record that EnqueueRequest took, until the record is sent
 	// or dropped for good. Under mu.
 	states map[string]*requestState
@@ -191,6 +191,10 @@ type logEntry struct {
 	RequestBody        json.RawMessage   `json:"request_body,omitempty"`
 	ResponseBody       json.RawMessage   `json:"response_body,omitempty"`
 	RequestHeaders     json.RawMessage   `json:"request_headers,omitempty"`
+	// SettlesRequest marks the late usage and cost of the request logged under
+	// RequestID, not one more request. It is not in Metadata, where a caller
+	// could set it.
+	SettlesRequest bool `json:"settles_request,omitempty"`
 
 	Attempts               []models.Attempt `json:"attempts,omitempty"`
 	AttemptCount           int              `json:"attempt_count,omitempty"`
@@ -546,11 +550,11 @@ func (f *LogFlusher) EnqueueEvent(kind string, payload any) {
 func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 	limitBodies(&rec)
 	var entry json.RawMessage
-	if f.journal != nil {
+	if f.journal != nil && rec.RequestID != "" {
 		// Before a flush can take the record: it drops the copy.
 		var err error
 		if entry, err = spoolEntry(rec, st); err == nil {
-			f.journal.Add(rec.RequestID, entry)
+			f.journal.Add(rec.stateKey(), entry)
 		}
 	}
 	f.mu.Lock()
@@ -606,7 +610,7 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 // spooled. entry is its log entry, nil when nothing needed one yet. Under mu.
 func (f *LogFlusher) cameInLocked(rec TraceRecord, st *requestState, entry json.RawMessage, buffered bool) {
 	if f.later != nil {
-		f.later.ids[rec.RequestID] = struct{}{}
+		f.later.ids[rec.stateKey()] = struct{}{}
 		f.later.left = f.later.left || !buffered
 		f.later.bare = f.later.bare || f.journal == nil || entry == nil || rec.RequestID == ""
 	}
@@ -635,7 +639,7 @@ func (f *LogFlusher) Watch(watch SpendWatcher) {
 	f.watch = watch
 }
 
-// laterRecords are the records that came in since HoldNew, by request id.
+// laterRecords are the records that came in since HoldNew, by stateKey.
 type laterRecords struct {
 	ids  map[string]struct{}
 	from time.Time
@@ -686,7 +690,7 @@ func (f *LogFlusher) keepStateLocked(rec TraceRecord, st *requestState) {
 		if f.states == nil {
 			f.states = make(map[string]*requestState)
 		}
-		f.states[rec.RequestID] = st
+		f.states[rec.stateKey()] = st
 	}
 }
 
@@ -718,7 +722,7 @@ func (f *LogFlusher) encodeLogsPaced(records []TraceRecord, events []json.RawMes
 	f.mu.Lock()
 	states := make([]*requestState, len(records))
 	for i, rec := range records {
-		states[i] = f.states[rec.RequestID]
+		states[i] = f.states[rec.stateKey()]
 	}
 	f.mu.Unlock()
 
@@ -1040,6 +1044,7 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 		RequestBody:        reqBody,
 		ResponseBody:       respBody,
 		RequestHeaders:     reqHeaders,
+		SettlesRequest:     rec.SettlesRequest,
 	}
 }
 
@@ -1120,7 +1125,7 @@ func (f *LogFlusher) serializeBodies(ctx context.Context, records []TraceRecord,
 	f.mu.Lock()
 	skip := make([]bool, len(records))
 	for i, rec := range records {
-		st := f.states[rec.RequestID]
+		st := f.states[rec.stateKey()]
 		skip[i] = st != nil && !st.opts.IncludeBodies
 	}
 	f.mu.Unlock()
@@ -1596,7 +1601,7 @@ func (f *LogFlusher) noteSend(records []TraceRecord, status int, err error) {
 		f.unanswered = make(map[string]struct{}, len(records))
 	}
 	for _, rec := range records {
-		f.unanswered[rec.RequestID] = struct{}{}
+		f.unanswered[rec.stateKey()] = struct{}{}
 	}
 }
 
@@ -1605,7 +1610,7 @@ func (f *LogFlusher) mayHaveAny(records []TraceRecord) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.ContainsFunc(records, func(rec TraceRecord) bool {
-		_, may := f.unanswered[rec.RequestID]
+		_, may := f.unanswered[rec.stateKey()]
 		return may
 	})
 }
@@ -1669,7 +1674,7 @@ func (f *LogFlusher) take() []TraceRecord {
 	}
 	var taken []TraceRecord
 	for _, rec := range records {
-		if _, held := f.later.ids[rec.RequestID]; held {
+		if _, held := f.later.ids[rec.stateKey()]; held {
 			f.buffer = append(f.buffer, rec)
 		} else {
 			taken = append(taken, rec)
@@ -1723,9 +1728,10 @@ func (f *LogFlusher) forget(records []TraceRecord) {
 func (f *LogFlusher) forgetLocked(records []TraceRecord) {
 	ids := make([]string, len(records))
 	for i, rec := range records {
-		delete(f.states, rec.RequestID)
-		delete(f.unanswered, rec.RequestID)
-		ids[i] = rec.RequestID
+		key := rec.stateKey()
+		delete(f.states, key)
+		delete(f.unanswered, key)
+		ids[i] = key
 	}
 	f.journal.Done(ids)
 }
@@ -1835,7 +1841,7 @@ func (f *LogFlusher) spoolEntries(records []TraceRecord) ([]json.RawMessage, err
 	f.mu.Lock()
 	states := make([]*requestState, len(records))
 	for i, rec := range records {
-		states[i] = f.states[rec.RequestID]
+		states[i] = f.states[rec.stateKey()]
 	}
 	f.mu.Unlock()
 	out := make([]json.RawMessage, len(records))

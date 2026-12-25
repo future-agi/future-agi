@@ -577,12 +577,7 @@ func contentText(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &s) == nil {
 		return s
 	}
-	var parts []struct {
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return ""
-	}
+	parts, _ := models.TextParts(raw)
 	texts := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p.Text != "" {

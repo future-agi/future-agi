@@ -228,6 +228,9 @@ func (r *Raw) Parts(org, period string, periodStart time.Time) (x, doubt *Spend)
 				continue
 			}
 			for _, l := range r.lines[name] {
+				if l.Cost == 0 {
+					continue // it adds nothing, and must not hide the late cost of its request
+				}
 				if org != "" && l.Org != org || !l.In(period, periodStart) || seen[request{l.Org, l.RequestID}] {
 					continue
 				}

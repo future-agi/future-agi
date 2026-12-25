@@ -127,6 +127,47 @@ func TestLogsThatWaitedInAKilledGatewayAreDeliveredByTheNext(t *testing.T) {
 	}
 }
 
+// A request and its late cost have one request id. Each has a copy of its own, and is
+// held on its own.
+func TestALateCostHasItsOwnCopy(t *testing.T) {
+	path := t.TempDir()
+	store := folderSpool(t)
+	wh := newSpoolWebhook(t, http.StatusOK)
+	killed := NewLogFlusher(wh.URL, spoolTestSecret, time.Hour, 100)
+	killed.SetSpool(store, spoolTestKey)
+	killed.SetJournal(openJournal(t, path))
+	request, late := spoolRecord("req-1"), spoolRecord("req-1")
+	late.SettlesRequest = true
+	killed.Enqueue(request)
+	defer killed.HoldNew(func() {})()
+	killed.Enqueue(late)
+	killed.flush()
+	if got := wh.requestIDs(); !reflect.DeepEqual(got, []string{"req-1"}) {
+		t.Fatalf("the control plane got %v, want the request without its late cost", got)
+	}
+
+	journal := openJournal(t, path)
+	if n, err := journal.Recover(context.Background(), store, spoolTestKey); n.Logs != 1 || err != nil {
+		t.Fatalf("recovered %+v, %v; want the late cost", n, err)
+	}
+	if text := journalText(t, path); text != "" {
+		t.Errorf("the copy is still there: %s", text)
+	}
+	batches, err := store.Oldest(context.Background(), 10)
+	if err != nil || len(batches) != 1 || !strings.Contains(string(batches[0].Batch.Entries[0]), `"settles_request":true`) {
+		t.Errorf("%+v waits (%v), want the late cost", batches, err)
+	}
+
+	both := openJournal(t, path)
+	f := NewLogFlusher(wh.URL, spoolTestSecret, time.Hour, 100)
+	f.SetJournal(both)
+	f.Enqueue(request)
+	f.Enqueue(late)
+	if n, err := openJournal(t, path).Recover(context.Background(), store, spoolTestKey); n.Logs != 2 || err != nil {
+		t.Errorf("recovered %+v, %v; want both", n, err)
+	}
+}
+
 // A copy that outlives its log would be sent once more after a restart.
 func TestTheCopyOfALogEndsWithTheLog(t *testing.T) {
 	for name, leave := range map[string]func(*LogFlusher, *spoolWebhook){

@@ -121,6 +121,8 @@ type Server struct {
 	redisClient            *redisstate.Client
 	stateRedisClient       *redisstate.Client
 	initialSyncDone        atomic.Bool
+	usageState             func(context.Context) error // usage_state_ready.go
+	usageStateRead         atomic.Bool
 	startupCtx             context.Context
 	pcaeGate               *pcae.Gate
 	pcaeClassifier         func(serverID, method, path string) pcae.EffectClass
@@ -1686,6 +1688,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		redisDegraded = s.redisClient.Ping(ctx) != nil
 		cancel()
 	}
+	usageStateHold, usageStateDegraded := s.usageStateReady(r.Context())
 	switch {
 	case s.accountPoolInitErr != nil:
 		writeBody(http.StatusServiceUnavailable, map[string]any{
@@ -1706,6 +1709,11 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 			"status": "not_ready",
 			"reason": "waiting for the first org config load from the control plane",
 		})
+	case usageStateHold:
+		writeBody(http.StatusServiceUnavailable, map[string]any{
+			"status": "not_ready",
+			"reason": "waiting for the first answer of the Redis in AGENTCC_QUOTA_REDIS_URL",
+		})
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
 		body := map[string]any{
 			"status":               "ready",
@@ -1715,6 +1723,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
+		}
+		if usageStateDegraded {
+			body["usage_state"] = "degraded"
 		}
 		writeBody(http.StatusOK, body)
 	default:
@@ -1740,6 +1751,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
+		}
+		if usageStateDegraded {
+			body["usage_state"] = "degraded"
 		}
 		writeBody(http.StatusOK, body)
 	}

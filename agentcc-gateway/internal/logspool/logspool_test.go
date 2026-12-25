@@ -116,6 +116,26 @@ func TestEntriesWithoutARequestIDAreNeverSpooled(t *testing.T) {
 	}
 }
 
+// The late cost of a request has the request's ID.
+func TestSpendOfARequestAndItsLateCostIsCountedOnce(t *testing.T) {
+	now := time.Now()
+	request, late := entry("org-a", "req-1", 0, now), entry("org-a", "req-1", 0.5, now)
+	for name, spooled := range map[string][]*Batch{
+		"in one batch":   {batch(t, request, late)},
+		"in two batches": {batch(t, request), batch(t, late), batch(t, late)},
+	} {
+		s, _ := testStore(t, "monthly", 1<<20)
+		for _, b := range spooled {
+			if _, err := s.Put(context.Background(), b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := total(spendOf(t, s, "monthly"), "org-a"); got != 0.5 {
+			t.Errorf("%s: spend = %v, want 0.5", name, got)
+		}
+	}
+}
+
 func TestSpendOfTakesTheKeysOrgThenTheOrgID(t *testing.T) {
 	both, _ := json.Marshal(map[string]any{"request_id": "r", "metadata": map[string]string{"key_org_id": "k-org", "org_id": "o-org"}})
 	orgOnly, _ := json.Marshal(map[string]any{"request_id": "r", "metadata": map[string]string{"org_id": "o-org"}})

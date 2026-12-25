@@ -148,8 +148,8 @@ func (r *Recovered) add(ctx context.Context, spool Spool, key []byte, part strin
 	batch.Unsure = true
 	ids := make([]string, 0, len(batch.Entries))
 	for _, e := range batch.Entries {
-		if line, _, err := parseSpend(e); err == nil {
-			ids = append(ids, line.RequestID)
+		if id := journalID(e); id != "" {
+			ids = append(ids, id)
 		}
 	}
 	if len(ids) == 0 {
@@ -176,6 +176,19 @@ func (r *Recovered) add(ctx context.Context, spool Spool, key []byte, part strin
 	// On a line of its own: the last one may have been cut off by the kill.
 	_, err = f.Write(slices.Concat([]byte{'\n'}, raw, []byte{'\n'}))
 	return err
+}
+
+// journalID is the id that the log sender adds an entry under. A request and its late
+// cost have one request id, and a copy each.
+func journalID(entry json.RawMessage) string {
+	var e struct {
+		RequestID      string `json:"request_id"`
+		SettlesRequest bool   `json:"settles_request"`
+	}
+	if json.Unmarshal(entry, &e) == nil && e.RequestID != "" && e.SettlesRequest {
+		return e.RequestID + "/settles"
+	}
+	return e.RequestID
 }
 
 // readJournalPart returns what waits in a part, also when the error says that
