@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -764,4 +765,55 @@ type pollAdapterFunc func(context.Context, PollTarget, string) (PollBatch, error
 
 func (f pollAdapterFunc) Poll(ctx context.Context, target PollTarget, cursor string) (PollBatch, error) {
 	return f(ctx, target, cursor)
+}
+
+// Until the settings of the organizations are loaded, one that is missing is
+// unknown: its events wait, and nobody is told that a trigger does not exist.
+func TestControlPlaneWaitsForTheSettings(t *testing.T) {
+	cp, tenants, _, _, adminToken, _ := controlPlaneFixture(t)
+	ctx := context.Background()
+	scope := Scope{Org: "org-b", Agent: "agent-1"}
+	b, err := cp.Resolve(ctx, scope, "gh-shared", "push", "sub-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, complete := false, false
+	cp.tenantsLoaded = func() (bool, bool) { return loaded, complete }
+	check := func(want int) {
+		t.Helper()
+		_, resolve := cp.Resolve(ctx, scope, "gh-shared", "push", "sub-1")
+		_, _, _, endpoint := cp.ResolveEndpoint(ctx, b.Endpoint.ID)
+		_, key := cp.SigningKey(ctx, b)
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+adminToken)
+		_, admin := cp.AdminScope(ctx, r, scope.Org, scope.Agent, "")
+		for name, err := range map[string]error{"resolve": resolve, "endpoint": endpoint, "key": key, "admin": admin} {
+			var e *Error
+			if want == 200 && err != nil || want != 200 && (!errors.As(err, &e) || e.Status != want) {
+				t.Errorf("%s: %v, want %d", name, err, want)
+			}
+		}
+	}
+	cfg := tenants.Get("org-b")
+	if err := tenants.Delete("org-b"); err != nil {
+		t.Fatal(err)
+	}
+	check(503)
+	if orgs, err := cp.Organizations(ctx); err == nil {
+		t.Fatalf("work begins before the settings are loaded: %v", orgs)
+	}
+	// Loaded, but the settings of some organization could not be built.
+	loaded = true
+	check(503)
+	if orgs, err := cp.Organizations(ctx); err != nil || !slices.Contains(orgs, "org-b") {
+		t.Fatalf("orgs=%v %v", orgs, err)
+	}
+	complete = true
+	check(404)
+	if err := tenants.Set("org-b", cfg); err != nil {
+		t.Fatal(err)
+	}
+	check(200)
+	tenants.SuspendUnbuilt([]string{"org-b"}, nil, tenants.Generation())
+	check(503)
 }

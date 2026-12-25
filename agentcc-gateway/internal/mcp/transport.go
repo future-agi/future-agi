@@ -59,6 +59,7 @@ var (
 	errSessionNotFound = errors.New("mcp upstream: session not found (HTTP 404)")
 	// errStreamUnsupported is an upstream with no stream of that kind.
 	errStreamUnsupported = errors.New("mcp upstream: no notification stream")
+	errTooManyRedirects  = errors.New("mcp upstream: stopped after 5 redirects")
 	// errUndecodable is an upstream answer that is not the JSON-RPC message
 	// it should be (attributed to the upstream).
 	errUndecodable = errors.New("mcp upstream: an answer that does not decode")
@@ -235,7 +236,7 @@ func upstreamHTTPClient(dialer Dialer, auth AuthConfig) *http.Client {
 				return err
 			}
 		} else if len(via) >= 5 {
-			return errors.New("mcp upstream: stopped after 5 redirects")
+			return errTooManyRedirects
 		}
 		if req.URL.Scheme != via[0].URL.Scheme || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
 			return http.ErrUseLastResponse
@@ -294,7 +295,7 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 					refused:  refused,
 				}
 			}
-			return nil, fmt.Errorf("http request: %w", redacted)
+			return nil, withFault(err, fmt.Errorf("http request: %w", redacted))
 		}
 		return nil, fmt.Errorf("http request: %w", err)
 	}
@@ -308,7 +309,7 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 		if msg.IsNotification() || msg.IsResponse() {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("http %d: no answer to %s", rep.Status, msg.Method)
+		return nil, &wire.StatusError{Status: rep.Status, Text: fmt.Sprintf("http %d: no answer to %s", rep.Status, msg.Method)}
 	case rep.Status == http.StatusNotFound && sid != "":
 		return nil, errSessionNotFound
 	case rep.Status/100 != 2:

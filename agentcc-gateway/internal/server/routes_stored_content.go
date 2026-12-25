@@ -29,6 +29,9 @@ type removedContentView struct {
 	OrgID     string `json:"org_id"`
 	Files     int    `json:"files"`
 	Responses int    `json:"responses"`
+	// TriggerEvents counts the events of its connector triggers that were not
+	// delivered yet.
+	TriggerEvents int `json:"trigger_events"`
 	// DamagedLeft counts the damaged records in the state folder that do not
 	// say whose they are.
 	DamagedLeft int `json:"damaged_left"`
@@ -39,9 +42,10 @@ type removedContentView struct {
 // handleRemoveStoredContent serves DELETE /-/orgs/{org_id}/stored-content
 // (admin): it removes the organization's uploaded files and stored responses,
 // and takes no new ones of it for an hour, but responses in Redis, which expire
-// there. The control plane
-// calls it when an organization is erased. It answers 200 only when none is
-// left; after another answer the call can be repeated.
+// there. It also removes the organization's connector triggers with the events
+// that are not delivered yet. The control plane calls it when an organization is
+// erased. It answers 200 only when none is left; after another answer the call
+// can be repeated.
 func (s *Server) handleRemoveStoredContent(w http.ResponseWriter, r *http.Request) {
 	orgID := s.creditsOrgID(w, r)
 	if orgID == "" {
@@ -65,12 +69,16 @@ func (s *Server) handleRemoveStoredContent(w http.ResponseWriter, r *http.Reques
 	if err == nil {
 		responses, damagedResponses, err = s.handlers.responsesStore.RemoveOrg(orgID)
 	}
+	events := 0
+	if err == nil {
+		events, err = s.connectorTriggers.RemoveOrg(r.Context(), orgID)
+	}
 	if err != nil {
 		refuse(codeStoredContentLeft, fmt.Sprintf("removed %d files and %d responses, and could not remove all: %v", files, responses, err))
 		return
 	}
-	slog.Info("removed the stored content of an organization", "org_id", orgID, "files", files, "responses", responses)
-	view := removedContentView{OrgID: orgID, Files: files, Responses: responses, DamagedLeft: damaged + damagedFiles + damagedResponses}
+	slog.Info("removed the stored content of an organization", "org_id", orgID, "files", files, "responses", responses, "trigger_events", events)
+	view := removedContentView{OrgID: orgID, Files: files, Responses: responses, TriggerEvents: events, DamagedLeft: damaged + damagedFiles + damagedResponses}
 	if s.handlers.responsesStore.Shared() {
 		view.Expiring = []string{"responses"}
 	}
