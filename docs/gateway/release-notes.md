@@ -1129,6 +1129,25 @@ Proof: `TestSpeechRelayOrgBYOKRealtimeGuardrails`,
 organization with guardrails, and callers with a session open while the gateway
 restarts. **What to do:** connect again after `server_shutdown`.
 
+### DeepSeek: the call after a tool result works for every client
+
+- DeepSeek thinks unless a request says otherwise, and then refuses a request
+  with tools in which an earlier assistant turn comes without its
+  `reasoning_content`. A client of the Messages API or of the Gemini API has no
+  place for it, and many chat clients leave it out, so their second call failed
+  with 400. The gateway now sends the field with a space for such a turn. What a
+  client does send back goes on as it is.
+- The model does not see its earlier reasoning in such a conversation, as before
+  on the other routes. A client of `/v1/chat/completions` that sends
+  `reasoning_content` back keeps it.
+- A turn with tool calls and no text is sent to DeepSeek with `"content": null`,
+  which it requires.
+
+**Who notices:** agents that use tools with a DeepSeek model. **What to do:**
+nothing.
+
+Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`.
+
 ### Responses: background on Groq, the `store` field, and own-key labels
 
 - A `/v1/responses` request with `background: true` to Groq answers 400
