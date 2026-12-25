@@ -314,18 +314,26 @@ export function chosenNetwork(mode, list, kept) {
 /**
  * What there is no use in choosing again after this refusal; null when the
  * server refused for another reason than the network, or did not refuse.
+ * `keptMode` is the mode of the network that SAME stands for, when it is known.
  */
-export function refusedModes(error) {
-  const { field, mode, reason = error?.reason } = error?.detail ?? {};
+export function refusedModes(error, keptMode) {
+  const { field, mode, ceiling, reason = error?.reason } = error?.detail ?? {};
   if (field === "network") return [SAME, USUAL, ONLY_LISTED, ALL_PUBLIC];
   if (reason === "network_policy_unenforceable") return [SAME, ONLY_LISTED];
   const isAboutIt =
     field === "networkPolicy" ||
     [error?.code, reason].some((word) => /^network_policy_/.test(word ?? ""));
   if (!isAboutIt) return null;
-  return mode === MODE_ON_SERVER[ALL_PUBLIC]
-    ? [SAME, USUAL, ALL_PUBLIC]
-    : [SAME];
+  // The server lets nothing out of any sandbox: no list helps then.
+  if (ceiling === "off") {
+    const all = [USUAL, ONLY_LISTED, ALL_PUBLIC];
+    return keptMode === "off" ? all : [SAME, ...all];
+  }
+  if (mode !== MODE_ON_SERVER[ALL_PUBLIC]) return [SAME];
+  // A list that the snapshot's sandbox has is still allowed.
+  return keptMode === MODE_ON_SERVER[ONLY_LISTED]
+    ? [USUAL, ALL_PUBLIC]
+    : [SAME, USUAL, ALL_PUBLIC];
 }
 
 /** The same policy, for a new sandbox made from this one: it begins at revision zero. */

@@ -35,7 +35,9 @@ const MASK = "\u2022".repeat(8);
  * what the first one made.
  */
 export const NEW_KEY_EACH_RUN = Symbol("a new key each run");
-const NEW_KEY_IN_SHELL = "$(date +%s)-$$-$RANDOM";
+// 32 random hex digits. `$RANDOM` is empty in sh, and `$$` and the second are the
+// same for every line of one script.
+const NEW_KEY_IN_SHELL = "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')";
 
 /** One argument for a POSIX shell: single-quoted, a ' inside closed and reopened. */
 export function shellQuote(value) {

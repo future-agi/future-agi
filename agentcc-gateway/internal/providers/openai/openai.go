@@ -352,6 +352,15 @@ func (p *Provider) releaseSemaphore() {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// Through sends p's calls over rt and counts them against slots, for a host that
+// serves chat completions at addresses and with a credential of its own (Vertex AI). The
+// owner of slots closes them.
+func (p *Provider) Through(rt http.RoundTripper, slots *admission.Limiter) {
+	p.slots.Close()
+	p.httpClient.Transport = rt
+	p.slots = slots
+}
+
 // OCR forwards a /v1/ocr request to the provider's upstream. Used for
 // Mistral (which serves POST https://api.mistral.ai/v1/ocr) when aliased to
 // the openai-compat provider via the mistral preset. Returns the response

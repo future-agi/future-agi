@@ -105,12 +105,16 @@ export function pipelineStates(status) {
 }
 
 // The server's table (omega_hub/services/states.py): one whose checks could
-// not run would otherwise stay open until a maintainer runs them again.
+// not run would otherwise stay open until a maintainer runs them again, and one
+// that only a new upload answers would stay under "Needs you" when its
+// publisher gives it up.
 export const WITHDRAWABLE = [
   "received",
   "checking",
   "check_error",
+  "checks_failed",
   "in_review",
+  "changes_requested",
 ];
 
 export const TIMELINE_LABEL = {
