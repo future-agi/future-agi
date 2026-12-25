@@ -9,7 +9,7 @@ import Typography from "@mui/material/Typography";
 import { useSnackbar } from "notistack";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
-import { newIdempotencyKey } from "../../api/idempotency";
+import { isUncertain, newIdempotencyKey } from "../../api/idempotency";
 import { useDeploymentMutation } from "../../api/queries";
 import { absoluteTime } from "../../lib/format";
 import { holdOf } from "../../lib/holdState";
@@ -25,10 +25,12 @@ import {
   errorText,
   isFeatureUnavailable,
 } from "./SettingsPrimitives";
+import { useMake } from "./useMake";
 
 function AccessKeysCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
-  const [keys, setKeys] = useState([]);
+  // Undefined while they are being read; null when they could not be read.
+  const [keys, setKeys] = useState(undefined);
   const [restartRequired, setRestartRequired] = useState(false);
   const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
@@ -38,17 +40,24 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const makeKey = useMake("ak-create", "Failed to create access key.");
+
+  /** Gives the keys, or null when they could not be read. */
   const load = async () => {
-    if (typeof api?.listAccessKeys !== "function") return;
+    if (typeof api?.listAccessKeys !== "function") return null;
     setLoading(true);
     try {
       const res = await api.listAccessKeys(deployment.id);
-      setKeys(Array.isArray(res?.keys) ? res.keys : []);
+      const rows = Array.isArray(res?.keys) ? res.keys : [];
+      setKeys(rows);
       setRestartRequired(res?.restartRequired === true);
       setUnavailable(false);
+      return rows;
     } catch (err) {
       if (isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load access keys."));
+      setKeys((before) => before ?? null);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -69,24 +78,52 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
     setError("");
     setNotice("");
     setMintedSecret(null);
-    try {
-      const res = await api.createAccessKey(
-        deployment.id,
-        { name: name.trim() },
-        { idempotencyKey: newIdempotencyKey("ak-create") },
-      );
+    const input = { name: name.trim() };
+    const { answer, error: failed } = await makeKey({
+      input,
+      send: (idempotencyKey) =>
+        api.createAccessKey(deployment.id, input, { idempotencyKey }),
+      rows: keys,
+      read: load,
+      like: (row) => row.name === input.name,
+    });
+    if (failed) {
+      setError(failed);
+    } else {
       setName("");
-      if (res?.secret) {
-        setMintedSecret({ label: res.key?.name || "New access key", value: res.secret });
+      if (answer?.secret) {
+        setMintedSecret({
+          label: answer.key?.name || "New access key",
+          value: answer.secret,
+        });
+        setNotice(
+          "Access key created. Copy the secret now; it is shown only once.",
+        );
       }
-      setNotice("Access key created. Copy the secret now; it is shown only once.");
-      await load();
+      if (answer) await load();
+      // A repeat is answered without the secret: it was in the lost answer only.
+      if (!answer?.secret)
+        setError(
+          `The access key "${input.name}" was made, but its secret did not reach this page and is not shown again. Rotate the key to get a new one.`,
+        );
       onUpdated?.();
-    } catch (err) {
-      setError(errorText(err, "Failed to create access key."));
-    } finally {
-      setPending(false);
     }
+    setPending(false);
+  };
+
+  /** What became of a rotation without an answer; reads the keys again. */
+  const rotationWords = async (keyRow, reason) => {
+    const row = (await load())?.find(({ id }) => id === keyRow.id);
+    if (row && row.rotatedAt === keyRow.rotatedAt)
+      return `${reason} The key has no new secret so far.`;
+    const until = row?.previousSecretExpiresAt;
+    const old =
+      Date.parse(until) > Date.now()
+        ? ` Programs can go on with the one they have until ${absoluteTime(until)}; it stops at once when you rotate.`
+        : "";
+    return row
+      ? `"${keyRow.name}" has a new secret, but it did not reach this page and is not shown again. Rotate the key again to get one.${old}`
+      : `${reason} The key may have a new secret all the same: reload the page and look before you try again.`;
   };
 
   const handleRotate = async (keyRow) => {
@@ -106,7 +143,8 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
       await load();
       onUpdated?.();
     } catch (err) {
-      setError(errorText(err, "Failed to rotate access key."));
+      const reason = errorText(err, "Failed to rotate access key.");
+      setError(isUncertain(err) ? await rotationWords(keyRow, reason) : reason);
     } finally {
       setPending(false);
     }
@@ -154,19 +192,19 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
         <Typography typography="s2" color="text.secondary">
           Named access keys are not enabled on this server.
         </Typography>
-      ) : loading ? (
+      ) : loading || keys === undefined ? (
         <Typography typography="s2" color="text.secondary">
           Loading access keys…
         </Typography>
       ) : (
         <>
-          {keys.length === 0 ? (
+          {keys?.length === 0 ? (
             <Typography typography="s2" color="text.secondary">
               No named access keys created yet.
             </Typography>
           ) : (
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-              {keys.map((k) => (
+              {(keys ?? []).map((k) => (
                 <Box
                   key={k.id}
                   data-testid={`access-key-row-${k.id}`}
@@ -197,10 +235,10 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
                     </Box>
                     <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
                       {k.lastUsedAt
-                        ? `Last used ${k.lastUsedAt}`
+                        ? `Last used ${absoluteTime(k.lastUsedAt)}`
                         : "Never used"}
                       {k.previousSecretExpiresAt
-                        ? ` · Previous key valid until ${k.previousSecretExpiresAt}`
+                        ? ` · Previous key valid until ${absoluteTime(k.previousSecretExpiresAt)}`
                         : ""}
                     </Typography>
                   </Box>

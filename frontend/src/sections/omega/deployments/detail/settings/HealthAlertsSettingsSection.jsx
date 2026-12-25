@@ -28,6 +28,7 @@ import {
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
+import { useMake } from "./useMake";
 
 const NO_MESSAGE = "No message, only shown in the app";
 
@@ -53,6 +54,12 @@ const alertName = (rule) =>
   rule.kind === "event"
     ? `Lifecycle: ${(rule.events || []).join(", ")}`
     : `${rule.metric} > ${rule.threshold} (${rule.windowMinutes}m)`;
+
+/** Whether a rule of the list is what was asked for. */
+const isAlertLike = (input) => (rule) =>
+  (rule.notificationSubscriptionId ?? null) ===
+    (input.notificationSubscriptionId ?? null) &&
+  alertName(rule) === alertName(input);
 
 function HealthCheckCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
@@ -710,8 +717,11 @@ function DeploymentAlertsCard({ deployment, canManage }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const makeAlert = useMake("alert", "Failed to create alert rule.");
+
+  /** Gives the rules, or null when they could not be read. */
   const load = async () => {
-    if (typeof api?.listAlerts !== "function") return;
+    if (typeof api?.listAlerts !== "function") return null;
     const loadTargets = async () => {
       if (typeof api.listAlertNotificationTargets !== "function") return;
       const listed = await api
@@ -721,16 +731,20 @@ function DeploymentAlertsCard({ deployment, canManage }) {
     };
     const loadAlerts = async () => {
       try {
-        const rows = await api.listAlerts(deployment.id);
-        setAlerts(Array.isArray(rows) ? rows : []);
+        const listed = await api.listAlerts(deployment.id);
+        const rows = Array.isArray(listed) ? listed : [];
+        setAlerts(rows);
         setUnavailable(false);
+        return rows;
       } catch (err) {
         if (isFeatureUnavailable(err)) setUnavailable(true);
         else setError(errorText(err, "Failed to load deployment alerts."));
         setAlerts((before) => before ?? null);
+        return null;
       }
     };
-    await Promise.all([loadAlerts(), loadTargets()]);
+    const [rows] = await Promise.all([loadAlerts(), loadTargets()]);
+    return rows;
   };
 
   useEffect(() => {
@@ -766,17 +780,22 @@ function DeploymentAlertsCard({ deployment, canManage }) {
     setPending(true);
     setError("");
     setNotice("");
-    try {
-      await api.createAlert(deployment.id, payload, {
-        idempotencyKey: newIdempotencyKey("alert"),
-      });
+    const { answer, error: failed } = await makeAlert({
+      input: payload,
+      send: (idempotencyKey) =>
+        api.createAlert(deployment.id, payload, { idempotencyKey }),
+      rows: alerts,
+      read: load,
+      like: isAlertLike(payload),
+    });
+    if (failed) {
+      setError(failed);
+    } else {
+      setError("");
       setNotice("Deployment alert rule created.");
-      await load();
-    } catch (err) {
-      setError(errorText(err, "Failed to create alert rule."));
-    } finally {
-      setPending(false);
+      if (answer) await load();
     }
+    setPending(false);
   };
 
   const handleDelete = async (ruleId) => {

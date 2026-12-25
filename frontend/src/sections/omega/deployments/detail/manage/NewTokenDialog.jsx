@@ -12,6 +12,7 @@ import Typography from "@mui/material/Typography";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { replayBlockProps } from "src/utils/replay-block";
 
+import { isUncertain } from "../../api/idempotency";
 import {
   newIdempotencyKey,
   retryIdempotent,
@@ -29,11 +30,6 @@ import { isHostOnly } from "../../lib/reach";
 import ActionError from "../actions/ActionError";
 
 const A_DAY = 24 * 60 * 60;
-
-/** No answer, or none that says so: the token may be made or not. */
-const isUncertain = (error) =>
-  !(error?.status >= 400 && error.status < 500) &&
-  error?.code !== "deployments_unavailable";
 
 const isAhead = (iso) => Date.parse(iso) > Date.now();
 
