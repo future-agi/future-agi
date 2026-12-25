@@ -1411,6 +1411,20 @@ a rollout or the drain of a node waits 40 seconds longer for a gateway pod.
 **What to do:** nothing with the default. If you set your own value, it stays:
 keep it at least the preStop wait plus `server.shutdown_timeout` plus 45 s.
 
+### PII detection takes time in proportion to the text
+
+- The time that PII detection needs for a text grows in proportion to the length
+  of the text, in a message and in the arguments of a tool call. It finds and
+  masks the same data as before.
+- When the time limit of the check is over, it stops before the next type of
+  data.
+
+Proof: `TestLongTextTakesTimeInProportion`,
+`TestManyReplacementsTakeTimeInProportion`, `TestDetectStopsWhenTheCheckIsOver`.
+
+**Who notices:** organizations with PII detection on long texts.
+**What to do:** nothing.
+
 ### Guardrails: a tool call that an access rule refused is not a match, and a block names its check
 
 - A tool call that an access rule refused (`tool_denied`), or that needs an
