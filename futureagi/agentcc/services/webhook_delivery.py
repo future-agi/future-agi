@@ -529,7 +529,10 @@ class _Senders:
         """Says of a waiting webhook whether it may have a POST beside those that are
         open now. They are counted once: many webhooks can wait."""
         of, in_a_row = self._slow_failures.of, self._slow_failures.in_a_row
-        open_ids, of_org, slow, slow_of_org = set(), Counter(), Counter(), Counter()
+        open_ids: set[Any] = set()
+        of_org: Counter = Counter()
+        slow: Counter = Counter()
+        slow_of_org: Counter = Counter()
         for event, _ in self._open.values():
             pk, org_id = event.webhook_id, event.organization_id
             open_ids.add(pk)
