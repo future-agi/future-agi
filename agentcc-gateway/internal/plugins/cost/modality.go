@@ -81,15 +81,18 @@ func (p *Plugin) imageCost(rc *models.RequestContext, a *models.Attempt) (float6
 	return 0, models.CostSourceUnpriced, false
 }
 
-// rerankCost is the request's search units times the per-query price, or
-// the per-request fee. A search unit is one query over up to 100 documents,
-// the rule the per-query rerank prices are quoted under. The response's
-// billed_units are not read: the Cohere adapter files the upstream's
-// input_tokens under "search_units", which would bill tokens as searches.
+// rerankCost is the search units of the call times the per-query price, or
+// the per-request fee. The units are those that the provider says it billed.
+// It counts a long document as several. Without them a search unit is one
+// query over up to 100 documents, the rule the per-query rerank prices are
+// quoted under.
 func (p *Plugin) rerankCost(rc *models.RequestContext, a *models.Attempt) (float64, models.CostSource, bool) {
 	units := 1.0
 	if req := rc.RerankRequest; req != nil && len(req.Documents) > documentsPerSearchUnit {
 		units = float64((len(req.Documents) + documentsPerSearchUnit - 1) / documentsPerSearchUnit)
+	}
+	if billed := rc.RerankResponse.SearchUnits(); billed > 0 {
+		units = float64(billed)
 	}
 	if usd, source, ok := p.unitCost(a, units, func(pr unitPrices) float64 { return pr.perQuery }); ok {
 		return usd, source, true
