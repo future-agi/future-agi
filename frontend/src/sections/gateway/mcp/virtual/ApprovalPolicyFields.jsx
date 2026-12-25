@@ -10,6 +10,8 @@ import {
 } from "@mui/material";
 import { InfoHint } from "../../components/frame";
 import SectionTitle from "../components/SectionTitle";
+import ApprovalStoreNotice from "../approvals/ApprovalStoreNotice";
+import { CALLS_REFUSED, NO_APPROVAL_STORE } from "../approvals/approvalStore";
 import {
   approvalForm,
   approvalPatch,
@@ -20,9 +22,13 @@ import {
 // undefined while the tool inventory is unknown. Each candidate shows the
 // gateway's decision under the policy being edited, before save. An empty
 // list says so, rather than showing nothing: no tool can be named yet.
+// storeMissing: the gateway has nowhere to keep approvals. A rule cannot be
+// switched on then; a saved one is shown with what it does, and can be
+// switched off.
 export default function ApprovalPolicyFields({
   policy,
   disabled = false,
+  storeMissing = false,
   toolsPreview,
   onChange,
 }) {
@@ -54,6 +60,16 @@ export default function ApprovalPolicyFields({
   const heldReads = held.filter((d) => d.decision.kind === "unreviewed-read");
   const hintsMatter =
     form.require === "destructive" || form.require === "write";
+  const saved = policy?.require || "none";
+  const refusing = storeMissing && saved !== "none";
+  // Only a saved rule refuses calls. One that is not saved does nothing yet.
+  const [will, happen] = refusing
+    ? ["will", "be refused"]
+    : storeMissing
+      ? ["would", "need approval"]
+      : ["will", "wait for approval"];
+  const offered = (value) =>
+    !storeMissing || value === "none" || value === saved;
   const change = (field, value) => {
     if (disabled) return;
     const next = { ...form, [field]: value };
@@ -79,23 +95,41 @@ export default function ApprovalPolicyFields({
         size="small"
         label="Require approval"
         value={form.require}
-        disabled={disabled}
+        // A rule chosen before the store went away is not saved: there has to
+        // be a way back to the saved value.
+        disabled={
+          disabled ||
+          (storeMissing && saved === "none" && form.require === "none")
+        }
         onChange={(e) => change("require", e.target.value)}
       >
         <MenuItem value="none">No tools</MenuItem>
-        <MenuItem value="listed">Selected tools</MenuItem>
-        <MenuItem value="write">
+        <MenuItem value="listed" disabled={!offered("listed")}>
+          Selected tools
+        </MenuItem>
+        <MenuItem value="write" disabled={!offered("write")}>
           Write and destructive tools, and every tool on an unreviewed server
         </MenuItem>
-        <MenuItem value="destructive">
+        <MenuItem value="destructive" disabled={!offered("destructive")}>
           Destructive tools, and every tool on an unreviewed server
         </MenuItem>
       </TextField>
+      {storeMissing && !refusing && (
+        <ApprovalStoreNotice>{NO_APPROVAL_STORE}</ApprovalStoreNotice>
+      )}
+      {refusing && (
+        <ApprovalStoreNotice severity="warning">
+          {CALLS_REFUSED} An Owner or Admin can choose No tools: the tools then
+          run without approval. Or whoever runs this deployment gives the
+          gateway a Redis of its own that saves to disk.
+        </ApprovalStoreNotice>
+      )}
       {hintsMatter && (
         <Alert severity="info">
           Tool hints (read-only, not destructive) count only on servers marked
-          Trusted annotations. Every tool on any other server waits for
-          approval, read-only tools included.
+          Trusted annotations. Every tool on any other server{" "}
+          {storeMissing ? "needs" : "waits for"} approval, read-only tools
+          included.
         </Alert>
       )}
       {form.require !== "none" && (
@@ -151,11 +185,11 @@ export default function ApprovalPolicyFields({
               sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
             >
               <Typography typography="s2" fontWeight={600}>
-                {`${held.length} of ${decisions.length} tool ${decisions.length === 1 ? "candidate" : "candidates"} will wait for approval`}
+                {`${held.length} of ${decisions.length} tool ${decisions.length === 1 ? "candidate" : "candidates"} ${will} ${happen}`}
               </Typography>
               {heldReads.length > 0 && (
                 <Alert severity="warning" data-testid="approval-preview-reads">
-                  {`Read-only tools on unreviewed servers will also wait for approval: ${heldReads.map((d) => d.tool.ref).join(", ")}.`}
+                  {`Read-only tools on unreviewed servers ${will} also ${happen}: ${heldReads.map((d) => d.tool.ref).join(", ")}.`}
                 </Alert>
               )}
               <Box
@@ -201,14 +235,16 @@ export default function ApprovalPolicyFields({
               </Box>
             </Box>
           )}
-          <Typography typography="s2" color="text.secondary">
-            The agent gets a pending refusal and retries once an Owner or Admin
-            decides.
-            <InfoHint
-              label="About approvals"
-              title="It retries with the same tool, arguments, key and run. Once-only approvals allow at most 1 dispatch, even across gateways."
-            />
-          </Typography>
+          {!storeMissing && (
+            <Typography typography="s2" color="text.secondary">
+              The agent gets a pending refusal and retries once an Owner or
+              Admin decides.
+              <InfoHint
+                label="About approvals"
+                title="It retries with the same tool, arguments, key and run. Once-only approvals allow at most 1 dispatch, even across gateways."
+              />
+            </Typography>
+          )}
         </>
       )}
       {error && <Alert severity="error">{error}</Alert>}
@@ -218,6 +254,7 @@ export default function ApprovalPolicyFields({
 ApprovalPolicyFields.propTypes = {
   policy: PropTypes.object,
   disabled: PropTypes.bool,
+  storeMissing: PropTypes.bool,
   toolsPreview: PropTypes.arrayOf(
     PropTypes.shape({
       ref: PropTypes.string.isRequired,

@@ -209,8 +209,8 @@ class GatewayClient:
     def health_check(self):
         return self._request("GET", "/healthz")
 
-    def ready_check(self):
-        return self._request("GET", "/readyz")
+    def ready_check(self, timeout=DEFAULT_TIMEOUT):
+        return self._request("GET", "/readyz", timeout=timeout)
 
     def provider_health(self):
         return self._request("GET", "/-/health/providers")

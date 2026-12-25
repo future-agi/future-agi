@@ -1,5 +1,5 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 
 import axios from "src/utils/axios";
@@ -24,8 +24,10 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+const store = vi.hoisted(() => ({ missing: false }));
 vi.mock("../../mcp/hooks/useMCPReleaseFeatures", () => ({
   useMCPReleaseFeatures: () => ({
+    approvalStoreMissing: store.missing,
     catalog: true,
     credentialVault: true,
     virtualServers: true,
@@ -33,6 +35,14 @@ vi.mock("../../mcp/hooks/useMCPReleaseFeatures", () => ({
     off: { catalog: false, credentialVault: false, virtualServers: false },
   }),
 }));
+
+// Save waits until the page knows which bundles are saved already.
+const saveButton = async () => {
+  await waitFor(() =>
+    expect(screen.getByTestId("save-virtual-mcp-bundle")).toBeEnabled(),
+  );
+  return screen.getByTestId("save-virtual-mcp-bundle");
+};
 
 beforeEach(() => {
   axios.get.mockReset();
@@ -178,7 +188,7 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     fireEvent.change(screen.getByLabelText("Virtual MCP bundle name"), {
       target: { value: "Ops Bundle" },
     });
-    fireEvent.click(screen.getByTestId("save-virtual-mcp-bundle"));
+    fireEvent.click(await saveButton());
 
     await waitFor(() => {
       expect(axios.post).toHaveBeenCalledWith(
@@ -253,7 +263,7 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     fireEvent.click(
       screen.getByRole("tab", { name: /Virtual MCP bundle builder/i }),
     );
-    fireEvent.click(screen.getByTestId("save-virtual-mcp-bundle"));
+    fireEvent.click(await saveButton());
     const banner = await screen.findByTestId("virtual-mcp-saved-banner");
     expect(banner).not.toHaveTextContent(/\benforced\b/i);
     expect(banner).toHaveTextContent(/pending gateway sync/i);
@@ -461,4 +471,205 @@ describe("ToolRouterDrawer write-approval preview", () => {
       screen.getByTestId("bundle-approval-preview-reads").textContent,
     ).not.toContain("docs/search_docs");
   });
+
+  it("does not offer approval, and does not send it, where the gateway has no store for it", async () => {
+    store.missing = true;
+    try {
+      axios.post.mockResolvedValue({
+        data: { result: { slug: "docs-bundle", gateway_synced: true } },
+      });
+      renderMcp(
+        <ToolRouterDrawer
+          open
+          onClose={() => {}}
+          gatewayId="default"
+          apps={[
+            { id: "docs", name: "Docs", servers: [{ server_id: "docs" }] },
+          ]}
+        />,
+      );
+      fireEvent.click(screen.getByRole("tab", { name: /Virtual MCP/i }));
+
+      const ask = await screen.findByLabelText(
+        "Require human approval for write and destructive tools",
+      );
+      expect(ask).toBeDisabled();
+      expect(ask).not.toBeChecked();
+      expect(screen.getByTestId("approval-store-missing")).toHaveTextContent(
+        /Approvals can't be turned on until/,
+      );
+      expect(screen.queryByTestId("bundle-approval-preview")).toBeNull();
+
+      fireEvent.click(await saveButton());
+      await waitFor(() => expect(axios.post).toHaveBeenCalled());
+      expect(axios.post.mock.calls[0][1]).toMatchObject({
+        require_approval_for_write: false,
+      });
+    } finally {
+      store.missing = false;
+    }
+  });
+});
+
+describe.each([
+  ["no store", true],
+  ["a store", false],
+])("the approval rule of a saved bundle, on a gateway with %s", (_l, missing) => {
+  const SLUG = "enterprise-agent-bundle";
+  const REFUSED = /Every call that needs approval is refused now/;
+  let bundles;
+
+  // The endpoint as the server answers it: what is saved is read back.
+  const open = (approval, answer = approval) => {
+    store.missing = missing;
+    bundles = approval ? [{ slug: SLUG, approval }] : [];
+    axios.get.mockImplementation(async (url) => ({
+      data: { result: url.includes("virtual-bundles") ? { bundles } : [] },
+    }));
+    axios.post.mockImplementation(async (_url, body) => {
+      bundles = [{ slug: body.slug, approval: answer }];
+      return {
+        data: {
+          result: {
+            slug: body.slug,
+            members: body.connectors,
+            approval: answer,
+            require_approval_for_write: ["write", "destructive"].includes(
+              answer.require,
+            ),
+            gateway_synced: true,
+          },
+        },
+      };
+    });
+    renderMcp(
+      <ToolRouterDrawer
+        open
+        onClose={() => {}}
+        gatewayId="default"
+        apps={[{ id: "docs", name: "Docs", servers: [{ server_id: "docs" }] }]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Virtual MCP/i }));
+  };
+  const ask = () =>
+    screen.getByLabelText(
+      "Require human approval for write and destructive tools",
+    );
+  const sent = () => axios.post.mock.calls.at(-1)[1];
+
+  afterEach(() => {
+    store.missing = false;
+  });
+
+  it.each(["write", "destructive"])("keeps %s on a save", async (require) => {
+    open({ require, validity: "once" });
+    const save = await saveButton();
+    expect(ask()).toBeChecked();
+    expect(ask()).toBeEnabled();
+    expect(screen.queryAllByText(REFUSED)).toHaveLength(missing ? 1 : 0);
+    fireEvent.click(screen.getByRole("button", { name: /Direct tools/ }));
+    fireEvent.click(save);
+    expect(
+      await screen.findByTestId("virtual-mcp-saved-banner"),
+    ).toHaveTextContent("write approval: enforced");
+    expect(sent()).toMatchObject({
+      mode: "direct",
+      require_approval_for_write: true,
+    });
+    expect(sent()).not.toHaveProperty("approval_policy");
+    expect(ask()).toBeChecked();
+  });
+
+  it("says what switching it off means, and then sends it outright", async () => {
+    open({ require: "write" }, { require: "none" });
+    const save = await saveButton();
+    expect(screen.queryByTestId("bundle-rule-goes")).toBeNull();
+    fireEvent.click(ask());
+    expect(screen.getByTestId("bundle-rule-goes")).toHaveTextContent(
+      "Its tools then run without approval.",
+    );
+    // Another bundle does not inherit the choice, and coming back finds it.
+    const name = screen.getByLabelText("Virtual MCP bundle name");
+    fireEvent.change(name, { target: { value: "Another" } });
+    expect(screen.queryByTestId("bundle-rule-goes")).toBeNull();
+    expect(ask().checked).toBe(!missing);
+    fireEvent.change(name, { target: { value: SLUG } });
+    expect(ask()).not.toBeChecked();
+
+    fireEvent.click(save);
+    expect(
+      await screen.findByTestId("virtual-mcp-saved-banner"),
+    ).toHaveTextContent("write approval: off");
+    expect(sent()).toMatchObject({
+      require_approval_for_write: false,
+      approval_policy: { mode: "none" },
+    });
+    expect(screen.queryByTestId("bundle-rule-goes")).toBeNull();
+    expect(ask()).not.toBeChecked();
+  });
+
+  it("does not switch on what is off", async () => {
+    open({ require: "none" });
+    fireEvent.click(await saveButton());
+    await screen.findByTestId("virtual-mcp-saved-banner");
+    expect(sent()).toMatchObject({ require_approval_for_write: false });
+    expect(sent()).not.toHaveProperty("approval_policy");
+  });
+
+  it("names a rule for selected tools and keeps it", async () => {
+    open({ require: "listed", tools: ["docs/update_page"] });
+    const save = await saveButton();
+    expect(ask()).not.toBeChecked();
+    const note = screen.getByTestId("bundle-stored-rule");
+    expect(note).toHaveTextContent("selected tools (docs/update_page)");
+    expect(note).toHaveTextContent("Save keeps it.");
+    expect(REFUSED.test(note.textContent)).toBe(missing);
+    fireEvent.click(save);
+    await screen.findByTestId("virtual-mcp-saved-banner");
+    expect(sent()).not.toHaveProperty("approval_policy");
+  });
+
+  it("names a rule that a connector brought along", async () => {
+    open(null, { require: "write", validity: "once" });
+    const save = await saveButton();
+    if (!missing) fireEvent.click(ask());
+    expect(ask()).not.toBeChecked();
+    fireEvent.click(save);
+    const banner = await screen.findByTestId("virtual-mcp-saved-banner");
+    expect(sent()).toMatchObject({ require_approval_for_write: false });
+    expect(banner).toHaveTextContent(
+      "Its connectors brought an approval rule along, for write and destructive tools",
+    );
+    expect(REFUSED.test(banner.textContent)).toBe(missing);
+    // It is the bundle's rule now, and can be switched off.
+    expect(ask()).toBeChecked();
+    expect(ask()).toBeEnabled();
+  });
+});
+
+it("does not name the rule when the saved bundles could not be read", async () => {
+  axios.get.mockImplementation(async (url) => {
+    if (url.includes("virtual-bundles")) throw new Error("down");
+    return { data: { result: [] } };
+  });
+  axios.post.mockResolvedValue({ data: { result: { slug: "x" } } });
+  renderMcp(
+    <ToolRouterDrawer
+      open
+      onClose={() => {}}
+      gatewayId="default"
+      apps={[{ id: "docs", name: "Docs", servers: [{ server_id: "docs" }] }]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: /Virtual MCP/i }));
+  await waitFor(
+    () => expect(screen.getByTestId("save-virtual-mcp-bundle")).toBeEnabled(),
+    { timeout: 4000 },
+  );
+  fireEvent.click(screen.getByTestId("save-virtual-mcp-bundle"));
+  await waitFor(() => expect(axios.post).toHaveBeenCalled());
+  expect(axios.post.mock.calls[0][1]).not.toHaveProperty(
+    "require_approval_for_write",
+  );
 });

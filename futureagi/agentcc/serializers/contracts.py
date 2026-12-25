@@ -323,6 +323,14 @@ class GatewayProvidersResponseSerializer(serializers.Serializer):
 
 class GatewayMCPFeaturesSerializer(serializers.Serializer):
     approvals = serializers.BooleanField(required=False)
+    approval_store = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the gateway has a store for tool approvals. False: every "
+            "call that needs approval is refused, and an approval rule cannot "
+            "be switched on. Left out when the gateway does not say."
+        ),
+    )
     virtual_servers = serializers.BooleanField(
         help_text=(
             "Whether this deployment saves and serves Virtual MCP servers "

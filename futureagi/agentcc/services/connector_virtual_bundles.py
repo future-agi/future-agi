@@ -22,6 +22,11 @@ from agentcc.org_config_defaults import (
     normalize_cost_tracking_config,
 )
 from agentcc.permissions import may_change_gateway
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    refused_switch_on,
+)
 from agentcc.services.config_push import (
     OrgConfigRejected,
     lock_org_payload,
@@ -39,6 +44,13 @@ BUNDLE_SLUG_INVALID = "bundle_slug_invalid"
 BUNDLE_SLUG_CONFLICT = "bundle_slug_conflicts_connector"
 BUNDLE_CONNECTORS_INVALID = "bundle_connectors_invalid"
 BUNDLE_CONNECTOR_NOT_CONNECTED = "bundle_connector_not_connected"
+BUNDLE_APPROVAL_RULE_ON = "bundle_approval_rule_on"
+
+RULE_WOULD_GO_MESSAGE = (
+    "This bundle has an approval rule, and this save would take it away. Reload "
+    "the page: it shows the rule, and you can switch it off there. An API call "
+    'that means to take it away also sends "approval_policy": {"mode": "none"}.'
+)
 
 GATEWAY_SYNC_FAILED_MESSAGE = (
     "Config saved but gateway sync failed. A gateway connected to this app "
@@ -51,6 +63,11 @@ _VIRTUAL_SERVER_ID_RE = re.compile(r"^vs_[0-9A-HJKMNP-TV-Z]{26}$")
 _BUNDLE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 _RAW_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,47}$")
 _BUNDLE_MODES = ("search", "direct")
+# The approval rules, from the one that holds the fewest calls to the one that
+# holds the most.
+_RULES = ("none", "listed", "destructive", "write")
+# What the gateway takes for a rule that does not say (MCPApprovalSettings).
+_RULE_TTL_SECONDS = 900
 _MISSING = object()
 
 
@@ -81,6 +98,14 @@ class VirtualBundleInvalidError(VirtualBundleError):
 
 class VirtualBundleConflictError(VirtualBundleError):
     status_code = 409
+
+
+class ApprovalStoreMissingError(VirtualBundleConflictError):
+    code = NO_STORE_CODE
+
+
+class ApprovalRuleOnError(VirtualBundleConflictError):
+    code = BUNDLE_APPROVAL_RULE_ON
 
 
 def virtual_servers_enabled() -> bool:
@@ -121,6 +146,12 @@ def _active_org_config(org) -> AgentccOrgConfig | None:
     )
 
 
+def _has_virtual_server(org, slug: str) -> bool:
+    config = _active_org_config(org)
+    mcp = config.mcp if config and isinstance(config.mcp, Mapping) else {}
+    return isinstance((mcp.get("virtual_servers") or {}).get(slug), Mapping)
+
+
 def _canonical_slug(raw_slug: str) -> str:
     stripped = (raw_slug or "").strip().lower()
     if not _RAW_SLUG_RE.fullmatch(stripped):
@@ -154,12 +185,106 @@ def _normalize_members(connectors: list[str] | tuple[str, ...] | None) -> list[s
     return members
 
 
+def _approval_rule(virtual_server: Any) -> dict[str, Any]:
+    """The approval rule of a virtual server, empty when none is on."""
+    approval = (
+        virtual_server.get("approval") if isinstance(virtual_server, Mapping) else None
+    )
+    if not isinstance(approval, Mapping) or approval.get("require") in (
+        None,
+        "",
+        "none",
+    ):
+        return {}
+    return copy.deepcopy(dict(approval))
+
+
+def _holds_writes(rule: Mapping[str, Any]) -> bool:
+    return rule.get("require") in ("write", "destructive")
+
+
+def _member_rules(
+    members: Iterable[str], vservers: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """The approval rules of the members' own virtual servers, with the names
+    their listed tools have in a bundle."""
+    rules = []
+    for member in members:
+        rule = _approval_rule(vservers.get(member))
+        if not rule:
+            continue
+        tools = [t for t in rule.pop("tools", None) or [] if isinstance(t, str) and t]
+        if tools:
+            rule["tools"] = sorted({_qualify_tool_name(member, tool) for tool in tools})
+        rules.append(rule)
+    return rules
+
+
+def _one_rule(rules: list[dict[str, Any]]) -> dict[str, Any]:
+    """One approval rule for a bundle, out of those that ask for one.
+
+    A virtual server has one rule for all its members, so this is the one that
+    holds the most calls: also calls of a member that had no rule. What no
+    single rule can say: a listed tool that only reads, on a server with
+    trusted annotations, is not held next to a "write" rule.
+    """
+    if not rules:
+        return {"require": "none"}
+    if len(rules) == 1:
+        return {"validity": "once", **rules[0]}
+    asked = {rule["require"] for rule in rules}
+    require = max(asked, key=_RULES.index)
+    if asked == {"listed", "destructive"}:
+        # "destructive" ignores a list, and a listed tool may be a plain write.
+        require = "write"
+    joined: dict[str, Any] = {
+        "require": require,
+        "validity": "ttl" if all(r.get("validity") == "ttl" for r in rules) else "once",
+    }
+    if any(rule.get("ttl_seconds") for rule in rules):
+        joined["ttl_seconds"] = min(
+            rule.get("ttl_seconds") or _RULE_TTL_SECONDS for rule in rules
+        )
+    tools = {tool for rule in rules for tool in rule.get("tools") or []}
+    if tools:
+        joined["tools"] = sorted(tools)
+    return joined
+
+
+def _bundle_rule(
+    existing: Any,
+    members: list[str],
+    vservers: Mapping[str, Any],
+    *,
+    asked: bool | None,
+    take_away: bool,
+) -> dict[str, Any]:
+    """The approval rule a save gives a bundle.
+
+    The rule the bundle has stays as it is. It goes only when the request says
+    so (``take_away``), so a save that is about something else, or a page that
+    does not know the rule, never lets a held call through. A member that comes
+    in brings the rule of its own virtual server along.
+    """
+    stored = _approval_rule(existing)
+    if asked is False and _holds_writes(stored) and not take_away:
+        raise ApprovalRuleOnError(RULE_WOULD_GO_MESSAGE)
+    is_new = not isinstance(existing, Mapping)
+    if asked is None:
+        asked = is_new
+    rules = [] if not stored or (take_away and not asked) else [stored]
+    if asked and not _holds_writes(stored):
+        rules.append({"require": "write", "validity": "once"})
+    had = [] if is_new else existing.get("members") or []
+    rules += _member_rules([m for m in members if m not in had], vservers)
+    return _one_rule(rules)
+
+
 def _collect_member_policies(
     members: list[str], vservers: Mapping[str, Any]
-) -> tuple[set[str], set[str], set[str]]:
-    """Preserve per-member exclusions, listed approvals, and tool denies."""
+) -> tuple[set[str], set[str]]:
+    """Preserve per-member exclusions and tool denies."""
     merged_excludes: set[str] = set()
-    merged_approval_tools: set[str] = set()
     merged_deny_tools: set[str] = set()
     for member in members:
         own_vs = vservers.get(member)
@@ -170,11 +295,6 @@ def _collect_member_policies(
             for pat in tools_cfg.get("exclude") or []:
                 if isinstance(pat, str) and pat:
                     merged_excludes.add(_qualify_tool_name(member, pat))
-        appr_cfg = own_vs.get("approval")
-        if isinstance(appr_cfg, Mapping):
-            for tname in appr_cfg.get("tools") or []:
-                if isinstance(tname, str) and tname:
-                    merged_approval_tools.add(_qualify_tool_name(member, tname))
         access_cfg = own_vs.get("access")
         if isinstance(access_cfg, Mapping):
             for rule in access_cfg.get("rules") or []:
@@ -183,7 +303,7 @@ def _collect_member_policies(
                 for tname in rule.get("deny") or []:
                     if isinstance(tname, str) and tname:
                         merged_deny_tools.add(_qualify_tool_name(member, tname))
-    return merged_excludes, merged_approval_tools, merged_deny_tools
+    return merged_excludes, merged_deny_tools
 
 
 def normalize_allowed_groups(groups: Iterable[Any] | None) -> list[str]:
@@ -523,7 +643,6 @@ def list_virtual_bundles(
         approval: Mapping[str, Any] = (
             raw_approval if isinstance(raw_approval, Mapping) else {}
         )
-        req_write = approval.get("require") in ("write", "destructive")
         bundles.append(
             {
                 "slug": slug,
@@ -533,7 +652,7 @@ def list_virtual_bundles(
                 "description": str(vs.get("description") or ""),
                 "members": members,
                 "mode": str(vs.get("mode") or "direct"),
-                "require_approval_for_write": req_write,
+                "require_approval_for_write": _holds_writes(approval),
                 "approval": dict(approval),
                 "allowed_groups": extract_allowed_groups(vs),
             }
@@ -549,11 +668,17 @@ def save_virtual_bundle(
     description: str = "",
     connectors: list[str],
     mode: str = "search",
-    require_approval_for_write: bool = True,
+    require_approval_for_write: bool | None = None,
+    take_approval_away: bool = False,
     allowed_groups: list[str] | None = None,
     actor=None,
 ) -> dict[str, Any]:
-    """Persist a Virtual MCP bundle at ``mcp.virtual_servers[slug]`` and sync to gateway."""
+    """Persist a Virtual MCP bundle at ``mcp.virtual_servers[slug]`` and sync to gateway.
+
+    ``require_approval_for_write`` None: not named, so a bundle that is there
+    keeps its rule and a new one asks for approval. False does not take a rule
+    away that the bundle has: only ``take_approval_away`` with it does.
+    """
     if not virtual_servers_enabled():
         raise VirtualServersDisabledError(
             "Virtual MCP servers are disabled on this deployment.",
@@ -575,11 +700,15 @@ def save_virtual_bundle(
         f"Virtual MCP bundle composing {', '.join(members)}"
     )
 
-    change_desc = (
-        f"Save Virtual MCP bundle {clean_slug} "
-        f"({len(members)} connectors, mode={clean_mode}, "
-        f"write_approval={bool(require_approval_for_write)})"
-    )
+    # Only what the caller asks for: a rule that a member brings along (see
+    # _bundle_rule) is not refused, so that its calls do not run unasked.
+    asks_for_approval = require_approval_for_write
+    if asks_for_approval is None:
+        asks_for_approval = not _has_virtual_server(org, clean_slug)
+    if asks_for_approval and refused_switch_on(
+        org, {"virtual_servers": {clean_slug: {"approval": {"require": "write"}}}}
+    ):
+        raise ApprovalStoreMissingError(NO_STORE_MESSAGE)
 
     with transaction.atomic():
         # In the order of the other saves that take more than one of these.
@@ -604,7 +733,6 @@ def save_virtual_bundle(
                 is_active=True,
                 cost_tracking=default_cost_tracking_config(),
                 created_by=actor,
-                change_description=change_desc,
             )
             previous_mcp: dict[str, Any] = {}
         else:
@@ -638,7 +766,6 @@ def save_virtual_bundle(
                 identity=active_config.identity,
                 is_active=True,
                 created_by=actor,
-                change_description=change_desc,
             )
             previous_mcp = copy.deepcopy(new_config.mcp)
 
@@ -661,10 +788,15 @@ def save_virtual_bundle(
                 code=BUNDLE_CONNECTOR_NOT_CONNECTED,
             )
 
-        merged_excludes, merged_approval_tools, merged_deny_tools = (
-            _collect_member_policies(members, vservers)
-        )
+        merged_excludes, merged_deny_tools = _collect_member_policies(members, vservers)
         existing_vs = vservers.get(clean_slug)
+        rule = _bundle_rule(
+            existing_vs,
+            members,
+            vservers,
+            asked=require_approval_for_write,
+            take_away=take_approval_away,
+        )
         existing_id = (
             existing_vs.get("id")
             if isinstance(existing_vs, Mapping)
@@ -681,27 +813,10 @@ def save_virtual_bundle(
             "members": members,
             "mode": clean_mode,
             "naming": "prefixed",
+            "approval": rule,
         }
         if merged_excludes:
             bundle_vs["tools"] = {"exclude": sorted(merged_excludes)}
-        if require_approval_for_write:
-            bundle_vs["approval"] = {
-                "require": "write",
-                "validity": "once",
-                **(
-                    {"tools": sorted(merged_approval_tools)}
-                    if merged_approval_tools
-                    else {}
-                ),
-            }
-        elif merged_approval_tools:
-            bundle_vs["approval"] = {
-                "require": "listed",
-                "tools": sorted(merged_approval_tools),
-                "validity": "once",
-            }
-        else:
-            bundle_vs["approval"] = {"require": "none"}
         raw_existing_access = (
             existing_vs.get("access") if isinstance(existing_vs, Mapping) else None
         )
@@ -734,6 +849,11 @@ def save_virtual_bundle(
         mcp["enabled"] = True
         mcp["virtual_servers"] = {**vservers, clean_slug: bundle_vs}
         new_config.mcp = mcp
+        new_config.change_description = (
+            f"Save Virtual MCP bundle {clean_slug} "
+            f"({len(members)} connectors, mode={clean_mode}, "
+            f"write_approval={_holds_writes(rule)})"
+        )
 
         validate_org_config(new_config)
         new_config.save()
@@ -749,7 +869,7 @@ def save_virtual_bundle(
         "description": saved_vs.get("description", clean_desc),
         "members": list(saved_vs.get("members") or members),
         "mode": saved_vs.get("mode", clean_mode),
-        "require_approval_for_write": bool(require_approval_for_write),
+        "require_approval_for_write": _holds_writes(saved_vs.get("approval") or {}),
         "approval": dict(saved_vs.get("approval") or {}),
         "allowed_groups": extract_allowed_groups(saved_vs),
         "version": new_config.version,
