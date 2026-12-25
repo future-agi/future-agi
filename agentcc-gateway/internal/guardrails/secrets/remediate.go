@@ -68,6 +68,9 @@ func (g *SecretsGuardrail) effectiveRemediation(input *guardrails.CheckInput) Re
 func (g *SecretsGuardrail) detectSpans(ctx context.Context, text string, rem Remediation) []secretMatch {
 	var detections []secretMatch
 	for _, d := range g.detectors {
+		if !d.canMatch(text) {
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return detections

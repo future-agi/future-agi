@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,6 +18,14 @@ import (
 type secretDetector struct {
 	secretType string
 	pattern    *regexp.Regexp
+	needs      []string // as in secretPattern
+}
+
+// canMatch says whether text can hold a match, without running the pattern:
+// almost no text can, and a pattern costs far more than the search. A detector
+// with no known piece always runs its pattern.
+func (d *secretDetector) canMatch(text string) bool {
+	return len(d.needs) == 0 || slices.ContainsFunc(d.needs, func(need string) bool { return strings.Contains(text, need) })
 }
 
 // SecretsGuardrail detects credentials and secrets in messages.
@@ -221,15 +230,15 @@ func uniqueTypes(detections []secretMatch) []string {
 }
 
 func buildDetectors(enabled map[string]bool) []secretDetector {
-	all := defaultPatterns()
 	var detectors []secretDetector
-	for secretType, pattern := range all {
+	for secretType, p := range defaultPatterns() {
 		if enabled != nil && !enabled[secretType] {
 			continue
 		}
 		detectors = append(detectors, secretDetector{
 			secretType: secretType,
-			pattern:    regexp.MustCompile(pattern),
+			pattern:    regexp.MustCompile(p.pattern),
+			needs:      p.needs,
 		})
 	}
 	sort.Slice(detectors, func(i, j int) bool {
@@ -238,21 +247,33 @@ func buildDetectors(enabled map[string]bool) []secretDetector {
 	return detectors
 }
 
-func defaultPatterns() map[string]string {
-	return map[string]string{
-		"aws_access_key": `\bAKIA[0-9A-Z]{16}\b`,
-		"aws_secret_key": `(?i)(?:aws_secret_access_key|secret_key)\s*[=:]\s*[A-Za-z0-9/+=]{40}`,
-		"github_token":   `\b(?:gh[psoartu]_|github_pat_)[A-Za-z0-9_]{36,}\b`,
-		"gitlab_token":   `\bglpat\-[A-Za-z0-9\-]{20,}\b`,
-		"slack_token":    `\bxox[bpsar]\-[A-Za-z0-9\-]+\b`,
-		"stripe_key":     `\b[sp]k_(?:live|test)_[A-Za-z0-9]{20,}\b`,
+// secretPattern is a pattern and the text that every match of it holds: at
+// least one of needs, letter for letter. With no needs the pattern is run on
+// every text. TestDefaultPatterns_NoMatchWithoutANeed proves the lists.
+type secretPattern struct {
+	pattern string
+	needs   []string
+}
+
+func defaultPatterns() map[string]secretPattern {
+	// A pattern that ignores case also matches letters beside a-z, such as the
+	// long s and the Kelvin sign, so only its separators are certain.
+	separators := []string{"=", ":"}
+	return map[string]secretPattern{
+		"aws_access_key": {`\bAKIA[0-9A-Z]{16}\b`, []string{"AKIA"}},
+		"aws_secret_key": {`(?i)(?:aws_secret_access_key|secret_key)\s*[=:]\s*[A-Za-z0-9/+=]{40}`, separators},
+		"github_token": {`\b(?:gh[psoartu]_|github_pat_)[A-Za-z0-9_]{36,}\b`,
+			[]string{"ghp_", "ghs_", "gho_", "gha_", "ghr_", "ght_", "ghu_", "github_pat_"}},
+		"gitlab_token": {`\bglpat\-[A-Za-z0-9\-]{20,}\b`, []string{"glpat-"}},
+		"slack_token":  {`\bxox[bpsar]\-[A-Za-z0-9\-]+\b`, []string{"xoxb-", "xoxp-", "xoxs-", "xoxa-", "xoxr-"}},
+		"stripe_key":   {`\b[sp]k_(?:live|test)_[A-Za-z0-9]{20,}\b`, []string{"k_live_", "k_test_"}},
 		// Modern keys use a URL-safe alphabet; a trailing word boundary would
 		// truncate a valid '-' suffix and leave part of the credential unmatched.
-		"openai_key":        `\bsk-(?:(?:proj-|svcacct-)[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,}\b)`,
-		"private_key":       `-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----`,
-		"connection_string": `(?:mongodb|postgres|postgresql|mysql|redis|amqp)://[^\s]+:[^\s@]+@[^\s]+`,
-		"jwt":               `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`,
-		"password_assign":   `(?i)(?:password|passwd|pwd|secret)\s*[=:]\s*[^\s,;]{8,}`,
+		"openai_key":        {`\bsk-(?:(?:proj-|svcacct-)[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,}\b)`, []string{"sk-"}},
+		"private_key":       {`-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----`, []string{"-----BEGIN"}},
+		"connection_string": {`(?:mongodb|postgres|postgresql|mysql|redis|amqp)://[^\s]+:[^\s@]+@[^\s]+`, []string{"://"}},
+		"jwt":               {`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`, []string{"eyJ"}},
+		"password_assign":   {`(?i)(?:password|passwd|pwd|secret)\s*[=:]\s*[^\s,;]{8,}`, separators},
 	}
 }
 
