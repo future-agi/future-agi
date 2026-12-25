@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1012,7 +1013,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Warn at startup if admin token is not configured.
 	if cfg.Admin.Token == "" {
-		slog.Warn("AGENTCC_ADMIN_TOKEN is not set — all admin endpoints (/-/keys, /-/orgs, /-/config, " + metricsPath(cfg) + ", /-/batches) will return 401. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.")
+		slog.Warn("AGENTCC_ADMIN_TOKEN is not set — requests requiring the admin token will be denied. Set admin.token in config.yaml or AGENTCC_ADMIN_TOKEN env var.")
 	}
 
 	// Admin key management endpoints.
@@ -2034,7 +2035,10 @@ func (s *Server) catalogueSourceHandler(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) metricsHandler(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAdminAuth(w, r) {
+	// Keep the scrape credential out of every shared admin and API key check.
+	token := s.currentConfig().Prometheus.Token
+	scraper := token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) == 1
+	if !scraper && !s.checkAdminAuth(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
@@ -2594,9 +2598,8 @@ func (a *mcpKeyAuth) AuthenticateKeyContext(ctx context.Context, rawKey string) 
 }
 
 // metricsPath is where the Prometheus metrics endpoint is served:
-// prometheus.path, with a leading slash, or /-/metrics when unset. It needs
-// the admin token wherever it is; a path under /v1 would also need an API key
-// (KeyAuth gates /v1), so pick one outside it.
+// prometheus.path, with a leading slash, or /-/metrics when unset. Keep it
+// outside /v1, where KeyAuth would also require an API key.
 func metricsPath(cfg *config.Config) string {
 	p := cfg.Prometheus.Path
 	if p == "" {

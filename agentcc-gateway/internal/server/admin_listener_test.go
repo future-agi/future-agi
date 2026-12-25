@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -194,6 +195,42 @@ func TestEmptyAdminListenAddrKeepsAdminRoutesOnPublicPort(t *testing.T) {
 	code, body := doAdminTestRequest(t, http.MethodGet, publicURL+"/-/config", srv.cfg.Admin.Token)
 	if code != http.StatusOK {
 		t.Fatalf("public GET /-/config with empty admin.listen_addr = %d (body=%s), want 200", code, string(body))
+	}
+}
+
+func TestMetricsTokenDedicatedListenerWithoutAdmin(t *testing.T) {
+	const scrape = "synthetic-dedicated-scraper-token-0123456789"
+	srv, _ := r7SwServer(t, metrics.NewRegistry(), func(c *config.Config) {
+		c.Prometheus = config.PrometheusConfig{Enabled: true, Path: "scrape", Token: scrape}
+		c.Admin.ListenAddr = "127.0.0.1:0"
+		c.Admin.Token = ""
+		c.Admin.PreviousToken = r7SwAdmin
+	})
+	admin := httptest.NewServer(srv.AdminHandler())
+	defer admin.Close()
+	for _, tc := range []struct {
+		path, token string
+		want        int
+	}{
+		{"/scrape", scrape, http.StatusOK},
+		{"/scrape", "", http.StatusUnauthorized},
+		{"/scrape", r7SwAdmin, http.StatusUnauthorized},
+		{"/-/metrics", scrape, http.StatusNotFound},
+		{"/-/config", scrape, http.StatusUnauthorized},
+	} {
+		code, body := doAdminTestRequest(t, http.MethodGet, admin.URL+tc.path, tc.token)
+		if code != tc.want {
+			t.Errorf("admin GET %s = %d, want %d", tc.path, code, tc.want)
+		}
+		if strings.Contains(string(body), "agentcc_uptime_seconds ") != (tc.want == http.StatusOK) {
+			t.Errorf("admin GET %s returned unexpected metrics content", tc.path)
+		}
+		if strings.Contains(string(body), scrape) {
+			t.Error("response disclosed the metrics token")
+		}
+	}
+	if w := r7SwDo(srv, "GET", "/scrape", "", scrape); w.Code != http.StatusNotFound {
+		t.Errorf("public GET /scrape = %d, want 404", w.Code)
 	}
 }
 

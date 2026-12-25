@@ -27,7 +27,12 @@ backend:
   service:
     type: NodePort
 agentccGateway:
+  metricsToken:
+    existingSecret: gateway-scraper
+    key: scrape-token
   config:
+    prometheus:
+      enabled: true
     server:
       port: 9090
   service:

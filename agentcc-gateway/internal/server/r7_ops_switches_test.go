@@ -162,3 +162,67 @@ func TestR7PrometheusPath(t *testing.T) {
 		t.Errorf("prometheus.path unset: GET /-/metrics -> %d; want 200", w.Code)
 	}
 }
+
+func TestMetricsTokenScope(t *testing.T) {
+	const scrape = "synthetic-scraper-token-0123456789abcdef"
+	const previous = "previous-admin-for-rotation-0123456789abcdef"
+	t.Setenv("AGENTCC_METRICS_TOKEN", scrape)
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, calls := r7SwServer(t, metrics.NewRegistry(), func(c *config.Config) {
+		c.Prometheus = cfg.Prometheus
+		c.Prometheus.Enabled = true
+		c.Admin.PreviousToken = previous
+	})
+	for _, tc := range []struct {
+		name, path, token string
+		want              int
+	}{
+		{"scraper", "/-/metrics", scrape, http.StatusOK},
+		{"admin", "/-/metrics", r7SwAdmin, http.StatusOK},
+		{"previous admin", "/-/metrics", previous, http.StatusOK},
+		{"missing", "/-/metrics", "", http.StatusUnauthorized},
+		{"wrong", "/-/metrics", scrape + "x", http.StatusUnauthorized},
+		{"API key", "/-/metrics", r7SwKey, http.StatusUnauthorized},
+		{"config", "/-/config", scrape, http.StatusUnauthorized},
+		{"keys", "/-/keys", scrape, http.StatusUnauthorized},
+		{"telemetry", "/-/telemetry-drops", scrape, http.StatusUnauthorized},
+		{"data plane", "/v1/models", scrape, http.StatusUnauthorized},
+		{"admin config", "/-/config", r7SwAdmin, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := r7SwDo(srv, http.MethodGet, tc.path, "", tc.token)
+			if w.Code != tc.want {
+				t.Errorf("GET %s = %d, want %d", tc.path, w.Code, tc.want)
+			}
+			if tc.path == "/-/metrics" && tc.want == http.StatusOK && !strings.Contains(w.Body.String(), "agentcc_uptime_seconds ") {
+				t.Error("missing Prometheus uptime metric")
+			}
+			if strings.Contains(w.Body.String(), scrape) {
+				t.Error("response disclosed the metrics token")
+			}
+		})
+	}
+	if calls.Load() != 0 {
+		t.Error("unexpected provider call")
+	}
+
+	// Retiring the scraper and previous admin must take effect on reload.
+	base := srv.currentConfig()
+	next := *base
+	next.Prometheus.Token = ""
+	next.Admin.PreviousToken = ""
+	if err := srv.applyReload(base, &next); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{scrape, previous, ""} {
+		if w := r7SwDo(srv, "GET", "/-/metrics", "", token); w.Code != http.StatusUnauthorized {
+			t.Errorf("retired or missing bearer after reload = %d, want 401", w.Code)
+		}
+	}
+	if w := r7SwDo(srv, "GET", "/-/metrics", "", r7SwAdmin); w.Code != http.StatusOK {
+		t.Errorf("current admin after reload = %d, want 200", w.Code)
+	}
+}

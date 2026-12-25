@@ -1029,6 +1029,11 @@ agentccGateway:
   terminationGracePeriodSeconds: 85
   # -- Existing ConfigMap with the gateway configuration under the key `config.yaml`. Empty: rendered from `config`.
   existingConfigMap: ""
+  metricsToken:
+    # -- Optional existing Secret for a metrics-only bearer token [AGENTCC_METRICS_TOKEN]. Only the gateway reads it. Enable scraping separately with `agentccGateway.config.prometheus.enabled`.
+    existingSecret: ""
+    # -- Key of the metrics token in `existingSecret`.
+    key: AGENTCC_METRICS_TOKEN
   tls:
     # -- Serve native HTTPS on the gateway [AGENTCC_TLS_ENABLED]. Requires existingSecret.
     enabled: false

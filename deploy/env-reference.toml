@@ -2867,6 +2867,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. With the production overlay, set both tokens in the `--env-file` (`deploy/.env.production`); the production Compose helper in deploy/README.md passes both from that file to the backend and gateway. Helm: set it only in the app Secret (`secrets.existingSecret`, or `secrets.extra` when the chart manages the Secret), not in `extraEnv` or `extraEnvFrom`. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
 
     [[part.section.row]]
+    keys = ["AGENTCC_METRICS_TOKEN"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = "Optional bearer token for the gateway's Prometheus endpoint only. Enable `prometheus.enabled` separately and scrape `/-/metrics` or `prometheus.path` on the admin listener. Use a fresh random secret distinct from admin tokens and API keys. Unset keeps `prometheus.token` from the file. An empty value clears it. Admin tokens still work during rotation. In Helm, set `agentccGateway.metricsToken.existingSecret` and, if needed, `agentccGateway.metricsToken.key` (default `AGENTCC_METRICS_TOKEN`)."
+
+    [[part.section.row]]
     keys = ["AGENTCC_ADMIN_LISTEN_ADDR"]
     default = { S = "`127.0.0.1:8081`", D = "`:8081`" }
     setups = ["S", "D"]

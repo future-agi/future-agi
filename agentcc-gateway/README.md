@@ -227,7 +227,7 @@ The Future AGI Helm chart (`deploy/helm/futureagi`) runs the gateway with the re
 </td>
 <td>
 
-- Self-hosted Prometheus metrics at `/-/metrics` or `prometheus.path`, admin token (request, cost, tokens, cache, errors); no hosted scrape endpoint
+- Self-hosted Prometheus metrics at `/-/metrics` or `prometheus.path` with a dedicated scrape token or the admin token (requests, cost, tokens, cache, errors)
 - OpenTelemetry spans (W3C context propagation up + down)
 - Response-header scrubber — strips upstream fingerprints
 - Cost from the bundled LiteLLM pricing database
@@ -998,7 +998,11 @@ One load of the organizations' settings may read `control_plane.org_sync_max_byt
 
 ### 📡 Observability
 
-Prometheus scraping is self-hosted only: enable `prometheus.enabled` and send the admin token to `/-/metrics` (or the configured `prometheus.path`). The hosted gateway exposes no Prometheus scrape endpoint. Duration is measured in milliseconds, and cost counters in microdollars.
+For self-hosted Prometheus scraping, set `prometheus.enabled: true`. Send a GET request to `/-/metrics` or the configured `prometheus.path` on the admin listener (the main port unless `admin.listen_addr` is set). Keep the path outside `/v1`, where API key checks also apply. The hosted gateway exposes no Prometheus scrape endpoint.
+
+Give the scraper its own random token (for example, generate one with `openssl rand -hex 32`). Set it on the gateway as `AGENTCC_METRICS_TOKEN` or `prometheus.token` and have the scraper send `Authorization: Bearer <token>`. This credential grants access only to the scrape endpoint, even on a standalone gateway without admin credentials. Never reuse an admin token or API key. The environment variable overrides the file setting, and an empty value clears it. The current admin token and its previous value during rotation still work. Without either credential the endpoint returns HTTP 401.
+
+Duration is measured in milliseconds, and cost counters in microdollars.
 
 | Signal             | Emitted as                                                                                                                                                                                                                                                   | Default exporter                              | Cardinality safe     |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- | -------------------- |
