@@ -1311,12 +1311,10 @@ class TestProjectListProjectIdsAPI:
         data = get_result(response)
         assert data["projects"] == []
         assert "x" not in data["tags"]
-        assert set(t for t in data["tags"] if isinstance(t, str)) == {"a", "b", "c"}
+        assert {t for t in data["tags"] if isinstance(t, str)} == {"a", "b", "c"}
         # 1 and 1.0 deduplicate, while True stays distinct from 1.
         assert sum(1 for t in data["tags"] if type(t) is bool and t is True) == 1
-        assert (
-            sum(1 for t in data["tags"] if type(t) in (int, float) and t == 1) == 1
-        )
+        assert sum(1 for t in data["tags"] if type(t) in (int, float) and t == 1) == 1
         assert second.id is not None
 
 
