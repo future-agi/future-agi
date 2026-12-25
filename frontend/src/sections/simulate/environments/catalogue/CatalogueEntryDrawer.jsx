@@ -20,11 +20,13 @@ import InterestAction from "./InterestAction";
 import LicenseBadge, { formatBackedTaskCount } from "./LicenseBadge";
 import ReleasePublishingPanel from "./ReleasePublishingPanel";
 import SupportTag from "./SupportTag";
-import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
+import {
+  EVAL_ONLY_TIP,
+  formatCardMetaLine,
+  formatSplitLabel,
+} from "./catalogueParams";
 
 const ENTRY_DRAWER_WIDTH = { xs: "100vw", md: 760 };
-
-const EVAL_ONLY_TIP = "You can test agents here, but not train on it";
 
 const LINK_OUT_SX = {
   ...T13,

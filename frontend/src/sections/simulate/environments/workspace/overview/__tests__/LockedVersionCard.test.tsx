@@ -505,13 +505,13 @@ describe("LockedVersionCard", () => {
     state.server = answer({ lockedVersions: earlierLocks(3) });
     const { rerender } = render(<LockedVersionCard envId="env" />);
     expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(3);
-    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show more/ })).toBeNull();
 
     state.server = answer({ lockedVersions: earlierLocks(5) });
     rerender(<LockedVersionCard envId="env" />);
     expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(3);
     await userEvent.click(
-      screen.getByRole("button", { name: "Show all 5 · 5 still locked" }),
+      screen.getByRole("button", { name: "Show more · 5 still locked" }),
     );
     expect(screen.getAllByText(/^Lock 2026\.10/)).toHaveLength(5);
   });

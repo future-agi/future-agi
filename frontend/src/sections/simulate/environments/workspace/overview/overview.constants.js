@@ -413,8 +413,8 @@ export const LOCK_COPY = {
     `Lock ${label} is kept and its scores stay. If training runs are running on it, they stop, and their attempts still running end Not scored. Each scenario keeps its train and test split.`,
   unlockAction: "Unlock versions",
   earlier: "Earlier locks",
-  showAll: (count, stillLocked) =>
-    `Show all ${count}${stillLocked > 0 ? ` · ${stillLocked} still locked` : ""}`,
+  showMore: (stillLocked) =>
+    `Show more${stillLocked > 0 ? ` · ${stillLocked} still locked` : ""}`,
   showFewer: "Show fewer",
   comparedCounts: (own, ready) =>
     `This environment: Train ${own.train} · Test ${own.test}. Ready environment: Train ${ready.train} · Test ${ready.test}.`,
