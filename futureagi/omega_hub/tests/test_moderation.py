@@ -514,6 +514,37 @@ def test_the_steps_for_a_version_whose_entry_is_not_public(world):
     )
 
 
+def test_the_step_for_an_entry_names_another_block_on_its_files(world):
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    version = Version.objects.select_related("entry").get()
+    entry, publisher = version.entry_id, version.entry.publisher_id
+    _done(world.b, f"{C_PAGE}/suspend")
+    first = "Unsuspend the publisher on the Publishers page"
+    assert _appeal(world.a, "entry", entry) == (
+        "removed",
+        f"{first} and bring back the entries there.",
+    )
+    BlockedDigest.objects.create(digest=version.digest, category="security issue")
+    blocked = (
+        "The files of notes-plugin are on the blocklist for another reason. "
+        "Lift the block if it is wrong, or yank the blocked version after the restore."
+    )
+    assert _appeal(world.a, "entry", entry) == (
+        "removed",
+        f"{first}, then restore the entry on its page. {blocked}",
+    )
+    _done(world.a, f"{C_PAGE}/unsuspend", restoreEntries=True)
+    assert _appeal(world.a, "entry", entry) == (
+        "removed",
+        f"Restore the entry on its page. {blocked}",
+    )
+    assert _appeal(world.a, "publisher", publisher) == (
+        "active",
+        "Restore the entries that the suspension removed, each on its page: "
+        f"notes-plugin. {blocked}",
+    )
+
+
 def test_the_step_for_a_rejected_upload_is_not_refused(world):
     publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
     Submission.objects.update(status="rejected", decided_by=world.maint_b.user)

@@ -129,7 +129,7 @@ func TestKeyAuthGuardsEveryRegisteredRoute(t *testing.T) {
 		}
 	}
 	// The routes that skipped KeyAuth before it failed closed must be in the walk.
-	for _, want := range []string{"POST /v1/connectors/probe/proxy", "POST /mcp", "GET /mcp", "POST /a2a", "POST /v1beta/models/probe", "POST /v1beta/models/probe/probe"} {
+	for _, want := range []string{"POST /v1/connectors/probe/proxy", "POST /mcp", "GET /mcp", "POST /a2a", "POST /v1beta/models/probe", "POST /v1beta/models/probe/probe/sub"} {
 		if !guarded[want] {
 			t.Errorf("route %s was not registered or not checked", want)
 		}

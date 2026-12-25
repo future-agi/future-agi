@@ -76,6 +76,11 @@ settings that turn Sandboxes on are in
 those for Deployments in
 [Provision the dedicated deployments engine](../INSTALLATION.md#provision-the-dedicated-deployments-engine-optional).
 
+On an Omega EE that is connected to Future AGI, sandboxes have no internet access
+until you switch it on.
+[Internet access for sandboxes](../INSTALLATION.md#internet-access-for-sandboxes)
+says how, and what they can reach then.
+
 ## 4. Future AGI's settings
 
 In `.env`, next to the lines of step 1:
