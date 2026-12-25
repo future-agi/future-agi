@@ -1668,3 +1668,89 @@ class TestTraceAnnotationAPI:
         assert response.status_code == status.HTTP_200_OK, response.data
         assert response.data["result"]["success_labels"] == [str(label.id)]
         self._assert_only_own_score_attached(user, span, queue, other_copy_score)
+
+    def test_add_annotations_empty_notes_deletes_span_note(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+
+        first = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 4},
+                "notes": "hello",
+            },
+            format="json",
+        )
+        assert first.status_code == status.HTTP_200_OK, first.data
+
+        cleared = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 4},
+                "notes": "",
+            },
+            format="json",
+        )
+        assert cleared.status_code == status.HTTP_200_OK, cleared.data
+
+        read = auth_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {
+                "observation_span_id": span.id,
+                "annotators": json.dumps([str(user.id)]),
+                "exclude_annotators": "[]",
+            },
+        )
+        assert read.status_code == status.HTTP_200_OK, read.data
+        assert read.data["result"]["notes"] == []
+
+    def test_get_annotation_values_filters_notes_by_annotators(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+        import uuid
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        created = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 5},
+                "notes": "A private note",
+            },
+            format="json",
+        )
+        assert created.status_code == status.HTTP_200_OK, created.data
+
+        other_annotator_id = str(uuid.uuid4())
+        other_read = auth_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {
+                "observation_span_id": span.id,
+                "annotators": json.dumps([other_annotator_id]),
+                "exclude_annotators": "[]",
+            },
+        )
+        assert other_read.status_code == status.HTTP_200_OK, other_read.data
+        assert other_read.data["result"]["notes"] == []
+
+        own_read = auth_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {
+                "observation_span_id": span.id,
+                "annotators": json.dumps([str(user.id)]),
+                "exclude_annotators": "[]",
+            },
+        )
+        assert own_read.status_code == status.HTTP_200_OK, own_read.data
+        assert len(own_read.data["result"]["notes"]) == 1
+        assert own_read.data["result"]["notes"][0]["notes"] == "A private note"
