@@ -792,6 +792,27 @@ def test_a_count_drop_on_falls_short(observe_project):
     assert first["goal"] is not None
 
 
+def test_a_count_a_day_is_set_against_a_day_of_the_30_before(observe_project):
+    # 140 this week and 150 in the 30 days before: 20 a day against 5 a day,
+    # not "5 a week".
+    live(observe_project)
+    broke = topic(observe_project, "Said done, tool failed", lens="short")
+    for owner, now in ((broke, 140), (None, 40)):
+        many(observe_project, owner, now, 0, lens="short")
+        started_at = NOW - timedelta(days=20)
+        many(observe_project, owner, 150, 0, lens="short", started_at=started_at)
+    # The 30 days are held from their first.
+    first_day = NOW - timedelta(days=36, hours=12)
+    fact(observe_project, None, lens="short", started_at=first_day)
+    found = cards(observe_project, lens="short", compare="prev30")
+    card = by_topic(found)[str(broke.id)]
+    assert card["kind"] == "regression"
+    assert card["title"] == "Said done, tool failed: 4×"
+    assert card["tooltip"].startswith(
+        "20 sessions a day this week, against 5 a day in the 30 days before"
+    )
+
+
 # ── The generated set (custom and feel lenses) ──────────────────────────────
 def test_the_custom_lens_generator(observe_project):
     live(

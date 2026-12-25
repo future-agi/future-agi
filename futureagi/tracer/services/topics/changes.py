@@ -937,6 +937,10 @@ def _cards_body(
     compared = context["compare"]
     agg_measure = context["agg_measure"]
     this_period, period_before = _period_words(window, compared)
+    # After a figure a day: the 30 days before a week give one a day too, not
+    # "a week in the 30 days before".
+    longer = analytics.count_scale(compared) != 1
+    day_before = "a day in the 30 days before" if longer else period_before
     by_id = {row["id"]: row for row in rows}
     topics = {
         str(t.id): t for t in Topic.objects.filter(project=project, id__in=list(by_id))
@@ -1103,7 +1107,7 @@ def _cards_body(
                 title=f"{name}: {ratio:.1f}×".replace(".0×", "×"),
                 tooltip=(
                     f"{fmt(per, measures.COUNT)} {words['many']} a day {this_period}, "
-                    f"against {fmt(prev_per, measures.COUNT)} {period_before}"
+                    f"against {fmt(prev_per, measures.COUNT)} {day_before}"
                     f"{meanwhile}."
                 ),
                 value={
