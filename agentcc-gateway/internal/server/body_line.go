@@ -1,14 +1,23 @@
 package server
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// unreadBody is a body that could not be read. Its handler gets the same error, and
+// never the part that came: that could be a valid body.
+type unreadBody struct {
+	io.Closer
+	err error
+}
+
+func (b *unreadBody) Read([]byte) (int, error) { return 0, b.err }
 
 // newBodyLine is the line of server.max_waiting_bodies, nil when that is off. One
 // CPU stays free of large bodies, for the checks of all other calls.
@@ -22,9 +31,10 @@ func newBodyLine(cfg config.ServerConfig) *middleware.BodyLine {
 }
 
 // waitToDecode reads the body of a model call and holds it until its turn in line
-// comes. It goes in front of everything that decodes such a body, and behind
-// KeyAuth and MaxInFlightBodyBytes: a caller without a valid key takes no turn,
-// and a body has its room before it is read. A nil line lets every body through.
+// comes. It goes in front of the metadata checks and the handlers, which decode it,
+// and behind KeyAuth and MaxInFlightBodyBytes: a caller without a valid key takes no
+// turn, and a body has its room before it is read. A nil line lets every body
+// through. What a handler or a check refuses without the line, it refuses with it.
 func waitToDecode(line *middleware.BodyLine, maxBodySize int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if line == nil {
@@ -35,10 +45,15 @@ func waitToDecode(line *middleware.BodyLine, maxBodySize int64) func(http.Handle
 				next.ServeHTTP(w, r)
 				return
 			}
+			if headerMetadataError(r, make(map[string]struct{})) != nil {
+				next.ServeHTTP(w, r)
+				return
+			}
 			limit := bodyReadLimit(maxBodySize)
 			raw, err := peekBody(r, limit)
 			if err != nil {
-				models.WriteError(w, bodyReadRefusal(err, "invalid_request", "failed to read request body"))
+				r.Body = &unreadBody{Closer: r.Body, err: err}
+				next.ServeHTTP(w, r)
 				return
 			}
 			r.Body.Close()

@@ -3,9 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -291,34 +294,96 @@ func TestBodyLineCallerThatHangsUp(t *testing.T) {
 
 // A gateway that stops serves the bodies that wait.
 func TestBodyLineShutdown(t *testing.T) {
-	server, _, leave, ended := lineBehindABudget(t, 1<<20, 8)
-	var call sync.WaitGroup
-	call.Go(func() {
-		resp, err := server.Client().Post(server.URL+"/v1/chat/completions", "application/json", strings.NewReader(lineText))
+	oneAtATime(t)
+	srv := newHeldBodyServer(t, "http://127.0.0.1:1", nil)
+	srv.bodyLine.Wait = time.Minute
+	leave := takeTheTurn(t, srv)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.httpServer.Serve(ln) }()
+	answer := make(chan int, 1)
+	go func() {
+		req := heldBodyRequest("/v1/chat/completions", heldBodyKey, strings.NewReader(`{"messages":["`+lineText+`"]}`))
+		req.RequestURI, req.URL.Scheme, req.URL.Host = "", "http", ln.Addr().String()
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Errorf("the call that waited: %v", err)
+			answer <- 0
 			return
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Errorf("the call that waited = %d, want 200", resp.StatusCode)
+		answer <- resp.StatusCode
+	}()
+	for came := false; !came; time.Sleep(time.Millisecond) {
+		srv.inFlightMu.Lock()
+		came = srv.inFlight == 1
+		srv.inFlightMu.Unlock()
+		if t.Context().Err() != nil {
+			t.Fatal("the call never came")
 		}
-	})
-	time.Sleep(100 * time.Millisecond)
+	}
 	stopped := make(chan error, 1)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		stopped <- server.Config.Shutdown(ctx)
+		stopped <- srv.Shutdown(ctx)
 	}()
 	select {
-	case code := <-ended:
+	case code := <-answer:
 		t.Fatalf("the stop ended the call with %d", code)
 	case <-time.After(100 * time.Millisecond):
 	}
 	leave()
-	call.Wait()
+	if code := <-answer; code != http.StatusBadRequest {
+		t.Errorf("the call that waited = %d, want 400 for its missing model", code)
+	}
 	if err := <-stopped; err != nil {
 		t.Errorf("shutdown: %v", err)
+	}
+}
+
+type brokenBody struct{ sent bool }
+
+func (b *brokenBody) Read(p []byte) (int, error) {
+	if b.sent {
+		return 0, io.ErrUnexpectedEOF
+	}
+	b.sent = true
+	return copy(p, `{"model":"gpt-5.5"}`), nil
+}
+
+// What is refused without the line is refused with it, in the same words and
+// without a wait: a body that could not be read, and a bad metadata header.
+func TestBodyLineRefusalsStay(t *testing.T) {
+	oneAtATime(t)
+	off := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) { cfg.Server.MaxWaitingBodies = 0 })
+	on := newHeldBodyServer(t, "http://127.0.0.1:1", nil)
+	on.bodyLine.Wait = 50 * time.Millisecond
+	takeTheTurn(t, on)
+	requestID := regexp.MustCompile(`"request_id":"[^"]*"`)
+	send := func(srv *Server, path, contentType, metadata string, body io.Reader) string {
+		req := heldBodyRequest(path, heldBodyKey, body)
+		req.Header.Set("Content-Type", contentType)
+		if metadata != "" {
+			req.Header.Set("x-agentcc-metadata", metadata)
+		}
+		rr := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rr, req)
+		return fmt.Sprintln(rr.Code, requestID.ReplaceAllString(rr.Body.String(), ""))
+	}
+	longKey := `{"` + strings.Repeat("k", 5000) + `":"v"}`
+	for path := range lineRoutes {
+		for _, contentType := range []string{"application/json", "text/plain", ""} {
+			want, got := send(off, path, contentType, "", &brokenBody{}), send(on, path, contentType, "", &brokenBody{})
+			if got != want || !strings.HasPrefix(want, "400") {
+				t.Errorf("%s, content type %q, unread body = %s, want %s", path, contentType, got, want)
+			}
+		}
+		want, got := send(off, path, "application/json", longKey, strings.NewReader(lineText)), send(on, path, "application/json", longKey, strings.NewReader(lineText))
+		if got != want || !strings.HasPrefix(want, "400") || !strings.Contains(want, "metadata") {
+			t.Errorf("%s, bad metadata header = %s, want %s", path, got, want)
+		}
 	}
 }

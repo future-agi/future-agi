@@ -164,6 +164,60 @@ func TestBodyLineAPauseSavesNoTurns(t *testing.T) {
 	})
 }
 
+// A body that keeps the others waiting for long costs its time and not only its size:
+// a tenant with slow small bodies does not take the turns of one with large ones.
+func TestBodyLineSlowBodiesCostTheirTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newLineCaller(t, 1, 100)
+		c.send(t.Context(), "a0", largeBody)
+		for i := 1; i <= 8; i++ {
+			c.send(t.Context(), fmt.Sprint("a", i), largeBody)
+		}
+		for i := 1; i <= 4; i++ {
+			c.send(t.Context(), fmt.Sprint("b", i), 1<<20)
+		}
+		for i := 0; len(c.turns) < 9; i++ {
+			if c.turns[i][0] == 'a' {
+				time.Sleep(c.line.Hold)
+				synctest.Wait()
+			} else {
+				c.done(c.turns[i])
+			}
+		}
+		if got := strings.Join(c.turns[:6], " "); got != "a0 b1 b2 b3 b4 a1" {
+			t.Errorf("turns = %q, want those of b after the first slow body of a", got)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		c.empty()
+	})
+}
+
+// The line remembers a tenant that left while it is ahead of the others, and
+// forgets it as soon as they have caught up, also when the line is never empty.
+func TestBodyLineForgetsTenants(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newLineCaller(t, 2, 8)
+		c.line.Hold = time.Hour
+		c.send(t.Context(), "z0", largeBody)
+		for i := range 500 {
+			name := fmt.Sprint("a", i)
+			c.send(context.WithValue(t.Context(), keyIdentityContextKey{}, auth.Identity{OrgID: name}), name, largeBody)
+			c.done(name)
+		}
+		if n := len(c.line.tenants); n != 501 {
+			t.Errorf("%d tenants, want the one that is here and 500 that are ahead of it", n)
+		}
+		c.send(t.Context(), "z1", 1<<20)
+		c.done("z1")
+		if n := len(c.line.tenants); n != 1 {
+			t.Errorf("%d tenants, want only the one that is here", n)
+		}
+		c.done("z0")
+		c.empty()
+	})
+}
+
 // One tenant fills the line. Each other one gets a place in it, up to its share,
 // and the newest body of the first one goes, with an answer to send it again.
 func TestBodyLineFullLineMakesRoom(t *testing.T) {
@@ -228,6 +282,38 @@ func TestBodyLineBackendKeepsHalf(t *testing.T) {
 		}
 		c.check("a0", "k8 k7 k6 k5 f1 g1")
 		for i := 0; i < len(c.turns); i++ {
+			c.done(c.turns[i])
+		}
+		c.empty()
+	})
+}
+
+// Beside four customers the backend gets every second turn, not every fifth.
+func TestBodyLineBackendGetsHalfOfTheTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newLineCaller(t, 1, 100)
+		backend := context.WithValue(t.Context(), keyIdentityContextKey{}, auth.Identity{KeyID: "k", Internal: true, FromConfig: true})
+		c.send(t.Context(), "z0", largeBody)
+		for i := range 20 {
+			c.send(backend, fmt.Sprint("k", i), 100<<10)
+			for _, org := range []string{"a", "b", "c", "d"} {
+				c.send(t.Context(), fmt.Sprint(org, i), 100<<10)
+			}
+		}
+		c.done("z0")
+		for i := 1; i <= 32; i++ {
+			c.done(c.turns[i])
+		}
+		ofBackend := 0
+		for _, name := range c.turns[1:33] {
+			if name[0] == 'k' {
+				ofBackend++
+			}
+		}
+		if ofBackend < 14 || ofBackend > 18 {
+			t.Errorf("the backend had %d of 32 turns, want about half: %v", ofBackend, c.turns)
+		}
+		for i := 33; i < len(c.turns); i++ {
 			c.done(c.turns[i])
 		}
 		c.empty()

@@ -11,15 +11,21 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// maxSmallBody is the size up to which a body never waits for its turn.
-const maxSmallBody = 16 << 10
+const (
+	// maxSmallBody is the size up to which a body never waits for its turn.
+	maxSmallBody = 16 << 10
+	// bytesPerSecond turns the time of a turn into a cost: one that took longer than
+	// its body is large costs its time.
+	bytesPerSecond = 32 << 20
+)
 
 // BodyLine lets a few large request bodies be decoded at once and the others wait
-// for their turn. Decoding is work for the CPU: many bodies at once are all slow,
-// and the short checks of every other call wait behind them.
+// for their turn. Decoding is work for the CPU, and so the short checks that every
+// call needs stay fast.
 //
-// The next turn goes to the tenant whose bodies cost least so far, so one with
-// many or large bodies does not keep the others waiting. A tenant that comes back
+// The next turn goes to the tenant whose bodies cost least so far, by their size or
+// by the time they took, so one with many, large or slow bodies does not keep the
+// others waiting. A tenant that comes back
 // after a pause starts at the least cost of those that are there: a pause saves
 // no turns. When maxWaiting bodies wait, a new one takes the place of the newest
 // body of the tenant that has the most there, if its own has at least two fewer.
@@ -74,7 +80,8 @@ func (l *BodyLine) Enter(w http.ResponseWriter, r *http.Request, body []byte) (c
 		return ctx, func() {}, true
 	}
 	key, _, backend := inFlightTenant(r)
-	if !l.wait(ctx, key, backend, bodyCost(body)) {
+	cost := bodyCost(body)
+	if !l.wait(ctx, key, backend, cost) {
 		if ctx.Err() != nil {
 			writeGateError(w, r, models.ErrEndedBeforeCall(ctx))
 			return ctx, nil, false
@@ -88,7 +95,10 @@ func (l *BodyLine) Enter(w http.ResponseWriter, r *http.Request, body []byte) (c
 		})
 		return ctx, nil, false
 	}
-	giveBack := sync.OnceFunc(func() { l.giveBack(key) })
+	start := time.Now()
+	giveBack := sync.OnceFunc(func() {
+		l.giveBack(key, int64(time.Since(start).Seconds()*bytesPerSecond)-cost)
+	})
 	hold := time.AfterFunc(l.Hold, giveBack)
 	leave = func() {
 		hold.Stop()
@@ -97,7 +107,7 @@ func (l *BodyLine) Enter(w http.ResponseWriter, r *http.Request, body []byte) (c
 	return models.WithBodyLine(ctx, leave), leave, true
 }
 
-// bodyCost is the work that decoding body is expected to be.
+// bodyCost is the work that decoding body is expected to be, in bytes.
 func bodyCost(body []byte) int64 { return int64(len(body)) }
 
 // wait reports whether a body of the tenant got its turn. A patient body waits
@@ -230,15 +240,34 @@ func (l *BodyLine) remove(i int) *lineBody {
 func (l *BodyLine) call(b *lineBody) {
 	l.taken++
 	l.last = b.tenant
-	b.tenant.cost += b.cost
+	b.tenant.cost += b.cost / l.share(b.tenant)
 	close(b.called)
 }
 
-func (l *BodyLine) giveBack(key string) {
+// share is how many times the turns of another tenant t gets. The backend's own key
+// carries the calls of many customers, so it gets as many as all others together.
+func (l *BodyLine) share(t *lineTenant) int64 {
+	if !t.backend {
+		return 1
+	}
+	others := int64(0)
+	for _, o := range l.tenants {
+		if o != t && o.bodies > 0 {
+			others++
+		}
+	}
+	return max(others, 1)
+}
+
+// giveBack ends the turn of a body of the tenant. more is what it cost past what was
+// expected.
+func (l *BodyLine) giveBack(key string, more int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.taken--
-	l.tenants[key].bodies--
+	t := l.tenants[key]
+	t.bodies--
+	t.cost += max(more, 0) / l.share(t)
 	for l.taken < l.places && len(l.waiting) > 0 {
 		l.call(l.remove(l.next()))
 	}

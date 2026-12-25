@@ -153,14 +153,9 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			keys := make(map[string]struct{})
 
-			if headerMeta := r.Header.Get("x-agentcc-metadata"); headerMeta != "" {
-				var parsed map[string]json.RawMessage
-				if err := json.Unmarshal([]byte(headerMeta), &parsed); err == nil && parsed != nil {
-					if apiErr := validateCallerMetadataMap(parsed, keys); apiErr != nil {
-						models.WriteError(w, apiErr)
-						return
-					}
-				}
+			if apiErr := headerMetadataError(r, keys); apiErr != nil {
+				models.WriteError(w, apiErr)
+				return
 			}
 
 			if r.Method == http.MethodPost && r.Body != nil && shouldInspectMetadataBody(r.URL.Path, r.Header.Get("Content-Type")) {
@@ -186,6 +181,20 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// headerMetadataError is the refusal of the x-agentcc-metadata header of r, if any.
+// It adds the header's keys to keys.
+func headerMetadataError(r *http.Request, keys map[string]struct{}) *models.APIError {
+	headerMeta := r.Header.Get("x-agentcc-metadata")
+	if headerMeta == "" {
+		return nil
+	}
+	var parsed map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(headerMeta), &parsed); err != nil || parsed == nil {
+		return nil
+	}
+	return validateCallerMetadataMap(parsed, keys)
 }
 
 // bodyReadLimit is the most of a body that is read in front of its handler.
