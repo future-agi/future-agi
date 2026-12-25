@@ -11,5 +11,5 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 // AddsParts reports whether a chat client's request goes out with more than it did
 // before: its schema, which was left out (server/added_parts.go).
 func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
-	return models.CohereAnswerSchema(req) != nil
+	return req.TranslatedFrom == "" && models.CohereAnswerSchema(req) != nil
 }

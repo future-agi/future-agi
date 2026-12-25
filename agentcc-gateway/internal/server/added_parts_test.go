@@ -142,7 +142,7 @@ func TestARefusedSchemaDoesNotFailTheRequest(t *testing.T) {
 				}
 				// The next question does not ask with a schema first.
 				postCachedBridge(t, srv, path, strings.Replace(body, "where?", "and now?", 1))
-				if again := upstream.sent(); tc.name != "cohere" && len(again) != 1 {
+				if again := upstream.sent(); len(again) != 1 {
 					t.Errorf("%d calls for the next question", len(again))
 				}
 			})
