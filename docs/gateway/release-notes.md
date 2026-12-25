@@ -1279,16 +1279,23 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 - A `json_schema` with `additionalProperties`, `$ref`, `const` or a list of types
   was refused by Gemini. The gateway now sends such a schema in
   `responseJsonSchema`. A schema that worked before is sent as before.
-- A request of a Messages or Gemini client that was answered before is not refused
-  for its schema now. The schema is sent to a model that the model database knows
-  to take one. For any other model, for one where the organization switched
+- What the gateway adds to a request is not the reason that it fails. When a
+  provider refuses a request with such a schema (status 400, 404, 406, 413, 415 or
+  422), the same attempt is made once more in the form in which the gateway sent it
+  before. The client gets the answer or the error of that second call, and the
+  answer names `response_schema_unsupported` in `x-agentcc-translation-drops`. The two calls
+  are one attempt in the log, with one hold and one charge. A model that refused a
+  schema and answered without it is asked without it for an hour, for that schema.
+- To save such calls, the schema of a Messages or Gemini client is left out and named
+  at once where the provider's pages say that it is not taken: for a model that the
+  model database does not know to take one (other than a Gemini client's
+  `responseSchema`, which was always sent), for one where the organization switched
   Response Schema off, for a schema that is not an object at the top (except to
-  Gemini), and for one with something that Claude refuses, such as `minimum`
-  or a definition that uses itself, the request goes out as before and the answer
-  names `response_schema_unsupported` or `json_schema`. Amazon Nova and the Claude
-  models before 4.5 take no schema, whatever a model catalog says of them. Bedrock
-  takes no `maxLength` and at most 12 optional fields, Anthropic 24. For a model
-  of your own that takes schemas, switch Response Schema on in the Model Database.
+  Gemini), beside tools where a provider takes one or the other, and for one with
+  something that Claude refuses, such as `minimum`. For a model of your own that
+  takes schemas, switch Response Schema on in the Model Database.
+- A fallback model gets the schema when it takes one, also when the first model did
+  not, and the other way round.
 - Claude wants every object closed. The gateway adds `additionalProperties: false`
   to the schema of a Gemini client where it is missing.
 - Neither API has a mark for OpenAI's strict rules, so the schema goes to OpenAI
@@ -1299,8 +1306,8 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 - The checks on a request look at a Gemini client's schema as it was sent.
 - Cohere: an answer in plain JSON mode that the response cache holds from before
   the update is served until it expires.
-- The schema counts as input tokens, also in the hold for a managed price. One
-  that is left out does not count.
+- The schema counts as input tokens. The hold for a managed price counts it also when
+  it is left out later; the charge is for what the provider was sent.
 - The answer to a Messages client whose request is translated for another provider
   now also names the request fields that have no place there, for example
   `service_tier_unsupported`, `container_unsupported` or `mcp_servers_unsupported`.

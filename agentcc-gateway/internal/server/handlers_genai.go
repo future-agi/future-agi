@@ -796,7 +796,7 @@ func applyGenAIStreamUsageWithEstimate(rc *models.RequestContext, usage *genaifm
 	metered := usage.UsageEvidence()
 	if metered == nil && outputChars > 0 {
 		if rc.Request != nil {
-			metered = billing.EstimateUsage(rc.Request, outputChars)
+			metered = billing.EstimateUsage(rc.SentRequest(), outputChars)
 		} else {
 			completion := (outputChars + 3) / 4
 			metered = models.NewUsage(nil, &completion)
