@@ -32,7 +32,11 @@ def test_resolve_queue_item_enforces_queue_role_status_and_archive():
     org = Organization.objects.create(name="Scores Queue Role Org")
     ws = Workspace.objects.create(name="WS", organization=org, is_default=True)
     project = Project.no_workspace_objects.create(
-        name="Observe Proj", organization=org, workspace=ws, trace_type="observe"
+        name="Observe Proj",
+        organization=org,
+        workspace=ws,
+        model_type="GenerativeLLM",
+        trace_type="observe",
     )
     owner = User.objects.create_user(
         email="sq-owner@example.com",
