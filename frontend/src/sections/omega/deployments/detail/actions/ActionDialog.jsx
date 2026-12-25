@@ -10,6 +10,7 @@ import { useSnackbar } from "notistack";
 import { ClosableDialog } from "src/components/custom-dialog";
 
 import { deleteFailureOf } from "../../lib/holdState";
+import { runsWhileStopped } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
 
 import ActionError from "./ActionError";
@@ -42,7 +43,8 @@ function describe(kind, deployment) {
         color: "primary",
       };
     case "resume": {
-      const lifted = isHostOnly(deployment)
+      const lifted =
+        isHostOnly(deployment) && runsWhileStopped(deployment)
         ? `The stop is lifted: the schedules of ${name} run again and it can be changed.`
         : `The stop is lifted and ${name} answers calls again.`;
       return {

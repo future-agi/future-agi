@@ -93,7 +93,12 @@ export default function RequestVolumeStrip({ filters, now }) {
     refetch,
   } = useRequestVolume(
     filters,
-    { start: range.start, end: range.end, granularity: range.granularity },
+    {
+      start: range.start,
+      end: range.end,
+      granularity: range.granularity,
+      openEnd: range.openEnd,
+    },
     {
       meta: { errorHandled: true },
       enabled: !waiting && !none,
@@ -209,6 +214,10 @@ export default function RequestVolumeStrip({ filters, now }) {
   );
 
   const readError = error ?? oldest.error;
+  // The API refuses a window with too many bars, and would refuse it again.
+  const windowTooLong =
+    readError?.statusCode === 400 &&
+    /choose a shorter window/i.test(readError.message);
   let body;
   if (none) {
     body = (
@@ -220,8 +229,8 @@ export default function RequestVolumeStrip({ filters, now }) {
     body = <Skeleton variant="rounded" height={CHART_HEIGHT} />;
   } else if ((isError || oldest.isError) && !displayed) {
     body = (
-      <Alert severity="error" action={retryButton}>
-        {readError?.code === READ_TIMEOUT_CODE
+      <Alert severity="error" action={windowTooLong ? null : retryButton}>
+        {windowTooLong || readError?.code === READ_TIMEOUT_CODE
           ? readError.message
           : "Request volume could not be loaded."}
       </Alert>

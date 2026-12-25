@@ -1,4 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -35,8 +41,8 @@ afterEach(() => {
 });
 
 /** The review of a new version of a deployment with a maximum of 3, `max` typed. */
-async function review(max, { create, scale } = {}) {
-  const detail = detailView({
+async function reviewAnd(max, { create, scale } = {}) {
+  let detail = detailView({
     redeploy: { keepEnv: true },
     scale: { min: 1, max: 3, generation: 1 },
     ...(scale === undefined ? {} : { scale }),
@@ -45,7 +51,7 @@ async function review(max, { create, scale } = {}) {
     get: vi.fn(async () => detail),
     ...(create ? { create } : {}),
   });
-  renderDeployments(<DeploymentNewPage />, {
+  const { queryClient } = renderDeployments(<DeploymentNewPage />, {
     api,
     route: `/dashboard/deployments/new?deployment=${ID}`,
   });
@@ -58,8 +64,15 @@ async function review(max, { create, scale } = {}) {
     });
   await userEvent.click(screen.getByTestId("wizard-continue"));
   await screen.findByTestId("deploy-review");
-  return api;
+  return {
+    api,
+    set: (over) => {
+      detail = detailView({ redeploy: { keepEnv: true }, ...over });
+      return act(() => queryClient.refetchQueries());
+    },
+  };
 }
+const review = async (...asked) => (await reviewAnd(...asked)).api;
 const deploy = () => userEvent.click(screen.getByTestId("deploy-submit"));
 const question = () => screen.findByRole("dialog");
 const press = async (name) =>
@@ -119,6 +132,16 @@ describe("a new version with a lower maximum of replicas", () => {
     const keys = api.create.mock.calls.map(([, o]) => o.idempotencyKey);
     expect(new Set(keys).size).toBe(1);
   }, 40000);
+
+  it("asks by the maximum of now when somebody raised it after the review opened", async () => {
+    const { api, set } = await reviewAnd(4);
+    await set({ scale: { min: 1, max: 10, generation: 2 } });
+    await deploy();
+    expect(await question()).toHaveTextContent(
+      "Lower the maximum of greeter to 4 replicas?",
+    );
+    expect(api.create).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["the maximum stays", undefined, undefined],
