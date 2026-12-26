@@ -7,6 +7,29 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Gateway logs can be deleted by the days you enter
+
+- "Request log retention (days)" in the gateway settings could be saved before, but up to
+  1.68.2 nothing was deleted by it. From this release on, a nightly job deletes gateway
+  logs that are older than these days. Deleted logs cannot be brought back. Spend totals
+  are kept.
+- A number that was entered before the update deletes nothing by itself. The settings
+  page says so beside it, with the date of the oldest log.
+- A number that is saved after the update counts from the next night on. The page asks
+  first when that deletes logs.
+- Restoring an older version of the settings never starts a deletion. On a self-hosted
+  install only this number deletes gateway logs, not the log storage mode.
+
+Proof: `test_an_old_value_deletes_nothing_until_it_is_saved_again`,
+`test_saving_something_else_does_not_count`,
+`test_a_value_that_is_entered_after_the_update_counts_at_once`,
+`test_an_older_version_that_is_restored_starts_no_deletion`.
+
+**Who notices:** owners who entered a number of days before the update. **What to do:**
+to start, tick "When I save, start deleting logs older than … days" beside the number and
+save, or send `privacy.retention.request_log_days` once more through the API. To keep all
+logs, do nothing or clear the field.
+
 ### A changed gateway key takes effect on every gateway
 
 - Where several gateways, or one with Redis, serve an install, a gateway leaves a copy

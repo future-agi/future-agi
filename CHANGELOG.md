@@ -28,14 +28,6 @@
 - **integrations:** Creating an integration connection now takes its organization only from the request's validated organization and workspace, never from the user's profile organization, and refuses a workspace outside that organization. Under normal sign-in the request organization is already set, so connections are created as before.
 - **annotations:** Listing an organization's members, and choosing or acting as an annotation queue member or workspace admin, now require an active membership of that organization. A workspace membership on its own is no longer enough, so people whose organization membership is inactive, removed or missing can no longer list its members or be added to its queues, and the annotator picker no longer offers them.
 
-### Gateway logs: a nightly job can delete old ones
-
-"Request log retention (days)" (AI Gateway, Gateway settings) could be saved before, but up to 1.68.2 nothing was deleted by it. From this release on, a nightly job deletes gateway logs that are older than these days. Deleted logs cannot be brought back. Spend totals are kept.
-
-**A value that was entered before the update deletes nothing by itself.** The settings page says so beside it. To start, tick "When I save, start deleting logs older than … days" there and save, or send the value once more through the API (`privacy.retention.request_log_days`). A value that is entered after the update counts at once; the page asks first when that deletes logs.
-
-Restoring an older version of the settings never starts a deletion. On a self-hosted install only this value deletes gateway logs, not the log storage mode.
-
 ### Epoch result labels during a rolling update
 
 Epoch now labels results with no held-back cases “Proven on the targets only” instead of “Limited validation” ([#4248](https://github.com/future-agi/future-agi/pull/4248)). Until the page and backend both use the new version, you may see one of two differences:
