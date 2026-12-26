@@ -165,8 +165,7 @@ func (p *Processor) callerRejection(ctx context.Context) auth.DelegationRejectio
 		if p.keyCheck == nil || p.keyCheck.keys == nil {
 			return auth.DelegationUnavailable
 		}
-		k := p.keyCheck.keys.Get(keyID)
-		if k == nil || !k.IsActive() || p.keyCheck.keys.Identity(k).OrgID != orgID {
+		if !p.keyCheck.keys.IsActiveForOrg(keyID, orgID) {
 			return auth.DelegationRejection("key_revoked")
 		}
 		return ""
