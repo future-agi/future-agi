@@ -85,6 +85,7 @@ describe("TaskUsageTab pagination window pinning and page clamping", () => {
     );
 
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    await screen.findByText(/60 total runs/i);
     const initialLogCall = mocks.get.mock.calls.find(
       ([, options]) => options.params.include_summary === false,
     );
@@ -136,6 +137,7 @@ describe("TaskUsageTab pagination window pinning and page clamping", () => {
     );
 
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    await screen.findByText(/10 total runs/i);
     fireEvent.click(screen.getByRole("button", { name: "Next Page" }));
 
     await waitFor(() =>
