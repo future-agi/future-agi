@@ -720,23 +720,38 @@ def _extract_title(explanation: str) -> str:
     return first_line[:200] if first_line else text[:200]
 
 
+# What an evaluator without a rationale says: the answer it picked, and how sure
+# it was (ee.evals.llm.jev_evaluator, ``_reason``).
+_BARE_ANSWER = re.compile(r'^\w+ chose "(.+)" \(probability [\d.]+\)$')
+
+
+def _plain_title(eval_name: str, reasoning: str) -> str:
+    """The title of an eval's issue without a model to write one: the first
+    sentence of the reason, or, where the reason is the answer alone, the eval's
+    name with it ("Refunds: handled right · No")."""
+    answer = _BARE_ANSWER.match(reasoning.strip())
+    if answer is None or not eval_name:
+        return _extract_title(reasoning)
+    return f"{eval_name[:180]} · {answer.group(1)}"[:200]
+
+
 def _eval_cluster_meta(eval_name: str, reasoning: str) -> EvalClusterMeta:
     """Title + fix_layer + severity for an eval cluster via the cheap-LLM
     EE helper, with deterministic fallback.
 
-    EE absent (OSS) or any LLM failure → first-sentence title, null
+    EE absent (OSS) or any LLM failure → ``_plain_title``, null
     fix_layer, null severity (caller defaults priority). Each field
     degrades independently; metadata is best-effort and must never break
     cluster creation.
     """
     from tracer.ee_boundary import generate_eval_cluster_meta
 
-    fallback = EvalClusterMeta(title=_extract_title(reasoning))
+    plain = _plain_title(eval_name, reasoning)
     meta = generate_eval_cluster_meta(eval_name, reasoning)
     if not meta:
-        return fallback
+        return EvalClusterMeta(title=plain)
     return EvalClusterMeta(
-        title=meta.title or _extract_title(reasoning),
+        title=meta.title or plain,
         fix_layer=meta.fix_layer,
         severity=meta.severity,
     )
