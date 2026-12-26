@@ -1496,13 +1496,16 @@ wait, and some get this 503.
   CPUs. They share the turns with the large request bodies, and organizations take
   turns. The gateway refuses no answer because others wait. The wait counts toward the
   time limit of the call, as the work on the answer does.
+- Within one organization, a small body or answer no longer waits for all the larger
+  ones that came before it.
 - Streamed answers do not wait. `server.max_waiting_bodies` does not change this.
 
 Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,
 `TestNoPlaceIsHeldWhileTheGatewayWaits`,
 `TestAnAnswerIsCountedWhenItsCallerLeavesTheLine`,
 `TestTenantsTakeTurnsWithTheirAnswers`,
-`TestAnswersWaitWithoutALimit`.
+`TestAnswersWaitWithoutALimit`,
+`TestASmallOneGoesBeforeOlderLargeOnes`.
 
 **Who notices:** nobody has to change anything.
 **What to do:** nothing.
