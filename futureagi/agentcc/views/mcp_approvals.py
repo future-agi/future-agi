@@ -16,6 +16,7 @@ from agentcc.serializers.mcp_approvals import (
     MCPApprovalResultSerializer,
     MCPApprovalSerializer,
 )
+from agentcc.services.approval_store import approval_store
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.mcp_approval_audit import project_approval, reconcile_organization
 from agentcc.services.mcp_approval_client import (
@@ -43,6 +44,10 @@ APPROVALS_UNAVAILABLE_MESSAGES = {
     MCPApprovalsDisabled: "Approvals aren't available here: MCP is off on this deployment's gateway, or the gateway is older than approvals. If you run this deployment, turn MCP on in the gateway's configuration file (mcp.enabled: true, with its state keys), update the gateway if it is older, and restart it. Approval state could not be refreshed. Decisions are disabled until Refresh succeeds.",
     MCPApprovalsUnavailable: "Approvals need Redis, and this deployment's gateway has no working Redis connection. If you run this deployment, give the gateway process its Redis connection (AGENTCC_REDIS_ADDRESS, and AGENTCC_REDIS_PASSWORD if your Redis needs one), then restart the gateway. Approval state could not be refreshed. Decisions are disabled until Refresh succeeds.",
 }
+
+# The same answer of a gateway that was started without any Redis: it needs one
+# of its own, and that one then holds more than approvals.
+NO_STORE_UNAVAILABLE_MESSAGE = "Approvals need Redis, and this deployment's gateway has none. If you run this deployment, give the gateway a Redis of its own that saves to disk (AGENTCC_REDIS_ADDRESS and AGENTCC_REDIS_PASSWORD). The gateway then keeps uploaded files in it too. Files from before are not copied, so download the ones you still need first."
 
 # The gateway's own refusals of an approve, said as the console says its own.
 GATEWAY_APPROVE_REFUSALS = {
@@ -106,6 +111,8 @@ class ApprovalView(APIView):
         # Say why first, so the router's 404 never reads as a missing approval.
         for kind, message in APPROVALS_UNAVAILABLE_MESSAGES.items():
             if isinstance(exc, kind):
+                if kind is MCPApprovalsUnavailable and approval_store() is False:
+                    message = NO_STORE_UNAVAILABLE_MESSAGE
                 return Response({"message": message}, status=exc.status_code)
         if isinstance(exc, MCPApprovalRefused):
             refusal_message = GATEWAY_APPROVE_REFUSALS.get(exc.reason, NOT_SHOWN)
