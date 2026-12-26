@@ -7,28 +7,25 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
-### The gateway takes calls only when keys and settings are both there
+### The results of a large batch are read in small steps
 
-- While a gateway starts, an organization's key is answered 503 `gateway_starting`
-  with `Retry-After` until the settings of the organization have arrived too, on every
-  route that takes a key. Before, a model call could get 404 `model_not_found` or 403
-  for a moment.
-- The same holds for an organization whose settings the gateway could not read, and on a
-  running gateway for an organization that is new to it: its first call asks for the
-  settings at once, and waits a few seconds at most as a rule.
-- An organization without any settings is served as before. A running gateway that loses
-  the control plane goes on with the settings it has.
-- A key that the control plane creates at this gateway works at once, as before.
+- The results of a finished batch came from Redis in one call. With large results that
+  call could take long or fail. Now the gateway reads the results in small steps, with
+  and without an `Idempotency-Key`.
+- A gateway that already reads many large batches can answer 503
+  `batch_state_unavailable` with `Retry-After`. The batch and its results stay as they
+  are.
+- A cancel of a batch that still runs does not wait for such reads.
 
-Proof: `TestAKeyIsTakenOnlyWithItsOrganizationsSettings`, `TestSettingsKnown`,
-`TestThePeriodicSyncWaitsForBothLists`,
-`TestAnOrganizationNewToARunningGatewayWaitsForItsSettings`,
-`TestAWaitingCallBringsTheNextLoadForward`.
+**Who notices:** callers that read finished batches with large results, on a gateway
+with Redis.
 
-**Who notices:** callers of an install that starts again, for example after an update.
-**What to do:** nothing with a client that follows `Retry-After`. If one organization
-goes on getting `gateway_starting`, look in the gateway's log: it names an organization
-whose settings it could not read.
+**What to do:** after the `503`, wait for the time in `Retry-After` and ask again.
+
+Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps`,
+`TestABatchReadWithoutAPlaceTellsWhenToAskAgain`,
+`TestACancelNeedsNoPlaceAmongTheLargeReads`,
+`TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
 
 ### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
@@ -97,8 +94,7 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
   before.
 - An Owner or Admin changes the limit through the key's `metadata`
   (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
-  does not name it keeps it. A member cannot change it. The number is a whole one up to
-  1000000000. More than that in a request that makes a key is taken as 1000000000.
+  does not name it keeps it. A member cannot change it. The number is a whole one up to 1000000000. More than that in a request that makes a key is taken as 1000000000.
 - A key made with one of the two limits can get the other one by an edit. A key made
   with none cannot: the number is saved as a note, as before. Replace the key and give
   the limit.
@@ -324,9 +320,19 @@ Proof: `TestTriggerRefusedEventCanBeSentAgain`,
 - When an access rule refuses a read in the console, the answer names the setting.
   Before, it said "Resource not found" or "Unknown prompt". An organization that
   never set its MCP access default can read them, as it can already try its tools.
+- An item of a server from the connector catalog is read through the connector's own
+  virtual server, as Try a tool does, so its access rules apply. For this the two calls
+  on the gateway, `POST /-/mcp/resources/read` and `POST /-/mcp/prompts/get`, take an
+  optional `vs`, as `POST /-/mcp/test` does.
+- An item opens also when the organization's default virtual server has flat names, or
+  has the server as an account, such as `docs@work`.
+- What the default virtual server leaves out is not served: an item of a server that it
+  does not have, and a prompt whose flat name is already in use. The page says which
+  setting it is.
 - What agents and other MCP clients list and read has not changed.
 
-Proof: `TestMCPAdminListsAndReadsEachItem`, `TestGatewayMCPResourcesAndPrompts`.
+Proof: `TestMCPAdminOpensEachListedItem`, `TestMCPAdminOpensNothingElse`,
+`TestGatewayMCPResourcesAndPrompts`.
 
 **Who notices:** people who open Gateway > MCP > Resources and prompts, or a
 server's details. **What to do:** nothing.
@@ -2087,6 +2093,29 @@ Proof: `TestToolCallCountsAgree`, `TestToolCallCountsWired`,
 **Who notices:** a self-hosted install without Redis that limits the tool calls
 of a run or of a virtual server. **What to do:** nothing on the Standalone image.
 Elsewhere, set it when you run one gateway, or give the gateways Redis.
+
+### The gateway takes calls only when keys and settings are both there
+
+- While a gateway starts, an organization's key is answered 503 `gateway_starting`
+  with `Retry-After` until the settings of the organization have arrived too, on every
+  route that takes a key. Before, a model call could get 404 `model_not_found` or 403
+  for a moment.
+- The same holds for an organization whose settings the gateway could not read, and on a
+  running gateway for an organization that is new to it: its first call asks for the
+  settings at once, and waits a few seconds at most as a rule.
+- An organization without any settings is served as before. A running gateway that loses
+  the control plane goes on with the settings it has.
+- A key that the control plane creates at this gateway works at once, as before.
+
+Proof: `TestAKeyIsTakenOnlyWithItsOrganizationsSettings`, `TestSettingsKnown`,
+`TestThePeriodicSyncWaitsForBothLists`,
+`TestAnOrganizationNewToARunningGatewayWaitsForItsSettings`,
+`TestAWaitingCallBringsTheNextLoadForward`.
+
+**Who notices:** callers of an install that starts again, for example after an update.
+**What to do:** nothing with a client that follows `Retry-After`. If one organization
+goes on getting `gateway_starting`, look in the gateway's log: it names an organization
+whose settings it could not read.
 
 ### A gateway loads the org configs in pages, and is ready after the first load
 

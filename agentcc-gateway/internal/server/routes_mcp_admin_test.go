@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -566,92 +565,5 @@ func TestMCPAdminReadResourceAndGetPrompt(t *testing.T) {
 	}
 	if crossPrompt.Code != "prompt_not_found" || len(crossPrompt.Messages) != 0 || strings.Contains(w.Body.String(), "Hello") {
 		t.Fatalf("org-b leaked org-a prompt: %+v", crossPrompt)
-	}
-}
-
-// What the lists answer can be read, one by one, also when two servers of the
-// org list the same name; and a refusal names the access rule to the admin.
-func TestMCPAdminListsAndReadsEachItem(t *testing.T) {
-	const url1, url2 = "http://up-one.test/mcp", "http://up-two.test/mcp"
-	up := func(text string) *adminUpstream {
-		return &adminUpstream{
-			resources: map[string]string{"file:///guide": text},
-			prompts:   map[string]string{"greet": "Hello from " + text},
-		}
-	}
-	srv := newTenancyServer(t, map[string]*adminUpstream{url1: up("one"), url2: up("two")})
-	srv.MCP().Registry().SetOrgSource(func(orgID string) mcp.MemberSource {
-		_, pool, err := srv.MCP().Tenancy().Resolve(orgID)
-		if err != nil {
-			return nil
-		}
-		return mcp.PoolMembers(pool, srv.MCP().Registry().Separator())
-	})
-	servers := `"servers":{"one":{"url":"` + url1 + `"},"two":{"url":"` + url2 + `"}}`
-	put := func(org, access string) {
-		putOrg(t, srv, org, `{"mcp":{"enabled":true,`+access+servers+`}}`)
-	}
-	answer := func(method, path, body string, out any) {
-		t.Helper()
-		w := serve(srv, method, path, body, "Bearer mcp-admin")
-		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil || w.Code != http.StatusOK {
-			t.Fatalf("%s %s = %d %s", method, path, w.Code, w.Body.String())
-		}
-	}
-	read := func(org string) (texts map[string]string, rules []string) {
-		t.Helper()
-		texts = map[string]string{}
-		var list struct {
-			Resources []mcp.AdminResource `json:"resources"`
-			Prompts   []mcp.AdminPrompt   `json:"prompts"`
-		}
-		answer("GET", "/-/mcp/resources?org_id="+org, "", &list)
-		answer("GET", "/-/mcp/prompts?org_id="+org, "", &list)
-		for _, item := range list.Resources {
-			var got mcp.AdminReadResourceResult
-			body, _ := json.Marshal(map[string]string{"org_id": org, "uri": item.Ref})
-			answer("POST", "/-/mcp/resources/read", string(body), &got)
-			if len(got.Contents) == 1 {
-				texts["resource "+item.ServerID] = got.Contents[0].Text
-			}
-			rules = append(rules, got.Code+" "+got.Rule)
-		}
-		for _, item := range list.Prompts {
-			var got mcp.AdminGetPromptResult
-			body, _ := json.Marshal(map[string]string{"org_id": org, "name": item.Ref})
-			answer("POST", "/-/mcp/prompts/get", string(body), &got)
-			if len(got.Messages) == 1 {
-				texts["prompt "+item.ServerID] = got.Messages[0].Content.Text
-			}
-			rules = append(rules, got.Code+" "+got.Rule)
-		}
-		return texts, rules
-	}
-
-	want := map[string]string{
-		"resource one": "one", "resource two": "two",
-		"prompt one": "Hello from one", "prompt two": "Hello from two",
-	}
-	put("org-allow", `"access":{"default":"allow"},`)
-	put("org-new", "") // no default stored: the admin reads, as it may call every tool
-	for _, org := range []string{"org-allow", "org-new"} {
-		if got, rules := read(org); !maps.Equal(got, want) {
-			t.Errorf("%s reads %v (%q), want %v", org, got, rules, want)
-		}
-	}
-
-	put("org-deny", `"access":{"default":"deny"},`)
-	texts, rules := read("org-deny")
-	refused := []string{
-		"resource_not_found access.default", "resource_not_found access.default",
-		"prompt_not_found access.default", "prompt_not_found access.default",
-	}
-	if len(texts) != 0 || !slices.Equal(rules, refused) {
-		t.Errorf("org-deny reads %v and answers %q, want %q", texts, rules, refused)
-	}
-	var missing mcp.AdminReadResourceResult
-	answer("POST", "/-/mcp/resources/read", `{"org_id":"org-allow","uri":"file:///nothing"}`, &missing)
-	if missing.Code != "resource_not_found" || missing.Rule != "" {
-		t.Errorf("a missing resource answers %+v, want resource_not_found with no rule", missing)
 	}
 }
