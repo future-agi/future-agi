@@ -5676,6 +5676,8 @@ export interface GatewayMutationResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;
@@ -6045,6 +6047,8 @@ export interface GatewayMCPServerUpdateResultApi {
   action?: string;
   provider?: string;
   guardrail?: string;
+  /** Saved checks with a mistake, and what each does all the same. */
+  guardrail_notes?: string[];
   budget?: string;
   server?: string;
   enabled?: boolean;

@@ -28,7 +28,7 @@ import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isStoredChecksMap } from "../../hooks/useConfigPatch";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useOrgConfig } from "../../providers/hooks/useOrgConfig";
-import ChecksThatCannotRun from "../ChecksThatCannotRun";
+import GuardrailNotes from "../GuardrailNotes";
 import { STAGE_LABELS, catalogEntry, isShownCheck } from "../catalog";
 import { actionName } from "../catalog/actions";
 import {
@@ -385,9 +385,7 @@ export default function RulesView({ gatewayId }) {
               Rule activity could not be loaded.
             </Alert>
           )}
-          <ChecksThatCannotRun
-            reasons={orgConfig.data?.guardrail_unrunnable_checks}
-          />
+          <GuardrailNotes notes={orgConfig.data?.guardrail_notes} />
           {stacked && orgConfig.isLoading ? (
             <StackedCardsSkeleton />
           ) : stacked && !orgConfig.isLoading && shown.length > 0 ? (

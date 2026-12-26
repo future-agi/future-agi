@@ -1,14 +1,14 @@
-"""What the gateway can read of a guardrail's ``expression``.
+"""What the gateway makes of a guardrail's ``expression``.
 
 The rules have a small language of their own
 (agentcc-gateway/internal/guardrails/expression/expression.go). The gateway
-passes over what it cannot read, so a rule with a mistake is on and blocks
-nothing. ``expression_error`` finds the mistake when the rule is saved.
+passes over what it cannot read, so a rule with a mistake is on and may block
+nothing, or everything. ``read_expression`` names the mistakes and says what
+becomes of the rule.
 
-It follows the gateway's parser, also where that one is generous: a closing
-bracket may be missing, and a sign it does not know is passed over. Such a rule
-runs today and is not refused. Both sides read the same cases, from
-testdata/saved_rules.json beside the gateway's parser.
+It takes the gateway's steps one by one, also where they are generous: a closing
+bracket may be missing, and a sign that is unknown is passed over. Both sides
+read the same cases, from testdata/saved_rules.json beside the gateway's parser.
 """
 
 from __future__ import annotations
@@ -22,11 +22,16 @@ BETWEEN = ("contains", "endsWith", "in", "matches", "startsWith")
 # Not in the language, but a name that is no field reads as nothing, which is what
 # these say: ``metadata.team == null`` finds a request without a team.
 NOTHING = ("null", "nil", "none", "undefined")
-DEEPEST = 100
+# A longer or deeper rule is not judged: nobody writes one by hand.
+LONGEST = 10_000
+DEEPEST = 60
+
+NEVER, SOMETIMES, ALWAYS = "never", "sometimes", "always"
 
 _TOKEN = re.compile(
     r"""(?P<space>[ \t\n\r]+)
-    |(?P<text>"(?:\\.|[^"\\])*(?:"|\\?\Z)|'(?:\\.|[^'\\])*(?:'|\\?\Z))
+    |(?P<text>"(?:\\.|[^"\\])*(?:(?P<double>")|\\?\Z)
+              |'(?:\\.|[^'\\])*(?:(?P<single>')|\\?\Z))
     |(?P<number>[0-9][0-9.]*)
     |(?P<word>[A-Za-z_][A-Za-z0-9_]*)
     |(?P<op>==|!=|>=|<=|&&|\|\||>|<)
@@ -50,6 +55,14 @@ _HINTS = {
 }
 
 
+class Reading(NamedTuple):
+    """``mistakes`` each say what is wrong and where. ``acts`` is what the rule does
+    all the same: never, sometimes or always."""
+
+    mistakes: tuple[str, ...]
+    acts: str
+
+
 class _Token(NamedTuple):
     kind: str  # text, number, word, op, a sign itself, or end
     value: str
@@ -57,7 +70,20 @@ class _Token(NamedTuple):
     passed_over: tuple[str, int] | None  # the unknown sign right before it
 
 
-class _Unreadable(Exception):
+class _Value(NamedTuple):
+    """What is known of a value before any request is seen."""
+
+    kind: str  # nothing, text, number, truth, list, field, call
+    # For a truth whether it is one, for a text whether it has a letter. None when a
+    # request decides.
+    sure: bool | None = None
+    text: str = ""
+
+
+_NIL = _Value("nothing")
+
+
+class _TooDeep(Exception):
     pass
 
 
@@ -71,174 +97,243 @@ def _tokens(expression: str) -> list[_Token]:
             passed_over = passed_over or (value, at)
             continue
         if kind == "text":
-            closed = len(value) > 1 and value[-1] == value[0]
-            value = value[1:-1] if closed else value[1:]
+            value = value[1:-1] if found["double"] or found["single"] else value[1:]
         tokens.append(_Token(value if kind == "sign" else kind, value, at, passed_over))
         passed_over = None
     tokens.append(_Token("end", "", len(expression) + 1, passed_over))
     return tokens
 
 
-def _refuse(token: _Token, what: str, hint: str = "") -> _Unreadable:
-    if token.passed_over:
-        sign, at = token.passed_over
-        what = f'"{sign}" at character {at} is not part of the rule language'
-        hint = _HINTS.get(sign, "")
-    return _Unreadable(f"{what}. {hint}" if hint else what)
-
-
 def _place(token: _Token) -> str:
     return "at the end" if token.kind == "end" else f"at character {token.at}"
 
 
+def _is_true(value: _Value) -> bool | None:
+    """The gateway's toBool: None when a request decides."""
+    if value.kind in ("nothing", "list"):
+        return False
+    return value.sure if value.kind in ("truth", "text") else None
+
+
+def _is_written(value: _Value) -> bool | None:
+    """Whether the value has a letter when it is written as a text."""
+    if value.kind in ("text", "field"):
+        return value.sure
+    return {"nothing": False, "call": None}.get(value.kind, True)
+
+
+def _not(truth: bool | None) -> bool | None:
+    return None if truth is None else not truth
+
+
+def _compared(sign: str, left: _Value, right: _Value) -> bool | None:
+    """What a comparison gives when one side is nothing or can never fit. Every other
+    one depends on the request here, although two constants would not."""
+    nil_left, nil_right = left.kind == "nothing", right.kind == "nothing"
+    if sign == "in":
+        fits = right.kind in ("list", "field")
+        return None if fits else False
+    if sign == "matches":
+        return True if nil_right else None
+    if sign in ("contains", "startsWith", "endsWith"):
+        if nil_right:
+            return True  # every text has the empty one in it
+        return _not(_is_written(right)) if nil_left else None
+    if not (nil_left or nil_right):
+        return None
+    # Nothing is compared as the empty text, and that one is before every other.
+    same = _not(_is_written(right if nil_left else left))
+    if sign == "==":
+        return same
+    if sign == "!=":
+        return _not(same)
+    before = sign in ("<", "<=")
+    if nil_left == before:  # nothing <, nothing <=, > nothing, >= nothing
+        return True if sign in ("<=", ">=") else _not(same)
+    return same if sign in ("<=", ">=") else False
+
+
 class _Reader:
-    """The gateway's parser, by the same steps. Each step returns the kind of what
-    it read: field, nothing, text, number, truth, list, call or a comparison."""
+    """The gateway's parser and evaluator, by the same steps, on values that no request
+    has filled yet."""
 
     def __init__(self, expression: str) -> None:
-        self.tokens, self.next, self.depth = _tokens(expression), 0, 0
+        self.tokens, self.next, self.depth, self.lists = _tokens(expression), 0, 0, 0
+        self.mistakes: list[str] = []
 
     @property
     def token(self) -> _Token:
         return self.tokens[self.next]
 
-    def take(self) -> _Token:
-        token = self.token
-        self.next += token.kind != "end"
-        return token
-
     def takes(self, kind: str) -> bool:
         """Whether the next token is of this kind, which is then taken."""
         found = self.token.kind == kind
-        self.next += found
+        self.next += found and kind != "end"
         return found
 
-    def whole(self) -> None:
-        self.either()
+    def mistake(self, token: _Token, what: str, hint: str = "") -> None:
+        if token.passed_over:
+            sign, at = token.passed_over
+            what = f'"{sign}" at character {at} is not part of the rule language'
+            hint = _HINTS.get(sign, "")
+        self.mistakes.append(f"{what}. {hint}" if hint else what)
+
+    def whole(self) -> Reading:
+        value = self.either()
         token = self.token
         if token.kind != "end":
-            shown = "(" if token.kind == "(" else token.value[:40]
+            # The gateway drops a rule with something left over.
             hint = _HINTS.get(token.value.lower(), "")
             if token.kind == "(":
                 hint = (
                     "A call has one value, such as len(request.messages). contains, "
                     "startsWith, endsWith and matches stand between two values."
                 )
-            raise _refuse(token, f'"{shown}" is not expected {_place(token)}', hint)
+            self.mistake(
+                token, f'"{token.value[:40]}" is not expected {_place(token)}', hint
+            )
+            return Reading(tuple(self.mistakes), NEVER)
+        acts = {None: SOMETIMES, True: ALWAYS, False: NEVER}[_is_true(value)]
+        return Reading(tuple(self.mistakes), acts)
 
-    def either(self) -> str:
+    def either(self) -> _Value:
         self.depth += 1
         if self.depth > DEEPEST:
-            raise _refuse(self.token, "the rule is nested too deeply")
-        kind = self.comparison()
-        while self.token.kind == "op" and self.token.value in ("&&", "||"):
-            self.take()
-            self.comparison()
-            kind = "comparison"
+            raise _TooDeep
+        value = self.both()
+        while self.token.kind == "op" and self.token.value == "||":
+            self.next += 1
+            sides = (_is_true(value), _is_true(self.both()))
+            sure = True if True in sides else None if None in sides else False
+            value = _Value("truth", sure)
         self.depth -= 1
-        return kind
+        return value
 
-    def comparison(self) -> str:
-        kind = self.value()
+    def both(self) -> _Value:
+        value = self.comparison()
+        while self.token.kind == "op" and self.token.value == "&&":
+            self.next += 1
+            sides = (_is_true(value), _is_true(self.comparison()))
+            sure = False if False in sides else None if None in sides else True
+            value = _Value("truth", sure)
+        return value
+
+    def comparison(self) -> _Value:
+        left = self.value()
         while (self.token.kind == "op" and self.token.value not in ("&&", "||")) or (
             self.token.kind == "word" and self.token.value in BETWEEN
         ):
-            sign, right = self.take().value, self.token
-            found = self.value()
-            if sign == "in" and found in ("text", "number", "truth"):
-                raise _refuse(
-                    right,
-                    f'"in" needs a list {_place(right)}',
+            sign = self.token.value
+            self.next += 1
+            at = self.token
+            right = self.value()
+            sure = _compared(sign, left, right)
+            if sign == "in" and right.kind not in ("list", "field", "nothing"):
+                self.mistake(
+                    at,
+                    f'"in" needs a list {_place(at)}',
                     'Write it in square brackets, such as ["a", "b"].',
                 )
-            if sign == "matches" and found == "text":
+            if sign == "matches" and right.kind == "text":
                 # Imported here: that module imports this one.
                 from agentcc.guardrail_config_validation import go_pattern_error
 
-                if reason := go_pattern_error(right.value):
-                    raise _refuse(right, f"{_place(right)}: {reason}")
-            kind = "comparison"
-        return kind
+                if reason := go_pattern_error(right.text):
+                    self.mistake(at, f"{_place(at)}: {reason}")
+                    sure = False
+            left = _Value("truth", sure)
+        return left
 
-    def value(self) -> str:
-        turned = False
+    def value(self) -> _Value:
+        turned = 0
         while self.takes("!"):
-            turned = True
-        kind = self.primary()
-        return "truth" if turned else kind
+            turned += 1
+        value = self.primary()
+        if not turned:
+            return value
+        sure = _is_true(value)
+        return _Value("truth", _not(sure) if turned % 2 else sure)
 
-    def primary(self) -> str:
+    def primary(self) -> _Value:
         token = self.token
         if self.takes("("):
-            kind = self.either()
+            value = self.either()
             self.takes(")")
-            return kind
+            return value
         if self.takes("["):
+            self.lists += 1
             while self.token.kind not in ("]", "end"):
-                if self.token.kind != ",":
-                    self.either()
+                self.either()
                 self.takes(",")
+            self.lists -= 1
             self.takes("]")
-            return "list"
+            return _Value("list")
         if self.takes("text"):
-            return "text"
+            return _Value("text", bool(token.value), token.value)
         if self.takes("number"):
             if token.value.count(".") > 1:
-                raise _refuse(
+                self.mistake(
                     token,
                     f"{token.value[:40]} {_place(token)} is no number",
                     "Write it as a text in quotes.",
                 )
-            return "number"
+            return _Value("number")
         if self.takes("word"):
             return self.named(token)
-        raise _refuse(token, f"a value is missing {_place(token)}")
+        # A doubled comma in a list is an item that is nothing, and hurts nobody.
+        if not (self.lists and token.kind == ","):
+            self.mistake(token, f"a value is missing {_place(token)}")
+        self.next += token.kind != "end"
+        return _NIL
 
-    def named(self, token: _Token) -> str:
+    def named(self, token: _Token) -> _Value:
         name = token.value
         if name in ("true", "false"):
-            return "truth"
+            return _Value("truth", name == "true")
         if self.takes("("):
-            if name not in FUNCTIONS:
-                raise _refuse(
-                    token,
-                    f'"{name[:40]}" {_place(token)} is no function',
-                    f"There are {', '.join(FUNCTIONS)}.",
-                )
             self.either()
             self.takes(")")
-            return "call"
-        path = False
+            if name in FUNCTIONS:
+                return _Value("truth" if name == "has" else "call")
+            self.mistake(
+                token,
+                f'"{name[:40]}" {_place(token)} is no function',
+                f"There are {', '.join(FUNCTIONS)}.",
+            )
+            return _NIL
+        path = [name]
         while self.token.kind in (".", "["):
-            path = True
-            if self.take().kind == ".":
-                self.takes("word")
-            else:
-                self.takes("number")
+            dot = self.token.kind == "."
+            self.next += 1
+            if self.token.kind == ("word" if dot else "number"):
+                path.append(self.token.value)
+                self.next += 1
+            if not dot:
                 self.takes("]")
         if name in ROOTS:
-            return "field"
-        if name.lower() in NOTHING and not path:
-            return "nothing"
-        raise _refuse(
-            token,
-            f'"{name[:40]}" {_place(token)} is no field',
-            _HINTS.get(name.lower())
-            or "A field starts with request, response or metadata, and a text "
-            "stands in quotes.",
-        )
+            # A call without a model is refused before any rule is asked.
+            return _Value("field", True if path == ["request", "model"] else None)
+        if name.lower() not in NOTHING or len(path) > 1:
+            self.mistake(
+                token,
+                f'"{name[:40]}" {_place(token)} is no field',
+                _HINTS.get(name.lower())
+                or "A field starts with request, response or metadata, and a text "
+                "stands in quotes.",
+            )
+        return _NIL
 
 
-def expression_error(expression: object) -> str | None:
-    """Why the gateway cannot run this rule as it is written, with the place of the
-    mistake, or None. A field of a request is not checked by its name, because a
-    request may have fields of its own."""
+def read_expression(expression: object) -> Reading:
+    """The mistakes in a rule, and what it does all the same. A field of a request is
+    not checked by its name, because a request may have fields of its own."""
     if not isinstance(expression, str):
-        return "it must be a text"
-    if not expression.strip():
-        return "it is empty"
+        return Reading(("it must be a text",), NEVER)
+    if not expression:
+        return Reading(("it is empty",), NEVER)
+    if len(expression) > LONGEST:
+        return Reading((), SOMETIMES)
     try:
-        _Reader(expression).whole()
-    except _Unreadable as exc:
-        return str(exc)
-    return None
+        return _Reader(expression).whole()
+    except _TooDeep:
+        return Reading((), SOMETIMES)

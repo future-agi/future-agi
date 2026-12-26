@@ -29,8 +29,8 @@ from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
     guardrail_check_config_error,
+    guardrails_empty_pattern_error,
     guardrails_remediation_error,
-    guardrails_unrunnable_check_error,
     redact_action_error,
     redact_check_error,
     restore_guardrail_config_secrets,
@@ -209,6 +209,7 @@ from agentcc.services.gateway_runtime import (
     hosted_profile_from_env,
     probe_gateway_runtime_capabilities,
 )
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
 from agentcc.services.guardrail_sync import (
     ActiveVersionConflictError,
     lock_active_org_config,
@@ -726,13 +727,10 @@ def _require_supported_remediation(entry, name):
         raise SettingsRefused(reason)
 
 
-def _require_check_that_acts(entry, name):
-    """Raise SettingsRefused if a check that is turned on would never act: a rule or
-    a pattern the gateway cannot read. While it was off, no save looked at it."""
-    if reason := guardrails_unrunnable_check_error(
-        {"rules": [{**entry, "name": name}]}
-    ):
-        raise SettingsRefused(reason)
+def _guardrail_notes_of(config):
+    """What a save answers about saved checks with a mistake; nothing without one."""
+    notes = guardrail_notes(config.guardrails)
+    return {"guardrail_notes": notes} if notes else {}
 
 
 def _require_runnable_check(entry, path, name, lookups=None):
@@ -1755,9 +1753,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         if not reason:
                             reason = guardrails_remediation_error(value)
                         if not reason:
-                            reason = guardrails_unrunnable_check_error(
-                                submitted, stored=existing
-                            )
+                            reason = guardrails_empty_pattern_error(submitted)
+                        if not reason:
+                            reason = new_check_error(submitted, org)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -1848,6 +1846,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 lock_credentials=bool(mcp_servers),
             )
             data = {"version": new_config.version, "gateway_synced": synced}
+            if "guardrails" in config_patch:
+                data |= _guardrail_notes_of(new_config)
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
@@ -2461,7 +2461,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         check, f"guardrails.checks.{key}", key, lookups
                     )
                     _require_supported_remediation(check, key)
-                    _require_check_that_acts(check, key)
                     cfg.guardrails = guardrails
                     target_field = "checks"
                     return
@@ -2476,7 +2475,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         rule, f"guardrails.{field}[{index}]", guardrail_name, lookups
                     )
                     _require_supported_remediation(rule, guardrail_name)
-                    _require_check_that_acts(rule, guardrail_name)
                 else:
                     rules.append(
                         {
@@ -2517,6 +2515,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "enabled": enabled,
                 "version": new_config.version,
                 "gateway_synced": synced,
+                **_guardrail_notes_of(new_config),
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
@@ -2623,9 +2622,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 check_name=guardrail_name,
                 lookups=lookups,
             )
-            reason = reason or guardrails_unrunnable_check_error(
-                {"checks": {guardrail_name: guardrail_config}}, "config"
-            )
+            section = {"checks": {guardrail_name: guardrail_config}}
+            reason = reason or guardrails_empty_pattern_error(section, "config")
+            reason = reason or new_check_error(section, org, "config")
             if reason:
                 return self._gm.bad_request(reason)
             if contains_plaintext_guardrail_secret(guardrail_config):
@@ -2724,6 +2723,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "action": "updated",
                 "version": new_config.version,
                 "gateway_synced": synced,
+                **_guardrail_notes_of(new_config),
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING

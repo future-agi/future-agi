@@ -464,6 +464,11 @@ class GatewayMutationResultSerializer(serializers.Serializer):
     action = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
     guardrail = serializers.CharField(required=False, allow_blank=True)
+    guardrail_notes = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="Saved checks with a mistake, and what each does all the same.",
+    )
     budget = serializers.CharField(required=False, allow_blank=True)
     server = serializers.CharField(required=False, allow_blank=True)
     enabled = serializers.BooleanField(required=False)

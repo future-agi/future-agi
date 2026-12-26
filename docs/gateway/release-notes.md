@@ -123,30 +123,28 @@ at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
 one organization, the older version can neither send, give up nor take events for
 it. Delete triggers until fewer are left; that drops their events.
 
-### A guardrail rule that cannot run is refused when it is saved
+### A new guardrail check that can never act is refused when it is saved
 
-- A check with an `expression` that the gateway cannot read is refused with the
-  place of the mistake, such as "a value is missing at the end". Before, it was
-  saved, shown as on, and blocked nothing.
-- The same holds for `deny_patterns` and `require_patterns` of input validation, and
-  for turning such a check on.
-- This applies to every way of saving: `update-guardrail`, `update-config`,
-  `org-configs` and guardrail policies. `guardrail-configs/validate-cel` answers by
-  the same rule.
-- A rule that runs today is saved as before, also when a closing bracket is missing.
-  An unknown field of `request` is not refused, because a request may have fields of
-  its own.
-- A broken rule or pattern that is stored already stays as it is and does not stop
-  another change: only a new or changed one is refused. The Rules and Policies pages
-  and `guardrail_unrunnable_checks` in the answers name each old one, and the gateway
-  writes a warning with the name of the check when it reads a rule like that.
+- A new check with an `expression` that the gateway cannot read, or whose patterns
+  are all ones it cannot compile, is refused with the place of the mistake, such as
+  "a value is missing at the end". Before, it was saved, shown as on, and blocked
+  nothing.
+- A check of which only a part cannot work is saved as before. The answer names the
+  part in `guardrail_notes`.
+- A rule or pattern that the organization has stored already is never refused, in no
+  version, policy or check, on or off. Nothing about it changes.
+- The Rules and Policies pages and the answers name every saved check with a mistake,
+  and say what it does all the same: nothing, only a part, or everything.
+- `guardrail-configs/validate-cel` names the mistakes that the gateway finds. An
+  unknown field of `request` is none, because a request may have fields of its own.
+- The gateway writes a warning with the name of a check whose rule it cannot read.
 
-Proof: `TestSavedRulesBlockOrAreRefused`,
-`test_a_check_that_would_never_act_is_refused`,
-`test_an_old_broken_rule_does_not_block_another_change`.
+Proof: `TestSavedRulesActAsTheAppSays`,
+`test_a_new_check_that_would_never_act_is_refused`,
+`test_a_stored_text_is_refused_on_no_way`.
 
 **Who notices:** programs that save expression rules or patterns. **What to do:**
-correct the rule that the answer names. For old ones, open Guardrails > Rules.
+correct what the answer names. For older checks, open Guardrails > Rules.
 
 ### A wrong provider key is noticed in more cases
 

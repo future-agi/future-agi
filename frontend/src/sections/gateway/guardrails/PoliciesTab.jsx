@@ -36,7 +36,7 @@ import {
 } from "../utils/guardrailPipeline";
 import { useGuardrailsOff } from "./hooks/useGuardrailsOff";
 import PolicyDialog from "./PolicyDialog";
-import ChecksThatCannotRun from "./ChecksThatCannotRun";
+import GuardrailNotes from "./GuardrailNotes";
 import { DORMANT_POLICY_LABEL, isDormantPolicy } from "./policyStatus";
 
 export default function PoliciesTab({ gatewayId }) {
@@ -120,12 +120,10 @@ export default function PoliciesTab({ gatewayId }) {
     }
   };
 
-  const cannotRun = visible
+  const notes = visible
     .filter((policy) => policy.is_active)
     .flatMap((policy) =>
-      (policy.guardrail_unrunnable_checks || []).map(
-        (reason) => `${policy.name}: ${reason}`,
-      ),
+      (policy.guardrail_notes || []).map((note) => `${policy.name}: ${note}`),
     );
 
   return (
@@ -143,9 +141,9 @@ export default function PoliciesTab({ gatewayId }) {
           </Button>
         </Stack>
       )}
-      {cannotRun.length > 0 && (
+      {notes.length > 0 && (
         <Box sx={{ mb: 2 }}>
-          <ChecksThatCannotRun reasons={cannotRun} />
+          <GuardrailNotes notes={notes} />
         </Box>
       )}
       {isError ? (

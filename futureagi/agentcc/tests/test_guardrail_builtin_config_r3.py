@@ -321,9 +321,10 @@ def test_builtin_semantic_validation_is_selected_only(
     serializer = AgentccGuardrailPolicySerializer(
         data={"name": "legacy-static", "scope": scope, "checks": [_check(name, config)]}
     )
-    # A pattern that cannot run is refused in every scope: the gateway passes over it.
-    pattern = "deny_patterns" in config or "require_patterns" in config
-    assert serializer.is_valid() is not pattern, serializer.errors
+    # Patterns that are all unreadable make a check that can never act, in every scope.
+    patterns = config.get("deny_patterns") or config.get("require_patterns") or []
+    never_acts = bool(patterns) and "valid" not in patterns
+    assert serializer.is_valid() is not never_acts, serializer.errors
 
 
 @pytest.mark.parametrize("name,config", INVALID_CONFIGS)

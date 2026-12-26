@@ -191171,6 +191171,14 @@
                     "title": "Guardrail",
                     "type": "string"
                 },
+                "guardrail_notes": {
+                    "description": "Saved checks with a mistake, and what each does all the same.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "budget": {
                     "title": "Budget",
                     "type": "string"
@@ -191988,6 +191996,14 @@
                 "guardrail": {
                     "title": "Guardrail",
                     "type": "string"
+                },
+                "guardrail_notes": {
+                    "description": "Saved checks with a mistake, and what each does all the same.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "budget": {
                     "title": "Budget",

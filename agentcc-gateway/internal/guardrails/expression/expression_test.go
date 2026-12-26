@@ -395,37 +395,47 @@ func TestExpr_BooleanLiteralFalse(t *testing.T) {
 	}
 }
 
-// testdata/saved_rules.json is read by the app's tests too: it refuses to save
-// the rules that pass here what they are meant to block, and no other.
-func TestSavedRulesBlockOrAreRefused(t *testing.T) {
+// testdata/saved_rules.json is read by the app's tests too: it says of each rule
+// what the gateway makes of it, and refuses to save a new one that never acts.
+func TestSavedRulesActAsTheAppSays(t *testing.T) {
 	raw, err := os.ReadFile("testdata/saved_rules.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var cases struct {
-		Runs    []string `json:"runs"`
-		Refused []struct {
+		Runs     []string `json:"runs"`
+		Mistakes []struct {
 			Rule string `json:"rule"`
-		} `json:"refused"`
+			Acts string `json:"acts"`
+		} `json:"mistakes"`
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases.Runs) == 0 || len(cases.Refused) == 0 {
+	if len(cases.Runs) == 0 || len(cases.Mistakes) == 0 {
 		t.Fatal("no cases")
 	}
-	input := makeInput("standin-large", []models.Message{msg("user", "hello")}, map[string]string{"team": "blue"})
-	blocks := func(rule string) bool {
+	call := func(model, text string, metadata map[string]string) *guardrails.CheckInput {
+		return makeInput(model, []models.Message{msg("user", text)}, metadata)
+	}
+	inputs := []*guardrails.CheckInput{
+		call("standin-large", "hello", map[string]string{"team": "blue"}),
+		call("other", "", map[string]string{"team": "red", "owner": "Zoe"}),
+		call("7", "standin", nil),
+	}
+	acts := func(rule string, input *guardrails.CheckInput) bool {
 		return !New("saved", map[string]interface{}{"expression": rule}).Check(context.Background(), input).Pass
 	}
 	for _, rule := range cases.Runs {
-		if !blocks(rule) {
-			t.Errorf("%s passes the call, so the app must refuse it", rule)
+		if !acts(rule, inputs[0]) {
+			t.Errorf("%s passes the call that it is meant to block", rule)
 		}
 	}
-	for _, refused := range cases.Refused {
-		if blocks(refused.Rule) {
-			t.Errorf("%s blocks the call, so the app must save it", refused.Rule)
+	for _, c := range cases.Mistakes {
+		for i, input := range inputs {
+			if got := acts(c.Rule, input); c.Acts == "never" && got || c.Acts == "always" && !got {
+				t.Errorf("%s acts on call %d: %v, but the app says %s", c.Rule, i, got, c.Acts)
+			}
 		}
 	}
 }

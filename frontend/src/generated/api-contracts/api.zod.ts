@@ -9647,6 +9647,12 @@ export const AgentccGatewaysReloadResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9675,6 +9681,12 @@ export const AgentccGatewaysRemoveBudgetResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9703,6 +9715,12 @@ export const AgentccGatewaysRemoveMcpServerResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9730,6 +9748,12 @@ export const AgentccGatewaysRemoveProviderResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9762,6 +9786,12 @@ export const AgentccGatewaysSetBudgetResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -9997,6 +10027,12 @@ export const AgentccGatewaysToggleGuardrailResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10040,6 +10076,12 @@ export const AgentccGatewaysUpdateAlertChannelResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10119,6 +10161,12 @@ export const AgentccGatewaysUpdateConfigResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10151,6 +10199,12 @@ export const AgentccGatewaysUpdateGuardrailCreateResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10178,6 +10232,12 @@ export const AgentccGatewaysUpdateGuardrailDeleteResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10211,6 +10271,12 @@ export const AgentccGatewaysUpdateMcpGuardrailsResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10247,6 +10313,12 @@ export const AgentccGatewaysUpdateMcpServerResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
@@ -10280,6 +10352,12 @@ export const AgentccGatewaysUpdateProviderResponse = zod.object({
     action: zod.string().optional(),
     provider: zod.string().optional(),
     guardrail: zod.string().optional(),
+    guardrail_notes: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Saved checks with a mistake, and what each does all the same.",
+      ),
     budget: zod.string().optional(),
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),

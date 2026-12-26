@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
-from agentcc.guardrail_expression import expression_error
+from accounts.models.organization import Organization
+from agentcc.guardrail_expression import read_expression
 from agentcc.models import (
     AgentccAPIKey,
     AgentccGuardrailPolicy,
@@ -349,19 +350,21 @@ SAVED_RULES = json.loads(
 
 
 @pytest.mark.parametrize("rule", SAVED_RULES["runs"])
-def test_a_rule_that_the_gateway_runs_is_not_refused(rule):
-    assert expression_error(rule) is None
+def test_a_rule_that_the_gateway_runs_has_no_mistake(rule):
+    assert read_expression(rule).mistakes == ()
 
 
-@pytest.mark.parametrize("case", SAVED_RULES["refused"], ids=lambda case: case["rule"])
-def test_a_rule_that_blocks_nothing_is_refused_with_its_place(case):
-    assert expression_error(case["rule"]) == case["says"]
+@pytest.mark.parametrize("case", SAVED_RULES["mistakes"], ids=lambda case: case["rule"])
+def test_a_rule_with_a_mistake_is_read_as_the_gateway_does(case):
+    reading = read_expression(case["rule"])
+    assert (reading.mistakes[0], reading.acts) == (case["says"], case["acts"])
 
 
 @pytest.mark.parametrize("rule", ["(", "[", "!", "len(", "request.model in ["])
 def test_a_very_long_rule_is_read_at_once(rule):
     started = time.perf_counter()
-    expression_error(rule * 5_000)
+    assert read_expression(rule * 20_000).acts == "sometimes"
+    read_expression(rule * 400)
     assert time.perf_counter() - started < 2
 
 
@@ -370,125 +373,215 @@ def _rule(expression, **extra):
     return {"name": "small-model-only", "action": "block", "config": config, **extra}
 
 
-@pytest.mark.parametrize("route", PATTERN_SAVES)
-@pytest.mark.parametrize(
-    ("bad", "says"),
-    [
-        (_rule("request.model =="), "cannot run: a value is missing at the end"),
-        (_rule("request.model = 'x'"), "at character 15"),
-        (_rule(""), "it is empty"),
-        (_rule(7), "it must be a text"),
-        (_input_validation("deny_patterns", "ok", "(noon"), "deny_patterns[1] cannot"),
-        (_input_validation("require_patterns", "(?=x)"), "require_patterns[0] cannot"),
-    ],
-    ids=["incomplete", "one =", "empty", "a number", "deny", "require"],
-)
-def test_a_check_that_would_never_act_is_refused(
-    auth_client, user, key, route, bad, says
+def _forget_the_policy(user):
+    """So that the next save can make the policy of ``_save_policy`` anew."""
+    AgentccGuardrailPolicy.no_workspace_objects.filter(
+        organization=user.organization, name="patterns"
+    ).delete()
+
+
+# What a save of a new check is refused for: it could never act.
+NEVER_ACTS = {
+    "incomplete": (_rule("request.model =="), "a value is missing at the end"),
+    "one =": (_rule("request.model = 'x'"), "at character 15"),
+    "empty": (_rule(""), "it is empty"),
+    "a number": (_rule(7), "it must be a text"),
+    "deny": (_input_validation("deny_patterns", "(noon"), "deny_patterns[0] cannot"),
+    "require": (
+        _input_validation("require_patterns", "(?=x)"),
+        "require_patterns[0] cannot",
+    ),
+}
+ORG_WIDE = [route for route in PATTERN_SAVES if route != "key policy"]
+
+
+@pytest.mark.parametrize("route", ORG_WIDE)
+@pytest.mark.parametrize("mistake", NEVER_ACTS)
+def test_a_new_check_that_would_never_act_is_refused(
+    auth_client, user, key, route, mistake
 ):
     _store(user)
-    save = PATTERN_SAVES[route]
-    if route == "key policy" and bad["name"] == "small-model-only":
-        assert save(auth_client, bad, key).status_code == 400
-        return
-    answer = save(auth_client, bad, key)
-    # A key policy has said this in its own words before.
-    said = says if route != "key policy" else says.split("[")[0]
-    _refused(answer, said, bad["name"] if route != "key policy" else "")
+    check, says = NEVER_ACTS[mistake]
+    answer = PATTERN_SAVES[route](auth_client, check, key)
+    _refused(answer, check["name"], "would never act: ", says)
     assert not (_active(user).guardrails or {}).get("rules")
 
 
-@pytest.mark.parametrize("route", [r for r in PATTERN_SAVES if r != "key policy"])
-def test_a_rule_that_runs_is_saved(auth_client, user, key, route):
-    _store(user)
-    rule = _rule('(request.model === "x"')
-    answer = PATTERN_SAVES[route](auth_client, rule, key)
-    assert answer.status_code == 200, answer.json()
+# What works at least in part is saved, and the answer names the rest.
+SAVED_WITH_A_NOTE = {
+    "one half": (
+        _rule('request.model == "x" || size(request.messages) > 9'),
+        "One part of check 'small-model-only' is passed over, the rest works: "
+        '"size" at character 25 is no function.',
+    ),
+    "everything": (
+        _rule("request.model contains"),
+        "Check 'small-model-only' acts on every call: a value is missing at the end.",
+    ),
+    "one pattern": (
+        _input_validation("deny_patterns", "(noon", "night"),
+        "One part of check 'input-validation' is passed over, the rest works: "
+        "deny_patterns[0] cannot run",
+    ),
+}
 
 
-def test_a_broken_rule_is_saved_while_off_and_cannot_be_turned_on(
-    auth_client, user, key
+@pytest.mark.parametrize("route", ORG_WIDE)
+@pytest.mark.parametrize("case", SAVED_WITH_A_NOTE)
+def test_a_check_that_works_in_part_is_saved_with_a_note(
+    auth_client, user, key, route, case
 ):
     _store(user)
-    off = _rule("request.model ==", enabled=False)
-    answer = PATTERN_SAVES["update-config"](auth_client, off, key)
+    check, says = SAVED_WITH_A_NOTE[case]
+    answer = PATTERN_SAVES[route](auth_client, check, key)
     assert answer.status_code == 200, answer.json()
-    toggle = f"{GATEWAY}toggle-guardrail/"
-    body = {"name": off["name"], "enabled": True}
-    _refused(
-        auth_client.post(toggle, body, format="json"), "a value is missing at the end"
-    )
-    body["enabled"] = False
-    assert auth_client.post(toggle, body, format="json").status_code == 200
+    (note,) = answer.json()["result"]["guardrail_notes"]
+    assert note.startswith(says)
 
 
-@pytest.mark.parametrize("route", ["update-config", "full save"])
-def test_an_old_broken_rule_does_not_block_another_change(
+@pytest.mark.parametrize("route", ORG_WIDE)
+def test_a_check_without_a_mistake_is_saved_without_a_note(
     auth_client, user, key, route
 ):
-    old = _rule("request.model ==", enabled=True)
-    _store(user, guardrails={"rules": [old]})
-    url = UPDATE_CONFIG if route == "update-config" else ORG_CONFIGS
-    second = _rule('request.model == "x"') | {"name": "second"}
-    body = {"guardrails": {"rules": [old, second]}}
-    answer = auth_client.post(url, body, format="json")
-    assert answer.status_code == 200, answer.json()
-    # Whoever looks at it is told, on every read.
-    reason = "Check 'small-model-only': its expression cannot run: a value is missing"
-    for read in (f"{GATEWAY}config/", f"{ORG_CONFIGS}{_active(user).pk}/"):
-        (told,) = auth_client.get(read).json()["result"]["guardrail_unrunnable_checks"]
-        assert told.startswith(reason)
-    # With another mistake it is a rule that this save makes.
-    changed = {"guardrails": {"rules": [_rule("request.model 'x'"), second]}}
-    _refused(auth_client.post(url, changed, format="json"), "is not expected")
+    _store(user)
+    for rule in ('(request.model === "x"', 'request.model matches ("x$")'):
+        answer = PATTERN_SAVES[route](auth_client, _rule(rule), key)
+        assert answer.status_code == 200, answer.json()
+        assert not answer.json()["result"].get("guardrail_notes")
+        _forget_the_policy(user)
 
 
-@pytest.mark.parametrize("route", ["policy", "update-config", "full save"])
-def test_only_a_new_pattern_that_cannot_run_is_refused(auth_client, user, key, route):
-    old = _input_validation("deny_patterns", "(noon", enabled=True)
-    if route == "policy":
-        policy = AgentccGuardrailPolicy.no_workspace_objects.create(
-            organization=user.organization, name="old", scope="global", checks=[old]
+OLD = "request.model =="
+OLD_PATTERN = "(noon"
+
+
+def _old(**extra):
+    """The two kinds of a check that never acts, as an older release saved them."""
+    return [
+        _rule(OLD, **extra),
+        _input_validation("deny_patterns", OLD_PATTERN, **extra),
+    ]
+
+
+def _anywhere(user, place):
+    """The old texts, stored somewhere in the organization, and an active config."""
+    config = {"guardrails": {"rules": []}}
+    if place == "active rules":
+        config = {"guardrails": {"rules": _old()}}
+    if place == "active checks, off":
+        checks = {check.pop("name"): check for check in _old(enabled=False)}
+        config = {"guardrails": {"checks": checks}}
+    if place == "inline key policy":
+        policy = {"name": "p", "key_ids": ["gk-1"], "checks": _old()}
+        config = {"guardrails": {"rules": [], "key_policies": [policy]}}
+    if place == "policy":
+        AgentccGuardrailPolicy.no_workspace_objects.create(
+            organization=user.organization, name="old", scope="global", checks=_old()
         )
-    else:
-        _store(user, guardrails={"rules": [old]})
-
-    def save(check):
-        if route != "policy":
-            return PATTERN_SAVES[route](auth_client, check, key)
-        url = f"{POLICIES}{policy.id}/"
-        return auth_client.patch(url, {"checks": [check]}, format="json")
-
-    # The old one stays, also at another place in the list, and is not what is named.
-    more = _input_validation("deny_patterns", "ok", "(noon", enabled=True)
-    assert save(more).status_code == 200
-    worse = _input_validation("deny_patterns", "(noon", "ok", "[a-", enabled=True)
-    _refused(save(worse), "deny_patterns[2] cannot run")
+    if place == "older version":
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=2,
+            is_active=False,
+            guardrails={"rules": _old()},
+        )
+    return _store(user, **config)
 
 
-def test_a_check_that_runs_is_not_named(auth_client, user):
-    good = _rule('(request.model === "x"', enabled=True)
-    off = _rule("request.model ==", enabled=False) | {"name": "off"}
-    _store(user, guardrails={"rules": [good, off]})
-    config = auth_client.get(f"{GATEWAY}config/").json()["result"]
-    assert config["guardrail_unrunnable_checks"] == []
+PLACES = [
+    "active rules",
+    "active checks, off",
+    "inline key policy",
+    "policy",
+    "older version",
+]
 
 
-def test_a_policy_with_an_old_broken_rule_is_renamed_with_its_checks(
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("route", ORG_WIDE)
+@pytest.mark.parametrize("which", ["rule", "rule under another name", "pattern"])
+def test_a_stored_text_is_refused_on_no_way(
+    auth_client, user, key, route, place, which
+):
+    _anywhere(user, place)
+    rule, pattern = _old(enabled=True, action="warn")
+    check = pattern if which == "pattern" else rule
+    if which == "rule under another name":
+        check = {**rule, "name": "renamed"}
+    answer = PATTERN_SAVES[route](auth_client, check, key)
+    assert answer.status_code == 200, answer.json()
+
+
+@pytest.mark.parametrize("route", ORG_WIDE)
+def test_a_new_pattern_beside_a_stored_one_is_judged_by_itself(
+    auth_client, user, key, route
+):
+    _anywhere(user, "older version")
+    more = _input_validation("deny_patterns", OLD_PATTERN, "(noon|night")
+    answer = PATTERN_SAVES[route](auth_client, more, key)
+    _refused(answer, "deny_patterns[1] cannot run")
+
+
+def test_a_text_that_another_organization_has_stored_is_new_here(
     auth_client, user, key
 ):
-    # The policy dialog sends every stored check on each save.
-    checks = [_rule("request.model ==", enabled=True)]
-    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
-        organization=user.organization, name="old", scope="global", checks=checks
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=Organization.objects.create(name="Another organization"),
+        version=1,
+        is_active=True,
+        guardrails={"rules": _old()},
     )
-    url = f"{POLICIES}{policy.id}/"
-    renamed = auth_client.patch(url, {"name": "new", "checks": checks}, format="json")
-    assert renamed.status_code == 200, renamed.json()
-    (told,) = auth_client.get(url).json()["result"]["guardrail_unrunnable_checks"]
-    assert "its expression cannot run: a value is missing at the end" in told
-    other = {"checks": [_rule("size(request.messages) > 0", enabled=True)]}
-    _refused(auth_client.patch(url, other, format="json"), "is no function")
+    _store(user)
+    for check in _old():
+        _refused(PATTERN_SAVES["update-config"](auth_client, check, key), "never act")
+
+
+def test_an_old_check_goes_off_and_on_and_comes_back_with_a_version(auth_client, user):
+    first = _store(user, guardrails={"rules": _old(enabled=True)})
+    for enabled in (False, True):
+        for name in ("small-model-only", "input-validation"):
+            body = {"name": name, "enabled": enabled}
+            answer = auth_client.post(
+                f"{GATEWAY}toggle-guardrail/", body, format="json"
+            )
+            assert answer.status_code == 200, answer.json()
+    assert len(answer.json()["result"]["guardrail_notes"]) == 2
+    back = auth_client.post(f"{ORG_CONFIGS}{first.pk}/activate/", {}, format="json")
+    assert back.status_code == 200, back.json()
+
+
+def test_the_whole_config_is_sent_back_with_another_change(auth_client, user, key):
+    policy = {"name": "p", "key_ids": ["gk-1"], "checks": [_rule(OLD)]}
+    active = _store(user, guardrails={"rules": _old(), "key_policies": [policy]})
+    body = {"guardrails": active.guardrails, "cache": {"enabled": True}}
+    answer = auth_client.post(ORG_CONFIGS, body, format="json")
+    assert answer.status_code == 200, answer.json()
+
+
+def test_an_old_check_is_named_on_every_read(auth_client, user):
+    active = _store(user, guardrails={"rules": _old(enabled=True)})
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=user.organization, name="old", scope="global", checks=_old()
+    )
+    says = [
+        "Check 'small-model-only' never acts, so it stops nothing: a value is missing "
+        "at the end.",
+        "Check 'input-validation' never acts, so it stops nothing: deny_patterns[0] "
+        "cannot run: pattern has an unterminated group.",
+    ]
+    for url in (
+        f"{GATEWAY}config/",
+        f"{ORG_CONFIGS}{active.pk}/",
+        f"{POLICIES}{policy.pk}/",
+    ):
+        assert auth_client.get(url).json()["result"]["guardrail_notes"] == says, url
+
+
+def test_checks_that_are_off_or_right_are_not_named(auth_client, user):
+    right = _rule('(request.model === "x"') | {"name": "right"}
+    _store(user, guardrails={"rules": [right, *_old(enabled=False)]})
+    config = auth_client.get(f"{GATEWAY}config/").json()["result"]
+    assert config["guardrail_notes"] == []
 
 
 def test_stored_empty_pattern_does_not_block_another_check(auth_client, user):

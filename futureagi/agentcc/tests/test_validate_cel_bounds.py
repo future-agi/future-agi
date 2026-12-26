@@ -115,7 +115,8 @@ class TestValidateCELEndpointBounds:
                 "request." + "a" * (MAX_CEL_EXPRESSION_LENGTH - 8), True, id="max-field"
             ),
             pytest.param("a" * MAX_CEL_EXPRESSION_LENGTH, False, id="max-word-run"),
-            pytest.param("(" * MAX_CEL_EXPRESSION_LENGTH, False, id="max-open-parens"),
+            # Too deep to be judged, so nothing is said against it.
+            pytest.param("(" * MAX_CEL_EXPRESSION_LENGTH, True, id="max-open-parens"),
         ],
     )
     def test_validate_cel_handles_large_input_within_limit_in_linear_time(

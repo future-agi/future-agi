@@ -4,7 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
-from agentcc.guardrail_expression import expression_error
+from agentcc.guardrail_expression import read_expression
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
@@ -141,9 +141,13 @@ class AgentccGuardrailConfigViewSet(
     @action(detail=False, methods=["post"], url_path="validate-cel")
     def validate_cel(self, request):
         """Validate a CEL expression syntax."""
-        # The gateway's own language, by the rule that every save of a check applies.
+        # The gateway's own language. A rule with a mistake may act all the same.
         expression = request.validated_data["expression"]
-        error = expression_error(expression)
+        mistakes = read_expression(expression).mistakes
         return self._gm.success_response(
-            {"expression": expression, "valid": error is None, "error": error}
+            {
+                "expression": expression,
+                "valid": not mistakes,
+                "error": mistakes[0] if mistakes else None,
+            }
         )
