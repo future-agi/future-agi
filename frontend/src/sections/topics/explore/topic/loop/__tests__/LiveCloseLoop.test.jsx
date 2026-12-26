@@ -1270,6 +1270,42 @@ describe("Build tests", () => {
       },
     );
 
+    it.each([{ to_review: 1 }, { to_save: 1 }, { waiting: 45 }])(
+      "opens on what waits for the person, though a dataset is built (%o)",
+      async (state) => {
+        h.made = { dataset: BUILT, tests: [{ ...SENT, ...state }] };
+        const panel = await openTests();
+        expect(choice(panel, "Environment")).toBeChecked();
+      },
+    );
+
+    it.each([
+      [{ unclear: 5 }, 5, "Nobody can tell how these sessions ended"],
+      [
+        { resolved: 1, unclear: 2 },
+        3,
+        "No sessions of this topic went wrong in this window. 2 have an unclear end.",
+      ],
+      [
+        { resolved: 4 },
+        4,
+        "No sessions of this topic went wrong in this window.",
+      ],
+    ])(
+      "says why there is no case to test (%o)",
+      async (outcomes, sessions, words) => {
+        h.cases = { data: { wrong: [], right: [], ids: [], failing: [] } };
+        const panel = await openTests(
+          { topic: { ...topic, sessions, outcomes } },
+          "/topic?action=simulate",
+        );
+        expect(panel).toHaveTextContent(words);
+        expect(
+          within(panel).getByRole("button", { name: "Add to environment" }),
+        ).toBeDisabled();
+      },
+    );
+
     it.each([
       ["running", "Running"],
       ["no_fix", "No fix found"],

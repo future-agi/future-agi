@@ -46,8 +46,8 @@ function firstChoice({
   runnerReady,
 }) {
   if (asked) return asked;
-  const { inside, to_review: review, to_save: unsaved } = testTotals(tests);
-  if (review + unsaved > 0) return CHOICES.environment;
+  const { inside, to_review, to_save, waiting } = testTotals(tests);
+  if (to_review + to_save + waiting > 0) return CHOICES.environment;
   if (dataset) return CHOICES.dataset;
   if (inside + sharedMost(shared).sessions > 0) return CHOICES.environment;
   if (!runnerReady) return CHOICES.dataset;

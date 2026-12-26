@@ -552,16 +552,18 @@ export function useEnvironmentChoice({
   }
 
   // Ready: the sessions go in.
-  const { unclear } = caseCounts(topic, lens);
+  const { unclear, total } = caseCounts(topic, lens);
   // Sent before, and nothing is left of it there: the review says why.
   const lost = (tests ?? []).filter(
     (one) => one.sent > 0 && testTotals([one]).inside === 0,
   );
   // None is left to send where other topics sent them all.
   const covered = !ids.length && next.there > 0;
-  const none = unclear
-    ? `Nobody can tell how these ${units.many} ended, so there is no case to test.`
-    : `No ${units.many} of this topic went wrong in this window.`;
+  let none = `No ${units.many} of this topic went wrong in this window.`;
+  if (unclear > 0 && unclear === total)
+    none = `Nobody can tell how these ${units.many} ended, so there is no case to test.`;
+  else if (unclear > 0)
+    none += ` ${formatCount(unclear)} ${unclear === 1 ? "has" : "have"} an unclear end.`;
   return {
     dialogs,
     loading: cases.isLoading,

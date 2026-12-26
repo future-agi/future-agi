@@ -199,7 +199,7 @@ export function useDatasetChoice({
     children: (
       <Typography variant="s1" color="text.secondary">
         {unit === "sessions"
-          ? "One row for each turn: what was asked and answered, how its session went and what went wrong, its model, cost and time."
+          ? "One row for each turn: what was asked and answered, its model, cost and time. How it went and what went wrong are said of its whole session, whose other turns have the same session_id."
           : `One row for each ${units.one}: what went in and came out, how it went and what went wrong, its model, cost and time.`}
         {unclear > 0 &&
           count > 0 &&
