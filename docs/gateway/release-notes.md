@@ -116,6 +116,35 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 
 **Who notices:** programs that read `GET /v1/key`. **What to do:** nothing.
 
+### A new guardrail check that can never match a request is refused when it is saved
+
+- A new check with an `expression` that the gateway cannot read, or whose patterns
+  are all ones it cannot compile, is refused with the place of the mistake, such as
+  "a value is missing at the end". Before, it was saved, shown as on, and never
+  matched a request.
+- A check with a mistake that a request can match is saved as before. The answer names
+  the mistake in `guardrail_notes`. When only a part of a check is sent, the check
+  is judged as it stands after the save.
+- A rule or pattern that the organization has stored already is never refused, in no
+  version, policy or check, on or off, except patterns in key policies, which were
+  checked before. Nothing about it changes.
+- The Rules and Policies pages and the answers name every saved check with a mistake,
+  and say what is known of it: that it never matches a request, that it acts on every
+  call, that the rest works, or that it may let through or block other calls than you
+  mean.
+- `guardrail-configs/validate-cel` names the mistakes that the gateway finds. An
+  unknown field of `request` is none, because a request may have fields of its own.
+  It can answer `valid: false` for a rule that a save still takes, with a note.
+- The gateway writes a warning with the name of a check whose rule it cannot read.
+
+Proof: `TestSavedRulesActAsTheAppSays`,
+`test_a_new_check_that_would_never_act_is_refused`,
+`test_a_part_is_judged_with_what_is_stored`,
+`test_a_stored_text_is_refused_on_no_way`.
+
+**Who notices:** programs that save expression rules or patterns. **What to do:**
+correct what the answer names. For older checks, open Guardrails > Rules.
+
 ### Daily caps cannot be turned on by API either
 
 - `budgets.admission_caps_enabled: true` is refused with HTTP `400` by every call that
