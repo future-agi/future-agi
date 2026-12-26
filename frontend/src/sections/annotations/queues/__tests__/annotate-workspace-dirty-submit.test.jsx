@@ -81,7 +81,7 @@ function makeDetail() {
       {
         label_id: "label-1",
         name: "Quality",
-        type: "thumbs",
+        type: "thumbs_up_down",
         allow_notes: false,
         settings: {},
       },
