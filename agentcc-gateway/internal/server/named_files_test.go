@@ -13,6 +13,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	_ "github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -41,7 +42,8 @@ func (f fileServer) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // A file that a chat call names by address is loaded before the call. A call that ends
-// before Bedrock has it is recorded as not sent, and does not count against Bedrock.
+// before Bedrock has it is recorded as not sent, and does not count against Bedrock. One
+// that Bedrock has and does not answer counts.
 func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 	original := fileClient
 	t.Cleanup(func() { fileClient = original })
@@ -62,12 +64,14 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 		whole   time.Duration // of the gateway for the request
 		status  int           // 0 for a caller that left
 		refused bool          // Bedrock refuses the connection
+		silent  bool          // Bedrock gets the call and does not answer
 	}{
 		{name: "the caller leaves", files: hanging, leaves: true},
 		{name: "the time of the call ends", files: hanging, timeout: 100 * time.Millisecond, status: http.StatusGatewayTimeout},
 		{name: "the time of the request ends", files: hanging, whole: 100 * time.Millisecond, status: http.StatusGatewayTimeout},
 		{name: "the files are too large", files: tooLarge, status: http.StatusRequestEntityTooLarge},
 		{name: "Bedrock cannot be reached", files: loads, status: http.StatusBadGateway, refused: true},
+		{name: "Bedrock does not answer", files: loads, timeout: 100 * time.Millisecond, status: http.StatusGatewayTimeout, silent: true},
 	} {
 		for _, stream := range []string{"false", "true"} {
 			t.Run(tc.name+", stream="+stream, func(t *testing.T) {
@@ -79,6 +83,13 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 					p.AWSRegion, p.AWSAccessKeyID, p.AWSSecretAccessKey = "us-east-1", "a", "b"
 					if tc.refused {
 						p.DialContext = func(context.Context, string, string) (net.Conn, error) { return nil, io.ErrClosedPipe }
+					}
+					if tc.silent {
+						p.DialContext = func(context.Context, string, string) (net.Conn, error) {
+							conn, bedrock := net.Pipe()
+							go func() { _, _ = io.Copy(io.Discard, bedrock) }()
+							return conn, nil
+						}
 					}
 					c.Providers["openrouter"] = p
 					if tc.whole > 0 {
@@ -105,11 +116,11 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 				if tc.status != 0 && w.Code != tc.status && !ownTime {
 					t.Errorf("status %d, want %d: %s", w.Code, tc.status, w.Body)
 				}
-				if obs := window.observations(); len(obs) != 1 || obs[0].unreadable != "" || obs[0].settled != 0 {
+				if obs := window.observations(); !tc.silent && (len(obs) != 1 || obs[0].unreadable != "" || obs[0].settled != 0) {
 					t.Errorf("recorded as %+v, want one call that was not sent", obs)
 				}
 				for _, rec := range g.outbox("org-m") {
-					if rec["kind"] == "spend" {
+					if rec["kind"] == "spend" && !tc.silent {
 						t.Errorf("recorded as sent: %v", rec)
 					}
 				}
@@ -117,11 +128,11 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if acct.SpentMicros != 0 || acct.HeldMicros != 0 {
+				if !tc.silent && (acct.SpentMicros != 0 || acct.HeldMicros != 0) {
 					t.Errorf("account spent=%d held=%d, want neither", acct.SpentMicros, acct.HeldMicros)
 				}
 				failures, circuit := 0, routing.StateClosed
-				if tc.refused {
+				if tc.refused || tc.silent {
 					failures, circuit = 1, routing.StateOpen
 				}
 				if got := g.srv.handlers.healthMonitor.CircuitBreakerRegistry().Get("openrouter").State(); got != circuit {
@@ -137,6 +148,19 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 					t.Errorf("Bedrock got %d calls", n)
 				}
 			})
+		}
+	}
+}
+
+// The time limit of one attempt gives its own error. It still says whether the attempt
+// was sent.
+func TestTheTimeOfAnAttemptSaysWhetherItWasSent(t *testing.T) {
+	attempt, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	for err, want := range map[error]bool{models.ErrEndedBeforeSend(attempt): true, context.DeadlineExceeded: false} {
+		got := wrapAttemptTimeout(t.Context(), attempt, err)
+		if timeout, ok := got.(*models.APIError); !ok || timeout.Status != http.StatusGatewayTimeout || models.NotSent(got) != want {
+			t.Errorf("%v became %v, not sent = %t; want %t", err, got, models.NotSent(got), want)
 		}
 	}
 }

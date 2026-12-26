@@ -190,3 +190,18 @@ func waitFor(r *Room, t *testing.T, n int64) bool {
 	defer s.Close()
 	return s.Wait(t.Context(), n) == nil
 }
+
+// A call can be served in the moment in which it ends.
+func TestACallThatEndsWhenItIsServedHoldsNothing(t *testing.T) {
+	r := New(100, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 100 {
+		s := r.Share("a")
+		if err := s.Wait(ctx, 100); err != nil && s.Held() != 0 {
+			t.Fatal("a call that ended holds room")
+		}
+		s.Close()
+	}
+	empty(t, r)
+}

@@ -55,3 +55,13 @@ func TestAnErrorFromBeforeTheCallLeavesTheCircuit(t *testing.T) {
 		}
 	})
 }
+
+// The same status is the provider's own when the request was sent.
+func TestAnErrorFromBeforeTheCallIsTheGateways(t *testing.T) {
+	for notSent, want := range map[bool]models.ErrorOrigin{true: models.OriginGateway, false: models.OriginUpstream} {
+		err := &models.APIError{Status: 413, ProviderStatus: 413, NotSent: notSent}
+		if _, origin := ClassifyError(err, 0); origin != want {
+			t.Errorf("not sent = %t: origin %q, want %q", notSent, origin, want)
+		}
+	}
+}

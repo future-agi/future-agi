@@ -331,6 +331,109 @@ func waitTogether(t *testing.T, known bool) {
 	})
 }
 
+// stalls gives a few bytes, and then none until ctx ends.
+type stalls struct {
+	ctx  context.Context
+	gave bool
+}
+
+func (s *stalls) Read(p []byte) (int, error) {
+	if !s.gave {
+		s.gave = true
+		return min(len(p), 1000), nil
+	}
+	<-s.ctx.Done()
+	return 0, s.ctx.Err()
+}
+
+// A file whose length is known and that does not fit is not read any further. The wait
+// is for all files together, and during it the call holds nothing.
+func TestACallWaitsForAllItsFilesAndHoldsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		smallRoom, anyRoom := useRooms(t, smallNamedFilesBytes, maxNamedFilesBytes)
+		other := fill(t, anyRoom, maxNamedFilesBytes-1_000_000)
+		defer other.Close()
+		leaves := func(n int64) func() { return func() { other.Keep((maxNamedFilesBytes - n) * memoryOfNamedFiles) } }
+		time.AfterFunc(time.Minute, leaves(4_100_000)) // enough for two of the three
+		time.AfterFunc(2*time.Minute, leaves(4_500_000))
+		var read atomic.Int64
+		var downloads atomic.Int64
+		sizes := []int64{300_000, 1_500_000, 1_500_000}
+		files := int64(len(sizes))
+		serveFiles(t, nil)
+		sharedDownloadClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			before := downloads.Add(1) - 1
+			n := sizes[before%files]
+			body := io.Reader(io.LimitReader(zeros{&read}, n))
+			if n > 1_000_000 && before < files {
+				body = &stalls{ctx: req.Context()}
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"image/png"}},
+				Body: io.NopCloser(body), ContentLength: n, Request: req}, nil
+		})}
+		time.AfterFunc(time.Second, func() {
+			if downloads.Load() != files || !free(smallRoom, smallNamedFilesBytes*memoryOfNamedFiles) {
+				t.Errorf("%d downloads; want all three measured, and a call that holds nothing while it waits", downloads.Load())
+			}
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		start := time.Now()
+		body, err := newInvokeBody(ctx, requestWithFiles(len(sizes), "image"))
+		if err != nil || time.Since(start) != 2*time.Minute || downloads.Load() != 2*files {
+			t.Fatalf("error %v after %v and %d downloads, want none after two minutes and six", err, time.Since(start), downloads.Load())
+		}
+		body.close()
+	})
+}
+
+// A call whose files are larger each time waits twice at most.
+func TestFilesThatGrowEndTheWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, anyRoom := useRooms(t, smallNamedFilesBytes, maxNamedFilesBytes)
+		other := fill(t, anyRoom, maxNamedFilesBytes-1_500_000)
+		defer other.Close()
+		leaves := func(n int64) func() { return func() { other.Keep((maxNamedFilesBytes - n) * memoryOfNamedFiles) } }
+		time.AfterFunc(time.Minute, leaves(3_100_000)) // enough for the file as it was at first
+		time.AfterFunc(2*time.Minute, leaves(9_000_000))
+		time.AfterFunc(3*time.Minute, other.Close)
+		var read atomic.Int64
+		size := int64(1_500_000)
+		serveFilesOf(t, false, func() (int64, io.Reader) {
+			size += 750_000
+			return size, zeros{&read}
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		start := time.Now()
+		body, err := newInvokeBody(ctx, requestWithFiles(1, "image"))
+		if err != nil || time.Since(start) != 3*time.Minute || size != 1_500_000+3*750_000 {
+			t.Fatalf("error %v after %v with a file of %d bytes, want the third download when there is room for the most", err, time.Since(start), size)
+		}
+		body.close()
+	})
+}
+
+// A call that goes on in the common room leaves the one of the small files at once.
+func TestALargeFileLeavesTheRoomOfTheSmall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		smallRoom, _ := useRooms(t, smallNamedFilesBytes, maxNamedFilesBytes)
+		var read atomic.Int64
+		downloads := 0
+		serveFilesOf(t, false, func() (int64, io.Reader) {
+			if downloads++; downloads == 3 && !free(smallRoom, smallNamedFilesBytes*memoryOfNamedFiles) {
+				t.Error("the call holds room among the small files beside its own")
+			}
+			return []int64{300_000, 1_500_000, 1}[downloads-1], zeros{&read}
+		})
+		body, err := newInvokeBody(t.Context(), requestWithFiles(3, "image"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body.close()
+	})
+}
+
 // A small call that waits for Bedrock leaves the room of those that load.
 func TestASmallCallLeavesTheRoomOfTheSmall(t *testing.T) {
 	const text = 40_000
@@ -441,6 +544,24 @@ func TestAFileThatSaysItIsTooLargeIsNotLoaded(t *testing.T) {
 	}
 }
 
+// The time of a call can end when all its files are there.
+func TestACallThatEndsAfterItsFilesIsNotSent(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(time.Hour))
+	defer cancel()
+	files := 0
+	serveFiles(t, func(*http.Request) io.ReadCloser {
+		files++
+		return io.NopCloser(io.MultiReader(strings.NewReader("a file"), readerFunc(func([]byte) (int, error) { cancel(); return 0, io.EOF })))
+	})
+	if _, err := newInvokeBody(ctx, requestWithFiles(1, "image")); err == nil || files != 1 {
+		t.Errorf("error %v after %d files, want an end before the call", err, files)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
 type brokenReader struct{}
 
 func (brokenReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
@@ -463,7 +584,9 @@ func TestABrokenFileDoesNotMakeACallWaitForAll(t *testing.T) {
 		_, anyRoom := useRooms(t, smallNamedFilesBytes, maxNamedFilesBytes)
 		other := fill(t, anyRoom, maxNamedFilesBytes)
 		defer other.Close()
-		time.AfterFunc(time.Minute, func() { other.Keep((maxNamedFilesBytes - 3_100_000) * memoryOfNamedFiles) })
+		leaves := func(n int64) func() { return func() { other.Keep((maxNamedFilesBytes - n) * memoryOfNamedFiles) } }
+		time.AfterFunc(time.Minute, leaves(2_500_000)) // enough for the whole file alone
+		time.AfterFunc(2*time.Minute, leaves(3_100_000))
 		var read atomic.Int64
 		broken := false
 		serveFiles(t, func(*http.Request) io.ReadCloser {
@@ -477,8 +600,8 @@ func TestABrokenFileDoesNotMakeACallWaitForAll(t *testing.T) {
 		defer cancel()
 		start := time.Now()
 		body, err := newInvokeBody(ctx, requestWithFiles(2, "image"))
-		if err != nil || time.Since(start) != time.Minute {
-			t.Fatalf("error %v after %v, want none after one minute", err, time.Since(start))
+		if err != nil || time.Since(start) != 2*time.Minute {
+			t.Fatalf("error %v after %v, want none after two minutes", err, time.Since(start))
 		}
 		defer body.close()
 		if got := strings.Count(string(body.data), strings.Repeat("A", 2_000_000)); got != 1 {
@@ -517,7 +640,7 @@ func TestTheRoomOfFilesIsGivenBack(t *testing.T) {
 	}
 }
 
-// Bedrock can answer before it has the whole body. The rest is still sent.
+// To sign the request reads its body too. That does not end it.
 func TestABodyIsKeptUntilAllOfItIsSent(t *testing.T) {
 	serveFiles(t, func(*http.Request) io.ReadCloser { return io.NopCloser(strings.NewReader("a file")) })
 	body, err := newInvokeBody(t.Context(), requestWithFiles(1, "image"))
@@ -541,13 +664,13 @@ func TestABodyIsKeptUntilAllOfItIsSent(t *testing.T) {
 	if _, err := io.ReadFull(req.Body, half); err != nil {
 		t.Fatal(err)
 	}
-	body.answer()
 	rest, err := io.ReadAll(req.Body)
 	if err != nil || string(half)+string(rest) != want || req.ContentLength != int64(len(want)) {
 		t.Errorf("sent %d of %d bytes, error %v", len(half)+len(rest), len(want), err)
 	}
+	body.close()
 	if again, _ := req.GetBody(); !gone(body) {
-		t.Error("the body is still there after the answer")
+		t.Error("the body is still there after the call")
 	} else if _, err := io.ReadAll(again); err == nil {
 		t.Error("a body that is gone is sent as an empty one")
 	}

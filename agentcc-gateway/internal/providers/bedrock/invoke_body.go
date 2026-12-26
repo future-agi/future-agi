@@ -15,16 +15,15 @@ import (
 
 // invokeBody is the body of one InvokeModel call. It can be much larger than the
 // caller's own request, because it has the files that the request names by address. So
-// it lets go of its bytes, and of their room, as soon as Bedrock answers or can only
-// still be working on it.
+// it lets go of its bytes, and of their room, soon after they were sent, and not only when
+// Bedrock answers.
 type invokeBody struct {
 	size int
 
-	mu       sync.Mutex
-	files    *namedFiles
-	data     []byte
-	readers  int  // that have not read all of it
-	answered bool // Bedrock answers
+	mu      sync.Mutex
+	files   *namedFiles
+	data    []byte
+	readers int // that have not read all of it
 }
 
 // resendTime is how long a body that was sent is kept, so that it can be sent again. A
@@ -88,17 +87,6 @@ func (b *invokeBody) request(ctx context.Context, address string) (*http.Request
 	return req, nil
 }
 
-// answer closes the body because Bedrock answers. That can be before it has all of it,
-// so what is still read stays.
-func (b *invokeBody) answer() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.answered = true
-	if b.readers == 0 {
-		b.closeLocked()
-	}
-}
-
 // close lets go of the bytes and gives back their room. A read after it fails.
 func (b *invokeBody) close() {
 	b.mu.Lock()
@@ -152,10 +140,6 @@ func (r *invokeBodyReader) doneLocked() {
 	r.done = true
 	b := r.body
 	if b.readers--; b.readers > 0 || b.data == nil {
-		return
-	}
-	if b.answered {
-		b.closeLocked()
 		return
 	}
 	time.AfterFunc(resendTime, func() {
