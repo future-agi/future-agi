@@ -519,3 +519,19 @@ func TestAMessagesClientGetsNoCustomCall(t *testing.T) {
 		}
 	}
 }
+
+// The same for an answer that the gateway has already, such as one from the cache.
+func TestAStoredCustomCallIsNoMessagesAnswer(t *testing.T) {
+	message, _ := customCall("run_code", codeInput)
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Response = &models.ChatCompletionResponse{}
+	if err := json.Unmarshal([]byte(`{"id":"c","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":null,`+message+`},"finish_reason":"tool_calls"}]}`), rc.Response); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	(&Handlers{}).writeAnthropicShortCircuit(w, rc)
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "which the Messages API cannot carry") {
+		t.Errorf("status %d: %s", w.Code, w.Body)
+	}
+}
