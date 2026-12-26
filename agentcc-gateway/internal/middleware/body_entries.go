@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"strings"
 )
@@ -52,8 +53,10 @@ var (
 		stopTexts,
 	}
 
-	// entryLists are the lists of each route's body, by the names of their keys. A
-	// route that is not here has no list that is decoded.
+	// embedded are texts that become a chat request each for the checks.
+	embedded = [3]int64{500, 705, 1575}
+
+	// entryLists are the lists of each route's body, by the names of their keys.
 	entryLists = map[string][]entryList{
 		"/v1/chat/completions": chatLists,
 		batchRoute:             append([]entryList{{name: "requests", object: always(batchItemMemory), decoded: true}}, chatLists...),
@@ -68,7 +71,7 @@ var (
 			{name: "content", object: [3]int64{120, 350, 1020}, str: chatContent.str},
 		},
 		"/v1/embeddings": {
-			{name: "input", object: always(320), str: [3]int64{500, 705, 1575}, number: always(320)},
+			{name: "input", object: always(320), str: embedded, number: always(320)},
 		},
 		"/v1/completions": {
 			{name: "prompt", object: always(510), str: [3]int64{510, 510, 1575}, number: always(320)},
@@ -91,13 +94,15 @@ var (
 		"/v1/rerank": {
 			{name: "documents", str: [3]int64{500, 500, 1180}},
 		},
-		"/v1/search": {},
+		"/v1/search": {
+			{name: "query", str: embedded},
+		},
 	}
 )
 
 // genAIWithoutText stands for the calls of Google's API whose answer has no text:
 // countTokens and embedContent.
-const genAIWithoutText = GenAIRoot + ":countTokens"
+const genAIWithoutText = "genai without text"
 
 func genAILists(part [3]int64) []entryList {
 	return []entryList{
@@ -111,8 +116,8 @@ func genAILists(part [3]int64) []entryList {
 	}
 }
 
-// EntryLists names the lists that the body of a POST to path has, see RoomForEntries.
-// It is "" for a route without a list that is decoded.
+// EntryLists names the lists that count in the body of a POST to path, see
+// RoomForEntries. It is "" for a route whose body is not counted.
 func EntryLists(path string) string {
 	if strings.HasPrefix(path, GenAIRoot+"/") {
 		switch action := strings.ToLower(path); {
@@ -123,7 +128,7 @@ func EntryLists(path string) string {
 		}
 		return ""
 	}
-	if _, ok := entryLists[path]; ok {
+	if _, ok := entryLists[path]; ok && strings.HasPrefix(path, "/v1/") {
 		return path
 	}
 	return ""
@@ -148,7 +153,14 @@ func (c *entryCount) memory(checks CallerChecks) (total int64, most entryList, e
 		if i < len(c.lists) {
 			l = c.lists[i]
 		}
-		cost := c.objects[i]*max(l.object[checks], leastMemory) + c.strs[i]*max(l.str[checks], leastMemory) + c.number[i]*l.number[checks]
+		object, str, number := max(l.object[checks], leastMemory), l.str[checks], l.number[checks]
+		if i < len(c.lists) {
+			// A decoder makes room for an entry of the wrong type too before it refuses
+			// it, and it grows such a list as it goes.
+			other := 2 * max(object, str, number)
+			str, number = cmp.Or(str, other), cmp.Or(number, other)
+		}
+		cost := c.objects[i]*object + c.strs[i]*max(str, leastMemory) + c.number[i]*number
 		total += cost
 		if cost > highest {
 			highest, most, entries = cost, l, c.objects[i]+c.strs[i]+c.number[i]

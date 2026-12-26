@@ -294,6 +294,8 @@ func TestAnEntryCountsForWhatItsCheckNeeds(t *testing.T) {
 		{"/v1/messages/count_tokens", `{"tools":[`, `{"name":"a"}`, `]}`, ReadingChecks, 480},
 		{"/v1/rerank", `{"documents":[`, `"a"`, `]}`, ReadingChecks, 409},
 		{"/v1/rerank", `{"documents":[`, `"a@b.co"`, `]}`, RewritingChecks, 1167},
+		{"/v1/search", `{"query":[`, `"a"`, `]}`, ReadingChecks, 409},
+		{"/v1/search", `{"query":[`, `"a@b.co"`, `]}`, RewritingChecks, 1167},
 		{genAIWithoutText, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, ReadingChecks, 511},
 		{genAIWithoutText, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, RewritingChecks, 776},
 	} {
@@ -301,6 +303,57 @@ func TestAnEntryCountsForWhatItsCheckNeeds(t *testing.T) {
 		body := c.before + strings.Repeat(c.part+",", parts-1) + c.part + c.after
 		if memory, _, _, _ := countEntries(entryLists[c.route], []byte(body)).memory(c.checks); memory/parts < c.need {
 			t.Errorf("%s with check %d: an entry counts for %d bytes, and needs %d", c.route, c.checks, memory/parts, c.need)
+		}
+	}
+}
+
+// A decoder makes room for every entry of a list, whatever type it has.
+func TestAnEntryOfTheWrongTypeCounts(t *testing.T) {
+	const entries = 1000
+	for route, lists := range entryLists {
+		for _, l := range lists {
+			for _, checks := range []CallerChecks{NoChecks, ReadingChecks, RewritingChecks} {
+				other := 2 * max(l.object[checks], l.str[checks], l.number[checks])
+				for entry, own := range map[string]int64{`1`: l.number[checks], `true`: l.number[checks], `""`: l.str[checks]} {
+					if own == 0 {
+						own = other
+					}
+					body := `{"` + l.name + `":[` + strings.Repeat(entry+",", entries-1) + entry + `]}`
+					if memory, _, _, _ := countEntries(lists, []byte(body)).memory(checks); memory < entries*own {
+						t.Errorf("%s, %s in %q with check %d counts for %d bytes, want %d", route, entry, l.name, checks, memory/entries, own)
+					}
+				}
+			}
+		}
+	}
+	var messages []models.Message
+	before := liveHeap()
+	if err := json.Unmarshal([]byte(`[`+strings.Repeat(`1,`, entries-1)+`1]`), &messages); err == nil {
+		t.Fatal("numbers are messages")
+	}
+	kept := (liveHeap() - before) / entries
+	runtime.KeepAlive(messages)
+	if counted := 2 * chatLists[0].object[NoChecks]; kept < 200 || kept > counted {
+		t.Errorf("a number in a list of messages keeps %d bytes, want what a message keeps, and at most %d", kept, counted)
+	}
+}
+
+func TestOnlyRoutesWithAKeyHaveEntryLists(t *testing.T) {
+	for path, want := range map[string]string{
+		"/v1/chat/completions":                     "/v1/chat/completions",
+		"/v1/search":                               "/v1/search",
+		"/v1beta/models/m:generateContent":         GenAIRoot,
+		"/v1beta/models/p/m:streamGenerateContent": GenAIRoot,
+		"/v1beta/models/m:CountTokens":             genAIWithoutText,
+		"/v1beta/models/m:embedContent":            genAIWithoutText,
+		"/v1beta/models/m":                         "",
+		"/v1beta":                                  "",
+		"/v1beta:countTokens":                      "",
+		genAIWithoutText:                           "",
+		"/v1/models":                               "",
+	} {
+		if got := EntryLists(path); got != want {
+			t.Errorf("EntryLists(%q) = %q, want %q", path, got, want)
 		}
 	}
 }

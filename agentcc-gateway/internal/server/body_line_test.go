@@ -251,7 +251,8 @@ func TestEntriesNeedRoomOnEveryRoute(t *testing.T) {
 // A body that is no JSON gets the 400 of its handler on every route.
 func TestABodyThatIsNoJSONGetsA400(t *testing.T) {
 	srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) { cfg.Server.MaxInFlightBodyBytes = 1 << 20 })
-	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent")
+	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent",
+		"/v1/count_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/search", "/v1beta/models/gemini-held:countTokens", "/v1beta/models/gemini-held:embedContent")
 	for _, path := range paths {
 		for _, body := range []string{`:`, `"a":1`, `[1]:2`, `}:`} {
 			w := httptest.NewRecorder()
