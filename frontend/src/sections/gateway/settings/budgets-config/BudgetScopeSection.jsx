@@ -170,7 +170,12 @@ const BudgetScopeSection = ({
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const field = budgetField(levelKey);
   const newName = typed[field] ?? "";
-  const [expanded, setExpanded] = useState(Boolean(newName));
+  const [expanded, setExpanded] = useState(
+    Boolean(newName) ||
+      Object.keys(entries || {}).some(
+        (name) => typed[budgetField(levelKey, name)],
+      ),
+  );
   const bodyId = useId();
   const noteId = useId();
   const [duplicateError, setDuplicateError] = useState("");
@@ -198,6 +203,7 @@ const BudgetScopeSection = ({
       delete updated[name];
       if (newName.trim() === name) setDuplicateError("");
       onUpdate(updated);
+      onType({ [budgetField(levelKey, name)]: "" });
     });
   };
 

@@ -623,8 +623,8 @@ def check_eval_trace_key(native_user_facts, settings, table, key_type, record_pr
     manager._apply_evals(page, actual)
     assert page[2] == {
         "end_user_id": str(unmatched),
-        "bool_eval_pass_rate": 0,
-        "avg_output_float": 0,
+        "bool_eval_pass_rate": None,
+        "avg_output_float": None,
     }
     # Nonempty page and valid scoped configs: execute the same join on an empty logger.
     client.execute(f"TRUNCATE TABLE {table}")

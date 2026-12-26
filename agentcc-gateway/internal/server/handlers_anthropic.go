@@ -49,6 +49,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	defer rc.Release()
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -288,6 +289,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
 	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
+	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
 	rc.TranslationDrops = drops
 	if len(drops) > 0 {
 		joined := strings.Join(drops, ",")
@@ -936,7 +938,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 				endCutAnthropicStream(w, flusher, held, rc, cut)
 				return
 			}
-			settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent)
+			settleHeldStream(held, rc, messagesErrorEvent(rc))
 			return
 		}
 		if anthropicTerminalEvent(ev.Name, ev.Data()) && (readErr == nil || json.Valid(ev.Data())) {
@@ -1005,12 +1007,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 					endCutAnthropicStream(w, flusher, held, rc, cut)
 					return
 				}
-				settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent)
+				settleHeldStream(held, rc, messagesErrorEvent(rc))
 				return
 			}
 			nativeReason = capbudget.NativeCompleted
 			finalize(false)
-			endStream(w, flusher, held, rc, anthropicfmt.StreamErrorEvent)
+			endStream(w, flusher, held, rc, messagesErrorEvent(rc))
 			return
 		}
 
@@ -1034,7 +1036,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 				endCutAnthropicStream(w, flusher, held, rc, cut)
 				return
 			}
-			settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent)
+			settleHeldStream(held, rc, messagesErrorEvent(rc))
 			return
 		default:
 		}
@@ -1480,14 +1482,14 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		}
 	}
 	endProviderFailure := func() {
-		if settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent) {
+		if settleHeldStream(held, rc, messagesErrorEvent(rc)) {
 			return
 		}
 		apiErr := providerErr
 		if withheld := withheldAnswerError(rc); withheld != nil {
 			apiErr = withheld
 		}
-		if _, writeErr := w.Write(anthropicfmt.StreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))); writeErr != nil {
+		if _, writeErr := w.Write(messagesErrorEvent(rc)(rc.RedactAPIErrorForCaller(apiErr))); writeErr != nil {
 			slog.Warn("error writing anthropic provider error", "request_id", rc.RequestID, "error", writeErr)
 			return
 		}
@@ -1520,7 +1522,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				return
 			}
 			finalize(true)
-			settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent)
+			settleHeldStream(held, rc, messagesErrorEvent(rc))
 			return
 
 		case event, ok := <-eventCh:
@@ -1578,7 +1580,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 					return
 				}
 				flusher.Flush()
-				endStream(w, flusher, held, rc, anthropicfmt.StreamErrorEvent)
+				endStream(w, flusher, held, rc, messagesErrorEvent(rc))
 				return
 			}
 			if isStop {
@@ -1602,7 +1604,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				upstreamEnded = ctx.Err() == nil
 				upstreamErr = ctx.Err()
 				finalize(false)
-				endStream(w, flusher, held, rc, anthropicfmt.StreamErrorEvent)
+				endStream(w, flusher, held, rc, messagesErrorEvent(rc))
 				return
 			}
 
@@ -1645,7 +1647,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			translatorEnded = true
 			drainReadyProviderErrors() // a queued provider error is its outcome
 			finalize(false)
-			settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent)
+			settleHeldStream(held, rc, messagesErrorEvent(rc))
 			return
 		}
 		// Once every channel is drained, we're done.
@@ -1669,7 +1671,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			if providerErr != nil {
 				endProviderFailure()
 			} else {
-				endStream(w, flusher, held, rc, anthropicfmt.StreamErrorEvent)
+				endStream(w, flusher, held, rc, messagesErrorEvent(rc))
 			}
 			return
 		}
@@ -1681,14 +1683,14 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 // withheld sends the guardrail's error; any other gets the gateway timeout's
 // error event after what it sent, as a chat stream gets streamCutError's.
 func endCutAnthropicStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc *models.RequestContext, cut *models.APIError) {
-	if settleHeldStream(held, rc, anthropicfmt.StreamErrorEvent) {
+	if settleHeldStream(held, rc, messagesErrorEvent(rc)) {
 		return
 	}
 	if held != nil {
 		// Released: the event follows the answer on the client's writer.
 		w, flusher = held.w, held.flusher
 	}
-	if _, err := w.Write(anthropicfmt.StreamErrorEvent(cut)); err != nil {
+	if _, err := w.Write(messagesErrorEvent(rc)(cut)); err != nil {
 		slog.Warn("error writing the stream's timeout event", "request_id", rc.RequestID, "error", err)
 		return
 	}

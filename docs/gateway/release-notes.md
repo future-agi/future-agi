@@ -38,13 +38,25 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
   its output limit from the gateway: from "Max output tokens" of the model or
   from a maximum cost. Such calls are answered now. The policy still checks each
   request once, and a text that it blocks is still refused before the call.
-- On chat, and on `/v1/messages` for a request that the gateway translates, a failover
-  to a provider that is sent another model name is checked again before that provider
-  is called. Before, it was called first, and then the answer was refused, also when
-  the policy does not allow the model.
-- A policy that is only watched runs its checks for the second model too, also for a
-  request with routing fields for OpenRouter. Before, such a request was reported as
-  if the policy had been triggered.
+- On chat, and on `/v1/messages` when the request is translated, a failover to a
+  provider that is sent another model name is checked again before that provider is
+  called. Before, it was called first, and then the answer was refused, also when the
+  policy does not allow the model.
+- On `/v1/messages`, when the request is passed on as written, the checks of an enforced
+  policy run before a fallback to another model too. The name of the provider in front of
+  a model does not make it another one, unless the provider lists it so: then the policy
+  reads the listed name. A second provider of the model that an alias stands for is not
+  checked again.
+- On `/v1/responses` a policy reads the name that the caller asked for, also when it is an
+  alias of another model. A second provider of that model is not checked again.
+- A fallback model that the policy refuses ends the request with 403. It is not tried
+  again at another provider, and no other fallback model is tried after it.
+- A policy that is only watched runs its checks for the second model on chat and on
+  translated `/v1/messages`, also for a request with routing fields for OpenRouter.
+  Before, such a request was reported as if the policy had been triggered. On the other
+  two it runs for the first model only.
+- For a second model, a check with an expression on `request.max_tokens` or
+  `request.user` reads what the caller sent, as for the first one.
 - Any other change after the check is checked again before the call. A change that
   comes while the call is under way still holds the answer back. Such a call is not
   charged now.
@@ -55,6 +67,8 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
 
 Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
 `TestKeyPolicy_ChecksTheModelOfAFailoverBeforeItIsCalled`,
+`TestKeyPolicy_ChecksASecondModelOnEveryAPI`,
+`TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent`,
 `TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
 `TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
 
@@ -417,6 +431,60 @@ Proof: `LogStorageOffNotice.test.jsx`.
 **Who notices:** admins of an organization that stores no request logs. **What
 to do:** turn request logging on if you need these webhooks.
 
+### Models that OpenAI ended: gone from the lists, and named when OpenAI refuses them
+
+- The shutdown calendar now has every model of
+  [OpenAI's page](https://developers.openai.com/api/docs/deprecations) that names
+  a replacement: 106 that have ended (`gpt-4-turbo`, `o1-mini`,
+  `gpt-4o-realtime-preview`) and 41 with a day to come (`gpt-4o` and `gpt-4.1` on
+  14 January 2027). For a provider at OpenAI's own API (`api.openai.com` and its
+  regional addresses) the lists of models leave such a model out from its day on.
+- Auto routing plans as if there were no days, since only OpenAI knows whether it
+  still serves a model. For each model of the plan that is past its day it can try
+  one more after the plan. Auto moves on from every answer that a model is gone,
+  also from a 410, or a 400 that says so. After such an answer auto tries the
+  others first for ten minutes and asks for this one last, or at once with a new
+  key or address. Until then the request log shows OpenAI's kept answer as an
+  attempt of 0 ms. A call that names the model is always sent.
+- No call is refused by the day. A request that names the model is sent, since
+  OpenAI can move a day and sells some customers access after it. When OpenAI
+  answers that the model is gone, the client gets 410 `model_expired` with the
+  day and the replacement in place of OpenAI's 404; the 404 stays in
+  `error.metadata`. So it is in every form of the API (`not_found_error` on
+  Messages, `NOT_FOUND` in the Gemini form) and in the result of a job. A fallback
+  takes over as for any model that is not there.
+- **Fixed:** the days that the calendar had before held at every address. So the
+  gateway refused `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `o3` and `o3-pro`
+  through OpenRouter, a proxy or another `base_url` since 11 December, `o3` and
+  `o3-pro` on Azure too, and OpenAI's image models in the same way. A day now holds
+  only at the host whose page gives it. At OpenAI's own API these models are refused
+  as before.
+- No price is taken away: the cost of past requests stays as it was.
+
+Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
+`TestTheEndedModelIsTheOneThatFailed`, `TestAJobForAModelThatIsGone`, `TestIsModelGone`,
+`TestAutoAsksLastForAModelThatIsGone`, `TestAGoneModelIsGoneWhereItWasSaid`,
+`TestShouldAutoFallback`, `TestChooseAutoEndedModels`,
+`TestADayHoldsAtTheHostThatGivesIt`, `TestOpenAIsOwnDaysFollowTheAddress`,
+`TestDeprecationsAgreeWithLiteLLM`.
+
+**Who notices:** callers of a model that OpenAI ended or will end, and those who got
+410 for such a model at another address. **What to do:** move to the replacement
+before the day. A program that catches `NotFoundError` to change the model has to
+catch the status 410, or the code `model_expired`, as well: the libraries of OpenAI
+and Anthropic have no class of their own for 410.
+
+### The models of a live or realtime API are not chat models
+
+- `GET /v1/models` gives the models of a live or realtime API, such as
+  `gpt-realtime`, Gemini Live and Nova Sonic, the `mode` `realtime` in place of
+  `chat`, and auto routing no longer sends them a chat request, which they cannot
+  answer. Prices are unchanged. A model of your own can have the word in its name.
+
+Proof: `TestRealtimeModelsHaveAModeOfTheirOwn`, `TestChooseAutoRealtime`.
+
+**Who notices:** clients that read `mode`. **What to do:** nothing.
+
 ### The gateway replaces a log body that the platform would certainly cut
 
 - The platform keeps a request or answer body of up to 65,536 characters in a
@@ -463,6 +531,46 @@ in the gateway's settings.
   such as `groq/compound-mini` and `openrouter/auto`, and names that the provider
   does not list, are sent as they are. Perplexity gets every name as it is, since its
   Agent API knows `perplexity/sonar` and not `sonar`.
+
+### A refused or broken call says whether it was charged
+
+- Every refusal by `/v1/chat/completions`, `/v1/messages` and `/v1/responses` to a valid
+  key, streamed or not, has the headers `x-agentcc-charge-known`,
+  `x-agentcc-charge-billable` and, when it is known, `x-agentcc-charge`. Before, chat had
+  them, `/v1/messages` only for a request that is not streamed, and `/v1/responses`
+  never. They also stay on a refusal of a call under a guardrail policy of the key. A
+  request that is refused before it reaches these routes does not have them: an
+  `x-agentcc-config` that cannot be read (400), or another method than `POST` (405).
+- A call on credits that was sent and got no answer is charged for its input and its output
+  limit, for at most 4,096 output tokens when the call set no limit, and never for more
+  than was held for it. The headers now give the amount that was charged. Before, chat and
+  `/v1/messages` said that it was not billable.
+- The error event that ends a broken stream says it too, in `error.metadata.charged`:
+  `true`, `false`, or `null` when that is not known. It means the organization's credits
+  and the balance of a prepaid key. The gateway settles the call before it writes this
+  event. So on chat the event waits for the checks on the answer and for the booking, up
+  to their time limits: seconds when a check or Redis is slow.
+- `error.metadata.own_key: true` stands beside it when the call ran on a key or a
+  connected account of the organization's own. Its provider may bill the call.
+- For a call on an own key, the amount in the headers is what its provider asks for it,
+  and not a charge of ours. With a prepaid key, this amount is taken from the key's
+  balance. On `/v1/messages` and `/v1/responses`, a call on an own key that got no answer
+  says `0.000000`, though the provider may have worked on it.
+- The answer to a repeated request with the same `Idempotency-Key` has the headers of the
+  first answer, as before. The repeat of a streamed call gets a 409 that says the charge is
+  not known.
+- These are additions. `x-agentcc-dispatched: false` still says that nothing was sent to
+  a provider.
+- An error event of the provider's own that is passed on as it came, such as
+  `response.failed`, does not have the field.
+
+Proof: `TestACallOnCreditsSaysWhetherItWasCharged`,
+`TestACallOnAnOwnKeySaysWhoseKeyItWas`, `TestARefusalBeforeACallSaysThatItIsFree`,
+`TestARefusalUnderAPolicySaysWhetherItWasCharged`,
+`TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken`.
+
+**Who notices:** programs that ask again after an error. **What to do:** ask again
+without a second charge when `charged` is `false` and `own_key` is not there.
 
 ### Some refusals change their status and code
 
@@ -598,6 +706,29 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestMaxInFlightPerOrgValueWithTheOperatorsLimit`,
 `TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
 `TestMaxInFlightPerOrgRefusalShape`.
+
+### A free place at a provider goes to the organization that has the fewest calls there
+
+- A provider entry runs at most `max_concurrent` calls at once, and a further call
+  waits up to `queue_timeout` for a free place. The place now goes to the organization
+  that has the fewest calls running at that entry. When several have as few, the oldest
+  call gets it. Before, the oldest call always got it.
+- A key without an organization counts as its own organization, and a license token as
+  its customer. The platform's own calls, and calls that name no organization, count
+  together as one.
+- While an entry has a free place, nothing changes, and there is no new setting. An
+  organization that is alone at an entry can use every place there, as before.
+
+**Who notices:** an operator with several organizations on one provider entry, while all
+its places are in use, and the organization with the most calls there: its calls can
+wait longer, and get `503 provider_busy` when `queue_timeout` ends. **What to do:** send
+such a call again after `Retry-After`, or raise `max_concurrent` when the provider
+allows more.
+
+Proof: `TestAFreeProviderSlotGoesToTheOrganizationWithTheFewest`,
+`TestAFreedSlotGoesToTheCallerThatHoldsTheFewest`,
+`TestACallThatLeavesTheLineTakesNoSlot`, `TestNoSlotIsLostWhenCallsLeave`,
+`TestWhomAProviderCallCountsFor`.
 
 ### A chat request reaches a model that only the Responses API serves
 
@@ -1374,6 +1505,30 @@ To send a chat request without a fallback, add the header
 
 **Who notices:** clients of Mistral models that use `reasoning_effort`, and of Mistral
 Large 4 and the `zai-glm` models there, which always reason. **What to do:** nothing.
+
+### A tool that Anthropic runs itself is no function of the client
+
+- A Messages client can offer tools that Anthropic runs: web search, web fetch, code
+  execution, tool search, an advisor, an MCP toolset. With a model that is not served
+  over the Messages API they went out as functions without parameters. The model could
+  call one, and nobody ran the call; Claude over Amazon Bedrock's InvokeModel refused the
+  request.
+- Such a tool is now left out, and `x-agentcc-translation-drops` and the request log name
+  it, for example `web_search_unsupported`, as they do for a Gemini client. A
+  `tool_choice` that asks for it goes with it.
+- **The model then answers without the tool.** The text of an answer to a search does not
+  say that nobody searched; the header does.
+- Nothing changes when an earlier turn has called the tool and the client has answered
+  it: then the client runs it.
+
+**Who notices:** Messages clients with a model of another provider that offer such a tool,
+for example a coding client that searches the web: it gets the model's own answer.
+Organizations with a tool policy: a tool that is left out is not judged or counted by it,
+so a `reject` of `web_search` no longer refuses such a request; the log names the tool.
+And when `strip` takes out the tool that `tool_choice` names, or the last tool, the choice
+goes with it, on chat and in translated requests. Providers refused the request before.
+**What to do:** use a Claude model over the Messages API for it, or offer the model a
+function of your own.
 
 ### Clients of the Gemini API are told how long to wait
 
