@@ -5180,7 +5180,9 @@ The figures, the machine and the command that reproduces them are in
   over one is refused with `tool_rate_limited`. Over MCP its `metadata` names the
   limit and when to try again; the route answers 429 with `Retry-After`. Only a call that is sent to a tool server counts: one
   that is refused, by these limits or by a later check such as the Run guard, a
-  budget or a guardrail, gives its count back while that minute runs.
+  budget or a guardrail, gives its count back while that minute runs. On the route a
+  call counts when there is a connection to the vendor, also when the vendor answers
+  before it has the whole request.
 - The calls a minute of a virtual server count the same way now. Before, a call
   that a later check refused stayed counted there.
 - What a call gives back to a limit a minute, tool calls, requests and tokens alike,
