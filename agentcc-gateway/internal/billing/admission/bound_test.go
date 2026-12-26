@@ -45,6 +45,12 @@ func TestPartOfAnUnknownTypeCountsAtLeastItsBytes(t *testing.T) {
 	}
 }
 
+// onePage is the base64 of a PDF with one page and size bytes.
+func onePage(size int) string {
+	const start, end = "%PDF-1.7\n1 0 obj\n<</Type/Page>>\nendobj\n%", "\nstartxref\n9\n%%EOF"
+	return base64.StdEncoding.EncodeToString([]byte(start + strings.Repeat("x", size-len(start+end)) + end))
+}
+
 // A file is held by its size only when the part carries the file and nothing
 // else that names one.
 func TestFileInsideTheRequestIsHeldByItsSize(t *testing.T) {
@@ -52,31 +58,31 @@ func TestFileInsideTheRequestIsHeldByItsSize(t *testing.T) {
 	b64 := func(start string, size int) string {
 		return base64.StdEncoding.EncodeToString([]byte(start + strings.Repeat("x", size-len(start))))
 	}
-	small, large := b64("%PDF-1.7\n", 9_000), b64("%PDF-1.7\n", 400_000)
+	small, large := onePage(9_000), onePage(400_000)
 	for _, tc := range []struct {
 		name, part string
 		want       int
 	}{
-		{"data", `{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,` + small + `"}}`, 4 * pageTokens},
-		{"data, then the name", `{"type":"file","file":{"file_data":"data:application/pdf;base64,` + small + `","filename":"\u00e9 \"1\".pdf"}}`, 4 * pageTokens},
-		{"escaped slashes", `{"type":"file","file":{"file_data":"data:application\/pdf;base64,` + small + `"}}`, 4 * pageTokens},
-		{"data without a prefix", `{"type":"file","file":{"file_data":"` + small + `"}}`, 4 * pageTokens},
-		{"a document", `{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"` + small + `"},"cache_control":{"type":"ephemeral"}}`, 4 * pageTokens},
-		{"as an image_url", `{"type":"image_url","image_url":{"url":"data:application/pdf;base64,` + small + `"}}`, 4 * pageTokens},
+		{"data", `{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,` + small + `"}}`, 4 * mediabound.PageTokens},
+		{"data, then the name", `{"type":"file","file":{"file_data":"data:application/pdf;base64,` + small + `","filename":"\u00e9 \"1\".pdf"}}`, 4 * mediabound.PageTokens},
+		{"escaped slashes", `{"type":"file","file":{"file_data":"data:application\/pdf;base64,` + small + `"}}`, 4 * mediabound.PageTokens},
+		{"data without a prefix", `{"type":"file","file":{"file_data":"` + small + `"}}`, 4 * mediabound.PageTokens},
+		{"a document", `{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"` + small + `"},"cache_control":{"type":"ephemeral"}}`, 4 * mediabound.PageTokens},
+		{"as an image_url", `{"type":"image_url","image_url":{"url":"data:application/pdf;base64,` + small + `"}}`, 4 * mediabound.PageTokens},
 		{"a large one", `{"type":"file","file":{"file_data":"data:application/pdf;base64,` + large + `"}}`, all},
 		{"text", `{"type":"file","file":{"file_data":"data:text/csv;base64,` + b64("a,b", 3_000) + `"}}`, 3_000},
 		{"text that starts like a PDF", `{"type":"file","file":{"file_data":"data:text/plain;base64,` + small + `"}}`, 9_000},
 		{"plain text that starts like a PDF", `{"type":"document","source":{"type":"text","media_type":"text/plain","data":"JVBERi` + strings.Repeat("7", 9_000) + `"}}`, 9_006},
-		{"a format beside the data", `{"type":"file","file":{"file_data":"data:application/pdf;base64,` + small + `","format":"application/pdf"}}`, 4 * pageTokens},
+		{"a format beside the data", `{"type":"file","file":{"file_data":"data:application/pdf;base64,` + small + `","format":"application/pdf"}}`, 4 * mediabound.PageTokens},
 		{"a data URL of text with a PDF label", `{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"data:text/csv;base64,` + small + `"}}`, 9_000},
 		{"a data URL of text with a PDF format", `{"type":"file","file":{"format":"application/pdf","file_data":"data:text/csv;base64,` + small + `"}}`, 9_000},
-		{"a data URL of a PDF with its label", `{"type":"file","file":{"format":"application/pdf","file_data":"data:application/pdf;base64,` + small + `"}}`, 4 * pageTokens},
+		{"a data URL of a PDF with its label", `{"type":"file","file":{"format":"application/pdf","file_data":"data:application/pdf;base64,` + small + `"}}`, 4 * mediabound.PageTokens},
 		{"JSON that starts like a PDF", `{"type":"file","file":{"file_data":"data:application/json;base64,` + small + `"}}`, 9_000},
 		{"long JSON", `{"type":"file","file":{"file_data":"data:application/json;base64,` + b64("{", 300_000) + `"}}`, 300_000},
 		{"XML by its label", `{"type":"document","source":{"type":"base64","media_type":"application/xml","data":"` + b64("<a>", 9_000) + `"}}`, 12_000},
 		{"a PDF under another type", `{"type":"file","file":{"file_data":"data:application/octet-stream;base64,` + small + `"}}`, all},
-		{"a PDF without a type", `{"type":"file","file":{"file_data":"data:;base64,` + small + `"}}`, 4 * pageTokens},
-		{"a PDF without a type, with its label", `{"type":"file","file":{"file_data":"data:;base64,` + small + `","format":"application/pdf"}}`, 4 * pageTokens},
+		{"a PDF without a type", `{"type":"file","file":{"file_data":"data:;base64,` + small + `"}}`, 4 * mediabound.PageTokens},
+		{"a PDF without a type, with its label", `{"type":"file","file":{"file_data":"data:;base64,` + small + `","format":"application/pdf"}}`, 4 * mediabound.PageTokens},
 		{"text without a type, in base64", `{"type":"file","file":{"file_data":"data:;base64,` + b64("a", 300_000) + `"}}`, 300_000},
 		{"text without a type", `{"type":"file","file":{"file_data":"data:,` + strings.Repeat("7", 3_000) + `"}}`, 3_000},
 		{"text as it is", `{"type":"file","file":{"file_data":"data:text/plain,` + strings.Repeat("7", 3_000) + `"}}`, 3_000},
@@ -98,7 +104,7 @@ func TestFileInsideTheRequestIsHeldByItsSize(t *testing.T) {
 		req := &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage("[" + tc.part + "]")}}}
 		none := &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage("[]")}}}
 		row := mediabound.ModelRow{ID: "test-model"}
-		size, empty := mostPrompt(req, row), mostPrompt(none, row)
+		size, empty := mostPrompt(req, row, CountPDFs(&models.BillingState{})), mostPrompt(none, row, nil)
 		if got := size.text + size.audio - empty.text; got < tc.want || got > tc.want+3 {
 			t.Errorf("%s: %d tokens, want %d", tc.name, got, tc.want)
 		}
@@ -133,7 +139,7 @@ func TestFileThatCanCarrySoundIsPricedAsAudio(t *testing.T) {
 		`{"type":"file","file":{"file_id":"https://a.test/x","format":"application/json"}}`:                    false,
 	} {
 		req := &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage("[" + part + "]")}}}
-		if got := mostPrompt(req, mediabound.ModelRow{ID: "test-model"}); got.audio+got.text < unknownFileTokens || (got.audio > 0) != audio {
+		if got := mostPrompt(req, mediabound.ModelRow{ID: "test-model"}, nil); got.audio+got.text < unknownFileTokens || (got.audio > 0) != audio {
 			t.Errorf("%.120s: %+v, want audio %v", part, got, audio)
 		}
 	}

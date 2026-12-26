@@ -44,6 +44,9 @@ type upInt2Adapter struct {
 }
 
 // The first entry is the oracle: the OpenAI wire, decoded by Usage.UnmarshalJSON.
+// upInt2Spare is a second model of the provider, for a fallback.
+const upInt2Spare = "acme-spare-token"
+
 var upInt2Adapters = []upInt2Adapter{
 	{"openai", "openai", "acme-native-token", "/chat/completions"},
 	{"azure", "azure", "acme-native-token", "/chat/completions"},
@@ -146,8 +149,9 @@ func upInt2Gateway(t *testing.T, a upInt2Adapter, upstreamURL string, extra ...p
 	}
 	card, err := sources.ParsePriceCard([]byte(fmt.Sprintf(`{"provider":%q,"upstream_slug":"acme","upstream_fee_bps":0,`+
 		`"as_of":%q,"source_url":"https://pricing.example.test/acme","data_collection":"deny",`+
-		`"models":[{"id":%q,"context_length":200000,"max_output":64000,"prices":{"prompt":"0.000002","completion":"0.00001"}}]}`,
-		upInt2Provider, time.Now().UTC().Format(time.DateOnly), a.model)))
+		`"models":[{"id":%q,"context_length":200000,"max_output":64000,"prices":{"prompt":"0.000002","completion":"0.00001"}},`+
+		`{"id":%q,"context_length":200000,"max_output":64000,"prices":{"prompt":"0.000002","completion":"0.00001"}}]}`,
+		upInt2Provider, time.Now().UTC().Format(time.DateOnly), a.model, upInt2Spare)))
 	if err != nil {
 		t.Fatal(err)
 	}

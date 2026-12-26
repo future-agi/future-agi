@@ -132,6 +132,7 @@ def send_versioned_notice(client, key) -> None:
             providers=key.allowed_providers or [],
             metadata=gw_metadata,
             metadata_enforcement=key.metadata_enforcement,
+            expires_at=key.expires_at,
         )
     except GatewayClientError as error:
         if not _is_key_not_found(error):
