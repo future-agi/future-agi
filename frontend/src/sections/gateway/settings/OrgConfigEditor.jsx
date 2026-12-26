@@ -70,7 +70,7 @@ import SectionEnforcementNotes from "./ui/SectionEnforcementNotes";
 import { normalizeFallbackRouting } from "../fallbacks/normalizeFallbackRouting";
 import {
   NOTHING_TYPED,
-  hasUnfinishedPattern,
+  unfinishedEntry,
   withTypedEntries,
 } from "./typedEntries";
 
@@ -222,6 +222,7 @@ const ScopedOrgConfigEditor = ({
   const admissionBusy = draftOpen || admissionSaving;
   const draftNoticeId = useId();
   const alertErrorId = useId();
+  const unfinishedId = useId();
   const [applyBusy, setApplyBusy] = useState(false);
   const [receipt, setReceipt] = useState(savedReceipt);
   const queryClient = useQueryClient();
@@ -436,7 +437,10 @@ const ScopedOrgConfigEditor = ({
 
   // An entry typed into a list and not added is saved with the rest.
   const entered = withTypedEntries(draft, typed);
-  const patternUnfinished = hasUnfinishedPattern(draft, typed);
+  const unfinished = unfinishedEntry(
+    { ...draft, budgets: budgetsForSave },
+    typed,
+  );
   const toSave = {
     ...entered,
     // A pending budgets on/off edit is ignored while admission caps are active.
@@ -471,7 +475,7 @@ const ScopedOrgConfigEditor = ({
       budgetAlert.blocksSave ||
       cacheThresholdInvalid ||
       guardrailCredentialsInvalid ||
-      patternUnfinished ||
+      unfinished ||
       admissionBusy ||
       applyBusy ||
       saveConfig.isPending
@@ -834,6 +838,8 @@ const ScopedOrgConfigEditor = ({
                   onCostTrackingChange={(cost_tracking) =>
                     setDraft((d) => ({ ...d, cost_tracking }))
                   }
+                  typed={typed}
+                  onTypedChange={setTyped}
                 />
               </Box>
               {/* The admission panel follows the budgets switch so the tab
@@ -883,6 +889,8 @@ const ScopedOrgConfigEditor = ({
             <AlertingConfigTab
               alerting={draft.alerting}
               onChange={(alerting) => setDraft((d) => ({ ...d, alerting }))}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
           {shownTab === "model_database" && (
@@ -892,6 +900,8 @@ const ScopedOrgConfigEditor = ({
                 setDraft((d) => ({ ...d, model_database }))
               }
               managedOffered={managedOffered}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
           {shownTab === "model_map" && (
@@ -899,6 +909,8 @@ const ScopedOrgConfigEditor = ({
               gatewayId={gatewayId}
               modelMap={draft.model_map}
               onChange={(model_map) => setDraft((d) => ({ ...d, model_map }))}
+              typed={typed}
+              onTypedChange={setTyped}
             />
           )}
         </Box>
@@ -952,14 +964,14 @@ const ScopedOrgConfigEditor = ({
             Fix the similarity threshold in Cache.
           </Typography>
         )}
-        {canEdit && patternUnfinished && (
+        {canEdit && unfinished && (
           <Typography
+            id={unfinishedId}
             variant="caption"
             color="error.main"
             sx={{ minWidth: 0, mr: "auto" }}
           >
-            Give the redaction pattern in Security a name and a regex, or clear
-            it.
+            {unfinished}
           </Typography>
         )}
         <Button
@@ -981,13 +993,20 @@ const ScopedOrgConfigEditor = ({
             variant="contained"
             color="primary"
             onClick={handleSave}
-            aria-describedby={budgetAlert.blocksSave ? alertErrorId : undefined}
+            aria-describedby={
+              [
+                budgetAlert.blocksSave && alertErrorId,
+                unfinished && unfinishedId,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             sx={{ flexShrink: 0 }}
             disabled={
               budgetAlert.blocksSave ||
               cacheThresholdInvalid ||
               guardrailCredentialsInvalid ||
-              patternUnfinished ||
+              Boolean(unfinished) ||
               isSaving ||
               admissionBusy ||
               applyBusy ||
