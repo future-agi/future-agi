@@ -26,7 +26,8 @@
 #   5. git checkout TO_VERSION, re-overlay, ./bin/install --no-up -y (must not
 #      restart anything), check (update available, verified), a tampered
 #      manifest (refused), apply --dry-run (changes nothing), apply; then the
-#      backup, the receipt, the .env diff (FUTURE_AGI_VERSION only), the
+#      backup, the receipt, the .env diff (FUTURE_AGI_VERSION, the secrets
+#      and binds the update must fill in, and nothing else), the
 #      running image digest (= the signed one), /health/, the UI, the same
 #      account signing in, and check/apply reporting "up to date"; then a
 #      later ./bin/install -y of the pinned install, which must start nothing
@@ -328,6 +329,13 @@ project_containers() {
 app_container() {
   docker ps -q --no-trunc --filter "label=com.docker.compose.project=$PROJECT" \
     --filter "label=com.docker.compose.service=app" | head -n 1
+}
+# The bind lines the next bin/update run must write (standalone_rehearsal_env.sh),
+# from the app as it runs now and TO_VERSION's Compose model.
+next_binds() {
+  local bindings
+  bindings=$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$(app_container)") || return 1
+  wide_binds_to_keep "$CHECKOUT" "$TO_VERSION" "$bindings" "${DC[@]}"
 }
 # The app container's image: "id|version label|repo digests|Config.Image".
 app_image_facts() {
@@ -805,6 +813,7 @@ project_containers >"$RUN_DIR/55-containers-before-apply.txt"
 backups_before=$(find "$BACKUPS" -type f | wc -l | tr -d ' ')
 touch "$RUN_DIR/55-marker"
 sleep 1
+binds=$(next_binds) || die "cannot read the app's port bindings before the apply"
 require_standalone_telemetry "$TO_VERSION"
 run 55-apply.log ./bin/update apply
 check 5 "apply exits 0" "exit $RC (55-apply.log)" test "$RC" = 0
@@ -821,8 +830,10 @@ receipt_leaks "$CHECKOUT/.env" "${receipt:-/nonexistent}" >"$RUN_DIR/55-receipt-
 leak_rc=$?
 check 5 "the receipt holds no .env secret" "$(cat "$RUN_DIR/55-receipt-secrets.txt")" test "$leak_rc" = 0
 env_changes "$RUN_DIR/env.before-apply" "$CHECKOUT/.env" >"$RUN_DIR/55-env-changes.txt"
-check 5 "apply changed only FUTURE_AGI_VERSION in .env" "$(tr '\n' ' ' <"$RUN_DIR/55-env-changes.txt")" \
-  test "$(cat "$RUN_DIR/55-env-changes.txt")" = "$(printf -- '-FUTURE_AGI_VERSION=%s\n+FUTURE_AGI_VERSION=%s' "$FROM_VERSION" "$TO_VERSION")"
+check_update_env "$RUN_DIR/env.before-apply" "$CHECKOUT/.env" "$FROM_VERSION" "$TO_VERSION" apply "$binds" \
+  >"$RUN_DIR/55-env-check.txt" 2>&1
+env_rc=$?
+check 5 "apply changed exactly the .env keys it must" "$(cat "$RUN_DIR/55-env-check.txt")" test "$env_rc" = 0
 check 5 ".env keeps mode 0600" "$(env_mode "$CHECKOUT/.env")" test "$(env_mode "$CHECKOUT/.env")" = 600
 expect_running 5 "after apply" "$TO_VERSION" "$SIGNED_DIGEST"
 kept_containers 5 55-containers-before-apply.txt 55-containers-after-apply.txt
@@ -965,6 +976,7 @@ if ((ROLLBACK_RC == 0)); then
   backups_before=$(count_backups)
   touch "$RUN_DIR/82-marker"
   sleep 1
+  binds=$(next_binds) || die "cannot read the app's port bindings before the stage"
   run 82-apply-stage.log ./bin/update apply --stage
   check 8 "apply --stage exits 0" "exit $RC (82-apply-stage.log)" test "$RC" = 0
   record INFO 8 "apply --stage duration" "${ELAPSED}s"
@@ -981,8 +993,11 @@ if ((ROLLBACK_RC == 0)); then
   pulled=$(docker image inspect --format '{{.Id}}|{{json .RepoDigests}}' "$RELEASE_IMAGE" 2>&1)
   check 8 "the pulled $RELEASE_IMAGE has the signed digest" "$pulled" grep -qF "futureagi/standalone@$SIGNED_DIGEST" <<<"$pulled"
   env_changes "$RUN_DIR/env.before-stage" "$CHECKOUT/.env" >"$RUN_DIR/82-env-changes.txt"
-  check 8 "apply --stage changed only FUTURE_AGI_VERSION in .env" "$(tr '\n' ' ' <"$RUN_DIR/82-env-changes.txt")" \
-    test "$(cat "$RUN_DIR/82-env-changes.txt")" = "$(printf -- '-FUTURE_AGI_VERSION=%s\n+FUTURE_AGI_VERSION=%s' "$FROM_VERSION" "$TO_VERSION")"
+  # The rollback kept what the first apply filled in, so this is the version alone.
+  check_update_env "$RUN_DIR/env.before-stage" "$CHECKOUT/.env" "$FROM_VERSION" "$TO_VERSION" stage "$binds" \
+    >"$RUN_DIR/82-env-check.txt" 2>&1
+  env_rc=$?
+  check 8 "apply --stage changed exactly the .env keys it must" "$(cat "$RUN_DIR/82-env-check.txt")" test "$env_rc" = 0
   staged=$(newest_receipt 82-marker)
   [[ -n "$staged" ]] && cp "$staged" "$RUN_DIR/82-receipt.json"
   check 8 "a receipt with status staged" "${staged:-none}" receipt_is "${staged:-/nonexistent}" 'r["status"] == "staged"'

@@ -40,6 +40,7 @@ class FakeAnalytics:
     def __init__(self, identities: list[dict[str, Any]]) -> None:
         self.identities = identities
         self.calls: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+        self.server_caps_ms: list[int] = []
 
     def execute_ch_query(
         self,
@@ -48,8 +49,10 @@ class FakeAnalytics:
         *,
         timeout_ms: int,
         settings: dict[str, Any],
+        server_execution_cap_ms: int,
     ) -> SimpleNamespace:
         self.calls.append((query, params, settings))
+        self.server_caps_ms.append(server_execution_cap_ms)
         if "trace_run_identities" not in params:
             return SimpleNamespace(data=self.identities)
         return SimpleNamespace(
@@ -190,6 +193,30 @@ def test_a_read_budget_failure_fails_closed():
 
     with pytest.raises(TraceDetailReadUnavailable) as caught:
         read_project_root_spans(analytics=Failing([]), project_id="p1", limit=5)
+    assert caught.value.code == "read_budget_exceeded"
+
+
+def test_all_statements_share_one_wall_that_the_server_enforces(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.read_budget.time.monotonic", lambda: clock[0]
+    )
+
+    class Slow(FakeAnalytics):
+        def execute_ch_query(self, *args: Any, **kwargs: Any) -> SimpleNamespace:
+            result = super().execute_ch_query(*args, **kwargs)
+            clock[0] += 50
+            return result
+
+    analytics = Slow(_identity_rows(HYDRATE_BATCH_SIZE * 3))
+
+    with pytest.raises(TraceDetailReadUnavailable) as caught:
+        read_project_root_spans(
+            analytics=analytics, project_id="p1", limit=5001, deadline_ms=120_000
+        )
+
+    # The third content batch would start after the wall, so it is not sent.
+    assert analytics.server_caps_ms == [120_000, 70_000, 20_000]
     assert caught.value.code == "read_budget_exceeded"
 
 

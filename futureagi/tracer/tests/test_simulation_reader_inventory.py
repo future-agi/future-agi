@@ -1409,6 +1409,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         # ingested ones.
         "_latest_tag_value_cte": _FILTER_VALUE_PICKER,
         "_latest_voice_value_cte": _FILTER_VALUE_PICKER,
+        "_no_voice_row_between": _FILTER_VALUE_PICKER,
         "_session_message_values_sql": filed(
             PROJECT_SET,
             why=(

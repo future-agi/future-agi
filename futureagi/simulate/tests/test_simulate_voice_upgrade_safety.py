@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from django.db import connection
 from django.db.models import Value
+from django.test.utils import CaptureQueriesContext
 
 from simulate.management.commands.scrub_call_metadata_keys import (
+    _long_columns_rewritten,
     scrub_legacy_user_api_keys,
 )
 from simulate.models.run_test import CreateCallExecution
@@ -151,3 +156,77 @@ def test_scrub_legacy_user_api_keys_keyset_idempotent_and_non_forwarding(
         'metadata["user_api_key"]'
         not in (sim_root / "services" / "test_executor.py").read_text()
     )
+
+
+def _out_of_line_values() -> set[int]:
+    """The ids of the call table's values that Postgres stores out of line."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT reltoastrelid::regclass::text FROM pg_class "
+            "WHERE oid = 'simulate_call_execution'::regclass"
+        )
+        (toast_table,) = cursor.fetchone()
+        cursor.execute(f"SELECT DISTINCT chunk_id FROM {toast_table}")
+        return {chunk_id for (chunk_id,) in cursor.fetchall()}
+
+
+@pytest.mark.django_db
+def test_scrub_writes_every_long_column_of_a_call_again(organization, workspace):
+    """An UPDATE that keeps a long value's stored copy is logged without it, and a
+    replication consumer then has no value for that column."""
+    _run_test, _test_exec, (call,) = _voice_run(organization, workspace)
+    # Long, and too random to compress into the row itself.
+    long_values = {
+        "eval_outputs": {"config-1": {"output": secrets.token_hex(4000)}},
+        "customer_latency_metrics": {"systemMetrics": secrets.token_hex(4000)},
+        "provider_call_data": {"vapi": {"id": "c-1", "log": secrets.token_hex(4000)}},
+        "ended_reason": secrets.token_hex(4000),
+        "call_summary": secrets.token_hex(4000),
+    }
+    other_values = _out_of_line_values()
+    CallExecution.no_workspace_objects.filter(pk=call.pk).update(
+        call_metadata={"user_api_key": "legacy-key", "keep_me": "v"},
+        evaluation_data=None,
+        **long_values,
+    )
+    before = _out_of_line_values() - other_values
+    assert len(before) >= len(long_values)
+
+    with CaptureQueriesContext(connection) as queries:
+        assert scrub_legacy_user_api_keys()["call_execution"] >= 1
+
+    assert not before & _out_of_line_values()
+    (update,) = [
+        query["sql"]
+        for query in queries.captured_queries
+        if query["sql"].startswith('UPDATE "simulate_call_execution"')
+        # psycopg writes a UUID literal without its hyphens.
+        and call.pk.hex in query["sql"]
+    ]
+    for column in (*long_values, "monitor_call_data", "error_message"):
+        assert f'"{column}" = ' in update
+
+    call.refresh_from_db()
+    assert call.call_metadata == {"keep_me": "v"}
+    for name, value in long_values.items():
+        assert getattr(call, name) == value
+    assert CallExecution.no_workspace_objects.filter(
+        pk=call.pk, evaluation_data__isnull=True, error_message__isnull=True
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_scrub_names_only_columns_the_table_already_has(monkeypatch):
+    # The command runs before the migrations of its own release.
+    monkeypatch.setattr(
+        connection.introspection,
+        "get_table_description",
+        lambda _cursor, _table: [
+            SimpleNamespace(name=name)
+            for name in ("id", "call_metadata", "eval_outputs", "duration_seconds")
+        ],
+    )
+
+    assert set(_long_columns_rewritten(CallExecution, "call_metadata")) == {
+        "eval_outputs"
+    }

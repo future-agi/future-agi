@@ -198,9 +198,10 @@ SENSITIVE_KEY_SUBSTRINGS = (
     "pagerduty_routing_key",
     "routing_key",
     # A saved provider key's hint (agentcc/services/provider_key_hint.py): the
-    # reserved extra_config key and the field name an Owner or Admin reads
+    # reserved extra_config keys and the field name an Owner or Admin reads
     # (listed in full for the whole-name scrubber below).
     "key_hint",
+    "_api_key_hint",
     "_key_hint",
 )
 # Names whose value is a map of values a user supplied for code to read, such

@@ -557,11 +557,11 @@ class TestTraceToGraphAPI:
             format="json",
         )
 
-        assert unpinned.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        assert unpinned.data["code"] == "service_unavailable"
-        assert unpinned.data["detail"] == (
-            "Trace details are temporarily unavailable. Please retry."
-        )
+        # The cap is fixed: the answer names the way out, not a retry.
+        assert unpinned.status_code == status.HTTP_400_BAD_REQUEST
+        assert unpinned.data["code"] == "project_scope_too_large"
+        assert "Pass project_id" in unpinned.data["detail"]
+        assert "retry" not in str(unpinned.data).lower()
         assert not _graphs_from(replayed_trace.trace_id).exists()
 
         # A pinned call is one project, under the cap.
