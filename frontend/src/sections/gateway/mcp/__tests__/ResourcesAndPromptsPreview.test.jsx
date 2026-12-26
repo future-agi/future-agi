@@ -22,6 +22,10 @@ vi.mock("../../../../utils/axios", () => ({
   },
 }));
 
+const { org } = vi.hoisted(() => ({ org: { level: 8 } }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: org.level }),
+}));
 vi.mock("../../components/useCardLayout", () => ({
   default: () => true,
 }));
@@ -44,6 +48,31 @@ describe("MCP hub resource reader and prompt renderer", () => {
   beforeEach(() => {
     mockGet.mockReset();
     mockPost.mockReset();
+    org.level = 8;
+  });
+
+  it.each([
+    ["Member", 3],
+    ["Viewer", 1],
+  ])("tells a %s who can read, and sends nothing", async (_, level) => {
+    org.level = level;
+    const item = { uri: "file:///guide", name: "guide", server_id: "docs" };
+    mockGet.mockResolvedValue({ data: { result: [item] } });
+    const said = "Only an Owner or Admin can read this.";
+    const { unmount } = renderWithProviders(<ResourcesTab gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByText("guide"));
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Read resource" }),
+    ).toBeDisabled();
+    unmount();
+    renderWithProviders(<PromptsTab gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByText("guide"));
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Render prompt" }),
+    ).toBeDisabled();
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it("reads and displays MCP resource contents when clicking a resource", async () => {
@@ -86,6 +115,51 @@ describe("MCP hub resource reader and prompt renderer", () => {
       );
     });
     expect(await screen.findByText("# Hello MCP Resource")).toBeTruthy();
+  });
+
+  it("opens the one that was clicked when two servers list the same name", async () => {
+    const of = (server) => ({
+      uri: "file:///guide",
+      ref: `mcp://${server}/file:///guide`,
+      name: `Guide of ${server}`,
+      server_id: server,
+    });
+    mockGet.mockResolvedValue({
+      data: { result: [of("docs"), of("wiki")] },
+    });
+    mockPost.mockResolvedValue({ data: { result: { contents: [] } } });
+    renderWithProviders(<ResourcesTab gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByText("Guide of wiki"));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/gateways/gw-1/mcp-resources/read/",
+        { uri: "mcp://wiki/file:///guide" },
+      ),
+    );
+  });
+
+  it("renders the prompt of the server that was clicked", async () => {
+    const of = (server) => ({
+      name: "greet",
+      ref: `${server}__greet`,
+      server_id: server,
+      description: `Greeting of ${server}`,
+    });
+    mockGet.mockResolvedValue({
+      data: { result: [of("docs"), of("wiki")] },
+    });
+    mockPost.mockResolvedValue({ data: { result: { messages: [] } } });
+    renderWithProviders(<PromptsTab gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByText("Greeting of wiki"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Render prompt" }),
+    );
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/gateways/gw-1/mcp-prompts/get/",
+        { name: "wiki__greet", arguments: {} },
+      ),
+    );
   });
 
   it("validates required prompt arguments and renders prompt messages", async () => {

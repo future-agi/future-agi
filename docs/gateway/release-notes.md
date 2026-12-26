@@ -7,6 +7,58 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A policy that blocks on a key no longer refuses calls for what the gateway adds
+
+- A key can have a guardrail policy that is enforced and has a check that blocks.
+  With such a policy the gateway answers only when the request that was sent is
+  the one that the policy checked. What the gateway itself added after the check
+  counted as a change, so a harmless chat call was refused with 403
+  `input_guardrail_unsupported` after the model had been called and paid for.
+- That was so for every chat call on credits, and on an own key for a call that got
+  its output limit from the gateway: from "Max output tokens" of the model or
+  from a maximum cost. Such calls are answered now. The policy still checks each
+  request once, and a text that it blocks is still refused before the call.
+- On chat, and on `/v1/messages` for a request that the gateway translates, a failover
+  to a provider that is sent another model name is checked again before that provider
+  is called. Before, it was called first, and then the answer was refused, also when
+  the policy does not allow the model.
+- A policy that is only watched runs its checks for the second model too, also for a
+  request with routing fields for OpenRouter. Before, such a request was reported as
+  if the policy had been triggered.
+- Any other change after the check is checked again before the call. A change that
+  comes while the call is under way still holds the answer back. Such a call is not
+  charged now.
+- With such a policy, a request on an own OpenRouter key with `provider`,
+  `plugins`, `transforms` or `route` is refused before the call, because the
+  policy cannot check these fields. Before, it was refused after the call.
+- The refusal says which of these it is, in words.
+
+Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
+`TestKeyPolicy_ChecksTheModelOfAFailoverBeforeItIsCalled`,
+`TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
+`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
+
+**Who notices:** organizations with an enforced policy that blocks on a key, whose
+calls were refused with `input_guardrail_unsupported`. **What to do:** nothing. An
+application that sends routing fields for OpenRouter with such a key leaves them
+out, or uses a key without the policy.
+
+### A changed gateway key takes effect on every gateway
+
+- Where several gateways, or one with Redis, serve an install, a gateway leaves a copy
+  of a key that it creates or changes for the others. The copy counts for a new key only.
+  For every other key the control plane's list decides.
+- An edit of a key's expiry holds at once on the gateway that is told of it, and is in
+  the copy. The others have it from the next list, within about a minute, as before.
+- A change of the models, the providers, the addresses or the name was in the copy
+  already, and still is.
+
+Proof: `TestTheListDecidesOverAnOlderCopy`,
+`TestACopyBringsANewKeyToTheOtherGateways`, `TestAnUpdateBringsTheExpiry`,
+`TestAnEditedKeyReachesTheOtherGatewayWhole`, `TestTheSharedCopyFollowsTheExpiry`.
+
+**Who notices:** owners who change a key's expiry. **What to do:** nothing.
+
 ### Gateway logs can be deleted by the days you enter
 
 - "Request log retention (days)" in the gateway settings could be saved before, but up to
@@ -38,22 +90,6 @@ Proof: `test_an_old_value_deletes_nothing_until_it_is_saved_again`,
 to start, tick "When I save, start deleting logs older than … days" beside the number and
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
-
-### A changed gateway key takes effect on every gateway
-
-- Where several gateways, or one with Redis, serve an install, a gateway leaves a copy
-  of a key that it creates or changes for the others. The copy counts for a new key only.
-  For every other key the control plane's list decides.
-- An edit of a key's expiry holds at once on the gateway that is told of it, and is in
-  the copy. The others have it from the next list, within about a minute, as before.
-- A change of the models, the providers, the addresses or the name was in the copy
-  already, and still is.
-
-Proof: `TestTheListDecidesOverAnOlderCopy`,
-`TestACopyBringsANewKeyToTheOtherGateways`, `TestAnUpdateBringsTheExpiry`,
-`TestAnEditedKeyReachesTheOtherGatewayWhole`, `TestTheSharedCopyFollowsTheExpiry`.
-
-**Who notices:** owners who change a key's expiry. **What to do:** nothing.
 
 ### The key self-check says what the key's budget has spent
 
@@ -154,6 +190,23 @@ lists them as `payload_unavailable`. Before going back to an older version, look
 at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
 one organization, the older version can neither send, give up nor take events for
 it. Delete triggers until fewer are left; that drops their events.
+
+### "Resources and prompts" lists what the MCP servers offer
+
+- `GET /agentcc/gateways/{id}/mcp-resources/` and `mcp-prompts/` answer with the
+  resources and prompts of the organization's own servers. Before, both lists were
+  always empty, and the page said that no server lists any.
+- Each item has a `ref` besides its URI or name. The two read calls take it, so an
+  item can be read also when two servers list the same one.
+- When an access rule refuses a read in the console, the answer names the setting.
+  Before, it said "Resource not found" or "Unknown prompt". An organization that
+  never set its MCP access default can read them, as it can already try its tools.
+- What agents and other MCP clients list and read has not changed.
+
+Proof: `TestMCPAdminListsAndReadsEachItem`, `TestGatewayMCPResourcesAndPrompts`.
+
+**Who notices:** people who open Gateway > MCP > Resources and prompts, or a
+server's details. **What to do:** nothing.
 
 ### A wrong provider key is noticed in more cases
 

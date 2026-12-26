@@ -26,6 +26,10 @@ from agentcc.services.key_metadata import (
 )
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
 from agentcc.services.request_metrics import settles_request
+from model_hub.services.credit_ledger_port import (
+    CODE_CREDITS_INSUFFICIENT,
+    CREDIT_REPEAT_TAG,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1380,16 +1384,18 @@ def _ingest_org_logs(org, logs):
                     log_count=len(objects),
                 )
 
-    if entries:
+    # A call that waits for held credit is reported once, by its first refusal.
+    reported = [e for e in entries if not _is_refused_credit_repeat(e)]
+    if reported:
         # One read of the batch's key names, shared by webhooks and alerts.
-        keys = _EntryKeys(org, entries)
+        keys = _EntryKeys(org, reported)
         try:
-            _dispatch_webhook_events(org, entries, keys)
+            _dispatch_webhook_events(org, reported, keys)
         except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
             logger.exception("webhook_dispatch_failed", org_id=str(org.id))
 
         try:
-            _send_email_alerts(org, entries, keys)
+            _send_email_alerts(org, reported, keys)
         except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
             logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
 
@@ -1402,10 +1408,13 @@ def _ingest_org_logs(org, logs):
         for o, e in zip(objects, entries, strict=True)
         if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
     ]
-    billed_objects = [o for o, _ in billed_pairs]
     billed_entries = [e for _, e in billed_pairs]
     stored_bytes = (
-        sum(_stored_payload_bytes(o) for o in billed_objects)
+        sum(
+            _stored_payload_bytes(o)
+            for o, e in billed_pairs
+            if not _is_refused_credit_repeat(e)
+        )
         if storage_mode in STORED_LOG_MODES
         else 0
     )
@@ -1591,6 +1600,8 @@ def _ingest_unstored_logs(org, logs):
 # allowance is used up or a usage budget has paused requests
 # (plugins/quota/quota.go). It checks both before it calls a provider.
 _USAGE_REFUSAL_CODES = frozenset({"quota_exceeded", "usage_paused"})
+# The origin the gateway stamps on a request that the platform itself sent.
+_INTERNAL_SERVICE_ORIGIN = "fa_internal_service"
 
 
 def _refused_by_usage_limit(entry) -> bool:
@@ -1603,6 +1614,24 @@ def _refused_by_usage_limit(entry) -> bool:
         _text(entry.get("error_code")) in _USAGE_REFUSAL_CODES
         and _error_source(entry) == "gateway"
         and _error_category(entry) != "provider"
+    )
+
+
+def _is_credit_repeat(entry) -> bool:
+    """The platform sent this call before and waited for held credit.
+
+    One call is one use, however often it is sent. Only the gateway writes the
+    origin, so the same tag on a customer's request changes nothing.
+    """
+    if _text(entry.get("request_origin")) != _INTERNAL_SERVICE_ORIGIN:
+        return False
+    return CREDIT_REPEAT_TAG in (_tags(entry.get("tags")) or ())
+
+
+def _is_refused_credit_repeat(entry) -> bool:
+    return (
+        _is_credit_repeat(entry)
+        and str(entry.get("error_code")) == CODE_CREDITS_INSUFFICIENT
     )
 
 
@@ -1632,17 +1661,18 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             named = all(str(e.get("request_id") or "").strip() for e in entries)
             return {"event_id": str(uuid.uuid4())} if named else {}
 
-        semantic_hits = sum(1 for e in entries if _is_semantic_cache_hit(e))
+        calls = [e for e in entries if not _is_credit_repeat(e)]
+        semantic_hits = sum(1 for e in calls if _is_semantic_cache_hit(e))
         exact_or_cond_hits = sum(
             1
-            for e in entries
+            for e in calls
             if _classify_cache_hit(e) in ("hit_exact", "hit_conditional")
         )
         # A refused try is not a use. Counted, it would push the usage further
         # over the very limit that refused it.
         regular_requests = sum(
             1
-            for e in entries
+            for e in calls
             if not _is_semantic_cache_hit(e) and not _refused_by_usage_limit(e)
         )
 
