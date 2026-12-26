@@ -2073,7 +2073,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False, with_upstream_key
         ),
         "cache": normalize_cache_config(config.cache),
         "rate_limiting": config.rate_limiting,
-        "budgets": with_request_tags(org_id, _transform_budgets(config.budgets)),
+        "budgets": with_request_tags(config, _transform_budgets(config.budgets)),
         "cost_tracking": config.cost_tracking,
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),

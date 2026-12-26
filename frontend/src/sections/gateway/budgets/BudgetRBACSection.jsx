@@ -123,10 +123,10 @@ const isOverLimit = (row) =>
 
 // A tag budget from before the gateway counted every request with its tag. Only
 // who can save it reads how to change that.
-function waitingTagText(row, canEdit) {
+function waitingTagText(row) {
   if (!row?.waitsForSave) return null;
   const verb = row.action === "throttle" ? "throttle" : "block";
-  return canEdit
+  return row.canEdit
     ? `Counts every request with this tag since the update. Let it ${verb} them in Org config.`
     : `Counts every request with this tag since the update, but does not ${verb} them yet.`;
 }
@@ -319,7 +319,7 @@ AmountsPair.propTypes = {
 function UsedCell({ data, context }) {
   const limitText =
     data.limit > 0 ? formatCostUpperBound(data.limit) : "No limit";
-  const waiting = waitingTagText(data, context.canEdit);
+  const waiting = waitingTagText(data);
   if (
     data.spendHidden ||
     (data.group !== "org" && typeof data.spend !== "number")
@@ -720,6 +720,7 @@ export default function BudgetRBACSection() {
             tagBudgetWaits(row.name, row.entry, waitingTags),
           spendLoading: row.group === "org" && spend.isLoading && !spent,
           spendFailed: row.group === "org" && spend.isError,
+          canEdit,
           amountsWrapped: wrappedRows.has(row.id),
           savedAtMs: savedAtMs(row.entry),
           budgetsOn,

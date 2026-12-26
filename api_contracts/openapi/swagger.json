@@ -10795,7 +10795,7 @@
         "/agentcc/agent-keys/{parent_id}/grants/": {
             "get": {
                 "operationId": "agentcc_agent-keys_grants_list",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10814,7 +10814,7 @@
             },
             "post": {
                 "operationId": "agentcc_agent-keys_grants_create",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -190447,6 +190447,14 @@
                 "log_retention": {
                     "$ref": "#/definitions/GatewayLogRetention"
                 },
+                "waiting_tag_budgets": {
+                    "description": "The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "gateway": {
                     "$ref": "#/definitions/GatewayStatus"
                 }
@@ -201715,6 +201723,15 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "number"
+                    }
+                },
+                "tag_spend_since": {
+                    "title": "Tag spend since",
+                    "description": "For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "format": "date-time"
                     }
                 },
                 "next_cursor": {

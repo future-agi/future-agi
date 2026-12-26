@@ -75,7 +75,7 @@ def test_which_tag_budgets_somebody_saved(organization, sent, before, held, hold
     # The mark stands apart: the release before refuses a budget that has it.
     assert "request" not in str(stored)
     assert _held(organization) == holds
-    in_force = with_request_tags(organization.pk, stored)
+    in_force = with_request_tags(AgentccOrgConfig(organization=organization), stored)
     marked = [
         name
         for name, entry in ((in_force or {}).get("tags") or {}).items()
@@ -204,9 +204,7 @@ class _OlderGateway:
 
 def _pushed(organization, gateway):
     with (
-        patch(
-            "agentcc.services.config_push.get_gateway_client", return_value=gateway
-        ),
+        patch("agentcc.services.config_push.get_gateway_client", return_value=gateway),
         patch("agentcc.services.config_push._assemble_providers", return_value={}),
     ):
         return push_org_config(str(organization.pk), _active(organization))

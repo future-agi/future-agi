@@ -5366,6 +5366,8 @@ export interface GatewayConfigResultApi {
   logging?: GatewayConfigLoggingApi;
   guardrail_pipeline?: GatewayGuardrailPipelineApi;
   log_retention?: GatewayLogRetentionApi;
+  /** The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again. */
+  waiting_tag_budgets?: string[];
   gateway: GatewayStatusApi;
 }
 
@@ -10009,6 +10011,11 @@ export type SpendSummaryResultApiOrgs = { [key: string]: SpendSummaryOrgApi };
  */
 export type SpendSummaryResultApiTagSpend = { [key: string]: number };
 
+/**
+ * For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on.
+ */
+export type SpendSummaryResultApiTagSpendSince = { [key: string]: string };
+
 export interface SpendSummaryResultApi {
   period: SpendSummaryResultApiPeriod;
   period_start: string;
@@ -10021,6 +10028,8 @@ export interface SpendSummaryResultApi {
   organization_spend?: number;
   /** What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out. */
   tag_spend?: SpendSummaryResultApiTagSpend;
+  /** For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on. */
+  tag_spend_since?: SpendSummaryResultApiTagSpendSince;
   /** Sent when page_size is set. Empty on the last page. */
   next_cursor?: string;
 }

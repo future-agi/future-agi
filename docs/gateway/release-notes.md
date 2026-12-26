@@ -225,7 +225,9 @@ keep all logs, do nothing or clear the field.
   nothing. A request that carries the tag in several ways counts once.
 - The header counts on every route, also on `/v1/messages`, `/v1/responses`, Gemini and
   speech, which did not read it before. Chat still refuses tags that are not valid. The
-  other routes leave them out and serve the request, as before.
+  other routes leave them out and serve the request, as before. An async job, which only
+  the operator's own keys can start, still counts by `tag:<name>` alone when jobs are
+  shared through Redis.
 - **A tag budget from before the update refuses nothing new by itself.** It counts all
   these requests from the update on and shows the spend, but it blocks or throttles
   them only after somebody has changed it and saved, or let it. Until then it holds what
@@ -246,11 +248,13 @@ keep all logs, do nothing or clear the field.
   with `tag_spend` and `tag_spend_since`, and a member of the default workspace with
   `organization_spend`. On the gateway, `GET /-/orgs/{org_id}/budgets/tags` has the
   spend of each tag budget.
-- **Going back to the release before is safe.** Which budgets were saved is stored apart
-  from the settings, so the older app and gateway read these as before. There, tag
-  budgets hold what they held before; after the next update they hold as saved.
-  A gateway that is still the older one gets the settings without the mark, and the save
-  says so.
+- **The settings can still be read by the release before**, when you go back to it or
+  while both run. Which budgets were saved is stored apart from the settings, in a new
+  table that the older app does not read. There, tag budgets hold what they held before;
+  after the next update they hold as saved. A gateway that is still the older one gets
+  the settings without the mark, and the save says so. For going back past a migration
+  see `FI_ALLOW_UNKNOWN_MIGRATIONS` in `INSTALLATION.md`; if you undo the migration
+  instead, each tag budget waits for a save again.
 - Tag budgets in the gateway's own config file (`budgets.tags`) count as before, only a
   metadata entry named `tag:<name>`.
 

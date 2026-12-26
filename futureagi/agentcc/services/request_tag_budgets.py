@@ -85,10 +85,13 @@ def save_tag_budgets(org: Any, budgets: Any, before: Any) -> Any:
     return {**budgets, "tags": kept} if kept else budgets
 
 
-def with_request_tags(org_id: Any, budgets: Any) -> Any:
-    """``budgets`` as they are sent to the gateway: with the mark on each that holds."""
+def with_request_tags(config: Any, budgets: Any) -> Any:
+    """The ``budgets`` of ``config`` as they are sent to the gateway: with the mark on
+    each that holds. A version that belongs to no organization yet has none."""
     tags = _tags(budgets)
-    held = _held(org_id) if tags else set()
+    if not tags or not config.organization_id:
+        return budgets
+    held = _held(config.organization_id)
     if not held:
         return budgets
     marked = {

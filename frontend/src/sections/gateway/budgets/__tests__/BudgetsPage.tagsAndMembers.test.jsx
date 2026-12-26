@@ -2,7 +2,7 @@
 // whether it waits for a save), and what a member reads in place of a zero.
 import React from "react";
 import { HelmetProvider } from "react-helmet-async";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
 
 import BudgetRBACSection from "../BudgetRBACSection";
@@ -70,6 +70,11 @@ const heightOf = (id) =>
 const WAITS =
   "Counts every request with this tag since the update. Let it block them in Org config.";
 const STARTED = "2026-12-26T11:02:00Z";
+const wide = window.matchMedia;
+
+afterEach(() => {
+  window.matchMedia = wide;
+});
 
 describe("Budgets page: tags", () => {
   beforeEach(() => {
@@ -128,6 +133,18 @@ describe("Budgets page: tags", () => {
     );
     // The others wait for nothing.
     expect(screen.getAllByText(WAITS)).toHaveLength(1);
+  });
+
+  it("says the same on the cards of a narrow page", () => {
+    window.matchMedia = (query) => ({
+      ...wide(query),
+      matches: /max-width:\s*639/.test(query),
+    });
+    renderPage();
+    expect(screen.queryByTestId("ag-grid")).toBeNull();
+    const card = within(screen.getByText(WAITS).closest("li"));
+    expect(card.getByText("Counts only")).toBeInTheDocument();
+    expect(card.getByText("$6.00")).toBeInTheDocument();
   });
 
   it("asks nobody to change it who cannot", () => {
