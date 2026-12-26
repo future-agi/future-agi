@@ -1283,11 +1283,12 @@ wait, and some get this 503.
 - A request with a long list of short entries takes more memory than its text. The
   gateway now counts these entries in `server.max_in_flight_body_bytes`: messages,
   content parts, tools, stop words, inputs, prompts and the calls of a batch. Such
-  a request waits for room like a larger one. Normal messages need no more than
-  their text.
+  a request waits for room like a larger one. Messages of normal length need no more
+  than their text. Objects with far more keys than a normal request has count in the
+  same way.
 - With more entries than the gateway has room for, the answer is
   `413 too_many_entries`. It names the list, its number of entries and how many are
-  possible.
+  possible, or says that objects have too many keys.
 - This also holds for token counts (`/v1/count_tokens`, `/v1/messages/count_tokens`
   and Google's `countTokens`), `/v1/rerank`, `/v1/search`, Google's `embedContent`,
   assistants, threads and vector stores.
@@ -1303,12 +1304,16 @@ Proof: `TestEntriesCountForWhatTheyKeep`,
 `TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
 `TestTooManyEntries`,
 `TestNormalTextsNeedNoRoomForEntries`,
+`TestTheKeysOfALargeObjectCostMore`,
+`TestNormalRequestsHaveNoLargeObject`,
+`TestAnObjectWithTooManyKeysIsRefused`,
 `TestEntriesNeedRoomOnEveryRoute`,
 `TestBodyLineWhoWaits`.
 
-**Who notices:** callers that send very many short entries in one list.
+**Who notices:** callers that send very many short entries in one list, or an object
+or a tool with very many keys.
 **What to do:** after a `413 too_many_entries`, send the entries in more than one
-request, or give the gateway more memory.
+request or make the object smaller, or give the gateway more memory.
 
 ### Open batches count for the memory they keep
 
