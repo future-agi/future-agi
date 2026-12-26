@@ -25,6 +25,7 @@ const HOW_PLANS_END =
 const ConfirmDowngrade = ({
   open,
   onClose,
+  onExited,
   onConfirm,
   isLoading,
   preview = null,
@@ -46,6 +47,7 @@ const ConfirmDowngrade = ({
     <ClosableDialog
       open={open}
       onClose={onClose}
+      TransitionProps={{ onExited }}
       fullWidth
       maxWidth="sm"
       aria-labelledby="confirm-dialog-title"
@@ -205,6 +207,8 @@ const ConfirmDowngrade = ({
 ConfirmDowngrade.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  // The closing animation has ended.
+  onExited: PropTypes.func,
   onConfirm: PropTypes.func,
   isLoading: PropTypes.bool,
   preview: PropTypes.object,

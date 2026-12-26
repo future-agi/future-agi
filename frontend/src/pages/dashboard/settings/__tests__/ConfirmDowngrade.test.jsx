@@ -127,6 +127,25 @@ describe("ConfirmDowngrade", () => {
     );
   });
 
+  it("says when it is gone, so that its text can stay until then", async () => {
+    const onExited = vi.fn();
+    const at = (open) => (
+      <QueryClientProvider client={new QueryClient()}>
+        <ConfirmDowngrade
+          open={open}
+          preview={TO_DEVELOPER}
+          onExited={onExited}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(at(true));
+    await screen.findByTestId("downgrade-preview-details");
+    rerender(at(false));
+    expect(onExited).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(onExited).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("downgrade-preview-details")).toBeNull();
+  });
+
   it("asks for nothing while the window is closed", () => {
     renderWindow(null, { open: false });
     expect(axios.get).not.toHaveBeenCalled();

@@ -779,6 +779,7 @@ type MCPVirtualServerAccess struct {
 type MCPApprovalConfig struct {
 	Require    *string  `json:"require,omitempty"`
 	Tools      []string `json:"tools,omitempty"`
+	AlsoTools  []string `json:"also_tools,omitempty"`
 	Validity   *string  `json:"validity,omitempty"`
 	TTLSeconds *int     `json:"ttl_seconds,omitempty"`
 }
