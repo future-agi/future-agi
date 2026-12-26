@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -97,6 +97,31 @@ describe("Is this reading right?", () => {
     expect(right).toHaveAttribute("aria-pressed", "false");
     expect(right).toHaveAttribute("aria-keyshortcuts", "R");
     expect(wrong).toHaveAttribute("aria-keyshortcuts", "W");
+  });
+
+  it("lists who else answered, and when, once somebody did", async () => {
+    const { unmount } = mount(refund());
+    fireEvent.mouseOver(state());
+    // Longer than a tooltip waits.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    // There is nothing to list yet, and nothing for the keyboard to stop at.
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(state()).not.toHaveAttribute("tabindex");
+    unmount();
+    mount(refund(), {
+      words: [
+        asha({ nothing_broke: true }),
+        asha({ verdict: "right", mine: true }),
+      ],
+    });
+    expect(state()).toHaveAttribute("tabindex", "0");
+    fireEvent.mouseOver(state());
+    const list = await screen.findByRole("tooltip");
+    expect(list).toHaveTextContent(
+      /Asha Rao: wrong, nothing broke, 26 Dec, \d\d:\d\d.*You: right, 26 Dec/,
+    );
   });
 
   it("is answered with a press, and the same press takes it back", () => {

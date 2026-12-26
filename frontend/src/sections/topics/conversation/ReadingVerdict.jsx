@@ -107,9 +107,11 @@ export function VerdictLine({ id }) {
       <Tooltip
         arrow
         describeChild
-        title={everyWord(list, broke).map((line) => (
-          <div key={line}>{line}</div>
-        ))}
+        title={
+          newest
+            ? everyWord(list, broke).map((line) => <div key={line}>{line}</div>)
+            : ""
+        }
       >
         {/* Who else answered, and when, is written nowhere else, so the
             keyboard reaches it. */}
