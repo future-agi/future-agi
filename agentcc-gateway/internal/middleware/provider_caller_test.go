@@ -20,6 +20,8 @@ func TestWhomAProviderCallCountsFor(t *testing.T) {
 		{"a key without an organization", key(auth.Identity{KeyID: "k1"}), "key:k1"},
 		{"the backend's own key", key(auth.Identity{KeyID: "k1", Internal: true, FromConfig: true}), ""},
 		{"another key of the backend", key(auth.Identity{KeyID: "k2", Internal: true, FromConfig: true}), ""},
+		{"a synced key of the platform", key(auth.Identity{KeyID: "k3", Internal: true}), ""},
+		{"an internal key of an organization", key(auth.Identity{KeyID: "k4", OrgID: "org-a", Internal: true}), "org:org-a"},
 		{"a license", withLicenseClaims(licensed, &licenseClaims{LicenseID: "l1", CustomerID: "c1"}), "customer:c1"},
 		{"no one", context.Background(), ""},
 	} {

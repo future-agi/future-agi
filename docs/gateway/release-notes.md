@@ -74,7 +74,8 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
   before.
 - An Owner or Admin changes the limit through the key's `metadata`
   (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
-  does not name it keeps it. A member cannot change it. The number is a whole one up to 1000000000. More than that in a request that makes a key is taken as 1000000000.
+  does not name it keeps it. A member cannot change it. The number is a whole one
+  up to 1000000000. More than that in a request that makes a key is taken as 1000000000.
 - A key made with one of the two limits can get the other one by an edit. A key made
   with none cannot: the number is saved as a note, as before. Replace the key and give
   the limit.
@@ -544,11 +545,13 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
   its customer. The platform's own calls, and calls that name no organization, count
   together as one.
 - While an entry has a free place, nothing changes, and there is no new setting. An
-  organization that is alone at an entry can use every place there, as before. The
-  items of a batch count for the organization of the batch.
+  organization that is alone at an entry can use every place there, as before.
 
 **Who notices:** an operator with several organizations on one provider entry, while all
-its places are in use. **What to do:** nothing.
+its places are in use, and the organization with the most calls there: its calls can
+wait longer, and get `503 provider_busy` when `queue_timeout` ends. **What to do:** send
+such a call again after `Retry-After`, or raise `max_concurrent` when the provider
+allows more.
 
 Proof: `TestAFreeProviderSlotGoesToTheOrganizationWithTheFewest`,
 `TestAFreedSlotGoesToTheCallerThatHoldsTheFewest`,

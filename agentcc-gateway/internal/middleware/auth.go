@@ -313,11 +313,11 @@ func withKeyIdentity(ctx context.Context, id auth.Identity) context.Context {
 	return withProviderCaller(context.WithValue(ctx, keyIdentityContextKey{}, id))
 }
 
-// withProviderCaller names whom ctx's calls to a provider count for. All calls of the
-// backend's own keys count together, with those that name no one.
+// withProviderCaller names whom ctx's calls to a provider count for. The platform's own
+// keys count together, with the calls that name no one: it can have a key for each run.
 func withProviderCaller(ctx context.Context) context.Context {
-	tenant, _, backend := inFlightTenantOf(ctx)
-	if backend {
+	tenant, _, _ := inFlightTenantOf(ctx)
+	if id, _ := KeyIdentity(ctx); id.Internal && id.OrgID == "" {
 		tenant = ""
 	}
 	return admission.WithCaller(ctx, tenant)

@@ -94,14 +94,15 @@ func TestAFreedSlotGoesToTheCallerThatHoldsTheFewest(t *testing.T) {
 func TestACallThatLeavesTheLineTakesNoSlot(t *testing.T) {
 	for _, c := range []struct {
 		name  string
-		limit time.Duration // of the call; the entry's own wait is 40 ms
+		limit time.Duration // of the call
+		wait  time.Duration // of the entry
 		busy  bool
 	}{
-		{"its caller left", 10 * time.Millisecond, false},
-		{"the wait of the entry ended", time.Minute, true},
+		{"its caller left", 10 * time.Millisecond, time.Minute, false},
+		{"the wait of the entry ended", time.Minute, 10 * time.Millisecond, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			l := New(entryName(t), 1, 40*time.Millisecond)
+			l := New(entryName(t), 1, c.wait)
 			defer l.Close()
 			holder := WithCaller(context.Background(), "busy")
 			if err := l.Acquire(holder); err != nil {
@@ -157,7 +158,7 @@ func TestNoSlotIsLostWhenCallsLeave(t *testing.T) {
 	}
 }
 
-func TestASlotGivenBackTwiceCountsOnce(t *testing.T) {
+func TestACallerWithNoSlotGivesNoneBack(t *testing.T) {
 	l := New(entryName(t), 2, time.Second)
 	defer l.Close()
 	a, b := WithCaller(context.Background(), "a"), WithCaller(context.Background(), "b")
