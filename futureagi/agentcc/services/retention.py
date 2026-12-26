@@ -279,15 +279,15 @@ def request_log_expired(org: Any, started_at: datetime | None) -> bool:
         .only("privacy")
         .first()
     )
+    privacy = config.privacy if config else None
     try:
-        days = resolve_org_gateway_log_retention_days(
-            str(org.pk), privacy=config.privacy if config else None
-        )
-    except Exception:  # noqa: BLE001 - a log is kept until its days are known
+        days = resolve_org_gateway_log_retention_days(str(org.pk), privacy=privacy)
+    except Exception:  # noqa: BLE001 - kept until its days are known
         logger.warning(
             "gateway_log_retention_lookup_failed", org_id=str(org.pk), exc_info=True
         )
-        return False
+        # The shortest of all days counts, so the entered ones hold whatever the plan is.
+        days = entered_log_days(org.pk, privacy)
     return days is not None and started_at < timezone.now() - timedelta(days=days)
 
 
@@ -485,9 +485,10 @@ def purge_expired_request_logs(
     """Delete gateway request logs past each org's effective retention window.
 
     Considers every organization that has either an ``AgentccOrgConfig`` or an
-    active ``OrganizationRetentionPolicy`` for ``gateway_logs``. One that fails is
-    left alone, also when its plan cannot be read; the others go on, and
-    ``RetentionPurgeError`` is raised at the end.
+    active ``OrganizationRetentionPolicy`` for ``gateway_logs``. When the plan of one
+    cannot be read, only the days that it entered itself are applied: the shortest of
+    all days counts, so they hold whatever the plan is. One that fails does not stop the
+    others, and ``RetentionPurgeError`` is raised at the end.
     """
     from agentcc.models import AgentccOrgConfig
 
@@ -527,14 +528,23 @@ def purge_expired_request_logs(
     org_ids = sorted(set(privacy_by_org) | policy_org_ids | set(entitlement_by_org))
     results: dict[str, dict[str, int]] = {}
     for org_id in org_ids:
-        if org_id in failed_orgs:
-            continue
+        privacy = privacy_by_org.get(org_id)
+        effective_days: int | None = None
+        plan_is_known = org_id not in failed_orgs
+        if plan_is_known:
+            try:
+                effective_days = resolve_org_gateway_log_retention_days(
+                    org_id,
+                    privacy=privacy,
+                    entitlement_days=entitlement_by_org.get(org_id),
+                )
+            except Exception:  # noqa: BLE001 - isolate per-org failures
+                logger.exception("gateway_log_retention_lookup_failed", org_id=org_id)
+                failed_orgs.add(org_id)
+                plan_is_known = False
         try:
-            effective_days = resolve_org_gateway_log_retention_days(
-                org_id,
-                privacy=privacy_by_org.get(org_id),
-                entitlement_days=entitlement_by_org.get(org_id),
-            )
+            if not plan_is_known:
+                effective_days = entered_log_days(org_id, privacy)
             if effective_days is None:
                 continue
             cutoff = current_time - timedelta(days=effective_days)
@@ -639,12 +649,17 @@ def purge_expired_request_records(
         .order_by("organization_id")
     )
     purged: dict[str, dict[str, int]] = {}
-    failed_orgs: list[str] = []
+    failed_orgs: set[str] = set()
     for cfg in configs:
         org = cfg.organization
-        policy = entered_retention(cfg.organization_id, cfg.privacy)
+        saved_days: int | None = None
         try:
             saved_days = resolve_org_gateway_log_policy_days(str(org.pk))
+        except Exception:  # noqa: BLE001 - the entered days hold whatever the plan is
+            logger.exception("gateway_log_retention_lookup_failed", org_id=str(org.pk))
+            failed_orgs.add(str(org.pk))
+        try:
+            policy = entered_retention(cfg.organization_id, cfg.privacy)
             effective = RetentionPolicy(
                 _stricter_days(policy.request_log_days, saved_days),
                 _stricter_days(policy.attempt_days, saved_days),
@@ -670,7 +685,7 @@ def purge_expired_request_records(
                 )
         except Exception:  # noqa: BLE001 - isolate per-org failures
             logger.exception("agentcc_retention_purge_failed", org_id=str(org.pk))
-            failed_orgs.append(str(org.pk))
+            failed_orgs.add(str(org.pk))
     _raise_if_any_failed(failed_orgs)
     return purged
 

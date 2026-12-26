@@ -2,13 +2,15 @@
 
 A window longer than the included days holds only as far as the plan allows it. When the
 billing state could not be read, an older and smaller plan stood in, its ceiling cut the
-window, and gateway logs, eval results and recordings were gone for good. One such
-company must not stop the others either.
+window, and gateway logs, eval results and recordings were gone for good. Only the days
+that a company entered itself hold without the plan: the shortest of all days counts.
+One company that fails must not stop the others either.
 """
 
 from __future__ import annotations
 
 from datetime import timedelta
+from importlib import import_module
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
@@ -16,8 +18,16 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import Organization
-from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+from agentcc.models import (
+    AgentccOrgConfig,
+    AgentccRequestLog,
+    AgentccSavedLogRetention,
+)
 from agentcc.services import retention as gw_retention
+from ee.usage.models.custom_billing import (
+    ContractStatusChoices,
+    OrganizationBillingContract,
+)
 from ee.usage.models.retention_policy import OrganizationRetentionPolicy
 from ee.usage.services import data_retention_enforcement as dre
 from ee.usage.services import retention_policy as rp
@@ -86,6 +96,17 @@ def _company(name: str):
     return org, evals, calls
 
 
+def _enter_days(org, days: int) -> None:
+    """The days for gateway logs, as somebody saves them in the gateway's settings."""
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=True,
+        privacy={"retention": {"request_log_days": days}},
+    )
+    AgentccSavedLogRetention.objects.create(organization=org, request_log_days=days)
+
+
 def _ages_left(company) -> tuple[list[int], list[int], list[int]]:
     """The ages of the logs, eval results and recordings that are still there."""
     org, evals, calls = company
@@ -148,38 +169,40 @@ def test_the_next_night_with_a_known_plan_makes_it_good(billing):
     assert _ages_left(company) == ([20, 200],) * 3
 
 
-def test_entered_days_wait_for_the_plan_too(billing):
+def test_entered_days_hold_while_the_plan_is_unknown(billing):
     company = _company("entered")
     org = company[0]
-    AgentccOrgConfig.no_workspace_objects.create(
-        organization=org,
-        version=1,
-        is_active=True,
-        privacy={"retention": {"request_log_days": 100}},
-    )
+    _enter_days(org, 100)
     billing.add(str(org.pk))
-    _night()
-    assert _ages_left(company)[0] == list(AGES)
-    assert not gw_retention.request_log_expired(
-        org, timezone.now() - timedelta(days=400)
-    )
+
+    assert _night()[0] is True  # still told as failed
+
+    assert _ages_left(company) == ([20], list(AGES), list(AGES))
+    late = timezone.now() - timedelta(days=200)
+    assert gw_retention.request_log_expired(org, late)
+
+    with pytest.raises(gw_retention.RetentionPurgeError):
+        gw_retention.purge_expired_request_records()
 
     billing.clear()
     _night()
-    assert _ages_left(company)[0] == [20]
-    assert gw_retention.request_log_expired(org, timezone.now() - timedelta(days=200))
+    assert _ages_left(company) == ([20], [20, 200], [20, 200])
+
+
+def test_a_late_log_is_kept_while_only_the_plan_could_tell(billing):
+    org = _company("late")[0]
+    billing.add(str(org.pk))
+    late = timezone.now() - timedelta(days=400)
+    assert not gw_retention.request_log_expired(org, late)
+    billing.clear()
+    assert gw_retention.request_log_expired(org, late)
 
 
 def test_an_unknown_plan_does_not_matter_without_saved_days(billing):
     """Then only the days somebody entered count, and no plan can cut those."""
     org = Organization.objects.create(name="Entered Only")
     billing.add(str(org.pk))
-    AgentccOrgConfig.no_workspace_objects.create(
-        organization=org,
-        version=1,
-        is_active=True,
-        privacy={"retention": {"request_log_days": 100}},
-    )
+    _enter_days(org, 100)
     AgentccRequestLog.no_workspace_objects.create(
         organization=org,
         request_id="req-200",
@@ -205,3 +228,70 @@ def test_a_company_whose_deletion_fails_does_not_stop_the_others(billing):
 
     assert _ages_left(first)[0] == list(AGES)
     assert _ages_left(second)[0] == [20, 200]
+
+
+@pytest.mark.parametrize("kind", ["eval results", "recordings"])
+def test_a_deletion_that_fails_stops_no_other_company_and_no_other_job(billing, kind):
+    first, second = _company("breaks"), _company("goes-on")
+    if kind == "eval results":
+        target, name = "tracer.services.eval_tasks.entries", "soft_delete_eval_results"
+        broken = {row.pk for row in first[1].values()}
+    else:
+        target, name = dre.__name__, "scrub_expired_recording_urls"
+        broken = {row.pk for row in first[2].values()}
+    real = getattr(import_module(target), name)
+
+    def flaky(rows, *args, **kwargs):
+        if any(row.pk in broken for row in rows):
+            raise RuntimeError("deadlock detected")
+        return real(rows, *args, **kwargs)
+
+    with patch(f"{target}.{name}", side_effect=flaky):
+        assert _night()[1] is True
+
+    kept, all_kept = [20, 200], list(AGES)
+    assert _ages_left(second) == (kept, kept, kept)
+    assert _ages_left(first) == (
+        (kept, all_kept, kept) if kind == "eval results" else (kept, kept, all_kept)
+    )
+    # What is left of it goes in the next night.
+    assert _night()[1] is False
+    assert _ages_left(first) == (kept, kept, kept)
+
+
+@pytest.mark.parametrize(
+    "contract",
+    [
+        {"plan_key": "business", "extra_limits": {"retention_days": "two years"}},
+        {"plan_key": "business", "extra_limits": {"observe_retention_days": "a year"}},
+        {"plan_key": "bussiness"},
+        {"plan_key": ""},
+    ],
+    ids=["days for all kinds", "days for traces", "a misspelt plan", "no plan"],
+)
+def test_a_contract_that_cannot_be_read_cuts_nothing(billing, contract):
+    company = _company("contract")
+    limits = contract.get("extra_limits", {})
+    if limits.get("retention_days") is not None:
+        kinds = ("gateway_logs", "eval_results", "simulation_recordings")
+        limits = {"retention_days": dict.fromkeys(kinds, limits["retention_days"])}
+    row = OrganizationBillingContract.objects.create(
+        organization=company[0],
+        plan_key=contract["plan_key"],
+        status=ContractStatusChoices.ACTIVE,
+        contract_start_date=timezone.now().date() - timedelta(days=30),
+        extra_limits=limits,
+    )
+
+    # The contract's days for one kind matter only for the logs here: a year that the
+    # company saved for the two others holds beside any contract.
+    only_logs = "retention_days" in limits
+    others = [20, 200] if only_logs else list(AGES)
+    assert _night()[:2] == (True, not only_logs)
+    assert _ages_left(company) == (list(AGES), others, others)
+
+    # Somebody corrects it.
+    row.plan_key, row.extra_limits = "business", {}
+    row.save(update_fields=["plan_key", "extra_limits"])
+    assert _night()[:2] == (False, False)
+    assert _ages_left(company) == ([20, 200],) * 3

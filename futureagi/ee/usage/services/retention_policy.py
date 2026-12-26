@@ -322,7 +322,8 @@ def resolve_org_plan_config(
                     if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
                         custom_included_days = parsed
                 except (TypeError, ValueError):
-                    pass
+                    if strict:
+                        raise
     except ImportError:
         logger.debug("retention_contract_module_unavailable")
     except Exception:  # noqa: BLE001 - best-effort contract lookup unless strict
@@ -381,9 +382,11 @@ def resolve_org_plan_config(
                 raise
             raw_plan = None
 
-    tier_key = PLAN_TO_RETENTION_TIER.get(
-        str(raw_plan or "developer").strip().lower(), "developer"
-    )
+    plan_name = str(raw_plan or "").strip().lower()
+    if strict and raw_plan is not None and plan_name not in PLAN_TO_RETENTION_TIER:
+        # Taken for the smallest plan it would cut every longer window.
+        raise LookupError("unknown plan name")
+    tier_key = PLAN_TO_RETENTION_TIER.get(plan_name or "developer", "developer")
     base = PLAN_RETENTION_CONFIGS[tier_key]
 
     if custom_included_days is not None and custom_included_days != base.included_days:
@@ -1493,7 +1496,8 @@ def _resolve_active_contract_retention_days(
 ) -> int | None:
     """Return retention days granted by an active, non-expired billing contract.
 
-    ``strict`` re-raises a failed lookup instead of returning None.
+    ``strict`` re-raises a failed lookup, and raises for days that are no number,
+    instead of returning None.
 
     - Orders active contracts deterministically by ``(-contract_start_date, -created_at)``.
     - Reads per-stream ``extra_limits.retention_days[data_type]`` for any canonical stream.
@@ -1535,6 +1539,8 @@ def _resolve_active_contract_retention_days(
             try:
                 parsed = int(raw_days)
             except (TypeError, ValueError):
+                if strict:
+                    raise
                 return None
             if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
                 resolved_plan = (

@@ -59,8 +59,8 @@ _RETENTION_ENTITLEMENT_FEATURES: dict[str, str] = {
 
 
 class RetentionLookupError(Exception):
-    """The days of at least one organization could not be read, and nothing of it was
-    deleted. Every other organization was handled."""
+    """At least one organization failed: its days could not be read, and nothing of it
+    was deleted, or its deletion broke off. Every other organization was handled."""
 
 
 def _note_failed_lookup(failed: set[str] | None, org_id: str, data_type: str) -> None:
@@ -72,11 +72,29 @@ def _note_failed_lookup(failed: set[str] | None, org_id: str, data_type: str) ->
     logger.exception("retention_lookup_failed", org_id=org_id, data_type=data_type)
 
 
+def _each_org(
+    windows: Mapping[str, int],
+    failed: set[str],
+    data_type: str,
+    delete: Callable[[str, int], dict[str, int]],
+) -> dict[str, dict[str, int]]:
+    """``delete(org_id, days)`` for each organization. One that fails is added to
+    ``failed``, and the next night takes up what is left of it."""
+    summary: dict[str, dict[str, int]] = {}
+    for org_id, days in sorted(windows.items()):
+        try:
+            summary[org_id] = delete(org_id, days)
+        except Exception:  # noqa: BLE001 - one org must not stop the others
+            logger.exception(
+                "retention_deletion_failed", org_id=org_id, data_type=data_type
+            )
+            failed.add(org_id)
+    return summary
+
+
 def _raise_if_failed(failed: set[str]) -> None:
     if failed:
-        raise RetentionLookupError(
-            f"Retention days could not be read for {len(failed)} org(s)"
-        )
+        raise RetentionLookupError(f"Retention failed for {len(failed)} org(s)")
 
 
 def plan_entitlement_retention_days_by_org(
@@ -160,9 +178,8 @@ def purge_expired_eval_results(
         RetentionDataTypeChoices.EVAL_RESULTS, failed=failed
     )
     manager = getattr(EvalLogger, "no_workspace_objects", None) or EvalLogger.objects
-    summary: dict[str, dict[str, int]] = {}
 
-    for org_id, days in sorted(windows.items()):
+    def delete(org_id: str, days: int) -> dict[str, int]:
         cutoff = current_time - timedelta(days=days)
         org_filter = (
             Q(trace__project__organization_id=org_id)
@@ -185,8 +202,9 @@ def purge_expired_eval_results(
             )
             if len(batch_ids) < batch_size:
                 break
-        summary[org_id] = {"eval_results": deleted_total}
+        return {"eval_results": deleted_total}
 
+    summary = _each_org(windows, failed, RetentionDataTypeChoices.EVAL_RESULTS, delete)
     _raise_if_failed(failed)
     return summary
 
@@ -429,9 +447,8 @@ def purge_expired_simulation_recordings(
         getattr(CallExecutionSnapshot, "no_workspace_objects", None)
         or CallExecutionSnapshot.objects
     )
-    summary: dict[str, dict[str, int]] = {}
 
-    for org_id, days in sorted(windows.items()):
+    def delete(org_id: str, days: int) -> dict[str, int]:
         cutoff = current_time - timedelta(days=days)
         scrubbed_total = 0
         deleted_objects_total = 0
@@ -504,8 +521,11 @@ def purge_expired_simulation_recordings(
         }
         if failed_objects_total:
             org_summary["failed_objects"] = failed_objects_total
-        summary[org_id] = org_summary
+        return org_summary
 
+    summary = _each_org(
+        windows, failed, RetentionDataTypeChoices.SIMULATION_RECORDINGS, delete
+    )
     _raise_if_failed(failed)
     return summary
 
@@ -517,7 +537,8 @@ def enforce_org_data_retention(
 ) -> dict[str, dict[str, dict[str, int]]]:
     """Run org-policy retention enforcement for eval results and simulation recordings.
 
-    Raises ``RetentionLookupError`` at the end when an org had to be left alone.
+    Each kind of data is handled, also after the other failed. What went wrong is raised
+    at the end: ``RetentionLookupError`` when single organizations failed.
     """
     current_time = now or timezone.now()
     jobs: dict[str, Callable[[], dict[str, dict[str, int]]]] = {
@@ -527,12 +548,13 @@ def enforce_org_data_retention(
         ),
     }
     result: dict[str, dict[str, dict[str, int]]] = {}
-    unread: RetentionLookupError | None = None
+    failure: Exception | None = None
     for data_type, job in jobs.items():
         try:
             result[data_type] = job()
-        except RetentionLookupError as exc:
-            unread = exc
-    if unread is not None:
-        raise unread
+        except Exception as exc:  # noqa: BLE001 - raised below, after the other job
+            logger.exception("org_data_retention_job_failed", data_type=data_type)
+            failure = exc
+    if failure is not None:
+        raise failure
     return result
