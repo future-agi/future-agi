@@ -12,9 +12,11 @@ wrong on others was not measured.
 * A finding of which all holds stays as written. One that says something
   untrue of an example loses the sentence that does; the other examples that
   sentence names are told by a sentence the check gives for each. Of its action
-  the fixes stay that answer an example it still cites. With no example left,
-  what its category counts takes its place, as it does for a finding that cites
-  no example, which can't be checked.
+  the fixes stay that answer an example it still cites. With no example left
+  to cite, what its category counts takes its place, as it does for a finding
+  that cites no example, which can't be checked. One whose every example was
+  found untrue goes without that count: more of its category may be untrue too.
+  Only where no other finding is left does the count stand.
 * A highlight that doesn't hold is left out.
 * An example that could not be checked (the model failed, or its text is gone)
   is treated as one that doesn't hold: a failed check never fails the report,
@@ -348,10 +350,11 @@ def _written_again(
 def _settled_findings(
     summary, result, examples, numbers: set[str]
 ) -> tuple[list[dict], int, int]:
-    """The findings with those that don't hold written again or replaced by
-    what their category counts, unless another tells of it; how many were
-    given up; and, apart from those, how many lost their words, or some of
-    them, to an example that could not be checked."""
+    """The findings with those that don't hold written again, replaced by what
+    their category counts unless another tells of it, or, with every example
+    untrue, left out; how many were given up; and, apart from those, how many
+    lost their words, or some of them, to an example that could not be
+    checked."""
     categories = {c["id"]: c for c in result["categories"]}
     tops = [
         c
@@ -366,6 +369,9 @@ def _settled_findings(
         if statement.place == FINDING
     }
     settled: list[tuple[dict, bool]] = []
+    # What stands in for findings with no true example, shown only for want of
+    # any other.
+    last_resort: list[tuple[dict, bool]] = []
     given_up = unchecked = 0
     for index, finding in enumerate(summary["findings"]):
         refs = [cited["ref"] for cited in finding["refs"]]
@@ -388,9 +394,16 @@ def _settled_findings(
         if named:
             largest = max(named, key=lambda c: c["stats"]["count"])
             counted = _counted_finding(largest, total, numbers, finding["severity"])
-            settled.append((counted, False))
+            untrue = bool(refs) and all(
+                statement.verdict == UNTRUE for _, statement in checked
+            )
+            if untrue and len(checked) == len(refs):
+                last_resort.append((counted, False))
+            else:
+                settled.append((counted, False))
         # One the writer's own number check had replaced already is the same.
         given_up += not left_open and finding != counted
+    settled = settled or last_resort
     told = {c for f, written in settled if written for c in f["category_ids"]}
     kept = []
     for finding, written in settled:

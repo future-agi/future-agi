@@ -296,7 +296,7 @@ def test_an_examples_advice_goes_with_it(checker, action, left, whole):
     assert (out["detail"], out["action"]) == ("It cites what is too old (#2).", left)
 
 
-def test_a_finding_of_which_nothing_holds_leaves_its_categorys_count(checker):
+def test_a_finding_of_which_nothing_holds_goes_or_leaves_a_count(checker):
     checker.untrue = {1, 3}
     counted = {
         "headline": "4 of 10 (40%) · Untrue Claims",
@@ -307,13 +307,21 @@ def test_a_finding_of_which_nothing_holds_leaves_its_categorys_count(checker):
         "refs": [],
         "evidence": [],
     }
+    # The only finding there is: the count stands, so the report says something.
     out = check([finding("It said it would prompt (#1).", 1)])
     assert (out["findings"], out["dropped_points"]) == ([counted], 1)
 
-    # Another finding that holds tells of the category already.
+    # Beside a finding that holds, one whose every example is untrue goes, and
+    # its category's count with it.
+    checker.asked.clear()
+    true = finding("It cited 2014 (#2).", 2)
+    short = finding("It stops at 53 titles (#3).", 3, category="short")
+    out = check([short, true])
+    assert (out["findings"], out["dropped_points"]) == ([true], 1)
+
+    # So it does where that finding is of the same category.
     checker.asked.clear()
     untrue = finding("It said it would prompt (#1).", 1)
-    true = finding("It cited 2014 (#2).", 2)
     out = check([untrue, true])
     assert (out["findings"], out["dropped_points"]) == ([true], 1)
 
@@ -368,7 +376,8 @@ def test_a_failed_check_never_fails_the_report(monkeypatch):
 
 def test_what_could_not_be_checked_is_told_apart_from_what_is_untrue(checker):
     """Of #1 there is no text. A finding on it alone, one that also cites #2 and
-    a highlight are open; the finding on #3, which is untrue, is given up."""
+    a highlight are open; the finding on #3, which is untrue, is given up, and
+    its category's count is not shown for it."""
     checker.untrue = {3}
     checker.says[2] = "In #2 the agent cited a source of 2014"
     out = check(
@@ -385,7 +394,6 @@ def test_what_could_not_be_checked_is_told_apart_from_what_is_untrue(checker):
     assert out["dropped_points"] == 1
     assert [f["detail"] for f in out["findings"]] == [
         "In #2 the agent cited a source of 2014.",
-        "Fewer items than asked for.",
     ]
     assert out["highlights"] == []
 
