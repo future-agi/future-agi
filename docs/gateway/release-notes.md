@@ -2102,10 +2102,10 @@ Elsewhere, set it when you run one gateway, or give the gateways Redis.
   for a moment.
 - On a running gateway, the first call of an organization that is new to it asks the
   control plane for the settings of this one organization, and waits up to 2 seconds for
-  them. As a rule that takes some hundredths of a second. Only then it gets the same 503.
+  them. As a rule that takes a fraction of a second. Only then it gets the same 503.
 - An organization whose saved settings cannot be used, because the control plane cannot
   build them or this gateway cannot read them, gets this 503 on every call after a
-  start. Before, it was served as if it had no settings.
+  start, until they are corrected.
 - An organization without any settings is served as before. A running gateway that loses
   the control plane goes on with the settings it has.
 
@@ -2122,8 +2122,7 @@ and organizations with settings that cannot be used.
 goes on getting `gateway_starting`, look in the gateway's log for "the saved settings of
 an organization cannot be used": the line has the organization's id. The control plane's
 log says why under `org_config_unbuilt`. Correct that setting and save it: the gateway
-that takes the save serves the organization at once, the others after their next load,
-within a minute.
+that takes the save serves the organization at once, the others after their next load.
 
 ### A gateway loads the org configs in pages, and is ready after the first load
 
