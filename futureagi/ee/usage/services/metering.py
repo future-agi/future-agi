@@ -357,6 +357,44 @@ def _is_of_an_earlier_month(flag: Any) -> bool:
     )
 
 
+def _budget_pause_words(org_id: str, scope: str) -> str:
+    """What is paused, by which budget, and who can let it go on. Everybody in the
+    organization can read it, so it blames nobody. Only asked once usage is paused."""
+    is_total = scope == "total_spend"
+    what, name = "Usage", None
+    try:
+        from ee.usage.models.usage import UsageBudget
+
+        budgets = UsageBudget.objects.filter(
+            organization_id=org_id,
+            scope=scope,
+            action="pause",
+            is_active=True,
+            deleted=False,
+        )
+        if is_total:
+            # The monthly spend limit pauses under the same scope.
+            budgets = budgets.filter(last_triggered_period=_get_current_period())
+        else:
+            what = BillingConfig.get().get_dimension(scope).display_name
+        name = (
+            budgets.order_by("threshold_value").values_list("name", flat=True).first()
+        )
+    except Exception:
+        logger.warning("budget_pause_words_unread", org_id=org_id, exc_info=True)
+    if name:
+        reached = f'the budget "{name}" is reached'
+    elif is_total:
+        reached = "the monthly spend limit of your organization is reached"
+    else:
+        reached = "a budget of your organization is reached"
+    paused = "Usage is paused" if what == "Usage" else f"{what}: usage is paused"
+    return (
+        f"{paused}, because {reached}. An owner or admin can raise it under "
+        "Settings > Billing."
+    )
+
+
 def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:
     """Read the EE budget flag on every admission; an unreadable flag is not an allow."""
     try:
@@ -375,7 +413,7 @@ def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:
         return CheckResult(
             allowed=False,
             error_code="BUDGET_PAUSED",
-            reason=f"Usage paused — you set a budget limit for {scope}",
+            reason=_budget_pause_words(org_id, scope),
             dimension=scope,
         )
     return None
