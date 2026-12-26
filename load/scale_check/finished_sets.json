@@ -201,7 +201,6 @@
     "alk_runner_processes": ["j2"],
     "temporal_open_add_scenario_rows_workflows": ["j3"],
     "temporal_open_add_scenario_columns_workflows": ["j3"],
-    "kafka_lag_error_feed_trace_available": ["j4"],
     "kafka_lag_observed_attributes": ["j4"],
     "kafka_lag_fi_collector": ["j6"],
     "gateway_webhook_batches_unflushed": ["j6"]

@@ -548,6 +548,71 @@ class Interrupted(unittest.TestCase):
         self.assertEqual(report["verdict"], "INTERRUPTED")
 
 
+class FailedRun(unittest.TestCase):
+    def failed(self, journey="j1", *, exit_code=3, reason="locust exited 2"):
+        b = fx.bundle(journey)
+        b["run"]["outcome"] = "failed"
+        b["run"]["exit_code"] = exit_code
+        b["run"]["reason"] = reason
+        return b
+
+    def test_a_failed_run_verdict_is_fail_not_storable_even_with_only_run_json(self):
+        b = self.failed(reason="docker compose up failed (rc=1)")
+        report = gates.evaluate({"run": b["run"]}, B)
+        self.assertEqual(report["verdict"], "FAIL")
+        self.assertFalse(report["storable"])
+        self.assertEqual(status(report, "run.outcome"), "fail")
+        outcome_gate = next(g for g in report["gates"] if g["id"] == "run.outcome")
+        self.assertIn("docker compose up failed", outcome_gate["detail"])
+
+    def test_a_failed_run_also_judges_partial_load_drain_resources_and_probes(self):
+        b = self.failed(
+            journey="smoke",
+            reason="line one\nline two | with pipe",
+        )
+        b["load"]["phases"]["hold"]["requests"].append(
+            {
+                "name": "smoke_completed_job_required",
+                "class": "write",
+                "count": 1,
+                "p50_ms": 0.0,
+                "p95_ms": 0.0,
+                "p99_ms": 0.0,
+                "failures": {
+                    "unexpected_5xx": 0,
+                    "unexpected_429": 0,
+                    "injected": 0,
+                    "intentional_backpressure": 0,
+                    "other": 1,
+                },
+            }
+        )
+        report = gates.evaluate(b, B)
+        self.assertEqual(report["verdict"], "FAIL")
+        self.assertFalse(report["storable"])
+        self.assertEqual(status(report, "run.outcome"), "fail")
+        gate_ids = {g["id"] for g in report["gates"]}
+        self.assertIn("errors.hold.other", gate_ids)
+        self.assertIn("drain.in_flight", gate_ids)
+        self.assertIn("resources.restarts", gate_ids)
+        self.assertTrue(report["probes"])
+        md = gates.render_markdown(report)
+        outcome_rows = [
+            line for line in md.splitlines() if line.startswith("| run.outcome |")
+        ]
+        self.assertEqual(len(outcome_rows), 1)
+        self.assertIn("line one line two \\| with pipe", outcome_rows[0])
+
+    def test_a_failed_run_without_reason_uses_fallback_detail(self):
+        b = self.failed(reason=None)
+        b["run"].pop("reason", None)
+        report = gates.evaluate({"run": b["run"]}, B)
+        self.assertEqual(report["verdict"], "FAIL")
+        self.assertEqual(
+            detail(report, "run.outcome"), "the scale runner did not complete"
+        )
+
+
 def baseline_for(journey="j1", hold=1000.0, burst=1000.0, **metrics):
     return {
         "journey": journey,

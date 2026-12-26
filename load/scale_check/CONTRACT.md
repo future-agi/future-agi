@@ -28,9 +28,9 @@ Journeys: `j1` … `j7` and `smoke`.
 
 **`run.json`** (`scale-run/1`): `journey`, `mode` (`full` or `smoke`), `run_id`, `head` (commit
 under test), `implementation` and `version` (labels for the baseline, for example
-`python-django`), `outcome` (`completed` or `interrupted`), `exit_code` (75 means interrupted, and
-only then), `intentional_failures` (work the run failed on purpose; the checker takes it off `drain.failed_count`, and nothing else does),
-`phases` (timings, informational).
+`python-django`), `outcome` (`completed`, `failed`, or `interrupted`), `exit_code` (75 means interrupted, and
+only then; `failed` carries a non-zero exit code and optional `reason`), `intentional_failures` (work the run failed on purpose; the checker takes it off `drain.failed_count`, and nothing else does),
+`phases` (timings, informational). For `failed` runs, `load.json`, `drain.json`, and `resources.json` are optional and judged when present; the verdict is always `FAIL` and `storable` is `false`.
 
 **`load.json`** (`scale-load/1`): `phases.hold` and, when the journey has one, `phases.burst`. Each
 has `requests`: one row per request name with `class` (`read`, `write`, `span_ingest`, `other`),

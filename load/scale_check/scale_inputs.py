@@ -115,11 +115,15 @@ def validate_run(run):
     _string("run.implementation", _key("run", run, "implementation"), allow_empty=True)
     _string("run.version", _key("run", run, "version"), allow_empty=True)
     outcome = _key("run", run, "outcome")
-    if outcome not in ("completed", "interrupted"):
-        _bad("run.outcome", "must be completed or interrupted")
+    if outcome not in ("completed", "interrupted", "failed"):
+        _bad("run.outcome", "must be completed, interrupted or failed")
     exit_code = _integer("run.exit_code", _key("run", run, "exit_code"))
     if exit_code == INTERRUPTED_EXIT and outcome != "interrupted":
         _bad("run.exit_code", "75 means interrupted")
+    if outcome == "failed" and exit_code == 0:
+        _bad("run.exit_code", "a failed run must have a non-zero exit_code")
+    if "reason" in run and run["reason"] is not None:
+        _string("run.reason", run["reason"], allow_empty=True)
     _integer("run.intentional_failures", run.get("intentional_failures", 0))
     _object("run.phases", _key("run", run, "phases"))
 
@@ -306,11 +310,13 @@ def validate_baseline(found):
 def validate(bundle):
     """Check every file in `bundle` and that they agree on the journey. Returns the bundle."""
     validate_run(bundle["run"])
-    if bundle["run"]["outcome"] == "interrupted":
+    outcome = bundle["run"]["outcome"]
+    if outcome == "interrupted":
         return bundle
-    for name in ("load", "drain", "resources"):
-        if name not in bundle:
-            raise InputError("missing_file", f"{name}.json is missing")
+    if outcome == "completed":
+        for name in ("load", "drain", "resources"):
+            if name not in bundle:
+                raise InputError("missing_file", f"{name}.json is missing")
     for name in FILES[1:]:
         if name in bundle:
             VALIDATORS[name](bundle[name])
@@ -348,8 +354,9 @@ def load_bundle(path):
     if run["outcome"] == "interrupted":
         return {"run": run}
     bundle = {"run": run}
+    require_completed = run["outcome"] == "completed"
     for name in FILES[1:]:
-        found = _read(directory, name, name != "probes")
+        found = _read(directory, name, require_completed and name != "probes")
         if found is not _MISSING:
             bundle[name] = found
     return validate(bundle)

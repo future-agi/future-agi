@@ -60,7 +60,7 @@ def cmd_check(args):
         budgets = scale_budgets.load(args.budgets)
         bundle = inputs.load_bundle(args.run_dir)
         stored = None
-        if bundle["run"]["outcome"] != "interrupted":
+        if bundle["run"]["outcome"] == "completed":
             stored = baseline.load(args.baseline_dir, bundle["run"]["journey"])
         report = gates.evaluate(bundle, budgets, baseline=stored, attempt=args.attempt)
     except inputs.InputError as exc:
