@@ -289,11 +289,11 @@ func TestProviderErrorWritersRedactURLKeyAndBearerToken(t *testing.T) {
 				for b.GetStatus() == "processing" && time.Now().Before(deadline) {
 					time.Sleep(5 * time.Millisecond)
 				}
-				results := b.GetResults()
-				if len(results) != 1 || results[0].Status != "error" {
-					t.Fatalf("batch results = %+v, want 1 error result", results)
+				results := resultsOf(t, b)
+				if len(results) != 1 || !strings.Contains(results[0], `"status":"error"`) {
+					t.Fatalf("batch results = %s, want 1 error result", results)
 				}
-				pewAssertClean(t, "batch.Processor", results[0].Error)
+				pewAssertClean(t, "batch.Processor", results[0])
 			})
 
 			t.Run("scheduled_job_error", func(t *testing.T) {

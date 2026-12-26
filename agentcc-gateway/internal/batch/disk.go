@@ -62,11 +62,19 @@ func (p *Processor) keepInMemory(b *Batch, reason error) {
 }
 
 // settle writes b's final record and ends this replica's lease on it; false
-// when the store did not take it.
+// when the store did not take it. A store that has b is what reads it from then
+// on, so memory lets go of it.
 func (p *Processor) settle(b *Batch) bool {
 	if err := p.publish(b, nil, true); err != nil {
 		slog.Warn("batch final state not stored", "batch_id", b.ID, "error", err)
 		return false
+	}
+	if p.disk != nil {
+		// A submit under b's key finds b in memory first, and must still find it there.
+		defer p.lockKeyed(b.ID)()
+	}
+	if p.disk == nil || p.onDisk(b) {
+		p.batches.CompareAndDelete(b.ID, b)
 	}
 	return true
 }

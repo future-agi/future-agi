@@ -60,6 +60,11 @@ func Recovery(next http.Handler) http.Handler {
 		ws := &writerSentinel{ResponseWriter: w}
 		defer func() {
 			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					// The handler could not send all of its answer: the server closes the
+					// connection, so the client does not take a part for the whole.
+					panic(rec)
+				}
 				buf := make([]byte, 4096)
 				n := runtime.Stack(buf, false)
 				slog.Error("panic recovered",

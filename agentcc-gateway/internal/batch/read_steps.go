@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"sync"
 	"time"
 
@@ -15,9 +14,10 @@ const (
 	// readStepBytes is about how much of a batch's results one Redis call
 	// reads, so Redis answers others in between. A larger result is read alone.
 	readStepBytes = 1 << 20
-	// resultReadLimit ends a read of all results of a batch.
+	// resultReadLimit is how long the steps that read all results of a batch take
+	// together at most.
 	resultReadLimit = time.Minute
-	// largeReads is how many reads of more than one step a gateway makes at
+	// largeReads is how many steps of reads with more than one a gateway makes at
 	// once, and largeReadWait how long the next one waits for a place.
 	largeReads    = 4
 	largeReadWait = 15 * time.Second
@@ -68,34 +68,53 @@ func ReadResults(ctx context.Context, rdb redis.Scripter, recordKey, resultsKey 
 	return results, int(next), nil
 }
 
-// readResults reads all results of owner's batch step by step until ctx ends.
-// From the second step on it holds a place in turns; nil turns read without.
-func readResults[R any](ctx context.Context, turns *readTurns, owner string, total int, step func(ctx context.Context, from, total int) (map[int]R, int, error)) (map[int]R, error) {
-	all, began := make(map[int]R), time.Now()
-	for from := 0; from < total; {
-		if from > 0 && turns != nil {
-			leave, err := turns.take(ctx, owner)
-			if err != nil {
-				return nil, err
-			}
-			defer leave()
-			turns = nil
+// resultSteps reads the results of a stored batch step by step.
+type resultSteps struct {
+	read  func(ctx context.Context, from, total int) (map[int][]byte, int, error) // as ReadResults
+	total int
+	owner string
+	turns *readTurns // nil: no step needs a place
+	spent time.Duration
+}
+
+// step reads the results from index from on, and where the next step starts.
+// From the second one on a step holds a place in turns, for as long as it reads
+// and not while its caller sends what it read. The time of all steps together
+// has a limit, which leaves out what their caller does in between.
+func (s *resultSteps) step(ctx context.Context, from int) (map[int][]byte, int, error) {
+	if s.spent > resultReadLimit {
+		return nil, 0, fmt.Errorf("the results were not read within %s", resultReadLimit)
+	}
+	began := time.Now()
+	defer func() { s.spent += time.Since(began) }()
+	if from > 0 && s.turns != nil {
+		leave, err := s.turns.take(ctx, s.owner)
+		if err != nil {
+			return nil, 0, err
 		}
-		// Checked here and not as a deadline of a step, which would count as a
-		// failure of Redis.
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if time.Since(began) > resultReadLimit {
-			return nil, fmt.Errorf("the results were not read within %s", resultReadLimit)
-		}
-		stepCtx, cancel := context.WithTimeout(ctx, sharedStoreTimeout)
-		part, next, err := step(stepCtx, from, total)
-		cancel()
+		defer leave()
+	}
+	// Checked here and not as a deadline of the read, which would count as a
+	// failure of Redis.
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, sharedStoreTimeout)
+	defer cancel()
+	return s.read(ctx, from, s.total)
+}
+
+// indexes tells which items of the batch have a result.
+func (s *resultSteps) indexes(ctx context.Context) (map[int]bool, error) {
+	all := make(map[int]bool)
+	for from := 0; from < s.total; {
+		part, next, err := s.step(ctx, from)
 		if err != nil {
 			return nil, err
 		}
-		maps.Copy(all, part)
+		for index := range part {
+			all[index] = true
+		}
 		from = next
 	}
 	return all, nil

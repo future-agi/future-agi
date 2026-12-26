@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -855,7 +856,7 @@ func TestDrainWaitsForInFlightResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	results, _, err := store.Results(ctx, b.ID, 0, b.Total)
-	if err != nil || results[0] == nil || results[0].Status != "success" {
+	if err != nil || !bytes.Contains(results[0], []byte(`"status":"success"`)) {
 		t.Fatal("Drain returned without persisting the in-flight result")
 	}
 }

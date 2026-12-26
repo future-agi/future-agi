@@ -19,10 +19,7 @@ func TestBatchGetResponsePreservesCostKnowledge(t *testing.T) {
 				t.Fatal(err)
 			}
 			b := &batch.Batch{ID: "batch-pricing", Status: status, Total: 3, Results: results}
-			data, err := json.Marshal(batchGetResponse(b))
-			if err != nil {
-				t.Fatal(err)
-			}
+			data := batchAnswer(t, b)
 			var got struct {
 				Summary struct {
 					Unpriced *int     `json:"unpriced_requests"`

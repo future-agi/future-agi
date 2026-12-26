@@ -302,7 +302,7 @@ func (s *Server) getDelegatedBatch(w http.ResponseWriter, r *http.Request) {
 	if writeBatchLookupError(w, err) {
 		return
 	}
-	writeBatchJSON(w, batchGetResponse(b))
+	writeBatch(w, r, b, nil, writeBatchLookupError)
 }
 
 // cancelDelegatedBatch cancels only a batch of the verified principal's org.

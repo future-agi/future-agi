@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -528,6 +529,78 @@ func TestOneSubmitAtATimeUnderAnIdempotencyKey(t *testing.T) {
 	submits.Wait()
 	if ran.Load() != 1 {
 		t.Errorf("the item ran %d times", ran.Load())
+	}
+}
+
+// A submit under the key finds the batch in memory and must still find it there. Without
+// such a submit the stored batch leaves memory.
+func TestAnEndedBatchLeavesMemoryBesideNoSubmitUnderItsKey(t *testing.T) {
+	last := make(chan struct{})
+	p := startOnDisk(t, t.TempDir(), diskRoom, func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		<-last
+		return successHandler(ctx, req)
+	})
+	b, err := p.SubmitWithKeyAs(t.Context(), sharedCaller, "retry-1", "", makeRequests(1), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := b.ID
+	unlock := p.lockKeyed(id)
+	close(last)
+	awaitStoredEnd(t, p, id)
+	time.Sleep(100 * time.Millisecond)
+	if _, held := p.Get(id); !held {
+		t.Error("the batch left memory during a submit under its key")
+	}
+	unlock()
+	for deadline := time.Now().Add(sharedWait); ; time.Sleep(time.Millisecond) {
+		if _, held := p.Get(id); !held {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stored batch is still in memory")
+		}
+	}
+}
+
+func TestRetriesUnderAKeyWhileItsBatchEndsRunNothing(t *testing.T) {
+	ran := make(map[string]int)
+	var mu sync.Mutex
+	p := startOnDisk(t, t.TempDir(), 1<<30, func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		mu.Lock()
+		ran[req.Model]++
+		mu.Unlock()
+		return successHandler(ctx, req)
+	})
+	for i := range 300 {
+		key := fmt.Sprintf("key-%d", i)
+		submit := func() (*Batch, error) {
+			return p.SubmitWithKeyAs(context.Background(), sharedCaller, key, "", []*models.ChatCompletionRequest{{Model: key}}, 1)
+		}
+		b, err := submit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ended atomic.Bool
+		var retries sync.WaitGroup
+		for range 2 {
+			retries.Go(func() {
+				for !ended.Load() {
+					_, _ = submit()
+				}
+			})
+		}
+		awaitStoredEnd(t, p, b.ID)
+		time.Sleep(300 * time.Microsecond)
+		ended.Store(true)
+		retries.Wait()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for key, n := range ran {
+		if n != 1 {
+			t.Errorf("the item under %s ran %d times", key, n)
+		}
 	}
 }
 

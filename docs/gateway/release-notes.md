@@ -1396,6 +1396,38 @@ nothing.
 
 Proof: `TestLateSignalCallsLeaveTheKeyCheckOnRedis`.
 
+### A gateway keeps no batch result in memory that Redis or its state folder has
+
+- The gateway kept the results of its batches in memory also when Redis or the state
+  folder had them, and for some time after the end. Now a result leaves memory when Redis
+  has it. With a state folder, a batch leaves memory when it has ended.
+- A batch reads as `processing` until all of its results are stored. So `completed` can
+  come a moment later than the last item.
+- The gateway sends the results of a batch while it reads them. The answer is the same.
+  When a read fails after the first bytes, the connection ends, so that a part never
+  looks like the whole answer.
+- When Redis goes on refusing results of a batch and takes the rest of it, those items
+  become errors that say so, with their cost. Before, such a batch stayed `processing`
+  for as long as its gateway ran. A Redis that is full, slow or away costs no result.
+- Each 503 `batch_state_unavailable` has `Retry-After` now.
+- Redis is now the only place that has these results. When Redis loses its data, the
+  batch is not found, also on the gateway that runs it. When Redis loses some results
+  of a batch that has not ended, those items end with an error, and their cost stays. If
+  Redis goes on losing them, the gateway stops trying after some time, and the batch reads
+  as failed.
+
+**Who notices:** callers that read batches, on a gateway with Redis or a state folder.
+
+**What to do:** nothing. When the connection ends in the middle of the results, ask
+again.
+
+Proof: `TestMemoryHoldsNoResultThatRedisHas`, `TestNoResultIsLostWhenRedisMissesAWrite`,
+`TestTheFolderReadsResultsInSteps`, `TestABatchAnswerSentInStepsIsOneJSONDocument`,
+`TestAClientSeesThatABatchAnswerWasCut`,
+`TestAResultThatTheStoreRefusesForGoodBecomesAnError`, `TestAFullRedisCostsNoAnswer`,
+`TestABatchEndsWithAResultOfEachItem`, `TestABatchWhoseResultsRedisLostEndsWithErrors`,
+`TestABatchThatTheStoreLostStartsNoOtherItem`.
+
 ### A key check no longer waits behind large requests
 
 - The gateway decodes only a few large request bodies at once: one fewer than it

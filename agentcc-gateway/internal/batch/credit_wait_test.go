@@ -608,7 +608,8 @@ func TestItemsOfABatchInTheSharedStoreWaitForCredit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newCredit(tc.free, 20*time.Millisecond)
-			p := newSharedReplica(t, newMemStore(), "replica-a", c.handle, realClock{})
+			store := newMemStore()
+			p := newSharedReplica(t, store, "replica-a", c.handle, realClock{})
 			p.creditWait = tc.wait
 			b, err := p.SubmitFor(namedRequests(10), 10, "", sharedCaller)
 			if err != nil {
@@ -620,9 +621,18 @@ func TestItemsOfABatchInTheSharedStoreWaitForCredit(t *testing.T) {
 				tc.end(p, b.ID)
 			}
 			waitFor(t, "the batch to finish", func() bool { return b.GetCompletedAt() != nil })
-			for i, r := range b.GetResults() {
-				if !slices.Contains(tc.want, r.Status) || r.Status == "error" && !strings.Contains(r.Error, "held") {
-					t.Errorf("item %d: %+v, want one of %v", i, r, tc.want)
+			b.mu.Lock()
+			results := slices.Clone(b.Results)
+			b.mu.Unlock()
+			for i, r := range results {
+				text := r.text // of an item that ended after the stop had stored the batch
+				if r.inStore {
+					store.mu.Lock()
+					text = store.results[b.ID][i]
+					store.mu.Unlock()
+				}
+				if !slices.Contains(tc.want, r.Status) || r.Status == "error" && !strings.Contains(string(text), "held") {
+					t.Errorf("item %d: %s %s, want one of %v", i, r.Status, text, tc.want)
 				}
 			}
 			c.oneRowForEachItem(t, 10)

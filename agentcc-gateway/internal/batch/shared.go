@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +26,18 @@ var ErrNotFound = errors.New("batch not found")
 // known to be gone.
 var ErrStateUnavailable = errors.New("batch state unavailable")
 
+// ErrRefused means that the shared store answered a write and did not take it,
+// so asking again may not help. A store that cannot be asked gives another error.
+var ErrRefused = errors.New("the batch store refused the write")
+
+// MissingResults is the error of a final write after which the shared store does not
+// have a result of each item: it lacks those of these items, and the batch has not ended.
+type MissingResults []int
+
+func (m MissingResults) Error() string {
+	return fmt.Sprintf("the batch store has lost %d results", len(m))
+}
+
 // OwnerLost is the error code of a batch whose owner stopped holding its
 // lease before the batch's outcome was stored. The batch reads as failed,
 // stays failed, and no replica runs the items it had not started.
@@ -39,7 +53,7 @@ type SharedStore interface {
 	// its listing entries (its org's and every org's), in one transaction.
 	Create(ctx context.Context, id, orgID, owner string, record []byte, lease, ttl time.Duration) error
 	// Save writes w while w.Owner holds the batch's lease; a final write also
-	// ends the lease and any cancel request. Once the lease is gone, the
+	// ends the lease and any cancel request, or is MissingResults. Once the lease is gone, the
 	// outcome every replica already reads stands: a processing record is
 	// written as w.Lost, an ended one only when its status is w.Status, and
 	// a batch that has expired is not written at all. kept is false when the
@@ -48,8 +62,8 @@ type SharedStore interface {
 	// Renew extends owner's lease on the batch: held is false once the lease
 	// is gone. cancel reports a cancel request from any replica.
 	Renew(ctx context.Context, id, orgID, owner string, lease, ttl time.Duration) (held, cancel bool, err error)
-	// Load reads one batch; found is false when there is none. A store that
-	// leaves the results out sets ResultsFrom.
+	// Load reads one batch, and leaves its results to ResultsFrom; found is
+	// false when there is none.
 	Load(ctx context.Context, id string) (stored StoredBatch, found bool, err error)
 	// RequestCancel asks the batch's owner to cancel it.
 	RequestCancel(ctx context.Context, id string, ttl time.Duration) error
@@ -66,6 +80,8 @@ type Write struct {
 	// what a processing batch becomes once its owner's lease is gone.
 	Status       string
 	Record, Lost []byte
+	// Total is how many items the batch has.
+	Total int
 	// Results are item results by index.
 	Results map[int][]byte
 	// Final ends the owner's lease and any cancel request.
@@ -76,10 +92,8 @@ type Write struct {
 // StoredBatch is one batch as a SharedStore holds it.
 type StoredBatch struct {
 	Record []byte
-	// Results are the item results by index (Load only).
-	Results map[int][]byte
-	// ResultsFrom reads the results that Load left out in steps (see
-	// ReadResults); nil when Load read them.
+	// ResultsFrom reads the item results in steps, as ReadResults does (Load
+	// only).
 	ResultsFrom func(ctx context.Context, from, total int) (map[int][]byte, int, error)
 	// LeaseHeld reports that the owner still holds its lease.
 	LeaseHeld bool
@@ -90,6 +104,9 @@ const (
 	defaultLeaseRenew = time.Second
 	// sharedStoreTimeout bounds one read or write of the shared store.
 	sharedStoreTimeout = 2 * time.Second
+	// unstoredLimit is how long a store may refuse a result of a batch that has
+	// ended, while it takes the batch's record.
+	unstoredLimit = 10 * time.Minute
 )
 
 // WithSharedStore keeps every batch in store, so any replica of a cluster
@@ -189,17 +206,25 @@ func (rec *sharedRecord) observed(leaseHeld bool) (status, code string) {
 	return rec.Status, rec.ErrorCode
 }
 
-// write is b's record for the shared store, as Status and as Lost.
-func (b *Batch) write(owner string, ttl time.Duration) (Write, error) {
+// write is b's record for the shared store, as Status and as Lost. While more
+// results are to follow, it does not say yet that b has ended: whoever reads
+// the end finds every result.
+func (b *Batch) write(owner string, ttl time.Duration, more bool) (Write, error) {
 	b.mu.Lock()
 	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, Owner: owner, RequestHash: b.requestHash, KeyPrint: b.keyPrint}
+	if more {
+		rec.CompletedAt, rec.ExpiresAt = nil, nil
+		if b.storedStatus == "processing" {
+			rec.Status, rec.ErrorCode = "processing", ""
+		}
+	}
 	b.mu.Unlock()
 	ends := time.Now().Add(ttl).UTC()
 	if rec.Status != "processing" && rec.ExpiresAt == nil {
 		rec.ExpiresAt = &ends // ended, and its last items still stop
 	}
 	rec.Counts = Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
-	w := Write{ID: b.ID, OrgID: b.OrgID, Owner: owner, Status: rec.Status, TTL: ttl}
+	w := Write{ID: b.ID, OrgID: b.OrgID, Owner: owner, Status: rec.Status, Total: b.Total, TTL: ttl}
 	var err error
 	if w.Record, err = json.Marshal(rec); err != nil {
 		return Write{}, err
@@ -211,21 +236,63 @@ func (b *Batch) write(owner string, ttl time.Duration) (Write, error) {
 	return w, nil
 }
 
-// encodeResults is every result b holds, encoded for the shared store.
-func (b *Batch) encodeResults() (map[int][]byte, error) {
-	results := b.GetResults()
-	out := make(map[int][]byte, len(results))
-	for i, r := range results {
-		if r == nil {
+// missing is every result of b that the shared store does not have, the
+// smallest first: one that the store refuses for its size holds back no other.
+func (b *Batch) missing() ([]*Result, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var results []*Result
+	for i, r := range b.Results {
+		if r.inStore {
 			continue
 		}
-		raw, err := json.Marshal(r)
-		if err != nil {
-			return nil, err
+		if r.text == nil { // it never ran, or notStored
+			text, err := json.Marshal(r)
+			if err != nil {
+				return nil, err
+			}
+			withText := *r
+			withText.text = text
+			r, b.Results[i] = &withText, &withText
 		}
-		out[i] = raw
+		results = append(results, r)
 	}
-	return out, nil
+	slices.SortStableFunc(results, func(a, b *Result) int { return cmp.Compare(len(a.text), len(b.text)) })
+	return results, nil
+}
+
+// storeHas drops the JSON of results that the shared store took.
+func (b *Batch) storeHas(results []*Result) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, r := range results {
+		if b.Results[r.Index] == r { // an item that still ran at the end has another one since
+			counted := *r
+			counted.text, counted.inStore = nil, true
+			b.Results[r.Index] = &counted
+		}
+	}
+}
+
+// notStored is for items whose result the shared store lost, or refuses: it is to be
+// stored again. An answer that is lost, or refused, becomes an error; its cost stays.
+// A refused error gets the fixed text too, and so does a lost one whose text has gone.
+func (b *Batch) notStored(items []int, refused bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, i := range items {
+		r := *b.Results[i]
+		if r.Status == "success" {
+			b.completed.Add(-1)
+			b.failed.Add(1)
+		}
+		if r.Status == "success" || r.Status == "error" && (refused || r.Error == "") {
+			r.fail(notStoredMessage)
+		}
+		r.text, r.inStore = nil, false
+		b.Results[i] = &r
+	}
+	b.Status = endStatus(b.Status, int(b.failed.Load()), b.Total)
 }
 
 // settled reports that every replica reads b's status as this replica holds
@@ -265,8 +332,8 @@ func (b *Batch) settledRow(keep func(orgID string) bool) (ListRow, bool) {
 	return b.rowIf(func() bool { return keep(b.OrgID) && b.settled() })
 }
 
-// stored records that the shared store took b with status.
-func (b *Batch) stored(status string) {
+// storedAs records that the shared store took b with status.
+func (b *Batch) storedAs(status string) {
 	b.mu.Lock()
 	b.storedStatus = status
 	b.mu.Unlock()
@@ -294,52 +361,10 @@ func sharedView(stored StoredBatch, orgID string) (*Batch, error) {
 	if rec.OrgID != orgID {
 		return nil, ErrNotFound
 	}
-	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), requestHash: rec.RequestHash, keyPrint: rec.KeyPrint, cancel: func() {}}
+	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, requestHash: rec.RequestHash, keyPrint: rec.KeyPrint, cancel: func() {}}
 	b.Status, b.ErrorCode = rec.observed(stored.LeaseHeld)
-	if err := b.decodeResults(stored.Results); err != nil {
-		return nil, err
-	}
-	b.completed.Store(int32(rec.Counts.Completed))
-	b.failed.Store(int32(rec.Counts.Failed))
-	b.cancelled.Store(int32(rec.Counts.Cancelled))
+	b.count(rec.Counts)
 	return b, nil
-}
-
-// decodeResults sets b's results from the stored ones; an item without one is
-// pending.
-func (b *Batch) decodeResults(stored map[int][]byte) error {
-	for i := range b.Results {
-		b.Results[i] = &Result{Index: i, Status: "pending"}
-		raw, ok := stored[i]
-		if !ok {
-			continue
-		}
-		var r Result
-		if err := json.Unmarshal(raw, &r); err != nil {
-			return fmt.Errorf("%w: a stored result does not decode: %w", ErrStateUnavailable, err)
-		}
-		r.Index = i
-		b.Results[i] = &r
-	}
-	return nil
-}
-
-// tally counts b's items from their results.
-func (b *Batch) tally() {
-	var completed, failed, cancelled int32
-	for _, r := range b.Results {
-		switch r.Status {
-		case "success":
-			completed++
-		case "error":
-			failed++
-		case "cancelled":
-			cancelled++
-		}
-	}
-	b.completed.Store(completed)
-	b.failed.Store(failed)
-	b.cancelled.Store(cancelled)
 }
 
 // listRowOf is a stored batch's listing row, if keep accepts its org, read
@@ -376,13 +401,12 @@ func issuedBatchID(id string) bool {
 // shared state it could not read (ErrStateUnavailable). With a shared store,
 // a batch this replica runs is answered from a copy of it taken while every
 // replica reads it so (settledView); otherwise, and for another replica's
-// batch, from the shared store.
+// batch, from the shared store. EachResult reads the results.
 func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 	return p.GetForContext(context.Background(), batchID, orgID)
 }
 
-// GetForContext is GetFor for a caller that may leave: the read of the
-// results ends with ctx.
+// GetForContext is GetFor for a caller that may leave.
 func (p *Processor) GetForContext(ctx context.Context, batchID, orgID string) (*Batch, error) {
 	return p.get(ctx, batchID, orgID, true)
 }
@@ -399,6 +423,7 @@ func (p *Processor) get(ctx context.Context, batchID, orgID string, results bool
 	if p.shared != nil && !issuedBatchID(batchID) {
 		return nil, ErrNotFound
 	}
+	var own []*Result // of a batch of this replica that ended while its last items still stop
 	if b, ok := p.Get(batchID); ok {
 		if b.OrgID != orgID {
 			return nil, ErrNotFound
@@ -407,7 +432,10 @@ func (p *Processor) get(ctx context.Context, batchID, orgID string, results bool
 			return b, nil
 		}
 		if view, ok := p.settledView(b); ok {
-			return view, nil
+			if p.disk != nil || !results || view.Status == "processing" {
+				return view, nil
+			}
+			own = view.Results
 		}
 	} else if p.shared == nil {
 		return nil, ErrNotFound
@@ -422,17 +450,11 @@ func (p *Processor) get(ctx context.Context, batchID, orgID string, results bool
 		return nil, ErrNotFound
 	}
 	b, err := sharedView(stored, orgID)
-	if err != nil || !results || stored.ResultsFrom == nil || b.Status == "processing" {
+	if err != nil || !results {
 		return b, err
 	}
-	raw, err := readResults(ctx, &p.reads, orgID, b.Total, stored.ResultsFrom)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
-	}
-	if err := b.decodeResults(raw); err != nil {
-		return nil, err
-	}
-	b.tally() // the record may be older than the results
+	b.Results = own
+	b.stored = &resultSteps{read: stored.ResultsFrom, total: b.Total, owner: orgID, turns: &p.reads}
 	return b, nil
 }
 
@@ -685,7 +707,7 @@ func (p *Processor) listMerged(repOwner string, keep func(orgID string) bool, re
 // createShared writes b's record and this replica's lease on it, before any
 // of its items runs.
 func (p *Processor) createShared(b *Batch) error {
-	w, err := b.write(p.owner, p.retention)
+	w, err := b.write(p.owner, p.retention, false)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrStateUnavailable, err)
 	}
@@ -694,74 +716,154 @@ func (p *Processor) createShared(b *Batch) error {
 	if err := p.shared.Create(ctx, b.ID, b.OrgID, p.owner, w.Record, p.lease, p.retention); err != nil {
 		return fmt.Errorf("%w: %w", ErrStateUnavailable, err)
 	}
-	b.stored(w.Status)
+	b.storedAs(w.Status)
 	return nil
 }
 
-// publish writes b's record and results to the shared store, one write at a
-// time per batch, and nothing once its final write has been stored; a final
-// write takes every result and ends this replica's lease. When the store
-// keeps another outcome because the lease is gone, b takes it: failed
-// (OwnerLost). A DiskStore that does not take a new status or the end is not
-// asked again: memory keeps that batch.
-func (p *Processor) publish(b *Batch, results map[int][]byte, final bool) error {
+// publish writes b's record to the shared store, one write at a time per batch,
+// and nothing once its final write has been stored. result is that of an item
+// that has just run. A final write takes every result that the store does not
+// have, and ends this replica's lease. When the store keeps another outcome
+// because the lease is gone, b takes it: failed (OwnerLost). A DiskStore that
+// does not take a new status or the end is not asked again: memory keeps that
+// batch.
+func (p *Processor) publish(b *Batch, result *Result, final bool) error {
 	b.publishMu.Lock()
 	defer b.publishMu.Unlock()
-	err := p.write(b, results, final)
-	if err != nil && p.disk != nil && (final || results == nil) {
+	err := p.write(b, result, final)
+	if err != nil && p.disk != nil && (final || result == nil) {
 		p.keepInMemory(b, err)
 		return nil
 	}
 	return err
 }
 
-// write is publish with b.publishMu held.
-func (p *Processor) write(b *Batch, results map[int][]byte, final bool) error {
+// write is publish with b.publishMu held. It sends the results in steps, and
+// memory drops those of each step that Redis took: a later try goes on after
+// them. The file of a DiskStore can still go before the end, so there memory
+// keeps them until then.
+//
+// A final write goes on after a step that the store refuses, and b.refused then has
+// the results of such steps and since when. That counts only while the store takes the
+// record alone: else it is away, and these results are not the reason. What the store
+// lost since it took it is stored again, once in each try.
+func (p *Processor) write(b *Batch, result *Result, final bool) (err error) {
 	if b.finalStored {
 		return nil
 	}
-	w, err := b.write(p.owner, p.retention)
-	if err != nil {
-		return err
-	}
-	w.Results, w.Final = results, final
+	var results []*Result
+	var refused map[int]time.Time
+	var refusal error
+	losing := false
 	if final {
-		if w.Results, err = b.encodeResults(); err != nil {
+		defer func() {
+			b.refused = refused
+			if !losing {
+				b.losing = time.Time{}
+			}
+		}()
+		if results, err = b.missing(); err != nil {
 			return err
 		}
+	} else if result != nil {
+		results = []*Result{result}
 	}
+	// All steps of one try share this time: the owner renews its lease between
+	// two tries.
 	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
 	defer cancel()
-	kept, err := p.shared.Save(ctx, w)
-	if err != nil {
-		return err
+	for repaired := false; ; {
+		n, size := 0, 0
+		step := make(map[int][]byte)
+		for ; n < len(results) && (n == 0 || size+len(results[n].text) <= readStepBytes); n++ {
+			step[results[n].Index] = results[n].text
+			size += len(results[n].text)
+		}
+		more := n < len(results) || refusal != nil
+		w, err := b.write(p.owner, p.retention, more)
+		if err != nil {
+			return err
+		}
+		w.Results, w.Final = step, final && !more
+		kept, err := p.shared.Save(ctx, w)
+		var lost MissingResults
+		switch {
+		case errors.As(err, &lost):
+			slog.Error("the shared store has lost results of a batch", "batch_id", b.ID, "results", len(lost))
+			if losing = true; b.losing.IsZero() {
+				b.losing = p.clock.Now()
+			}
+			b.storeHas(results[:n])
+			b.notStored(lost, false)
+			if repaired {
+				return err
+			}
+			repaired = true
+			if results, err = b.missing(); err != nil {
+				return err
+			}
+			continue
+		case final && n > 0 && errors.Is(err, ErrRefused):
+			if refusal == nil {
+				alone, err := b.write(p.owner, p.retention, true)
+				if err != nil {
+					return err
+				}
+				if _, err := p.shared.Save(ctx, alone); err != nil {
+					return err
+				}
+				refused = make(map[int]time.Time)
+			}
+			refusal = err
+			for i := range step {
+				if refused[i] = b.refused[i]; refused[i].IsZero() {
+					refused[i] = p.clock.Now()
+				}
+			}
+		case err != nil:
+			return err
+		default:
+			if kept {
+				b.storedAs(w.Status)
+			} else {
+				b.lose()
+			}
+			if p.disk == nil {
+				b.storeHas(results[:n])
+			}
+		}
+		if results = results[n:]; len(results) > 0 {
+			continue
+		}
+		b.finalStored = final && refusal == nil
+		return refusal
 	}
-	if kept {
-		b.stored(w.Status)
-	} else {
-		b.lose()
+}
+
+// giveUp makes errors of the results that the store has refused for unstoredLimit, so
+// that b ends with the others.
+func (p *Processor) giveUp(b *Batch) {
+	var items []int
+	for i, since := range b.refused {
+		if p.clock.Now().Sub(since) >= unstoredLimit {
+			items = append(items, i)
+			delete(b.refused, i)
+		}
 	}
-	b.finalStored = final
-	return nil
+	if len(items) > 0 {
+		slog.Error("batch results given up: the shared store does not take them", "batch_id", b.ID, "results", len(items))
+		b.notStored(items, true)
+	}
 }
 
 // publishProgress writes b's record after a change, with result when an
-// item ran. A write that fails is logged: the final write carries
-// everything. For a DiskStore without room, settle logs it once.
+// item ran. A write that fails is logged: the final write carries what is
+// missing. For a DiskStore without room, settle logs it once.
 func (p *Processor) publishProgress(b *Batch, result *Result) {
 	if b.finished == nil {
 		return
 	}
-	var results map[int][]byte
-	if result != nil {
-		raw, err := json.Marshal(result)
-		if err != nil {
-			slog.Warn("batch item result not encoded for the shared store", "batch_id", b.ID, "index", result.Index, "error", err)
-			return
-		}
-		results = map[int][]byte{result.Index: raw}
-	}
-	if err := p.publish(b, results, false); err != nil && p.disk == nil {
+	if err := p.publish(b, result, false); err != nil && p.disk == nil {
 		slog.Warn("batch progress not stored", "batch_id", b.ID, "error", err)
 	}
 }
@@ -773,7 +875,8 @@ func (p *Processor) publishProgress(b *Batch, result *Result) {
 // OwnerLost) when the lease is gone, and when it has not renewed it for all
 // but two renewals of the lease, so b stops starting items before any
 // replica can read it as lost. When the processor stops, b ends the same way
-// at once.
+// at once. Results that the store refuses for unstoredLimit become errors. When
+// the store goes on losing results for as long, the owner drops b.
 func (p *Processor) ownBatch(b *Batch, leased time.Time) {
 	ticks, stopTicks := p.clock.NewTicker(p.renewEvery)
 	defer stopTicks()
@@ -795,8 +898,16 @@ func (p *Processor) ownBatch(b *Batch, leased time.Time) {
 				return
 			}
 		case <-ticks:
-			if finished == nil && p.settle(b) {
-				return
+			if finished == nil {
+				p.giveUp(b)
+				if p.settle(b) {
+					return
+				}
+				if !b.losing.IsZero() && p.clock.Now().Sub(b.losing) >= unstoredLimit {
+					slog.Error("batch given up: the shared store goes on losing its results", "batch_id", b.ID)
+					p.batches.CompareAndDelete(b.ID, b)
+					return // once the lease has run out, b reads as lost, or as cancelled if it was
+				}
 			}
 			if p.clock.Now().Sub(renewed) >= p.lease-2*p.renewEvery {
 				p.stop(b, "failed", OwnerLost)

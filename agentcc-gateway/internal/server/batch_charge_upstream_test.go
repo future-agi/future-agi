@@ -73,10 +73,7 @@ func runChargeBatchOn(t *testing.T, handler http.Handler, model string) (batchCh
 	if b.GetCompletedAt() == nil {
 		t.Fatal("batch did not finish")
 	}
-	data, err := json.Marshal(batchGetResponse(b))
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := batchAnswer(t, b)
 	var got batchChargeWire
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
@@ -196,8 +193,11 @@ func TestBatchCancelKeepsTheAnswerAnItemAlreadyHad(t *testing.T) {
 			for b.GetCompletedAt() == nil && time.Now().Before(deadline) {
 				time.Sleep(time.Millisecond)
 			}
-			item := b.GetResults()[0]
-			if item == nil || item.Status != "error" || !strings.Contains(item.Error, tc.want) {
+			var item batch.Result
+			if err := json.Unmarshal([]byte(resultsOf(t, b)[0]), &item); err != nil {
+				t.Fatal(err)
+			}
+			if item.Status != "error" || !strings.Contains(item.Error, tc.want) {
 				t.Fatalf("item = %+v; want an error with %q", item, tc.want)
 			}
 			if item.CostKnown && strings.Contains(item.Error, unknown) {
