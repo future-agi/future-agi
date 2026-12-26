@@ -45,25 +45,32 @@ READING_CHANGED = "reading_changed"
 NO_READING = "no_reading"
 
 
+class _Refused(Exception):
+    """A call that can't be answered, with the response that says why."""
+
+    def __init__(self, response):
+        super().__init__()
+        self.response = response
+
+
 class TopicVerdictsView(TopicsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    def _find(self, request, data, *, read_only):
-        """``(project, config, unit id, None)``, or the refusal in the last
-        place."""
+    def _find(self, request, data, *, read_only: bool):
+        """The project, its settings and the unit's id, or _Refused."""
         project = scoped_project(request, data["project_id"])
         if project is None:
-            return None, None, "", self._gm.not_found("Project not found")
+            raise _Refused(self._gm.not_found("Project not found"))
         config = TopicConfig.objects.filter(project=project).first()
         refused = topics_off(self._gm, config, read_only=read_only)
-        if refused is not None:
-            return project, config, "", refused
+        if config is None or refused is not None:
+            raise _Refused(refused)
         unit_id = transcript.canonical_unit_id(config.unit, data["unit_id"])
         # Its reading is on its way out with it, and so is what was said.
         if transcript.marked_deleted(project.id, config.unit, [unit_id]):
-            return project, config, unit_id, self._gone()
-        return project, config, unit_id, None
+            raise _Refused(self._gone())
+        return project, config, unit_id
 
     def _gone(self):
         return self._gm.not_found("This conversation is no longer available")
@@ -90,9 +97,10 @@ class TopicVerdictsView(TopicsLicenseRequired, APIView):
     def get(self, request):
         """What people say of one unit's reading, the newest word first."""
         data = request.validated_query_data
-        project, config, unit_id, refused = self._find(request, data, read_only=True)
-        if refused is not None:
-            return refused
+        try:
+            project, config, unit_id = self._find(request, data, read_only=True)
+        except _Refused as refused:
+            return refused.response
         fact = (
             store.facts(project, unit=config.unit, unit_ids={unit_id})
             .only("pk", "read_at")
@@ -116,9 +124,10 @@ class TopicVerdictsView(TopicsLicenseRequired, APIView):
         nothing broke or in which turn it really broke. It takes the place of
         what the same person said before; a null verdict takes that back."""
         data = request.validated_data
-        project, config, unit_id, refused = self._find(request, data, read_only=False)
-        if refused is not None:
-            return refused
+        try:
+            project, config, unit_id = self._find(request, data, read_only=False)
+        except _Refused as refused:
+            return refused.response
         if data["lens"] not in lens_ids(config):
             return self._gm.bad_request("Choose one of this project's groupings.")
         try:
