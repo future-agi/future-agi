@@ -69,7 +69,7 @@ func TestVertexRegistryMetadataSelection(t *testing.T) {
 				t.Fatal("missing provider")
 			}
 			before := hits.Load()
-			_, _, _ = provider.(*gemini.Provider).GenerateContent(context.Background(), "fixture", []byte(`{}`), nil)
+			_, _, _, _ = provider.(*gemini.Provider).GenerateContent(context.Background(), "fixture", []byte(`{}`), nil)
 			if got := hits.Load() - before; got != tc.want {
 				t.Errorf("metadata exchanges %d, want %d", got, tc.want)
 			}
@@ -82,7 +82,7 @@ func TestVertexRegistryMetadataSelection(t *testing.T) {
 				t.Fatal(err)
 			}
 			before = hits.Load()
-			_, _, _ = org.(*gemini.Provider).GenerateContent(context.Background(), "fixture", []byte(`{}`), nil)
+			_, _, _, _ = org.(*gemini.Provider).GenerateContent(context.Background(), "fixture", []byte(`{}`), nil)
 			if hits.Load() != before {
 				t.Fatal("org provider used operator identity")
 			}
