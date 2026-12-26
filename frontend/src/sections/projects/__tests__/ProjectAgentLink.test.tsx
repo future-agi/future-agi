@@ -359,6 +359,8 @@ describe("ProjectAgentLink", () => {
     });
     expect(others).toEqual([]);
     expect(open).toHaveAccessibleName("Open Billing Assistant Voice");
+    // Not inside the option, which is off and would turn it off too.
+    expect(open.closest("[aria-disabled=true]")).toBeNull();
     fireEvent.click(open);
     expect(currentLocation).toEqual({
       pathname: "/dashboard/agents/connected/agent-hosted/overview",

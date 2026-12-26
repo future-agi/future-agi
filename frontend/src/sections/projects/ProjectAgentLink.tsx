@@ -318,9 +318,8 @@ export function LinkAgentPickerDialog({
                   setLinkError(null);
                 };
 
-                return (
+                const option = (
                   <Stack
-                    key={agent.id}
                     role="option"
                     aria-selected={selected}
                     aria-disabled={!linkable || linkMutation.isPending}
@@ -342,9 +341,9 @@ export function LinkAgentPickerDialog({
                         !linkable || linkMutation.isPending
                           ? "not-allowed"
                           : "pointer",
+                      flex: 1,
+                      minWidth: 0,
                       opacity: linkable || linksOnItsPage ? 1 : 0.45,
-                      borderTop: index > 0 ? "1px solid" : "none",
-                      borderColor: "divider",
                       bgcolor: selected ? "action.selected" : "transparent",
                       "&:hover": {
                         bgcolor:
@@ -376,19 +375,6 @@ export function LinkAgentPickerDialog({
                         {meta}
                       </Typography>
                     </Box>
-                    {linksOnItsPage && (
-                      <Button
-                        size="small"
-                        color="inherit"
-                        variant="outlined"
-                        disabled={linkMutation.isPending}
-                        aria-label={`Open ${agent.name}`}
-                        onClick={() => openAgent(agent.id)}
-                        sx={{ flexShrink: 0 }}
-                      >
-                        Open it
-                      </Button>
-                    )}
                     {linkable && (
                       <Iconify
                         icon={
@@ -403,6 +389,40 @@ export function LinkAgentPickerDialog({
                         }}
                       />
                     )}
+                  </Stack>
+                );
+                const border = {
+                  borderTop: index > 0 ? "1px solid" : "none",
+                  borderColor: "divider",
+                };
+                if (!linksOnItsPage)
+                  return (
+                    <Box key={agent.id} role="presentation" sx={border}>
+                      {option}
+                    </Box>
+                  );
+                // Beside the option, not in it: what is in one that can't be
+                // picked is off as well.
+                return (
+                  <Stack
+                    key={agent.id}
+                    role="presentation"
+                    direction="row"
+                    alignItems="center"
+                    sx={{ ...border, pr: 1.5 }}
+                  >
+                    {option}
+                    <Button
+                      size="small"
+                      color="inherit"
+                      variant="outlined"
+                      disabled={linkMutation.isPending}
+                      aria-label={`Open ${agent.name}`}
+                      onClick={() => openAgent(agent.id)}
+                      sx={{ flexShrink: 0 }}
+                    >
+                      Open it
+                    </Button>
                   </Stack>
                 );
               })}
