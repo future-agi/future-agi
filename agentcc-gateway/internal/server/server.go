@@ -2242,10 +2242,11 @@ const batchOwnerLostText = "The gateway that ran this batch stopped before the b
 	"Items without a result may have run all the same, and have been charged; they are not run again."
 
 // writeBatch is get's answer for the batch's own org: identity, state, extra,
-// and once it has ended (completed, cancelled, or failed when its owner was
-// lost) its results and summary. The results go out as they are read, in the
-// JSON that is stored. refuse answers an error before the first of them; after
-// it the connection ends, so that a part never looks like the whole answer.
+// how many of its items have ended while it runs, and once it has ended
+// (completed, cancelled, or failed when its owner was lost) its results and
+// summary. The results go out as they are read, in the JSON that is stored.
+// refuse answers an error before the first of them; after it the connection
+// ends, so that a part never looks like the whole answer.
 func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra map[string]interface{}, refuse func(http.ResponseWriter, error) bool) {
 	snapshot := b.Snapshot()
 	resp := map[string]interface{}{
@@ -2269,7 +2270,7 @@ func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra ma
 		resp["expires_at"] = snapshot.ExpiresAt
 	}
 	if snapshot.Status != "completed" && snapshot.Status != "cancelled" && snapshot.Status != "failed" {
-		resp["status"], resp["total"] = snapshot.Status, snapshot.Total
+		resp["status"], resp["total"], resp["counts"] = snapshot.Status, snapshot.Total, b.Counts()
 		writeBatchJSON(w, resp)
 		return
 	}

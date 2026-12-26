@@ -1161,11 +1161,16 @@ each batch that has to run.
 - A batch that the gateway ended early says why, for example that the gateway
   stopped while it ran. One whose requests all failed says that. Before, both
   read "Batch failed." and nothing else.
+- A job that runs says how many of its requests have completed and failed so far. The
+  page read "Not reported" until the job had ended. `GET /v1/batches/{id}` and
+  `GET /-/batches/{id}` have the numbers as `counts` while a batch runs, as the
+  listings do. After its end they stand in `summary`, as before.
 - `GET /agentcc/gateways/{id}/config/` has `batch.result_retention_s`, and the
   API contract of `get-batch` names `expires_at` and `error_code`, which the
   gateway already sent.
 
-Proof: `BatchJobsTab.kept.test.jsx`,
+Proof: `BatchJobsTab.kept.test.jsx`, `BatchJobsTab.counts.test.jsx`,
+`TestClusterBatchGetAndListAnswerTheSameOnEveryReplica`,
 `test_config_read_passes_through_gateway_batch_settings`.
 
 **Who notices:** everyone who reads batch jobs in the console. **What to do:**
