@@ -1890,7 +1890,12 @@ const TracingTestMode = React.forwardRef(
         const paths = rowType === "Session" ? {} : mappedPaths(scopedMapping);
         const hasPaths = Object.keys(paths).length > 0;
 
-        const autoCtx = buildAutoCtx({ rowType, currentRow, spanDetail });
+        const autoCtx = buildAutoCtx({
+          rowType,
+          currentRow,
+          spanDetail,
+          projectId: selectedProjectId,
+        });
         const compositeCtx = buildCompositeCtx({
           rowType,
           currentRow,
@@ -1989,6 +1994,7 @@ const TracingTestMode = React.forwardRef(
       rowFields,
       currentRow,
       rowType,
+      selectedProjectId,
       onTestResult,
       errorLocalizerEnabled,
       isComposite,

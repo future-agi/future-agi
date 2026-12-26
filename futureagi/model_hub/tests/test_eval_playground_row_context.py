@@ -137,8 +137,11 @@ class _NoPgTraces:
     def count(self):
         return 0
 
+    def __iter__(self):
+        return iter(())
+
     def values_list(self, *_args, **_kwargs):
-        return []
+        return self
 
 
 @pytest.fixture
@@ -234,7 +237,7 @@ def preview(monkeypatch):
     )
     monkeypatch.setattr(playground, "run_eval_func", run_eval)
 
-    def post(**payload):
+    def post_response(**payload):
         body = {"template_id": str(uuid4()), "model": "", "config": {}}
         body.update(payload)
         request = APIRequestFactory().post(
@@ -245,13 +248,18 @@ def preview(monkeypatch):
         force_authenticate(
             request, user=SimpleNamespace(is_authenticated=True, pk="user-1")
         )
-        response = playground.EvalPlayGroundAPIView.as_view()(request)
+        return playground.EvalPlayGroundAPIView.as_view()(request)
+
+    def post(**payload):
+        response = post_response(**payload)
         assert response.status_code == 200, response.data
         run_eval.assert_called_once()
         return run_eval.call_args.kwargs
 
     return SimpleNamespace(
         post=post,
+        post_response=post_response,
+        run_eval=run_eval,
         reader=reader,
         get_reader=get_reader,
         resolve=resolve,
@@ -610,3 +618,123 @@ def test_supplied_session_id_is_not_rederived(preview):
     assert kwargs["session_context"] is not None
     preview.reader.get.assert_not_called()
     preview.reader.trace_session_ids_by_trace_ids.assert_not_called()
+
+
+def test_trace_request_with_project_id_pins_lookup_to_that_project(preview):
+    """When two authorized projects share a trace_id, sending project_id pins
+    the playground lookup to the previewed project."""
+    preview.org_projects.append(OTHER_PROJECT_ID)
+    preview.template.config = {"data_injection": {"trace_context": True}}
+    preview.reader.newest_trace_project.side_effect = lambda _tid, pids: (
+        OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
+    )
+    other_spans = [_span(project_id=OTHER_PROJECT_ID, output=json.dumps("other"))]
+    default_spans = preview.reader.list_by_trace_bounded.return_value.spans
+
+    def list_bounded(_tid, *, project_id, **_kwargs):
+        spans = other_spans if project_id == OTHER_PROJECT_ID else default_spans
+        return BoundedSpanList(spans=spans, total=len(spans))
+
+    preview.reader.list_by_trace_bounded.side_effect = list_bounded
+
+    kwargs = preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
+
+    assert kwargs["trace_context"] is not None
+    preview.reader.newest_trace_project.assert_called_once_with(TRACE_ID, [PROJECT_ID])
+    assert preview.reader.list_by_trace_bounded.call_args.kwargs["project_id"] == (
+        PROJECT_ID
+    )
+    assert all(
+        [str(p) for p in lookup["project_id__in"]] == [PROJECT_ID]
+        for lookup in preview.trace_lookups
+        if "id" in lookup
+    )
+
+
+def test_trace_request_with_unowned_project_id_returns_no_trace_context(preview):
+    """Sending a project_id outside the caller's authorized projects returns no
+    trace_context and reads no trace spans."""
+    preview.template.config = {"data_injection": {"trace_context": True}}
+
+    kwargs = preview.post(trace_id=TRACE_ID, project_id=OTHER_PROJECT_ID)
+
+    assert kwargs["trace_context"] is None
+    _assert_no_trace_read(preview)
+
+
+def test_trace_request_with_project_id_pins_derived_session_context(preview):
+    """When two authorized projects share a trace_id, sending project_id pins
+    derived session_context lookup to that project."""
+    preview.org_projects.append(OTHER_PROJECT_ID)
+    preview.template.config = {"data_injection": {"session_context": True}}
+    preview.reader.newest_trace_project.side_effect = lambda _tid, pids: (
+        OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
+    )
+
+    kwargs = preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
+
+    assert kwargs["session_context"] is not None
+    assert preview.reader.newest_trace_project.call_count >= 1
+    assert all(
+        call.args == (TRACE_ID, [PROJECT_ID])
+        for call in preview.reader.newest_trace_project.call_args_list
+    )
+    preview.reader.trace_session_ids_by_trace_ids.assert_called_once_with(
+        [TRACE_ID], project_ids=[PROJECT_ID]
+    )
+
+
+def test_trace_request_with_unowned_project_id_skips_derived_session_context(preview):
+    """Sending an unowned project_id skips derived session_context lookup."""
+    preview.template.config = {"data_injection": {"session_context": True}}
+
+    kwargs = preview.post(trace_id=TRACE_ID, project_id=OTHER_PROJECT_ID)
+
+    assert kwargs["session_context"] is None
+    preview.reader.newest_trace_project.assert_not_called()
+    preview.reader.trace_session_ids_by_trace_ids.assert_not_called()
+
+
+def test_tool_call_loop_preview_pins_project_id_and_rejects_unowned(
+    preview, monkeypatch
+):
+    """Tool-call-loop preview pins lookup to project_id and refuses unowned
+    projects with HTTP 400."""
+    preview.org_projects.append(OTHER_PROJECT_ID)
+    preview.reader.newest_trace_project.side_effect = lambda _tid, pids: (
+        OTHER_PROJECT_ID if OTHER_PROJECT_ID in pids else pids[0]
+    )
+    seen_get_trace: list[tuple[str, str]] = []
+
+    def fake_get_trace(tid, *, project_id=""):
+        seen_get_trace.append((tid, project_id))
+        return SimpleNamespace(id=tid, project_id=project_id)
+
+    monkeypatch.setattr(
+        "tracer.services.tool_call_loop_input.is_tool_call_loop_eval",
+        lambda _tpl: True,
+    )
+    monkeypatch.setattr(
+        "tracer.services.tool_call_loop_input.trace_tool_call_input",
+        lambda _trace, _tpl, _cfg: {"input": "loop"},
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.eval_loader.get_trace", fake_get_trace
+    )
+    monkeypatch.setattr(
+        "tracer.models.project.Project.objects.filter",
+        lambda **kw: SimpleNamespace(
+            values_list=lambda *_a, **_k: list(preview.org_projects),
+            exists=lambda: str(kw.get("id")) in preview.org_projects,
+        ),
+    )
+
+    preview.post(trace_id=TRACE_ID, project_id=PROJECT_ID)
+    assert preview.run_eval.call_args.args[1] == {"input": "loop"}
+    assert seen_get_trace == [(TRACE_ID, PROJECT_ID)]
+
+    preview.org_projects.remove(OTHER_PROJECT_ID)
+    seen_get_trace.clear()
+    resp = preview.post_response(trace_id=TRACE_ID, project_id=OTHER_PROJECT_ID)
+    assert resp.status_code == 400
+    assert seen_get_trace == []
