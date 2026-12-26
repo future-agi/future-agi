@@ -1103,7 +1103,8 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 	}
 
 	row.drop()
-	resp, metadata, err, timedOut := p.callWithinDeadline(models.WithLogRowTaker(withItem(ctx, l.ID, idx), row.take), r, limits)
+	itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, l.ID, idx)), row.take)
+	resp, metadata, err, timedOut := p.callWithinDeadline(itemCtx, r, limits)
 	// The item's request id, billable flag and charge, as processBatch records
 	// them.
 	result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
@@ -1118,7 +1119,9 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 		result.Error = timeoutMessage
 	} else if err != nil {
 		result.Status = "error"
-		result.Error = itemErrorMessage(ctx, err, result.CostKnown, cancelledRunningMessage)
+		// Kept with the batch and served until it expires: no
+		// credential the upstream quoted back.
+		result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, cancelledRunningMessage))
 	} else {
 		result.Status = "success"
 		result.Response = resp
