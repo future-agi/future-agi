@@ -36,13 +36,23 @@ func indexed(s *KeyShape) *KeyShape {
 	return s
 }
 
-// ContentPartShape is a part of a message's content: its type, its image, and
-// from partText on the fields that hold text. TextField finds a text only by a
-// field of this shape, so each one that is read is sent once.
+// documentSourceShape is the source object of a document part: its type,
+// text data, and nested content each stay once under their plain name.
+var documentSourceShape = indexed(&KeyShape{
+	Fields: []string{"type", "data", "content"},
+})
+
+// ContentPartShape is a part of a message's content: its type, its image, its
+// document source, and from partText on the fields that hold text. TextField
+// finds a text only by a field of this shape, so each one that is read is sent
+// once.
 var ContentPartShape = indexed(&KeyShape{
-	Fields: append([]string{"type", "image_url"}, textFields...),
+	Fields: append([]string{"type", "image_url", "source"}, textFields...),
 	In: map[string]*KeyShape{
-		"image_url": {Fields: []string{"url"}}, "refusal": textObjectShape, "text": textObjectShape,
+		"image_url": {Fields: []string{"url"}},
+		"source":    documentSourceShape,
+		"refusal":   textObjectShape,
+		"text":      textObjectShape,
 	},
 })
 
