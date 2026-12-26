@@ -164,6 +164,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			}
 			rc.Flags.GuardrailTriggered = true
 			rc.Flags.GuardrailRefused = true
+			p.logFirstModelRefusal(ctx, rc, pol, checks[blockIdx], input)
 			rc.Metadata["guardrail_name"] = checks[blockIdx].name
 			rc.Metadata["guardrail_action"] = "blocked"
 			if stage == StagePost && rc.Response != nil {
