@@ -704,7 +704,6 @@ class GatewayMCPServerUpdateRequestSerializer(serializers.Serializer):
     config = serializers.DictField(child=JsonValueField())
     add_only = serializers.BooleanField(
         required=False,
-        default=False,
         help_text=(
             "True for a new server: the save is refused with 409 when a server "
             "with this ID exists. Otherwise the server is added, or replaced."

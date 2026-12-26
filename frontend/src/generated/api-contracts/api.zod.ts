@@ -10216,8 +10216,6 @@ export const AgentccGatewaysUpdateMcpServerParams = zod.object({
   id: zod.string(),
 });
 
-export const agentccGatewaysUpdateMcpServerBodyAddOnlyDefault = false;
-
 export const AgentccGatewaysUpdateMcpServerBody = zod.object({
   server_id: zod.string().min(1),
   config: zod.record(
@@ -10226,7 +10224,7 @@ export const AgentccGatewaysUpdateMcpServerBody = zod.object({
   ),
   add_only: zod
     .boolean()
-    .default(agentccGatewaysUpdateMcpServerBodyAddOnlyDefault)
+    .optional()
     .describe(
       "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
     ),

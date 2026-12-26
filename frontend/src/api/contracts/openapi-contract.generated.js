@@ -3035,7 +3035,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "GatewayMCPResourceReadResponse": {"required":["status","result"],"type":"object","properties":{"status":{"type":"boolean"},"result":{"$ref":"#/definitions/GatewayMCPResourceReadResult"}}},
     "GatewayMCPServedToolsResponse": {"required":["status","result"],"type":"object","properties":{"status":{"type":"boolean"},"result":{"type":"array","items":{"$ref":"#/definitions/GatewayMCPServedTool"}}}},
     "GatewayMCPServerRemoveRequest": {"required":["server_id"],"type":"object","properties":{"server_id":{"type":"string","minLength":1}}},
-    "GatewayMCPServerUpdateRequest": {"required":["server_id","config"],"type":"object","properties":{"server_id":{"type":"string","minLength":1},"config":{"type":"object","additionalProperties":{"type":"object","x-json-value":true}},"add_only":{"type":"boolean","default":false}}},
+    "GatewayMCPServerUpdateRequest": {"required":["server_id","config"],"type":"object","properties":{"server_id":{"type":"string","minLength":1},"config":{"type":"object","additionalProperties":{"type":"object","x-json-value":true}},"add_only":{"type":"boolean"}}},
     "GatewayMCPServerUpdateResponse": {"required":["status","result"],"type":"object","properties":{"status":{"type":"boolean"},"result":{"$ref":"#/definitions/GatewayMCPServerUpdateResult"}}},
     "GatewayMCPStatusResponse": {"required":["status","result"],"type":"object","properties":{"status":{"type":"boolean"},"result":{"$ref":"#/definitions/GatewayMCPStatusResult"}}},
     "GatewayMCPToolTestRequest": {"required":["name"],"type":"object","properties":{"name":{"type":"string","minLength":1},"arguments":{"type":"object","additionalProperties":{"type":"object","x-json-value":true},"default":{}}}},

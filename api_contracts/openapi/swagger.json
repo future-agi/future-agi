@@ -191904,8 +191904,7 @@
                 "add_only": {
                     "title": "Add only",
                     "description": "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
-                    "type": "boolean",
-                    "default": false
+                    "type": "boolean"
                 }
             }
         },
