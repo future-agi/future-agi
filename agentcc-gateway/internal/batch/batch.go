@@ -76,6 +76,7 @@ type Processor struct {
 	unheldGrace time.Duration
 	unheldSince sync.Map
 	creditWait  creditWait // defaultCreditWait when zero
+	reads       readTurns
 }
 
 // Batch represents a group of requests processed together.
@@ -180,6 +181,7 @@ func NewProcessor(handler BatchHandler, opts ...Option) *Processor {
 		lease:      defaultOwnerLease,
 		renewEvery: defaultLeaseRenew,
 		clock:      realClock{},
+		reads:      readTurns{all: make(chan struct{}, largeReads)},
 		refused:    make(statedir.Refused),
 	}
 	for _, opt := range opts {

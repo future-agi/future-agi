@@ -423,7 +423,7 @@ func submitAs(t *testing.T, p *Processor, key auth.Identity, idempotencyKey stri
 		t.Fatal(err)
 	}
 	waitFor(t, "the batch to finish", func() bool {
-		got, err := p.GetForKey(b.ID, key)
+		got, err := p.GetForKey(context.Background(), b.ID, key)
 		return err == nil && got.GetCompletedAt() != nil
 	})
 	return b
@@ -432,10 +432,10 @@ func submitAs(t *testing.T, p *Processor, key auth.Identity, idempotencyKey stri
 func wantOwnedBy(t *testing.T, p *Processor, ids []string, owner, other auth.Identity) {
 	t.Helper()
 	for _, id := range ids {
-		if _, err := p.GetForKey(id, owner); err != nil {
+		if _, err := p.GetForKey(context.Background(), id, owner); err != nil {
 			t.Errorf("its key reads %s: %v", id, err)
 		}
-		if _, err := p.GetForKey(id, other); !errors.Is(err, ErrNotFound) {
+		if _, err := p.GetForKey(context.Background(), id, other); !errors.Is(err, ErrNotFound) {
 			t.Errorf("another key reads %s: %v, want ErrNotFound", id, err)
 		}
 		if _, err := p.CancelForKey(id, other); !errors.Is(err, ErrNotFound) {
