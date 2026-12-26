@@ -128,6 +128,9 @@ def test_a_name_that_npm_does_not_have_needs_a_checkout_in_each_field(world, fie
         json.dumps({"devDependencies": "1"}),
         json.dumps({"devDependencies": None}),
         json.dumps({"peerDependencies": {"left-pad": "1.0.0"}}),
+        json.dumps({"scripts": {"deploy": "node x.mjs"}}),
+        json.dumps({"scripts": {"test": "x", "Test": "x"}}),
+        json.dumps({"scripts": ["node x.mjs"]}),
         "[]",
         "no json",
         "[" * 100_000,
@@ -136,6 +139,24 @@ def test_a_name_that_npm_does_not_have_needs_a_checkout_in_each_field(world, fie
 def test_a_package_json_that_nobody_can_follow_gets_no_lines(world, package):
     """The version is published all the same, and its page opens."""
     assert _with(world, {"package.json": package}) is None
+
+
+def test_scripts_from_the_short_list_change_nothing(world):
+    package = json.dumps({"scripts": {"test": "node --test", "start": "node main.mjs"}})
+    assert _with(world, {"package.json": package})["packages"] == [CORE]
+
+
+def test_the_command_lists_versions_with_other_scripts(world):
+    """What is on the Hub already stays there; a maintainer looks at it."""
+    odd = json.dumps({"scripts": {"test": "x", "deploy": "x"}})
+    _with(world, {"package.json": odd})
+    publish(world, "notes-plugin")
+    out = StringIO()
+    call_command("omega_hub_other_scripts", stdout=out)
+    assert out.getvalue().splitlines() == [
+        "future-agi/first-agent@1.0.0  listed  package.json: deploy",
+        "2 version(s) looked at, 1 to look into",
+    ]
 
 
 @pytest.mark.parametrize(

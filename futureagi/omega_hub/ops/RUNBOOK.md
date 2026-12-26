@@ -29,6 +29,10 @@ Without the prefix the guard refuses the command and nothing runs. The commands 
 display name is reserved today, for example because a word was added to the list. Rename a handle on
 the Hub if need be. A display name stays until its owner changes it.
 
+`omega_hub_other_scripts` only reads too. It lists the versions on the Hub whose `package.json` has a
+script that is not on the short list of today. Look at each of them, and yank it if need be. Run
+`omega_hub_start_lines --again` afterwards: their pages then show no install line any more.
+
 ### Bootstrap the Official publisher
 
 On hosted or self-hosted, an operator can create or repair only the reserved `future-agi`

@@ -59,6 +59,24 @@ STEERS = (
 )
 
 
+# What an entry's scripts may be called, as in the checker.
+SCRIPTS = frozenset({"build", "dev", "format", "lint", "start", "test", "typecheck"})
+
+
+def other_scripts(files: dict[str, bytes]) -> list[str]:
+    """What stands under `scripts` in the package.json files of an entry and is not on the list."""
+    found = set()
+    for path, data in files.items():
+        if path.rsplit("/", 1)[-1].lower() != "package.json":
+            continue
+        scripts = json.loads(data).get("scripts", {})
+        if isinstance(scripts, dict):
+            found |= {f"{path}: {name}" for name in scripts if name not in SCRIPTS}
+        else:
+            found.add(f"{path}: no list of names")
+    return sorted(found)
+
+
 def _imported(code: bytes) -> set[str]:
     """The Omega packages that this code imports."""
     names, before, at = set(), b"", 0
@@ -78,7 +96,7 @@ def _imported(code: bytes) -> set[str]:
 def _asked(files: dict[str, bytes]) -> set[str] | None:
     """The Omega packages in package.json. None when npm would do something else with that file."""
     package = json.loads(files.get("package.json", b"{}"))
-    if any(package.get(field) for field in STEERS):
+    if any(package.get(field) for field in STEERS) or other_scripts(files):
         return None
     asked = [package.get(field, {}) for field in ASKED]
     # npm takes the places of any other value as names of packages.
