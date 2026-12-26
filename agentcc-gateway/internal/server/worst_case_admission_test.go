@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/routing/reqopts"
 )
@@ -28,16 +31,26 @@ import (
 func TestWorstCaseAdmissionParity(t *testing.T) {
 	path := os.Getenv("HOLD_CATALOGUE")
 	if path == "" {
-		t.Skip("set HOLD_CATALOGUE to the same-variant Go export")
+		if raceEnabled || testing.Short() {
+			t.Skip("set HOLD_CATALOGUE to the same-variant Go export")
+		}
+		path = filepath.Join(t.TempDir(), "catalogue.json")
+		cmd := exec.Command("go", "test", "-count=1", "../plugins/credits", "-run", "^TestWorstCaseCatalogueExport$")
+		cmd.Env = append(os.Environ(), "HOLD_EXPORT="+path, "GIT_NO_LAZY_FETCH=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generating hold export: %v\n%s", err, out)
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {
-		Variant string `json:"variant"`
-		AsOf    string `json:"as_of"`
-		Rows    []struct {
+		Variant                    string  `json:"variant"`
+		AsOf                       string  `json:"as_of"`
+		MarkupPercent              float64 `json:"markup_percent"`
+		ReserveDefaultOutputTokens int     `json:"reserve_default_output_tokens"`
+		Rows                       []struct {
 			Model        string   `json:"model"`
 			Scenario     string   `json:"scenario"`
 			Input        int      `json:"input_tokens"`
@@ -47,6 +60,7 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 			Modalities   []string `json:"modalities"`
 			ProviderOnly string   `json:"provider_only"`
 			GoMicros     int64    `json:"go_micros"`
+			HoldMicros   int64    `json:"hold_micros"`
 			Endpoints    []struct {
 				Ref          models.EndpointRef `json:"ref"`
 				ExplicitFree bool               `json:"explicit_free"`
@@ -82,6 +96,10 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 	}
 	catalog.Seed(store, sources)
 	cat := store.Load()
+	cfg.Managed.MarkupPercent = doc.MarkupPercent
+	if doc.ReserveDefaultOutputTokens > 0 {
+		cfg.Managed.ReserveDefaultOutputTokens = doc.ReserveDefaultOutputTokens
+	}
 	g.srv.cfg.Managed = cfg.Managed
 	g.srv.RefreshModelDB()
 	answer := upstreamStream(func(w http.ResponseWriter, _ *http.Request, model string) {
@@ -109,6 +127,13 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	creditSettings := creditsplugin.DefaultSettings()
+	creditSettings.MarkupPercent = cfg.Managed.MarkupPercent
+	creditSettings.ReserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
+	g.credits.SetSettings(creditSettings)
+	g.cost.SetManagedMarkup(cfg.Managed.MarkupPercent)
+	g.srv.handlers.managedMarkupPercent = cfg.Managed.MarkupPercent
+	g.srv.handlers.reserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
 	g.credits.SetPrices(store.PriceCard)
 	g.credits.SetMaxOutput(func(provider, id string) int { m, _ := cat.Get(provider, id); return m.MaxOutputTokens })
 	g.grant(t, "org-m", 1_000_000_000_000)
@@ -187,8 +212,13 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 			if result := g.credits.ProcessRequest(context.Background(), rc); result.Error != nil {
 				t.Fatalf("actual credit admission refused: %v", result.Error)
 			}
-			if !rc.Billing.Reserved || rc.Billing.HoldMicros != row.GoMicros {
-				t.Fatalf("actual hold=%d exported=%d reserved=%t", rc.Billing.HoldMicros, row.GoMicros, rc.Billing.Reserved)
+			defer g.credits.Void(rc, "audit")
+			wantHold := row.HoldMicros
+			if wantHold == 0 {
+				wantHold = row.GoMicros
+			}
+			if !rc.Billing.Reserved || rc.Billing.HoldMicros != wantHold {
+				t.Fatalf("actual hold=%d exported=%d (base=%d) reserved=%t", rc.Billing.HoldMicros, wantHold, row.GoMicros, rc.Billing.Reserved)
 			}
 			if maxRows[row.Model] == i {
 				before := g.managed.calls()

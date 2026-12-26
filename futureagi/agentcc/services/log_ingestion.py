@@ -18,7 +18,7 @@ from agentcc.models import (
     AgentccRequestOutcome,
     AgentccSession,
 )
-from agentcc.services.cost_pricing import is_unpriced
+from agentcc.services.cost_pricing import COST_PENDING, is_unpriced, waits_for_cost
 from agentcc.services.key_metadata import (
     KEY_BILLING_METADATA,
     PLATFORM_FUNDED_BILLING,
@@ -54,7 +54,9 @@ _BUDGET_PERIOD_SKEW = timedelta(days=1)
 _COST_CAME_FIRST = "cost_came_first"
 # Internal retention/control metadata keys that callers must never be able to
 # inject via x-agentcc-metadata or request body metadata.
-RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode", _COST_CAME_FIRST})
+RESERVED_LOG_METADATA_KEYS = frozenset(
+    {"gateway_log_storage_mode", _COST_CAME_FIRST, COST_PENDING}
+)
 # What the late cost of a request sets on the request's row, with its metadata.
 _LATE_COST_FIELDS = (
     "resolved_model",
@@ -706,8 +708,11 @@ def _warn_unpriced_models(org, models: set[str]) -> None:
 def _compute_cost(entry, unpriced_models: set[str] | None = None):
     """Return the cost of one request, 0 when nothing prices it.
 
-    A model without a known price is added to ``unpriced_models``.
+    A model without a known price is added to ``unpriced_models``. A request
+    that waits for its cost is not priced here.
     """
+    if waits_for_cost(entry):
+        return 0
     gateway_cost = entry.get("cost", 0)
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
@@ -1288,6 +1293,9 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
     # reader counts refusals by metadata.error_code.
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         metadata["error_code"] = entry["error_code"]
+    stored_metadata = _sanitize_entry_metadata(metadata)
+    if waits_for_cost(entry):
+        stored_metadata[COST_PENDING] = True
 
     row = AgentccRequestLog(
         organization=org,
@@ -1317,7 +1325,7 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
         user_id=entry.get("user_id", ""),
         session_id=_sanitize_session_id(entry.get("session_id", "")),
         routing_strategy=entry.get("routing_strategy", ""),
-        metadata=_sanitize_entry_metadata(metadata),
+        metadata=stored_metadata,
         request_body=_truncate_json(entry.get("request_body")),
         response_body=_truncate_json(entry.get("response_body")),
         request_headers=_sanitize_headers(entry.get("request_headers")),
@@ -1499,7 +1507,8 @@ def _save_late_costs(org, entries) -> None:
 
 
 def _set_late_cost(org, late: AgentccRequestLog) -> bool:
-    """Set the values of ``late`` on its request's row; whether there is one."""
+    """Set the values of ``late`` on its request's row, which waits no longer;
+    whether there is one."""
     with transaction.atomic():
         return bool(
             AgentccRequestLog.no_workspace_objects.filter(
@@ -1509,7 +1518,7 @@ def _set_late_cost(org, late: AgentccRequestLog) -> bool:
                 metadata=models.Func(
                     models.F("metadata"),
                     models.Value(late.metadata, output_field=models.JSONField()),
-                    template="%(expressions)s",
+                    template=f"(%(expressions)s) - '{COST_PENDING}'::text",
                     arg_joiner=" || ",
                 ),
                 updated_at=timezone.now(),
@@ -1539,6 +1548,7 @@ def _complete_rows_whose_cost_came_first(org, objects) -> set[uuid.UUID]:
                 setattr(obj, field, getattr(row, field))
             obj.metadata = {**obj.metadata, **row.metadata}
             del obj.metadata[_COST_CAME_FIRST]
+            obj.metadata.pop(COST_PENDING, None)
             obj.save(force_update=True)
             completed.add(obj.id)
     return completed
@@ -1906,6 +1916,7 @@ _SHORTENED_COLUMNS = frozenset(
 def _retention_cutoff(org, now=None):
     """Return the request-log retention cutoff for ``org``, or ``None``."""
     from agentcc.models.org_config import AgentccOrgConfig
+    from agentcc.services.retention import entered_log_days
 
     config = (
         AgentccOrgConfig.no_workspace_objects.filter(
@@ -1914,17 +1925,8 @@ def _retention_cutoff(org, now=None):
         .only("privacy")
         .first()
     )
-    if config is None or not isinstance(config.privacy, dict):
-        return None
-    retention = config.privacy.get("retention")
-    if not isinstance(retention, dict):
-        return None
-    days = retention.get("request_log_days")
-    if isinstance(days, float) and days.is_integer():
-        days = int(days)
-    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
-        return None
-    return (now or timezone.now()) - timedelta(days=days)
+    days = entered_log_days(org.pk, config.privacy) if config else None
+    return (now or timezone.now()) - timedelta(days=days) if days else None
 
 
 def _fit_to_columns(row, names=None):

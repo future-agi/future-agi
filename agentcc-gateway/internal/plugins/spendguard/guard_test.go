@@ -474,3 +474,52 @@ func TestSpendGuardCacheHitVoids(t *testing.T) {
 	}
 	rc.Release()
 }
+
+// A call that waits for its cost counts with its estimate, and then with its cost.
+func TestWaitingCallKeepsItsEstimateUntilItsCost(t *testing.T) {
+	for cost, want := range map[int64]int64{1_500: 1_500, 0: 0} {
+		store, rdb, prefix := testRedis(t)
+		g, clock := guardWith(store, config.SpendGuardConfig{}, nil)
+		p := New(g, fixedEstimate(4_000))
+		rc := managedRC("org-late", "key_a", "req-late", 10)
+		if res := p.ProcessRequest(bg, rc); res.Error != nil {
+			t.Fatal(res.Error)
+		}
+		booking, err := p.Booking(rc)
+		if err != nil || booking == nil {
+			t.Fatalf("booking %s, %v", booking, err)
+		}
+		rc.Billing.WaitsForCost, rc.Billing.BilledMicros = true, 3_000
+		p.ProcessResponse(bg, rc)
+		rc.Release()
+		window := func() int64 { return bucket(t, rdb, orgMinute(prefix, "org-late", t0)) }
+		if got := window(); got != 4_000 {
+			t.Fatalf("while it waits the window has %d, want 4000", got)
+		}
+		clock.Set(t0.Add(10 * time.Minute))
+		another := New(g, fixedEstimate(4_000)) // on another gateway
+		if err := another.Keep(bg, booking, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := another.Book(bg, booking, cost); err != nil {
+				t.Fatal(err)
+			}
+			if got := window(); got != want {
+				t.Errorf("with a cost of %d the window has %d", cost, got)
+			}
+		}
+		if err := another.Book(bg, []byte("{"), cost); err == nil {
+			t.Error("no error for a booking that cannot be read")
+		}
+	}
+}
+
+func TestOnlyAnAdmittedCallHasABooking(t *testing.T) {
+	p := New(nil, fixedEstimate(4_000))
+	rc := managedRC("org-late", "key_a", "req-other", 10)
+	defer rc.Release()
+	if booking, err := p.Booking(rc); booking != nil || err != nil {
+		t.Errorf("booking %s, %v; want none", booking, err)
+	}
+}

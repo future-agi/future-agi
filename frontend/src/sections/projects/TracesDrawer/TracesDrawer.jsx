@@ -118,6 +118,8 @@ const TracesDrawer = ({
     },
     initialPageParam: 0,
     enabled: Boolean(activeSessionId) && contextInScope,
+    // Keep loaded session pages from re-fetching sequentially on every tab switch.
+    refetchOnWindowFocus: false,
   });
   // Disabled queries can retain cached data; global keepPreviousData can also
   // supply another context's pages. Gate every consumer, not only the arrows.
@@ -157,7 +159,8 @@ const TracesDrawer = ({
     if (
       loadingAll ||
       !contextInScope ||
-      (hasListContext && isPlaceholderData)
+      (hasListContext && isPlaceholderData) ||
+      countLoadedTraces(_traceDetail) >= MAX_LOADED_TRACES
     ) {
       return;
     }
@@ -191,7 +194,8 @@ const TracesDrawer = ({
       (hasListContext && isPlaceholderData) ||
       isFetchingNextPage ||
       isLoading ||
-      loadingAll
+      loadingAll ||
+      countLoadedTraces(_traceDetail) >= MAX_LOADED_TRACES
     ) {
       return;
     }

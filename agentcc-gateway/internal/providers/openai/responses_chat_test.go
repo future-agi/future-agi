@@ -1083,3 +1083,111 @@ func TestCacheSettingsAndModerationOverResponses(t *testing.T) {
 		t.Errorf("the stream's last chunk: %+v (%v)", chunks, apiErr)
 	}
 }
+
+func TestResponsesChatCacheWriteLifetimePricing(t *testing.T) {
+	const model = "gpt-6-sol"
+	db := modeldb.New(modeldb.BundledModels, nil)
+	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+
+	const allShort = "0.020300" // 1,000 at $2, 4,000 read at $0.20 and 7,000 at $2.50 per million
+	cases := []struct {
+		name    string
+		details string
+		want    string
+	}{
+		{"both lifetimes", `,"cache_write_tokens_details":{"ttl_30m_tokens":3000,"ttl_12h_tokens":4000}`, "0.030300"}, // 4,000 of them at $5
+		{"none kept for 12 hours", `,"cache_write_tokens_details":{"ttl_30m_tokens":7000,"ttl_12h_tokens":0}`, allShort},
+		{"not stated", ``, allShort},
+		{"null details", `,"cache_write_tokens_details":null`, allShort},
+		{"null count", `,"cache_write_tokens_details":{"ttl_12h_tokens":null}`, allShort},
+		{"non-numeric count", `,"cache_write_tokens_details":{"ttl_12h_tokens":"4000"}`, allShort},
+		{"non-object details", `,"cache_write_tokens_details":4000`, allShort},
+	}
+
+	for _, tc := range cases {
+		rawResp := `{"id":"resp_1","object":"response","model":"` + model + `","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":12000,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000` + tc.details + `},"output_tokens":0,"total_tokens":12000}}`
+
+		var parsed responsesResponse
+		if err := json.Unmarshal([]byte(rawResp), &parsed); err != nil {
+			t.Fatalf("%s unmarshal: %v", tc.name, err)
+		}
+
+		// Non-stream path: responsesResponse.toChat()
+		chatResp, err := parsed.toChat()
+		if err != nil {
+			t.Fatalf("%s non-stream toChat: %v", tc.name, err)
+		}
+		rc := &models.RequestContext{
+			Model:    model,
+			Response: chatResp,
+			Metadata: map[string]string{},
+		}
+		plugin.ProcessResponse(t.Context(), rc)
+		if got := rc.Metadata["cost"]; got != tc.want {
+			t.Errorf("%s (non-stream): cost=%s, want %s", tc.name, got, tc.want)
+		}
+
+		// Stream path: response.completed via responsesStreamConverter
+		conv := responsesStreamConverter{}
+		chunks, apiErr := conv.convert(&responsesStreamEvent{Type: "response.completed", Response: &parsed})
+		if apiErr != nil {
+			t.Fatalf("%s stream convert: %v", tc.name, apiErr)
+		}
+		var streamUsage *models.Usage
+		for _, ch := range chunks {
+			if ch.Usage != nil {
+				streamUsage = ch.Usage
+			}
+		}
+		if streamUsage == nil {
+			t.Fatalf("%s stream: missing usage chunk", tc.name)
+		}
+		rcStream := &models.RequestContext{
+			Model:    model,
+			Response: &models.ChatCompletionResponse{Usage: streamUsage},
+			Metadata: map[string]string{},
+		}
+		plugin.ProcessResponse(t.Context(), rcStream)
+		if got := rcStream.Metadata["cost"]; got != tc.want {
+			t.Errorf("%s (stream): cost=%s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestResponsesIncompleteWithoutReasonDoesNotReturnStop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "missing incomplete_details",
+			raw:  `{"id":"resp_inc_1","status":"incomplete","model":"gpt-5.6-terra","output":[]}`,
+		},
+		{
+			name: "unknown incomplete reason",
+			raw:  `{"id":"resp_inc_2","status":"incomplete","incomplete_details":{"reason":"other"},"model":"gpt-5.6-terra","output":[]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var resp responsesResponse
+			if err := json.Unmarshal([]byte(tc.raw), &resp); err != nil {
+				t.Fatal(err)
+			}
+			chat, err := resp.toChat()
+			if err != nil {
+				t.Fatalf("toChat: %v", err)
+			}
+			if len(chat.Choices) != 1 || chat.Choices[0].FinishReason == "stop" || chat.Choices[0].FinishReason != "length" {
+				t.Fatalf("toChat finish_reason = %+v, want length (not stop)", chat.Choices)
+			}
+			conv := responsesStreamConverter{}
+			chunks, apiErr := conv.convert(&responsesStreamEvent{Type: "response.incomplete", Response: &resp})
+			if apiErr != nil || len(chunks) == 0 || len(chunks[0].Choices) == 0 || chunks[0].Choices[0].FinishReason == nil {
+				t.Fatalf("stream chunks = %+v, err = %v", chunks, apiErr)
+			}
+			if got := *chunks[0].Choices[0].FinishReason; got == "stop" || got != "length" {
+				t.Fatalf("stream finish_reason = %q, want length (not stop)", got)
+			}
+		})
+	}
+}

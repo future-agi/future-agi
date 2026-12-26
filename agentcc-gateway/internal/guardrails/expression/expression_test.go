@@ -3,6 +3,8 @@ package expression
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"slices"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -391,5 +393,77 @@ func TestExpr_BooleanLiteralFalse(t *testing.T) {
 	r := g.Check(context.Background(), makeInput("gpt-4o", nil, nil))
 	if !r.Pass {
 		t.Fatal("literal false should pass")
+	}
+}
+
+// testdata/saved_rules.json is read by the app's tests too: it says of each rule
+// what the gateway makes of it, and refuses to save a new one that never acts.
+func TestSavedRulesActAsTheAppSays(t *testing.T) {
+	raw, err := os.ReadFile("testdata/saved_rules.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Calls []struct {
+			Name     string            `json:"name"`
+			Model    string            `json:"model"`
+			Messages int               `json:"messages"`
+			Metadata map[string]string `json:"metadata"`
+		} `json:"calls"`
+		Runs     []string `json:"runs"`
+		Mistakes []struct {
+			Rule        string    `json:"rule"`
+			Acts        string    `json:"acts"`
+			LetsThrough *[]string `json:"lets_through"`
+		} `json:"mistakes"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases.Calls) == 0 || len(cases.Runs) == 0 || len(cases.Mistakes) == 0 {
+		t.Fatal("no cases")
+	}
+	call := func(model, text string, metadata map[string]string) *guardrails.CheckInput {
+		return makeInput(model, []models.Message{msg("user", text)}, metadata)
+	}
+	inputs := []*guardrails.CheckInput{
+		call("standin-large", "hello", map[string]string{"team": "blue"}),
+		call("other", "", map[string]string{"team": "red", "owner": "Zoe"}),
+		call("7", "standin", nil),
+	}
+	for _, c := range cases.Calls {
+		messages := make([]models.Message, max(c.Messages, 1))
+		for i := range messages {
+			messages[i] = msg("user", "hello")
+		}
+		inputs = append(inputs, makeInput(c.Model, messages, c.Metadata))
+	}
+	named := len(inputs) - len(cases.Calls)
+	acts := func(rule string, input *guardrails.CheckInput) bool {
+		return !New("saved", map[string]interface{}{"expression": rule}).Check(context.Background(), input).Pass
+	}
+	for _, rule := range cases.Runs {
+		if !acts(rule, inputs[0]) {
+			t.Errorf("%s passes the call that it is meant to block", rule)
+		}
+	}
+	for _, c := range cases.Mistakes {
+		for i, input := range inputs {
+			if got := acts(c.Rule, input); c.Acts == "never" && got || c.Acts == "always" && !got {
+				t.Errorf("%s acts on call %d: %v, but the app says %s", c.Rule, i, got, c.Acts)
+			}
+		}
+		if c.LetsThrough == nil {
+			continue
+		}
+		through := []string{}
+		for i, call := range cases.Calls {
+			if !acts(c.Rule, inputs[named+i]) {
+				through = append(through, call.Name)
+			}
+		}
+		if !slices.Equal(through, *c.LetsThrough) {
+			t.Errorf("%s lets through %q, want %q", c.Rule, through, *c.LetsThrough)
+		}
 	}
 }

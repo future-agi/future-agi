@@ -309,10 +309,16 @@ func (s *InspectionState) releaseError(stage InspectionStage) *APIError {
 	case stage == InspectionOutput:
 		return InspectionRefusal("output_guardrail_unsupported", "the key's guardrail policy did not check the whole answer, so it is held back")
 	case r.decided:
-		return InspectionRefusal("input_guardrail_unsupported", "the request changed after the key's guardrail policy had checked it, so its answer is held back")
+		return RequestChangedAfterCheck()
 	default:
 		return InspectionRefusal("input_guardrail_unsupported", "the key's guardrail policy did not check the whole request, so its answer is held back")
 	}
+}
+
+// RequestChangedAfterCheck holds back the answer to a request that is not the one that
+// was checked.
+func RequestChangedAfterCheck() *APIError {
+	return InspectionRefusal("input_guardrail_unsupported", "the request changed after the key's guardrail policy had checked it, so its answer is held back")
 }
 
 // InspectionRefusal refuses a request that a selected blocking policy did not check

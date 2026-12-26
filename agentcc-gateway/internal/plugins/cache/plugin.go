@@ -334,12 +334,16 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
-	// A cost cap, a run budget or the org's limit for the model can set or lower
-	// the call's output limit after the key was made. The key is that of the
-	// request as sent, so a call without that limit would get an answer that it
-	// cut. On Messages a cost cap lowers the limit before the key is made, but a
-	// caller's own key does not hold it: only the header tells.
-	limited := costCapLowered(rc) || outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata]
+	// A cost cap, a run budget, the org's limit for the model, or a fallback
+	// adapter's default limit (e.g. Anthropic/Bedrock max_tokens=4096 when the
+	// caller set none) can impose an output limit after the key was made. The
+	// key is that of the request as sent, so a call without that limit would
+	// get an answer that it cut. On Messages a cost cap lowers the limit before
+	// the key is made, but a caller's own key does not hold it: only the header
+	// tells.
+	limited := costCapLowered(rc) ||
+		outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata] ||
+		(rc.Flags.FallbackUsed && rc.Metadata[outputLimitsMetadata] == "")
 	if limited && !endedOnItsOwn(rc.Response) {
 		return pipeline.ResultContinue()
 	}

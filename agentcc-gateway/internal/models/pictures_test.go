@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -82,4 +83,26 @@ func marshalled(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// A result in the old form, of the role function, is a tool result to every route but
+// chat completions, also for its pictures.
+func TestPicturesOfAnOldFunctionResult(t *testing.T) {
+	req := &ChatCompletionRequest{Model: "claude-sonnet-5", Messages: []Message{
+		{Role: "assistant", FunctionCall: &FunctionCall{Name: "look", Arguments: "{}"}},
+		{Role: "function", Name: "look", Content: json.RawMessage(`[{"type":"text","text":"a cat"},{"type":"image_url","image_url":{"url":"` + pngOf(t, 8, 8) + `"}}]`)},
+	}}
+	before := WithoutAddedParts(req)
+	if !AddsParts(RouteMessages, req) || AddsParts(RouteChat, req) || AddsParts(RouteMessages, before) {
+		t.Error("the picture does not count as one that was left out before")
+	}
+	if m := MessagesFor(RouteMessages, before)[1]; m.Role != "tool" || m.ToolCallID == "" || string(m.Content) != `[{"type":"text","text":"a cat"}]` {
+		t.Errorf("the earlier form has %s", marshalled(t, m))
+	}
+	if first, earlier := OmittedParams(RouteMessages, req), OmittedParams(RouteMessages, before); slices.Contains(first, "image") || !slices.Contains(earlier, "image") {
+		t.Errorf("named %v, and in the earlier form %v", first, earlier)
+	}
+	if req.Messages[1].Role != "function" {
+		t.Error("the request itself was changed")
+	}
 }

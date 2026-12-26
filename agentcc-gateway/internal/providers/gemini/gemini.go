@@ -272,8 +272,8 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
@@ -480,7 +480,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	gr, model := translateRequest(req)
 
@@ -611,7 +611,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
 		gr, model := translateRequest(req)
 
@@ -787,7 +787,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(reqBody))
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, 0, models.ErrInternal("gemini: streaming request could not be built")
 	}
 
@@ -796,7 +796,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 
 	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: streaming request timed out")
 		}
@@ -805,7 +805,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentSecret)
 		}
@@ -825,7 +825,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		body = newVertexSSEFilter(body, p, sentSecret)
 	}
 
-	return &semaphoreReadCloser{ReadCloser: body, release: p.releaseSemaphore}, resp.StatusCode, nil
+	return &semaphoreReadCloser{ReadCloser: body, release: func() { p.releaseSemaphore(ctx) }}, resp.StatusCode, nil
 }
 
 // doGenAIRequest is a shared helper for non-streaming native GenAI requests. The
@@ -834,7 +834,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	url := p.buildNativeURL(model, action)
 

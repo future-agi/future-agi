@@ -797,11 +797,7 @@
   },
   "internal/redisstate/batch_store.go|*BatchStore.Load|Do": {
     "count": 1,
-    "reason": "Redis client/callback owner, not an MCP HTTP sender: Load reads one batch's record, results and lease in one MULTI on the gateway's own Redis; it sends no caller credential to any host. Exact function/count only."
-  },
-  "internal/redisstate/batch_store.go|*BatchStore.Renew|Do": {
-    "count": 1,
-    "reason": "Redis client/callback owner, not an MCP HTTP sender: Renew runs one MULTI on the gateway's own Redis extending a batch owner's lease (SET XX), reading its cancel request and extending its keys' TTL; it sends no caller credential to any host. Exact function/count only."
+    "reason": "Redis client/callback owner, not an MCP HTTP sender: Load reads one batch's record and lease in one MULTI on the gateway's own Redis; it sends no caller credential to any host. Exact function/count only."
   },
   "internal/redisstate/batch_store.go|*BatchStore.RequestCancel|Do": {
     "count": 1,
@@ -815,9 +811,17 @@
     "count": 1,
     "reason": "Redis client/callback owner, not an MCP HTTP sender: listSet reads one org's or every org's batch ids, then their records and leases in one MULTI on the gateway's own Redis, and drops expired ids from the set; it sends no caller credential to any host. Exact function/count only."
   },
+  "internal/redisstate/batch_store.go|*BatchStore.resultsFrom|Do": {
+    "count": 1,
+    "reason": "Redis client/callback owner, not an MCP HTTP sender: resultsFrom runs one script on the gateway's own Redis that reads a part of one batch's results; it sends no caller credential to any host. Exact function/count only."
+  },
   "internal/redisstate/budget.go|*BudgetStore.CheckAndRecordSpend|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
+  },
+  "internal/redisstate/budget.go|*BudgetStore.ExtendHold|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
   "internal/redisstate/budget.go|*BudgetStore.GetSpend|Do": {
     "count": 1,

@@ -854,7 +854,7 @@ func TestDrainWaitsForInFlightResult(t *testing.T) {
 	if err := p.Drain(ctx); err != nil {
 		t.Fatal(err)
 	}
-	results, err := store.Results(ctx, b.ID)
+	results, _, err := store.Results(ctx, b.ID, 0, b.Total)
 	if err != nil || results[0] == nil || results[0].Status != "success" {
 		t.Fatal("Drain returned without persisting the in-flight result")
 	}

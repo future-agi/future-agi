@@ -32,6 +32,10 @@ class GatewayOverviewQuerySerializer(serializers.Serializer):
     end = serializers.DateTimeField(required=False)
     granularity = serializers.CharField(required=False)
     api_key_id = _api_key_id_field()
+    cache_savings = serializers.BooleanField(
+        required=False,
+        help_text="Add what the answers served from the cache had cost.",
+    )
 
 
 class _StatusCodeListField(serializers.CharField):

@@ -113,6 +113,7 @@ func TestUnappliedSettingsNamed(t *testing.T) {
 security: {request_shield: false, scrub_response_headers: false}
 generations: {ttl: 1h}
 identity: {grant_cache_ttl: 5s, chain_max_hops: 32}
+budgets: {hold: {unpriced: refuse}}
 runs: {envelopes: {max_tree_depth: 64}}
 responses: {hollow: {mode: retry}}
 telemetry: {overhead_header: false}

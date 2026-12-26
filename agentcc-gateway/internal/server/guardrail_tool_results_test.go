@@ -19,7 +19,7 @@ import (
 // theirs.
 func TestSecretDetection_APlaceDoesNotCountForTheMessages(t *testing.T) {
 	const user = `{"model":"gpt-4o","input":[{"role":"user","content":"my SECRET"}`
-	const reason = `,{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"SECRET"}`
+	const reason = `,{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"SECRET"}`
 	one := `],"tools":[{"type":"function","name":"f","description":"use SECRET now"}]}`
 	two := `],"tools":[{"type":"function","name":"f","description":"use SECRET now"},{"type":"function","name":"g","description":"or SECRET now"}]}`
 	enum := `],"tools":[{"type":"function","name":"f","parameters":{"enum":["SECRET"]}}]}`
@@ -66,7 +66,7 @@ func TestSecretDetection_APolicyBeforeDoesNotHideATextThatIsLeft(t *testing.T) {
 	only := func(kind string) guardrails.Guardrail { return secrets.New(map[string]any{"types": []any{kind}}) }
 	const user = `{"model":"gpt-4o","input":[{"role":"user","content":"my SECRET"}`
 	const tool = `],"tools":[{"type":"function","name":"f","description":"use secret: SECRET now"}]}`
-	const reason = `,{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"SECRET"}`
+	const reason = `,{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"SECRET"}`
 	for body, want := range map[string]int{user + reason + tool: http.StatusForbidden, user + tool: http.StatusOK} {
 		g := newRF17Gateway(t, postBlockSetup{checks: map[string]guardrails.Guardrail{"keyword-blocklist": only("password_assign"), "secret-detection": only("aws_access_key")},
 			keyPolicies: []*tenant.KeyGuardrailPolicy{policy("a", "keyword-blocklist"), policy("b", "secret-detection")}})
