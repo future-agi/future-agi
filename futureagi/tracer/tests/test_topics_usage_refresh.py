@@ -15,8 +15,10 @@ import pytest
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connections, transaction
+from django.db import connection, connections, transaction
+from django.test.utils import CaptureQueriesContext
 
+from tfc.utils.redis_serializer import _is_pure_json
 from tracer.models.topics import (
     TopicConfig,
     TopicHourCount,
@@ -319,6 +321,38 @@ def test_a_read_the_end_of_the_turn_cut_short_is_begun_again(
         "left": False,
     }
     assert clock.asked == [ids[2:]]
+
+
+def test_a_pass_goes_on_where_the_last_one_stopped(clock, project, monkeypatch):
+    """What was read is not walked past again for every pass and batch. What was
+    stored since is newer than where a pass goes on: it is looked for before
+    the project is taken as read through."""
+    monkeypatch.setattr(usage_refresh, "BATCH", 2)
+    # They start at the same moment, so a batch ends in the middle of them.
+    made = [fact(project, None, at(hours=1), metrics=dict(ROOTS_ONLY)) for _ in "12345"]
+    priced(clock, *made)
+    clock.takes = usage_refresh.READ_MS / 1000
+    assert usage_refresh.refresh_all(20) == {"projects": 1, "read": 2, "left": 1}
+    # Where it stopped is kept as any worker's cache reads it.
+    assert _is_pure_json(cache.get(f"{usage_refresh.PLACE_PREFIX}:{project.pk}"))
+    newer = fact(project, None, at(), metrics=dict(ROOTS_ONLY))
+    priced(clock, newer)
+    clock.takes = 0
+
+    with CaptureQueriesContext(connection) as asked:
+        assert usage_refresh.refresh_all(30) == {"projects": 1, "read": 4, "left": 0}
+
+    assert sorted(i for ids in clock.asked for i in ids) == sorted(
+        m.unit_id for m in [*made, newer]
+    )
+    assert clock.asked[-1] == [newer.unit_id]
+    assert costs([*made, newer]) == [0.1] * 6
+    picks = [
+        q["sql"] for q in asked if "usage_of" in q["sql"] and "LIMIT 2" in q["sql"]
+    ]
+    # Two that go on, the end, the newest once more, and the end again.
+    bound = '"tracer_topic_session_fact"."started_at" <= '
+    assert [bound in sql for sql in picks] == [True, True, True, False, True]
 
 
 def test_a_batch_grows_while_its_reads_are_quick(clock, project, monkeypatch):
