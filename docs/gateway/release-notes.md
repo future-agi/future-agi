@@ -712,13 +712,16 @@ Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx
   that was sent with it, exact to a minute. Calls from before this version do not count.
 - When a server refused such a token, agents were told to connect their account, which
   nobody has there. They are told now that the server refused its stored credential, that
-  it has expired, or that the gateway could not connect with it, and who can replace it.
-  The code is `auth_required`, as before.
+  it has expired, was changed or removed, or that none is stored, and who can put that
+  right. For a server that does not answer they are told that it may be down. The code is
+  `auth_required`, as before.
 
 Proof: `TestStoredCredentialIsNamedAsThat`, `TestLastUseOfAStoredCredential`.
 
 **Who notices:** Owners and Admins, and people whose agents use such a server. **What to
 do:** before you revoke a credential with no last use, wait until its agents have run.
+Update the app before the gateway or together with it: an older app shows "failed" for a
+server whose credential has expired or was removed.
 
 ### The Webhooks page says when nothing is sent
 
