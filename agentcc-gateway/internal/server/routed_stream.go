@@ -60,7 +60,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	// The model's own timeout (model_timeouts) bounds that start too, as it
 	// bounds a non-stream attempt: a start it cuts is a 504 the failover and
 	// the model fallbacks move on from.
-	openStream := func(hopCtx context.Context, callProvider providers.Provider, providerID, asked string, kind models.AttemptKind, prev error, routed bool) error {
+	openStream := func(hopCtx context.Context, callProvider providers.Provider, providerID, asked string, kind models.AttemptKind, prev error) error {
 		if chain := messagesChainFrom(hopCtx); chain != nil && !chain.takes(rc, callProvider) {
 			return routing.SkipHop(prev, models.ReasonPolicy)
 		}
@@ -132,21 +132,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			return err
 		}
 
-		// Only routed failover attempts can switch providers before headers.
-		// On a direct stream, consume any queued terminal error into a saved
-		// channel so buffered output is relayed before the error.
-		if err == nil {
-			if queued := pendingStreamOutcome(candidateErrCh); queued != nil {
-				if routed {
-					err = queued
-				} else {
-					saved := make(chan error, 1)
-					saved <- queued
-					close(saved)
-					candidateErrCh = saved
-				}
-			}
-		}
+		// Once waitForManagedStreamStart returns err == nil, real model output
+		// has already arrived. Do not race a non-blocking check on candidateErrCh
+		// here: any error that arrived after the first chunk belongs to the
+		// started stream and is delivered by the stream relay after headers.
 		stampProvider(rc, err, providerID)
 		if known == nil {
 			h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)
@@ -284,7 +273,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 						break
 					}
 					err := h.retryLeasedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, fbLease, func(ctx context.Context, kind models.AttemptKind, previous error) error {
-						return openStream(ctx, fbProvider, fbProviderID, fallbackModel, kind, previous, false)
+						return openStream(ctx, fbProvider, fbProviderID, fallbackModel, kind, previous)
 					})
 					if err == nil {
 						fbHold.Attach(rc)
@@ -337,7 +326,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 				if providerID == routedProvider && model == originalModel {
 					asked = rc.Model
 				}
-				err := openStream(callCtx, p, providerID, asked, kind, hops.lastErr, true)
+				err := openStream(callCtx, p, providerID, asked, kind, hops.lastErr)
 				hops.lastErr = err
 				if of != nil {
 					of.record(callCtx, targetID, started, err)
@@ -406,7 +395,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			return tryModelFallbacks(admitErr)
 		}
 		if err := h.retryLeasedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, directLease, func(ctx context.Context, kind models.AttemptKind, previous error) error {
-			return openStream(ctx, provider, rc.Provider, rc.Model, kind, previous, false)
+			return openStream(ctx, provider, rc.Provider, rc.Model, kind, previous)
 		}); err != nil {
 			directHold.Rollback()
 			return tryModelFallbacks(err)
