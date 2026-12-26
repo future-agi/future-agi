@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,7 +21,7 @@ const (
 	usualText = 10<<20 + 1
 
 	// smallWork is the memory up to which the work on a small text needs no room.
-	smallWork = 8 * smallText
+	smallWork = 8 * SmallText
 
 	// waitThatCounts is the part of the time for reading an answer, one tenth, from which
 	// on a wait for memory can be why the time ended. Under load almost every large answer
@@ -49,6 +50,9 @@ func NewMemory(size int64) *Memory {
 	return &Memory{texts: room.NewTexts(texts, usualText), work: room.New(work, 0).KeepLast(last), most: work - last}
 }
 
+// Borrow lets the texts use memory of lender too, when their own part is full.
+func (m *Memory) Borrow(lender room.Lender) { m.texts.Borrow(lender) }
+
 // Weight is what an answer needs for each byte of its text, the text included: while the
 // gateway works on it, and while the client reads it.
 type Weight struct{ Work, Sent int64 }
@@ -67,7 +71,15 @@ type holder struct {
 	reading int         // answers that are read now
 	ended   bool
 	waits   []wait
-	inFull  bool // the last answer was read to its end
+	inFull  bool    // the last answer was read to its end
+	places  []place // of the provider calls that have not ended
+}
+
+// place is what a provider call holds of the calls that its provider may get at once.
+type place struct {
+	provider any
+	leave    func()
+	left     bool
 }
 
 // wait is one wait for memory.
@@ -213,11 +225,14 @@ func Read(ctx context.Context, resp *http.Response, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if work := h.weight.Work*a.size + count.memory; h.memory != nil && (a.size > smallText || work > smallWork) {
-		share = h.memory.work.Share(h.caller)
-		start = time.Now()
-		_ = share.Wait(context.WithoutCancel(ctx), min(work, h.memory.most)) // has no end
-		h.wait(start)
+	if work := h.weight.Work*a.size + count.memory; h.memory != nil && (a.size > SmallText || work > smallWork) {
+		share, work = h.memory.work.Share(h.caller), min(work, h.memory.most)
+		if !share.Grow(work) {
+			h.leaveProvider()
+			start = time.Now()
+			_ = share.Wait(context.WithoutCancel(ctx), work) // has no end
+			h.wait(start)
+		}
 		sent = h.weight.Sent*a.size + count.memory
 	}
 	h.mu.Lock()
@@ -253,6 +268,49 @@ func (h *holder) end(share *room.Share, sent int64) {
 	h.share, h.sent = share, sent
 }
 
+// HoldsPlace says that a call of the request of ctx has got its place at provider, and that
+// leave gives it back. An answer that is here and waits for memory gives it back before
+// the call ends: the provider is free for others.
+func HoldsPlace(ctx context.Context, provider any, leave func()) {
+	h := holderOf(ctx)
+	h.mu.Lock()
+	h.places = append(h.places, place{provider: provider, leave: leave})
+	h.mu.Unlock()
+}
+
+// LeavesPlace says that such a call has ended, and reports whether its place was given
+// back already.
+func LeavesPlace(ctx context.Context, provider any) bool {
+	h := holderOf(ctx)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	last := -1
+	for i, p := range h.places {
+		if p.provider == provider && (last < 0 || p.left || !h.places[last].left) {
+			last = i
+		}
+	}
+	if last < 0 {
+		return false
+	}
+	left := h.places[last].left
+	h.places = slices.Delete(h.places, last, last+1)
+	return left
+}
+
+// leaveProvider gives back the place of the last provider call that still has one.
+func (h *holder) leaveProvider() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := len(h.places) - 1; i >= 0; i-- {
+		if p := &h.places[i]; !p.left {
+			p.left = true
+			p.leave()
+			return
+		}
+	}
+}
+
 // wait keeps the wait since from, and returns how long it was.
 func (h *holder) wait(from time.Time) time.Duration {
 	h.mu.Lock()
@@ -272,14 +330,14 @@ type arrival struct {
 }
 
 // read reads the body of resp in pieces. One whose length is known takes its memory at
-// once. Else each piece is as large as all before it, and the first smallText bytes are
+// once. Else each piece is as large as all before it, and the first SmallText bytes are
 // free.
 func (a *arrival) read(ctx context.Context, resp *http.Response, most int64) error {
 	body, next := io.LimitReader(resp.Body, most), int64(firstPiece)
-	taken := int64(smallText)
+	taken := int64(SmallText)
 	if length := min(resp.ContentLength, most); length >= 0 && !resp.Uncompressed {
 		next = length + 1 // one more finds the end
-		if length > smallText {
+		if length > SmallText {
 			if err := a.take(ctx, length); err != nil {
 				return err
 			}

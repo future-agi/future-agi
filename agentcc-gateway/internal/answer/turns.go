@@ -28,8 +28,12 @@ func WithTurns(ctx context.Context, take func(size int) (leave func())) context.
 	return context.WithValue(ctx, turnsKey{}, &turns{take: take})
 }
 
-// WithTurnsOf returns ctx with the turns of from, for work that outlives the request.
+// WithTurnsOf returns ctx with the turns of from, for work that outlives the request. Its
+// answers share the memory of the request too, unless ctx has its own (WithOwnMemory).
 func WithTurnsOf(ctx, from context.Context) context.Context {
+	if h, ok := from.Value(holderKey{}).(*holder); ok && ctx.Value(holderKey{}) == nil {
+		ctx = context.WithValue(ctx, holderKey{}, h)
+	}
 	if t, ok := from.Value(turnsKey{}).(*turns); ok {
 		return context.WithValue(ctx, turnsKey{}, t)
 	}

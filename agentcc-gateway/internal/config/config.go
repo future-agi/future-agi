@@ -2183,13 +2183,15 @@ func freeMemory(caches int64) (free int64, ok bool) {
 func answerBytes(free int64) int64 { return max(free/5, 120<<20) }
 
 // AnswerBytes is the memory that the answers of models may take together while the
-// gateway reads them, works on them and sends them. 0 is no limit.
-func (c *Config) AnswerBytes() int64 {
-	free, ok := freeMemory(c.Cache.memoryBytes())
+// gateway reads them, works on them and sends them, 0 for no limit. loan is what they may
+// borrow of the memory for request bodies: half of what the default budget stands for.
+func (c *Config) AnswerBytes() (own, loan int64) {
+	caches := c.Cache.memoryBytes()
+	free, ok := freeMemory(caches)
 	if !ok {
-		return 0
+		return 0, 0
 	}
-	return answerBytes(free)
+	return answerBytes(free), DefaultMaxInFlightBodyBytes(caches) / 2 * 5
 }
 
 // maxDefaultInFlightBodyBytes: with more memory than this needs, the CPU and not

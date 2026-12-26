@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -17,6 +18,17 @@ func answersTakeTurns(line *middleware.BodyLine) func(http.Handler) http.Handler
 			next.ServeHTTP(w, r.WithContext(answer.WithTurns(r.Context(), line.AnswerTurns(r.Context()))))
 		})
 	}
+}
+
+// newAnswerMemory is the memory for answers, nil without a limit. It borrows what the
+// bodies of requests do not need.
+func newAnswerMemory(cfg *config.Config, bodies *middleware.BodyBudget) *answer.Memory {
+	own, loan := cfg.AnswerBytes()
+	memory := answer.NewMemory(own)
+	if lender := bodies.Loan(loan); memory != nil && lender != nil {
+		memory.Borrow(lender)
+	}
+	return memory
 }
 
 // answersTakeMemory lets the answers of the requests to next take their parts of memory,

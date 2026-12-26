@@ -13,15 +13,26 @@ import (
 // them to arrive whole. When there is no room for an ordinary step, it picks such a text
 // and sets aside all that this one can still need.
 type Texts struct {
-	limit int64 // what all texts hold together
-	usual int64 // the most that an ordinary text needs
+	usual  int64 // the most that an ordinary text needs
+	lender Lender
 
 	mu     sync.Mutex
+	limit  int64 // what all texts hold together, with what is lent
+	lent   int64
 	used   int64
 	held   map[string]int64 // by caller
 	picked []*Text
 	line   []*textStep // that wait, the oldest text first
 	texts  int64       // that have come so far
+}
+
+// Lender has memory that is often free. Its methods must not call Texts.
+type Lender interface {
+	// Lend gives n bytes of it away, or reports false.
+	Lend(n int64) bool
+	GiveBack(n int64)
+	// Wanted reports whether the owner of the memory waits for some of it.
+	Wanted() bool
 }
 
 // Text is what one text holds of Texts. It is not for concurrent use.
@@ -45,6 +56,10 @@ type textStep struct {
 func NewTexts(limit, usual int64) *Texts {
 	return &Texts{limit: max(limit, 4*usual), usual: usual, held: make(map[string]int64)}
 }
+
+// Borrow lets the texts that find no room use memory of lender. Call it before the first
+// text.
+func (r *Texts) Borrow(lender Lender) { r.lender = lender }
 
 // Text is a text of caller that needs at most most bytes. Close gives back what it holds.
 func (r *Texts) Text(caller string, most int64) *Text {
@@ -117,8 +132,38 @@ func (r *Texts) drop(t *Text) {
 	}
 }
 
-// serve gives the steps in line their bytes, as long as they fit.
+// serve gives the steps in line their bytes, as long as they fit, and borrows for those
+// that do not.
 func (r *Texts) serve() {
+	r.giveBack()
+	r.serveFitting()
+	for len(r.line) > 0 && r.lender != nil && r.lender.Lend(r.usual) {
+		r.limit += r.usual
+		r.lent += r.usual
+		r.serveFitting()
+	}
+}
+
+// giveBack returns what is lent and not needed: by no text, or by none that has come so
+// far while the owner waits for it.
+func (r *Texts) giveBack() {
+	for r.lent > 0 {
+		keep := r.usual
+		if len(r.line) == 0 {
+			keep = 3 * r.usual // so that the next steps fit too
+		} else if !r.lender.Wanted() {
+			return
+		}
+		if r.free() < keep {
+			return
+		}
+		r.limit -= r.usual
+		r.lent -= r.usual
+		r.lender.GiveBack(r.usual)
+	}
+}
+
+func (r *Texts) serveFitting() {
 	for {
 		next := -1
 		for i, w := range r.line {

@@ -84,6 +84,55 @@ func NewBodyBudget(totalLimit, perOrgLimit, orgMax int64, maxInFlight int) *Body
 	return &BodyBudget{tracker: tracker, small: max(totalLimit, perOrgLimit) / 2048}
 }
 
+// BodyLoan is the part of a BodyBudget that others may use while no body needs it. Its
+// numbers are bytes of memory, plannedPerByte for each byte of a body.
+type BodyLoan struct {
+	tracker *bodyBudgetTracker
+	most    int64
+}
+
+// Loan returns the loan of at most most bytes of memory, and at most of half the budget:
+// so much is there for bodies at any time. It is nil for a budget without a total.
+func (b *BodyBudget) Loan(most int64) *BodyLoan {
+	if b == nil || b.tracker.totalLimit <= 0 {
+		return nil
+	}
+	return &BodyLoan{tracker: b.tracker, most: min(most, b.tracker.totalLimit/2*plannedPerByte)}
+}
+
+// Lend takes n bytes, unless a body waits or needs them.
+func (l *BodyLoan) Lend(n int64) bool {
+	b := l.tracker
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.waiting) > 0 || (b.lent+bodyBytes(n))*plannedPerByte > l.most || b.total+bodyBytes(n) > b.totalLimit {
+		return false
+	}
+	b.lent += bodyBytes(n)
+	b.total += bodyBytes(n)
+	return true
+}
+
+// GiveBack returns n bytes that Lend took.
+func (l *BodyLoan) GiveBack(n int64) {
+	b := l.tracker
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lent -= bodyBytes(n)
+	b.total -= bodyBytes(n)
+	b.serve()
+}
+
+// Wanted reports whether a body waits.
+func (l *BodyLoan) Wanted() bool {
+	l.tracker.mu.Lock()
+	defer l.tracker.mu.Unlock()
+	return len(l.tracker.waiting) > 0
+}
+
+// bodyBytes is the size of a body that needs n bytes of memory.
+func bodyBytes(n int64) int64 { return (n + plannedPerByte - 1) / plannedPerByte }
+
 // Limit is the middleware of MaxInFlightBodyBytes on this budget.
 func (b *BodyBudget) Limit(readTimeout time.Duration, exempt ...func(*http.Request) bool) func(http.Handler) http.Handler {
 	if b == nil {
@@ -242,6 +291,7 @@ func AnsweredBodyWithoutRoom(w http.ResponseWriter, r *http.Request) bool {
 type bodyBudgetTracker struct {
 	mu          sync.Mutex
 	total       int64
+	lent        int64 // of total, see BodyLoan
 	byOrg       map[string]int64
 	totalLimit  int64
 	perOrgLimit int64
@@ -420,8 +470,7 @@ func (b *bodyBudgetTracker) fits(w *waitingBody) bool {
 	return true
 }
 
-// release gives n bytes of org back, and lets each waiting body in that now fits,
-// the oldest first. A smaller body can pass an older one that does not fit yet.
+// release gives n bytes of org back.
 func (b *bodyBudgetTracker) release(org bodyTenant, n int64) {
 	if n <= 0 {
 		return
@@ -440,6 +489,12 @@ func (b *bodyBudgetTracker) release(org bodyTenant, n int64) {
 			b.byOrg[org.key] = rem
 		}
 	}
+	b.serve()
+}
+
+// serve lets each waiting body in that fits, the oldest first; b.mu is held. A smaller
+// body can pass an older one that does not fit yet.
+func (b *bodyBudgetTracker) serve() {
 	for i := 0; i < len(b.waiting); {
 		w := b.waiting[i]
 		if !b.tryAdd(w) {

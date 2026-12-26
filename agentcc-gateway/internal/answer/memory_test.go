@@ -38,7 +38,7 @@ func known(text string) *http.Response {
 
 func TestReadReturnsTheTextOfEveryLength(t *testing.T) {
 	m := NewMemory(1)
-	for _, n := range []int{0, 1, firstPiece - 1, firstPiece, firstPiece + 1, smallText - 1, smallText, smallText + 1, 200_000, mib, 3*mib + 5} {
+	for _, n := range []int{0, 1, firstPiece - 1, firstPiece, firstPiece + 1, SmallText - 1, SmallText, SmallText + 1, 200_000, mib, 3*mib + 5} {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			text := `"` + strings.Repeat("x", n)
 			for _, most := range []int64{100_000, 10 * mib} {
@@ -189,7 +189,7 @@ func TestARequestHoldsOnlyItsLastAnswer(t *testing.T) {
 	if Sent(ctx); held() != 2*n {
 		t.Errorf("holds %d while the client reads", held())
 	}
-	if read(strings.Repeat("x", smallText)); held() != 0 {
+	if read(strings.Repeat("x", SmallText)); held() != 0 {
 		t.Errorf("a small answer after it holds %d", held())
 	}
 	if read("[" + strings.Repeat("{},", 20_000) + "{}]"); held() < 20*mib {
@@ -269,4 +269,48 @@ func TestSlowClientsDoNotKeepAnotherCallerWaiting(t *testing.T) {
 		}
 		allFree(t, m)
 	})
+}
+
+// A large answer whose length is known asks for all its memory at once. Small answers of
+// other callers that never stop do not keep it waiting for long.
+func TestALargeAnswerOfKnownLengthIsNotPassedForEver(t *testing.T) {
+	for _, size := range []int{9 * mib, 25 * mib, 50 * mib} {
+		t.Run(strconv.Itoa(size/mib), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := NewMemory(1)
+				stop := make(chan struct{})
+				for i := range 200 { // more than there is memory for at once
+					go func() {
+						for n := 0; ; n++ {
+							select {
+							case <-stop:
+								return
+							default:
+							}
+							ctx, done := WithMemory(t.Context(), m, "small"+strconv.Itoa(i%3), chatWeight)
+							text := io.MultiReader(bytes.NewReader(make([]byte, 150_000)), waitUntil{ctx, time.Second, nil}, bytes.NewReader(make([]byte, 50_000)))
+							if _, err := Read(ctx, response(text), 10*mib); err != nil {
+								t.Error(err)
+							}
+							time.Sleep(time.Second)
+							Sent(ctx)
+							done()
+						}
+					}()
+				}
+				time.Sleep(10 * time.Second)
+				ctx, done := WithMemory(t.Context(), m, "large", Weight{Work: 2, Sent: 1})
+				start := time.Now()
+				text, err := Read(ctx, known(strings.Repeat("x", size)), 64*mib)
+				if waited := time.Since(start); err != nil || len(text) != size || waited > 15*time.Second {
+					t.Errorf("%d bytes and %v after %v", len(text), err, waited)
+				}
+				done()
+				close(stop)
+				synctest.Wait()
+				time.Sleep(time.Minute)
+				allFree(t, m)
+			})
+		})
+	}
 }

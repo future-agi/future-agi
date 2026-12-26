@@ -347,3 +347,85 @@ func TestAWaitForATextEndsWithItsContext(t *testing.T) {
 		emptyTexts(t, r)
 	})
 }
+
+// loan is a Lender of free bytes.
+type loan struct {
+	free, lent int64
+	wanted     bool
+}
+
+func (l *loan) Lend(n int64) bool {
+	if l.wanted || l.lent+n > l.free {
+		return false
+	}
+	l.lent += n
+	return true
+}
+
+func (l *loan) GiveBack(n int64) { l.lent -= n }
+func (l *loan) Wanted() bool     { return l.wanted }
+
+func TestTextsBorrowWhatTheyNeedAndGiveItBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const usual = 10
+		r, lender := NewTexts(40, usual), &loan{free: 60}
+		r.Borrow(lender)
+		var texts []*Text
+		take := func(n int64) bool {
+			text := r.Text("a", usual)
+			texts = append(texts, text)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			_, err := text.Take(ctx, n)
+			return err == nil
+		}
+		for range 2 {
+			if !take(usual) {
+				t.Fatal("no room for a text")
+			}
+			texts[len(texts)-1].Arrived(usual)
+		}
+		for i := range 5 {
+			if !take(usual) {
+				t.Fatalf("text %d got no memory of the lender, who gave %d", i, lender.lent)
+			}
+			texts[len(texts)-1].Arrived(usual)
+		}
+		if lender.lent == 0 {
+			t.Fatal("70 bytes in a room of 40, and nothing is lent")
+		}
+		for take(usual) {
+			texts[len(texts)-1].Arrived(usual)
+			if len(texts) > 20 {
+				t.Fatal("the lender has no limit")
+			}
+		}
+		if lender.lent != lender.free {
+			t.Errorf("a text waits, and %d of %d are lent", lender.lent, lender.free)
+		}
+
+		// The owner wants it: what the texts free goes back, and not to texts that wait.
+		lender.wanted = true
+		waits := r.Text("b", usual)
+		got := make(chan error)
+		go func() { _, err := waits.Take(t.Context(), usual); got <- err }()
+		synctest.Wait()
+		before := lender.lent
+		for _, text := range texts[:3] {
+			text.Close()
+		}
+		if lender.lent > before-2*usual {
+			t.Errorf("three texts ended, and the owner that waits got %d back", before-lender.lent)
+		}
+		for _, text := range texts[3:] {
+			text.Close()
+		}
+		if err := <-got; err != nil {
+			t.Error(err)
+		}
+		waits.Close()
+		if lender.lent != 0 || r.limit != 40 || r.used != 0 {
+			t.Errorf("at the end %d are lent, the room is %d and holds %d", lender.lent, r.limit, r.used)
+		}
+	})
+}
