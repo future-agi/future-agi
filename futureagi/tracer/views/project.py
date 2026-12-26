@@ -3,6 +3,7 @@ from datetime import timedelta
 from functools import wraps
 
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, models, transaction
 from django.db.models import Count
 from django.http import Http404
@@ -157,6 +158,8 @@ from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
 
 logger = structlog.get_logger(__name__)
+
+DUPLICATE_PROJECT_NAME_MESSAGE = "A project with this name already exists."
 
 
 def sdk_key_snippets():
@@ -847,6 +850,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 if not project:
                     return self._gm.not_found(get_error_message("PROJECT_NOT_FOUND"))
 
+                if (
+                    isinstance(project, Project)
+                    and new_name != project.name
+                    and Project.has_live_name_conflict(project, new_name)
+                ):
+                    return self._gm.bad_request(DUPLICATE_PROJECT_NAME_MESSAGE)
+
                 # Update project name
                 old_name = project.name
                 project.name = new_name
@@ -869,7 +879,23 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 if pii_updates:
                     project.metadata = {**(project.metadata or {}), **pii_updates}
                     update_fields.append("metadata")
-                project.save(update_fields=update_fields)
+                try:
+                    if isinstance(project, Project):
+                        with transaction.atomic():
+                            project.save(update_fields=update_fields)
+                    else:
+                        project.save(update_fields=update_fields)
+                except (IntegrityError, DjangoValidationError) as exc:
+                    if (
+                        isinstance(exc, IntegrityError)
+                        and "unique_project_per_org_type" in str(exc)
+                    ) or (
+                        isinstance(project, Project)
+                        and new_name != old_name
+                        and Project.has_live_name_conflict(project, new_name)
+                    ):
+                        return self._gm.bad_request(DUPLICATE_PROJECT_NAME_MESSAGE)
+                    raise
                 self._invalidate_pii_cache(project, [old_name, new_name])
                 if old_name != new_name:
                     self._publish_collector_invalidation(project)

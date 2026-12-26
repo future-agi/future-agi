@@ -11,11 +11,23 @@ import (
 // encoding and decoding it gives it. A message with nothing but a role, a name
 // and content is copied directly, because decoding a long list needs many times
 // its memory. Each other message and all other fields go through JSON, so a new
-// field cannot be forgotten here.
+// field cannot be forgotten here. Message.Option and Message.Sample, which no
+// JSON has, are copied too.
 func (r *ChatCompletionRequest) Clone() (*ChatCompletionRequest, error) {
 	if r == nil {
 		return nil, nil
 	}
+	out, err := r.cloneJSON()
+	if err != nil {
+		return nil, err
+	}
+	for i := range min(len(out.Messages), len(r.Messages)) {
+		out.Messages[i].Option, out.Messages[i].Sample = r.Messages[i].Option, r.Messages[i].Sample
+	}
+	return out, nil
+}
+
+func (r *ChatCompletionRequest) cloneJSON() (*ChatCompletionRequest, error) {
 	rest, separate := *r, !r.extraMessages()
 	if separate {
 		rest.Messages = nil
@@ -79,7 +91,7 @@ func (m Message) onlyContent() bool {
 		checkJSONDepth(m.Content, maxJSONNestingDepth-3) != nil { // it is in a message, in the list, in the request
 		return false
 	}
-	m.Role, m.Name, m.Content = "", "", nil
+	m.Role, m.Name, m.Content, m.Option, m.Sample = "", "", nil, false, false
 	return reflect.ValueOf(&m).Elem().IsZero()
 }
 

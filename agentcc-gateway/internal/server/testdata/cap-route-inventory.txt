@@ -51,6 +51,7 @@ admin GET /-/orgs/{orgId}/agents/{agentId}/triggers/{id}
 admin GET /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries
 admin POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive
 admin GET /-/orgs/{orgId}/connectors/{connectorId}/trigger-events
+admin GET /-/orgs/{org_id}/budgets/tags
 admin GET /-/orgs/{org_id}/caps/daily
 admin GET /-/orgs/{org_id}/catalog/access
 admin GET /-/orgs/{org_id}/config

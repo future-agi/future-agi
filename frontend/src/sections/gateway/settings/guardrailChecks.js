@@ -132,13 +132,14 @@ const SELECTORS = {
   },
 };
 
+const selectorHelp = (name) =>
+  `Use a ${SELECTORS[name].field} array with these exact names: ${SELECTORS[name].values.join(", ")}. Omitted or empty selectors use the default detectors.`;
+
 const BUILTIN_CONFIG_HELP = {
   ...Object.fromEntries(
-    Object.entries(SELECTORS).map(([name, { field, values }]) => [
-      name,
-      `Use a ${field} array with these exact names: ${values.join(", ")}. Omitted or empty selectors use the default detectors.`,
-    ]),
+    Object.keys(SELECTORS).map((name) => [name, selectorHelp(name)]),
   ),
+  "pii-detection": `${selectorHelp("pii-detection")} With "international_formats": true it also finds phone numbers of all countries that start with + and the country code, and IBANs with spaces.`,
   "language-detection":
     'Use an allowed_scripts array of strings, for example {"allowed_scripts":["latin"]}. Script names are case-insensitive. Empty settings impose no restriction.',
   "topic-restriction":

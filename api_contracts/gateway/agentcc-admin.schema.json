@@ -215,6 +215,9 @@
         "conn_pool_size": {
           "type": "integer"
         },
+        "pass_unknown_options": {
+          "type": "boolean"
+        },
         "aws_access_key_id": {
           "type": "string"
         },
@@ -1748,6 +1751,10 @@
           "type": "integer",
           "minimum": 1,
           "description": "With action throttle: past the limit, the level admits this many requests a minute (default 1) and refuses the rest with 429 budget_throttled and Retry-After; under the limit it admits every request."
+        },
+        "request_tags": {
+          "type": "boolean",
+          "description": "On a tag budget: it holds every request that carries the tag, in x-agentcc-tags or in its metadata. Set when the budget is saved. A tag budget from before requests were counted that way does not have it: it counts them, and holds only requests with a metadata entry named tag:<name>."
         }
       }
     },

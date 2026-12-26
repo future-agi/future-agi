@@ -91,6 +91,9 @@ type APIError struct {
 	// UpstreamStatus; retry and circuit breaker lists never read it. Never
 	// written to the client.
 	ProviderStatus int
+	// ProviderParam is the field of the request that the provider's error names, as an
+	// adapter read it. Never written to the client.
+	ProviderParam string `json:"-"`
 	// DetailCode is error.details.error_code of an Anthropic error, by which its SDKs
 	// know what to do next: send the whole conversation when a thread is not known.
 	// It is written to a Messages client only.
