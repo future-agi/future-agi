@@ -7,6 +7,11 @@ export const MAX_QUESTION_LENGTH = 2000;
 export const MAX_CATEGORIES = 10;
 export const MAX_QUESTIONS = 5;
 
+// The question becomes part of the Jev template source, so template syntax
+// in it would be read as variables or Jinja tags. Same marks as
+// futureagi/simulate/services/ask_engine.py: TEMPLATE_MARKS.
+const TEMPLATE_SYNTAX = /\{\{|\}\}|\{%|%\}|\{#|#\}/;
+
 export const ANSWER_TYPES = {
   YES_NO: "yes_no",
   CATEGORY: "category",
@@ -244,6 +249,8 @@ export function validateInstantEval(
   if (!text) return `Write the question Jev should answer for each ${noun}.`;
   if (text.length > MAX_QUESTION_LENGTH)
     return `Keep the question under ${MAX_QUESTION_LENGTH} characters.`;
+  if (TEMPLATE_SYNTAX.test(text))
+    return "A question can't contain {{ }}, {% %} or {# #}.";
   if (answerType === ANSWER_TYPES.CATEGORY) {
     const labels = cleanCategories(categories);
     if (labels.length < 2) return "Add at least two categories.";

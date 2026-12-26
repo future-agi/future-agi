@@ -39,6 +39,7 @@ import {
   RemoveButton,
 } from "./budgets-config/BudgetGrid";
 import ModelAddRow from "./budgets-config/ModelAddRow";
+import { useTyped } from "./typedEntries";
 
 export { matchBudgetKeyEntry } from "./budgets-config/matchBudgetKeyEntry";
 
@@ -151,6 +152,9 @@ const BudgetsConfigTab = ({
   admissionActive: loadedAdmissionActive = false,
   apiKeys: apiKeysProp,
   gatewayId,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
@@ -165,7 +169,8 @@ const BudgetsConfigTab = ({
   const costConfig = costTracking || {};
   const customPricing =
     costConfig.custom_pricing || costConfig.customPricing || {};
-  const [newModel, setNewModel] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newModel = typed.pricedModel ?? "";
   const [localAlertEntry, setLocalAlertEntry] = useState(null);
   const alertEntry = onAlertEntryChange
     ? controlledAlertEntry
@@ -207,13 +212,15 @@ const BudgetsConfigTab = ({
   };
 
   const handleAddPricing = () => {
-    if (!newModel.trim()) return;
-    const updated = {
-      ...customPricing,
-      [newModel.trim()]: { input_per_mtok: 0, output_per_mtok: 0 },
-    };
-    updateCost("custom_pricing", updated);
-    setNewModel("");
+    const model = newModel.trim();
+    if (!model) return;
+    // The prices of a model that is listed already stay.
+    if (!Object.prototype.hasOwnProperty.call(customPricing, model))
+      updateCost("custom_pricing", {
+        ...customPricing,
+        [model]: { input_per_mtok: 0, output_per_mtok: 0 },
+      });
+    type({ pricedModel: "" });
   };
 
   const handlePricingChange = (model, field, value) => {
@@ -421,6 +428,8 @@ const BudgetsConfigTab = ({
                 entries={budgetConfig[scope.levelKey]}
                 onUpdate={(v) => updateBudget(scope.levelKey, v)}
                 apiKeys={scope.levelKey === "keys" ? apiKeys : undefined}
+                typed={typed}
+                onType={type}
               />
             </React.Fragment>
           ))}
@@ -518,7 +527,7 @@ const BudgetsConfigTab = ({
           <ModelAddRow
             options={availableModels}
             value={newModel}
-            onChange={setNewModel}
+            onChange={(pricedModel) => type({ pricedModel })}
             onAdd={handleAddPricing}
             sx={{ mt: 1.5 }}
           />

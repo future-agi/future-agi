@@ -94,9 +94,10 @@ type Input struct {
 	// means Gemini generation ThoughtSignatureFromGeneration and later.
 	ThoughtSignatureModels []string
 	// Shutdowns is the model shutdown calendar (catalog/deprecations.json),
-	// nil for none; Host is the serving provider's type
-	// (modeldb.DeprecationHost), never its gateway ID. Rule 4 refuses a model
-	// past its calendar shutdown date with model_expired.
+	// nil for none; Host is the serving provider's host in it
+	// (providers.DeprecationHost), never its gateway ID. Rule 4 refuses a model
+	// past its calendar shutdown date with model_expired, unless the calendar
+	// leaves the refusal to the vendor.
 	Shutdowns *modeldb.Deprecations
 	Host      string
 	// Now is the clock the expiration date is judged on; zero is time.Now.

@@ -1,5 +1,8 @@
 {
   "name": "omega-hub-engineering-team",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@omega/core": "npm:@future-agi/omega-core@^1"
+  }
 }

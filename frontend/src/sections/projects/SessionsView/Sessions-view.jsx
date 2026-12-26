@@ -52,6 +52,7 @@ import { toBackendFilters } from "../LLMTracing/common";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
 import { viewSeed } from "../observeScope";
+import { carryUserDetailDateWindow } from "../UsersView/CrossProjectUserDetailPage/userDetailDateWindow";
 
 // Lazy-load graph
 const CompareGraphPair = lazy(
@@ -1355,6 +1356,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
             if (key !== "none" && key !== "trace" && key !== "span") return;
             const params = new URLSearchParams({ userTab: "traces" });
             if (key === "span") params.set("selectedTab", "spans");
+            carryUserDetailDateWindow(
+              params,
+              new URLSearchParams(window.location.search),
+            );
             navigate({
               pathname: `/dashboard/users/${encodeURIComponent(
                 userIdForUserMode,

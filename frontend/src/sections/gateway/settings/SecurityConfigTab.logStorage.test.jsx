@@ -95,15 +95,47 @@ describe("SecurityConfigTab gateway request log storage", () => {
     access.level = 8;
   });
 
-  it("offers only the storage modes the retention API accepts", async () => {
-    get.mockResolvedValue(applied("raw_050"));
+  it.each([
+    ["off", OFF, ["off", "raw_050"]],
+    ["raw_050", "Raw gateway logs", ["off", "raw_050"]],
+    // It does nothing more than raw logs yet, so only who has it sees it.
+    ["observe_100", "Full Observe traces", ["off", "raw_050", "observe_100"]],
+  ])(
+    "offers the modes somebody can choose, and the one that is applied: %s",
+    async (mode, shown, offered) => {
+      get.mockResolvedValue(applied(mode));
+      render(<Tab />);
+      await waitFor(() => expect(select()).toHaveTextContent(shown));
+      fireEvent.mouseDown(select());
+      const values = within(screen.getByRole("listbox"))
+        .getAllByRole("option")
+        .map((option) => option.getAttribute("data-value"));
+      expect(values).toEqual(offered);
+    },
+  );
+
+  it("asks once before somebody leaves a mode that nobody can choose again", async () => {
+    get.mockResolvedValue(applied("observe_100"));
+    post.mockResolvedValue({ data: { status: true } });
     render(<Tab />);
-    await waitFor(() => expect(select()).toHaveTextContent("Raw gateway logs"));
-    fireEvent.mouseDown(select());
-    const values = within(screen.getByRole("listbox"))
-      .getAllByRole("option")
-      .map((option) => option.getAttribute("data-value"));
-    expect(values).toEqual(["off", "raw_050", "observe_100"]);
+    await waitFor(() =>
+      expect(select()).toHaveTextContent("Full Observe traces"),
+    );
+    choose("Raw gateway logs");
+    const words = /You cannot choose Full Observe traces again for now\./;
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText(words)).toBeNull());
+    expect(post).not.toHaveBeenCalled();
+    expect(select()).toHaveTextContent("Full Observe traces");
+
+    choose("Raw gateway logs");
+    fireEvent.click(await screen.findByRole("button", { name: "Change mode" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/usage/v2/retention/update/", {
+        gateway_log_storage_mode: "raw_050",
+      }),
+    );
   });
 
   it("shows an aliased saved mode under its canonical option", async () => {
@@ -248,6 +280,48 @@ describe("SecurityConfigTab gateway request log storage", () => {
     await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
     await waitFor(() => expect(select()).not.toHaveAttribute("aria-disabled"));
     expect(select()).toHaveTextContent(OFF);
+    expect(enqueueSnackbar.mock.calls).toEqual([
+      ["Gateway request log storage updated", { variant: "success" }],
+    ]);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not guess when neither the save nor the read after it is answered", async () => {
+    get.mockResolvedValueOnce(applied("raw_050"));
+    get.mockRejectedValue(new Error("Network Error"));
+    post.mockRejectedValue(new Error("Network Error"));
+    render(<Tab />);
+    await waitFor(() => expect(select()).toHaveTextContent("Raw gateway logs"));
+    choose(OFF);
+    expect(
+      await section().findByText("The log storage mode could not be read."),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(enqueueSnackbar.mock.calls).toEqual([
+        [
+          "No clear answer came, so it is not certain that gateway request log storage was updated",
+          { variant: "warning" },
+        ],
+      ]),
+    );
+  });
+
+  it("says at once that a save was refused, and takes the next one", async () => {
+    get.mockResolvedValue(applied("raw_050"));
+    post.mockRejectedValueOnce({ statusCode: 403, result: "Not allowed" });
+    post.mockResolvedValue({ data: { status: true } });
+    render(<Tab />);
+    await waitFor(() => expect(select()).toHaveTextContent("Raw gateway logs"));
+    choose(OFF);
+    await waitFor(() =>
+      expect(enqueueSnackbar.mock.calls).toEqual([
+        ["Not allowed", { variant: "error" }],
+      ]),
+    );
+    expect(get).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(select()).toHaveTextContent("Raw gateway logs"));
+    choose(OFF);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
   });
 
   it("saves once on a double click", async () => {

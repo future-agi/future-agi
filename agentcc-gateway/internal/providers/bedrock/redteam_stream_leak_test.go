@@ -124,5 +124,5 @@ func TestP1_3_BedrockInferenceProfileAbruptDisconnectZeroSlotLeak(t *testing.T) 
 	if err := p.acquireSemaphore(acqCtx); err != nil {
 		t.Fatalf("P1-3 regression: semaphore slot leaked after abrupt Bedrock disconnect: %v", err)
 	}
-	p.releaseSemaphore()
+	p.releaseSemaphore(acqCtx)
 }

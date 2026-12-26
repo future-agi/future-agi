@@ -122,7 +122,7 @@ import {
 } from "./pricingV2Catalog";
 import SingleSignOnNotice from "./SingleSignOnNotice";
 import YearlyChangeDialog from "./YearlyChangeDialog";
-import { yearlyChangeOffer } from "./yearlyChange";
+import { isPaidByTheYear, yearlyChangeOffer } from "./yearlyChange";
 
 function formatCompact(n) {
   if (n == null) return "—";
@@ -160,6 +160,16 @@ const CHARGED_ON_CONFIRM_IF_SAVED =
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
 const ADDON_CHARGE_ID = "addon-exact-charge";
+
+// The Dedicated Warm Pool is sold by the pack, and the page offers the first
+// pack or none. `expected_current` lets the server refuse when somebody else has
+// bought packs meanwhile, so that they are neither charged twice nor given back.
+const addAddonRequest = (key) =>
+  isWarmPoolAddonKey(key)
+    ? { addon: key, quantity: 1, expected_current: 0 }
+    : { plan: key };
+const removeAddonRequest = (key) =>
+  isWarmPoolAddonKey(key) ? { addon: key, target: 0 } : { plan: key };
 
 // The bank wants the customer to confirm the payment, so nothing has changed
 // yet. Sends them to the confirmation page, or passes on the server's message
@@ -438,7 +448,7 @@ function V2PlanCard({
         variant="outlined"
         fullWidth
         disabled={isWaiting}
-        onClick={() => onUpgrade(tier.key)}
+        onClick={() => onUpgrade(tier.key, { isLower })}
       >
         Switch to {name}
       </Button>
@@ -1264,17 +1274,24 @@ FeatureMatrix.propTypes = {
 
 // ── Main Page ──────────────────────────────────────────────────────────────
 
+// `interval` is the one whose amount the window shows; the switch behind it can
+// still move when the plan is read again.
+const NO_PLAN_CHANGE = {
+  open: false,
+  plan: null,
+  interval: null,
+  isLower: false,
+};
+
 export default function PricingPage() {
-  const [isAnnual, setIsAnnual] = useState(false);
+  // null until the person, or a purchase that is still going on, has chosen.
+  const [chosenAnnual, setChosenAnnual] = useState(null);
   const [addonDialog, setAddonDialog] = useState({
     open: false,
     plan: null,
     action: null,
   });
-  const [upgradeDialog, setUpgradeDialog] = useState({
-    open: false,
-    plan: null,
-  });
+  const [upgradeDialog, setUpgradeDialog] = useState(NO_PLAN_CHANGE);
   // The current plan while its change to yearly payment is being confirmed.
   const [yearlyDialog, setYearlyDialog] = useState(null);
   const [ratesDrawerOpen, setRatesDrawerOpen] = useState(false);
@@ -1316,7 +1333,7 @@ export default function PricingPage() {
     const kept = readPurchase();
     if (kept?.since) savePurchase({ ...kept, isSwitchedTo: isNowAnnual });
     else forgetPurchase();
-    setIsAnnual(isNowAnnual);
+    setChosenAnnual(isNowAnnual);
   };
 
   // The answer to a later change names its limit itself, so the second look for
@@ -1495,7 +1512,9 @@ export default function PricingPage() {
     };
 
     // Also after going back from the card page or the bank.
-    if (kept?.isSwitchedTo ?? kept?.interval === "annual") setIsAnnual(true);
+    if (kept?.interval || kept?.isSwitchedTo !== undefined) {
+      setChosenAnnual(kept.isSwitchedTo ?? kept.interval === "annual");
+    }
     if (upgrade === "success" && sessionId) {
       let isStillPending = false;
       let isAtTheBank = false;
@@ -1607,6 +1626,14 @@ export default function PricingPage() {
     errorHandled: true,
   });
 
+  // The Monthly / Annual switch only sets the interval of a plan change, so
+  // it sits with the plans and states the catalog's real yearly saving. It starts
+  // on what the organization pays now: the other prices are not the ones it has.
+  const annualSavings = annualPlanSavings(data?.pricing_v2);
+  const annualLabel = annualSavingsLabel(annualSavings);
+  const isAnnual =
+    chosenAnnual ?? (annualLabel !== null && isPaidByTheYear(data));
+
   const needsSpendLimitFallback = Boolean(
     addonDialog.open &&
       addonDialog.action === "add" &&
@@ -1661,7 +1688,7 @@ export default function PricingPage() {
         PLAN_ALIAS_MAP[String(plan || "").toLowerCase()] || plan || "team";
       const payload = {
         plan: normalizedPlan === "developer" ? "team" : normalizedPlan,
-        billing_interval: billingInterval || (isAnnual ? "annual" : "monthly"),
+        billing_interval: billingInterval,
       };
       const res = await axios
         .post(endpoints.settings.v2.upgradeToPayg, payload)
@@ -1730,7 +1757,7 @@ export default function PricingPage() {
     mutationFn: async ({ plan, agreed }) => {
       try {
         return await axios.post(endpoints.settings.v2.addAddon, {
-          plan,
+          ...addAddonRequest(plan),
           ...agreed,
         });
       } catch (err) {
@@ -1790,7 +1817,7 @@ export default function PricingPage() {
 
   const removeMutation = useMutation({
     mutationFn: (plan) =>
-      axios.post(endpoints.settings.v2.removeAddon, { plan }),
+      axios.post(endpoints.settings.v2.removeAddon, removeAddonRequest(plan)),
     meta: { errorHandled: true },
     onSuccess: (res, plan) => {
       const action = res?.data?.result?.action;
@@ -1868,7 +1895,7 @@ export default function PricingPage() {
     onSettled: readPlanAgain,
   });
 
-  const handleUpgrade = (plan) => {
+  const handleUpgrade = (plan, { isLower = false } = {}) => {
     // A contract plan has no self-serve price: send it to sales, never to a
     // $0 upgrade preview.
     if (isSalesOnlyPlan(findCatalogPlan(data?.pricing_v2, plan), plan)) {
@@ -1880,12 +1907,13 @@ export default function PricingPage() {
       fetchPlanPreview("developer", "monthly");
       return;
     }
-    setUpgradeDialog({ open: true, plan });
-    fetchPlanPreview(plan, isAnnual ? "annual" : "monthly");
+    const interval = isAnnual ? "annual" : "monthly";
+    setUpgradeDialog({ open: true, plan, interval, isLower });
+    fetchPlanPreview(plan, interval);
   };
 
   const closeUpgradeDialog = () => {
-    setUpgradeDialog({ open: false, plan: null });
+    setUpgradeDialog(NO_PLAN_CHANGE);
     setPreviewState({
       loading: false,
       data: null,
@@ -1906,7 +1934,7 @@ export default function PricingPage() {
     if (!canConfirmPreview) return;
     upgradeMutation.mutate({
       plan: upgradeDialog.plan,
-      billingInterval: isAnnual ? "annual" : "monthly",
+      billingInterval: upgradeDialog.interval,
     });
   };
 
@@ -2120,11 +2148,7 @@ export default function PricingPage() {
     });
   }
 
-  // The Monthly / Annual switch only sets the interval of a plan change, so
-  // it sits with the plans and states the catalog's real yearly saving.
   const catalogPlans = catalogPlansByKey(data?.pricing_v2);
-  const annualSavings = annualPlanSavings(data?.pricing_v2);
-  const annualLabel = annualSavingsLabel(annualSavings);
   const hasV2Tiers = tiers.some((t) => V2_PLAN_KEYS.includes(t?.key));
   const currentPlanRank = Number(catalogPlans[v2PlanKey]?.rank);
   // A V2 plan billed yearly shows its yearly price from the catalog; a
@@ -2818,18 +2842,24 @@ export default function PricingPage() {
       <CustomDialog
         open={upgradeDialog.open}
         onClose={closeUpgradeDialog}
-        title={`Upgrade to ${
+        title={`${upgradeDialog.isLower ? "Switch" : "Upgrade"} to ${
           previewState.data?.target_plan_display_name ||
           (upgradeDialog.plan === "payg"
             ? "Team"
             : upgradeDialog.plan || "Paid")
         }`}
-        actionButton="Confirm upgrade"
+        actionButton={
+          upgradeDialog.isLower ? "Confirm switch" : "Confirm upgrade"
+        }
         color="primary"
         onClickAction={handleUpgradeConfirm}
         isData={canConfirmPreview}
         loading={upgradeMutation.isPending || previewState.loading}
-        preTitleIcon="solar:arrow-up-linear"
+        preTitleIcon={
+          upgradeDialog.isLower
+            ? "solar:arrow-down-linear"
+            : "solar:arrow-up-linear"
+        }
       >
         <DialogContent sx={{ px: 0 }}>
           {previewState.loading ? (

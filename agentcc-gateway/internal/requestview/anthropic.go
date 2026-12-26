@@ -209,6 +209,7 @@ func (r *anthropicReader) block(m *message, raw json.RawMessage, at path) error 
 			r.d.skipMedia(raw)
 		}
 		m.addImage(url)
+		r.d.mediaText(m, o, at)
 	case "document":
 		return r.document(m, o, at)
 	case "search_result":

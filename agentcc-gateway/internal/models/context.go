@@ -91,6 +91,30 @@ type RequestV2 struct {
 	LogEvidence map[string]json.RawMessage
 }
 
+// EndedModel is what the client is told when Provider answers that the model is
+// gone. It is of the attempt that comes next, or runs: a finished one has it on its
+// error (APIError.ModelEnded).
+type EndedModel struct {
+	Provider, Reason string
+	// At is the model at the address and for the organization of the attempt, for the
+	// memory of answers that it is gone; "" when no vendor has given a day for it.
+	At string
+}
+
+// AutoTries is what an auto request may do beyond its fallback plan.
+type AutoTries struct {
+	// More is tried after the plan.
+	More []string
+	// PassOver reports whether an attempt may leave out a model for its provider's recent
+	// answer that it is gone: the request has others to try, and comes back to it at the
+	// end. nil never allows it.
+	PassOver func(*APIError) bool `json:"-"`
+	// PassedOver is set by an attempt that did, and cleared by the walk of the plan.
+	PassedOver bool
+	// Passed is every EndedModel.At left out once; it is asked the next time.
+	Passed map[string]bool
+}
+
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
@@ -126,6 +150,13 @@ type RequestContext struct {
 	// keeps RoutedModel: the org's upstream id for a model, or a managed
 	// model's upstream name, is never a booking name.
 	RoutedSent string
+
+	// Ended is set while the attempt's model is past the day that its vendor gave
+	// for its end, when the call is sent all the same.
+	Ended EndedModel
+
+	// Auto is an auto request's own.
+	Auto AutoTries
 
 	// RequestedModel retains the original routing key across access-group alias resolution.
 	RequestedModel string `json:"-"`
@@ -182,6 +213,8 @@ type RequestContext struct {
 
 	// Inspection is typed, request-local policy evidence, never caller metadata.
 	Inspection *InspectionState `json:"-"`
+	// asked is what the caller sent in fields of Request that the gateway writes.
+	asked askedFields
 
 	// GuardrailInspectionOnly marks a Request projection that is not the body
 	// forwarded by the selected route (native legacy completions). Keeping Request
@@ -602,6 +635,8 @@ func (rc *RequestContext) Release() {
 	rc.ResolvedModel = ""
 	rc.RoutedModel = ""
 	rc.RoutedSent = ""
+	rc.Ended = EndedModel{}
+	rc.Auto = AutoTries{}
 	rc.RequestedModel = ""
 	rc.ChatRoute = ""
 	rc.ServedPriceTable = nil
@@ -622,6 +657,7 @@ func (rc *RequestContext) Release() {
 	rc.SelectedGuardrailRequest = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
+	rc.asked = askedFields{}
 	rc.GuardrailInspectionOnly = false
 	rc.GuardrailInputUnsupported = ""
 	rc.GuardrailOutputUnsupported = ""
@@ -822,6 +858,8 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	cp.RoutedModel = rc.RoutedModel
 	cp.RoutedSent = rc.RoutedSent
 	cp.Provider = rc.Provider
+	cp.Ended = rc.Ended
+	cp.Auto.More = rc.Auto.More
 	if rc.Request != nil {
 		req := *rc.Request
 		cp.Request = &req
@@ -911,6 +949,60 @@ func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Lock()
 	rc.Timings[name] = d
 	rc.mu.Unlock()
+}
+
+// SetOutputLimits puts the output limits that the gateway sends for the caller
+// into rc.Request. A guardrail policy that has checked the request keeps its
+// decision (InspectionState.Amend).
+func (rc *RequestContext) SetOutputLimits(maxTokens, maxCompletionTokens *int) {
+	same := func(a, b *int) bool { return a == b || a != nil && b != nil && *a == *b }
+	req := rc.Request
+	if req == nil || same(req.MaxTokens, maxTokens) && same(req.MaxCompletionTokens, maxCompletionTokens) {
+		return
+	}
+	if !rc.asked.limits {
+		rc.asked.limits, rc.asked.maxTokens, rc.asked.maxCompletionTokens = true, req.MaxTokens, req.MaxCompletionTokens
+	}
+	rc.Inspection.Amend(InspectionInput, func() {
+		req.MaxTokens, req.MaxCompletionTokens = maxTokens, maxCompletionTokens
+	})
+}
+
+// askedFields is what the caller sent in the fields that the gateway writes over.
+type askedFields struct {
+	limits, named                  bool // written over
+	maxTokens, maxCompletionTokens *int
+	user                           string
+}
+
+// SetUpstreamUser puts the account's user name into req, which a call on the gateway's
+// own account carries in place of the caller's.
+func (rc *RequestContext) SetUpstreamUser(req *ChatCompletionRequest, user string) {
+	if !rc.asked.named {
+		rc.asked.named, rc.asked.user = true, req.User
+	}
+	req.User = user
+}
+
+// AsAsked runs check while rc.Request has the caller's own output limits and user, and
+// puts the gateway's back: a check that runs again reads what the caller sent.
+func (rc *RequestContext) AsAsked(check func()) {
+	req := rc.Request
+	if req == nil || !rc.asked.limits && !rc.asked.named {
+		check()
+		return
+	}
+	maxTokens, maxCompletionTokens, user := req.MaxTokens, req.MaxCompletionTokens, req.User
+	if rc.asked.limits {
+		req.MaxTokens, req.MaxCompletionTokens = rc.asked.maxTokens, rc.asked.maxCompletionTokens
+	}
+	if rc.asked.named {
+		req.User = rc.asked.user
+	}
+	check()
+	rc.Inspection.Amend(InspectionInput, func() {
+		req.MaxTokens, req.MaxCompletionTokens, req.User = maxTokens, maxCompletionTokens, user
+	})
 }
 
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.

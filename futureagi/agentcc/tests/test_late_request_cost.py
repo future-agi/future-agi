@@ -22,6 +22,7 @@ from agentcc.models import (
     AgentccOrgConfig,
     AgentccRequestLog,
     AgentccRequestMetricBucket,
+    AgentccSavedLogRetention,
     AgentccSpendLedger,
 )
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
@@ -241,6 +242,9 @@ def _entries_in(state, organization):
             is_active=True,
             privacy={"retention": {"request_log_days": 1}},
         )
+        AgentccSavedLogRetention.objects.create(
+            organization=organization, request_log_days=1
+        )
     request, late_cost = _entries(organization, started)
     if state in ("request saved", "off"):
         ingest_request_logs([request])
@@ -380,6 +384,9 @@ def test_the_spend_ledger_takes_the_cost_once(
         organization=organization,
         is_active=True,
         privacy={"retention": {"request_log_days": 1}},
+    )
+    AgentccSavedLogRetention.objects.create(
+        organization=organization, request_log_days=1
     )
     started = datetime.now(UTC) - timedelta(days=2)
     request, late_cost = _entries(organization, started)
