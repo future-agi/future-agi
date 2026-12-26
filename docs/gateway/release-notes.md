@@ -5281,16 +5281,18 @@ nothing.
   visible text, so it rises. A call that fails before that costs nothing, as before.
 - A token count that is written as `1200.0` or `"1200"` is read in every chat, completion
   and `/v1/responses` answer. A chat answer with such a count ended in a 502, and a
-  `/v1/responses` call on an organization's own provider key had no cost. A count that
-  cannot be read is estimated.
+  `/v1/responses` call on an organization's own provider key had no cost. On Future AGI
+  credits a count that cannot be read is estimated; on an own provider key that part is
+  recorded without a cost.
 
 Proof: `TestFailedStreamOnAnOwnKeyIsRecordedAtTheTokensItReports`,
 `TestAFailedAccountStreamTellsWhatItUsed`, `TestCountsInAnotherFormArePriced`.
 
 **Who notices:** organizations whose Gemini clients call OpenAI models with tools, or that
 use a connected subscription account, when a provider fails in the middle of an answer.
-Nothing is charged for either: the recorded cost shows the true use. **What to do:**
-nothing.
+Nothing is charged for either: the recorded cost shows the true use. A chat or Messages
+call on Future AGI credits whose provider writes counts such as `1200.0` is charged for its
+true use now; before, it was charged by an estimate. **What to do:** nothing.
 
 ### A charge on a prepaid key counts once
 
