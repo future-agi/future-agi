@@ -80,7 +80,7 @@ def is_instant_task(task_id) -> bool:
     return found
 
 
-def _lock_retained_run(task_id):
+def _lock_retained_run_row(task_id):
     from tracer.models.eval_task import EvalTask
     from tracer.models.instant_eval import InstantEvalRun
 
@@ -104,6 +104,10 @@ def _lock_retained_run(task_id):
     ):
         return None
     return run
+
+
+def _lock_retained_run(task_id) -> bool:
+    return _lock_retained_run_row(task_id) is not None
 
 
 def _bump_cancelled_version(run) -> None:
@@ -131,7 +135,7 @@ def record_answer(entry_id) -> int:
         task_id = _uuid(found[0]) if found and found[0] else None
         if not task_id or not found[1]:
             return 0
-        run = _lock_retained_run(task_id)
+        run = _lock_retained_run_row(task_id)
         if run is None:
             return 0
         cur.execute(
@@ -155,7 +159,7 @@ def record_answer(entry_id) -> int:
 @transaction.atomic
 def _copy(cur, task_id, entry_ids) -> int:
     """Copy the settled answers of these entries (one task's) onto its rows."""
-    run = _lock_retained_run(task_id)
+    run = _lock_retained_run_row(task_id)
     if run is None:
         return 0
     label, confidence = _label_sql()
