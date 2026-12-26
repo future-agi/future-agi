@@ -59,8 +59,9 @@ SESSIONS = "sessions"
 MERGE_HOPS = 10
 COVERAGE_DAYS = 7
 # The days whose readings say how a project reads (``mostly_read_by_model``):
-# what its pages open on.
+# what its pages open on, and as many readings as it takes to say it.
 MODE_DAYS = 7
+MODE_UNITS = 30
 COVERAGE_TTL_S = 600
 COVERAGE_KEPT_S = 3600
 OPEN_STATUSES = (TopicStatus.ACTIVE, TopicStatus.CANDIDATE)
@@ -789,19 +790,27 @@ def facts(
 
 def mostly_read_by_model(project) -> bool:
     """Whether most of what the project's pages show was read with the model:
-    of the readings of its last MODE_DAYS days, or of all where those hold
-    none. How the project reads (``TopicConfig.reading_mode``) follows it: the
-    pages of a project read in basic mode show errors in place of outcomes, so
-    a few units a failing model left to basic mode must not turn them all."""
+    of the readings of its last MODE_DAYS days, or of its newest MODE_UNITS
+    where those days hold fewer. How the project reads
+    (``TopicConfig.reading_mode``) follows it: the pages of a project read in
+    basic mode show errors in place of outcomes, so a few units a failing model
+    left to basic mode must not turn them all, after a quiet week either."""
     recent = timezone.now() - timedelta(days=MODE_DAYS)
-    for rows in (facts(project).filter(started_at__gte=recent), facts(project)):
-        counted = rows.order_by().aggregate(
+    counted = (
+        facts(project)
+        .filter(started_at__gte=recent)
+        .order_by()
+        .aggregate(
             every=Count("id"),
             basic=Count("id", filter=Q(reading_mode=ReadingMode.BASIC)),
         )
-        if counted["every"]:
-            return 2 * counted["basic"] < counted["every"]
-    return False
+    )
+    every, basic = counted["every"], counted["basic"]
+    if every < MODE_UNITS:
+        newest = facts(project).order_by("-started_at")
+        modes = list(newest.values_list("reading_mode", flat=True)[:MODE_UNITS])
+        every, basic = len(modes), modes.count(ReadingMode.BASIC)
+    return bool(2 * basic < every)
 
 
 def read_since(project, unit_ids, since: datetime) -> set[str]:

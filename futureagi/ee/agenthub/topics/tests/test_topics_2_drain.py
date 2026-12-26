@@ -584,6 +584,34 @@ def test_a_model_that_fails_for_a_moment_leaves_the_project_as_it_reads(
 
 
 @pytest.mark.django_db
+def test_a_few_basic_readings_after_a_quiet_week_leave_it_as_it_reads(
+    project, config, world
+):
+    """A week that holds a few units doesn't say how the project reads: its
+    newest 30 do, however old they are."""
+    drain.drain_units(
+        str(project.id), [f"m{i}" for i in range(1, 41)], reason="backfill"
+    )
+    TopicSessionFact.objects.filter(project=project).update(
+        started_at=world.now - timedelta(days=9)
+    )
+    world.fail = {f"s{i}" for i in range(1, 20)}
+
+    drain.drain_units(
+        str(project.id), [f"s{i}" for i in range(1, 9)], reason="backfill"
+    )
+    config.refresh_from_db()
+    assert _fact(project, "s8").reading_mode == "basic"
+    assert config.reading_mode == "model"
+
+    drain.drain_units(
+        str(project.id), [f"s{i}" for i in range(9, 16)], reason="backfill"
+    )
+    config.refresh_from_db()
+    assert config.reading_mode == "basic"
+
+
+@pytest.mark.django_db
 def test_a_success_resets_the_count_and_failed_units_wait(project, config, world):
     world.fail = {"s1", "s2", "s4", "s5"}
     result = drain.drain_units(
