@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
@@ -160,12 +161,16 @@ func MaxInFlightPerOrg(share, maxInFlight int, hardCap bool, exempt ...func(*htt
 // inFlightTenant is the tenant a request counts for, "" when nothing names one,
 // whether a hard cap applies to it, and whether it is the backend's own key.
 func inFlightTenant(r *http.Request) (key string, capped, backend bool) {
-	if id, ok := KeyIdentity(r.Context()); ok {
+	return inFlightTenantOf(r.Context())
+}
+
+func inFlightTenantOf(ctx context.Context) (key string, capped, backend bool) {
+	if id, ok := KeyIdentity(ctx); ok {
 		if key, capped, backend = tenantOfKey(id); key != "" {
 			return key, capped, backend
 		}
 	}
-	if c := GetLicenseClaims(r.Context()); c != nil {
+	if c := GetLicenseClaims(ctx); c != nil {
 		if c.CustomerID != "" {
 			return "customer:" + c.CustomerID, true, false
 		}

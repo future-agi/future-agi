@@ -190,6 +190,7 @@ func TestQuotaPlugin_NoPublishedLimitIsNoLimit(t *testing.T) {
 
 // fakeQuotaRedis answers the plugin's pipelined GETs from a map.
 type fakeQuotaRedis struct {
+	redis.Scripter
 	kv map[string]string
 }
 

@@ -136,8 +136,8 @@ type bodyRoomKey struct{}
 // RoomForEntries gets the room that the list entries of body need, which r carried
 // and which is in memory: a list of many short entries is a multiple of its text once
 // it is decoded. lists is the route of the API whose lists they are. The entries use
-// the plannedPerByte that the bytes of the body count for first, so a body of normal
-// texts needs no more. The room is part of what r holds, and waits as a body does.
+// the plannedPerByte that the bytes of the body count for first, so texts of normal
+// length need no more. The room is part of what r holds, and waits as a body does.
 // When it reports false, the request has its answer.
 func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks func() CallerChecks, body []byte) bool {
 	room, _ := r.Context().Value(bodyRoomKey{}).(*bodyRoom)
@@ -155,11 +155,17 @@ func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks
 		return true
 	}
 	if limit := room.tracker.mostOfOneRequest(); held+more > limit {
-		slog.WarnContext(r.Context(), "request body has too many list entries", "list", most.name, "entries", entries, "body_bytes", len(body), "expected_memory_bytes", memory, "limit_bytes", limit*plannedPerByte)
+		slog.WarnContext(r.Context(), "request body has too many list entries", "list", most.name, "entries", entries, "keys", count.keys, "body_bytes", len(body), "expected_memory_bytes", memory, "limit_bytes", limit*plannedPerByte)
 		message := "The request body has too many list entries"
-		if lists == batchRoute {
+		switch {
+		case lists == batchRoute:
 			message = tooManyEntriesOfBatch
-		} else if each > 0 {
+		case count.ofKeys() > memory/2:
+			message = "The request body has too many keys in its objects"
+		case each > 0 && count.keysOfLarge > 0:
+			// How many entries are possible depends on these keys too.
+			message = fmt.Sprintf("%s: %d in %q", message, entries, most.name)
+		case each > 0:
 			message = fmt.Sprintf("%s: %d in %q, and at most %d are possible", message, entries, most.name, limit*plannedPerByte/each)
 		}
 		writeGateError(w, r, errTooManyEntries(message))

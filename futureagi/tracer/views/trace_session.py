@@ -1843,15 +1843,16 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     row.pop("created_at", None)
 
         if not traces_data:
-            next_session_id, previous_session_id = get_session_navigation(
-                request,
-                project_id,
-                trace_session_id,
-                query_data,
-                deadline=read_deadline,
-            )
-            session_metadata["next_session_id"] = next_session_id
-            session_metadata["previous_session_id"] = previous_session_id
+            if page_number == 0:
+                next_session_id, previous_session_id = get_session_navigation(
+                    request,
+                    project_id,
+                    trace_session_id,
+                    query_data,
+                    deadline=read_deadline,
+                )
+                session_metadata["next_session_id"] = next_session_id
+                session_metadata["previous_session_id"] = previous_session_id
             return self._gm.success_response(
                 {
                     "session_metadata": session_metadata,
@@ -1983,15 +1984,16 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             result["evals_metrics"] = eval_metrics
             response.append(result)
 
-        next_session_id, previous_session_id = get_session_navigation(
-            request,
-            project_id,
-            trace_session_id,
-            query_data,
-            deadline=read_deadline,
-        )
-        session_metadata["next_session_id"] = next_session_id
-        session_metadata["previous_session_id"] = previous_session_id
+        if page_number == 0:
+            next_session_id, previous_session_id = get_session_navigation(
+                request,
+                project_id,
+                trace_session_id,
+                query_data,
+                deadline=read_deadline,
+            )
+            session_metadata["next_session_id"] = next_session_id
+            session_metadata["previous_session_id"] = previous_session_id
 
         return self._gm.success_response(
             {

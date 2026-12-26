@@ -3,6 +3,7 @@ package budget
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -49,7 +50,14 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 			// A provider can have a price for the name that is sent, and none for
 			// the one without its first part: openai/gpt-4o at a router. The first
 			// name with a price counts, also when it is 0: the model is free there.
-			for _, name := range []string{sent, model} {
+			names := []string{sent}
+			if model != sent {
+				names = append(names, model)
+			}
+			if trimmed := strings.TrimPrefix(sent, providerID+"/"); providerID != "" && trimmed != sent && trimmed != model {
+				names = append(names, trimmed)
+			}
+			for _, name := range names {
 				if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: name, FullOutput: true}); e.State == Estimated {
 					est, longPrompt = e.USD, e.LongPrompt
 					break

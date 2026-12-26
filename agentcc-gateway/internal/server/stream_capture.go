@@ -244,6 +244,14 @@ func (c *streamCapture) maxBytes() int {
 	return maxStreamCaptureBytes
 }
 
+// maxTools is how many calls the capture takes of an answer with one choice.
+func (c *streamCapture) maxTools() int {
+	if c.limit > 0 {
+		return maxHeldStreamTools
+	}
+	return maxStreamCaptureTools
+}
+
 func (c *streamCapture) holdAll() {
 	if c != nil {
 		c.limit = maxHeldStreamBytes

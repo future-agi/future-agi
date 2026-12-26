@@ -8,7 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tracer.models.bulk_export import BulkExportJob
 from tracer.serializers.bulk_export import (
@@ -76,6 +76,9 @@ class BulkExportCreateView(APIView):
             }
         )
 
+    # One-off exports read rows the caller can already view and record only the
+    # caller's own job, so workspace Viewers may start them.
+    @read_only_post
     @validated_request(
         request_serializer=BulkExportCreateSerializer,
         responses={202: BulkExportStatusSerializer, **ERROR_RESPONSES},

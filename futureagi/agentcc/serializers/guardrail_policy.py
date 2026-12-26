@@ -224,7 +224,10 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             {"checks": data.get("checks")}, path="checks"
         )
         # Read-only too: the rules and patterns with a mistake, and what comes of it.
-        data["guardrail_notes"] = guardrail_notes({"checks": data.get("checks")})
+        data["guardrail_notes"] = guardrail_notes(
+            {"checks": data.get("checks")},
+            on_a_key=data.get("scope") == AgentccGuardrailPolicy.SCOPE_KEY,
+        )
         if "checks" in data:
             data["checks"] = mask_policy_check_secrets(data["checks"])
         return data
@@ -361,9 +364,18 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         if not active or self._is_org_config_row():
             return
         section = {"checks": attrs["checks"]}
-        reason = guardrails_empty_pattern_error(section, "checks") or new_check_error(
-            section, self._organization(), "checks"
-        )
+        scope = attrs.get("scope", self.instance.scope if self.instance else None)
+        reason = guardrails_empty_pattern_error(section, "checks")
+        # A policy that the settings hold was judged with them, where it is known
+        # whether a push takes it along.
+        if not reason and not self.context.get("policy_in_settings"):
+            reason = new_check_error(
+                section,
+                self._organization(),
+                "checks",
+                on_a_key=scope == AgentccGuardrailPolicy.SCOPE_KEY,
+                was=self.instance.checks if self.instance else None,
+            )
         if reason:
             raise serializers.ValidationError({"checks": reason})
 

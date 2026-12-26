@@ -993,6 +993,25 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // In user mode there is no project context — observeId is null and all
   // grids/queries omit project_id so the backend scopes by org.
   const observeId = isUserMode ? null : routeObserveId;
+  // The view stays mounted when the project changes (header switch or
+  // Back/Forward). Start each project with none of the previous one's
+  // filters; its own stored filters are restored by the filtersStorageKey
+  // effect after this render commits.
+  const [filtersProjectId, setFiltersProjectId] = useState(observeId);
+  if (filtersProjectId !== observeId) {
+    setFiltersProjectId(observeId);
+    setExtraFiltersRaw([]);
+    setCompareExtraFiltersRaw([]);
+    setFilterChipsSaved(false);
+    setFilterTarget("primary");
+    setSkillLink({
+      source: null,
+      sort: null,
+      signature: null,
+      dateKey: null,
+      unreadable: false,
+    });
+  }
   const { mutate: addAnnotationValues } = useSpanAnnotationSave({
     projectId: observeId,
     onSaved: () => setOpenAnnotateDrawer(false),
@@ -3440,8 +3459,17 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     updateSavedView(
       { id: activeViewTabId, config },
       {
-        onSuccess: (response) =>
-          setActiveViewConfig(response?.data?.result?.config ?? config),
+        onSuccess: (response) => {
+          setFilterChipsSaved(true);
+          setActiveViewConfig(response?.data?.result?.config ?? config);
+          enqueueSnackbar("Filters saved", { variant: "success" });
+        },
+        onError: (err) => {
+          enqueueSnackbar(
+            getRequestErrorMessage(err, "Failed to save filters"),
+            { variant: "error" },
+          );
+        },
       },
     );
   }, [activeViewTabId, buildViewConfig, updateSavedView, setActiveViewConfig]);
@@ -4512,10 +4540,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             setIsPrimaryFilterOpen(true);
           }}
           onSave={() => {
-            setFilterChipsSaved(true);
             if (activeViewTabId) {
               saveFiltersToActiveView();
             } else {
+              setFilterChipsSaved(true);
               try {
                 filtersStorageKey &&
                   localStorage.setItem(
@@ -4534,8 +4562,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               } catch {
                 /* quota exceeded */
               }
+              enqueueSnackbar("Filters saved", { variant: "success" });
             }
-            enqueueSnackbar("Filters saved", { variant: "success" });
           }}
         />
       )}
@@ -4576,10 +4604,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             <Button
               size="small"
               onClick={() => {
-                setFilterChipsSaved(true);
                 if (activeViewTabId) {
                   saveFiltersToActiveView();
                 } else {
+                  setFilterChipsSaved(true);
                   try {
                     filtersStorageKey &&
                       localStorage.setItem(
@@ -4612,8 +4640,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   } catch {
                     /* quota exceeded */
                   }
+                  enqueueSnackbar("Filters saved", { variant: "success" });
                 }
-                enqueueSnackbar("Filters saved", { variant: "success" });
               }}
               sx={{
                 color: "text.link",

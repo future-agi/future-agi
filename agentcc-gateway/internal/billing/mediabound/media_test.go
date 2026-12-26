@@ -2,8 +2,12 @@ package mediabound
 
 import (
 	"encoding/json"
+	"slices"
+	"sort"
+	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -55,7 +59,11 @@ func TestImageSizeGoesByTheExactName(t *testing.T) {
 		"openai/gpt-4o": 1_445, "openai/gpt-4o-2024-11-20": 1_445, "openai/gpt-4o-mini": 48_169,
 		"openai/gpt-4o-mini-2024-07-18": 48_169, "openai/gpt-5.5:nitro": 12_001, "anthropic/claude-opus-4.6": 1_568,
 		"google/gemini-3.8-flash": 2_240, "anthropic/claude-fable-5.2": 4_784, "google/gemini-4-neon": 2_240,
-		"google/gemini-4-neon-fast": 0, "google/gemini-2.5-pro": 0, "openai/gpt-6-sol": 0, "openai/gpt-5.5-pro": 0, "someone/gpt-4o": 0, "": 0,
+		"openai/gpt-4-turbo": 1_445, "openai/gpt-4-turbo:batch": 1_445,
+		"mistralai/mistral-large-2512": 3_025, "mistralai/mistral-medium-3": 3_025,
+		"mistralai/mistral-small-3.2-24b-instruct": 3_025, "mistralai/ministral-8b-2512:batch": 3_025,
+		"mistralai/mistral-large-4-0": 0,
+		"google/gemini-4-neon-fast":   0, "google/gemini-2.5-pro": 0, "openai/gpt-6-sol": 0, "openai/gpt-5.5-pro": 0, "someone/gpt-4o": 0, "": 0,
 	} {
 		b, known := MediaBound(image, ModelRow{ID: id})
 		if b.Tokens != want || known != (want > 0) {
@@ -86,5 +94,37 @@ func TestPDFBound(t *testing.T) {
 		if got := PDFBound(tc.pages, tc.row); got != tc.want {
 			t.Errorf("%d pages on %+v: %+v, want %+v", tc.pages, tc.row, got, tc.want)
 		}
+	}
+}
+
+func TestBundledImageModelsWithoutBound(t *testing.T) {
+	bundled, _, err := catalog.BundledOpenRouter()
+	if err != nil {
+		t.Fatalf("BundledOpenRouter: %v", err)
+	}
+	image := partOf(t, `{"type":"image_url","image_url":{"url":"https://a.test/cat.png"}}`)
+	var total int
+	var missing []string
+	for _, m := range bundled {
+		if !slices.Contains(m.InputModalities, "image") {
+			continue
+		}
+		total++
+		if _, known := MediaBound(image, ModelRow{ID: m.ID}); !known {
+			missing = append(missing, m.ID)
+		}
+	}
+	if total == 0 {
+		t.Fatal("bundled OpenRouter catalog reported zero image-capable models")
+	}
+	for id, n := range imageTokens {
+		if n <= 0 {
+			t.Errorf("imageTokens[%q] = %d, want > 0", id, n)
+		}
+	}
+	sort.Strings(missing)
+	t.Logf("bundled image models: %d total, %d with known bound, %d without a row in imageTokens", total, total-len(missing), len(missing))
+	if len(missing) > 0 {
+		t.Logf("missing imageTokens rows:\n%s", strings.Join(missing, "\n"))
 	}
 }

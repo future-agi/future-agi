@@ -164,14 +164,11 @@ func (s *Server) getCallerBatchHandler(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, models.ErrBadRequest("invalid_request", "batch_id is required"))
 		return
 	}
-	b, err := s.batchProcessor.GetForKey(batchID, id)
+	b, err := s.batchProcessor.GetForKey(r.Context(), batchID, id)
 	if writeCallerBatchLookupError(w, err) {
 		return
 	}
-	resp := batchGetResponse(b)
-	resp["object"] = "batch"
-	resp["id"] = b.ID
-	writeBatchJSON(w, resp)
+	writeBatch(w, r, b, map[string]interface{}{"object": "batch", "id": b.ID}, writeCallerBatchLookupError)
 }
 
 func (s *Server) cancelCallerBatchHandler(w http.ResponseWriter, r *http.Request) {

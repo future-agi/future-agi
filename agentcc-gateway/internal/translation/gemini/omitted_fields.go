@@ -13,7 +13,7 @@ var omittedFields = struct{ request, config []string }{
 	request: []string{"labels", "service_tier", "cache_control", "model_armor_config", "output_config", "continuation_token"},
 	config: []string{
 		"thinking_config", "seed", "presence_penalty", "frequency_penalty", "response_logprobs", "logprobs",
-		"response_json_schema", "response_format", "media_resolution", "speech_config", "image_config",
+		"response_format", "media_resolution", "speech_config", "image_config",
 		"audio_timestamp", "audio_transcription_config", "translation_config", "enable_affective_dialog",
 		"enable_enhanced_civic_answers", "routing_config", "model_config",
 	},

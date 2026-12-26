@@ -778,7 +778,11 @@ def validate_inline_key_policies(
     policies = guardrails.get(field)
     if not isinstance(policies, list):
         return
-    context = {"organization": organization, "lookups": lookups}
+    context = {
+        "organization": organization,
+        "lookups": lookups,
+        "policy_in_settings": True,
+    }
     for index, policy in enumerate(policies):
         if isinstance(policy, dict):
             _validate_inline_key_policy(policy, f"guardrails.{field}[{index}]", context)
@@ -1053,7 +1057,9 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             data["guardrails"]
         )
         # Read-only too: the rules and patterns with a mistake, and what comes of it.
-        data["guardrail_notes"] = guardrail_notes(data["guardrails"])
+        data["guardrail_notes"] = guardrail_notes(
+            data["guardrails"], org_id=getattr(instance, "organization_id", None)
+        )
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])

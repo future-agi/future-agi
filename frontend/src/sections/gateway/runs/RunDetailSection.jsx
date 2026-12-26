@@ -30,6 +30,9 @@ import EventTime from "../components/EventTime";
 import { statusOf } from "../logs/logStatus";
 import { deniedToolOf } from "../logs/enforcement";
 import CostTotal from "../components/CostTotal";
+import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import RunGuardControl from "../mcp/calls/RunGuardControl";
+import { isRunId } from "../mcp/calls/runGuard";
 import {
   EMPTY,
   NO_PRICE,
@@ -53,6 +56,12 @@ const TONE_COLOR = {
   error: "status.danger.fg",
   neutral: "text.disabled",
 };
+
+// A run can be stopped as long as the backend finds a call of it: the last 7
+// days of the request logs (views/mcp_run_guard.py).
+const STOPPABLE_MS = 7 * 24 * 60 * 60 * 1000;
+const isStoppable = (run) =>
+  isRunId(run?.runId) && Date.now() - Date.parse(run.lastAt) < STOPPABLE_MS;
 
 const pct = (value, total) =>
   `${Math.min(100, Math.max(0, (value / total) * 100)).toFixed(2)}%`;
@@ -354,6 +363,7 @@ export default function RunDetailSection() {
   const { data: run, isLoading, error, refetch } = useRunSummary(runId);
   const [openLog, setOpenLog] = useState(null);
   const stacked = useCardLayout();
+  const { canEdit } = useGatewayAdmin();
 
   const isMissing = !isLoading && !error && !run;
   const logsHref = `${paths.dashboard.gateway.logs}?${new URLSearchParams({ run_id: runId }).toString()}`;
@@ -470,6 +480,10 @@ export default function RunDetailSection() {
               ]}
             />
           </Box>
+
+          {canEdit && isStoppable(run) && (
+            <RunGuardControl key={run.runId} runId={run.runId} />
+          )}
 
           {(run.parentRunId || run.rootRunId) && (
             <Stack direction="row" spacing={3} flexWrap="wrap" useFlexGap>

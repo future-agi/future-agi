@@ -40,7 +40,13 @@ import {
 import { GatewayIcon } from "../shell/gateway-icons";
 import { copyText } from "../models/copyText";
 import FeedbackWidget from "../guardrails/FeedbackWidget";
-import { EMPTY, NO_PRICE, isUnpriced } from "../utils/formatters";
+import {
+  EMPTY,
+  ESTIMATED_COST_HINT,
+  NO_PRICE,
+  isEstimatedCost,
+  isUnpriced,
+} from "../utils/formatters";
 import useRequestDetail from "./hooks/useRequestDetail";
 import {
   AutoRoutingSection,
@@ -1074,7 +1080,9 @@ const RequestDetailDrawer = ({
                     ? NO_PRICE
                     : noChargeComputed(log)
                       ? NO_CHARGE
-                      : undefined,
+                      : isEstimatedCost(log)
+                        ? ESTIMATED_COST_HINT
+                        : undefined,
                 },
                 {
                   key: "billing",

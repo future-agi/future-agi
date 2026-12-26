@@ -235,7 +235,8 @@ type AdminResource struct {
 
 // AdminPrompt is one item of GET /-/mcp/prompts?org_id=. Ref is what
 // POST /-/mcp/prompts/get takes to render this one, also when another server
-// lists a prompt of the same name.
+// lists a prompt of the same name. For an org that is served the operator's
+// registry it is the prompt's own name, which that registry does not know.
 type AdminPrompt struct {
 	Name        string           `json:"name"`
 	Ref         string           `json:"ref"`
@@ -270,11 +271,19 @@ func (s *Server) AdminPrompts(orgID string) ([]AdminPrompt, error) {
 		return nil, err
 	}
 	out := []AdminPrompt{}
+	times := map[string]int{}
+	for _, ps := range v.pool.Servers() {
+		for _, p := range ps.Prompts {
+			times[vserver.EncodePrefixed(ps.ID, p.Name)]++
+		}
+	}
 	for _, ps := range v.pool.Servers() {
 		for _, p := range ps.Prompts {
 			ref := p.Name
 			if v.vsNames {
-				ref = vserver.EncodePrefixed(ps.ID, p.Name)
+				if ref = vserver.EncodePrefixed(ps.ID, p.Name); times[ref] > 1 {
+					ref = exactRef(ps.ID, p.Name)
+				}
 			}
 			out = append(out, AdminPrompt{Name: p.Name, Ref: ref, Description: p.Description, Arguments: p.Arguments, ServerID: ps.ID})
 		}
@@ -411,7 +420,7 @@ func (s *Server) AdminTestTool(r *http.Request, orgID, vs, name string, args jso
 		return TestToolResult{}, err
 	}
 	skipped := TestToolResult{GuardrailPre: "skipped", GuardrailPost: "skipped"}
-	serverID, msg := s.resolvePoolTool(v.vsNames, servers, name)
+	item, msg := s.resolvePoolTool(v.vsNames, servers, name)
 	if msg != "" {
 		skipped.Error = msg
 		return skipped, nil
@@ -430,12 +439,13 @@ func (s *Server) AdminTestTool(r *http.Request, orgID, vs, name string, args jso
 	cc.VirtualServer = vs
 	cc.Tool.ExposedName = name
 	cc.Args = args
+	cc.legacy.listed = &item
 	if err := decodeArgs(args, &cc.legacy.arguments); err != nil {
 		skipped.Error = err.Error()
 		return skipped, nil
 	}
 	s.runChain(cc, toolsCallChain)
-	return s.testResult(cc, serverID), nil
+	return s.testResult(cc, item.server), nil
 }
 
 // withoutCredentials is the admin request as the chain sees it: the admin
@@ -457,24 +467,25 @@ func adminRequest(r *http.Request, vs string) *http.Request {
 	return r
 }
 
-// resolvePoolTool finds the server of an exposed name among servers; ""
-// and a message when no tool, or more than one, has that name.
-func (s *Server) resolvePoolTool(vsNames bool, servers []PoolServer, name string) (string, string) {
+// resolvePoolTool finds the tool of an exposed name among servers; a message
+// when no tool, or more than one, has that name.
+func (s *Server) resolvePoolTool(vsNames bool, servers []PoolServer, name string) (item listedItem, msg string) {
 	var found []string
 	for _, ps := range servers {
 		for _, tool := range ps.Tools {
 			if s.adminToolName(vsNames, ps.ID, tool.Name) == name {
 				found = append(found, ps.ID)
+				item = listedItem{server: ps.ID, name: tool.Name}
 			}
 		}
 	}
 	switch len(found) {
 	case 0:
-		return "", "tool not found: " + name
+		return listedItem{}, "tool not found: " + name
 	case 1:
-		return found[0], ""
+		return item, ""
 	}
-	return "", fmt.Sprintf("tool name %q is ambiguous: it names a tool of each of %s", name, strings.Join(found, ", "))
+	return listedItem{}, fmt.Sprintf("tool name %q is ambiguous: it names a tool of each of %s", name, strings.Join(found, ", "))
 }
 
 // testResult is the playground's view of a finished chain.

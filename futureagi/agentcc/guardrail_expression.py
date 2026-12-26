@@ -280,9 +280,9 @@ class _Reader:
                 )
             if sign == "matches" and right.kind == "text":
                 # Imported here: that module imports this one.
-                from agentcc.guardrail_config_validation import go_pattern_error
+                from agentcc.guardrail_patterns import pattern_mistake
 
-                if reason := go_pattern_error(right.text):
+                if reason := pattern_mistake(right.text):
                     self.mistake(at, f"{_place(at)}: {reason}")
                     sure = False
             left = _Value("truth", sure)

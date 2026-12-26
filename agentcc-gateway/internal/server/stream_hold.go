@@ -62,6 +62,13 @@ func (s *heldStream) failedWith(event []byte) {
 	}
 }
 
+// chargeFailure says in that event whether the settled call was charged. Safe on nil.
+func (s *heldStream) chargeFailure(rc *models.RequestContext) {
+	if s != nil && s.failure != nil {
+		s.failure = settledError(rc, s.failure)
+	}
+}
+
 // newHeldStream holds w's body, or returns nil when w cannot flush (the
 // handler then answers as it does for any stream on such a writer).
 func newHeldStream(w http.ResponseWriter) *heldStream {

@@ -4354,6 +4354,170 @@ class TestSkipItem:
         item.refresh_from_db()
         assert item.status == QueueItemStatus.PENDING.value
 
+    def test_skip_rejects_workspace_viewer_on_default_queue(
+        self, dataset_rows, organization, workspace
+    ):
+        """Workspace viewers cannot skip items on a default queue even with a row."""
+        from conftest import WorkspaceAwareAPIClient
+
+        dataset, rows = dataset_rows
+        viewer = _create_workspace_viewer_user(
+            organization, workspace, email_prefix="skip-default-viewer"
+        )
+        queue = AnnotationQueue.objects.create(
+            name="Default Viewer Skip Queue",
+            dataset=dataset,
+            is_default=True,
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            organization=organization,
+            workspace=workspace,
+        )
+        AnnotationQueueAnnotator.objects.update_or_create(
+            queue=queue,
+            user=viewer,
+            deleted=False,
+            defaults={
+                "role": AnnotatorRole.ANNOTATOR.value,
+                "roles": [AnnotatorRole.ANNOTATOR.value],
+            },
+        )
+        item = QueueItem.objects.create(
+            queue=queue,
+            source_type=QueueItemSourceType.DATASET_ROW.value,
+            dataset_row=rows[0],
+            organization=organization,
+            workspace=workspace,
+        )
+
+        viewer_client = WorkspaceAwareAPIClient()
+        viewer_client.force_authenticate(user=viewer)
+        viewer_client.set_workspace(workspace)
+
+        resp = viewer_client.post(skip_url(queue.id, item.id), format="json")
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        assert "write access to this workspace" in str(resp.data)
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.PENDING.value
+
+    def test_skip_rejects_workspace_viewer_without_row_on_default_queue(
+        self, dataset_rows, organization, workspace
+    ):
+        """Workspace viewers without a queue row cannot skip on a default queue."""
+        from conftest import WorkspaceAwareAPIClient
+
+        dataset, rows = dataset_rows
+        viewer = _create_workspace_viewer_user(
+            organization, workspace, email_prefix="skip-default-viewer-norow"
+        )
+        queue = AnnotationQueue.objects.create(
+            name="Default Viewer No-Row Skip Queue",
+            dataset=dataset,
+            is_default=True,
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            organization=organization,
+            workspace=workspace,
+        )
+        item = QueueItem.objects.create(
+            queue=queue,
+            source_type=QueueItemSourceType.DATASET_ROW.value,
+            dataset_row=rows[0],
+            organization=organization,
+            workspace=workspace,
+        )
+
+        viewer_client = WorkspaceAwareAPIClient()
+        viewer_client.force_authenticate(user=viewer)
+        viewer_client.set_workspace(workspace)
+
+        resp = viewer_client.post(skip_url(queue.id, item.id), format="json")
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.PENDING.value
+
+    def test_skip_allows_workspace_member_on_default_queue(
+        self, auth_client, dataset_rows, organization, workspace
+    ):
+        """Workspace writers may skip items on a default queue without a queue row."""
+        dataset, rows = dataset_rows
+        queue = AnnotationQueue.objects.create(
+            name="Default Writer Skip Queue",
+            dataset=dataset,
+            is_default=True,
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            organization=organization,
+            workspace=workspace,
+        )
+        item = QueueItem.objects.create(
+            queue=queue,
+            source_type=QueueItemSourceType.DATASET_ROW.value,
+            dataset_row=rows[0],
+            organization=organization,
+            workspace=workspace,
+        )
+
+        resp = auth_client.post(skip_url(queue.id, item.id), format="json")
+
+        assert resp.status_code == status.HTTP_200_OK
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.SKIPPED.value
+
+    def test_skip_allows_org_admin_on_workspace_less_default_queue(
+        self, auth_client, dataset_rows, organization
+    ):
+        """Org owners/admins can skip items on a workspace-less default queue."""
+        dataset, rows = dataset_rows
+        queue = AnnotationQueue.objects.create(
+            name="Default Workspace-Less Skip Queue",
+            dataset=dataset,
+            is_default=True,
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            organization=organization,
+            workspace=None,
+        )
+        item = QueueItem.objects.create(
+            queue=queue,
+            source_type=QueueItemSourceType.DATASET_ROW.value,
+            dataset_row=rows[0],
+            organization=organization,
+            workspace=None,
+        )
+
+        resp = auth_client.post(skip_url(queue.id, item.id), format="json")
+
+        assert resp.status_code == status.HTTP_200_OK
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.SKIPPED.value
+
+    def test_can_skip_on_default_queue_without_workspace(
+        self, dataset_rows, organization, workspace, user
+    ):
+        """Helper falls back to org-level access when no workspace resolves."""
+        from types import SimpleNamespace
+
+        from model_hub.views.annotation_queues import _can_skip_on_default_queue
+
+        dataset, _ = dataset_rows
+        queue = AnnotationQueue.objects.create(
+            name="Default Helper No-Workspace Queue",
+            dataset=dataset,
+            is_default=True,
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            organization=organization,
+            workspace=None,
+        )
+        viewer = _create_workspace_viewer_user(
+            organization, workspace, email_prefix="skip-helper-viewer"
+        )
+
+        assert _can_skip_on_default_queue(
+            queue, SimpleNamespace(user=user, workspace=None)
+        )
+        assert not _can_skip_on_default_queue(
+            queue, SimpleNamespace(user=viewer, workspace=None)
+        )
+
     def test_skip_rejects_items_waiting_for_review(self, auth_client, queue_with_items):
         queue_id, item_ids, _ = queue_with_items
         AnnotationQueue.objects.filter(pk=queue_id).update(requires_review=True)

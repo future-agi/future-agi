@@ -16,7 +16,11 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import Organization
-from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+from agentcc.models import (
+    AgentccOrgConfig,
+    AgentccRequestLog,
+    AgentccSavedLogRetention,
+)
 from agentcc.services import retention as gw_retention
 from ee.usage.models.retention_policy import OrganizationRetentionPolicy
 from ee.usage.models.usage import PlanEntitlement
@@ -86,6 +90,7 @@ def _enter_days(org: Organization, days: int) -> None:
         is_active=True,
         privacy={"retention": {"request_log_days": days}},
     )
+    AgentccSavedLogRetention.objects.create(organization=org, request_log_days=days)
 
 
 def _choose(org: Organization, mode: str) -> None:
@@ -248,8 +253,15 @@ class TestWithTheDeletionWorker:
         OrganizationRetentionPolicy.objects.create(
             organization=org, data_type="gateway_logs", retention_days=14
         )
-        with patch.object(rp, "resolve_org_plan_config", side_effect=RuntimeError):
-            assert _ages_left_after_the_night(org) == [2, 20, 400]
+        logs = _logs(org)
+        with (
+            patch.object(rp, "resolve_org_plan_config", side_effect=RuntimeError),
+            pytest.raises(gw_retention.RetentionPurgeError),
+        ):
+            gw_retention.purge_expired_request_logs()
+
+        kept = AgentccRequestLog._base_manager.filter(organization=org).count()
+        assert kept == len(logs)
 
     def test_a_window_that_was_shortened_counts_after_its_grace(self, org):
         OrganizationRetentionPolicy.objects.create(

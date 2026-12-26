@@ -75,6 +75,9 @@ const NO_ANSWER_MS = 8_000;
 /** Rows of the field; with more lines than that it scrolls. */
 const MAX_ROWS = 8;
 
+const UNREAD_LINE =
+  "The output of this line can't be read now. It may still run: it is in the list of commands below.";
+
 const LINE_COLOR = { stderr: "error.light", system: "grey.400" };
 
 /** One block of output. It is drawn again only when its text changes. */
@@ -101,6 +104,7 @@ TerminalLine.propTypes = {
 export default function InteractiveTerminal({
   sandbox,
   caps = null,
+  keeps = false,
   off = false,
   onUse,
 }) {
@@ -124,6 +128,8 @@ export default function InteractiveTerminal({
   const limit = limits ? picked ?? limits.default : null;
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
+  // The running command goes on without this page.
+  const [isKept, setIsKept] = useState(false);
   const [history, setHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [lines, setLines] = useState(() => [
@@ -170,7 +176,7 @@ export default function InteractiveTerminal({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  useBeforeUnload(running);
+  useBeforeUnload(running && !isKept);
 
   useEffect(
     () => () => {
@@ -349,8 +355,15 @@ export default function InteractiveTerminal({
           handle.close();
         },
       };
-      const silence = silenceWatch(() => run.giveUp("silent"), limit);
+      let goesOn = false;
+      const silence = silenceWatch(() => {
+        if (goesOn) {
+          handle.again();
+          silence.heard();
+        } else run.giveUp("silent");
+      }, limit);
       setRunning(true);
+      setIsKept(false);
       activeExecIdRef.current = null;
       stopWantedRef.current = false;
       silence.asked();
@@ -362,6 +375,7 @@ export default function InteractiveTerminal({
           ...(limit ? { timeoutSeconds: limit } : {}),
         },
         {
+          keep: keeps,
           onAlive: silence.alive,
           onEvent: (event) => {
             if (!event) return;
@@ -370,6 +384,9 @@ export default function InteractiveTerminal({
             const text = payload.data ?? payload.chunk;
             if (event.event === "started" && payload.execId) {
               activeExecIdRef.current = payload.execId;
+              goesOn = Boolean(payload.isKept);
+              setIsKept(goesOn);
+              if (goesOn) silence.kept();
               if (stopWantedRef.current) cancelRunning();
             } else if (event.event === "stdout" && typeof text === "string") {
               appendOutput("stdout", text);
@@ -391,7 +408,10 @@ export default function InteractiveTerminal({
         .then(async (result) => {
           // A connection that breaks after the end changes nothing.
           if (result?.ok === false && !exit) {
-            appendLine("stderr", sandboxErrorText(result));
+            appendLine(
+              "stderr",
+              result.isUnread ? UNREAD_LINE : sandboxErrorText(result),
+            );
             return;
           }
           if (!exit) {
@@ -450,6 +470,7 @@ export default function InteractiveTerminal({
       sandbox.id,
       caps,
       cwd,
+      keeps,
       limit,
       running,
       appendLine,
@@ -890,6 +911,8 @@ export default function InteractiveTerminal({
 InteractiveTerminal.propTypes = {
   sandbox: PropTypes.object.isRequired,
   caps: PropTypes.object,
+  /** Its lines go on without the page. */
+  keeps: PropTypes.bool,
   off: PropTypes.bool,
   onUse: PropTypes.func,
 };

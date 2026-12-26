@@ -242,14 +242,6 @@ func decodeRequests(body string) ([]*models.ChatCompletionRequest, error) {
 	return requests, nil
 }
 
-func decodeResult(body string) (*Result, error) {
-	var r Result
-	if err := json.Unmarshal([]byte(body), &r); err != nil {
-		return nil, errDecodeResult
-	}
-	return &r, nil
-}
-
 func (s *RedisStore) Create(ctx context.Context, m Meta, requests []*models.ChatCompletionRequest, maxAge time.Duration) error {
 	body, err := json.Marshal(requests)
 	if err != nil {
@@ -395,7 +387,7 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	if len(fields) == 0 {
 		return nil, ErrNotFound
 	}
-	m := &Meta{ID: id, Owner: fields["owner"], Status: fields["status"], CancelRequested: fields["cancel"] == "1", Accepted: fields["accepted"] == "1", RequestHash: fields["request_hash"], KeyID: fields["key_id"], CallerKind: fields["caller"], KeyPrint: fields["key_print"]}
+	m := &Meta{ID: id, Owner: fields["owner"], Status: fields["status"], CancelRequested: fields["cancel"] == "1", Accepted: fields["accepted"] == "1", RequestHash: fields["request_hash"], KeyID: fields["key_id"], CallerKind: fields["caller"], KeyPrint: fields["key_print"], Counts: listRowFromMetaFields(id, fields).Counts}
 	m.Total, _ = strconv.Atoi(fields["total"])
 	m.MaxConc, _ = strconv.Atoi(fields["max_conc"])
 	if ns, err := strconv.ParseInt(fields["created_ns"], 10, 64); err == nil {
@@ -408,29 +400,13 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	return m, nil
 }
 
-func (s *RedisStore) Results(ctx context.Context, id string) (map[int]*Result, error) {
-	var fields map[string]string
-	err := s.do("results", func(rdb redis.UniversalClient) error {
+func (s *RedisStore) Results(ctx context.Context, id string, from, total int) (results map[int][]byte, next int, err error) {
+	err = s.do("results", func(rdb redis.UniversalClient) error {
 		var err error
-		fields, err = rdb.HGetAll(ctx, s.key(id, "res")).Result()
+		results, next, err = ReadResults(ctx, rdb, s.key(id, "meta"), s.key(id, "res"), from, total)
 		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[int]*Result, len(fields))
-	for k, v := range fields {
-		idx, err := strconv.Atoi(k)
-		if err != nil {
-			continue
-		}
-		r, err := decodeResult(v)
-		if err != nil {
-			return nil, err
-		}
-		out[idx] = r
-	}
-	return out, nil
+	return results, next, err
 }
 
 func (s *RedisStore) Started(ctx context.Context, id string) (map[int]bool, error) {

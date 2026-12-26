@@ -357,7 +357,13 @@ func TestClaudeCodeRequestsToTheGatewaysOwnProviders(t *testing.T) {
 	serve := func(sent string, _ int, stream bool) (int, string) { return http.StatusOK, chainAnswer(sent, stream) }
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("mixed APIs/stream=%v", stream), func(t *testing.T) {
-			alpha, beta, other := startMessagesHost(t, serve), startMessagesHost(t, serve), startMessagesHost(t, serve)
+			alpha, beta := startMessagesHost(t, serve), startMessagesHost(t, serve)
+			other := startMessagesHost(t, func(_ string, _ int, stream bool) (int, string) {
+				if stream {
+					return http.StatusOK, chatStream
+				}
+				return http.StatusOK, chatAnswer
+			})
 			cfg := config.DefaultConfig()
 			var targets []config.RoutingTargetConfig
 			for id, host := range map[string]*messagesHost{"alpha": alpha, "beta": beta, "other": other} {
@@ -376,7 +382,7 @@ func TestClaudeCodeRequestsToTheGatewaysOwnProviders(t *testing.T) {
 			for call := 1; call <= 9; call++ {
 				if status, body := ask(t, gateway, "m", stream); status == http.StatusOK && body == chainAnswer("m", stream) {
 					passed++
-				} else if status != http.StatusNotImplemented && status != http.StatusBadRequest { // the route itself chose the other API: translated or refused, not this road
+				} else if translated := status == http.StatusOK && strings.Contains(body, `"text":"ok"`); !translated && status != http.StatusNotImplemented && status != http.StatusBadRequest { // the route itself chose the other API: translated or refused, not this road
 					t.Errorf("call %d -> %d %s", call, status, body)
 				}
 			}

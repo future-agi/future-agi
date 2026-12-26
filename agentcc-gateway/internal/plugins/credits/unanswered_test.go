@@ -114,3 +114,25 @@ func TestUnansweredFailoverIsChargedPerHop(t *testing.T) {
 		t.Errorf("spent %d, held %d, want %d and %d together", a.SpentMicros, a.HeldMicros, first.BilledCostMicros, in)
 	}
 }
+
+// What the caller is told of a call that was charged at its hold is what the ledger has.
+// The amount is not told as known when another attempt's charge is not.
+func TestWhatIsToldOfAChargeAtTheHold(t *testing.T) {
+	for _, otherUnknown := range []bool{false, true} {
+		g := newManagedGateway(t, 1_000_000)
+		rc := managedRequest("req-told", 100)
+		defer rc.Release()
+		if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+			t.Fatal(res.Error)
+		}
+		rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Outcome: models.OutcomeTimeout, ChargeUnknown: otherUnknown})
+		rc.AddAttempt(models.Attempt{Provider: rc.Provider, Model: rc.Request.Model, CredentialType: models.CredentialManaged, ChargeUnknown: true,
+			Outcome: models.OutcomeTimeout, DispatchedWithoutUsage: true, Pricing: models.NewAttemptPricing(&rc.Billing)})
+		rc.Billing.Charge = models.ChargeEvidence{Finalized: true}
+		g.plugin.ProcessResponse(context.Background(), rc)
+		want := models.ChargeEvidence{Finalized: true, Known: !otherUnknown, Billable: true, Micros: g.account(t).SpentMicros}
+		if rc.Billing.Charge != want || want.Micros == 0 {
+			t.Errorf("another attempt unknown %v: told %+v, want %+v", otherUnknown, rc.Billing.Charge, want)
+		}
+	}
+}
