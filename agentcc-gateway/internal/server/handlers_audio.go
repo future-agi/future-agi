@@ -153,7 +153,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	var audioData []byte
 	var contentType string
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		audioStream, ct, err := sp.CreateSpeech(ctx, rc.SpeechRequest)
+		audioStream, ct, err := createSpeech(ctx, rc, provider, sp)
 		if err != nil {
 			return err
 		}
@@ -431,6 +431,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		Temperature:            temperature,
 		TimestampGranularities: r.MultipartForm.Value["timestamp_granularities[]"],
 	}
+	req.Options, req.Stream = transcriptionOptions(r.MultipartForm.Value)
 
 	rc.Model = req.Model
 	rc.TranscriptionReq = &req
@@ -526,7 +527,14 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := tp.CreateTranscription(ctx, rc.TranscriptionReq)
+		asked := rc.TranscriptionReq
+		resp, err := sendWithOptions(rc, provider, asked.Options.Names(), nil, func(with bool) (*models.TranscriptionResponse, error) {
+			sent := *asked
+			if !with {
+				sent.Options = nil
+			}
+			return tp.CreateTranscription(ctx, &sent)
+		})
 		if err != nil {
 			return err
 		}
@@ -546,6 +554,13 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if rc.TranscriptionReq.Stream {
+		if events := transcriptEvents(rc.TranscriptionResp); events != nil {
+			h.setAgentccHeaders(w, rc)
+			writeMediaEvents(w, events)
+			return
+		}
+	}
 	h.writeTranscript(w, rc, rc.TranscriptionResp)
 }
 
@@ -651,6 +666,22 @@ func wavDurationSeconds(data []byte) (float64, bool) {
 	}
 
 	return float64(dataSize) / bytesPerSecond, true
+}
+
+// createSpeech makes the speech call of rc on provider, with its options (sendWithOptions).
+func createSpeech(ctx context.Context, rc *models.RequestContext, provider providers.Provider, sp providers.SpeechProvider) (io.ReadCloser, string, error) {
+	contentType, asked := "", rc.SpeechRequest
+	audio, err := sendWithOptions(rc, provider, asked.Options.Names(), nil, func(with bool) (io.ReadCloser, error) {
+		sent := *asked
+		if !with {
+			sent.Options = nil
+		}
+		var audio io.ReadCloser
+		var err error
+		audio, contentType, err = sp.CreateSpeech(ctx, &sent)
+		return audio, err
+	})
+	return audio, contentType, err
 }
 
 // StreamSpeech handles POST /v1/audio/speech/stream.
@@ -794,7 +825,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	var contentType string
 	if err := h.processInputInspection(ctx, rc, "audio.speech.stream", func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
-		audioStream, contentType, callErr = sp.CreateSpeech(ctx, rc.SpeechRequest)
+		audioStream, contentType, callErr = createSpeech(ctx, rc, provider, sp)
 		return callErr
 	}); err != nil {
 		models.WriteErrorFromError(w, err)

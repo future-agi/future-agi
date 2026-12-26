@@ -142,7 +142,14 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := ip.CreateImage(ctx, rc.ImageRequest)
+		asked := rc.ImageRequest
+		resp, err := sendWithOptions(rc, provider, asked.Options.Names(), asked.LeftOut, func(with bool) (*models.ImageResponse, error) {
+			sent := *asked
+			if !with {
+				sent.Options = nil
+			}
+			return ip.CreateImage(ctx, &sent)
+		})
 		if err != nil {
 			return err
 		}
@@ -165,6 +172,10 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.setAgentccHeaders(w, rc)
+	if rc.ImageRequest.Stream {
+		writeMediaEvents(w, imageEvents(rc.ImageResponse))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(rc.ImageResponse)

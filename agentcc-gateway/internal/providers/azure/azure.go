@@ -436,6 +436,10 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	return &result, nil
 }
 
+// TakesMediaOptions reports that the provider speaks the API of picture and sound calls
+// itself, so it takes their options that the gateway does not know.
+func (p *Provider) TakesMediaOptions() bool { return true }
+
 // CreateImage sends an image generation request to Azure OpenAI (DALL-E).
 func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*models.ImageResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
@@ -595,6 +599,11 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	for _, granularity := range req.TimestampGranularities {
 		writer.WriteField("timestamp_granularities[]", granularity)
+	}
+	for _, name := range req.Options.Names() {
+		for _, value := range req.Options[name] {
+			writer.WriteField(name, value)
+		}
 	}
 
 	if err := writer.Close(); err != nil {

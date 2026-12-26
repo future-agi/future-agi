@@ -7,6 +7,37 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Options of picture and sound calls reach the provider
+
+- `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/speech/stream` and
+  `/v1/audio/transcriptions` send the fields that the gateway does not know to a
+  provider of the OpenAI format, as the caller sent them: `background`,
+  `output_format`, `moderation`, `instructions`, `chunking_strategy`,
+  `known_speaker_names[]`, `include[]` and others. Before, they were left out
+  without a word.
+- **No call that was answered before is refused for them.** When the provider refuses
+  the request with 400 or 422, it is asked once more without the options.
+- They stay out on Future AGI credits and for a provider of another API, such as
+  Gemini or Deepgram. Whenever an option was left out, the response header
+  `x-agentcc-translation-drops` names it.
+- Guardrails read the texts in these options too, such as `instructions`, and rewrite
+  them where the provider reads them. A sound given as a data URL is not read.
+- A picture or a transcript with `stream: true` is answered with the events of the API
+  (`image_generation.completed`, `transcript.text.delta`, `transcript.text.done`, and
+  `transcript.text.segment` for a transcript with speakers), made when the whole answer
+  is there. Before, the answer was one JSON object, which the client libraries read as
+  a stream without events. Pictures on the way (`partial_images`) are left out, and a
+  transcript as text, `srt` or `vtt` is answered as before.
+
+Proof: `TestMediaOptionsReachTheProvider`, `TestAMediaCallIsNotRefusedForItsOptions`,
+`TestAMediaCallThatAsksForAStreamGetsEvents`, `TestMediaOptionsStayOutWhereTheyCannotGo`,
+`TestChecksReadTheTextsOfMediaOptions`.
+
+**Who notices:** programs that send such options: they work now, and an option can
+change what the provider charges on the organization's own key. **What to do:** a
+program that sends `stream: true` and reads the answer as one JSON object leaves
+`stream` out.
+
 ### A changed gateway key takes effect on every gateway
 
 - Where several gateways, or one with Redis, serve an install, a gateway leaves a copy

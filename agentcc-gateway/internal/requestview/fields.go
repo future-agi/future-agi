@@ -180,14 +180,14 @@ func Embedding(req *models.EmbeddingRequest) *Fields {
 // Image is an image generation request: its prompt.
 func Image(req *models.ImageRequest) *Fields {
 	return NewFields(req.Model, func() ([]Field, string) {
-		return []Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, ""
+		return append([]Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, mediaOptionFields(req.Options)...), ""
 	})
 }
 
-// Speech is a text-to-speech request: the input it speaks.
+// Speech is a text-to-speech request: the input it speaks, and its options.
 func Speech(req *models.SpeechRequest) *Fields {
 	return NewFields(req.Model, func() ([]Field, string) {
-		return []Field{{At: "input", Text: req.Input, Set: func(s string) { req.Input = s }}}, ""
+		return append([]Field{{At: "input", Text: req.Input, Set: func(s string) { req.Input = s }}}, mediaOptionFields(req.Options)...), ""
 	})
 }
 
@@ -199,7 +199,7 @@ const audioUnread = "its audio file is not text the checks can read"
 // audio file is not, so the request is never read whole.
 func Transcription(req *models.TranscriptionRequest) *Fields {
 	return NewFields(req.Model, func() ([]Field, string) {
-		return []Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, audioUnread
+		return append([]Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, formOptionFields(req.Options)...), audioUnread
 	})
 }
 
