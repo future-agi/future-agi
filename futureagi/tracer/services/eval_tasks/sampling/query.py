@@ -133,15 +133,20 @@ class SamplingQuery:
             )
         if self._span_attrs is not None and item.get("source", "span") == "span":
             return self._span_attrs.resolve(item["key"])
-        key = self.bind(item["key"])
         if item.get("source", "span") == "span":
+            key = self.bind(item["key"])
             exists = f"(mapContains(s.attrs_string, {key}) OR mapContains(s.attrs_number, {key}) OR mapContains(s.attrs_bool, {key}) OR JSONHas(toJSONString(s.attributes_extra), {key}))"
             value = f"multiIf(mapContains(s.attrs_string, {key}), s.attrs_string[{key}], mapContains(s.attrs_number, {key}), toString(s.attrs_number[{key}]), mapContains(s.attrs_bool, {key}), if(s.attrs_bool[{key}], 'true', 'false'), JSON_VALUE(toJSONString(s.attributes_extra), {self._json_path(item['key'])}))"
         else:
             column = "resource_attrs" if item["source"] == "resource" else "metadata"
-            exists = f"JSONHas(toJSONString(s.{column}), {key})"
+            # ClickHouse typed JSON columns split dotted keys (e.g.
+            # "service.name") into nested objects when serialized by
+            # toJSONString(), so traverse each dot-separated segment.
+            parts = item["key"].split(".")
+            key_args = ", ".join(self.bind(part) for part in parts)
+            exists = f"JSONHas(toJSONString(s.{column}), {key_args})"
             value = (
-                f"JSON_VALUE(toJSONString(s.{column}), {self._json_path(item['key'])})"
+                f"JSON_VALUE(toJSONString(s.{column}), {self._json_path_parts(parts)})"
             )
         return exists, value
 
@@ -149,6 +154,11 @@ class SamplingQuery:
         import json
 
         return self.bind("$." + json.dumps(key))
+
+    def _json_path_parts(self, parts: list[str]) -> str:
+        import json
+
+        return self.bind("$." + ".".join(json.dumps(part) for part in parts))
 
     def predicate(self, item: dict) -> str:
         exists, value = self.attribute(item)
