@@ -63,7 +63,7 @@ func TestEveryReaderOfAnAnswerCountsIt(t *testing.T) {
 				if !ok || fn.Body == nil {
 					continue
 				}
-				if calls(fn.Body, "answer.Read") || calls(fn.Body, "answer.Decode") || calls(fn.Body, "answer.Check") {
+				if calls(fn.Body, "answer.Read") || calls(fn.Body, "answer.Decode") || calls(fn.Body, "answer.DecodeInTurn") || calls(fn.Body, "answer.Check") {
 					read++
 				}
 				text := "" // the variable that has the answer

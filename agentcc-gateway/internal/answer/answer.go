@@ -4,6 +4,7 @@
 package answer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -75,6 +76,29 @@ func Decode(r io.Reader, max int64, v any) error {
 		return ErrTooLarge
 	}
 	return err
+}
+
+// DecodeInTurn reads the whole response from r up to max bytes without holding
+// a turn (nor pre-allocating for an announced Content-Length), then counts and
+// decodes the first JSON value into v inside the turn of ctx. It fails with
+// ErrTooLarge when r has more than max bytes, and with ErrTooManyEntries.
+func DecodeInTurn(ctx context.Context, r io.Reader, max int64, v any) error {
+	data, err := io.ReadAll(io.LimitReader(r, max+1))
+	if int64(len(data)) > max {
+		return ErrTooLarge
+	}
+	if err != nil {
+		return err
+	}
+	var decodeErr error
+	InTurn(ctx, len(data), func() {
+		if _, tooMany := (&scan{}).Write(data); tooMany != nil {
+			decodeErr = tooMany
+			return
+		}
+		decodeErr = json.NewDecoder(bytes.NewReader(data)).Decode(v)
+	})
+	return decodeErr
 }
 
 // Small reports that a text of n bytes is too short to need MaxMemory.
