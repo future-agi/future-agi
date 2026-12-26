@@ -332,8 +332,11 @@ test(
         expect(dist.n).toBe(2);
         expect(dist.mean).toBe(55);
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-          '55 on average on a scale of 0 to 100, from 2 scores',
+          `${suffix}-quality: 55 on average`,
         );
+        await expect(
+          page.getByText(/From 2 answers on 2 traces\. On a scale of 0 to 100\./),
+        ).toBeVisible();
         await expect(page.getByText('No scores in this project yet')).toHaveCount(0);
         await expect(page.getByText('Annotation scores could not be loaded')).toHaveCount(0);
         await expect(
