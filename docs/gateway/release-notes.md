@@ -1771,6 +1771,24 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
+### Large answers of MCP tools and A2A agents take turns too
+
+- Large answers of MCP tools and A2A agents take turns too, as large answers of providers
+  do (see the next section). Small answers do not wait.
+- The gateway holds no turn while it waits for a tool, an agent or the caller. It refuses
+  no answer because of a turn.
+- The lease of a stored task is renewed until its text is made.
+
+**Who notices:** callers that get many large answers at the same moment can wait longer for
+some of them. **What to do:** nothing.
+
+Proof: `TestTheStepsOfALargeToolAnswer`, `TestLargeToolAnswersWaitForTheirTurn`,
+`TestNoPlaceIsHeldWhileAToolCallWaits`,
+`TestAToolAnswerIsChargedWhenItsCallerLeavesTheLine`,
+`TestASmallToolAnswerPassesALargeOneThatWaits`,
+`TestATaskThatRunsOnTakesTheTurnsOfItsRequest`,
+`TestTheResultInARecordAndATraceTakesTurns`, `TestALeaseIsRenewedWhileItsTaskWaits`.
+
 ### Large answers take turns
 
 - The gateway decodes large answers one after another, as many at once as it has

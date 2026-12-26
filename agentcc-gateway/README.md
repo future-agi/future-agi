@@ -1330,6 +1330,7 @@ To decode, check and encode a large answer is work for the CPU too. The gateway 
 - Bodies and answers of an organization count together, and organizations take turns. Within one organization, the oldest gets about three quarters of the work. The rest goes to a request body that has waited for half of its time, and then to the smallest.
 - The gateway gives the turn back while it waits for a guardrail, for the provider or for the caller that reads the answer.
 - Streamed answers do not wait.
+- Large answers of MCP tools and A2A agents take turns too, also when one comes or goes as an event of a stream.
 
 ### CAT-2 catalogue activation
 

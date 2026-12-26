@@ -1890,3 +1890,102 @@ class TestTraceAnnotationAPI:
         assert len(anns) == 1
         assert anns[0]["id"] == str(score_a.id)
         assert anns[0]["annotation_value"] == 7
+
+    def test_get_annotation_values_reads_own_span_answers_from_postgres(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        saved = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 5},
+                "notes": "Fresh note",
+            },
+            format="json",
+        )
+        assert saved.status_code == status.HTTP_200_OK, saved.data
+
+        stale_ch = [
+            {
+                "id": "stale",
+                "annotation_label_id": str(label.id),
+                "annotation_label_name": label.name,
+                "annotation_value": 1,
+                "annotator": user.email,
+                "annotator_id": str(user.id),
+                "updated_at": None,
+                "annotation_type": label.type,
+                "settings": label.settings,
+            }
+        ]
+        with mock.patch(
+            "tracer.views.annotation.TraceAnnotationView."
+            "_get_annotations_from_clickhouse",
+            return_value=stale_ch,
+        ) as ch_mock:
+            response = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": json.dumps([str(user.id)]),
+                    "exclude_annotators": "[]",
+                },
+            )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        ch_mock.assert_not_called()
+        anns = response.data["result"]["annotations"]
+        assert len(anns) == 1
+        assert anns[0]["annotation_value"] == 5
+
+    def test_get_annotation_values_keeps_clickhouse_for_other_annotators_and_traces(
+        self, auth_client, user, organization, workspace
+    ):
+        import json
+
+        span, label, _, _ = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        ch_rows = [
+            {
+                "id": "ch-row",
+                "annotation_label_id": str(label.id),
+                "annotation_label_name": label.name,
+                "annotation_value": 4,
+                "annotator": user.email,
+                "annotator_id": str(user.id),
+                "updated_at": None,
+                "annotation_type": label.type,
+                "settings": label.settings,
+            }
+        ]
+        with mock.patch(
+            "tracer.views.annotation.TraceAnnotationView."
+            "_get_annotations_from_clickhouse",
+            return_value=ch_rows,
+        ) as ch_mock:
+            other_resp = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "observation_span_id": span.id,
+                    "annotators": json.dumps([str(uuid.uuid4())]),
+                    "exclude_annotators": "[]",
+                },
+            )
+            assert other_resp.status_code == status.HTTP_200_OK
+            assert ch_mock.call_count == 1
+
+            trace_resp = auth_client.get(
+                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+                {
+                    "trace_id": str(span.trace_id),
+                    "annotators": json.dumps([str(user.id)]),
+                    "exclude_annotators": "[]",
+                },
+            )
+            assert trace_resp.status_code == status.HTTP_200_OK
+            assert ch_mock.call_count == 2

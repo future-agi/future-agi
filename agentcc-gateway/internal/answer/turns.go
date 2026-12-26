@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 )
 
-// smallText is the size up to which the work on an answer never waits for its turn.
-const smallText = 64 << 10
+// SmallText is the size up to which the work on an answer never waits for its turn.
+const SmallText = 64 << 10
 
 type turnsKey struct{}
 
@@ -48,7 +48,7 @@ func InTurn(ctx context.Context, size int, work func()) {
 	for seen := t.size.Load(); int64(size) > seen && !t.size.CompareAndSwap(seen, int64(size)); seen = t.size.Load() {
 	}
 	size = int(t.size.Load())
-	if size <= smallText {
+	if size <= SmallText {
 		work()
 		return
 	}
