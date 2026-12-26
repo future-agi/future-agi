@@ -67,7 +67,7 @@ func initCredits(d *wiringDeps) error {
 		plugin.SetNoFiles(h.ManagedNoFiles)
 		h.SetBilling(plugin)
 		plugin.StartSettlementReplay(d.ctx)
-		if d.redis != nil { // without it no stream waits for its cost
+		if d.redis != nil && len(d.catalogSources) > 0 { // else no stream waits for its cost
 			plugin.SetLateCosts(lateCosts(d))
 			plugin.StartLateCosts(d.ctx)
 		}

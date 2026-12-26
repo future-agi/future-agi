@@ -3,9 +3,11 @@ package finalcost
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -289,6 +291,104 @@ func TestFullQueueBelowTheProvidersLimit(t *testing.T) {
 			})
 		})
 	}
+}
+
+// counting is a queue that counts its claims and fails them while down.
+type counting struct {
+	queue
+	down   atomic.Bool
+	claims atomic.Int64
+}
+
+func (c *counting) Claim(ctx context.Context, now, leaseEnd time.Time) (*Claim, error) {
+	c.claims.Add(1)
+	if c.down.Load() {
+		return nil, errors.New("redis: connection refused")
+	}
+	return c.queue.Claim(ctx, now, leaseEnd)
+}
+
+// lines counts what a log handler writes.
+type lines struct{ atomic.Int64 }
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.Add(1)
+	return len(p), nil
+}
+
+// A gateway with nothing to do asks the store about once a second, whatever MaxLookups
+// is. While the store is away it asks as often and logs that once a minute.
+func TestIdleWorkerIsQuiet(t *testing.T) {
+	for name, down := range map[string]bool{"idle": false, "the store is away": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var warnings lines
+				previous := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(&warnings, &slog.HandlerOptions{Level: slog.LevelWarn})))
+				defer slog.SetDefault(previous)
+				store := &counting{}
+				store.down.Store(down)
+				ctx, stop := context.WithTimeout(t.Context(), 5*time.Minute-time.Second)
+				defer stop()
+				w := &Worker{Store: store, MaxLookups: 16, Lookups: []time.Duration{time.Second}}
+				var running sync.WaitGroup
+				running.Go(func() { w.Run(ctx) })
+				time.Sleep(5 * time.Second)
+				first := warnings.Load()
+				running.Wait()
+				all, want, wantAll := warnings.Load(), int64(0), int64(0)
+				if down {
+					want, wantAll = 1, 5
+				}
+				if first != want || all > wantAll || all < wantAll-1 {
+					t.Errorf("%d warnings in 5 seconds and %d in 5 minutes, want %d and about %d", first, all, want, wantAll)
+				}
+				if n := store.claims.Load(); n < 200 || n > 450 {
+					t.Errorf("%d claims in 5 minutes, want about 300", n)
+				}
+			})
+		})
+	}
+}
+
+// With many calls due, MaxLookups of them are worked on at the same time and none is
+// claimed that has to wait for a place. A gateway that stops claims no more.
+func TestWorkerClaimsOnlyForAFreePlace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const places = 16
+		ctx, stop := context.WithCancel(t.Context())
+		store := &counting{queue: queue{calls: map[string]*Claim{}, due: map[string]time.Time{}}}
+		for i := range 200 {
+			_ = store.Save(ctx, Record{HoldID: strconv.Itoa(i), EndedAt: time.Now()}, time.Now(), Limits{})
+		}
+		var asked atomic.Int64
+		w := &Worker{
+			Store: store, MaxLookups: places, Lookups: []time.Duration{time.Minute},
+			Cost: func(context.Context, Record) (int64, error) {
+				asked.Add(1)
+				time.Sleep(5 * time.Second)
+				return 90, nil
+			},
+			AtCost: func(_ Record, micros int64) billing.Settlement { return billing.Settlement{BilledMicros: micros} },
+			Settle: func(context.Context, Record) error { return nil },
+		}
+		var running sync.WaitGroup
+		running.Go(func() { w.Run(ctx) })
+		for round := range int64(3) {
+			time.Sleep(4 * time.Second)
+			synctest.Wait()
+			if a, c := asked.Load(), store.claims.Load(); a != (round+1)*places || c != a {
+				t.Errorf("round %d: %d calls claimed and %d asked for, want %d", round, c, a, (round+1)*places)
+			}
+			time.Sleep(time.Second + time.Millisecond)
+		}
+		before := store.claims.Load()
+		stop()
+		running.Wait()
+		if got := store.claims.Load(); got != before {
+			t.Errorf("%d claims after the stop", got-before)
+		}
+	})
 }
 
 // One replica is told to wait. The others wait too, whatever

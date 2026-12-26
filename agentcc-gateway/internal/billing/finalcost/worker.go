@@ -47,44 +47,78 @@ type Worker struct {
 
 	Now func() time.Time // nil is time.Now
 
-	pace pacer
+	pace        pacer
+	claimWarned time.Time // when a failed claim was last logged
 }
 
-// Run works until ctx ends.
+// Run works until ctx ends. One loop claims for all places, so that an idle gateway asks
+// the store about once in idlePause. It claims only for a free place, because the lease
+// starts at the claim.
 func (w *Worker) Run(ctx context.Context) {
+	places := make(chan struct{}, w.MaxLookups)
 	var running sync.WaitGroup
-	for range w.MaxLookups {
-		running.Go(func() {
-			for ctx.Err() == nil {
-				if w.Step(ctx) {
-					continue
-				}
-				select {
-				case <-ctx.Done():
-				// Not a fixed time: a replica would then find the same call first, again
-				// and again, though only another one can read it.
-				case <-time.After(idlePause/2 + rand.N(idlePause)):
-				}
+	defer running.Wait()
+	for {
+		places <- struct{}{}
+		if ctx.Err() != nil {
+			return
+		}
+		c, more := w.claim(ctx)
+		if c == nil {
+			<-places
+			if !more {
+				pause(ctx)
 			}
+			continue
+		}
+		running.Go(func() {
+			if !w.work(ctx, c) {
+				pause(ctx)
+			}
+			<-places
 		})
 	}
-	running.Wait()
+}
+
+// pause waits for idlePause on average. Not a fixed time: a replica would then find the
+// same call first, again and again, though only another one can read it.
+func pause(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(idlePause/2 + rand.N(idlePause)):
+	}
 }
 
 // Step works on one call that is due. It reports whether to go on with the next at once.
+// It must not run at the same time as another Step or Run.
 func (w *Worker) Step(ctx context.Context) bool {
+	c, more := w.claim(ctx)
+	if c == nil {
+		return more
+	}
+	return w.work(ctx, c)
+}
+
+// claim takes one call that is due, nil when there is none. more is whether to claim
+// again at once.
+func (w *Worker) claim(ctx context.Context) (c *Claim, more bool) {
 	now := w.now()
 	c, err := w.Store.Claim(ctx, now, now.Add(lease))
+	if err == nil {
+		return c, false
+	}
 	if errors.Is(err, ErrNotReadable) {
-		return true
+		return nil, true
 	}
-	if err != nil {
+	if now.Sub(w.claimWarned) >= time.Minute {
+		w.claimWarned = now
 		slog.Warn("final cost: could not take a call that waits", "error", err)
-		return false
 	}
-	if c == nil {
-		return false
-	}
+	return nil, false
+}
+
+// work works on c. It reports whether to go on with the next call at once.
+func (w *Worker) work(ctx context.Context, c *Claim) bool {
 	more, err := w.advance(ctx, c)
 	if err != nil && !errors.Is(err, ErrLost) {
 		slog.Warn("final cost: a call is tried again when its lease ends",
