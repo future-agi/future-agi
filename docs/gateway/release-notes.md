@@ -24,6 +24,8 @@ no test is not listed here as a feature.
 - A policy that is only watched runs its checks for the second model too, also for a
   request with routing fields for OpenRouter. Before, such a request was reported as
   if the policy had been triggered.
+- For a second model, a check with an expression on `request.max_tokens` or
+  `request.user` reads what the caller sent, as for the first one.
 - Any other change after the check is checked again before the call. A change that
   comes while the call is under way still holds the answer back. Such a call is not
   charged now.

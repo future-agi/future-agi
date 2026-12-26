@@ -104,10 +104,14 @@ func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.Requ
 	if rc.Request != nil && (hasPassThrough(&rc.Routing) || rc.Billing.UpstreamUser != "") {
 		openai.ClearRouting(rc.Request, rc.Billing.UpstreamUser != "")
 	}
-	if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
-		rc.Inspection.Complete(models.InspectionInput, request)
-	}
-	return h.engine.AdmitSelectedRequest(ctx, rc)
+	var refusal *models.APIError
+	rc.AsAsked(func() {
+		if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
+			rc.Inspection.Complete(models.InspectionInput, request)
+		}
+		refusal = h.engine.AdmitSelectedRequest(ctx, rc)
+	})
+	return refusal
 }
 
 // uncheckedInputRefusal refuses an attempt on p that would send something else than
