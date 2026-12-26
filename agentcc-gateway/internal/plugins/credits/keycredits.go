@@ -640,7 +640,7 @@ func (p *Plugin) SeedKeyBalances() {
 			state.owedSeedMicros = micros
 			state.mu.Unlock()
 			slog.Warn("prepaid key: Redis did not answer at the start; key will be seeded when Redis answers",
-				"key_id", key.ID, "balance_usd", auth.MicrosToUSD(micros))
+				"key_id", key.ID, "configured_balance_usd", auth.MicrosToUSD(micros))
 		}
 	}
 	if seeded > 0 {
