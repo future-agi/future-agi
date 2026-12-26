@@ -69,7 +69,12 @@ def _setup_queue_and_span(*, annotations_required: int, requires_review: bool):
         type=AnnotationTypeChoices.NUMERIC.value,
         organization=org,
         workspace=ws,
-        settings={"min": 0, "max": 10},
+        settings={
+            "min": 0,
+            "max": 10,
+            "step_size": 1,
+            "display_type": "slider",
+        },
     )
     queue = AnnotationQueue.objects.create(
         name=f"Queue {suffix}",
@@ -85,11 +90,13 @@ def _setup_queue_and_span(*, annotations_required: int, requires_review: bool):
         queue=queue, label=label, order=0, required=True
     )
     for member in (user1, user2):
-        AnnotationQueueAnnotator.objects.create(
+        AnnotationQueueAnnotator.objects.get_or_create(
             queue=queue,
             user=member,
-            role=AnnotatorRole.ANNOTATOR.value,
-            roles=[AnnotatorRole.ANNOTATOR.value],
+            defaults={
+                "role": AnnotatorRole.ANNOTATOR.value,
+                "roles": [AnnotatorRole.ANNOTATOR.value],
+            },
         )
     item = QueueItem.objects.create(
         queue=queue,
