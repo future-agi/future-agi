@@ -148,6 +148,9 @@ FALLBACK_HOLD_ESTIMATE = Decimal("0.05")
 SETTLE_ATTEMPTS = 3
 MANAGED_CALL_ATTEMPTS = 3
 MAX_BACKOFF_SECONDS = 10
+# Marks a call sent again after a wait for held credit in the request log, where
+# one call counts as one used request.
+CREDIT_REPEAT_TAG = "credit-repeat"
 METER_SUSPEND_SECONDS = 120
 ORG_REFUSAL_MEMO_SECONDS = 30
 RECONCILE_TTL = timedelta(hours=24)
@@ -2496,12 +2499,12 @@ class ManagedCall:
             or "malformed" in self._gateway_dispatch_attestations
         )
 
-    def begin_gateway_retry(self) -> None:
-        """Start the one permitted same-key send without borrowing a refusal.
+    def begin_gateway_retry(self, *, key_released: bool = False) -> None:
+        """Start a permitted same-key send without borrowing a refusal.
 
-        The transport validates the 409, wait, key and access before this fence.
-        Recheck sticky evidence here too, after any backoff, before resetting
-        only attempt-local negative evidence and response identity.
+        The transport validates the refusal, wait, key and access before this
+        fence. Recheck sticky evidence here too, after any backoff, before
+        resetting only attempt-local negative evidence and response identity.
         """
         if (
             self.gateway_retry_sent
@@ -2520,7 +2523,8 @@ class ManagedCall:
         # cannot claim zero charge or pin its request ID as the execution ID.
         self.gateway_request_id = None
         self.gateway_request_id_header_seen = False
-        self.gateway_retry_sent = True
+        # After a released key nothing ran, so the next send is as good as a first.
+        self.gateway_retry_sent = not key_released
 
     def observe(
         self, *, value_info: Any = None, response: Any = None, cost: Any = None

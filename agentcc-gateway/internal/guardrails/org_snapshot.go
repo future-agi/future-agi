@@ -556,7 +556,10 @@ func (p *GuardrailPlugin) buildDynamicCheck(orgID, name string, cfg map[string]i
 // unbuiltOrgCheck stands in for a check whose factory failed, in a first
 // snapshot that has no published revision to fall back to. It fails as an
 // unavailable check, so the org's fail_open setting decides the request.
-type unbuiltOrgCheck struct{ name string }
+type unbuiltOrgCheck struct {
+	redactStandIn
+	name string
+}
 
 func (c unbuiltOrgCheck) Name() string { return c.name }
 func (c unbuiltOrgCheck) Stage() Stage { return StagePre }

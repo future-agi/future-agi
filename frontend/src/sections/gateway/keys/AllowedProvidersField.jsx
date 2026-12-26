@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Autocomplete, Chip, TextField } from "@mui/material";
 
+import { addTypedOnBlur } from "../components/addTypedOnBlur";
 import { useKeyProviderOptions } from "./hooks/useKeyProviderOptions";
 import { LABEL_ABOVE_STYLE } from "./labelAbove";
 
@@ -17,25 +18,26 @@ const AllowedProvidersField = ({
   disabled = false,
 }) => {
   const { options, labelFor } = useKeyProviderOptions(gatewayId);
+  const change = (next) =>
+    onChange(
+      Array.from(
+        new Set(next.map((item) => String(item).trim()).filter(Boolean)),
+      ),
+    );
   return (
     <Autocomplete
       multiple
       freeSolo
       disabled={disabled}
       readOnly={disabled}
-      autoSelect
+      disableCloseOnSelect
       clearOnBlur
       size="small"
       options={options}
       getOptionLabel={labelFor}
       value={value}
-      onChange={(_, next) =>
-        onChange(
-          Array.from(
-            new Set(next.map((item) => String(item).trim()).filter(Boolean)),
-          ),
-        )
-      }
+      onChange={(_, next) => change(next)}
+      onBlur={addTypedOnBlur((typed) => change([...value, typed]))}
       renderTags={(tags, getTagProps) =>
         tags.map((option, index) => (
           <Chip

@@ -17,10 +17,12 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 import DeployIcon from "../components/DeployIcon";
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import { DEFAULT_TRACING, tracesProjectOf } from "../lib/scalingTracing";
+import { switchoverWords } from "../lib/switchover";
 import ExistingVariables from "./ExistingVariables";
 import SecretsField from "./SecretsField";
 import TracingField from "./TracingField";
 import ValueField from "./ValueField";
+import { NO_STUDIO_PAGE } from "../lib/reach";
 
 const SECRETS_HINT =
   "Picked by name from this workspace's vault and injected when the revision starts. Values are never shown here or stored with the deployment.";
@@ -191,9 +193,15 @@ export default function SettingsStep({
   checks,
   plan,
   replicaLimit,
+  limitedBy,
+  replicaFiles,
+  tracesSent,
+  studioPage,
+  hostOnly = false,
   grandfatheredMaxReplicas,
   nameLocked,
   existing,
+  switchover,
   lookup = READY,
   onChange,
 }) {
@@ -204,7 +212,9 @@ export default function SettingsStep({
   const handleScalingChange = (scaling) => {
     if (value.studio && (scaling?.minReplicas ?? 0) < 1) {
       setStudioNote(
-        "The Studio page was turned off: it needs a replica that stays on, and with scale to zero none does. Turn it on again to keep one.",
+        studioPage === false
+          ? ""
+          : "The Studio page was turned off: it needs a replica that stays on, and with scale to zero none does. Turn it on again to keep one.",
       );
       set({ scaling, studio: false });
       return;
@@ -233,6 +243,14 @@ export default function SettingsStep({
     set({ studio: checked });
   };
 
+  const nextRevision = existing ? existing.revisionCount + 1 : 1;
+  // The list does not say how a new revision takes over, only the deployment's
+  // own detail does. Until that is read nothing is promised or announced.
+  const callersNotice = switchover
+    ? switchoverWords(switchover.mode, nextRevision) ||
+      switchoverSentence(noDowntime && !switchover.briefGap, nextRevision)
+    : "";
+
   const layout = {
     display: "flex",
     flexDirection: "column",
@@ -244,7 +262,7 @@ export default function SettingsStep({
       label="Name"
       hint={
         existing
-          ? `Deploys revision ${existing.revisionCount + 1} of ${existing.name}. ${switchoverSentence(noDowntime, existing.revisionCount + 1)}`
+          ? `Deploys revision ${nextRevision} of ${existing.name}. ${callersNotice}`.trim()
           : "Lowercase letters, digits and dashes. Deploying again under the same name adds a revision."
       }
     >
@@ -306,7 +324,10 @@ export default function SettingsStep({
         value={value.scaling || undefined}
         plan={plan}
         limit={replicaLimit}
+        limitedBy={limitedBy}
         grandfatheredMaxReplicas={grandfatheredMaxReplicas}
+        replicaFiles={replicaFiles}
+        hostOnly={hostOnly}
         problems={checks.scalingProblems}
         onChange={handleScalingChange}
       />
@@ -315,6 +336,8 @@ export default function SettingsStep({
         projectName={
           value.base?.observe?.projectName || tracesProjectOf(value.name)
         }
+        sent={tracesSent}
+        savedOn={value.base?.observe?.enabled === true}
         onChange={(tracing) => set({ tracing })}
       />
       {value.name && value.tracingLeftOut && (
@@ -323,45 +346,48 @@ export default function SettingsStep({
           apply to {value.name}; make it here if you want it.
         </Alert>
       )}
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-        <FormControlLabel
-          control={
-            <Switch
-              checked={value.studio}
-              onChange={(e) => handleStudioToggle(e.target.checked)}
-              inputProps={{ "aria-label": "Serve the Studio page" }}
-            />
-          }
-          label={
-            <Box>
-              <Typography typography="s1" fontWeight="fontWeightMedium">
-                Serve the Studio page
-              </Typography>
-              <Typography typography="s2" color="text.secondary">
-                A page at the deployment&apos;s address where you can run its
-                entries. It asks for the access token, and it needs a replica
-                that stays on.
-              </Typography>
-            </Box>
-          }
-          sx={{
-            alignItems: "flex-start",
-            m: 0,
-            gap: 1,
-            "& .MuiSwitch-root": { mt: -0.5 },
-          }}
-        />
-        {studioNote && (
-          <Alert severity="info" data-testid="studio-min-replicas-note">
-            {studioNote}
-          </Alert>
-        )}
-        {checks.studioError && (
-          <Alert severity="error" data-testid="studio-scaling-error">
-            {checks.studioError}
-          </Alert>
-        )}
-      </Box>
+      {/* Offered only where somebody can open it, or where it is on already. */}
+      {(studioPage !== false || value.studio) && (
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={value.studio}
+                onChange={(e) => handleStudioToggle(e.target.checked)}
+                inputProps={{ "aria-label": "Serve the Studio page" }}
+              />
+            }
+            label={
+              <Box>
+                <Typography typography="s1" fontWeight="fontWeightMedium">
+                  Serve the Studio page
+                </Typography>
+                <Typography typography="s2" color="text.secondary">
+                  {studioPage === false
+                    ? NO_STUDIO_PAGE
+                    : "A page at the deployment's address where you can run its entries. It asks for the access token, and it needs a replica that stays on."}
+                </Typography>
+              </Box>
+            }
+            sx={{
+              alignItems: "flex-start",
+              m: 0,
+              gap: 1,
+              "& .MuiSwitch-root": { mt: -0.5 },
+            }}
+          />
+          {studioNote && (
+            <Alert severity="info" data-testid="studio-min-replicas-note">
+              {studioNote}
+            </Alert>
+          )}
+          {checks.studioError && (
+            <Alert severity="error" data-testid="studio-scaling-error">
+              {checks.studioError}
+            </Alert>
+          )}
+        </Box>
+      )}
     </Box>
   );
 }
@@ -385,9 +411,24 @@ SettingsStep.propTypes = {
   plan: PropTypes.string,
   /** What the server allows (lib/useDeploymentLimits.js). */
   replicaLimit: PropTypes.number,
+  /** Whose limit that is, "server" or "plan", when the server says so. */
+  limitedBy: PropTypes.string,
+  /** What the server says about files (lib/replicaFiles.js). */
+  replicaFiles: PropTypes.object,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** The deployment that gets a new version has no public address. */
+  /** False where nobody can open the Studio page of a deployment. */
+  studioPage: PropTypes.bool,
+  hostOnly: PropTypes.bool,
   grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,
+  /** How a new revision of it takes over (lib/redeploy.js); absent until it is read. */
+  switchover: PropTypes.shape({
+    mode: PropTypes.string.isRequired,
+    briefGap: PropTypes.bool,
+  }),
   lookup: NameNotice.propTypes.lookup,
   onChange: PropTypes.func.isRequired,
 };

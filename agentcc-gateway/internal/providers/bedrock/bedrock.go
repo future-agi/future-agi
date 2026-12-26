@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -78,6 +79,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the id every call sends Bedrock for model
 // (providers.UpstreamModelNamer).
 func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
@@ -94,8 +98,8 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
@@ -106,7 +110,7 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 	if err != nil {
 		return nil, err
 	}
-	converse := isInferenceProfile(resolveModelName(req.Model))
+	converse := usesConverse(askedModelID(req.Model))
 	prepared, err := common.PrepareDirectToolPolicy(normalized, common.ToolPolicySupport{
 		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true,
 	})
@@ -139,14 +143,15 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
-	modelID := resolveModelName(req.Model)
-	if isInferenceProfile(modelID) {
+	modelID := askedModelID(req.Model)
+	if usesConverse(modelID) {
 		return p.chatCompletionConverse(ctx, req)
 	}
 
 	br, _ := translateRequest(req)
+	models.LeaveOut(ctx, req, br.leftOut...)
 
 	body, err := json.Marshal(br)
 	if err != nil {
@@ -176,7 +181,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock: reading response")
 	}
@@ -186,7 +191,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var br2 bedrockResponse
-	if err := json.Unmarshal(respBody, &br2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &br2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock: parsing response: %v", err))
 	}
 
@@ -217,10 +222,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
-		modelID := resolveModelName(req.Model)
-		if isInferenceProfile(modelID) {
+		modelID := askedModelID(req.Model)
+		if usesConverse(modelID) {
 			ch, er := p.streamChatCompletionConverse(ctx, req)
 			for {
 				select {
@@ -254,6 +259,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		br, _ := translateRequest(req)
+		models.LeaveOut(ctx, req, br.leftOut...)
 
 		body, err := json.Marshal(br)
 		if err != nil {
@@ -298,6 +304,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
 		state := newBedrockStreamState(modelID, p.errorSecrets()...)
 
@@ -320,6 +327,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			chunk, done, err := state.parseStreamPayload(msg)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				slog.Warn("bedrock: error parsing stream event",
 					"error", models.RedactForContext(ctx, err.Error(), p.logSecrets()...),

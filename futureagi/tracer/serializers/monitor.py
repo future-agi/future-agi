@@ -554,7 +554,48 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         if "filters" in validated_data and filters:
             validated_data["filters"] = self.validate_filters(filters)
 
+        self._require_token_for_new_dynatrace_url(validated_data)
+
         return validated_data
+
+    def _require_token_for_new_dynatrace_url(self, validated_data) -> None:
+        """A new Dynatrace URL needs the API token typed again.
+
+        The saved token belongs to the environment it was entered for, so an
+        update that moves it to another URL must carry a plain token.
+        """
+        if self.instance is None or "dynatrace_environment_url" not in validated_data:
+            return
+        stored = getattr(self.instance, "dynatrace_api_token", None)
+        if not stored:
+            return
+
+        def norm(url) -> str:
+            return (url or "").strip().rstrip("/")
+
+        new_url = norm(validated_data["dynatrace_environment_url"])
+        if not new_url or new_url == norm(self.instance.dynatrace_environment_url):
+            return
+        if not validated_data.get("dynatrace_api_token", stored):
+            return  # the token is being cleared
+        raw_data = getattr(self, "initial_data", None)
+        raw = None
+        if isinstance(raw_data, dict):
+            raw = raw_data.get("dynatrace_api_token")
+        if (
+            isinstance(raw, str)
+            and raw.strip()
+            and raw.strip() != mask_delivery_credential(stored)
+        ):
+            return  # a token typed for the new URL
+        raise serializers.ValidationError(
+            {
+                "dynatrace_api_token": (
+                    "Enter the API token again when you change the Dynatrace "
+                    "environment URL."
+                )
+            }
+        )
 
 
 class UserAlertMonitorBulkSelectionFilterSerializer(serializers.Serializer):

@@ -13,7 +13,13 @@ import {
 import PropTypes from "prop-types";
 import React from "react";
 import { ClosableDialog } from "src/components/custom-dialog";
+import { useGatewayCreditSummary } from "src/sections/settings/BillingV2/gateway-credits/api";
+import { formatBalance } from "src/sections/settings/BillingV2/gateway-credits/format";
 import { fCurrency } from "src/utils/format-number";
+
+// Without a preview nobody knows here which kind of plan it is.
+const HOW_PLANS_END =
+  "The day your plan ends can't be shown here. Team, Business and the older add-ons stay active until the paid period ends. The older Pay-as-you-go plan ends at once.";
 
 const ConfirmDowngrade = ({
   open,
@@ -26,6 +32,7 @@ const ConfirmDowngrade = ({
   previewUnavailable = false,
 }) => {
   const targetLabel = preview?.target_plan_display_name || "Developer";
+  const { data: credits } = useGatewayCreditSummary({ enabled: Boolean(open) });
   const removedAddons = Array.isArray(preview?.removed_addons)
     ? preview.removed_addons
     : [];
@@ -53,9 +60,7 @@ const ConfirmDowngrade = ({
           padding: 2,
         }}
       >
-        <Typography variant="h6">
-          Switch to {targetLabel} plan?
-        </Typography>
+        <Typography variant="h6">Switch to {targetLabel} plan?</Typography>
       </DialogTitle>
 
       <DialogContent id="confirm-dialog-description">
@@ -82,6 +87,8 @@ const ConfirmDowngrade = ({
                 {fCurrency(preview.estimated_charge_today_usd ?? 0)}
               </Typography>
             </Stack>
+            {/* Developer has no next charge, only a day on which the paid
+                plan ends. */}
             {effectiveDate && (
               <Stack
                 direction="row"
@@ -89,16 +96,31 @@ const ConfirmDowngrade = ({
                 alignItems="baseline"
               >
                 <Typography variant="caption" color="text.secondary">
-                  Next charge date
+                  {preview.next_renewal_date
+                    ? "Next charge date"
+                    : "Current plan ends"}
                 </Typography>
                 <Typography variant="caption" fontWeight={600}>
-                  {effectiveDate} ({fCurrency(preview.recurring_usd ?? 0)}/mo)
+                  {preview.next_renewal_date
+                    ? `${preview.next_renewal_date} (${fCurrency(preview.recurring_usd ?? 0)}/mo)`
+                    : effectiveDate}
                 </Typography>
               </Stack>
             )}
             {preview.proration_note && (
               <Typography variant="caption" color="text.secondary">
                 {preview.proration_note}
+              </Typography>
+            )}
+            {/* Credits belong to the organization, not to the plan. The usage
+                of the running month is still paid from them. */}
+            {Number(credits?.available_usd) > 0 && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                data-testid="downgrade-credits-kept"
+              >
+                {`Credits left today: ${formatBalance(credits.available_usd)}. Usage until your plan ends can still use them. What is left then stays yours on ${targetLabel}.`}
               </Typography>
             )}
             {removedAddons.length > 0 && (
@@ -145,14 +167,11 @@ const ConfirmDowngrade = ({
           </Alert>
         ) : previewUnavailable ? (
           <Alert severity="info" data-testid="downgrade-preview-fallback">
-            Your paid subscription and ineligible add-ons will end at the close
-            of the current billing period. The exact amount, including any
-            proration, is confirmed by Stripe.
+            {HOW_PLANS_END}
           </Alert>
         ) : (
           <Typography variant="body2" color="text.secondary">
-            {previewError ||
-              "Your paid subscription and ineligible add-ons will end at the close of the current billing period."}
+            {HOW_PLANS_END}
           </Typography>
         )}
       </DialogContent>

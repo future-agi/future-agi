@@ -40,7 +40,9 @@ import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { replayBlockProps } from "src/utils/replay-block";
 import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
+import BillingDetails from "./BillingDetails";
 import BudgetManager from "./BudgetManager";
+import ContractPriceNote from "./ContractPriceNote";
 import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
@@ -49,6 +51,8 @@ import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
 import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
+import { useInvoiceHistory } from "./useInvoiceHistory";
+import KeptDataNotMeasured from "../UsageSummaryV2/KeptDataNotMeasured";
 
 // Status badge colors
 const STATUS_CONFIG = {
@@ -83,8 +87,8 @@ const STATUS_CONFIG = {
 const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
 
 // A payment stays "paid" when it is given back, in whole or in part, and when
-// the bank questioned it. How a dispute ended is not in the list, so the words
-// hold for one that is over too.
+// the bank questioned it. The list does not say how a dispute stands, so the
+// words hold for an open one and for one that is over.
 function invoiceStatus(inv) {
   const refund =
     inv.amount_refunded > 0 &&
@@ -92,10 +96,12 @@ function invoiceStatus(inv) {
   if (inv.disputed) {
     return {
       ...STATUS_CONFIG.open,
-      label: refund ? `${refund}, was disputed` : "Was disputed",
+      label: refund ? `${refund}, dispute raised` : "Dispute raised",
     };
   }
-  if (refund) return { ...STATUS_CONFIG.draft, label: refund };
+  if (refund) {
+    return { color: "default", icon: "solar:undo-left-linear", label: refund };
+  }
   return STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
 }
 
@@ -241,6 +247,15 @@ function CurrentPeriodSummary({ data }) {
               {planPrice}
             </Typography>
           )}
+          {data.plan_renews_on && (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              data-testid="billing-plan-renews"
+            >
+              Renews {data.plan_renews_on}
+            </Typography>
+          )}
         </Box>
         <Box textAlign="right">
           <Typography variant="caption" color="text.secondary">
@@ -249,6 +264,7 @@ function CurrentPeriodSummary({ data }) {
           <Typography variant="h4" fontWeight={600}>
             {fCurrency(data.total || 0)}
           </Typography>
+          <ContractPriceNote contract={data.custom_contract} />
         </Box>
       </Stack>
 
@@ -315,6 +331,7 @@ CurrentPeriodSummary.propTypes = {
     plan_display_name: PropTypes.string,
     plan_fee_interval_usd: PropTypes.number,
     billing_interval: PropTypes.string,
+    plan_renews_on: PropTypes.string,
     is_custom_contract: PropTypes.bool,
     custom_contract: PropTypes.object,
     period: PropTypes.string,
@@ -483,9 +500,15 @@ function InvoiceRow({ inv }) {
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
+              aria-label={`Receipt of ${formatInvoicePeriod(inv)}`}
             >
               Receipt
             </Button>
+          )}
+          {inv.kind === "credits" && !receiptUrl && (
+            <Typography variant="caption" color="text.secondary">
+              No receipt available
+            </Typography>
           )}
           {inv.stripe_pdf_url && (
             <IconButton
@@ -517,6 +540,16 @@ function InvoiceRow({ inv }) {
                   data-testid={`invoice-proration-plans-${inv.id}`}
                 >
                   Plan transition: {planDisplay}
+                </Typography>
+              )}
+              {inv.amount_refunded > 0 && (
+                <Typography variant="caption" display="block" mb={1}>
+                  {fCurrency(inv.amount_refunded)} was given back.
+                </Typography>
+              )}
+              {inv.payment_id && (
+                <Typography variant="caption" display="block" mb={1}>
+                  Payment ID {inv.payment_id}
                 </Typography>
               )}
               {isFetching ? (
@@ -622,6 +655,7 @@ InvoiceRow.propTypes = {
     stripe_pdf_url: PropTypes.string,
     kind: PropTypes.string,
     receipt_url: PropTypes.string,
+    payment_id: PropTypes.string,
     amount_refunded: PropTypes.number,
     disputed: PropTypes.bool,
   }).isRequired,
@@ -633,12 +667,7 @@ function InvoiceHistory() {
     isLoading,
     refetch,
     isRefetching,
-  } = useQuery({
-    queryKey: ["v2-invoices"],
-    queryFn: () => axios.get(endpoints.settings.v2.invoices),
-    select: (res) => res.data?.result ?? {},
-    meta: { errorHandled: true },
-  });
+  } = useInvoiceHistory();
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={200} />;
@@ -917,7 +946,10 @@ export default function BillingPageV2() {
       {/* Current period cost breakdown. Without its amounts neither a plan
           nor a total is named. */}
       {billingData && billingData.amounts_unavailable !== true ? (
-        <CurrentPeriodSummary data={billingData} />
+        <>
+          <KeptDataNotMeasured months={billingData.kept_data_not_measured} />
+          <CurrentPeriodSummary data={billingData} />
+        </>
       ) : (
         <LoadFailedState
           title="Current period couldn't be loaded"
@@ -978,6 +1010,11 @@ export default function BillingPageV2() {
       {/* Payment methods */}
       <Box id="billing-payment-methods" mt={4}>
         <PaymentMethods />
+      </Box>
+
+      {/* Billing details */}
+      <Box mt={4}>
+        <BillingDetails />
       </Box>
     </Box>
   );

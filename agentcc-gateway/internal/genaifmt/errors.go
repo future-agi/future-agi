@@ -49,7 +49,7 @@ func MapStatusToGoogleStatus(statusCode int) string {
 		return "UNAUTHENTICATED"
 	case 403:
 		return "PERMISSION_DENIED"
-	case 404:
+	case 404, 410:
 		return "NOT_FOUND"
 	case 408, 504:
 		return "DEADLINE_EXCEEDED"

@@ -142,7 +142,15 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 	// Collect tools from the response (post-stage). These are function calls
 	// the model made, so they are matched by their exact names.
 	if (g.applyTo == "response" || g.applyTo == "both") && input.Response != nil {
-		for _, name := range extractResponseToolNames(input.Response) {
+		names, readable := extractResponseToolNames(input.Response)
+		if !readable && g.mode != "audit" {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: "tool permission cannot read the calls this answer makes: each needs a name",
+			}
+		}
+		for _, name := range names {
 			tools = append(tools, toolRef{name: name})
 		}
 	}
@@ -220,18 +228,21 @@ func (g *ToolPermGuardrail) matchesAny(name string) bool {
 	return false
 }
 
-// extractResponseToolNames gets tool call names from response choices.
-func extractResponseToolNames(resp *models.ChatCompletionResponse) []string {
+// extractResponseToolNames gets tool call names from response choices. readable
+// is false when a call has no name.
+func extractResponseToolNames(resp *models.ChatCompletionResponse) (names []string, readable bool) {
 	if resp == nil {
-		return nil
+		return nil, true
 	}
-	var names []string
+	readable = true
 	for _, choice := range resp.Choices {
 		for _, call := range choice.Message.FunctionCalls() {
-			if call.Name != "" {
-				names = append(names, call.Name)
+			if strings.TrimSpace(call.Name) == "" {
+				readable = false
+				continue
 			}
+			names = append(names, call.Name)
 		}
 	}
-	return names
+	return names, readable
 }

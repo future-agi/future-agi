@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -67,6 +69,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the id every call sends Cohere for model
 // (providers.UpstreamModelNamer).
 func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
@@ -83,8 +88,8 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
@@ -101,7 +106,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	cr := translateRequest(req)
 	cr.Stream = false
@@ -129,7 +134,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "cohere: reading response")
 	}
@@ -139,10 +144,13 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var cr2 cohereResponse
-	if err := json.Unmarshal(respBody, &cr2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &cr2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("cohere: parsing response: %v", err))
 	}
 
+	if err := cohereFailure(cr2.FinishReason, ""); err != nil {
+		return nil, err
+	}
 	return translateResponse(&cr2, model), nil
 }
 
@@ -170,7 +178,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
 		cr := translateRequest(req)
 		cr.Stream = true
@@ -212,11 +220,13 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- parseCohereError(resp.StatusCode, respBody, p.apiKey)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 		state := newStreamState(model)
+		sent := false
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -230,9 +240,29 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			data := strings.TrimPrefix(line, "data: ")
+			if err := answer.Check(data); err != nil {
+				errs <- common.ReadError(err, 0, "cohere: stream read")
+				return
+			}
 
 			chunk, done, err := state.parseStreamData(data)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
+				var apiErr *models.APIError
+				if errors.As(err, &apiErr) {
+					if chunk != nil { // its usage
+						select {
+						case chunks <- *chunk:
+						case <-ctx.Done():
+							return
+						}
+					}
+					apiErr.Message = common.RedactProviderText(apiErr.Message, p.apiKey)
+					errs <- apiErr
+					return
+				}
 				slog.Warn("cohere: error parsing stream event",
 					models.ErrorTypeAttr(err),
 					"provider", p.id,
@@ -243,6 +273,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if chunk != nil {
 				select {
 				case chunks <- *chunk:
+					sent = true
 				case <-ctx.Done():
 					return
 				}
@@ -257,6 +288,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if ctx.Err() == nil {
 				errs <- common.ReadError(err, 0, "cohere: stream read")
 			}
+			return
+		}
+		if ctx.Err() == nil && sent {
+			errs <- models.ErrStreamEnded("upstream stream ended before completing")
 		}
 	}()
 
@@ -282,7 +317,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	cr := translateEmbeddingRequest(req, p.headers)
 	model := cr.Model
@@ -308,7 +343,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "cohere: reading embed response")
 	}
@@ -318,7 +353,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	var cr2 cohereEmbedResponse
-	if err := json.Unmarshal(respBody, &cr2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &cr2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("cohere: parsing embed response: %v", err))
 	}
 
@@ -334,7 +369,7 @@ func (p *Provider) Rerank(ctx context.Context, req *models.RerankRequest) (*mode
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	cr := translateRerankRequest(req)
 
@@ -359,7 +394,7 @@ func (p *Provider) Rerank(ctx context.Context, req *models.RerankRequest) (*mode
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "cohere: reading rerank response")
 	}
@@ -369,7 +404,7 @@ func (p *Provider) Rerank(ctx context.Context, req *models.RerankRequest) (*mode
 	}
 
 	var cr2 cohereRerankResponse
-	if err := json.Unmarshal(respBody, &cr2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &cr2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("cohere: parsing rerank response: %v", err))
 	}
 

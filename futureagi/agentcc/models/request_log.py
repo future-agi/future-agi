@@ -132,6 +132,18 @@ class AgentccRequestLog(BaseModel):
                 name="agentcc_req_metadata_gin",
                 opclasses=["jsonb_path_ops"],
             ),
+            # One agent run, and one budget scope. Most rows have neither, so
+            # only those that do are in the index.
+            models.Index(
+                fields=["organization", "agent_run_id"],
+                condition=models.Q(agent_run_id__isnull=False),
+                name="agentcc_req_org_run_idx",
+            ),
+            models.Index(
+                fields=["organization", "budget_scope"],
+                condition=models.Q(budget_scope__isnull=False),
+                name="agentcc_req_org_scope_idx",
+            ),
         ]
         constraints = [
             # One row per request: the gateway resends a batch it timed out on.

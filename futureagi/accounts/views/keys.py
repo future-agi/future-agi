@@ -4,6 +4,7 @@ from math import ceil
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -526,8 +527,8 @@ class SecretKeyAPIViewSet(ViewSet):
         "key_name": "name",
         "createdAt": "created_at",
         "created_at": "created_at",
-        "createdBy": "user__name",
-        "created_by": "user__name",
+        "createdBy": "creator_name",
+        "created_by": "creator_name",
         "enabled": "enabled",
         "type": "type",
         "expiresAt": "expires_at",
@@ -580,6 +581,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 .filter(deleted=False)
                 .exclude(type__in=("ingest", "platform_emit"))
                 .select_related("user", "minted_by")
+                .annotate(creator_name=Coalesce("user__name", "minted_by__name"))
                 .order_by(order_by, "id")
             )
 

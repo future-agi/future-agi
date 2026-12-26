@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -115,6 +116,17 @@ func (c adminClient) Close() error  { return nil }
 // the wiring installs it, and a fake client factory over upstreams.
 func newTenancyServer(t *testing.T, upstreams map[string]*adminUpstream) *Server {
 	t.Helper()
+	return newTenancyServerWith(t, func(cc mcp.ClientConfig) (mcp.UpstreamClient, error) {
+		if up := upstreams[cc.URL]; up != nil {
+			return adminClient{up: up}, nil
+		}
+		return nil, fmt.Errorf("connect %s: %w", cc.URL, syscall.ECONNREFUSED)
+	})
+}
+
+// newTenancyServerWith is newTenancyServer with a client factory of the test's.
+func newTenancyServerWith(t *testing.T, factory mcp.ClientFactory) *Server {
+	t.Helper()
 	t.Setenv("AGENTCC_MCP_STATE_KEYS", mcpTestStateKey)
 	cfg := config.DefaultConfig()
 	cfg.Admin.Token = "mcp-admin"
@@ -128,12 +140,7 @@ func newTenancyServer(t *testing.T, upstreams map[string]*adminUpstream) *Server
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	m := srv.MCP()
-	m.SetDeps(mcp.Deps{ClientFactory: func(cc mcp.ClientConfig) (mcp.UpstreamClient, error) {
-		if up := upstreams[cc.URL]; up != nil {
-			return adminClient{up: up}, nil
-		}
-		return nil, fmt.Errorf("connect %s: connection refused", cc.URL)
-	}})
+	m.SetDeps(mcp.Deps{ClientFactory: factory})
 	mgr := tenancy.New(tenancy.Options{Store: srv.TenantStore, MCP: cfg.MCP, Deps: m.Deps,
 		Adopt: m.StaticClients, Publish: m.SetStaticClient, RetryInitial: 10 * time.Millisecond})
 	m.SetTenancy(mgr)

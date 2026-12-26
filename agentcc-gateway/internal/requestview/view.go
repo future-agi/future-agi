@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,6 +44,8 @@ type View struct {
 	done   bool   // read has run
 	chat   *chat  // what read gave, nil when it failed
 	reason string // why read failed, or could not read all of the body
+
+	unwritten []int // UnwrittenDescriptions
 }
 
 // Anthropic is a Messages API body.
@@ -86,6 +89,15 @@ func (v *View) ChatRequest(ctx context.Context) (*models.ChatCompletionRequest, 
 		return nil, v.reason
 	}
 	return v.chat.req, v.reason
+}
+
+// SentFields is the models.SentFields of a body that ChatRequest has read. One
+// that cannot be read is no reason to refuse the request.
+func (v *View) SentFields() (sent models.SentFields) {
+	if v.chat != nil {
+		sent = v.chat.sent
+	}
+	return sent
 }
 
 // UnreadTokens estimates the prompt tokens the provider counts and
@@ -145,6 +157,10 @@ type chat struct {
 	// body, and the arguments as read, to tell a call a check rewrote
 	// (ApplyChecks).
 	calls [][]call
+	// Per tool of req: where its description and its parameters are in the
+	// body, and both as read, to tell one a check rewrote (ApplyChecks).
+	tools []toolSite
+	sent  models.SentFields // slices of the body
 	// The size of each part the checks do not read (doc.media), and of the
 	// images' URLs, which hold inline image data (UnreadTokens).
 	media      []int
@@ -161,6 +177,17 @@ type call struct {
 	at   path
 	str  bool
 	read string
+}
+
+// toolSite is where a tool's definition is in the body: the object at at, which
+// holds the description, and the parameters under schema. at is nil for a tool
+// the gateway reads by a name alone.
+type toolSite struct {
+	at          path
+	schema      string
+	description string
+	parameters  json.RawMessage
+	first       models.ToolFunction // as the client sent it
 }
 
 // path is where a value is in a JSON document: object keys and array
@@ -200,6 +227,9 @@ type text struct {
 	// part is the array element that holds this text and nothing else the
 	// checks read (a text block or part), nil when there is none.
 	part path
+	// canEmpty: with no part, the text can be left empty where it is (one that
+	// walk reads).
+	canEmpty bool
 	// fixed, when set, says what the text is: a label the body keeps as it
 	// is (a decision question's id, name or type), which the checks read
 	// but whose rewrite cannot be written (ApplyChecks refuses it).
@@ -253,6 +283,14 @@ func newBuilder(d *doc) *builder {
 	return &builder{c: chat{req: &models.ChatCompletionRequest{}}, d: d}
 }
 
+// grow makes room for n more messages at once: a list that grows exists twice.
+func (b *builder) grow(n int) {
+	c := &b.c
+	c.req.Messages = slices.Grow(c.req.Messages, n)
+	c.texts, c.seps = slices.Grow(c.texts, n), slices.Grow(c.seps, n)
+	c.read, c.calls = slices.Grow(c.read, n), slices.Grow(c.calls, n)
+}
+
 // add finishes m and appends it, unless it holds nothing: no text, no image
 // and no tool call. A message with an image holds its pieces as content
 // parts, whose text the checks read joined with a space; any other holds
@@ -299,9 +337,10 @@ func (b *builder) add(m *message) {
 	b.c.calls = append(b.c.calls, m.calls)
 }
 
-// tool adds a tool the request offers. Its parameters are a copy: the
-// readers' values are slices of the body.
-func (b *builder) tool(name, description string, parameters json.RawMessage) {
+// tool adds a tool the request offers, which the body holds at at with its
+// parameters under schema. Its parameters are a copy: the readers' values are
+// slices of the body.
+func (b *builder) tool(name, description string, parameters json.RawMessage, at path, schema string) {
 	if name == "" {
 		return
 	}
@@ -310,6 +349,8 @@ func (b *builder) tool(name, description string, parameters json.RawMessage) {
 	}
 	b.c.req.Tools = append(b.c.req.Tools, models.Tool{Type: "function",
 		Function: models.ToolFunction{Name: name, Description: description, Parameters: parameters}})
+	b.c.tools = append(b.c.tools, toolSite{at: at, schema: schema, description: description, parameters: parameters,
+		first: models.ToolFunction{Description: description, Parameters: parameters}})
 }
 
 // hasTool says whether the request already offers a tool named name.
@@ -479,18 +520,8 @@ func field(o map[string]json.RawMessage, keys ...string) (json.RawMessage, strin
 	return nil, ""
 }
 
-// textKeys are the fields that hold text the model reads in the blocks and
-// items of the providers' APIs: a text, a title, and a tool's output
-// (output, content, a command's stdout and stderr, a code interpreter's
-// logs, a changed file's lines). Fields that hold ids, URLs or encoded data
-// are not among them.
-var textKeys = map[string]bool{
-	"text": true, "title": true, "output": true, "content": true,
-	"stdout": true, "stderr": true, "logs": true, "lines": true,
-}
-
-// pickText adds to m every string under a text field (textKeys) in raw, at
-// any depth, and each string of a list under one, for a block or item of a
+// pickText adds to m every string under a text field (models.TextField) in
+// raw, at any depth, and each string of a list under one, for a block or item of a
 // type the reader does not know or does not read field by field: text the
 // provider may read is read rather than skipped. Values under "input" and
 // "arguments" (a tool call's arguments) are not text the provider reads as
@@ -503,6 +534,12 @@ func (d *doc) pickText(m *message, raw json.RawMessage, at path) {
 	w.pick(raw)
 }
 
+// mediaText adds to m the text field of o, an image, file or audio part at at.
+func (d *doc) mediaText(m *message, o map[string]json.RawMessage, at path) {
+	w := &walk{d: d, m: m, root: at, steps: []step{{key: "text", isKey: true}}}
+	w.member("text", o["text"], len(at)+1)
+}
+
 // walk is pickText's walk from root: where it is below root (steps), kept
 // as keys and indices and made a path only for a text it reads.
 type walk struct {
@@ -510,6 +547,9 @@ type walk struct {
 	m     *message
 	root  path
 	steps []step
+	// inText: the walk is in the value of a text or refusal field, where
+	// value holds text too (models.TextField).
+	inText bool
 }
 
 // step is one element of a path below a walk's root: a key, or an index.
@@ -577,16 +617,19 @@ func (w *walk) pick(raw json.RawMessage) {
 // string under a text field is a text, and so is each string of a list
 // under one.
 func (w *walk) member(k string, v json.RawMessage, depth int) {
-	if textKeys[k] {
+	field, within := models.TextField([]byte(k), w.inText)
+	defer func(inText bool) { w.inText = inText }(w.inText)
+	w.inText = within
+	if field != "" {
 		if s, ok := asString(v); ok {
-			w.m.addText(text{at: w.at(), value: s})
+			w.m.addText(text{at: w.at(), value: s, canEmpty: true})
 			return
 		}
 		if first(v) == '[' && depth < MaxDepth {
 			if list, ok := w.d.array(v); ok {
 				for j, e := range list {
 					if s, ok := asString(e); ok {
-						w.m.addText(text{at: w.at(j), value: s})
+						w.m.addText(text{at: w.at(j), value: s, canEmpty: true})
 						continue
 					}
 					w.steps = append(w.steps, step{index: j})

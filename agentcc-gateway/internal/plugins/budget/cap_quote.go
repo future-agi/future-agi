@@ -83,7 +83,7 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 			return CapUnenforceable("strict caps require fixed prices whose dimensions are bounded by the chat estimator")
 		}
 	}
-	_, estimate, ok := billing.HighestCard(set, req, markup, out)
+	card, estimate, ok := billing.HighestCard(set, req, markup, out)
 	if !ok || estimate > 1_000_000_000_000_000 {
 		return CapUnenforceable("strict quote unavailable or out of range")
 	}
@@ -97,6 +97,7 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 	}
 	a.forwarded, a.priceSnapshot = forwarded, priceSnapshot
 	a.quoteMicros, a.quoteReady = estimate, true
+	a.quoteLongPrompt = len(reachable(card)) > 1 && billing.LongPrompt(req, card, estimate, markup, out)
 	a.provider, a.model, a.endpoint = rc.Provider, req.Model, rc.Billing.EndpointID
 	return nil
 }

@@ -8,6 +8,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 
+import { CACHE_SCOPE } from "./cacheScope";
 import {
   DEFAULT_SEMANTIC_THRESHOLD,
   MAX_SEMANTIC_THRESHOLD,
@@ -103,7 +104,7 @@ const CacheConfigTab = ({
           </Typography>
           <Typography typography="s2" color="text.secondary">
             Serve a repeated request from the gateway&apos;s cache instead of
-            calling the provider again.
+            calling the provider again. {CACHE_SCOPE}
           </Typography>
         </Stack>
         <FormControlLabel

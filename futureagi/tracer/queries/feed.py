@@ -310,6 +310,23 @@ def _members_with_occurrence_time() -> QuerySet:
     )
 
 
+def _member_units(qs: QuerySet) -> QuerySet:
+    """One row per legacy/eval member (a trace, or a session), newest first.
+
+    A trace member groups as (trace_id, trace_id); a session member as
+    (session_id, None). Provenance-only rows (no target) are dropped.
+    """
+    return cast(
+        "QuerySet[Any, Any]",
+        qs.annotate(unit=Coalesce("trace_id", "trace_session_id"))
+        .filter(unit__isnull=False)
+        .order_by()
+        .values("unit", "trace_id")
+        .annotate(latest=Max("occurrence_at"))
+        .order_by("-latest", "unit"),
+    )
+
+
 def _is_omega_group(cluster_id: str, project_id: str) -> bool:
     return TraceErrorGroup.objects.filter(
         cluster_id=cluster_id,
@@ -2494,6 +2511,19 @@ def _get_trace_totals_batch(
         )
 
 
+def _get_trace_costs_batch(
+    trace_ids: list[str], project_id: str | None = None
+) -> dict[str, float | None]:
+    """Return {trace_id_str: summed_cost_or_none} aggregated from spans."""
+    if not trace_ids:
+        return {}
+    with get_reader() as reader:
+        costs: dict[str, float | None] = reader.cost_by_trace_ids(
+            [str(t) for t in trace_ids], [project_id] if project_id else None
+        )
+        return costs
+
+
 _SPAN_EVAL_SCORE_Q = Q(target_type=EvalTargetType.SPAN)
 # Shown for a metric with nothing to measure, so an empty window is not read as 0.
 _NO_DATA = "—"
@@ -3335,11 +3365,10 @@ def _fetch_representative_traces(
         ordered_ids = [str(row["trace_id"]) for row in distinct_traces]
     else:
         # Preserve session/span eval representation and ordering.
-        ect_rows = list(qs[: limit * 3] if limit else qs)
+        units = _member_units(qs)
+        unit_rows = list(units[:limit] if limit else units)
         member_session_ids = [
-            str(e.trace_session_id)
-            for e in ect_rows
-            if e.trace_session_id and not e.trace_id
+            str(u["unit"]) for u in unit_rows if u["trace_id"] is None
         ]
         # A session is represented by its latest trace
         # (``_session_rep_trace_map``); all its traces are kept for the
@@ -3348,22 +3377,18 @@ def _fetch_representative_traces(
         rep_map = {sid: tids[0] for sid, tids in session_traces.items()}
         ordered_ids = []
         seen_ids: set = set()
-        for ect in ect_rows:
-            if ect.trace_id:
-                tid = str(ect.trace_id)
-            elif ect.trace_session_id:
-                tid = rep_map.get(str(ect.trace_session_id))
+        for u in unit_rows:
+            if u["trace_id"] is not None:
+                tid = str(u["trace_id"])
+            else:
+                tid = rep_map.get(str(u["unit"]))
                 if not tid:
                     continue
-                session_by_trace[tid] = str(ect.trace_session_id)
-            else:
-                continue
+                session_by_trace[tid] = str(u["unit"])
             if tid in seen_ids:
                 continue
             seen_ids.add(tid)
             ordered_ids.append(tid)
-            if limit and len(ordered_ids) >= limit:
-                break
 
     # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
     traces_by_id = _resolve_member_traces(
@@ -3621,10 +3646,6 @@ def _fetch_traces_aggregates(
     )
 
 
-# Very rough per-token cost (blended across providers). Callers can refine later.
-_COST_PER_TOKEN = 0.0000037
-
-
 def _fetch_trace_rows(
     cluster_id: str,
     project_id: str,
@@ -3660,35 +3681,26 @@ def _fetch_trace_rows(
             str(row["trace_id"]) for row in distinct_traces[offset : offset + limit]
         ]
     else:
-        # Keep the legacy session/span unit; only Omega has finding fan-out.
-        total = base.aggregate(
-            c=Count(Coalesce("trace_id", "trace_session_id"), distinct=True)
-        )["c"]
-        page_ects = list(base[offset : offset + limit * 3])
-        page_session_ids = [
-            str(e.trace_session_id)
-            for e in page_ects
-            if e.trace_session_id and not e.trace_id
-        ]
+        # Legacy/eval unit: a trace, or a session shown by its latest trace.
+        units = _member_units(base)
+        total = units.count()
+        page_units = list(units[offset : offset + limit])
+        page_session_ids = [str(u["unit"]) for u in page_units if u["trace_id"] is None]
         rep_map = _session_rep_trace_map(page_session_ids, project_id)
         page_trace_ids = []
         seen: set = set()
-        for ect in page_ects:
-            if ect.trace_id:
-                tid = str(ect.trace_id)
-            elif ect.trace_session_id:
-                tid = rep_map.get(str(ect.trace_session_id))
+        for u in page_units:
+            if u["trace_id"] is not None:
+                tid = str(u["trace_id"])
+            else:
+                tid = rep_map.get(str(u["unit"]))
                 if not tid:
                     continue
-                session_by_trace[tid] = str(ect.trace_session_id)
-            else:
-                continue
+                session_by_trace[tid] = str(u["unit"])
             if tid in seen:
                 continue
             seen.add(tid)
             page_trace_ids.append(tid)
-            if len(page_trace_ids) >= limit:
-                break
 
     # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
     traces_by_id = _resolve_member_traces(
@@ -3707,6 +3719,7 @@ def _fetch_trace_rows(
 
     # Pre-batch CH/PG lookups: one round-trip each.
     totals_by_trace = _get_trace_totals_batch(page_trace_ids, project_id)
+    costs_by_trace = _get_trace_costs_batch(page_trace_ids, project_id)
     scores_by_trace = _get_trace_scores_batch(
         page_trace_ids, score_q, project_id=project_id
     )
@@ -3747,7 +3760,7 @@ def _fetch_trace_rows(
                 timestamp=trace.created_at,
                 latency_ms=latency,
                 tokens=tokens if tokens else None,
-                cost=round(tokens * _COST_PER_TOKEN, 6) if tokens else None,
+                cost=costs_by_trace.get(tid),
                 score=score,
                 turns=turns,
             )
@@ -3942,8 +3955,8 @@ def _fetch_trend_metrics(
         project_id, cluster_source, prev_start, cur_start, omega=omega
     )
 
-    cur_numerator = len(set(cur_traces)) if omega else len(cur_traces)
-    prev_numerator = len(set(prev_traces)) if omega else len(prev_traces)
+    cur_numerator = len(set(cur_traces))
+    prev_numerator = len(set(prev_traces))
     cur_err_rate = (100.0 * cur_numerator / cur_total) if cur_total else 0.0
     prev_err_rate = (100.0 * prev_numerator / prev_total) if prev_total else 0.0
 
@@ -4846,7 +4859,9 @@ def get_deep_analysis(
         .order_by("-analysis_date")
         .first()
     )
-    status = deep_analysis_state.status(str(trace_id), has_analysis=bool(analysis))
+    status = deep_analysis_state.status(
+        str(trace_id), project_id=project_id, has_analysis=bool(analysis)
+    )
 
     if not analysis or status != "done":
         return DeepAnalysisResponse(
@@ -4936,7 +4951,7 @@ def dispatch_deep_analysis(
     # Atomic claim (cache.add): a second click while a run is in flight gets
     # False and returns ``running`` without re-dispatching. ``force`` re-runs
     # even mid-flight (the marker is already set, so the guard is skipped).
-    claimed = deep_analysis_state.set_running(str(trace_id))
+    claimed = deep_analysis_state.set_running(str(trace_id), project_id=project_id)
     if not claimed and not force:
         return DeepAnalysisDispatchResponse(status="running", trace_id=str(trace_id))
 

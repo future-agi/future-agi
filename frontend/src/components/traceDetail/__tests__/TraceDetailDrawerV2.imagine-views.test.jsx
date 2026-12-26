@@ -33,7 +33,11 @@ vi.mock("src/api/project/trace-detail", () => ({
   useGetTraceDetail: () => ({
     isLoading: false,
     data: {
-      trace: { id: "trace-1", tags: [] },
+      trace: {
+        id: "trace-1",
+        name: "Checkout flow",
+        tags: ["prod", "v2"],
+      },
       observation_spans: [
         {
           observation_span: {
@@ -205,5 +209,38 @@ describe("TraceDetailDrawerV2 Imagine views", () => {
         project_id: "project-1",
       }),
     );
+  });
+
+  it("resolves trace.* bindings in Imagine widgets from the loaded trace", () => {
+    setViews([
+      {
+        id: "view-trace-info",
+        name: "Trace info",
+        tab_type: "imagine",
+        config: {
+          widgets: [
+            {
+              id: "w1",
+              type: "key_value",
+              title: "Trace metadata",
+              dataBinding: {
+                items: [
+                  { key: "Trace ID", valuePath: "trace.id" },
+                  { key: "Name", valuePath: "trace.name" },
+                  { key: "Tags", valuePath: "trace.tags" },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    renderDrawer();
+
+    openTab("view-trace-info");
+    expect(screen.getByText("trace-1")).toBeInTheDocument();
+    expect(screen.getByText("Checkout flow")).toBeInTheDocument();
+    expect(screen.getByText("prod,v2")).toBeInTheDocument();
+    expect(screen.queryByText("—")).not.toBeInTheDocument();
   });
 });

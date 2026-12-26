@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
+import axios, { endpoints } from "src/utils/axios";
 
 // Fetches the workspace's observe projects and returns a filter-field spec
 // compatible with TraceFilterPanel (`filterFields` prop). The resulting field
@@ -13,7 +13,13 @@ export default function useProjectFilterField({ enabled = true } = {}) {
   const { data: projects = [] } = useQuery({
     queryKey: ["user-detail-project-filter-options"],
     enabled,
-    queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
+    queryFn: async ({ signal }) => {
+      const { data } = await axios.get(endpoints.project.listProjects(), {
+        signal,
+        params: { project_type: "observe" },
+      });
+      return data?.result?.projects || [];
+    },
     staleTime: 5 * 60_000,
     retry: false,
   });

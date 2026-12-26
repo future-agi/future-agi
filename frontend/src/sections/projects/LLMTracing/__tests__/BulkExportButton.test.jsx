@@ -382,3 +382,232 @@ describe("stale export fields", () => {
     );
   });
 });
+
+describe("BulkExportButton scope isolation", () => {
+  const sampleFilter = [
+    {
+      column_id: "status",
+      filter_config: {
+        filter_type: "text",
+        filter_op: "equals",
+        filter_value: "ERROR",
+      },
+    },
+  ];
+
+  async function renderCompletedJob(props = {}) {
+    vi.useFakeTimers();
+    post.mockResolvedValueOnce({ data: { id: "job-1", status: "queued" } });
+    get.mockResolvedValueOnce({
+      data: { id: "job-1", status: "completed", download_url: freshUrl },
+    });
+    const rendered = render(
+      <BulkExportButton
+        projectId="project-a"
+        rowType="traces"
+        filters={sampleFilter}
+        attributeKeys={["customer.tier"]}
+        {...props}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(screen.getByText("Download export")).toBeInTheDocument();
+    return rendered;
+  }
+
+  it("clears a completed job when rowType, projectId, filters, or attributeKeys change but keeps it on equal filter contents", async () => {
+    const { rerender } = await renderCompletedJob();
+    get.mockClear();
+
+    // New array reference with identical filter contents keeps Download export.
+    rerender(
+      <BulkExportButton
+        projectId="project-a"
+        rowType="traces"
+        filters={[{ ...sampleFilter[0] }]}
+        attributeKeys={["customer.tier"]}
+      />,
+    );
+    expect(screen.getByText("Download export")).toBeInTheDocument();
+
+    // Switching tab (rowType) clears Download export and does not re-poll.
+    rerender(
+      <BulkExportButton
+        projectId="project-a"
+        rowType="spans"
+        filters={sampleFilter}
+        attributeKeys={["customer.tier"]}
+      />,
+    );
+    expect(screen.queryByText("Download export")).not.toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(get).not.toHaveBeenCalled();
+
+    cleanup();
+    const byProject = await renderCompletedJob();
+    byProject.rerender(
+      <BulkExportButton
+        projectId="project-b"
+        rowType="traces"
+        filters={sampleFilter}
+        attributeKeys={["customer.tier"]}
+      />,
+    );
+    expect(screen.queryByText("Download export")).not.toBeInTheDocument();
+
+    cleanup();
+    const byFilter = await renderCompletedJob();
+    byFilter.rerender(
+      <BulkExportButton
+        projectId="project-a"
+        rowType="traces"
+        filters={[]}
+        attributeKeys={["customer.tier"]}
+      />,
+    );
+    expect(screen.queryByText("Download export")).not.toBeInTheDocument();
+
+    cleanup();
+    const byAttrs = await renderCompletedJob();
+    byAttrs.rerender(
+      <BulkExportButton
+        projectId="project-a"
+        rowType="traces"
+        filters={sampleFilter}
+        attributeKeys={[]}
+      />,
+    );
+    expect(screen.queryByText("Download export")).not.toBeInTheDocument();
+  });
+
+  it("cancels queued polling and unlocks controls on scope change, and clears polling errors", async () => {
+    vi.useFakeTimers();
+    post.mockResolvedValueOnce({ data: { id: "job-q", status: "queued" } });
+    get.mockRejectedValueOnce(new Error("404"));
+    const { rerender } = render(
+      <BulkExportButton projectId="project-a" rowType="traces" filters={[]} />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
+    });
+    expect(screen.getByText(/Preparing export/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export all rows" })).toBeDisabled();
+
+    // Trigger polling error first.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Could not check export status.",
+    );
+    get.mockClear();
+
+    rerender(
+      <BulkExportButton projectId="project-b" rowType="traces" filters={[]} />,
+    );
+    expect(screen.queryByText(/Preparing export/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Retry export status" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export all rows" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Export options" })).toBeEnabled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("ignores in-flight POST and download GET responses from earlier scopes including A-B-A returns", async () => {
+    vi.useFakeTimers();
+    let resolveFirstPost;
+    let resolveSecondPost;
+    post
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstPost = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondPost = resolve;
+          }),
+      );
+
+    const { rerender } = render(
+      <BulkExportButton projectId="project-a" rowType="traces" filters={[]} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
+    expect(screen.getByText(/Preparing export/)).toBeInTheDocument();
+
+    // Switch A -> B: pending lock clears immediately.
+    rerender(
+      <BulkExportButton projectId="project-a" rowType="spans" filters={[]} />,
+    );
+    expect(screen.queryByText(/Preparing export/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export all rows" })).toBeEnabled();
+
+    // Return B -> A and start a second export while the first POST is still in flight.
+    rerender(
+      <BulkExportButton projectId="project-a" rowType="traces" filters={[]} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Export all rows" }));
+    expect(screen.getByText(/Preparing export/)).toBeInTheDocument();
+
+    // Resolve first (stale) POST: must NOT adopt job-1 or clear the second export's lock.
+    await act(async () => {
+      resolveFirstPost({ data: { id: "job-1", status: "queued" } });
+    });
+    expect(screen.getByText(/Preparing export/)).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(get).not.toHaveBeenCalled();
+
+    // Resolve second POST: job-2 is adopted and polled.
+    get.mockResolvedValueOnce({
+      data: { id: "job-2", status: "completed", download_url: freshUrl },
+    });
+    await act(async () => {
+      resolveSecondPost({ data: { id: "job-2", status: "queued" } });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(get).toHaveBeenCalledWith("/tracer/bulk-exports/job-2/");
+    expect(screen.getByText("Download export")).toBeInTheDocument();
+
+    // In-flight download GET aborted by scope change must not click or show error.
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    let resolveDownload;
+    get.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDownload = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Download export" }));
+    rerender(
+      <BulkExportButton projectId="project-a" rowType="spans" filters={[]} />,
+    );
+    await act(async () => {
+      resolveDownload({
+        data: { id: "job-2", status: "completed", download_url: freshUrl },
+      });
+    });
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.queryByText("Download export")).not.toBeInTheDocument();
+  });
+});

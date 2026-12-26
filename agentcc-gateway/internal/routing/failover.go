@@ -437,7 +437,11 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 		}
 
 		attempt++
-		callErr := f.callTarget(ctx, res, kind, prevErr, target, targetModel, call)
+		targetCtx := ctx
+		if after := moveOn(ctx); after != nil && attempt < f.cfg.MaxAttempts && f.hasAnother(model, target.ProviderID, excluded) {
+			targetCtx = WithMoveOn(ctx, func(err error) bool { return f.ShouldFailover(err) || after(err) })
+		}
+		callErr := f.callTarget(targetCtx, res, kind, prevErr, target, targetModel, call)
 		excluded[target.ProviderID] = true
 
 		if _, before, skipped := SkippedHop(callErr); skipped {
@@ -498,6 +502,17 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 	return nil, nil, lastErr
 }
 
+// hasAnother reports whether the router could pick a target for model after
+// providerID: one that is healthy and not excluded.
+func (f *Failover) hasAnother(model, providerID string, excluded map[string]bool) bool {
+	for _, id := range f.router.PickableTargets(model, false, f.independentHealth) {
+		if id != providerID && !excluded[id] {
+			return true
+		}
+	}
+	return false
+}
+
 // callTarget calls one target, through the retryer when it is enabled, and
 // records each try: the first as kind, every later one as a retry. prevErr
 // is the error before the first try. It returns the last try's error.
@@ -511,9 +526,12 @@ func (f *Failover) callTarget(ctx context.Context, res *FailoverResult, kind mod
 	}
 
 	var started time.Time
+	tries := 0
 	try := func() error {
 		started = time.Now()
-		return call(attemptCtx, target.ProviderID, target.ModelOverride)
+		tryCtx := f.retryer.TryContext(attemptCtx, tries)
+		tries++
+		return call(tryCtx, target.ProviderID, target.ModelOverride)
 	}
 	onTry := func(n int, err error) {
 		k := kind

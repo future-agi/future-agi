@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -241,12 +242,12 @@ var withheldErrorBody = []byte(`{"error":{"message":"` + upstreamErrorWithheld +
 // provider did not follow, is answered the same way, with that status and the
 // code made from it, rather than passed on; with no such credential it is nil,
 // and the caller passes the answer on as it came.
-func withheldNativeFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
+func withheldNativeFailure(rc *models.RequestContext, status int, body []byte, headers ...http.Header) *models.APIError {
 	if status >= http.StatusBadRequest {
 		if withholdUpstreamError(rc, status, body) || withholdRemovedRequestSecrets(rc, status) {
 			body = withheldErrorBody
 		}
-		return nativeProviderFailure(rc, status, body)
+		return nativeProviderFailure(rc, status, body, headers...)
 	}
 	if status >= http.StatusContinue && (status < http.StatusOK || status >= http.StatusMultipleChoices) &&
 		(withholdUpstreamError(rc, status, body) || withholdRemovedRequestSecrets(rc, status)) {
@@ -311,7 +312,6 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer stream.Close()
-	models.StreamStarted(ctx)
 	// The pipeline skips the response plugins of a stream; they run here,
 	// after the relay, with a context the client's leaving does not cancel.
 	defer h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
@@ -350,6 +350,9 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	events := streaming.NewEventReader(stream)
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the
 			// error event, it would hide that event from the client's parser.
@@ -399,7 +402,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 // ---------------------------------------------------------------------------
 
 func (h *Handlers) readAssistantsBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return nil, false
@@ -412,6 +415,10 @@ func (h *Handlers) readAssistantsBody(w http.ResponseWriter, r *http.Request) ([
 			Message: fmt.Sprintf("Request body exceeds maximum size of %d bytes", h.maxBodySize),
 		})
 		return nil, false
+	}
+	// A body that is not JSON is refused, or sent, as it came.
+	if json.Valid(body) {
+		body = requestview.AssistantsOneKey(body)
 	}
 	return body, true
 }

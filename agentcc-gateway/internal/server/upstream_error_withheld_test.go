@@ -238,32 +238,32 @@ type upstreamErrorProvider struct {
 	body   string
 }
 
-func (p upstreamErrorProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
-func (p upstreamErrorProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
 func (p upstreamErrorProvider) StreamAnthropicMessage(context.Context, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return io.NopCloser(strings.NewReader(p.body)), p.status, nil
 }
 
-func (p upstreamErrorProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
 func (p upstreamErrorProvider) StreamGenerateContent(context.Context, string, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return io.NopCloser(strings.NewReader(p.body)), p.status, nil
 }
 
-func (p upstreamErrorProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
-func (p upstreamErrorProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return []byte(p.body), p.status, nil
+func (p upstreamErrorProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return []byte(p.body), p.status, nil, nil
 }
 
 // anthropicView is the body of a native Anthropic Messages call, as the
@@ -925,12 +925,12 @@ func TestGenAINativeOnlyErrorBodyWithCredentialIsWithheld(t *testing.T) {
 	for _, action := range []struct {
 		name  string
 		route string
-		call  func(context.Context, upstreamErrorProvider) ([]byte, int, error)
+		call  func(context.Context, upstreamErrorProvider) ([]byte, int, http.Header, error)
 	}{
-		{"countTokens", "genai_count_tokens", func(ctx context.Context, p upstreamErrorProvider) ([]byte, int, error) {
+		{"countTokens", "genai_count_tokens", func(ctx context.Context, p upstreamErrorProvider) ([]byte, int, http.Header, error) {
 			return p.GenAICountTokens(ctx, "gemini-3.7-flash", []byte(genaiNativeRoute.body), nil)
 		}},
-		{"embedContent", "genai_embed", func(ctx context.Context, p upstreamErrorProvider) ([]byte, int, error) {
+		{"embedContent", "genai_embed", func(ctx context.Context, p upstreamErrorProvider) ([]byte, int, http.Header, error) {
 			return p.EmbedContent(ctx, "gemini-3.7-flash", []byte(`{"content":{"parts":[{"text":"hi"}]}}`), nil)
 		}},
 	} {
@@ -943,7 +943,7 @@ func TestGenAINativeOnlyErrorBodyWithCredentialIsWithheld(t *testing.T) {
 					p := upstreamErrorProvider{status: withheldStatus, body: tc.body}
 					w := httptest.NewRecorder()
 
-					h.handleGenAINativeOnly(context.Background(), w, rc, func(ctx context.Context) ([]byte, int, error) {
+					h.handleGenAINativeOnly(context.Background(), w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 						return action.call(ctx, p)
 					})
 
@@ -967,7 +967,7 @@ func TestGenAICountTokensSuccessBodyIsForwardedAsSent(t *testing.T) {
 	p := upstreamErrorProvider{status: http.StatusOK, body: upstreamBody}
 	w := httptest.NewRecorder()
 
-	h.handleGenAINativeOnly(context.Background(), w, rc, func(ctx context.Context) ([]byte, int, error) {
+	h.handleGenAINativeOnly(context.Background(), w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 		return p.GenAICountTokens(ctx, "gemini-3.7-flash", []byte(genaiNativeRoute.body), nil)
 	})
 
@@ -1565,32 +1565,32 @@ func openAIErrorAnswer(t *testing.T, gotStatus int, body string, wantStatus int,
 // body and no stream, and the gateway's own 502 beside err.
 type failingNativeProvider struct{ err error }
 
-func (p failingNativeProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) CreateAnthropicMessage(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
-func (p failingNativeProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) CountAnthropicTokens(context.Context, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
 func (p failingNativeProvider) StreamAnthropicMessage(context.Context, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return nil, http.StatusBadGateway, p.err
 }
 
-func (p failingNativeProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
 func (p failingNativeProvider) StreamGenerateContent(context.Context, string, []byte, map[string]string) (io.ReadCloser, int, error) {
 	return nil, http.StatusBadGateway, p.err
 }
 
-func (p failingNativeProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
-func (p failingNativeProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return nil, http.StatusBadGateway, p.err
+func (p failingNativeProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, http.StatusBadGateway, nil, p.err
 }
 
 // nativeErrorRoute is a native Anthropic or GenAI route a handler serves
@@ -1666,12 +1666,12 @@ func nativeErrorRoutes() []nativeErrorRoute {
 			h.handleGenAIStream(ctx, w, rc, p, geminiModel, genaiView(genaiNativeRoute.body, geminiModel, true), nil)
 		}},
 		{name: "countTokens", route: "genai_count_tokens", pipelined: true, viaGenAI: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider) {
-			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 				return p.GenAICountTokens(ctx, geminiModel, []byte(genaiNativeRoute.body), nil)
 			})
 		}},
 		{name: "embedContent", route: "genai_embed", pipelined: true, viaGenAI: func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p providers.GenAINativeProvider) {
-			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+			h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 				return p.EmbedContent(ctx, geminiModel, []byte(embedBody), nil)
 			})
 		}},
@@ -2197,13 +2197,13 @@ func TestNativeRedirectBodyWithCredentialIsWithheld(t *testing.T) {
 			}},
 		{"countTokens", "genai_count_tokens", false,
 			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
-				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 					return p.GenAICountTokens(ctx, geminiModel, []byte(genaiNativeRoute.body), nil)
 				})
 			}},
 		{"embedContent", "genai_embed", false,
 			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
-				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, error) {
+				h.handleGenAINativeOnly(ctx, w, rc, func(ctx context.Context) ([]byte, int, http.Header, error) {
 					return p.EmbedContent(ctx, geminiModel, []byte(embedBody), nil)
 				})
 			}},

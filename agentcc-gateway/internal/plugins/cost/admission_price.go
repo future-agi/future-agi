@@ -2,7 +2,6 @@ package cost
 
 import (
 	"strconv"
-	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -34,6 +33,10 @@ type Admission struct {
 	// rates depend on the prompt's length, which Card's do not show; ok is
 	// false when Card prices it.
 	Tiered func(promptTokens, completionTokens int) (usd float64, ok bool)
+	// Written, set with it, is the most for a prompt of up to that size that is all
+	// written to the cache, for one hour or for 12 when said so. Card does not show
+	// each of these rates. It is 0 when only Card prices such a call.
+	Written func(promptTokens, completionTokens int, hour, halfDay bool) (usd float64)
 	// USD is set for WholeCall.
 	USD float64
 }
@@ -47,7 +50,7 @@ type Admission struct {
 func (p *Plugin) AdmissionPrice(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) Admission {
 	// A copy, since attempts can start at once: only what the lookups read.
 	ahead := &models.RequestContext{
-		Model: rc.Model, ResolvedModel: model, Provider: providerID, EndpointType: rc.EndpointType,
+		Model: rc.Model, RequestedModel: rc.RequestedModel, ResolvedModel: model, Provider: providerID, EndpointType: rc.EndpointType,
 		StartTime: rc.StartTime, Request: rc.Request, PassThrough: rc.PassThrough,
 		EmbeddingRequest: rc.EmbeddingRequest, ImageRequest: rc.ImageRequest, SpeechRequest: rc.SpeechRequest,
 		RerankRequest: rc.RerankRequest, SearchRequest: rc.SearchRequest, DecisionRequest: rc.DecisionRequest,
@@ -114,6 +117,14 @@ func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (p
 			usd, ok, _ := p.priceBYOKModelDBOrOrg(ahead, a, usage, card, source)
 			return usd, ok
 		}
+		priced.Written = func(promptTokens, completionTokens int, hour, halfDay bool) float64 {
+			opts := modeldb.CostOptions{WriteTokens: promptTokens, Most: true, HalfDay: halfDay}
+			if hour || halfDay {
+				opts.HourWriteTokens = promptTokens
+			}
+			usd, _, _ := p.priceBYOKTokens(ahead, a, promptTokens, completionTokens, opts, card, source)
+			return usd
+		}
 	}
 	return priced, false
 }
@@ -126,7 +137,7 @@ func (p *Plugin) listedForChat(rc *models.RequestContext, a *models.Attempt) boo
 	}
 	for _, model := range catalogueNames(rc, a) {
 		if info, ok := db.Get(model); ok {
-			return info.Mode == modeldb.ModeChat
+			return info.Mode == modeldb.ModeChat || info.Mode == modeldb.ModeRealtime
 		}
 	}
 	return false
@@ -139,7 +150,7 @@ func (p *Plugin) admissionUnits(rc *models.RequestContext, a *models.Attempt) (p
 	switch endpoint := rc.EndpointType; {
 	case isSpeechEndpoint(endpoint):
 		if unknown = rc.SpeechRequest == nil; !unknown {
-			rc.Metadata["input_characters"] = strconv.Itoa(utf8.RuneCountInString(rc.SpeechRequest.Input))
+			rc.Metadata["input_characters"] = strconv.Itoa(rc.SpeechRequest.Characters())
 		}
 	case isAudioSecondsEndpoint(endpoint):
 		unknown = true

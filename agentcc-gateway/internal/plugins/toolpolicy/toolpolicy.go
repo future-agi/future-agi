@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
+	"github.com/futureagi/agentcc-gateway/internal/toolview"
 )
 
 // Plugin implements tool/function filtering as a pipeline plugin.
@@ -83,6 +86,9 @@ func (p policyNames) add(name string) {
 
 // has reports whether this list covers the tool.
 func (p policyNames) has(tool toolRef) bool {
+	if tool.group != "" && p.exact[tool.group] {
+		return true
+	}
 	if tool.builtin {
 		// Native protocol/version schemas also yield exact built-in identities
 		// outside the shared capability alias table. Match those as written;
@@ -100,6 +106,7 @@ func (p policyNames) empty() bool { return len(p.exact) == 0 }
 type toolRef struct {
 	name    string
 	builtin bool
+	group   string // the type of a custom or an MCP tool, which a list can name too
 }
 
 func (p *Plugin) Name() string  { return "toolpolicy" }
@@ -116,9 +123,12 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 		return pipeline.ResultContinue()
 	}
-	hasLegacyFunctions := hasRawJSONField(rc.Request.Extra, "functions")
-	hasLegacyFunctionCall := hasRawJSONField(rc.Request.Extra, "function_call")
-	if len(rc.Request.Tools) == 0 && !hasLegacyFunctions && !hasLegacyFunctionCall {
+	hasToolsVariant := hasCaseInsensitiveExtraKey(rc.Request.Extra, "tools")
+	hasLegacyFunctions := hasCaseInsensitiveExtraKey(rc.Request.Extra, "functions")
+	hasLegacyFunctionCall := hasCaseInsensitiveExtraKey(rc.Request.Extra, "function_call")
+	hasWebSearchOptions := hasRawJSONField(rc.Request.Extra, "web_search_options")
+	hasSearchParameters := hasRawJSONField(rc.Request.Extra, "search_parameters")
+	if len(rc.Request.Tools) == 0 && !hasToolsVariant && !hasLegacyFunctions && !hasLegacyFunctionCall && !hasWebSearchOptions && !hasSearchParameters {
 		return pipeline.ResultContinue()
 	}
 
@@ -126,6 +136,24 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if !effective.enabled {
 		return pipeline.ResultContinue()
 	}
+
+	if hasToolsVariant {
+		if err := foldToolsVariantKeys(rc.Request); err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+	if hasLegacyFunctions {
+		if err := normalizeExtraCaseKey(rc.Request.Extra, "functions", "invalid_functions"); err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+	if hasLegacyFunctionCall {
+		if err := normalizeExtraCaseKey(rc.Request.Extra, "function_call", "invalid_function_call"); err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+	hasLegacyFunctions = hasRawJSONField(rc.Request.Extra, "functions")
+	hasLegacyFunctionCall = hasRawJSONField(rc.Request.Extra, "function_call")
 
 	var legacyFunctions []legacyFunctionEntry
 	if hasLegacyFunctions {
@@ -145,7 +173,14 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 	}
 
-	toolCount := len(rc.Request.Tools) + len(legacyFunctions)
+	searchFieldCount := 0
+	if hasWebSearchOptions {
+		searchFieldCount++
+	}
+	if hasSearchParameters {
+		searchFieldCount++
+	}
+	toolCount := len(rc.Request.Tools) + len(legacyFunctions) + searchFieldCount
 	rc.Metadata["tools_requested"] = strconv.Itoa(toolCount)
 
 	// Effective action: org overrides global if set.
@@ -162,6 +197,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 
 	// Filter tools: global deny → org deny → per-key deny → global allow → org allow → per-key allow.
 	filtered := make([]models.Tool, 0, len(rc.Request.Tools))
+	removedNames := 0 // of tools on servers
 	for _, tool := range rc.Request.Tools {
 		// An entry that declares a non-function type and a function name asks
 		// for two things at once. Enforcing either one would leave the other
@@ -178,10 +214,34 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// equivalence applies to it. Reading Function.Name here instead let a
 		// policy approve one capability while the provider sent another.
 		ref := toolRef{name: tool.Capability(), builtin: tool.NamesBuiltinCapability()}
-		if reason, denied := p.denyReason(ref, effective); denied {
+		entry, named, readable := toolview.ReadChatTool(ctx, tool)
+		if readable {
+			ref = toolRef{name: entry.Name, builtin: entry.Group == "mcp", group: entry.Group}
+		}
+		reason, denied := p.denyReason(ref, effective)
+		if !denied && named {
+			// A list of denied tools can name it, or a tool on the server, which the
+			// provider calls on its own.
+			if err := nativeContextError(ctx, rc); err != nil {
+				return pipeline.ResultError(err)
+			}
+			if !readable && p.namedDenied(effective, "") {
+				return pipeline.ResultError(models.ErrBadRequest("invalid_tools", fmt.Sprintf(
+					"the name of the tool of type %q cannot be read, so the tool policy cannot be applied", tool.Type)))
+			}
+			raw, offers := entry.Without(ctx, func(name string) bool { return p.namedDenied(effective, name) })
+			if offers > 0 && raw != nil && effectiveAction != "reject" {
+				tool.Raw = raw
+				removedNames += offers
+			} else if offers > 0 {
+				reason, denied = "a tool of "+strconv.Quote(entry.Name)+" is not allowed by policy", true
+			}
+		}
+		if denied {
 			if effectiveAction == "reject" {
 				return pipeline.ResultError(models.ErrForbidden(reason))
 			}
+			removedNames += entry.Names()
 			continue // strip
 		}
 
@@ -189,6 +249,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 
 	removedCount := len(rc.Request.Tools) - len(filtered)
+	if removedCount > 0 {
+		dropChoiceOfRemoved(rc.Request, filtered)
+	}
 	rc.Request.Tools = filtered
 
 	if hasLegacyFunctions {
@@ -233,11 +296,52 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 	}
 
+	if hasWebSearchOptions || hasSearchParameters {
+		ref := toolRef{name: models.CanonicalCapability("web_search"), builtin: true}
+		if reason, denied := p.denyReason(ref, effective); denied {
+			if effectiveAction == "reject" {
+				return pipeline.ResultError(models.ErrForbidden(reason))
+			}
+			if hasWebSearchOptions {
+				delete(rc.Request.Extra, "web_search_options")
+				removedCount++
+			}
+			if hasSearchParameters {
+				delete(rc.Request.Extra, "search_parameters")
+				removedCount++
+			}
+		}
+	}
+
 	if removedCount > 0 {
 		rc.Metadata["tools_filtered"] = strconv.Itoa(removedCount)
 	}
+	noteRemovedNames(rc, removedNames)
 
 	return pipeline.ResultContinue()
+}
+
+// dropChoiceOfRemoved takes out of req what a provider refuses once only kept is left of
+// its tools: any choice when no tool is left, and one that names a function that went. A
+// list of allowed tools stays: without it the model could call the others.
+func dropChoiceOfRemoved(req *models.ChatCompletionRequest, kept []models.Tool) {
+	if len(kept) == 0 {
+		req.ToolChoice, req.ParallelToolCalls = nil, nil
+		return
+	}
+	name, ok := models.NamedToolChoice(req.ToolChoice)
+	named := func(tool models.Tool) bool { return tool.IsFunction() && tool.Function.Name == name }
+	if ok && slices.ContainsFunc(req.Tools, named) && !slices.ContainsFunc(kept, named) {
+		req.ToolChoice = nil
+	}
+}
+
+// noteRemovedNames records how many names of tools on servers the policy took out of the
+// request, with those of an entry that went as a whole.
+func noteRemovedNames(rc *models.RequestContext, n int) {
+	if n > 0 {
+		rc.Metadata["tool_names_filtered"] = strconv.Itoa(n)
+	}
 }
 
 func (p *Plugin) denyReason(ref toolRef, effective effectivePolicy) (string, bool) {
@@ -283,6 +387,75 @@ func hasRawJSONField(extra map[string]json.RawMessage, key string) bool {
 	}
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+}
+
+func hasCaseInsensitiveExtraKey(extra map[string]json.RawMessage, canonical string) bool {
+	for k, raw := range extra {
+		if !strings.EqualFold(k, canonical) {
+			continue
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			return true
+		}
+	}
+	return false
+}
+
+// foldToolsVariantKeys folds any non-canonical letter-case "tools" keys from
+// req.Extra (such as "Tools" or "TOOLS") into req.Tools and removes the
+// alternate keys so policy enforcement and stripping cover every spelling.
+func foldToolsVariantKeys(req *models.ChatCompletionRequest) *models.APIError {
+	var variantKeys []string
+	for k := range req.Extra {
+		if strings.EqualFold(k, "tools") {
+			variantKeys = append(variantKeys, k)
+		}
+	}
+	sort.Strings(variantKeys)
+	for _, k := range variantKeys {
+		raw := bytes.TrimSpace(req.Extra[k])
+		delete(req.Extra, k)
+		if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			continue
+		}
+		var parsed []models.Tool
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return models.ErrBadRequest("invalid_tools", fmt.Sprintf("%s must be an array of tool definitions", k))
+		}
+		req.Tools = append(req.Tools, parsed...)
+	}
+	return nil
+}
+
+// normalizeExtraCaseKey folds non-canonical letter-case spellings of canonical
+// (such as "Functions" or "Function_Call") into extra[canonical] and deletes
+// the variant keys. Duplicate non-null spellings are refused as ambiguous.
+func normalizeExtraCaseKey(extra map[string]json.RawMessage, canonical, errCode string) *models.APIError {
+	var variantKeys []string
+	for k := range extra {
+		if k != canonical && strings.EqualFold(k, canonical) {
+			variantKeys = append(variantKeys, k)
+		}
+	}
+	if len(variantKeys) == 0 {
+		return nil
+	}
+	sort.Strings(variantKeys)
+	hasCanonical := hasRawJSONField(extra, canonical)
+	for _, k := range variantKeys {
+		raw := bytes.TrimSpace(extra[k])
+		delete(extra, k)
+		if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			continue
+		}
+		if hasCanonical {
+			return models.ErrBadRequest(errCode, fmt.Sprintf("duplicate %s field under multiple letter cases", canonical))
+		}
+		extra[canonical] = raw
+		hasCanonical = true
+	}
+	return nil
 }
 
 func parseLegacyFunctions(raw json.RawMessage) ([]legacyFunctionEntry, *models.APIError) {

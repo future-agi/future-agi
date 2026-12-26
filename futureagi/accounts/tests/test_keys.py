@@ -576,14 +576,68 @@ class TestGetSecretKeysSorting:
 
         assert _seeded_order(camel) == _seeded_order(snake) == SEEDED_NAMES
 
-    def test_sort_by_created_by(self, auth_client, seeded_keys):
-        """Sorting on the related user's name resolves without an N+1 blowup."""
+    def test_sort_by_created_by(self, auth_client, db, organization):
+        """Sorting by created_by orders user and minted_by names consistently."""
+        from accounts.models import OrgApiKey, User
+
+        amy = User.objects.create_user(
+            email=f"amy-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Amy",
+            organization=organization,
+        )
+        ben = User.objects.create_user(
+            email=f"ben-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Ben",
+            organization=organization,
+        )
+        bob = User.objects.create_user(
+            email=f"bob-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Bob",
+            organization=organization,
+        )
+
+        target_names = {"amy-key", "ben-key", "bob-key"}
+        OrgApiKey.objects.create(
+            name="bob-key",
+            api_key=f"api-bob-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-bob-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="user",
+            user=bob,
+        )
+        OrgApiKey.objects.create(
+            name="ben-key",
+            api_key=f"api-ben-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-ben-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="rl_trainer",
+            user=None,
+            minted_by=ben,
+        )
+        OrgApiKey.objects.create(
+            name="amy-key",
+            api_key=f"api-amy-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-amy-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="user",
+            user=amy,
+        )
+
         response = auth_client.get(
-            f"{SECRET_KEYS_URL}?sort_field=createdBy&sort_order=asc"
+            f"{SECRET_KEYS_URL}?sort_field=created_by&sort_order=asc"
         )
 
         assert response.status_code == status.HTTP_200_OK
-        assert sorted(_seeded_order(response)) == SEEDED_NAMES
+        matched = [row for row in _rows(response) if row["key_name"] in target_names]
+        assert [row["key_name"] for row in matched] == [
+            "amy-key",
+            "ben-key",
+            "bob-key",
+        ]
+        assert [row["created_by"] for row in matched] == ["Amy", "Ben", "Bob"]
 
     @pytest.mark.parametrize("sort_field", ["enabled", "type"])
     def test_sort_by_mapped_boolean_and_choice_columns(

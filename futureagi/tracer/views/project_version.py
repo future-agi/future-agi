@@ -1268,6 +1268,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                         )
 
             df = pd.DataFrame(table_data).map(escape_csv_formula)
+            df.columns = [escape_csv_formula(column) for column in df.columns]
 
             # Convert to CSV buffer
             buffer = io.BytesIO()

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Box,
@@ -20,25 +20,40 @@ import Section from "src/components/section";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
-import { reloadReasonText } from "./reloadReason";
-import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
-
-const AUTO_RELOAD_ENDPOINT = () => getBillingV2Endpoint("autoReload");
+import { creditKeys } from "./gateway-credits/api";
+import { CARD_UNREADABLE_TEXT } from "./gateway-credits/autoReloadConsent";
+import {
+  agreementStands,
+  reloadChargesFrom,
+  reloadReasonText,
+} from "./reloadReason";
+import {
+  cardsUnread,
+  dailyLimitText,
+  nextCard,
+  nextLimitText,
+  RELOAD_SETTINGS_KEY,
+  reloadSettingsEndpoint,
+  useReloadSettings,
+} from "./reloadSettings";
+import { getHttpStatus } from "./retentionConstants";
 
 // The card and the daily limits of a reload that is on.
 function runningReloadText(data) {
   const parts = [];
-  if (data.reload_payment_method?.last4) {
+  // A reload from before these settings names no card here and has no daily
+  // limits: what holds after a save is said below.
+  if (!data.reload_payment_method) return "";
+  if (data.reload_payment_method.last4) {
     parts.push(
       `Charges your card ending in ${data.reload_payment_method.last4}.`,
     );
   }
-  if (data.daily_count_cap && data.daily_amount_cap_usd != null) {
-    const count = data.daily_count_cap;
-    parts.push(
-      `At most ${count} ${count === 1 ? "reload" : "reloads"} and ${fCurrency(data.daily_amount_cap_usd)} a day.`,
-    );
-  }
+  const limits = dailyLimitText(
+    data.daily_count_cap,
+    data.daily_amount_cap_usd,
+  );
+  if (limits) parts.push(limits);
   return parts.join(" ");
 }
 
@@ -70,13 +85,7 @@ export default function AutoReloadSettingsCard() {
   const reasonId = useId();
   const describedBy = canEdit ? undefined : reasonId;
 
-  const { data, isLoading, error, refetch, isRefetching } = useQuery({
-    queryKey: ["v2-auto-reload"],
-    queryFn: () => axios.get(AUTO_RELOAD_ENDPOINT()),
-    select: (res) => res?.data?.result ?? null,
-    retry: false,
-    meta: { errorHandled: true },
-  });
+  const { data, isLoading, error, refetch, isRefetching } = useReloadSettings();
 
   const [enabled, setEnabled] = useState(false);
   const [thresholdUsd, setThresholdUsd] = useState("5");
@@ -100,17 +109,21 @@ export default function AutoReloadSettingsCard() {
     if (!data) return;
     // Given before, for this card, by a person whose word still counts.
     setConsentAccepted(
-      Boolean(data.enabled) && !data.idle_reason && !chargesOtherCard(data),
+      Boolean(data.enabled && data.reload_payment_method) &&
+        agreementStands(data.idle_reason) &&
+        !chargesOtherCard(data),
     );
   }, [data]);
 
   const saveMutation = useMutation({
-    mutationFn: (payload) => axios.put(AUTO_RELOAD_ENDPOINT(), payload),
+    mutationFn: (payload) => axios.put(reloadSettingsEndpoint(), payload),
     onSuccess: (res) => {
       const updated = res?.data?.result;
       setErrorMessage("");
-      queryClient.setQueryData(["v2-auto-reload"], res);
-      queryClient.invalidateQueries({ queryKey: ["v2-auto-reload"] });
+      queryClient.setQueryData(RELOAD_SETTINGS_KEY, res);
+      queryClient.invalidateQueries({ queryKey: RELOAD_SETTINGS_KEY });
+      // The form of the gateway credits shows the same reload.
+      queryClient.invalidateQueries({ queryKey: creditKeys.all });
       enqueueSnackbar(
         updated?.enabled
           ? "Automatic credit reload enabled"
@@ -167,9 +180,23 @@ export default function AutoReloadSettingsCard() {
         },
       );
   const runningText =
-    isAutoReloadUnavailable || !data.enabled || data.idle_reason
+    isAutoReloadUnavailable || !data.enabled || !agreementStands(data.idle_reason)
       ? ""
       : runningReloadText(data);
+
+  // Said before anybody agrees, unless the save changes neither the card nor the
+  // limits that `runningText` names.
+  const unread = cardsUnread(data);
+  const last4 = nextCard(data)?.last4;
+  const changesTerms =
+    !runningText ||
+    chargesOtherCard(data) ||
+    Number(amountUsd) !== Number(data.amount_usd);
+  const from = reloadChargesFrom(data.enabled ? data.idle_reason : null);
+  const nextText =
+    last4 && changesTerms && Number(amountUsd) > 0
+      ? `${from}, a reload charges your card ending in ${last4}. ${nextLimitText(data, amountUsd)}`.trim()
+      : "";
 
   const handleSave = () => {
     setErrorMessage("");
@@ -306,6 +333,12 @@ export default function AutoReloadSettingsCard() {
         </Alert>
       )}
 
+      {enabled && unread && !isAutoReloadUnavailable && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {CARD_UNREADABLE_TEXT}
+        </Alert>
+      )}
+
       {enabled && !hasPaymentMethod && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           <Link
@@ -381,6 +414,9 @@ export default function AutoReloadSettingsCard() {
               </Typography>
             }
           />
+          {nextText && !isAutoReloadUnavailable && (
+            <Typography variant="body2">{nextText}</Typography>
+          )}
         </Stack>
       )}
 
@@ -394,7 +430,7 @@ export default function AutoReloadSettingsCard() {
             !canEdit ||
             isAutoReloadUnavailable ||
             saveMutation.isPending ||
-            (enabled && !hasPaymentMethod)
+            (enabled && (!hasPaymentMethod || unread))
           }
         >
           {saveMutation.isPending ? "Saving..." : "Save auto-reload settings"}

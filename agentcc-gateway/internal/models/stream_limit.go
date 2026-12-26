@@ -197,6 +197,36 @@ func StreamStarted(ctx context.Context) {
 	}
 }
 
+// StreamOpened says that ctx's call was answered with a stream that has not begun
+// yet: its limit gives the whole timeout again for that, once.
+func StreamOpened(ctx context.Context) {
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.started {
+		l.moveOnLocked()
+	}
+}
+
+// StreamAgain says that ctx's call asks a provider once more, before its caller got
+// anything. When the answer before had begun and broke off, the new one has the
+// whole timeout for its own beginning; else what is left of it.
+func StreamAgain(ctx context.Context) {
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.started {
+		l.started = false
+		l.moveOnLocked()
+	}
+}
+
 // StreamWait says that a read of ctx's stream begins to wait for the provider.
 // From its StreamGot to the next StreamWait the provider owes nothing: the time
 // a slow client takes is not the provider's. Both count for every limit that

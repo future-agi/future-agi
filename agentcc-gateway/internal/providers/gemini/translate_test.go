@@ -2,10 +2,12 @@ package gemini
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	anthropicwire "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
@@ -2351,6 +2353,25 @@ func TestParseStreamData_FinishReasonMapping(t *testing.T) {
 	}
 }
 
+// The token limit can cut an answer after its first call. "tool_calls" would tell the
+// client that these are all calls.
+func TestFinishReason_TokenLimitAfterACall(t *testing.T) {
+	resp := &geminiResponse{Candidates: []geminiCandidate{{
+		Content:      geminiContent{Parts: []geminiPart{{FunctionCall: &geminiFunctionCall{Name: "f", Args: json.RawMessage(`{}`)}}}},
+		FinishReason: "MAX_TOKENS",
+	}}}
+	if got := translateResponse(resp, "test-model").Choices[0].FinishReason; got != "length" {
+		t.Errorf("non-stream finish reason = %q, want length", got)
+	}
+	chunk, err := newStreamState("test-model").parseStreamData(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]},"finishReason":"MAX_TOKENS"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := chunk.Choices[0].FinishReason; got == nil || *got != "length" {
+		t.Errorf("stream finish reason = %v, want length", got)
+	}
+}
+
 // A tool call still wins over a safety finish reason, in both paths, while
 // retaining the raw Gemini finish reason in NativeFinishReason.
 func TestFinishReason_ToolCallWinsOverSafety(t *testing.T) {
@@ -3484,4 +3505,51 @@ func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
 			t.Fatalf("last turn = %+v, want user(%q)", last, emptyContentsFallbackText)
 		}
 	})
+}
+
+// The time to build the turns grows with the number of messages. It is compared
+// with messages that never share a turn.
+func TestTranslateRequest_ManyMessagesInOneTurn(t *testing.T) {
+	const n = 60_000
+	text := func(role string) models.Message {
+		return models.Message{Role: role, Content: json.RawMessage(`"hi"`)}
+	}
+	calls := models.Message{Role: "assistant"}
+	results := make([]models.Message, 0, n)
+	for i := range n {
+		id := fmt.Sprintf("call-%d", i)
+		calls.ToolCalls = append(calls.ToolCalls, models.ToolCall{ID: id, Type: "function", Function: models.FunctionCall{Name: "f", Arguments: `{}`}})
+		results = append(results, models.Message{Role: "tool", ToolCallID: id, Content: json.RawMessage(`"r"`)})
+	}
+
+	translate := func(messages []models.Message) (*geminiRequest, time.Duration) {
+		start := time.Now()
+		gr, _ := translateRequest(&models.ChatCompletionRequest{Model: "gemini-2.5-flash", Messages: messages})
+		return gr, time.Since(start)
+	}
+	_, apart := translate(slices.Repeat([]models.Message{text("user"), text("assistant")}, n/2))
+
+	for _, tc := range []struct {
+		name     string
+		messages []models.Message
+		want     []int // parts per turn
+	}{
+		{"user", slices.Repeat([]models.Message{text("user")}, n), []int{n}},
+		{"assistant", slices.Repeat([]models.Message{text("assistant")}, n), []int{n, 1}},
+		{"text before the results", slices.Concat([]models.Message{calls, text("system")}, results), []int{n, n, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gr, took := translate(tc.messages)
+			if limit := 10*apart + time.Second; took > limit {
+				t.Errorf("took %v, want at most %v", took, limit)
+			}
+			var got []int
+			for _, turn := range gr.Contents {
+				got = append(got, len(turn.Parts))
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("parts per turn = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

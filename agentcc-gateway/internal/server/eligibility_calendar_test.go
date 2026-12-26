@@ -34,22 +34,77 @@ func TestCalendarShutdownRefusedBeforeUpstream(t *testing.T) {
 	g.snapshot(t)
 
 	// The image handler runs no eligibility; it asks shutDownModel, by the
-	// serving provider's type, never its gateway id.
+	// serving provider's host, never its gateway id.
 	h := g.srv.handlers
-	if apiErr := h.shutDownModel(nil, "operator", "operator/dall-e-3"); apiErr == nil ||
-		apiErr.Status != http.StatusGone || apiErr.Code != eligibility.CodeModelExpired {
-		t.Fatalf("dall-e-3 on the operator's openai provider: %+v, want 410 model_expired", apiErr)
-	}
-	if apiErr := h.shutDownModel(nil, "operator", "gpt-image-2"); apiErr != nil {
-		t.Fatalf("gpt-image-2 refused: %+v", apiErr)
-	}
 	org := &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
+		"own":          {Enabled: true, APIKey: "k", BaseURL: "https://api.openai.com/v1", APIFormat: "openai"},
 		"azure-eastus": {Enabled: true, APIKey: "k", BaseURL: "https://acme-eastus.openai.azure.com", APIFormat: "azure"},
 	}}
+	if apiErr := h.shutDownModel(org, "own", "own/dall-e-3"); apiErr == nil ||
+		apiErr.Status != http.StatusGone || apiErr.Code != eligibility.CodeModelExpired {
+		t.Fatalf("dall-e-3 on OpenAI's own API: %+v, want 410 model_expired", apiErr)
+	}
+	for provider, model := range map[string]string{"own": "gpt-image-2", "operator": "dall-e-3"} { // the operator's is at another address
+		if apiErr := h.shutDownModel(org, provider, model); apiErr != nil {
+			t.Fatalf("%s on %s refused: %+v", model, provider, apiErr)
+		}
+	}
 	if host := h.deprecationHost(org, "azure-eastus"); host != "azure" {
 		t.Fatalf("an org's Azure provider named azure-eastus has host %q, want azure", host)
 	}
 	if host := h.deprecationHost(nil, "openrouter"); host != "openai" {
 		t.Fatalf("the configured openrouter provider (api_format openai) has host %q", host)
+	}
+}
+
+// OpenAI's days hold for a provider at OpenAI's own API, by its address: the gateway's
+// or an org's, whatever its name. Azure, OpenRouter, an own base URL and a proxy go on.
+func TestOpenAIsOwnDaysFollowTheAddress(t *testing.T) {
+	const refused, left = "gpt-5", "gpt-4-turbo" // shut down 2026-12-11 and 2026-10-23; OpenAI refuses the second itself
+	org := optedIn()
+	org.Providers = map[string]*tenant.ProviderConfig{
+		"openai":       {Enabled: true, APIKey: "k"},
+		"openai-named": {Enabled: true, APIKey: "k", BaseURL: "https://api.openai.com/v1", APIFormat: "openai"},
+		"openai-eu":    {Enabled: true, APIKey: "k", BaseURL: "https://eu.api.openai.com", APIFormat: "openai"},
+		"azure-east":   {Enabled: true, APIKey: "k", BaseURL: "https://acme.openai.azure.com", APIFormat: "azure"},
+		"router":       {Enabled: true, APIKey: "k", BaseURL: "https://openrouter.ai/api/v1", APIFormat: "openai"},
+		"proxy":        {Enabled: true, APIKey: "k", BaseURL: "https://llm.example.com/api.openai.com/v1", APIFormat: "openai"},
+		"lookalike":    {Enabled: true, APIKey: "k", BaseURL: "https://api.openai.com.example.com/v1", APIFormat: "openai"},
+		"groq":         {Enabled: true, APIKey: "k"},
+		"operator":     {Enabled: true, APIKey: "k", BaseURL: "https://api.openai.com/v1", APIFormat: "openai", Models: []string{refused}},
+	}
+	g := newEligGateway(t, eligOpts{org: org, orModels: map[string]*catalog.Model{"openai/" + refused: eligModel("openai/"+refused, 0.3e-6)}})
+	h := g.srv.handlers
+
+	for id, own := range map[string]bool{
+		"openai": true, "openai-named": true, "openai-eu": true, "operator": true,
+		"azure-east": false, "router": false, "proxy": false, "lookalike": false, "groq": false,
+	} {
+		for _, model := range []string{refused, left} {
+			apiErr := h.shutDownModel(org, id, id+"/"+model)
+			if (apiErr != nil) != (own && model == refused) || h.isModelShutDown(org, id, model) != own {
+				t.Errorf("%s through %s (%s): refused %v, left out of the list %t; the day holds there: %t",
+					model, id, org.Providers[id].BaseURL, apiErr, h.isModelShutDown(org, id, model), own)
+			}
+		}
+	}
+	if t.Failed() {
+		return // a request that is not refused would go to OpenAI
+	}
+
+	// A chat request on the org's own OpenAI key is refused before any
+	// upstream. The operator's provider at another address and OpenRouter
+	// serve the same name.
+	expectRefused(t, g.chat(t, eligChat("operator/"+refused, "")), http.StatusGone, eligibility.CodeModelExpired, eligibility.CodeModelExpired)
+	if n := len(g.or.received()) + len(g.operator.received()); n != 0 {
+		t.Fatalf("the refused request reached an upstream %d time(s)", n)
+	}
+	elsewhere := optedIn()
+	elsewhere.Providers = map[string]*tenant.ProviderConfig{"operator": {Enabled: true, APIKey: "k", Models: []string{refused}}}
+	g.tenants.Set(eligOrg, elsewhere)
+	for name, up := range map[string]*hookUpstream{"operator/" + refused: g.operator, "openai/" + refused: g.or} {
+		if w := g.chat(t, eligChat(name, "")); w.Code != http.StatusOK || len(up.received()) != 1 {
+			t.Errorf("%s: status %d, %d upstream calls, body %s", name, w.Code, len(up.received()), w.Body)
+		}
 	}
 }

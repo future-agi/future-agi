@@ -1,5 +1,6 @@
 import { paths } from "src/routes/paths";
 import { AllowedEvalSpanTypes } from "src/utils/constant";
+import { TRACE_METRIC_SOURCES } from "./widgetUtils";
 
 const KNOWN_SPAN_TYPES = new Set(
   AllowedEvalSpanTypes.map((t) => String(t.value).toLowerCase()),
@@ -84,7 +85,7 @@ export function mapWidgetMetricToAlertPrefill(metric) {
   const source = String(metric.source || "")
     .trim()
     .toLowerCase();
-  if (source && source !== "traces") {
+  if (source && !TRACE_METRIC_SOURCES.has(source)) {
     notices.push(
       `Widget source (${source}) is not supported by trace alerts; choose a metric manually.`,
     );

@@ -434,8 +434,31 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     fireEvent.click(confirmBtn);
     await waitFor(() => {
+      // One pack, and only while there is none yet.
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
-        plan: "sandbox_burst",
+        addon: "sandbox_burst",
+        quantity: 1,
+        expected_current: 0,
+      });
+    });
+  });
+
+  it("gives back every pack of the Dedicated Warm Pool when it is removed", async () => {
+    await renderPage(v2Reply({ plan: "business", warmPools: 3 }));
+
+    fireEvent.click(
+      within(screen.getByTestId("addon-card-sandbox_burst")).getByRole("button", {
+        name: "Remove add-on",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /^(Confirm )?Remove/ }),
+    );
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/remove-addon/", {
+        addon: "sandbox_burst",
+        target: 0,
       });
     });
   });
@@ -595,6 +618,35 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(within(team).getByRole("button", { name: "Switch to Team" })).toBeEnabled();
     expect(screen.getByText(/Current:\s*Business/)).toBeInTheDocument();
     expect(screen.queryByText(/Current:\s*Security Pack/)).not.toBeInTheDocument();
+  });
+
+  it("calls a lower plan a switch in the window as well", async () => {
+    mockPost.mockResolvedValue({
+      data: {
+        result: {
+          target_plan_display_name: "Team",
+          estimated_charge_today_usd: 0,
+          recurring_usd: 7,
+          billing_interval: "monthly",
+          proration_note: "No charge today.",
+        },
+      },
+    });
+    await renderPage(v2Reply({ plan: "business" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Team" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("No charge today.")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("Switch to Team");
+    expect(dialog).not.toHaveTextContent(/upgrade/i);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm switch" }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {
+        plan: "team",
+        billing_interval: "monthly",
+      });
+    });
   });
 
   it("lists every Security Pack feature that turns off when removing it, without raw keys or SCIM", async () => {

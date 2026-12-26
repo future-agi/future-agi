@@ -175,6 +175,7 @@ from model_hub.utils.annotation_queue_helpers import (
     calculate_agreement,
     canonical_score_value,
     dataset_cells_by_row,
+    default_queue_name,
     eval_metrics_from_call_execution,
     eval_output_value,
     evaluate_rule,
@@ -193,6 +194,7 @@ from simulate.models.test_execution import CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
 from tfc.routers import primary_required
+from tfc.services.csv_export import sanitize_csv_cell
 from tfc.utils import email_unsubscribe
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -3220,6 +3222,21 @@ def _can_pick_default_queue_labels(queue, request):
     return bool(annotation_queue_effective_roles(queue, user))
 
 
+def _can_skip_on_default_queue(queue, request) -> bool:
+    """Workspace writers (or org admins when no workspace resolves) may skip."""
+    user = request.user
+    workspace = getattr(request, "workspace", None) or queue.workspace
+    if workspace is None:
+        return bool(user.has_global_workspace_access(queue.organization))
+    if not user.can_write_to_workspace(workspace):
+        return False
+    return not (
+        queue.workspace_id
+        and queue.workspace_id != workspace.pk
+        and not user.can_write_to_workspace(queue.workspace)
+    )
+
+
 def _has_queue_role(queue_id, user, *roles):
     normalized_roles = set(roles)
     if not normalized_roles:
@@ -3864,7 +3881,7 @@ def write_queue_export_csv_rows(writer, rows):
     for item_data in rows:
         review = item_data.get("review") or {}
         source_columns = [
-            item_data["source_id"],
+            sanitize_csv_cell(item_data["source_id"]),
             json.dumps(item_data["source"], cls=JSONEncoder),
         ]
         item_columns = [
@@ -3874,11 +3891,11 @@ def write_queue_export_csv_rows(writer, rows):
             item_data["order"],
             review.get("requires_review"),
             review.get("status") or "",
-            review.get("reviewed_by_name") or "",
-            review.get("reviewed_by_email") or "",
+            sanitize_csv_cell(review.get("reviewed_by_name") or ""),
+            sanitize_csv_cell(review.get("reviewed_by_email") or ""),
             review.get("reviewed_by_id") or "",
             review.get("reviewed_at") or "",
-            review.get("notes") or "",
+            sanitize_csv_cell(review.get("notes") or ""),
         ]
         if not item_data["annotations"]:
             writer.writerow(
@@ -3895,15 +3912,21 @@ def write_queue_export_csv_rows(writer, rows):
                 ]
             )
         for ann in item_data["annotations"]:
+            value = ann["value"]
+            value_cell = (
+                sanitize_csv_cell(value)
+                if isinstance(value, str)
+                else _to_cell_str(value)
+            )
             writer.writerow(
                 [
                     *item_columns,
                     ann["label_id"],
-                    ann["label_name"],
-                    _to_cell_str(ann["value"]),
+                    sanitize_csv_cell(ann["label_name"]),
+                    value_cell,
                     ann["score_source"],
-                    ann["notes"] or "",
-                    ann["annotator_name"],
+                    sanitize_csv_cell(ann["notes"] or ""),
+                    sanitize_csv_cell(ann["annotator_name"]),
                     ann["created_at"],
                     *source_columns,
                 ]
@@ -5326,7 +5349,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
                 queue = AnnotationQueue.objects.create(
                     is_default=True,
-                    name=f"Default - {getattr(entity, 'name', None) or getattr(entity, 'agent_name', str(entity))}",
+                    name=default_queue_name(
+                        getattr(entity, "name", None)
+                        or getattr(entity, "agent_name", str(entity))
+                    ),
                     description=f"Default annotation queue for {getattr(entity, 'name', None) or getattr(entity, 'agent_name', str(entity))}",
                     status=AnnotationQueueStatusChoices.ACTIVE.value,
                     organization=org,
@@ -7982,9 +8008,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "This item was sent back to a different annotator."
             )
 
-        if not getattr(
-            item.queue, "is_default", False
-        ) and not _has_explicit_queue_role(
+        if getattr(item.queue, "is_default", False):
+            if not _can_skip_on_default_queue(item.queue, request):
+                return self._gm.forbidden_response(
+                    "You need write access to this workspace to skip items."
+                )
+        elif not _has_explicit_queue_role(
             queue_id,
             request.user,
             AnnotatorRole.ANNOTATOR.value,
@@ -9249,31 +9278,33 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         except (TypeError, ValueError):
             return self._gm.bad_request("Invalid discussion comment.")
 
-        comment = (
-            _visible_review_comments(item, request.user, is_reviewer=is_reviewer)
-            .filter(id=comment_uuid, action=QueueItemReviewComment.ACTION_COMMENT)
-            .first()
-        )
-        if comment is None:
-            return self._gm.not_found("Discussion comment not found.")
-
         emoji = str(request.validated_data.get("emoji") or "")
         if not _is_supported_discussion_reaction(emoji):
             return self._gm.bad_request("Unsupported reaction emoji.")
 
         user_id = str(request.user.id)
-        reactions = dict(comment.reactions or {})
-        user_ids = {str(value) for value in reactions.get(emoji, [])}
-        if user_id in user_ids:
-            user_ids.remove(user_id)
-        else:
-            user_ids.add(user_id)
-        if user_ids:
-            reactions[emoji] = sorted(user_ids)
-        else:
-            reactions.pop(emoji, None)
-        comment.reactions = reactions
-        comment.save(update_fields=["reactions", "updated_at"])
+        with transaction.atomic():
+            comment = (
+                _visible_review_comments(item, request.user, is_reviewer=is_reviewer)
+                .filter(id=comment_uuid, action=QueueItemReviewComment.ACTION_COMMENT)
+                .select_for_update(of=("self",))
+                .first()
+            )
+            if comment is None:
+                return self._gm.not_found("Discussion comment not found.")
+
+            reactions = dict(comment.reactions or {})
+            user_ids = {str(value) for value in reactions.get(emoji, [])}
+            if user_id in user_ids:
+                user_ids.remove(user_id)
+            else:
+                user_ids.add(user_id)
+            if user_ids:
+                reactions[emoji] = sorted(user_ids)
+            else:
+                reactions.pop(emoji, None)
+            comment.reactions = reactions
+            comment.save(update_fields=["reactions", "updated_at"])
 
         return self._gm.success_response(
             _discussion_payload(

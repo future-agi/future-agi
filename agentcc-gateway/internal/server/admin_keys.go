@@ -18,6 +18,7 @@ import (
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // KeyRevocationPublisher can broadcast key revocations to other replicas.
@@ -50,6 +51,12 @@ type SharedCreatedKeyStore interface {
 	Delete(ctx context.Context, keyHash string) error
 }
 
+// SharedKeyCreditStore persists prepaid managed-key top-ups in Redis so
+// top-ups survive subsequent balance checks and are visible across replicas.
+type SharedKeyCreditStore interface {
+	TopUpMicros(ctx context.Context, keyID string, amount int64, idempotencyKey string) (int64, error)
+}
+
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
@@ -57,6 +64,7 @@ type KeyHandlers struct {
 	adminAuth           adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
 	sharedCreatedKeys   SharedCreatedKeyStore  // nil = single-instance mode
+	creditStore         SharedKeyCreditStore   // nil = single-instance mode
 	spend               *keyscope.Spend        // the keyscope plugin's; nil = budgets not wired
 	authoringMeterReady bool
 }
@@ -113,6 +121,12 @@ func (h *KeyHandlers) SetRevocationPublisher(pub KeyRevocationPublisher) {
 // every replica can authenticate them immediately.
 func (h *KeyHandlers) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
 	h.sharedCreatedKeys = store
+}
+
+// SetCreditStore attaches a shared Redis credit store so prepaid managed-key
+// top-ups update Redis atomically and are visible across all replicas.
+func (h *KeyHandlers) SetCreditStore(store SharedKeyCreditStore) {
+	h.creditStore = store
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
@@ -484,8 +498,28 @@ func syncVersion(r *http.Request) (int64, bool) {
 	return v, true
 }
 
+// updatedExpiry reads the key's expiry from an update's expires_at query parameter, for
+// the reason that syncVersion gives: an RFC 3339 time, or empty for none. nil without
+// the parameter. A time that has passed is taken: the key has expired.
+func updatedExpiry(r *http.Request) (*auth.KeyExpiry, *models.APIError) {
+	values, ok := r.URL.Query()["expires_at"]
+	if !ok {
+		return nil, nil
+	}
+	if len(values) == 1 && values[0] == "" {
+		return &auth.KeyExpiry{}, nil
+	}
+	at, err := time.Parse(time.RFC3339, values[0])
+	if err != nil || len(values) != 1 {
+		return nil, models.ErrBadRequest("invalid_expires_at",
+			"expires_at must be an RFC 3339 timestamp, such as 2030-01-02T15:04:05Z, or empty")
+	}
+	at = at.UTC()
+	return &auth.KeyExpiry{At: &at}, nil
+}
+
 // UpdateKey handles PUT /-/keys/{key_id}, with sync_version, the control
-// plane's version of the key, as an optional query parameter. A versioned
+// plane's version of the key, and expires_at as optional query parameters. A versioned
 // update applies only when it is newer than the version this gateway holds
 // for the key, and answers with the key as kept either way (see
 // auth.KeyStore.UpdateVersioned).
@@ -537,7 +571,12 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 			allowedIPsUpdate = validatedAllowedIPs
 		}
 	}
-	key, err := h.keyStore.UpdateVersionedWithAllowedIPs(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, allowedIPsUpdate, mode)
+	expiry, apiErr := updatedExpiry(r)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
+	key, err := h.keyStore.UpdateVersionedWithExpiry(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, allowedIPsUpdate, expiry, mode)
 	var reserved *auth.ReservedMetadataError
 	switch {
 	case errors.As(err, &reserved):
@@ -608,7 +647,8 @@ func (h *KeyHandlers) AddCredits(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Amount float64 `json:"amount"` // USD
+		Amount         float64 `json:"amount"`          // USD
+		IdempotencyKey string  `json:"idempotency_key"` // optional retry guard
 	}
 	if tooLarge, err := decodeBoundedJSON(w, r, maxAdminSmallBodyBytes, &req, false); err != nil {
 		if tooLarge {
@@ -622,16 +662,46 @@ func (h *KeyHandlers) AddCredits(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, models.ErrBadRequest("invalid_amount", "amount must be positive"))
 		return
 	}
-
-	newBalance, ok := h.keyStore.AddCredits(keyID, req.Amount)
-	if !ok {
-		key := h.keyStore.Get(keyID)
-		if key == nil {
-			models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
-		} else {
-			models.WriteError(w, models.ErrBadRequest("not_managed", "Key is not a managed key"))
-		}
+	amountMicros := auth.USDToMicros(req.Amount)
+	if amountMicros <= 0 {
+		models.WriteError(w, models.ErrBadRequest("invalid_amount", "amount must be positive"))
 		return
+	}
+
+	key := h.keyStore.Get(keyID)
+	if key == nil {
+		models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
+		return
+	}
+	if key.KeyType != "managed" {
+		models.WriteError(w, models.ErrBadRequest("not_managed", "Key is not a managed key"))
+		return
+	}
+
+	var newBalance float64
+	if h.creditStore != nil {
+		idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+		if idemKey == "" {
+			idemKey = strings.TrimSpace(req.IdempotencyKey)
+		}
+		newMicros, err := h.creditStore.TopUpMicros(r.Context(), keyID, amountMicros, idemKey)
+		if err != nil {
+			if errors.Is(err, redisstate.ErrBalanceAbsent) {
+				models.WriteError(w, models.ErrServiceUnavailable("Key credit balance is absent in Redis; top-up refused"))
+				return
+			}
+			models.WriteError(w, models.ErrServiceUnavailable("Redis credit store is unavailable; top-up was not applied"))
+			return
+		}
+		key.SetBalanceMicros(newMicros)
+		newBalance = auth.MicrosToUSD(newMicros)
+	} else {
+		var ok bool
+		newBalance, ok = h.keyStore.AddCredits(keyID, req.Amount)
+		if !ok {
+			models.WriteError(w, models.ErrBadRequest("not_managed", "Key is not a managed key"))
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")

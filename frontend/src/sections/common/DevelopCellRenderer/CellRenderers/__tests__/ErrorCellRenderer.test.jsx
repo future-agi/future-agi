@@ -1,7 +1,8 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { paths } from "src/routes/paths";
 import ErrorCellRenderer from "../ErrorCellRenderer";
 
 vi.mock("src/components/tooltip/CustomTooltip", () => ({
@@ -22,6 +23,8 @@ vi.mock("src/components/svg-color", () => ({
 vi.mock("src/components/iconify", () => ({
   default: () => <span data-testid="iconify" />,
 }));
+
+const Place = () => <i data-testid="place">{useLocation().pathname}</i>;
 
 const renderCell = (overrides = {}) => {
   const {
@@ -52,6 +55,7 @@ const renderCell = (overrides = {}) => {
         formattedValueReason={formattedValueReason}
         props={props}
       />
+      <Place />
     </MemoryRouter>,
   );
 };
@@ -98,6 +102,18 @@ describe("ErrorCellRenderer", () => {
     });
 
     expect(screen.getByText("Error")).toBeTruthy();
+  });
+
+  it.each([
+    ["PAYMENT_REQUIRED", "Pay the invoice to continue"],
+    ["BUDGET_PAUSED", "Increase budget to resume"],
+  ])("leads from %s to the Billing page, not to the plans", (code, text) => {
+    renderCell({ valueInfos: { error_code: code, reason: "Refused." } });
+    expect(screen.getByText(text)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open billing" }));
+    expect(screen.getByTestId("place")).toHaveTextContent(
+      paths.dashboard.settings.billing,
+    );
   });
 
   it("preserves usage-limit upgrade CTA rendering", () => {

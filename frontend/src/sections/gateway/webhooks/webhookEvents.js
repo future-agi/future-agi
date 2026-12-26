@@ -108,6 +108,16 @@ function failedAttempt(event) {
   );
 }
 
+export function isAwaitingDelivery(event) {
+  return event?.status === "pending";
+}
+
+export function withoutEarlierAttempt(event) {
+  return isAwaitingDelivery(event) && !failedAttempt(event)
+    ? { ...event, last_response_code: null, last_attempt_at: null }
+    : event;
+}
+
 export function deliveryState(event) {
   const status = event?.status;
   if (status === "delivered") {

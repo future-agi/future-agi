@@ -1086,11 +1086,13 @@ dictionaries only with a password, so they would keep the old one. No `<`,
 
 #### Rotating the gateway admin token
 
-**Before step 1:** If the gateway stores batches in memory rather than Redis,
-pause batch submissions, finish outstanding work and collect results before
-recreating the gateway. Recreation discards both the batches and their
-idempotency records, even with an explicit owner. A retry can submit the work
-again. Keep submissions paused until rotation is complete.
+**Before step 1:** If the gateway does not store batches in Redis, pause batch
+submissions and finish outstanding work before recreating the gateway:
+recreation ends the batches that still run. With a state folder
+(`AGENTCC_STATE_DIR`, set on Standalone) finished batches and their idempotency
+records stay. In memory both are discarded, even with an explicit owner, so
+collect the results first; a retry can submit the work again. Keep submissions
+paused until rotation is complete.
 
 Apply each step to both the backend and the gateway. Recreate the affected
 containers after each step's edits; a restart keeps the old environment.
@@ -1409,7 +1411,8 @@ organization can create a sandbox only when both of these are on:
      sandbox env (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
      `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`), and
      [connect it to Future AGI](deploy/CONNECT-OMEGA.md). No
-     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed there. The
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed there, unless
+     sandboxes are to have [internet access](#internet-access-for-sandboxes). The
      Compose `--profile omega-ee` service next to Future AGI serves the Console
      and leaves these three settings at `0`: sandboxes need a Docker engine, and
      whoever controls that engine controls the machine it runs on.
@@ -1422,6 +1425,60 @@ organization can create a sandbox only when both of these are on:
      key (`OMEGA_WORKSPACE_SANDBOX_REMOTE_KEY_FILE`).
 
 `futureagi/omega_rollout/readiness.py` states the same rule.
+
+### Internet access for sandboxes
+
+A sandbox has no network unless somebody asks for one. On an Omega EE that is
+connected to Future AGI nobody can ask for one until you switch it on, also with
+the `selfhost` profile: such a request is refused with `sandboxes_unavailable`
+and the reason `hosted_network_off`.
+
+With one machine for Omega EE:
+
+1. On that machine, in the Omega EE checkout, install gVisor and build the image
+   that sets the network rules of each sandbox:
+
+   ```bash
+   sudo sh deploy/selfhost/install-runtime.sh
+   sh deploy/sandbox-egress/build.sh
+   ```
+
+   The first command reloads Docker; containers that run go on. When its last
+   line names a value for `OMEGA_WORKSPACE_SANDBOX_DISK_QUOTA`, add that to Omega
+   EE's settings.
+2. Add these to Omega EE's settings too, and restart it. If
+   `OMEGA_RELEASED_PARTS` is set already, add the two names to it, separated by
+   commas:
+
+   ```bash
+   OMEGA_RELEASED_PARTS=hosted_sandboxes,sandbox_network_on
+   OMEGA_WORKSPACE_SANDBOX_NETWORK_CEILING=allow-all-public
+   OMEGA_WORKSPACE_SANDBOX_ALLOW_NETWORK=1
+   ```
+
+3. In Future AGI, an owner or admin of each workspace that may use it turns on
+   **Settings > Sandboxes > Network > Allow sandboxes with outbound network** and
+   saves. An API key cannot change this setting.
+4. Turn on **Outbound network** for a new sandbox, or send `"network": "full"`
+   when you make one through the API. Without it a sandbox still has no network.
+
+What this means:
+
+- A sandbox with a network can reach every public IPv4 address on every port as
+  soon as it runs, and Omega EE sets no limit on its traffic. Whoever may make
+  sandboxes in such a workspace can send data out, and other sites see your
+  machine's address.
+- To limit a sandbox to certain addresses, choose **Only listed addresses** in the
+  form and list them, or send the list through the API:
+  `"networkPolicy": {"mode": "allow-list", "allow": [{"cidr": "192.0.2.10/32"}]}`
+  next to `"network": "full"`. It then reaches nothing else; a name works only
+  when its own address and those of the sandbox's name servers are listed.
+- Private addresses, the machine itself, the metadata address of cloud providers
+  and all of IPv6 stay blocked.
+- The computer an agent works on in a Console chat has no internet access, with
+  or without these settings.
+
+### Omega EE's address and token in Future AGI
 
 For the **Future AGI Django API** (`futureagi/.env`, Compose `backend` service, or Helm `omega.gateway.ee.url` + `omega.internalToken.existingSecret`), set these variables (not in the gateway's env file):
 
@@ -1504,6 +1561,58 @@ does not evict it. The gateway logs a warning when it can read a policy other
 than `noeviction`; managed Redis may deny that check. The default Standalone
 in-memory Redis is insufficient for durable video state. See the
 [video configuration](agentcc-gateway/docs/video-generation/configuration.md).
+
+### Tool approvals on Standalone
+
+With **Require approval** on a virtual server (**AI Gateway > Connectors & MCP**),
+an agent's tool call waits until a person approves it. The gateway keeps these
+requests in Redis, and the gateway of Standalone has none: it refuses every call
+that needs approval with `policy_unavailable`, and the Approvals page says that
+approvals need Redis.
+
+Give the gateway a Redis of its own that saves to disk. Do not point it at the
+Redis inside the `app` container: that one keeps nothing over a restart, and the
+gateway would keep uploaded files there too.
+
+1. Add the service to `docker-compose.override.yml`; if you have that file
+   already, add these parts to it. If `.env` sets `COMPOSE_FILE`, as it does with
+   Omega, [the file has to be named there](deploy/README.md#add-omega-with-the-installer).
+
+   ```yaml
+   services:
+     gateway-redis:
+       image: redis:7-alpine
+       command: redis-server --appendonly yes --requirepass ${AGENTCC_REDIS_PASSWORD}
+       volumes:
+         - gateway-redis-data:/data
+       restart: unless-stopped
+   volumes:
+     gateway-redis-data:
+   ```
+
+2. Add to `.env`:
+
+   ```bash
+   AGENTCC_REDIS_ADDRESS=gateway-redis:6379
+   AGENTCC_REDIS_PASSWORD=<a long random value: openssl rand -hex 32>
+   ```
+
+3. Run `docker compose up -d`.
+
+A request then waits on the Approvals page for five minutes. After the approval
+the agent has to make the same call again, with the approval's id from the answer
+to its first call. Requests and approvals outlast a restart.
+
+The gateway then uses this Redis for more than approvals:
+
+- **Uploaded files** from before are not copied. They answer 404 until you take
+  the service and the two lines out again, so download what you still need first.
+  New files expire after seven days. What else changes, for stored responses for
+  example, is in
+  [State without Redis](agentcc-gateway/README.md#state-without-redis).
+- **When this Redis does not run**, the gateway refuses every call with 503
+  `auth_store_unavailable`. It recovers by itself once Redis is back.
+- **Backups:** add the volume `gateway-redis-data`.
 
 ### Vertex AI
 
@@ -2105,6 +2214,22 @@ never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/
   AI Gateway at 0% default markup), newly created organizations start with
   managed models enabled while existing organizations keep their current
   setting.
+- **Omega Hub search.** The migration `omega_hub.0003_entry_search_vector`
+  rewrites the table of Hub entries. Until it ends, every page and command that
+  reads an entry waits: one to two and a half milliseconds per entry, so about a
+  minute with 50,000 entries. Upgrade a large Hub in quiet hours.
+  - A long query or a running `pg_dump` that holds this table for more than 20
+    seconds stops the migration with `canceling statement due to lock timeout`.
+    Nothing is changed then. Let the query or the dump end and start the upgrade
+    again. `PG_MIGRATION_LOCK_TIMEOUT_MS` (default `20000`) sets the limit.
+  - The migration drops the index that earlier releases (v1.68.1 and older)
+    search with. On the migrated database they still find the right entries, but
+    a search takes seconds instead of milliseconds in a Hub with several
+    thousand entries. This concerns servers of the earlier release that go on
+    answering while the upgrade runs, and every rollback that leaves the
+    database as it is. To have the old index back, reverse the migration before
+    you roll back: see
+    [Omega Hub search after a rollback](deploy/update/README.md#omega-hub-search-after-a-rollback).
 
 Changing only the image version (keeping an earlier `docker-compose.yml` and
 bumping `FUTURE_AGI_VERSION` alone, or using a retained-layout automatic update)

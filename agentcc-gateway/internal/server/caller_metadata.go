@@ -39,12 +39,26 @@ func applyCallerMetadata(rc *models.RequestContext, r *http.Request, body json.R
 // middleware replaced when it folded the property, session and client
 // request id headers into it (middleware.HeaderMetadataMalformed).
 func readMetadataHeader(rc *models.RequestContext, r *http.Request) {
+	readTagsHeader(rc, r)
 	if meta := r.Header.Get("x-agentcc-metadata"); meta != "" {
 		parseMetadataHeader(meta, rc)
 	}
 	if n := r.Header.Get(middleware.HeaderMetadataMalformed); n != "" {
 		headerBytes, _ := strconv.Atoi(n)
 		flagMalformedMetadataHeader(rc, headerBytes)
+	}
+}
+
+// readTagsHeader records the tags of r's x-agentcc-tags header, as
+// parseAgentContext reads them, for the routes that do not read the agent
+// context: a tag budget holds, and Logs shows, a request with a tag whatever its
+// route. Tags that are not valid are left out here. Chat, which reads them again,
+// refuses them; these routes served such requests before they read the header.
+func readTagsHeader(rc *models.RequestContext, r *http.Request) {
+	if csv := strings.TrimSpace(r.Header.Get(otherHeaderNames[otherTags])); csv != "" {
+		if tags, err := models.ParseAgentTags(csv); err == nil {
+			rc.Agent.Tags = tags
+		}
 	}
 }
 
@@ -357,7 +371,7 @@ var reservedMetadataKeys = setOf(
 	"privacy_mode", "privacy_redacted", // the request's redaction mode comes from the org and the gateway, never the caller
 	"gateway_log_storage_mode", "inspection_operation", // gateway-written log storage mode (ZDR) and inspection surface
 	"gateway_logs_storage_mode", "gateway_log_storage_enabled", // log-storage controls owned by the org retention (ZDR) policy, never the caller
-	"tools_requested", "tools_filtered",
+	"tools_requested", "tools_filtered", "tool_names_filtered",
 	"assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary",
 	// Edge worker markers, the async marker and the conditional request are

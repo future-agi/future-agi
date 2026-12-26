@@ -3,7 +3,7 @@ from typing import Any
 
 import structlog
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework import status
@@ -164,6 +164,21 @@ def _newest_copy(rows):
     return max(rows, key=freshness)
 
 
+def _current_per_label_annotator(rows: list[dict]) -> list[dict]:
+    """Keep the most recently updated row per (label, annotator)."""
+    seen: set[tuple[str, str]] = set()
+    current = []
+    for row in rows:
+        annotator_id = row.get("annotator_id")
+        if annotator_id is not None:
+            key = (row["annotation_label_id"], annotator_id)
+            if key in seen:
+                continue
+            seen.add(key)
+        current.append(row)
+    return current
+
+
 @hide_swagger_schema_for_actions(
     "list",
     "create",
@@ -293,7 +308,7 @@ class TraceAnnotationView(ModelViewSet):
                 updated_at
             FROM model_hub_score FINAL
             WHERE {where}
-            ORDER BY created_at DESC
+            ORDER BY updated_at DESC, created_at DESC
             LIMIT 500
         """
 
@@ -420,7 +435,7 @@ class TraceAnnotationView(ModelViewSet):
             queryset = queryset.exclude(annotator__in=exclude_annotators_list)
 
         queryset = queryset.select_related("annotator", "label").order_by(
-            "-created_at"
+            "-updated_at", "-created_at"
         )[:500]
         result = []
 
@@ -487,7 +502,13 @@ class TraceAnnotationView(ModelViewSet):
                     annotators_list,
                     exclude_annotators_list,
                 )
-            notes_details = self._get_notes_from_pg(request, observation_span_id)
+            notes_details = self._get_notes_from_pg(
+                request,
+                observation_span_id,
+                annotators=annotators_list,
+                exclude_annotators=exclude_annotators_list,
+            )
+            ch_annotations = _current_per_label_annotator(ch_annotations)
             return self._gm.success_response(
                 {"annotations": ch_annotations, "notes": notes_details}
             )
@@ -496,7 +517,13 @@ class TraceAnnotationView(ModelViewSet):
             return self._gm.bad_request(f"error getting the annotation values {str(e)}")
 
     @staticmethod
-    def _get_notes_from_pg(request, observation_span_id):
+    def _get_notes_from_pg(
+        request,
+        observation_span_id,
+        *,
+        annotators=None,
+        exclude_annotators=None,
+    ):
         """Fetch span notes from PostgreSQL.
 
         A span note is keyed on the bare span id, which other organizations'
@@ -520,6 +547,10 @@ class TraceAnnotationView(ModelViewSet):
             .select_related("created_by_user")
             .order_by("-created_at")
         )
+        if annotators:
+            notes = notes.filter(created_by_user_id__in=annotators)
+        if exclude_annotators:
+            notes = notes.exclude(created_by_user_id__in=exclude_annotators)
         for note in notes:
             notes_details.append(
                 {
@@ -1543,26 +1574,128 @@ class BulkAnnotationView(APIView):
         annotations_updated = 0
         notes_created = 0
 
-        # Bulk create Score objects
-        if annotations_to_create:
-            Score.objects.bulk_create(annotations_to_create)
-            annotations_created = len(annotations_to_create)
+        # Serialize score writes per (organization, span, label, annotator) so
+        # concurrent or retried bulk-annotation requests collapse onto one live
+        # default-review score instead of inserting duplicate NULL-queue rows.
+        to_create = list(annotations_to_create)
+        to_update = list(annotations_to_update)
+        all_pending = to_create + to_update
+        if all_pending:
+            with transaction.atomic():
+                if connection.vendor == "postgresql":
+                    lock_keys = sorted(
+                        {
+                            (
+                                f"bulk_ann_score:{score.organization_id}:"
+                                f"{score.observation_span_id}:"
+                                f"{score.label_id}:{score.annotator_id}"
+                            )
+                            for score in all_pending
+                        }
+                    )
+                    with connection.cursor() as cursor:
+                        for lock_key in lock_keys:
+                            cursor.execute(
+                                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                                [lock_key],
+                            )
 
-        # Bulk update Score objects
-        if annotations_to_update:
-            for obj in annotations_to_update:
-                obj.updated_at = timezone.now()
-            Score.objects.bulk_update(
-                annotations_to_update,
-                [
-                    "value",
-                    "value_history",
-                    "trace_id",
-                    "tracer_project_id",
-                    "updated_at",
-                ],
-            )
-            annotations_updated = len(annotations_to_update)
+                if to_create:
+                    default_review_q = Q(queue_item__isnull=True) | Q(
+                        queue_item__queue__is_default=True
+                    )
+                    recheck_q = Q()
+                    for score in to_create:
+                        pair_q = Q(
+                            organization_id=score.organization_id,
+                            observation_span_id=score.observation_span_id,
+                            label_id=score.label_id,
+                            annotator_id=score.annotator_id,
+                        )
+                        if score.tracer_project_id is not None:
+                            pair_q &= Q(tracer_project_id=score.tracer_project_id) | Q(
+                                tracer_project_id__isnull=True
+                            )
+                        recheck_q |= pair_q
+
+                    locked_existing = list(
+                        Score.objects.select_for_update(of=("self",))
+                        .filter(
+                            recheck_q,
+                            default_review_q,
+                            deleted=False,
+                        )
+                        .order_by("created_at", "id")
+                    )
+                    existing_by_key: dict[tuple[str, str, str, str], Score] = {}
+                    for existing in locked_existing:
+                        score_key = (
+                            str(existing.organization_id),
+                            str(existing.observation_span_id),
+                            str(existing.label_id),
+                            str(existing.annotator_id),
+                        )
+                        existing_by_key.setdefault(score_key, existing)
+
+                    updated_by_pk = {obj.pk: obj for obj in to_update}
+                    remaining_by_key: dict[tuple[str, str, str, str], Score] = {}
+                    for score in to_create:
+                        score_key = (
+                            str(score.organization_id),
+                            str(score.observation_span_id),
+                            str(score.label_id),
+                            str(score.annotator_id),
+                        )
+                        locked_match = existing_by_key.get(score_key)
+                        if locked_match is not None:
+                            target = updated_by_pk.get(locked_match.pk, locked_match)
+                            if target.value != score.value:
+                                target.value_history = Score.appended_value_history(
+                                    target.value,
+                                    target.value_history,
+                                    target.updated_at or target.created_at,
+                                )
+                            target.value = score.value
+                            if score.trace_id and not target.trace_id:
+                                target.trace_id = score.trace_id
+                            if score.tracer_project_id and not target.tracer_project_id:
+                                target.tracer_project_id = score.tracer_project_id
+                            if target.pk not in updated_by_pk:
+                                updated_by_pk[target.pk] = target
+                                to_update.append(target)
+                        elif score_key in remaining_by_key:
+                            pending = remaining_by_key[score_key]
+                            pending.value = score.value
+                            if score.trace_id and not pending.trace_id:
+                                pending.trace_id = score.trace_id
+                            if (
+                                score.tracer_project_id
+                                and not pending.tracer_project_id
+                            ):
+                                pending.tracer_project_id = score.tracer_project_id
+                        else:
+                            remaining_by_key[score_key] = score
+                    to_create = list(remaining_by_key.values())
+
+                if to_create:
+                    Score.objects.bulk_create(to_create)
+                    annotations_created = len(to_create)
+
+                if to_update:
+                    now = timezone.now()
+                    for obj in to_update:
+                        obj.updated_at = now
+                    Score.objects.bulk_update(
+                        to_update,
+                        [
+                            "value",
+                            "value_history",
+                            "trace_id",
+                            "tracer_project_id",
+                            "updated_at",
+                        ],
+                    )
+                    annotations_updated = len(to_update)
 
         # Bulk create notes
         if notes_to_create:
@@ -1570,7 +1703,7 @@ class BulkAnnotationView(APIView):
             notes_created = len(notes_to_create)
 
         # Auto-create queue items for default queues and auto-complete
-        all_scores = list(annotations_to_create) + list(annotations_to_update)
+        all_scores = list(to_create) + list(to_update)
         if all_scores:
             # Read spans from the prefetch, not score.observation_span: a lazy
             # load would go to a replica that may not have a span exported

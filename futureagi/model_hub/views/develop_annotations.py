@@ -9,7 +9,7 @@ import pandas as pd
 import requests
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Case, CharField, Q, Value, When
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -489,9 +489,32 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         except Http404:
             return self._gm.not_found("Label not found or not archived.")
 
+        duplicate_qs = AnnotationsLabels.objects.filter(
+            name__iexact=label.name,
+            type=label.type,
+            deleted=False,
+        ).exclude(pk=label.pk)
+        if label.organization_id is not None:
+            duplicate_qs = duplicate_qs.filter(organization_id=label.organization_id)
+            if label.project_id is None:
+                duplicate_qs = duplicate_qs.filter(project__isnull=True)
+            else:
+                duplicate_qs = duplicate_qs.filter(project_id=label.project_id)
+        if duplicate_qs.exists():
+            return self._gm.bad_request(
+                "A label with this name and type already exists "
+                "in the selected project."
+            )
+
         label.deleted = False
         label.deleted_at = None
-        label.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        try:
+            label.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        except (ValidationError, IntegrityError):
+            return self._gm.bad_request(
+                "A label with this name and type already exists "
+                "in the selected project."
+            )
 
         serializer = self.get_serializer(label)
         return self._gm.success_response(serializer.data)
@@ -1115,22 +1138,13 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
                 self.validate_label_value(label, value)
 
-                if Cell.objects.filter(
-                    dataset=annotation.dataset,
-                    row_id=row_id,
-                    column_id=column_id,
-                    deleted=False,
-                    value__regex=r"^(?!\s*$).+",
-                    feedback_info__annotation__has_key="user_id",
-                ).exists():
-                    # if someother user has updated the value at same time then we need to check if we can annotate the value then we will give another column id if available
-                    can_annotate, column_id = self.can_user_annotate(
-                        annotation.id, row_id, label.id, request.user.id
+                can_annotate, column_id = self.can_user_annotate(
+                    annotation.id, row_id, label.id, request.user.id
+                )
+                if not can_annotate:
+                    return self._gm.forbidden_response(
+                        f"{get_error_message('CANNOT_ANNOTATE_LABEL')} {row_id} "
                     )
-                    if not can_annotate:
-                        return self._gm.forbidden_response(
-                            f"{get_error_message('CANNOT_ANNOTATE_LABEL')} {row_id} "
-                        )
 
                 try:
                     column = Column.objects.get(
@@ -1628,7 +1642,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         Check if a user can annotate a specific label in a row and return appropriate column_id
 
         Returns:
-            tuple: (can_annotate: bool, column_id: str | None)
+            tuple: (can_annotate: bool, column_id: UUID | None)
             - If user has already annotated: (True, existing_column_id)
             - If empty column available: (True, available_column_id)
             - If no columns available: (False, None)
@@ -1648,52 +1662,35 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
         # Get all cells for this annotation-label
         source_id = f"{annotation.id}-sourceid-{label.id}"
-        cells = Cell.objects.filter(
-            dataset=annotation.dataset,
-            row=row,
-            column__dataset=annotation.dataset,
-            column__source_id=source_id,
-            deleted=False,
-        ).select_related("column")
+        cells = list(
+            Cell.objects.filter(
+                dataset=annotation.dataset,
+                row=row,
+                column__dataset=annotation.dataset,
+                column__source_id=source_id,
+                deleted=False,
+            )
+            .select_related("column")
+            .order_by("column__created_at")
+        )
+        cols = list(
+            Column.objects.filter(
+                source_id=source_id, dataset=annotation.dataset
+            ).order_by("created_at")
+        )
+        cell_by_col = {c.column_id: c for c in cells}
 
-        available_column_id = None
-        responses = annotation.responses
-        if not cells:
-            col = (
-                Column.objects.filter(source_id=source_id, dataset=annotation.dataset)
-                .order_by("created_at")
-                .first()
-            )
-            if col is None:
-                return False, None
-            return True, col.id
-        if len(cells) != responses:
-            cols = list(
-                Column.objects.filter(
-                    source_id=source_id, dataset=annotation.dataset
-                ).order_by("created_at")
-            )
-            if len(cells) < len(cols):
-                col = cols[len(cells)]
+        def owner(cell: Cell) -> str | None:
+            uid = (cell.feedback_info or {}).get("annotation", {}).get("user_id")
+            return str(uid) if uid is not None else None
+
+        for cell in cells:  # own answer wins, whatever the slot count
+            if owner(cell) == str(user_id):
+                return True, cell.column_id
+        for col in cols:  # first free slot in column order
+            existing_cell = cell_by_col.get(col.id)
+            if existing_cell is None or not owner(existing_cell):
                 return True, col.id
-            return False, None
-
-        for cell in cells:
-            feedback_info = cell.feedback_info or {}
-            annotation_info = feedback_info.get("annotation", {})
-
-            # Check if this user has already annotated
-            if annotation_info.get("user_id") == str(user_id):
-                return True, str(cell.column_id)
-
-            # Keep track of first available column
-            if not annotation_info.get("user_id") and available_column_id is None:
-                available_column_id = str(cell.column_id)
-
-        # Return available column if found
-        if available_column_id:
-            return True, available_column_id
-
         return False, None
 
     @validated_request(

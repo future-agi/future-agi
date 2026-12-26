@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -31,19 +33,25 @@ func initCredits(d *wiringDeps) error {
 	if spool := newSettlementSpool(d, "managed_credits"); spool != nil {
 		plugin.SetSettlementStore(spool)
 	}
-	plugin.SetOrgLedger(d.orgLedger, d.cfg.Managed.RequireCredits)
+	if d.redis != nil && len(d.catalogSources) > 0 && strings.TrimSpace(os.Getenv(envSettlementSpoolDir)) == "" {
+		slog.Warn("settlements that Redis did not take are kept in the temporary folder: set " + envSettlementSpoolDir +
+			" to a folder that outlives the gateway")
+	}
 	m := d.cfg.Managed
 	plugin.SetSettings(creditsplugin.Settings{
 		MarkupPercent:              m.MarkupPercent,
 		HoldTTL:                    m.HoldTTL,
 		ReserveDefaultOutputTokens: m.ReserveDefaultOutputTokens,
+		DefaultMaxOutputTokens:     m.DefaultMaxOutputTokens,
 		UnpricedReserveUSD:         m.UnpricedReserveUSD,
 		AccountMissingRetryAfter:   m.AccountMissingRetryAfter,
 		GrantOnlyCredits:           m.GrantOnlyCredits,
 	})
+	plugin.SetMaxCallTime(longestCall(d.cfg))
+	plugin.SetOrgLedger(d.orgLedger, d.cfg.Managed.RequireCredits)
 	if d.creditStore != nil {
 		plugin.SetRedisCredit(d.creditStore)
-		seedKeyBalances(d)
+		plugin.SeedKeyBalances()
 	}
 	d.plugins = append(d.plugins, plugin)
 
@@ -56,21 +64,16 @@ func initCredits(d *wiringDeps) error {
 		})
 		plugin.SetOwnKeyPrices(h.OwnKeyHoldPrice)
 		plugin.SetMaxOutput(func(providerID, model string) int {
-			db := h.ModelDB()
-			if db == nil {
-				return 0
-			}
-			if info, ok := db.Get(providerID + "/" + model); ok {
-				return info.MaxOutputTokens
-			}
-			if info, ok := db.Get(model); ok {
-				return info.MaxOutputTokens
-			}
-			return 0
+			return maxOutputOf(h.ModelDB(), providerID, model)
 		})
 		plugin.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
+		plugin.SetContextLength(h.ManagedContextLength)
+		plugin.SetNoFiles(h.ManagedNoFiles)
 		h.SetBilling(plugin)
 		plugin.StartSettlementReplay(d.ctx)
+		if d.redis != nil && len(d.catalogSources) > 0 { // else no stream waits for its cost
+			plugin.SetLateCosts(lateCosts(d)) // main starts its worker
+		}
 		if len(d.catalogSources) > 0 {
 			slog.Info("managed models enabled", "providers", len(d.catalogSources),
 				"markup_percent", m.MarkupPercent, "require_credits", m.RequireCredits, "ledger", ledgerName(d.orgLedger))
@@ -78,6 +81,33 @@ func initCredits(d *wiringDeps) error {
 		return nil
 	})
 	return nil
+}
+
+// lateCosts is how a stream that ended before its provider told the cost waits for it.
+// Call it when every plugin that counts a call after credits exists.
+func lateCosts(d *wiringDeps) creditsplugin.LateCosts {
+	s := d.cfg.Managed.StoppedStreams
+	late := creditsplugin.LateCosts{
+		Store:   redisstate.NewFinalCostStore(d.redis, ""),
+		Limits:  finalcost.Limits{Pending: s.MaxPending, PendingPerOrg: s.MaxPendingPerOrg},
+		Lookups: s.CostLookups, MaxLookups: s.MaxLookups,
+		Cost: func(ctx context.Context, rec finalcost.Record) (int64, error) {
+			return d.registry.GenerationCost(ctx, rec.Provider, models.CostLookup{GenerationID: rec.GenerationID, Credential: rec.Credential})
+		},
+		Payer: d.handlers.LateCostPayer, Log: d.handlers.LogLateCost,
+		Marks: redisstate.NewCallMarkStore(d.redis, ""), Connections: d.redis.PoolSize(),
+	}
+	for _, p := range d.plugins {
+		if pricer, ok := p.(interface {
+			FinalizeRequest(*models.RequestContext)
+		}); ok {
+			late.Price = pricer.FinalizeRequest
+		}
+		if b, ok := p.(finalcost.Booker); ok {
+			late.Bookers = append(late.Bookers, b)
+		}
+	}
+	return late
 }
 
 // newOrgLedger chooses the managed-credit ledger once, at startup: Redis
@@ -135,28 +165,6 @@ func newSettlementSpool(d *wiringDeps, subdir string) billing.PendingSettlementS
 	return spool
 }
 
-// seedKeyBalances seeds Redis with managed keys' balances from the local
-// keystore (Postgres-sourced). SETNX: never over a balance another replica
-// or real traffic already set.
-func seedKeyBalances(d *wiringDeps) {
-	seeded := 0
-	for _, k := range d.keyStore.List() {
-		if !k.IsManaged() {
-			continue
-		}
-		micros := k.BalanceMicros()
-		if micros <= 0 {
-			continue
-		}
-		if d.creditStore.SeedBalance(k.ID, micros) {
-			seeded++
-		}
-	}
-	if seeded > 0 {
-		slog.Info("seeded credit balances into redis", "count", seeded)
-	}
-}
-
 // warnEvictableSettlementRedis warns when the settlement Redis may evict the
 // managed-credit outbox or dead-letter keys: an allkeys-* maxmemory-policy
 // can drop an unacknowledged settlement record, which no replay can bring
@@ -183,4 +191,18 @@ func checkSettlementRedisEviction(client *redisstate.Client) {
 		defer cancel()
 		return client.MaxMemoryPolicy(ctx)
 	}, func(msg string) { slog.Warn(msg) })
+}
+
+// maxOutputOf is a model's most output tokens, 0 when unknown: its entry for
+// the provider, else its own.
+func maxOutputOf(db *modeldb.ModelDB, providerID, model string) int {
+	if db == nil {
+		return 0
+	}
+	for _, id := range []string{providerID + "/" + model, model} {
+		if info, ok := db.Get(id); ok && info.MaxOutputTokens > 0 {
+			return info.MaxOutputTokens
+		}
+	}
+	return 0
 }

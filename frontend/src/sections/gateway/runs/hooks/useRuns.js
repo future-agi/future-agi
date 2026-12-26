@@ -9,28 +9,42 @@ export const RUNS_PAGE_SIZE = 50;
 // The most requests the logs API gives in one page.
 export const CALLS_PAGE_SIZE = 200;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const STALE_MS = 30000;
+// Before the first request anyone stored: the period "All".
+const FROM_THE_START = "2000-01-01T00:00:00Z";
 
-/** One page of the runs that called in the period. */
-export function useRuns({ range, search, page, ordering }) {
+/**
+ * One page of the runs that called in the period. Runs go on working while
+ * someone pages, so every page after the first is read as the list was at
+ * asOf, the time the server gave with the first one. The server counts the
+ * period too: this computer's clock may be wrong.
+ */
+export function useRuns({ range, search, page, ordering, asOf }) {
+  const list = [range, search, ordering].join("\n");
   return useQuery({
-    queryKey: ["gateway-runs", "list", { range, search, page, ordering }],
+    queryKey: ["gateway-runs", "list", list, { page, asOf }],
     queryFn: async () => {
-      const since = Date.now() - rangeOf(range).days * DAY_MS;
+      const { days } = rangeOf(range);
       const { data } = await axiosInstance.get(endpoints.gateway.agentRuns, {
         params: {
-          started_after: new Date(since).toISOString(),
+          ...(days ? { days } : { started_after: FROM_THE_START }),
           ordering,
           page,
           limit: RUNS_PAGE_SIZE,
           ...(search && { search }),
+          ...(asOf && { as_of: asOf }),
         },
       });
-      return { runs: data.results.map(readRun), count: data.count };
+      return {
+        runs: data.results.map(readRun),
+        count: data.count,
+        asOf: data.as_of,
+      };
     },
     staleTime: STALE_MS,
-    placeholderData: keepPreviousData,
+    // Another page of this list has the same count. Another list does not.
+    placeholderData: (previous, query) =>
+      query?.queryKey[2] === list ? previous : undefined,
   });
 }
 

@@ -78,6 +78,12 @@ from agentcc.services.credential_manager import (
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.provider_key_hint import KEY_HINT_FIELD
+from agentcc.services.request_tag_budgets import (
+    refuses_request_tags,
+    remember_older_gateway,
+    with_request_tags,
+    without_request_tags,
+)
 from agentcc.services.routing_policy_merge import apply_routing_policies
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
@@ -1085,6 +1091,12 @@ class ProviderConfigRefused(ValueError):
         )
 
 
+# Provider settings that the gateway reads from this release on. One of the release before
+# refuses the push of an organization that holds a field it does not know, so its change
+# would arrive only when that gateway next fetches the settings itself.
+_NOT_SENT_YET = frozenset({"pass_unknown_options"})
+
+
 def _provider_entry(provider_name, raw):
     """``raw`` as the contract dumps it, or ``ProviderConfigRefused``.
 
@@ -1094,7 +1106,7 @@ def _provider_entry(provider_name, raw):
     """
     try:
         entry = GatewayProviderConfig.model_validate(raw).model_dump(
-            by_alias=True, exclude_none=True
+            by_alias=True, exclude_none=True, exclude=set(_NOT_SENT_YET)
         )
     except ValidationError as e:
         fields = {str(error["loc"][0]) for error in e.errors() if error["loc"]}
@@ -1199,10 +1211,55 @@ def provider_row_error(cred):
     return None
 
 
+class ProviderLeftOut(ValueError):
+    def __init__(self, event, reason, **log_fields):
+        self.event = event
+        self.log_fields = log_fields
+        super().__init__(reason)
+
+
+def _pushed_provider_entry(cred):
+    from integrations.services.credentials import CredentialManager
+
+    try:
+        decrypted: object = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+    except Exception:
+        decrypted = None
+    if not isinstance(decrypted, dict):
+        raise ProviderLeftOut(
+            "provider_credential_decrypt_failed",
+            "the stored credential cannot be read",
+        )
+
+    raw, unsupported = _provider_raw(cred, decrypted)
+    if unsupported:
+        raise ProviderLeftOut(
+            "provider_credential_fields_unsupported",
+            f"unsupported credential field: {', '.join(unsupported)}",
+            fields=unsupported,
+        )
+    try:
+        return _provider_entry(cred.provider_name, raw)
+    except ProviderConfigRefused as e:
+        raise ProviderLeftOut(
+            "provider_config_refused",
+            "the gateway cannot accept the value of: "
+            f"{', '.join(e.fields) or 'its config'}",
+            fields=list(e.fields),
+        ) from None
+
+
+def provider_left_out_reason(cred):
+    try:
+        _pushed_provider_entry(cred)
+    except ProviderLeftOut as e:
+        return f"not pushed: {e}"
+    return None
+
+
 def _assemble_providers(org_id):
     """Build providers dict from AgentccProviderCredential rows for an org."""
     from agentcc.models.provider_credential import AgentccProviderCredential
-    from integrations.services.credentials import CredentialManager
 
     credentials = AgentccProviderCredential.no_workspace_objects.filter(
         organization_id=org_id,
@@ -1212,40 +1269,14 @@ def _assemble_providers(org_id):
     providers = {}
     for cred in credentials:
         try:
-            decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-        except Exception:
+            providers[cred.provider_name] = _pushed_provider_entry(cred)
+        except ProviderLeftOut as e:
             logger.warning(
-                "provider_credential_decrypt_failed",
+                e.event,
                 org_id=str(org_id),
                 provider=cred.provider_name,
+                **e.log_fields,
             )
-            continue
-
-        raw, unsupported = _provider_raw(cred, decrypted)
-        if unsupported:
-            # A credential name the gateway has no field for (api_secret, or
-            # another spelling of a key) may hold the row's only key, so the
-            # row is not sent without it. Its names only, never the values.
-            logger.warning(
-                "provider_credential_fields_unsupported",
-                org_id=str(org_id),
-                provider=cred.provider_name,
-                fields=unsupported,
-            )
-            continue
-        try:
-            providers[cred.provider_name] = _provider_entry(cred.provider_name, raw)
-        except ProviderConfigRefused as e:
-            # One row the contract refuses (one saved before its values were
-            # checked) is left out, so the organization's other providers
-            # still push.
-            logger.warning(
-                "provider_config_refused",
-                org_id=str(org_id),
-                provider=cred.provider_name,
-                fields=list(e.fields),
-            )
-            continue
     return providers
 
 
@@ -2048,7 +2079,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False, with_upstream_key
         ),
         "cache": normalize_cache_config(config.cache),
         "rate_limiting": config.rate_limiting,
-        "budgets": _transform_budgets(config.budgets),
+        "budgets": with_request_tags(config, _transform_budgets(config.budgets)),
         "cost_tracking": config.cost_tracking,
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
@@ -2435,7 +2466,19 @@ def validate_org_config(config, *, stored_routing=None):
 def _set_org_config(client, org_id, config, payload):
     """Push payload and return whether the gateway applied it, not kept a newer
     config of the org."""
-    answer = client.set_org_config(org_id, payload)
+    plain = without_request_tags(payload)
+    older = False
+    try:
+        answer = client.set_org_config(org_id, payload)
+    except GatewayClientError as e:
+        if plain is None or not refuses_request_tags(e):
+            raise
+        # A gateway of the release before refuses the whole config for a name that it
+        # does not know. Its tag budgets hold what they held before.
+        answer, older = client.set_org_config(org_id, plain), True
+        logger.info("gateway_does_not_count_request_tags", org_id=org_id)
+    if plain is not None:
+        remember_older_gateway(org_id, older)
     # A gateway from before this field leaves it out: it counts as applied.
     if isinstance(answer, dict) and answer.get("applied") is False:
         logger.warning("config_push_not_applied", org_id=org_id, version=config.version)

@@ -86,8 +86,9 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 
 	setAuthMetadataFromRequest(rc, r)
 
-	// Caller dimensions, from the x-agentcc-metadata header.
-	applyCallerMetadata(rc, r, nil)
+	// Caller dimensions, from the x-agentcc-metadata header and the body's
+	// metadata field.
+	applyCallerMetadata(rc, r, models.FieldValue(body, "metadata"))
 	if sid := r.Header.Get("x-agentcc-session-id"); sid != "" {
 		if len(sid) > maxSessionIDLen {
 			models.WriteError(w, models.ErrBadRequest("session_id_too_long",
@@ -324,7 +325,7 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		}
 		rc.SelectedGuardrailResponse = &selected
 		rc.ResolvedModel = resp.Model
-		completeOutputInspection(rc)
+		inspectOutput(ctx, rc)
 		return nil
 	}
 
@@ -365,7 +366,7 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(nativeResp)
+	writeAnswer(ctx, w, nativeResp)
 }
 
 // chatAnswerFromCompletion is a native /v1/completions answer as the chat
@@ -411,7 +412,7 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 		recordServedBy(rc, provider)
 		rc.Response = resp
 		rc.ResolvedModel = resp.Model
-		completeOutputInspection(rc)
+		inspectOutput(ctx, rc)
 		return nil
 	}
 
@@ -443,7 +444,7 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(completionResp)
+	writeAnswer(ctx, w, completionResp)
 }
 
 func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
@@ -526,7 +527,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		completionResp := models.CompletionResponseFromChat(rc.Response)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(completionResp)
+		writeAnswer(ctx, w, completionResp)
 		return
 	}
 
@@ -534,7 +535,6 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		models.WriteError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
-	models.StreamStarted(ctx)
 
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream), as on a chat stream.
@@ -654,7 +654,14 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 
 	// The startup chunk follows exactly the same metering/capture/rendering
 	// path as all later chunks. In particular, do not lose usage on it.
+	anyChunk := false
 	consumeChunk := func(chunk models.StreamChunk) error {
+		// The first chunk can be a role alone. A second one shows that the model
+		// works, in whatever form it does. A keep-alive sent as data has no choice.
+		if (anyChunk && len(chunk.Choices) > 0) || chunkShowsWork(chunk) {
+			models.StreamStarted(ctx)
+		}
+		anyChunk = true
 		if streamID == "" && chunk.ID != "" {
 			streamID = chunk.ID
 		}

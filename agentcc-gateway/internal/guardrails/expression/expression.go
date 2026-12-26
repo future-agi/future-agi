@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"regexp"
 	"strconv"
@@ -37,6 +38,9 @@ func New(name string, cfg map[string]interface{}) *ExpressionGuardrail {
 		parsed, err := parse(g.expr)
 		if err == nil {
 			g.parsed = parsed
+		} else {
+			// Not the rule itself: it can name customers' models and teams.
+			slog.Warn("guardrail expression cannot be read, the check passes everything", "guardrail", name)
 		}
 	}
 	if g.message == "" {

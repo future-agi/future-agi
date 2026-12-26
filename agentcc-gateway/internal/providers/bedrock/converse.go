@@ -9,12 +9,38 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
+
+func init() {
+	models.BedrockConverse = func(model string) bool { return usesConverse(askedModelID(model)) }
+}
+
+// usesConverse reports whether modelID is asked through Bedrock's Converse
+// API, whose body is the same for every family of models. InvokeModel takes the
+// body of the model's own maker, and the one this adapter writes is Claude's,
+// so every other family that Bedrock has goes to Converse, whatever region its id
+// begins with (amazon.nova-pro-v1:0, apac.amazon.nova-pro-v1:0,
+// openai.gpt-oss-120b-1:0). The inference profiles go there for every family.
+func usesConverse(modelID string) bool {
+	if isInferenceProfile(modelID) {
+		return true
+	}
+	return otherFamilyID.MatchString(modelID)
+}
+
+// otherFamilyID is Bedrock's own id of a model that writes text and is not Claude,
+// "[<region>.]<maker>.<model>". An entry can name its models freely (my.model,
+// prod.claude-sonnet-4-5), so only the makers that Bedrock has count. The name of
+// any other says nothing about the family, and it is asked as a Claude is.
+var otherFamilyID = regexp.MustCompile(`^(?:(?:[a-z]{2}(?:-gov)?|apac|global)\.)?` +
+	`(?:ai21|amazon|cohere|deepseek|google|meta|minimax|mistral|moonshot|moonshotai|nvidia|openai|qwen|writer|xai|zai)\.[a-z]`)
 
 func isInferenceProfile(modelID string) bool {
 	return strings.HasPrefix(modelID, "arn:") ||
@@ -30,6 +56,8 @@ type converseRequest struct {
 	InferenceConfig converseInference     `json:"inferenceConfig,omitempty"`
 	ToolConfig      *converseToolConfig   `json:"toolConfig,omitempty"`
 	OutputConfig    *converseOutputConfig `json:"outputConfig,omitempty"`
+
+	leftOut []string // of its messages
 }
 
 type converseOutputConfig struct {
@@ -65,6 +93,8 @@ type converseInference struct {
 type converseMessage struct {
 	Role    string                `json:"role"`
 	Content []converseContentPart `json:"content"`
+
+	leftOut []string // the kinds of parts that have no place or could not be read (models.LeaveOut)
 }
 
 // messageHasToolResult reports whether any content part in the message is a
@@ -105,6 +135,7 @@ type converseToolUse struct {
 type converseToolResult struct {
 	ToolUseID string                `json:"toolUseId"`
 	Content   []converseContentPart `json:"content"`
+	Status    string                `json:"status,omitempty"`
 }
 
 type converseToolConfig struct {
@@ -142,10 +173,19 @@ type converseUsage struct {
 	InputTokens  *int `json:"inputTokens"`
 	OutputTokens *int `json:"outputTokens"`
 	TotalTokens  int  `json:"totalTokens"`
+	// InputTokens leaves out what was read from and written to the prompt cache:
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+	CacheReadInputTokens  int `json:"cacheReadInputTokens"`
+	CacheWriteInputTokens int `json:"cacheWriteInputTokens"`
+	// CacheDetails splits the writes by how long they are kept.
+	CacheDetails []struct {
+		TTL         string `json:"ttl"`
+		InputTokens int    `json:"inputTokens"`
+	} `json:"cacheDetails"`
 }
 
 func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, string) {
-	modelID := resolveModelName(req.Model)
+	modelID := askedModelID(req.Model)
 	cr := &converseRequest{}
 
 	cfg := converseInference{Temperature: req.Temperature, TopP: req.TopP}
@@ -170,7 +210,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	}
 	cr.InferenceConfig = cfg
 
-	for _, msg := range req.Messages {
+	for _, msg := range models.MessagesFor(models.RouteBedrock, req) {
 		if msg.Role == "system" {
 			if text := extractTextContent(msg.Content); text != "" {
 				cr.System = append(cr.System, converseSystemMsg{Text: text})
@@ -178,6 +218,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 			continue
 		}
 		cm := buildConverseMessage(msg)
+		cr.leftOut = append(cr.leftOut, cm.leftOut...)
 
 		// Bedrock Converse API requires alternating user/assistant roles.
 		// We merge consecutive same-role messages ONLY when BOTH sides are
@@ -272,29 +313,38 @@ func buildConverseOutputFormat(rf *models.ResponseFormat) *converseTextFormat {
 }
 
 func buildConverseMessage(msg models.Message) converseMessage {
+	content, leftOut := buildConverseContentParts(msg.Content)
 	if msg.Role == "tool" {
 		toolResult := &converseToolResult{
 			ToolUseID: msg.ToolCallID,
-			Content:   buildConverseContentParts(msg.Content),
+			Content:   content,
 		}
 		if len(toolResult.Content) == 0 {
 			empty := ""
 			toolResult.Content = []converseContentPart{{Text: &empty}}
 		}
+		if msg.IsError {
+			toolResult.Status = "error"
+		}
 		return converseMessage{
 			Role:    "user",
 			Content: []converseContentPart{{ToolResult: toolResult}},
+			leftOut: leftOut,
 		}
 	}
 
-	cm := converseMessage{Role: msg.Role, Content: buildConverseContentParts(msg.Content)}
+	cm := converseMessage{Role: msg.Role, Content: content, leftOut: leftOut}
 
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
 		for _, tc := range msg.ToolCalls {
+			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+			if !json.Valid(input) || string(input) == "null" {
+				input = json.RawMessage("{}")
+			}
 			cm.Content = append(cm.Content, converseContentPart{ToolUse: &converseToolUse{
 				ToolUseID: tc.ID,
 				Name:      tc.Function.Name,
-				Input:     json.RawMessage(tc.Function.Arguments),
+				Input:     input,
 			}})
 		}
 	}
@@ -306,9 +356,7 @@ func buildConverseMessage(msg models.Message) converseMessage {
 	return cm
 }
 
-func buildConverseContentParts(content json.RawMessage) []converseContentPart {
-	var blocks []converseContentPart
-
+func buildConverseContentParts(content json.RawMessage) (blocks []converseContentPart, leftOut []string) {
 	var parts []struct {
 		Type     string          `json:"type"`
 		Text     string          `json:"text"`
@@ -324,24 +372,27 @@ func buildConverseContentParts(content json.RawMessage) []converseContentPart {
 				var iu struct {
 					URL string `json:"url"`
 				}
-				if json.Unmarshal(p.ImageURL, &iu) == nil {
-					if img := dataURLToConverseImage(iu.URL); img != nil {
-						blocks = append(blocks, converseContentPart{Image: img})
-					}
+				_ = json.Unmarshal(p.ImageURL, &iu)
+				if img := dataURLToConverseImage(iu.URL); img != nil {
+					blocks = append(blocks, converseContentPart{Image: img})
+				} else {
+					leftOut = append(leftOut, "image")
 				}
+			case "file":
+				leftOut = append(leftOut, "file")
 			}
 		}
 		if len(blocks) > 0 {
-			return blocks
+			return blocks, leftOut
 		}
 	}
 
 	if text := extractTextContent(content); text != "" {
 		t := text
-		return []converseContentPart{{Text: &t}}
+		return []converseContentPart{{Text: &t}}, leftOut
 	}
 
-	return nil
+	return nil, leftOut
 }
 
 func dataURLToConverseImage(dataURL string) *converseImagePart {
@@ -437,6 +488,7 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 
 func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	cr, modelID := buildConverseRequest(req)
+	models.LeaveOut(ctx, req, cr.leftOut...)
 
 	body, err := json.Marshal(cr)
 	if err != nil {
@@ -458,14 +510,14 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
-		if ctx.Err() != nil {
+		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("bedrock converse: request timed out")
 		}
 		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock converse: reading response")
 	}
@@ -475,7 +527,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 	}
 
 	var cr2 converseResponse
-	if err := json.Unmarshal(respBody, &cr2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &cr2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock converse: parsing response: %v", err))
 	}
 
@@ -495,6 +547,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 		defer close(errs)
 
 		cr, modelID := buildConverseRequest(req)
+		models.LeaveOut(ctx, req, cr.leftOut...)
 
 		body, err := json.Marshal(cr)
 		if err != nil {
@@ -519,7 +572,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 
 		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
-			if ctx.Err() != nil {
+			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("bedrock converse stream: timed out")
 				return
 			}
@@ -533,6 +586,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
 		state := newConverseStreamState(modelID, p.errorSecrets()...)
 		for {
@@ -545,7 +599,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
 				if ctx.Err() == nil {
-					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %s", common.TransportCause(err)))
+					errs <- common.ReadError(err, 0, "bedrock converse: stream read")
 				}
 				return
 			}
@@ -553,6 +607,9 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				return
 			}
 
+			if strings.HasPrefix(msg.Headers[":event-type"], "contentBlock") {
+				models.StreamStarted(ctx) // also when the model thinks, which gives no chunk
+			}
 			chunk, done, err := state.parseConverseEvent(msg)
 			if err != nil {
 				if msg.Headers[":message-type"] == "exception" {

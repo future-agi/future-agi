@@ -6,7 +6,6 @@ export const EMPTY = "—";
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 
 export function formatCpus(cpus) {
   if (typeof cpus !== "number" || !Number.isFinite(cpus)) return EMPTY;
@@ -31,7 +30,8 @@ export function formatBytes(bytes) {
   if (typeof bytes !== "number" || !Number.isFinite(bytes)) return EMPTY;
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${+(bytes / 1024).toFixed(1)} KiB`;
-  return `${+(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  if (bytes < 1024 ** 3) return `${+(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${+(bytes / 1024 ** 3).toFixed(1)} GiB`;
 }
 
 /** Seconds in whole units, largest first: 45 -> "45 s", 5400 -> "1 h 30 min". */
@@ -40,15 +40,17 @@ export function formatDuration(seconds) {
     return EMPTY;
   const s = Math.round(seconds);
   if (s < MINUTE) return `${s} s`;
-  if (s < HOUR) return `${Math.round(s / MINUTE)} min`;
-  if (s < DAY) {
-    const h = Math.floor(s / HOUR);
-    const m = Math.round((s % HOUR) / MINUTE);
-    return m ? `${h} h ${m} min` : `${h} h`;
+  // The whole time is rounded first and split then: 3 h 59 min 40 s is 4 h,
+  // not 3 h and 60 min.
+  const minutes = Math.round(s / MINUTE);
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 24 * 60) {
+    const m = minutes % 60;
+    return `${Math.floor(minutes / 60)} h${m ? ` ${m} min` : ""}`;
   }
-  const d = Math.floor(s / DAY);
-  const h = Math.round((s % DAY) / HOUR);
-  return h ? `${d} d ${h} h` : `${d} d`;
+  const hours = Math.round(s / HOUR);
+  const h = hours % 24;
+  return `${Math.floor(hours / 24)} d${h ? ` ${h} h` : ""}`;
 }
 
 export function formatMs(ms) {
@@ -168,9 +170,10 @@ export function runtimeLabel(kind) {
   return RUNTIME_LABELS[kind] || kind || EMPTY;
 }
 
+/** With the network on, what it may reach is in its policy (./networkPolicy.js). */
 const NETWORK_LABELS = {
   none: "Off",
-  full: "Policy-controlled",
+  full: "On",
   host: "Host network",
 };
 
@@ -178,41 +181,92 @@ export function networkLabel(network) {
   return NETWORK_LABELS[network] || EMPTY;
 }
 
-const VERB_LABELS = {
-  "sandbox.create": "Created",
-  "sandbox.restore": "Restored from a snapshot",
-  "sandbox.update": "Settings changed",
-  "sandbox.resize": "Changed the size",
-  "sandbox.start": "Container started",
-  "sandbox.exec": "Ran a command",
-  "sandbox.exec.cancel": "Cancelled a command",
-  "sandbox.exec.signal": "Sent a signal to a command",
-  "sandbox.exec.stdin": "Sent input to a command",
-  "sandbox.computer_pipe": "Ran a command",
-  "sandbox.code": "Ran code",
-  "sandbox.code.context.create": "Started a code session",
-  "sandbox.code.context.restart": "Restarted a code session",
-  "sandbox.code.context.remove": "Ended a code session",
-  "sandbox.startService": "Started a service",
-  "sandbox.stopService": "Stopped a service",
-  "sandbox.previewToken": "Made a preview link",
-  "sandbox.file.write": "Wrote a file",
-  "sandbox.file.upload": "Uploaded a file",
-  "sandbox.file.download": "Downloaded a file",
-  "sandbox.file.delete": "Deleted a file or folder",
-  "sandbox.file.move": "Renamed or moved",
-  "sandbox.file.mkdir": "Created a folder",
-  "sandbox.storage.cleanup": "Cleaned up files",
-  "sandbox.snapshot": "Took a snapshot",
-  "sandbox.snapshot.delete": "Deleted a snapshot",
-  "sandbox.pause": "Paused",
-  "sandbox.hibernate": "Hibernated",
-  "sandbox.resume": "Resumed",
-  "sandbox.stop-intent": "Emergency stop",
-  "sandbox.destroy": "Deleted",
+/**
+ * What each recorded action reads as: when it was done, after "Tried to", and
+ * when only its beginning is known.
+ */
+const VERBS = {
+  "sandbox.create": ["Created", "create it"],
+  "sandbox.restore": ["Restored from a snapshot", "restore a snapshot"],
+  "sandbox.update": ["Settings changed", "change the settings"],
+  "sandbox.resize": ["Changed the size", "change the size"],
+  "sandbox.start": ["Container started", "start the container"],
+  "sandbox.exec": [
+    "Ran a command",
+    "run a command",
+    "Sent a command, and its end is not known",
+  ],
+  "sandbox.exec.cancel": ["Cancelled a command", "cancel a command"],
+  "sandbox.exec.signal": [
+    "Sent a signal to a command",
+    "send a signal to a command",
+  ],
+  "sandbox.exec.stdin": ["Sent input to a command", "send input to a command"],
+  "sandbox.computer_pipe": [
+    "Ran a command",
+    "run a command",
+    "Sent a command, and its end is not known",
+  ],
+  "sandbox.code": [
+    "Ran code",
+    "run code",
+    "Sent code, and its end is not known",
+  ],
+  "sandbox.code.context.create": [
+    "Started a code session",
+    "start a code session",
+  ],
+  "sandbox.code.context.restart": [
+    "Restarted a code session",
+    "restart a code session",
+  ],
+  "sandbox.code.context.remove": ["Ended a code session", "end a code session"],
+  "sandbox.startService": ["Started a service", "start a service"],
+  "sandbox.stopService": ["Stopped a service", "stop a service"],
+  "sandbox.previewToken": ["Made a preview link", "make a preview link"],
+  "sandbox.file.write": ["Wrote a file", "write a file"],
+  "sandbox.file.upload": ["Uploaded a file", "upload a file"],
+  "sandbox.file.download": ["Downloaded a file", "download a file"],
+  "sandbox.file.delete": [
+    "Deleted a file or folder",
+    "delete a file or folder",
+  ],
+  "sandbox.file.move": ["Renamed or moved", "rename or move"],
+  "sandbox.file.mkdir": ["Created a folder", "create a folder"],
+  "sandbox.artifact.read": [
+    "Read a file from the agent's computer",
+    "read a file from the agent's computer",
+  ],
+  "sandbox.artifact.archive": [
+    "Downloaded a folder from the agent's computer",
+    "download a folder from the agent's computer",
+  ],
+  "sandbox.storage.cleanup": [
+    "Cleared temporary files",
+    "clear temporary files",
+  ],
+  "sandbox.snapshot": ["Took a snapshot", "take a snapshot"],
+  "sandbox.snapshot.delete": ["Deleted a snapshot", "delete a snapshot"],
+  "network-policy": ["Changed the network rules", "change the network rules"],
+  "sandbox.pause": ["Paused", "pause it"],
+  "sandbox.hibernate": ["Hibernated", "hibernate it"],
+  "sandbox.resume": ["Resumed", "resume it"],
+  "sandbox.stop-intent": ["Emergency stop", "stop it in an emergency"],
+  "sandbox.stop-kept-in-place": [
+    "Emergency stop: the files were kept, without a snapshot",
+    "keep the files in an emergency stop",
+  ],
+  "sandbox.destroy": ["Deleted", "delete it"],
 };
 
-/** Known audit verbs read as words; an unknown verb is shown as recorded. */
-export function verbLabel(verb) {
-  return VERB_LABELS[verb] || verb || EMPTY;
+/**
+ * A recorded action in words. `done` is false for one that did not happen, for
+ * example because the server refused it, and null when nobody knows. One without
+ * words yet reads as "Other activity": its internal name says nothing to a reader.
+ */
+export function verbLabel(verb, done = true) {
+  if (!Object.hasOwn(VERBS, verb ?? "")) return "Other activity";
+  const [past, tried, unknown] = VERBS[verb];
+  if (done === null && unknown) return unknown;
+  return done ? past : `Tried to ${tried}`;
 }

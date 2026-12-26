@@ -15,6 +15,11 @@ import {
 import { Icon } from "@iconify/react";
 import { useConfirmRemoval } from "../../hooks/useConfirmRemoval";
 import { useAvailableModels } from "../../hooks/useAvailableModels";
+import {
+  entryAction,
+  tagBudgetWaits,
+  waitingTagWords,
+} from "../../budgets/budgetLevels";
 import { matchBudgetKeyEntry } from "./matchBudgetKeyEntry";
 import {
   AddEntryRow,
@@ -26,26 +31,29 @@ import {
 } from "./BudgetGrid";
 import { BUDGET_COLUMNS, PERIODS, gridSx } from "./constants";
 import ModelAddRow from "./ModelAddRow";
+import { budgetField } from "../typedEntries";
 
 const COLUMN_LABELS = ["Name", "Limit (USD)", "Period", "Hard limit", ""];
 
 // ---------------------------------------------------------------------------
 // Per-model limits: an indented sub-list on the entry's own columns
 // ---------------------------------------------------------------------------
-const PerModelLimits = ({ perModel, onUpdate }) => {
+const PerModelLimits = ({ perModel, onUpdate, newModelName, onType }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const entries = perModel || {};
-  const [newModelName, setNewModelName] = useState("");
   // The model field stays hidden behind "Add model limit" until it is needed,
   // so a long list of entries reads as names and limits, not as empty fields.
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(Boolean(newModelName));
   const hasEntries = Object.keys(entries).length > 0;
 
   const handleAdd = () => {
-    if (!newModelName.trim()) return;
-    onUpdate({ ...entries, [newModelName.trim()]: 0 });
-    setNewModelName("");
+    const model = newModelName.trim();
+    if (!model) return;
+    // The limit of a model that is listed already stays.
+    if (!Object.prototype.hasOwnProperty.call(entries, model))
+      onUpdate({ ...entries, [model]: 0 });
+    onType("");
     setAdding(false);
   };
 
@@ -96,7 +104,7 @@ const PerModelLimits = ({ perModel, onUpdate }) => {
         <ModelAddRow
           options={availableModels}
           value={newModelName}
-          onChange={setNewModelName}
+          onChange={onType}
           onAdd={handleAdd}
           sx={{ pl: 2, mt: 0.5 }}
         />
@@ -117,6 +125,8 @@ const PerModelLimits = ({ perModel, onUpdate }) => {
 PerModelLimits.propTypes = {
   perModel: PropTypes.object,
   onUpdate: PropTypes.func.isRequired,
+  newModelName: PropTypes.string.isRequired,
+  onType: PropTypes.func.isRequired,
 };
 
 const KeyMatch = ({ name, apiKeys }) => {
@@ -146,6 +156,40 @@ KeyMatch.propTypes = {
   apiKeys: PropTypes.array.isRequired,
 };
 
+// Beside a tag budget from before the gateway counted every request with its
+// tag: what it does, and the way to let it hold them. A save that changes the
+// budget lets it as well: the server decides that by comparing.
+const WaitingTag = ({ name, entry, onStart }) => {
+  const { holdsNow, hold, held } = waitingTagWords(name, entryAction(entry));
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      flexWrap="wrap"
+      gap={1}
+      sx={{ mt: 0.5 }}
+    >
+      <Typography typography="s3" color="text.secondary">
+        {`${holdsNow}, and not ${held} until it is changed and saved.`}
+      </Typography>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={onStart}
+        aria-label={`Let ${name} ${hold} all`}
+      >
+        {`Let it ${hold} all`}
+      </Button>
+    </Stack>
+  );
+};
+
+WaitingTag.propTypes = {
+  name: PropTypes.string.isRequired,
+  entry: PropTypes.object.isRequired,
+  onStart: PropTypes.func.isRequired,
+};
+
 // ---------------------------------------------------------------------------
 // One scope (teams, users, keys, tags): heading + note + count, disclosure,
 // aligned rows, one add row
@@ -159,12 +203,21 @@ const BudgetScopeSection = ({
   addLabel,
   placeholder,
   apiKeys,
+  waiting,
+  typed,
+  onType,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
-  const [expanded, setExpanded] = useState(false);
+  const field = budgetField(levelKey);
+  const newName = typed[field] ?? "";
+  const [expanded, setExpanded] = useState(
+    Boolean(newName) ||
+      Object.keys(entries || {}).some(
+        (name) => typed[budgetField(levelKey, name)],
+      ),
+  );
   const bodyId = useId();
   const noteId = useId();
-  const [newName, setNewName] = useState("");
   const [duplicateError, setDuplicateError] = useState("");
   const items = entries || {};
   const count = Object.keys(items).length;
@@ -179,7 +232,7 @@ const BudgetScopeSection = ({
     }
     const updated = { ...items, [name]: { limit: 0 } };
     onUpdate(updated);
-    setNewName("");
+    onType({ [field]: "" });
     setDuplicateError("");
     setExpanded(true);
   };
@@ -190,6 +243,7 @@ const BudgetScopeSection = ({
       delete updated[name];
       if (newName.trim() === name) setDuplicateError("");
       onUpdate(updated);
+      onType({ [budgetField(levelKey, name)]: "" });
     });
   };
 
@@ -335,10 +389,23 @@ const BudgetScopeSection = ({
                         onClick={() => handleRemove(name)}
                       />
                     </Box>
+                    {tagBudgetWaits(name, config, waiting) && (
+                      <WaitingTag
+                        name={name}
+                        entry={config}
+                        onStart={() =>
+                          handleEntryChange(name, "request_tags", true)
+                        }
+                      />
+                    )}
                     <PerModelLimits
                       perModel={config.per_model || config.perModel}
                       onUpdate={(pm) =>
                         handleEntryChange(name, "per_model", pm)
+                      }
+                      newModelName={typed[budgetField(levelKey, name)] ?? ""}
+                      onType={(model) =>
+                        onType({ [budgetField(levelKey, name)]: model })
                       }
                     />
                   </Box>
@@ -352,7 +419,7 @@ const BudgetScopeSection = ({
             placeholder={placeholder}
             value={newName}
             onChange={(val) => {
-              setNewName(val);
+              onType({ [field]: val });
               if (duplicateError) setDuplicateError("");
             }}
             onAdd={handleAdd}
@@ -374,6 +441,10 @@ BudgetScopeSection.propTypes = {
   addLabel: PropTypes.string.isRequired,
   placeholder: PropTypes.string,
   apiKeys: PropTypes.array,
+  // The tag budgets that wait for a save (tagBudgetWaits).
+  waiting: PropTypes.arrayOf(PropTypes.string),
+  typed: PropTypes.object.isRequired,
+  onType: PropTypes.func.isRequired,
 };
 
 export default BudgetScopeSection;

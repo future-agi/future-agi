@@ -282,6 +282,7 @@ describe("Virtual-server exposure resolver and modal integration", () => {
 
     // 4. Compat view includes enabled non-catalog custom server, excludes catalog_ref
     const mixedConfig = {
+      access: { default: "allow" },
       servers: {
         ...CATALOG_MCP_CONFIG.servers,
         "custom-internal": {
@@ -303,6 +304,27 @@ describe("Virtual-server exposure resolver and modal integration", () => {
     expect(compat.mode).toBe("compat");
     expect(compat.effectiveTools).toBe(3);
     expect(compat.effectiveServerCount).toBe(1);
+  });
+
+  it("says a key with no virtual server gets 0 tools while access is Deny, and where to change it", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={vi.fn()}
+        baseUrl="https://gw.example.com"
+        mcpConfig={{ servers: { deepwiki: { url: "https://x.example/mcp" } } }}
+      />,
+    );
+    expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
+      "Exposes 0 tools at /mcp",
+    );
+    expect(
+      screen.getByRole("link", { name: "Virtual servers" }),
+    ).toHaveAttribute("href", expect.stringContaining("tab=virtual"));
+    expect(screen.getByRole("link", { name: /Deny rules/ })).toHaveAttribute(
+      "href",
+      expect.stringContaining("tab=deny-rules"),
+    );
   });
 
   it("reports 0 effective tools for an unbound key with no org default, separates inventory, and lets the user pick /mcp/v/<slug>", () => {

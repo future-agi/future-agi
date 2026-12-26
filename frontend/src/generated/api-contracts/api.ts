@@ -1490,6 +1490,7 @@ import type {
   MCPRevisionListResponseApi,
   MCPRunGuardStateApi,
   MCPRunStopRequestApi,
+  MCPRunStopResultApi,
   MCPSessionListResponseApi,
   MCPSessionRevokeResponseApi,
   MCPToolCallRequestApi,
@@ -15695,7 +15696,9 @@ export const getAgentccAgentKeysGrantsListUrl = (parentId: string) => {
 };
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const agentccAgentKeysGrantsList = async (
   parentId: string,
@@ -15738,7 +15741,9 @@ export const getAgentccAgentKeysGrantsCreateUrl = (parentId: string) => {
 };
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const agentccAgentKeysGrantsCreate = async (
   parentId: string,
@@ -17706,6 +17711,11 @@ export type agentccConnectorsAppsAddCreateResponse409 = {
   status: 409;
 };
 
+export type agentccConnectorsAppsAddCreateResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
 export type agentccConnectorsAppsAddCreateResponse502 = {
   data: AgentccErrorResponseApi;
   status: 502;
@@ -17720,7 +17730,7 @@ export type agentccConnectorsAppsAddCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 201 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 429 | 502 | 503
   >;
 };
 
@@ -17736,6 +17746,7 @@ export type agentccConnectorsAppsAddCreateResponseError = (
   | agentccConnectorsAppsAddCreateResponse403
   | agentccConnectorsAppsAddCreateResponse404
   | agentccConnectorsAppsAddCreateResponse409
+  | agentccConnectorsAppsAddCreateResponse429
   | agentccConnectorsAppsAddCreateResponse502
   | agentccConnectorsAppsAddCreateResponse503
   | agentccConnectorsAppsAddCreateResponseDefault
@@ -17752,9 +17763,10 @@ export const getAgentccConnectorsAppsAddCreateUrl = (appId: string) => {
 };
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const agentccConnectorsAppsAddCreate = async (
   appId: string,
@@ -17846,9 +17858,10 @@ export const getAgentccConnectorsAppsAddDeleteUrl = (appId: string) => {
 };
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const agentccConnectorsAppsAddDelete = async (
   appId: string,
@@ -21894,9 +21907,14 @@ export type agentccGatewaysUpdateMcpServerResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysUpdateMcpServerResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
 export type agentccGatewaysUpdateMcpServerResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
 };
 
 export type agentccGatewaysUpdateMcpServerResponseSuccess =
@@ -21905,6 +21923,7 @@ export type agentccGatewaysUpdateMcpServerResponseSuccess =
   };
 export type agentccGatewaysUpdateMcpServerResponseError = (
   | agentccGatewaysUpdateMcpServerResponse400
+  | agentccGatewaysUpdateMcpServerResponse409
   | agentccGatewaysUpdateMcpServerResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -21919,8 +21938,9 @@ export const getAgentccGatewaysUpdateMcpServerUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * With ``add_only`` it only adds: an ID that is in use answers 409 and
+nothing is saved.
+ * @summary Add a server, or replace the one with this ID.
  */
 export const agentccGatewaysUpdateMcpServer = async (
   id: string,
@@ -26682,7 +26702,7 @@ export const agentccMcpRunsResumeCreate = async (
 };
 
 export type agentccMcpRunsStopCreateResponse200 = {
-  data: MCPRunGuardStateApi;
+  data: MCPRunStopResultApi;
   status: 200;
 };
 
@@ -32000,6 +32020,12 @@ GET /agentcc/spend-summary/?period=monthly
 With page_size=N an answer has at most N organizations, and next_cursor:
 send it as cursor to get the next page, until it is empty. Every
 organization is on one page. With org_id=ID it has that organization only.
+
+With since=T, until=T or both it counts the requests of the period that
+started in [since, until), and names both. What is known by the day only
+counts in the window that the day begins in. The answers for windows that
+cover the period add up to the one for all of it, so a caller can read a
+period that is too long for one answer in pieces.
  */
 export const agentccSpendSummaryList = async (
   params?: AgentccSpendSummaryListParams,
@@ -110458,7 +110484,7 @@ export const getOmegaHubV1SubmissionsWithdrawCreateUrl = (
 
 export const omegaHubV1SubmissionsWithdrawCreate = async (
   submissionId: string,
-  omegaHubV1SubmissionsWithdrawCreateBody?: OmegaHubV1SubmissionsWithdrawCreateBody,
+  omegaHubV1SubmissionsWithdrawCreateBody: OmegaHubV1SubmissionsWithdrawCreateBody,
   options?: RequestInit,
 ): Promise<omegaHubV1SubmissionsWithdrawCreateResponse> => {
   return apiMutator<omegaHubV1SubmissionsWithdrawCreateResponse>(
@@ -129180,6 +129206,8 @@ export const getSimulateApiHarnessJobsHealthUrl = () => {
 /**
  * ``private_github_available`` is false exactly where job creation refuses a
 private GitHub source, so the source panel can say so before a submit.
+The internal sandbox ``snapshot`` identity is included only for
+certification-allowlisted organizations.
  * @summary The provider's health, and whether a private GitHub source is offered.
  */
 export const simulateApiHarnessJobsHealth = async (
@@ -183878,7 +183906,7 @@ export const getUsageLedgerV1InvoicesListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesList = async (
   params?: UsageLedgerV1InvoicesListParams,
@@ -183970,7 +183998,7 @@ export const getUsageLedgerV1UsageListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const usageLedgerV1UsageList = async (
   params?: UsageLedgerV1UsageListParams,
@@ -184157,7 +184185,7 @@ export const getUsageLedgerV1WorkspacesUsageListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const usageLedgerV1WorkspacesUsageList = async (
   workspaceId: string,
@@ -184905,7 +184933,7 @@ export const getUsageV2AddAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2AddAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -185145,7 +185173,7 @@ export const getUsageV2AddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2AddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -187678,7 +187706,7 @@ export const getUsageV2ReinstateAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2ReinstateAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -187921,7 +187949,7 @@ export const getUsageV2RemoveAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2RemoveAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,

@@ -20,6 +20,7 @@ import {
   MONO_FONT,
   RoleReadOnlyNotice,
   SettingsCard,
+  Unread,
   errorText,
   isFeatureUnavailable,
 } from "./SettingsPrimitives";
@@ -344,9 +345,9 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
   const live = liveRevisionOf(deployment);
   const linkedIds = Array.isArray(live?.envGroupIds) ? live.envGroupIds : [];
-  const [groups, setGroups] = useState([]);
+  // Undefined while they are being read; null when they could not be read.
+  const [groups, setGroups] = useState(undefined);
   const [unavailable, setUnavailable] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupLines, setGroupLines] = useState("");
   const [pending, setPending] = useState(false);
@@ -355,19 +356,18 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
 
   const loadGroups = async () => {
     if (typeof api?.listEnvGroups !== "function") return;
-    setLoading(true);
+    setError("");
     try {
       const rows = await api.listEnvGroups();
       setGroups(Array.isArray(rows) ? rows : []);
       setUnavailable(false);
     } catch (err) {
-      if (isFeatureUnavailable(err)) {
+      if (!groups && isFeatureUnavailable(err)) {
         setUnavailable(true);
       } else {
         setError(errorText(err, "Failed to load shared environment groups."));
       }
-    } finally {
-      setLoading(false);
+      setGroups((before) => before ?? null);
     }
   };
 
@@ -440,10 +440,8 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
         <Typography typography="s2" color="text.secondary">
           Shared environment groups are not enabled on this server.
         </Typography>
-      ) : loading ? (
-        <Typography typography="s2" color="text.secondary">
-          Loading environment groups…
-        </Typography>
+      ) : !groups ? (
+        <Unread error={error} />
       ) : (
         <>
           {groups.length === 0 ? (
@@ -582,7 +580,12 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
           ) : null}
         </>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="env-groups" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={groups ? undefined : loadGroups}
+        testIdPrefix="env-groups"
+      />
     </SettingsCard>
   );
 }

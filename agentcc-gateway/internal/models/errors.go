@@ -76,7 +76,7 @@ type APIError struct {
 	// cohere adapters parse from a provider's JSON body and on the speech
 	// relay's handshake refusals: those carry the provider's answer only in
 	// Code (provider_<status>, or the provider's error type or RPC status),
-	// from which routing's upstreamStatusOf reads a status when this is 0.
+	// from which routing's UpstreamStatus reads a status when this is 0.
 	// Status is what the client gets (an upstream 5xx is a 502); retry and
 	// circuit breaker status lists match either one, and a failover list
 	// judges a provider's 4xx by that status alone
@@ -91,6 +91,13 @@ type APIError struct {
 	// UpstreamStatus; retry and circuit breaker lists never read it. Never
 	// written to the client.
 	ProviderStatus int
+	// ProviderParam is the field of the request that the provider's error names, as an
+	// adapter read it. Never written to the client.
+	ProviderParam string `json:"-"`
+	// DetailCode is error.details.error_code of an Anthropic error, by which its SDKs
+	// know what to do next: send the whole conversation when a thread is not known.
+	// It is written to a Messages client only.
+	DetailCode string `json:"-"`
 	// ContentModerated is set when the provider's error says, outside its
 	// code and message, that its moderation flagged the input. Failover
 	// reads it. Never written to the client.
@@ -103,6 +110,9 @@ type APIError struct {
 	// where the gateway called that provider; "" when unknown. Never written
 	// to the client.
 	Provider string
+	// ModelEnded is what the client is told when this answer of Provider says that the
+	// model is gone, "" when no day of its vendor is past for the model that was called.
+	ModelEnded string `json:"-"`
 	// ProviderRejected is set only by an adapter reading a real provider error
 	// response/envelope. UpstreamStatus alone also includes synthesized errors.
 	ProviderRejected bool `json:"-"`
@@ -148,6 +158,8 @@ type APIError struct {
 
 	// Set only by ErrToolRefusal, never from the wire.
 	toolRefusal bool
+	// streamEnded marks the error of ErrStreamEnded.
+	streamEnded bool
 
 	// Set only by ErrJSONBodyRefusal, never from the wire.
 	jsonBodyRefusal bool
@@ -157,6 +169,8 @@ type APIError struct {
 
 	// Set only by MarkLimitRefusal, never from the wire.
 	limitRefusal bool
+	// Set only by InspectionRefusal, never from the wire.
+	inspectionRefusal bool
 }
 
 // IsLocalAdmission distinguishes a routing refusal from an identically coded upstream error.
@@ -166,6 +180,9 @@ func (e *APIError) IsLocalAdmission() bool { return e.localAdmission }
 // call, because the request's tool settings cannot be carried faithfully. An
 // upstream error with the same code does not qualify.
 func (e *APIError) IsToolRefusal() bool { return e.toolRefusal }
+
+// StreamEnded reports whether e is the error of ErrStreamEnded.
+func (e *APIError) StreamEnded() bool { return e != nil && e.streamEnded }
 
 // IsJSONBodyRefusal reports a 400 the gateway raised itself, before reading the
 // request body for anything else, because the body is not one well-formed JSON
@@ -211,6 +228,15 @@ func newAPIError(status int, errType, code, message string) *APIError {
 
 func ErrBadRequest(code, message string) *APIError {
 	return newAPIError(http.StatusBadRequest, ErrTypeInvalidRequest, code, message)
+}
+
+// ErrStreamEnded is the error of a stream that its provider ended by itself, and not
+// with a complete answer. The caller is told so. What the call costs is worked out as for
+// a stream that ended, not as for one that was cut on its way.
+func ErrStreamEnded(message string) *APIError {
+	err := ErrUpstreamProvider(http.StatusBadGateway, message)
+	err.streamEnded = true
+	return err
 }
 
 // ErrToolRefusal is a 400 the gateway raises itself when it cannot carry the

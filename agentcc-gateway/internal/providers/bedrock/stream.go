@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -29,6 +30,7 @@ type bedrockStreamState struct {
 	created                   int64
 	toolCallIndex             int
 	blockIndexToToolCallIndex map[int]int
+	begun                     bool // the model has begun, if only to think, which gives no chunk
 	// cacheReadTokens and cacheWriteTokens are message_start's cache reads
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
@@ -45,6 +47,19 @@ func newBedrockStreamState(model string, secrets ...string) *bedrockStreamState 
 		blockIndexToToolCallIndex: make(map[int]int),
 		secrets:                   secrets,
 	}
+}
+
+// maxEventStreamMessage bounds one message, its headers and payload included,
+// as streaming.MaxEventBytes bounds an event of the other formats.
+const maxEventStreamMessage = 32 << 20
+
+// readLength reads the next n bytes of r.
+func readLength(r io.Reader, n int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, n))
+	if err == nil && int64(len(data)) < n {
+		err = io.ErrUnexpectedEOF
+	}
+	return data, err
 }
 
 // readEventStreamMessage reads a single message from the AWS event stream.
@@ -75,12 +90,16 @@ func readEventStreamMessage(r io.Reader) (*eventStreamMessage, error) {
 		return nil, fmt.Errorf("prelude CRC mismatch: expected %d, got %d", expectedCRC, actualCRC)
 	}
 
+	// Both lengths are the sender's word: what is allocated follows the bytes
+	// that arrive.
+	if totalLen > maxEventStreamMessage || headersLen > totalLen {
+		return nil, answer.ErrTooLarge
+	}
+
 	// Read headers.
-	headersBytes := make([]byte, headersLen)
-	if headersLen > 0 {
-		if _, err := io.ReadFull(r, headersBytes); err != nil {
-			return nil, fmt.Errorf("reading headers: %w", err)
-		}
+	headersBytes, err := readLength(r, int64(headersLen))
+	if err != nil {
+		return nil, fmt.Errorf("reading headers: %w", err)
 	}
 
 	headers := parseHeaders(headersBytes)
@@ -92,11 +111,12 @@ func readEventStreamMessage(r io.Reader) (*eventStreamMessage, error) {
 		payloadLen = 0
 	}
 
-	payload := make([]byte, payloadLen)
-	if payloadLen > 0 {
-		if _, err := io.ReadFull(r, payload); err != nil {
-			return nil, fmt.Errorf("reading payload: %w", err)
-		}
+	payload, err := readLength(r, int64(payloadLen))
+	if err != nil {
+		return nil, fmt.Errorf("reading payload: %w", err)
+	}
+	if err := answer.Check(payload); err != nil {
+		return nil, err
 	}
 
 	// Read message CRC (4 bytes).
@@ -215,6 +235,9 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 			if len(decoded) == 0 {
 				return nil, false, fmt.Errorf("bedrock: empty chunk payload")
 			}
+			if err := answer.Check(decoded); err != nil {
+				return nil, false, err
+			}
 			data = decoded
 		}
 	}
@@ -274,6 +297,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		}, false, nil
 
 	case "content_block_delta":
+		s.begun = true
 		if event.Delta == nil {
 			return nil, false, nil
 		}
@@ -321,6 +345,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		return nil, false, nil
 
 	case "content_block_start":
+		s.begun = true
 		if event.Message != nil {
 			return nil, false, nil
 		}

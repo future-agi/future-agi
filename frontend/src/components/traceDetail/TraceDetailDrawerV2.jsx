@@ -37,11 +37,11 @@ import logger from "src/utils/logger";
 import DrawerHeader from "./DrawerHeader";
 import DeleteTracesDialog from "./DeleteTracesDialog";
 import { TRACE_DELETE_NOTICE, useCanDeleteTraces } from "./traceDelete";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { TraceCustomDisplayCard } from "src/sections/projects/LLMTracing/TraceCustomDisplaySection";
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
-import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
 import {
   useGetSavedViews,
   useCreateSavedView,
@@ -157,7 +157,12 @@ TraceDetailSpanFilterPanel.propTypes = {
 };
 
 const ACTION_ITEMS = [
-  { id: "dataset", label: "Move to dataset", icon: "solar:database-linear" },
+  {
+    id: "dataset",
+    label: "Move to dataset",
+    icon: "solar:database-linear",
+    write: true,
+  },
   {
     id: "workbench",
     label: "Iterate in prompt workbench",
@@ -168,13 +173,20 @@ const ACTION_ITEMS = [
     id: "playground",
     label: "Iterate in agent playground",
     icon: "solar:gamepad-linear",
+    write: true,
   },
-  { id: "tags", label: "Add Tags", icon: "solar:tag-linear" },
-  { id: "annotate", label: "Annotate", icon: "solar:chat-round-line-linear" },
+  { id: "tags", label: "Add Tags", icon: "solar:tag-linear", write: true },
+  {
+    id: "annotate",
+    label: "Annotate",
+    icon: "solar:chat-round-line-linear",
+    write: true,
+  },
   {
     id: "queue",
     label: "Add to annotation queue",
     icon: "solar:list-plus-linear",
+    write: true,
   },
 ];
 
@@ -598,6 +610,8 @@ const TraceDetailDrawerV2 = ({
 }) => {
   const navigate = useNavigate();
   const canDeleteTraces = useCanDeleteTraces();
+  const { canEdit } = useObserveProjectPermissions();
+  const canWrite = !readOnly && canEdit;
   const [deleteTraceOpen, setDeleteTraceOpen] = useState(false);
   const deletable = Boolean(allowDelete && !readOnly && traceId && projectId);
 
@@ -671,14 +685,21 @@ const TraceDetailDrawerV2 = ({
 
   // Display panel state — load defaults from localStorage
   const storageKey = `trace-view-default-${projectId}`;
-  const savedDefault = useMemo(() => {
+  const readSavedTraceDefault = useCallback((key) => {
     try {
-      const raw = localStorage.getItem(storageKey);
+      const raw = localStorage?.getItem(key);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
     }
-  }, [storageKey]);
+  }, []);
+  const savedDefault = useMemo(
+    () => readSavedTraceDefault(storageKey),
+    [readSavedTraceDefault, storageKey],
+  );
+  const traceViewStateRef = React.useRef(
+    savedDefault ? { key: storageKey, config: savedDefault } : null,
+  );
 
   const [displayAnchorEl, setDisplayAnchorEl] = useState(null);
   const [spanTypeFilter, setSpanTypeFilter] = useState(
@@ -769,8 +790,14 @@ const TraceDetailDrawerV2 = ({
     (tabId) => {
       setActiveDrawerTab(tabId);
       if (tabId === "trace") {
-        // Reset to user's default or hardcoded default
-        const def = savedDefault || DEFAULT_VIEW_CONFIG;
+        // Restore the latest saved Trace settings rather than the stale
+        // mount-time snapshot, falling back to in-memory state if storage fails.
+        const fallback =
+          traceViewStateRef.current?.key === storageKey
+            ? traceViewStateRef.current.config
+            : null;
+        const def =
+          readSavedTraceDefault(storageKey) || fallback || DEFAULT_VIEW_CONFIG;
         setViewMode(def.viewMode || "tree");
         setSpanTypeFilter(def.spanTypeFilter ?? null);
         setVisibleMetrics(
@@ -792,7 +819,7 @@ const TraceDetailDrawerV2 = ({
         setSpanFilters(tab.config.filters || []);
       }
     },
-    [drawerTabs, savedDefault],
+    [drawerTabs, readSavedTraceDefault, storageKey],
   );
 
   // Auto-save display settings when they change (debounced)
@@ -807,6 +834,7 @@ const TraceDetailDrawerV2 = ({
         showAgentGraph,
         filters: spanFilters,
       };
+      traceViewStateRef.current = { key: storageKey, config };
       try {
         localStorage?.setItem(storageKey, JSON.stringify(config));
       } catch {
@@ -846,13 +874,6 @@ const TraceDetailDrawerV2 = ({
     setVisibleMetrics(DEFAULT_VIEW_CONFIG.visibleMetrics);
     setShowAgentGraph(DEFAULT_VIEW_CONFIG.showAgentGraph);
   }, []);
-
-  // "Save as new view…" opens the personal save popover. Sharing stays a
-  // separate, explicit confirmation — nothing here publishes a view.
-  const handleSaveAsNewView = useCallback(() => {
-    if (readOnly) return;
-    useTabStore.getState().requestSaveAsNew();
-  }, [readOnly]);
 
   // Create new view from current config (called from "+" button or filter save)
   // Save View popover state
@@ -1164,6 +1185,22 @@ const TraceDetailDrawerV2 = ({
     setSelectedSpanId(spanId);
   }, []);
 
+  const visibleActionItems = useMemo(() => {
+    const span = selectedSpanData ? getSpan(selectedSpanData) : null;
+    const type = (span?.observation_type || "").toLowerCase();
+    const hasPromptTemplate = Boolean(
+      span?.prompt_template_id || span?.promptTemplateId,
+    );
+    return ACTION_ITEMS.filter((item) => {
+      if (item.write && !canWrite) return false;
+      if (item.spanTypes && !item.spanTypes.includes(type)) return false;
+      if (item.id === "workbench" && !canWrite && !hasPromptTemplate) {
+        return false;
+      }
+      return true;
+    });
+  }, [selectedSpanData, canWrite]);
+
   const handleAction = useCallback(
     (actionId, anchorEl) => {
       if (actionId === "_open") {
@@ -1173,6 +1210,23 @@ const TraceDetailDrawerV2 = ({
       setActionsAnchorEl(null);
 
       const span = selectedSpanData ? getSpan(selectedSpanData) : null;
+      if (!canWrite) {
+        if (
+          actionId === "tags" ||
+          actionId === "annotate" ||
+          actionId === "dataset" ||
+          actionId === "queue" ||
+          actionId === "playground"
+        ) {
+          return;
+        }
+        if (
+          actionId === "workbench" &&
+          !(span?.prompt_template_id || span?.promptTemplateId)
+        ) {
+          return;
+        }
+      }
 
       switch (actionId) {
         case "queue":
@@ -1326,6 +1380,7 @@ const TraceDetailDrawerV2 = ({
       traceId,
       actionsAnchorEl,
       queryClient,
+      canWrite,
     ],
   );
 
@@ -1473,7 +1528,7 @@ const TraceDetailDrawerV2 = ({
               enqueueSnackbar("Trace downloaded", { variant: "success" });
             }
           }}
-          onShare={readOnly ? undefined : () => setShareDialogOpen(true)}
+          onShare={canWrite ? () => setShareDialogOpen(true) : undefined}
           onDelete={deletable ? () => setDeleteTraceOpen(true) : undefined}
           canDelete={canDeleteTraces}
           deleteDisabledReason={TRACE_DELETE_NOTICE}
@@ -1533,7 +1588,6 @@ const TraceDetailDrawerV2 = ({
             showAgentGraph={showAgentGraph}
             onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
             onResetView={handleResetView}
-            onSaveAsNewView={handleSaveAsNewView}
             hideSetDefault={readOnly}
           />
         )}
@@ -1754,7 +1808,7 @@ const TraceDetailDrawerV2 = ({
             <ImagineTab
               traceId={traceId}
               projectId={projectId}
-              traceData={{ spans: rawSpans, summary, graph }}
+              traceData={{ trace: data?.trace, spans: rawSpans, summary, graph }}
               readOnly={activeDrawerTab !== "__new_imagine__"}
               savedViewId={
                 activeDrawerTab !== "__new_imagine__" ? activeDrawerTab : null
@@ -1847,7 +1901,12 @@ const TraceDetailDrawerV2 = ({
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
-                    onAction={readOnly ? undefined : handleAction}
+                    onAction={
+                      !readOnly && visibleActionItems.length > 0
+                        ? handleAction
+                        : undefined
+                    }
+                    canEdit={canWrite}
                     readOnly={readOnly}
                     onSelectSpan={handleViewSpan}
                     initialEvalFocus={initialEvalFocus}
@@ -2010,7 +2069,12 @@ const TraceDetailDrawerV2 = ({
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
-                    onAction={readOnly ? undefined : handleAction}
+                    onAction={
+                      !readOnly && visibleActionItems.length > 0
+                        ? handleAction
+                        : undefined
+                    }
+                    canEdit={canWrite}
                     readOnly={readOnly}
                     onSelectSpan={handleViewSpan}
                     initialEvalFocus={initialEvalFocus}
@@ -2089,12 +2153,7 @@ const TraceDetailDrawerV2 = ({
             },
           }}
         >
-          {ACTION_ITEMS.filter((item) => {
-            if (!item.spanTypes) return true;
-            const span = selectedSpanData ? getSpan(selectedSpanData) : null;
-            const type = (span?.observation_type || "").toLowerCase();
-            return item.spanTypes.includes(type);
-          }).map((item) => {
+          {visibleActionItems.map((item) => {
             const span = selectedSpanData ? getSpan(selectedSpanData) : null;
             // A saved prompt template opens as is; otherwise the prompt would
             // be seeded from an input that is only a shortened preview.
@@ -2251,11 +2310,14 @@ const TraceDetailDrawerV2 = ({
         />
 
         {/* Add Tags Popover */}
-        {!readOnly && (
+        {canWrite && (
           <AddTagsPopover
             anchorEl={tagsAnchorEl}
             open={Boolean(tagsAnchorEl)}
             onClose={() => setTagsAnchorEl(null)}
+            onSuccess={() => {
+              refreshParentGrid?.();
+            }}
             traceId={traceId}
             spanId={selectedSpanId}
             projectId={projectId}

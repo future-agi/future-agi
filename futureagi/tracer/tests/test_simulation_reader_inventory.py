@@ -822,11 +822,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Billing V2 extended retention: sums the bytes an org stores "
                 "(spans, gateway logs, eval results, recordings) to bill it per "
                 "GB; every stored span counts, hidden projects included, and "
-                "only a byte total leaves it"
+                "only a total leaves it, in bytes or in spans"
             ),
         )
         for name in (
-            "_measure_clickhouse_span_bytes",
+            "_clickhouse_span_count",
             "_measure_stored_rows_bytes",
             "_pg_sum_column_sizes",
         )
@@ -2627,6 +2627,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.span_ids_in_several_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
+        "CHSpanReader.cost_by_trace_ids": filed(
+            BY_ID_ALONE,
+            CHILDREN_ERROR_FEED_LATENCY,
+            why=(
+                "error-feed trace cost sums every span of the given traces, "
+                "children included"
+            ),
+        ),
         "CHSpanReader.totals_by_trace_ids": filed(
             BY_ID_ALONE,
             CHILDREN_ERROR_FEED_LATENCY,
@@ -3995,7 +4003,7 @@ TELEMETRY_MODULE_PREFIX = "tfc.deployment_telemetry."
 BILLED_STORAGE_MEASURES = frozenset(
     f"ee.cloud.billing.billing_v2_views:{name}"
     for name in (
-        "_measure_clickhouse_span_bytes",
+        "_clickhouse_span_count",
         "_measure_stored_rows_bytes",
         "_pg_sum_column_sizes",
     )

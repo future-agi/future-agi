@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/models"
-
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
@@ -39,9 +37,8 @@ func (e *rpcFailureError) Error() string {
 	return fmt.Sprintf("%s error: %s", e.method, e.message)
 }
 
-// upstreamLogAttrs formats an upstream MCP failure for operator logs: HTTP
-// status failures log class and status rather than whole upstream bodies, and
-// any logged error text passes through full RedactSecrets.
+// upstreamLogAttrs is an upstream MCP failure for the operator's log: its class,
+// its status or code, and how it failed in the gateway's words.
 func upstreamLogAttrs(err error) []any {
 	if err == nil {
 		return nil
@@ -51,7 +48,7 @@ func upstreamLogAttrs(err error) []any {
 		return []any{
 			"error_class", "http_status",
 			"status", statusErr.Status,
-			"error", fmt.Sprintf("http %d", statusErr.Status),
+			"error", loggedFailure(err),
 		}
 	}
 	var rpcErr *rpcFailureError
@@ -59,12 +56,12 @@ func upstreamLogAttrs(err error) []any {
 		return []any{
 			"error_class", "rpc_error",
 			"rpc_code", rpcErr.code,
-			"error", models.RedactSecrets(rpcErr.Error()),
+			"error", loggedFailure(err),
 		}
 	}
 	return []any{
 		"error_class", "transport",
-		"error", models.RedactSecrets(err.Error()),
+		"error", loggedFailure(err),
 	}
 }
 
@@ -106,8 +103,14 @@ type Client struct {
 	refresh  chan struct{}                // a coalesced list refresh request
 
 	onToolsChanged atomic.Pointer[func(serverID string, tools []Tool)]
+	onListsRead    atomic.Pointer[func()]
+	// toolsCacheTTL is the config's, or what SetToolsCacheTTL gave since then.
+	toolsCacheTTL atomic.Int64
+	newTTL        chan struct{}
 
 	cfg ClientConfig
+	// fault is why the client does not serve as it should (Fault).
+	fault atomic.Pointer[error]
 }
 
 // ClientConfig holds configuration for an MCP client connection.
@@ -174,13 +177,15 @@ type CallSettings struct {
 // DefaultMaxResultBytes is mcp.max_result_bytes' default.
 const DefaultMaxResultBytes = 8 << 20
 
+const defaultToolsCacheTTL = 5 * time.Minute
+
 // NewClient creates a new MCP client for an upstream server.
 func NewClient(cfg ClientConfig) *Client {
 	if cfg.PingInterval <= 0 {
 		cfg.PingInterval = 30 * time.Second
 	}
 	if cfg.ToolsCacheTTL <= 0 {
-		cfg.ToolsCacheTTL = 5 * time.Minute
+		cfg.ToolsCacheTTL = defaultToolsCacheTTL
 	}
 	if cfg.BaseEnv == nil {
 		cfg.BaseEnv = DefaultStdioBaseEnv()
@@ -204,7 +209,9 @@ func NewClient(cfg ClientConfig) *Client {
 		reconnectBase: time.Second,
 		tokens:        wire.NewTokens(),
 		refresh:       make(chan struct{}, 1),
+		newTTL:        make(chan struct{}, 1),
 	}
+	c.toolsCacheTTL.Store(int64(cfg.ToolsCacheTTL))
 	c.SetCallSettings(cfg.Call)
 	parent := cfg.Lifetime
 	if parent == nil {
@@ -283,13 +290,14 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 	defer c.listMu.Unlock()
 
 	var tools []Tool
-	toolsOK := false
-	if raw, err := c.listAll(ctx, t, MethodToolsList, "tools"); err != nil {
-		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
-	} else if decoded, err := decodeList[Tool](raw); err != nil {
-		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(fmt.Errorf("decode tools/list: %w", err))...)...)
-	} else {
-		tools, toolsOK = decoded, true
+	raw, toolsErr := c.listAll(ctx, t, MethodToolsList, "tools")
+	if toolsErr == nil {
+		if tools, toolsErr = decodeList[Tool](raw); toolsErr != nil {
+			toolsErr = fmt.Errorf("decode tools/list: %w", toolsErr)
+		}
+	}
+	if toolsErr != nil {
+		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(toolsErr)...)...)
 	}
 
 	var resources []Resource
@@ -328,7 +336,8 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 	if promptsOK {
 		c.prompts.Store(&prompts)
 	}
-	if toolsOK {
+	c.toolsListed(ctx, toolsErr)
+	if toolsErr == nil {
 		old := c.tools.Swap(&tools)
 		if old == nil || !sameRaw(*old, tools, func(t Tool) []byte { return t.Raw }) {
 			if fn := c.onToolsChanged.Load(); fn != nil {
@@ -337,6 +346,13 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 		}
 	}
 	return nil
+}
+
+// listsRead tells whoever keeps a copy of the lists (SetOnListsRead).
+func (c *Client) listsRead() {
+	if fn := c.onListsRead.Load(); fn != nil {
+		(*fn)()
+	}
 }
 
 // transportErr is why t stopped on its own, for a transport that can tell.
@@ -377,6 +393,7 @@ func (c *Client) install(t Transport) {
 	if err := transportErr(t); err != nil {
 		c.transportStopped(t, err)
 	}
+	c.listsRead()
 }
 
 func (c *Client) currentTransport() Transport {
@@ -600,6 +617,7 @@ func (c *Client) transportStopped(t Transport, cause error) {
 		return
 	}
 	c.healthy.Store(false)
+	c.fault.Store(&cause)
 	slog.Warn("mcp upstream stopped; reconnecting", append([]any{"server", c.serverID}, upstreamLogAttrs(cause)...)...)
 	c.startReconnect()
 }
@@ -630,14 +648,20 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err == nil {
+		if err == nil || errors.Is(err, errPingRefused) {
 			failures = 0
+			// The server is there, and may not take the credential any more. Its
+			// tool list tells, and tells when it is right again.
+			if err != nil || c.Fault() != nil {
+				c.relistTools(ctx, t)
+			}
 			continue
 		}
 		failures++
 		slog.Warn("mcp ping failed", append([]any{"server", c.serverID, "failures", failures}, upstreamLogAttrs(err)...)...)
 		if failures >= 3 {
 			c.healthy.Store(false)
+			c.fault.Store(&err)
 			slog.Error("mcp server marked unhealthy", "server", c.serverID)
 			c.startReconnect()
 			return
@@ -708,6 +732,7 @@ func (c *Client) redial() bool {
 	defer cancel()
 	t, err := c.dial(ctx)
 	if err != nil {
+		c.fault.Store(&err)
 		slog.Warn("mcp reconnect failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 		return false
 	}
@@ -860,7 +885,7 @@ func (c *Client) initialize(ctx context.Context, t Transport, version string) er
 	params, _ := json.Marshal(InitializeParams{ProtocolVersion: version, Capabilities: ClientCapabilities{}, ClientInfo: gatewayClientInfo})
 	resp, err := c.send(ctx, t, &Message{JSONRPC: "2.0", ID: c.newID(), Method: MethodInitialize, Params: params}, sendOptions{})
 	if err != nil {
-		return fmt.Errorf("initialize: %w", err)
+		return AtStep(MethodInitialize, err)
 	}
 	if resp.Error != nil {
 		return &rpcFailureError{method: "initialize", code: resp.Error.Code, message: resp.Error.Message}
@@ -872,7 +897,7 @@ func (c *Client) initialize(ctx context.Context, t Transport, version string) er
 		negotiated = version
 	}
 	if negotiated == wire.Version2026 || !slices.Contains(config.MCPProtocolVersions(), negotiated) {
-		return fmt.Errorf("initialize: the server chose protocol version %q, which the gateway does not speak", negotiated)
+		return AtStep(MethodInitialize, fmt.Errorf("%w: %q", errProtocolVersion, negotiated))
 	}
 	c.useEra(t, negotiated)
 	if _, err := c.send(ctx, t, &Message{JSONRPC: "2.0", Method: MethodInitialized}, sendOptions{}); err != nil {
@@ -1020,7 +1045,7 @@ func (c *Client) cancelUpstream(t Transport, id json.RawMessage, cause error) {
 	ctx, cancel := context.WithTimeout(c.life, 2*time.Second)
 	defer cancel()
 	if _, err := t.Send(ctx, &Message{JSONRPC: "2.0", Method: MethodCancelled, Params: params}); err != nil {
-		slog.Debug("mcp cancel notification not sent", "server", c.serverID, "error", err)
+		slog.Debug("mcp cancel notification not sent", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 }
 
@@ -1058,9 +1083,12 @@ func (c *Client) reprobe(ctx context.Context, t Transport) error {
 	return c.initialize(ctx, t, ProtocolVersion)
 }
 
+// errPingRefused is an answer to a ping that refuses the credential.
+var errPingRefused = errors.New("mcp upstream: the ping was refused")
+
 // ping checks the upstream is answering: ping, or server/discover on the
 // 2026 era, which removed ping. A JSON-RPC or HTTP error answer still means
-// the server is there.
+// the server is there; errPingRefused is one with 401 or 403.
 func (c *Client) ping(ctx context.Context, t Transport) error {
 	method := MethodPing
 	if c.is2026() {
@@ -1069,10 +1097,47 @@ func (c *Client) ping(ctx context.Context, t Transport) error {
 	_, err := c.exchange(ctx, t, method, nil, sendOptions{}, mirrorInput{})
 	var se *HTTPStatusError
 	var limited *ratelimit.Error
+	if errors.As(err, &se) && (se.Status == http.StatusUnauthorized || se.Status == http.StatusForbidden) {
+		return errPingRefused
+	}
 	if errors.As(err, &se) || errors.As(err, &limited) {
 		return nil
 	}
 	return err
+}
+
+// Fault is why the client has no connection, or why its server gives no list of its
+// tools; nil when neither is so.
+func (c *Client) Fault() error {
+	if err := c.fault.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
+// toolsListed keeps what a tools/list on ctx ended with. A server that does not
+// know the method has no tools, one that asks to wait keeps the ones it named, and
+// a listing that the gateway ended says nothing.
+func (c *Client) toolsListed(ctx context.Context, err error) {
+	var rpc *rpcFailureError
+	var limited *ratelimit.Error
+	switch {
+	case err == nil, errors.As(err, &rpc) && rpc.code == ErrCodeMethodNotFound:
+		c.fault.Store(nil)
+	case errors.As(err, &limited), ctx.Err() != nil:
+	default:
+		c.fault.Store(&err)
+	}
+}
+
+// relistTools lists the tools again; a failure keeps the list held before.
+func (c *Client) relistTools(ctx context.Context, t Transport) {
+	c.listMu.Lock()
+	defer c.listMu.Unlock()
+	if err := c.discoverTools(ctx, t); err != nil {
+		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
+	}
+	c.listsRead()
 }
 
 // --- Lists ---------------------------------------------------------------------
@@ -1088,7 +1153,7 @@ func (c *Client) listAll(ctx context.Context, t Transport, method, key string) (
 		}
 		resp, err := c.exchange(ctx, t, method, params, sendOptions{}, mirrorInput{})
 		if err != nil {
-			return nil, "", fmt.Errorf("%s: %w", method, err)
+			return nil, "", AtStep(method, err)
 		}
 		if resp.Error != nil {
 			return nil, "", &rpcFailureError{method: method, code: resp.Error.Code, message: resp.Error.Message}
@@ -1125,11 +1190,13 @@ func (c *Client) refreshLists(ctx context.Context, t Transport) {
 	if err := c.discoverPrompts(ctx, t); err != nil {
 		slog.Debug("prompt discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
+	c.listsRead()
 }
 
 // discoverTools lists every tool page and caches the list; a list that
 // differs from the one held emits the change event.
-func (c *Client) discoverTools(ctx context.Context, t Transport) error {
+func (c *Client) discoverTools(ctx context.Context, t Transport) (err error) {
+	defer func() { c.toolsListed(ctx, err) }()
 	raw, err := c.listAll(ctx, t, MethodToolsList, "tools")
 	if err != nil {
 		return err
@@ -1192,18 +1259,42 @@ func (c *Client) requestRefresh() {
 // refreshLoop refreshes the lists every ToolsCacheTTL and on request (an
 // upstream list_changed), until t's monitors end.
 func (c *Client) refreshLoop(ctx context.Context, t Transport) {
-	ttl := time.NewTicker(c.cfg.ToolsCacheTTL)
+	ttl := time.NewTicker(time.Duration(c.toolsCacheTTL.Load()))
 	defer ttl.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-c.newTTL:
+			ttl.Reset(time.Duration(c.toolsCacheTTL.Load()))
+			continue
 		case <-ttl.C:
 		case <-c.refresh:
 		}
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		c.refreshLists(rctx, t)
 		cancel()
+	}
+}
+
+// SetOnListsRead sets a callback for each time that the lists were read again, whether
+// they changed or not: after the interval, on request, with a new connection, and when a
+// fault is over. A pool takes them over then, and needs no clock of its own. It is called
+// while no other reading goes on, so it only takes note.
+func (c *Client) SetOnListsRead(fn func()) { c.onListsRead.Store(&fn) }
+
+// SetToolsCacheTTL makes d the time between two readings of the lists, from now on. 0 is
+// the default.
+func (c *Client) SetToolsCacheTTL(d time.Duration) {
+	if d <= 0 {
+		d = defaultToolsCacheTTL
+	}
+	if c.toolsCacheTTL.Swap(int64(d)) == int64(d) {
+		return
+	}
+	select {
+	case c.newTTL <- struct{}{}:
+	default: // the loop has not read the one before yet, and reads this one with it
 	}
 }
 
@@ -1256,7 +1347,7 @@ func (c *Client) listenLoop(ctx context.Context, t Transport) {
 			return
 		case errors.Is(err, errSessionNotFound):
 			if rerr := c.reinitialize(ctx, t, sid); rerr != nil {
-				slog.Warn("mcp re-initialize for the notification stream failed", "server", c.serverID, "error", rerr)
+				slog.Warn("mcp re-initialize for the notification stream failed", append([]any{"server", c.serverID}, upstreamLogAttrs(rerr)...)...)
 			}
 		}
 		if time.Since(opened) > listenMaxBackoff {
@@ -1304,7 +1395,7 @@ func (c *Client) answerServerRequest(m *Message) {
 		ctx, cancel := context.WithTimeout(c.life, 10*time.Second)
 		defer cancel()
 		if _, err := t.Send(ctx, resp); err != nil {
-			slog.Debug("mcp answer to a server request not sent", "server", c.serverID, "method", m.Method, "error", err)
+			slog.Debug("mcp answer to a server request not sent", append([]any{"server", c.serverID, "method", m.Method}, upstreamLogAttrs(err)...)...)
 		}
 	}()
 }

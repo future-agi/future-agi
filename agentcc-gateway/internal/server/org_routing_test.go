@@ -330,8 +330,9 @@ func TestOrgComplexityTier(t *testing.T) {
 
 	t.Run("a provider-qualified model is never remapped", func(t *testing.T) {
 		g.chat(t, "cheap/m")
-		if got := g.ups["cheap"].lastModel(); got != "cheap/m" {
-			t.Fatalf("cheap/m reached the upstream as %q, want it unmapped (cheap/m)", got)
+		// The provider lists it as "m": that is the model, and not a tier's.
+		if got := g.ups["cheap"].lastModel(); got != "m" {
+			t.Fatalf("cheap/m reached the upstream as %q, want it unmapped (m)", got)
 		}
 	})
 

@@ -60,6 +60,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 		}
 		var req struct {
 			OrgID string `json:"org_id"`
+			VS    string `json:"vs"`
 			URI   string `json:"uri"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcpAdminMaxBody)).Decode(&req); err != nil {
@@ -74,7 +75,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 			models.WriteError(w, models.ErrBadRequest("missing_uri", "resource uri is required"))
 			return
 		}
-		res, err := m.AdminReadResource(r, req.OrgID, req.URI)
+		res, err := m.AdminReadResource(r, req.OrgID, req.VS, req.URI)
 		writeMCPAdmin(w, res, err)
 	})
 	router.Handle("POST", "/-/mcp/prompts/get", func(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +84,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 		}
 		var req struct {
 			OrgID     string            `json:"org_id"`
+			VS        string            `json:"vs"`
 			Name      string            `json:"name"`
 			Arguments map[string]string `json:"arguments"`
 		}
@@ -98,7 +100,7 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 			models.WriteError(w, models.ErrBadRequest("missing_name", "prompt name is required"))
 			return
 		}
-		res, err := m.AdminGetPrompt(r, req.OrgID, req.Name, req.Arguments)
+		res, err := m.AdminGetPrompt(r, req.OrgID, req.VS, req.Name, req.Arguments)
 		writeMCPAdmin(w, res, err)
 	})
 	router.Handle("POST", "/-/mcp/test", func(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +112,8 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 			VS        string          `json:"vs"`
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
+			// TestRun: a person tries the tool; its virtual server's limits do not count it.
+			TestRun bool `json:"test_run"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcpAdminMaxBody)).Decode(&req); err != nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_json", "invalid request body"))
@@ -125,6 +129,9 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 		case len(req.Arguments) > 0 && string(req.Arguments) != "null" && !strings.HasPrefix(strings.TrimSpace(string(req.Arguments)), "{"):
 			models.WriteError(w, models.ErrBadRequest("invalid_arguments", "arguments must be an object"))
 			return
+		}
+		if req.TestRun {
+			r = mcp.WithTestRun(r)
 		}
 		res, err := m.AdminTestTool(r, req.OrgID, req.VS, req.Name, req.Arguments)
 		writeMCPAdmin(w, res, err)

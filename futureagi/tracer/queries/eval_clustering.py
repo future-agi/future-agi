@@ -17,7 +17,7 @@ from datetime import timedelta
 import structlog
 from django.db import DatabaseError, IntegrityError, ProgrammingError, transaction
 from django.db.models import CharField, Exists, Max, Min, OuterRef, Q, QuerySet
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
@@ -590,9 +590,8 @@ def retire_eval_memberships(results: QuerySet[EvalLogger]) -> None:
                 "combined_impact",
                 "updated_at",
             ]
-            seen = issue.clusters.aggregate(
-                first=Min("created_at"), last=Max("created_at")
-            )
+            occurred = Coalesce("occurred_at", "created_at")
+            seen = issue.clusters.aggregate(first=Min(occurred), last=Max(occurred))
             if seen["first"] is not None:
                 issue.first_seen, issue.last_seen = seen["first"], seen["last"]
                 fields += ["first_seen", "last_seen"]

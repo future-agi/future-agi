@@ -183,14 +183,21 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		}
 
 		// Failure policy precedes scoring; admission remains an auditable outcome.
+		failedAction := effectiveAction
+		if stage == StagePost {
+			failedAction = ActionLog // redact rewrites requests, not answers
+		}
+		failureBlocks := remediatorFailureBlocks(rule.guardrail, failedAction, checkResult)
 		if checkResult.FailureAdmitted {
 			effectiveAction = ActionLog
-		} else if remediatorFailureBlocks(rule.guardrail, checkResult) {
+		} else if failureBlocks {
 			effectiveAction = ActionBlock
 		}
 
+		checkResult, effectiveAction = recordedResult(rule.guardrail.Name(), checkResult, effectiveAction, effectiveThreshold)
+
 		// Apply threshold.
-		triggered := remediatorFailureBlocks(rule.guardrail, checkResult) || shouldTrigger(checkResult, effectiveThreshold)
+		triggered := failureBlocks || shouldTrigger(checkResult, effectiveThreshold)
 		if !triggered {
 			continue
 		}
@@ -215,7 +222,7 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		case ActionWarn:
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", rule.guardrail.Name(), checkResult.Message))
 		case ActionRedact:
-			slog.Info("guardrail triggered (redact mode)",
+			logDiagnostic(input, slog.LevelInfo, "guardrail triggered (redact mode)",
 				"guardrail", rule.guardrail.Name(),
 				"score", checkResult.Score,
 				"threshold", effectiveThreshold,
@@ -223,7 +230,7 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 				"message", checkResult.Message,
 			)
 		case ActionLog:
-			slog.Info("guardrail triggered (log mode)",
+			logDiagnostic(input, slog.LevelInfo, "guardrail triggered (log mode)",
 				"guardrail", rule.guardrail.Name(),
 				"score", checkResult.Score,
 				"threshold", effectiveThreshold,
@@ -298,19 +305,20 @@ func (e *Engine) BlockingPre(p *policy.Policy, rp policy.RequestPolicy) []string
 	return blocking(e.preGuardrails, p, rp)
 }
 
-// RewritingPre names the pre-stage rules that would rewrite a request
-// (RequestRewriter: pii-detection's mask, redact or hash) under the key's
-// policy p and the request's X-Guardrail-Policy rp: every rule that runs on
-// the request and rewrites what it reads, sync or async, whatever its
-// action. A rule the key's policy disables does not run, and no rule runs
-// when rp is disabled.
+// RewritingPre names the pre-stage rules that would rewrite a request under
+// the key's policy p and the request's X-Guardrail-Policy rp: every rule that
+// runs on the request and rewrites what it reads (RequestRewriter:
+// pii-detection's mask, redact or hash), sync or async, whatever its action,
+// and every sync rule that rewrites it under its action (redact). A rule the
+// key's policy disables does not run, and no rule runs when rp is disabled.
 func (e *Engine) RewritingPre(p *policy.Policy, rp policy.RequestPolicy) []string {
 	if e == nil || rp == policy.RequestPolicyDisabled {
 		return nil
 	}
 	var names []string
 	for _, rule := range e.preGuardrails {
-		if _, _, skip := effectiveRule(rule, p, rp); !skip && rewritesRequest(rule.guardrail) {
+		action, _, skip := effectiveRule(rule, p, rp)
+		if !skip && (rewritesRequest(rule.guardrail) || rule.mode != "async" && willMutateInput(rule.guardrail, action)) {
 			names = append(names, rule.guardrail.Name())
 		}
 	}
@@ -346,13 +354,14 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	checkInput, commit := input, (func())(nil)
 	cloned := false
 	var beforeRequest, beforeResponse []byte
+	var before definitions
 	if inspectionOnly {
 		// Static remediators and inspection-only checks must not modify the
 		// shared projection: org and key policies run after them against the
 		// same actual wire input.
 		owned, err := cloneCheckInput(input)
 		if err != nil {
-			return e.handleError(ctx, rule, err), ""
+			return e.handleError(ctx, rule, err, input), ""
 		}
 		owned.Action = effectiveAction
 		if mutates {
@@ -378,7 +387,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		// or timed-out checks never leave partial edits.
 		owned, err := cloneCheckInput(input)
 		if err != nil {
-			return e.handleError(ctx, rule, err), ""
+			return e.handleError(ctx, rule, err, input), ""
 		}
 		owned.Action = effectiveAction
 		if owned.Request != nil {
@@ -400,6 +409,12 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 		checkInput = &copied
 	}
 
+	own, inTime := checkInput, func(error) *CheckResult { return nil }
+	if cloned && mutates {
+		before = definitionsOf(checkInput.Request)
+		own, inTime = settling(checkInput)
+	}
+
 	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
 	defer cancel()
 
@@ -413,14 +428,14 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("guardrail panicked",
+				logDiagnostic(input, slog.LevelError, "guardrail panicked",
 					"guardrail", rule.guardrail.Name(),
 					"panic", r,
 				)
 				ch <- result{err: fmt.Errorf("guardrail panicked: %v", r)}
 			}
 		}()
-		cr := rule.guardrail.Check(checkCtx, checkInput)
+		cr := rule.guardrail.Check(checkCtx, own)
 		ch <- result{cr: cr}
 	}()
 
@@ -428,33 +443,38 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	select {
 	case res = <-ch:
 	case <-checkCtx.Done():
-		slog.Warn("guardrail timed out",
+		logDiagnostic(input, slog.LevelWarn, "guardrail timed out",
 			"guardrail", rule.guardrail.Name(),
 			"timeout", rule.timeout,
 			"fail_open", e.failOpen,
 			"rewrites_request", commit != nil,
 		)
 	}
+	ended := checkCtx.Err() // read once: the time limit can end between two reads
+	settled := inTime(ended)
+	if settled != nil {
+		res = result{cr: settled}
+	}
 	// A check that rewrites the request and did not finish leaves the
 	// request as it was: the caller refuses it (unapplied), and fail_open
 	// does not apply to it. Any other failure is the check being unavailable
 	// (handleError), never a content verdict.
-	if checkCtx.Err() != nil {
+	if settled == nil && ended != nil {
 		if commit != nil {
 			return nil, fmt.Sprintf("it did not finish rewriting the request within its timeout (%s), so its rewrite was not applied", rule.timeout)
 		}
-		return e.handleError(ctx, rule, checkCtx.Err()), ""
+		return e.handleError(ctx, rule, ended, input), ""
 	}
 	if res.err == nil {
 		res.err = checkResultError(res.cr)
 	}
 	if res.err != nil {
 		if commit != nil {
-			slog.Error("guardrail that rewrites the request failed; its rewrite is not applied",
+			logDiagnostic(input, slog.LevelError, "guardrail that rewrites the request failed; its rewrite is not applied",
 				"guardrail", rule.guardrail.Name(), "error", loggedGuardrailError(ctx, res.err))
 			return nil, "it failed before it finished rewriting the request (" + loggedGuardrailError(ctx, res.err) + "), so its rewrite was not applied"
 		}
-		return e.handleError(ctx, rule, res.err), ""
+		return e.handleError(ctx, rule, res.err, input), ""
 	}
 	if commit != nil {
 		if mutates && res.cr != nil && checkInput != nil && checkInput.Request != nil {
@@ -462,15 +482,24 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeRequest, after)
 		}
 		commit()
-	} else if cloned && mutates && shouldPublishRewrite(rule.guardrail, res.cr, true, effectiveThreshold) {
+	} else if messages, descriptions := published(rule.guardrail, res.cr, true, effectiveThreshold); cloned && mutates && (messages || descriptions) {
 		if input != nil && input.Request != nil && checkInput.Request != nil {
 			after, _ := json.Marshal(checkInput.Request.Messages)
-			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeRequest, after)
+			described := descriptions && before.rewrittenIn(checkInput.Request)
+			res.cr.InputRewritten = res.cr.InputRewritten || described || messages && !bytes.Equal(beforeRequest, after)
+			if described {
+				res.cr.Places.InputRewritten = true
+			}
 			if !inspectionOnly {
-				input.Request.Messages = checkInput.Request.Messages
+				if messages {
+					input.Request.Messages = checkInput.Request.Messages
+				}
+				if described {
+					publishDescriptions(input.Request, checkInput.Request, before)
+				}
 			}
 		}
-		if input != nil && input.Response != nil && checkInput.Response != nil {
+		if messages && input != nil && input.Response != nil && checkInput.Response != nil {
 			after, _ := json.Marshal(checkInput.Response.Choices)
 			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeResponse, after)
 			if !inspectionOnly {
@@ -478,8 +507,12 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 			}
 		}
 	}
-	if inspectionOnly && mutates && res.cr != nil && !res.cr.Pass {
-		res.cr.Message += passThroughNote
+	if inspectionOnly && mutates && res.cr != nil {
+		for _, cr := range []*CheckResult{res.cr, res.cr.Places} {
+			if cr != nil && !cr.Pass {
+				cr.Message += passThroughNote
+			}
+		}
 	}
 	return res.cr, ""
 }
@@ -497,7 +530,7 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 	if input != nil {
 		owned, err := asyncCheckInput(input)
 		if err != nil {
-			e.handleError(ctx, rule, err)
+			e.handleError(ctx, rule, err, input)
 			return
 		}
 		input = owned
@@ -507,7 +540,7 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 	select {
 	case e.asyncSem <- struct{}{}:
 	default:
-		slog.Warn("async guardrail dropped, concurrency limit reached",
+		logDiagnostic(input, slog.LevelWarn, "async guardrail dropped, concurrency limit reached",
 			"guardrail", rule.guardrail.Name(),
 			"limit", maxAsyncGuardrails,
 		)
@@ -520,7 +553,7 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 		defer func() { <-e.asyncSem }()
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("async guardrail panicked",
+				logDiagnostic(input, slog.LevelError, "async guardrail panicked",
 					"guardrail", rule.guardrail.Name(),
 					"panic", r,
 				)
@@ -533,9 +566,9 @@ func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckIn
 			asyncCtx = models.WithLogSecrets(asyncCtx, asyncSecrets...)
 		}
 
-		cr := rule.guardrail.Check(asyncCtx, input)
+		cr, _ := recordedResult(rule.guardrail.Name(), rule.guardrail.Check(asyncCtx, input), rule.action, rule.threshold)
 		if cr != nil && !cr.Pass {
-			slog.Info("async guardrail triggered",
+			logDiagnostic(input, slog.LevelInfo, "async guardrail triggered",
 				"guardrail", rule.guardrail.Name(),
 				"score", cr.Score,
 				"message", models.RedactSecrets(cr.Message, asyncSecrets...),
@@ -555,8 +588,8 @@ func loggedGuardrailError(ctx context.Context, err error) string {
 	return models.RedactForContext(ctx, err.Error())
 }
 
-func (e *Engine) handleError(ctx context.Context, rule resolvedRule, err error) *CheckResult {
-	slog.Error("guardrail error",
+func (e *Engine) handleError(ctx context.Context, rule resolvedRule, err error, input *CheckInput) *CheckResult {
+	logDiagnostic(input, slog.LevelError, "guardrail error",
 		"guardrail", rule.guardrail.Name(),
 		"error", loggedGuardrailError(ctx, err),
 		"fail_open", e.failOpen,

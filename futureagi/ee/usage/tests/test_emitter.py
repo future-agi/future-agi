@@ -33,6 +33,19 @@ def _usage_events_on(settings):
     settings.USAGE_EVENTS_ENABLED = True
 
 
+@pytest.fixture(autouse=True)
+def _own_unsent_usage(monkeypatch):
+    """An event one test could not send does not arrive in the stream of the next."""
+    from ee.usage.services import emitter
+    from ee.usage.services.unsent_usage import UnsentUsage
+
+    unsent = UnsentUsage()
+    monkeypatch.setattr(emitter, "_unsent", unsent)
+    yield
+    unsent._waiting.clear()
+    unsent.close()
+
+
 @skip_no_redis
 class TestEmitter:
     def setup_method(self):
@@ -100,7 +113,7 @@ class TestEmitterErrorHandling:
     def test_does_not_raise_on_redis_failure(self):
         from ee.usage.services.emitter import emit
 
-        with patch("ee.usage.services.emitter.get_redis") as mock_redis:
+        with patch("ee.usage.services.emitter._get_stream_redis") as mock_redis:
             mock_redis.return_value.xadd.side_effect = ConnectionError("Redis down")
             # Should not raise
             emit(UsageEvent(org_id="org-1", event_type="test"))
@@ -108,7 +121,7 @@ class TestEmitterErrorHandling:
     def test_logs_on_redis_failure(self):
         from ee.usage.services.emitter import emit
 
-        with patch("ee.usage.services.emitter.get_redis") as mock_redis:
+        with patch("ee.usage.services.emitter._get_stream_redis") as mock_redis:
             mock_redis.return_value.xadd.side_effect = ConnectionError("Redis down")
             with patch("ee.usage.services.emitter.logger") as mock_logger:
                 emit(UsageEvent(org_id="org-1", event_type="test"))
@@ -120,7 +133,7 @@ class TestEmitterErrorHandling:
         # is not an alert).
         from ee.usage.services.emitter import emit
 
-        with patch("ee.usage.services.emitter.get_redis") as mock_redis:
+        with patch("ee.usage.services.emitter._get_stream_redis") as mock_redis:
             mock_redis.return_value.xadd.side_effect = ConnectionError("Redis down")
             with patch("ee.usage.services.emitter.capture_message") as mock_capture:
                 emit(UsageEvent(org_id="org-1", event_type="test"))
@@ -140,7 +153,7 @@ class TestEmitterWithoutAConsumer:
 
         settings.USAGE_EVENTS_ENABLED = False
         with (
-            patch("ee.usage.services.emitter.get_redis") as mock_redis,
+            patch("ee.usage.services.emitter._get_stream_redis") as mock_redis,
             patch("tfc.temporal.common.client.get_client_sync") as mock_client,
         ):
             emit(UsageEvent(org_id="org-1", event_type="test"))
@@ -172,7 +185,7 @@ class TestEmitterWithoutAConsumer:
         from ee.usage.services.emitter import STREAM_KEY, emit
 
         settings.USAGE_EVENTS_MAX_LEN = 1234
-        with patch("ee.usage.services.emitter.get_redis") as mock_redis:
+        with patch("ee.usage.services.emitter._get_stream_redis") as mock_redis:
             emit(UsageEvent(org_id="org-1", event_type="test"))
 
         args, kwargs = mock_redis.return_value.xadd.call_args

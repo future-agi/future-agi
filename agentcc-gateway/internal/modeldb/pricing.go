@@ -1,6 +1,10 @@
 package modeldb
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
 
 // PricingInfo contains a model's pricing in USD: per token, and for speech models per second of
 // audio transcribed or per character synthesised.
@@ -90,10 +94,33 @@ type CostOptions struct {
 
 	// Subsets of the inclusive input count. HourWriteTokens is part of WriteTokens.
 	ReadTokens, WriteTokens, HourWriteTokens int
+
+	// For a call that is not sent yet. Most prices the dearest prompt of up to that
+	// many tokens: one can cost more below the end of a price step than above it.
+	// HalfDay says that HourWriteTokens are kept for 12 hours, which costs
+	// models.HalfDayWrites writes, also where the list has no such price.
+	Most, HalfDay bool
+}
+
+// most is the highest price of a prompt of up to tokens.
+func (p PricingInfo) most(tokens int, price func(tokens int) float64) float64 {
+	usd := price(tokens)
+	for _, t := range p.tiers {
+		for _, end := range t.Range {
+			if end > 0 && end < float64(tokens) {
+				usd = max(usd, price(int(end)))
+			}
+		}
+	}
+	return usd
 }
 
 // Calculate returns the total cost for the given token counts.
 func (p PricingInfo) Calculate(inputTokens, outputTokens int, opts CostOptions) float64 {
+	if opts.Most {
+		opts.Most = false
+		return p.most(inputTokens, func(tokens int) float64 { return p.Calculate(tokens, outputTokens, opts) })
+	}
 	p = p.forPrompt(inputTokens)
 	inputRate := p.InputPerToken
 	outputRate := p.OutputPerToken
@@ -131,12 +158,20 @@ func (p PricingInfo) promptCost(tokens int, opts CostOptions) float64 {
 	writes := min(max(0, opts.WriteTokens), max(0, tokens-reads))
 	hour := min(max(0, opts.HourWriteTokens), writes)
 	write := rateOr(p.writeRate, p.InputPerToken)
+	hourWrite := rateOr(p.hourWriteRate, write)
+	if opts.HalfDay && p.writeRate != nil {
+		hourWrite = max(hourWrite, models.HalfDayWrites*write)
+	}
 	return float64(tokens-reads-writes)*p.InputPerToken + float64(reads)*p.readRate() +
-		float64(writes-hour)*write + float64(hour)*rateOr(p.hourWriteRate, write)
+		float64(writes-hour)*write + float64(hour)*hourWrite
 }
 
 // OrgPromptCost applies the tier's cache/input ratios to the org input rate.
 func (p PricingInfo) OrgPromptCost(tokens int, opts CostOptions, orgRate float64) float64 {
+	if opts.Most {
+		opts.Most = false
+		return p.most(tokens, func(tokens int) float64 { return p.OrgPromptCost(tokens, opts, orgRate) })
+	}
 	p = p.forPrompt(tokens)
 	if p.InputPerToken <= 0 {
 		return float64(tokens) * orgRate
