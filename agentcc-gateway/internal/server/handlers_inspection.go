@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -89,15 +90,10 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 // Changing an evaluator-visible field invalidates the original input decision;
 // validate and check the actual attempted request before any provider submission.
 func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.RequestContext) *models.APIError {
-	request := rc.Request
-	if rc.GuardrailRequest != nil {
-		request = rc.GuardrailRequest
-	}
-	if rc.SelectedGuardrailRequest != nil {
-		request = rc.SelectedGuardrailRequest
-	}
-	if rc.Inspection.IsComplete(models.InspectionInput, request) {
-		return nil
+	request := checkedRequest(rc, rc.Request)
+	if rc.Inspection.IsComplete(models.InspectionInput, request) &&
+		(!rc.Inspection.Required(models.InspectionInput) || rc.Inspection.IsDecided(models.InspectionInput, request)) {
+		return nil // a request that the policy has refused is not decided: it is refused again
 	}
 	// What an attempt before wrote for its own provider is not the caller's, and
 	// no check reads it. The next attempt takes it out first (rewriteUpstreamRouting).
@@ -127,10 +123,8 @@ func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.Request
 		return routing.RejectDispatch(models.InspectionRefusal("input_guardrail_unsupported",
 			"the key's guardrail policy cannot check the fields provider, plugins, transforms and route, so the request was not sent"))
 	}
-	if chain := messagesChainFrom(ctx); chain != nil && rc.Request.Model != chain.model {
-		nameChecked(rc, rc.Request.Model)
-	} else if chain != nil {
-		nameChecked(rc, chain.asked)
+	if chain := messagesChainFrom(ctx); chain != nil {
+		nameChecked(rc, checkedName(rc, p, rc.Request.Model, chain.asked))
 	}
 	if refusal := h.reAdmitChangedInspection(ctx, rc); refusal != nil {
 		return routing.RejectDispatch(refusal)
@@ -140,23 +134,42 @@ func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.Request
 
 // uncheckedModelRefusal is uncheckedInputRefusal for an attempt of /v1/responses that
 // sends sent, a target's own name, in place of the model of the request, which the
-// checks read as asked.
-func (h *Handlers) uncheckedModelRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider, asked, sent string) error {
-	if sent == "" || sent == rc.Model {
-		sent = asked
-	}
-	nameChecked(rc, sent)
+// checks read as asked. routed is what routing sends in place of that model, or "".
+func (h *Handlers) uncheckedModelRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider, asked, routed, sent string) error {
+	nameChecked(rc, checkedName(rc, p, sent, asked, rc.Model, routed))
 	return h.uncheckedInputRefusal(ctx, rc, p)
+}
+
+// policyRefusal is the refusal of an attempt that the key's guardrail policy did not
+// let start, and nil for any other error. It ends the run of the fallback models, as on
+// chat: the refused model is not tried again at another provider.
+func policyRefusal(rc *models.RequestContext, err error) *models.APIError {
+	refusal := routing.DispatchRejection(err)
+	if refusal == nil || !rc.Inspection.Required(models.InspectionInput) ||
+		rc.Inspection.IsDecided(models.InspectionInput, checkedRequest(rc, rc.Request)) {
+		return nil
+	}
+	return refusal
+}
+
+// checkedName is the name under which the checks read an attempt on p that sends sent:
+// asked, as at first, for that model or one that routing sends in its place (chosen), and
+// else sent. p's own name in front of a model does not make it another one
+// (noteRoutedModel).
+func checkedName(rc *models.RequestContext, p providers.Provider, sent, asked string, chosen ...string) string {
+	own := strings.TrimSuffix(p.ID(), "_org_"+rc.Metadata["org_id"]) + "/" // of an organization's own instance too
+	bare := strings.TrimPrefix(sent, own)
+	if sent == "" || slices.ContainsFunc(append(chosen, asked), func(model string) bool { return model != "" && bare == strings.TrimPrefix(model, own) }) {
+		return asked
+	}
+	return bare
 }
 
 // checkedModel is the model that the checks read of a passed-through request: the name
 // in the copy of the request that they read. "" without a copy.
 func checkedModel(rc *models.RequestContext) string {
-	switch {
-	case rc.SelectedGuardrailRequest != nil:
-		return rc.SelectedGuardrailRequest.Model
-	case rc.GuardrailRequest != nil:
-		return rc.GuardrailRequest.Model
+	if copied := checkedRequest(rc, nil); copied != nil {
+		return copied.Model
 	}
 	return ""
 }
@@ -169,6 +182,18 @@ func nameChecked(rc *models.RequestContext, model string) {
 			copied.Model = model
 		}
 	}
+}
+
+// checkedRequest is what the checks read of sent: a copy of the request, on a route
+// that has one, or sent itself.
+func checkedRequest(rc *models.RequestContext, sent *models.ChatCompletionRequest) *models.ChatCompletionRequest {
+	switch {
+	case rc.SelectedGuardrailRequest != nil:
+		return rc.SelectedGuardrailRequest
+	case rc.GuardrailRequest != nil:
+		return rc.GuardrailRequest
+	}
+	return sent
 }
 
 // heldBackInput refuses an answer that the release boundary would hold back because

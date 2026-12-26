@@ -580,7 +580,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
-			asked := checkedModel(callRC)
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
@@ -591,7 +591,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
-				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, modelOverride); err != nil {
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
 					return err
 				}
 				// Each target after the first is a failover; the first is held
@@ -804,7 +804,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
-			asked := checkedModel(callRC)
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
@@ -815,7 +815,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
-				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, modelOverride); err != nil {
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
 					return err
 				}
 				// Each target after the first is a failover; the first is held

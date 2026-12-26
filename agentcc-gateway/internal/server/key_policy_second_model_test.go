@@ -14,10 +14,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// Under a guardrail policy that can refuse, a failover's target that is sent another
-// model name is checked under that name before it is called, on every API. A target that
-// keeps the name is not checked twice. The same holds for 200 requests at once: under
-// -race this shows that no attempt of a request runs beside the check of the next one.
+// Under a guardrail policy that can refuse, a second model is checked under its own name
+// before it is called, on every API, and a refused one ends the request: no other
+// provider of it gets the text. A second provider of the model that routing chose is not
+// checked again. The same holds for 200 requests at once: under -race this shows that no
+// attempt of a request runs beside the check of the next one.
 func TestKeyPolicy_ChecksASecondModelOnEveryAPI(t *testing.T) {
 	messages := func(model string, stream bool) string {
 		events := []string{
@@ -46,86 +47,119 @@ func TestKeyPolicy_ChecksASecondModelOnEveryAPI(t *testing.T) {
 		}
 		return "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"o\",\"output_index\":0,\"content_index\":0,\"delta\":\"the second answer\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" + whole + "}\n\n"
 	}
-	for _, api := range []struct {
-		name, path, format, model, body string
-		answer                          func(model string, stream bool) string
-	}{
-		{"messages, as written", "/v1/messages", "anthropic", "claude-sonnet-5-5",
-			`{"model":"claude-sonnet-5-5","max_tokens":9,"stream":%v,"messages":[{"role":"user","content":"hello"}]}`, messages},
-		{"responses", "/v1/responses", "openai", "gpt-5.5", `{"model":"gpt-5.5","stream":%v,"input":"hello"}`, responses},
-	} {
-		for _, tc := range []struct {
-			name, expression, second string
-			calls, code              int
-		}{
-			{"another name that the policy allows", `request.model == "other"`, "spare-model", 2, 200},
-			{"another name that the policy forbids", `request.model == "spare-model"`, "spare-model", 1, 403},
-			{"the same name", `request.model == "other"`, "", 2, 200},
-		} {
-			bothShapes(t, func(t *testing.T, stream bool) {
-				t.Run(api.name+"/"+tc.name, func(t *testing.T) {
-					var mu sync.Mutex
-					var sent []string
-					upstream := func(status int) *httptest.Server {
-						s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-							if r.Method != http.MethodPost {
-								fmt.Fprint(w, `{"data":[]}`)
-								return
-							}
-							var body struct{ Model string }
-							_ = json.NewDecoder(r.Body).Decode(&body)
-							mu.Lock()
-							sent = append(sent, body.Model)
-							mu.Unlock()
-							if status != http.StatusOK {
-								w.WriteHeader(status)
-								fmt.Fprint(w, `{"type":"error","error":{"type":"api_error","message":"synthetic: down"}}`)
-								return
-							}
-							w.Header().Set("Content-Type", map[bool]string{false: "application/json", true: "text/event-stream"}[stream])
-							fmt.Fprint(w, api.answer(body.Model, stream))
-						}))
-						t.Cleanup(s.Close)
-						return s
-					}
-					policy := &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("custom-pre", "enforce", "block", true, map[string]interface{}{"expression": tc.expression})}}
-					initial, _ := runtimePolicyServer(t, upstream(http.StatusServiceUnavailable).URL, policy, nil)
-					initial.asyncWorker.Stop()
-					cfg := initial.cfg
-					first := map[string]string{"anthropic": "anthropic", "openai": "openai"}[api.format]
-					cfg.Providers["spare"] = config.ProviderConfig{BaseURL: upstream(http.StatusOK).URL, APIKey: "k", APIFormat: api.format, Models: []string{api.model, "spare-model"}}
-					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{api.model: {{Provider: first}, {Provider: "spare", ModelOverride: tc.second}}}
-					cfg.Routing.DefaultStrategy = "round-robin"
-					cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{502, 503}}
-					registry, err := providers.NewRegistry(cfg)
-					if err != nil {
-						t.Fatal(err)
-					}
-					srv := New(cfg, "", registry, initial.engine, initial.keyStore, nil, nil, nil, testModelDBPtr(), initial.TenantStore, nil)
-					t.Cleanup(srv.asyncWorker.Stop)
-					srv.ready.Store(true)
-					ask := func() {
-						req := httptest.NewRequest(http.MethodPost, api.path, strings.NewReader(fmt.Sprintf(api.body, stream)))
-						req.Header.Set("Authorization", "Bearer sk-agentcc-runtime-a")
-						req.Header.Set("anthropic-version", "2023-06-01")
-						req.Header.Set("anthropic-beta", chainBeta)
-						w := httptest.NewRecorder()
-						srv.httpServer.Handler.ServeHTTP(w, req)
-						if w.Code != tc.code || strings.Contains(w.Body.String(), "the second answer") != (tc.code == 200) {
-							t.Errorf("HTTP %d, want %d: %.300s", w.Code, tc.code, w.Body)
-						}
-						if tc.code == 403 && !strings.Contains(w.Body.String(), "guardrail") {
-							t.Errorf("the refusal does not name the policy: %s", w.Body)
-						}
-					}
-					ask()
-					if len(sent) != tc.calls {
-						t.Errorf("the calls %v, want %d", sent, tc.calls)
-					}
-					atOnce(200, ask)
-				})
-			})
+	targets := func(name string, first, second string) func(*config.Config, *tenant.OrgConfig) {
+		return func(cfg *config.Config, _ *tenant.OrgConfig) {
+			two := cfg.Providers["two"]
+			two.Models = append(two.Models, "first")
+			cfg.Providers["two"] = two
+			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{name: {{Provider: "one", ModelOverride: first}, {Provider: "two", ModelOverride: second}}}
+			cfg.Routing.DefaultStrategy = "round-robin"
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{502, 503}}
 		}
+	}
+	fallbacks := func(entries ...string) func(*config.Config, *tenant.OrgConfig) {
+		return func(_ *config.Config, org *tenant.OrgConfig) {
+			org.Routing = &tenant.RoutingConfig{ModelFallbacks: map[string][]string{"first": entries}}
+		}
+	}
+	type api struct {
+		name, path, format, body string
+		answer                   func(model string, stream bool) string
+	}
+	written := api{"messages, as written", "/v1/messages", "anthropic", `{"model":%q,"max_tokens":9,"stream":%v,"messages":[{"role":"user","content":"hello"}]}`, messages}
+	responsesAPI := api{"responses", "/v1/responses", "openai", `{"model":%q,"stream":%v,"input":"hello"}`, responses}
+	for _, tc := range []struct {
+		name string
+		api
+		model   string // asked for
+		routing func(*config.Config, *tenant.OrgConfig)
+		up      bool   // the first provider answers too
+		denies  string // the expression of the check
+		sent    string // the provider and the model of each call
+		code    int
+	}{
+		{"an allowed second model", written, "first", fallbacks("two/second"), false, `request.model == "other"`, "one:first two:second", 200},
+		{"a denied second model", written, "first", fallbacks("second"), false, `request.model == "second"`, "one:first", 403},
+		{"a denied second model at two providers", written, "first", fallbacks("two/second", "three/second"), false, `request.model == "second"`, "one:first", 403},
+		{"the same, by a list of allowed models", written, "first", fallbacks("second", "three/second"), false, `request.model != "first"`, "one:first", 403},
+		{"a denied second model before an allowed one", written, "first", fallbacks("second", "third"), false, `request.model == "second"`, "one:first", 403},
+		{"an allowed second model that is down, before a denied one", written, "first", fallbacks("down", "second", "third"), false, `request.model == "second"`, "one:first two:down", 403},
+		{"an alias, the first provider down", written, "fast", targets("fast", "first", "first"), false, `request.model != "first"`, "one:first two:first", 200},
+		{"the same model with its provider in front", written, "first", targets("first", "", "two/first"), false, `request.model != "first"`, "one:first two:first", 200},
+		{"an alias, all providers up", responsesAPI, "fast", targets("fast", "first", "first"), true, `request.model != "fast"`, "one:first", 200},
+		{"an alias, the first provider down", responsesAPI, "fast", targets("fast", "first", "first"), false, `request.model != "fast"`, "one:first two:first", 200},
+		{"the same model with its provider in front", responsesAPI, "first", targets("first", "", "two/first"), false, `request.model != "first"`, "one:first two:two/first", 200},
+		// The config of a gateway refuses two targets that send different models.
+		{"an allowed second model", responsesAPI, "first", targets("first", "", "second"), false, `request.model == "other"`, "one:first two:second", 200},
+		{"a denied second model", responsesAPI, "first", targets("first", "", "second"), false, `request.model == "second"`, "one:first", 403},
+	} {
+		bothShapes(t, func(t *testing.T, stream bool) {
+			t.Run(tc.api.name+"/"+tc.name, func(t *testing.T) {
+				var mu sync.Mutex
+				var sent []string
+				upstream := func(id string) *httptest.Server {
+					s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.Method != http.MethodPost {
+							fmt.Fprint(w, `{"data":[]}`)
+							return
+						}
+						var body struct{ Model string }
+						_ = json.NewDecoder(r.Body).Decode(&body)
+						mu.Lock()
+						sent = append(sent, id+":"+body.Model)
+						mu.Unlock()
+						if (id == "one" && !tc.up) || body.Model == "down" {
+							w.WriteHeader(http.StatusServiceUnavailable)
+							fmt.Fprint(w, `{"type":"error","error":{"type":"api_error","message":"synthetic: down"}}`)
+							return
+						}
+						w.Header().Set("Content-Type", map[bool]string{false: "application/json", true: "text/event-stream"}[stream])
+						fmt.Fprint(w, tc.answer(body.Model, stream))
+					}))
+					t.Cleanup(s.Close)
+					return s
+				}
+				policy := &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("custom-pre", "enforce", "block", true, map[string]interface{}{"expression": tc.denies})}}
+				initial, _ := runtimePolicyServer(t, upstream("unused").URL, policy, nil)
+				initial.asyncWorker.Stop()
+				cfg := initial.cfg
+				for id, models := range map[string][]string{"one": {"first"}, "two": {"second", "down"}, "three": {"second", "third"}} {
+					cfg.Providers[id] = config.ProviderConfig{BaseURL: upstream(id).URL, APIKey: "k", APIFormat: tc.format, Models: models}
+				}
+				tc.routing(cfg, initial.TenantStore.Get("org-runtime"))
+				registry, err := providers.NewRegistry(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := New(cfg, "", registry, initial.engine, initial.keyStore, nil, nil, nil, testModelDBPtr(), initial.TenantStore, nil)
+				t.Cleanup(srv.asyncWorker.Stop)
+				srv.ready.Store(true)
+				ask := func() {
+					req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(fmt.Sprintf(tc.body, tc.model, stream)))
+					req.Header.Set("Authorization", "Bearer sk-agentcc-runtime-a")
+					req.Header.Set("anthropic-version", "2023-06-01")
+					req.Header.Set("anthropic-beta", chainBeta)
+					w := httptest.NewRecorder()
+					srv.httpServer.Handler.ServeHTTP(w, req)
+					if w.Code != tc.code || strings.Contains(w.Body.String(), "the second answer") != (tc.code == 200) {
+						t.Errorf("HTTP %d, want %d: %.300s", w.Code, tc.code, w.Body)
+					}
+					if tc.code == 403 && !strings.Contains(w.Body.String(), "guardrail") {
+						t.Errorf("the refusal does not name the policy: %s", w.Body)
+					}
+				}
+				ask()
+				if got := strings.Join(sent, " "); got != tc.sent {
+					t.Errorf("the calls were %q, want %q", got, tc.sent)
+				}
+				atOnce(200, ask)
+				for _, call := range sent {
+					if tc.code == 403 && !strings.Contains(tc.sent, call) {
+						t.Fatalf("a refused model was called: %s", call)
+					}
+				}
+			})
+		})
 	}
 }
 
