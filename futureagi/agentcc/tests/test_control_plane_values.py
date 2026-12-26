@@ -418,6 +418,14 @@ NEVER_ACTS = {
         "at character 19 is no field",
     ),
     "deny": (_input_validation("deny_patterns", "(noon"), "deny_patterns[0] cannot"),
+    "a class that Go does not have": (
+        _input_validation("deny_patterns", r"\p{Script=Greek}+"),
+        "names a Unicode class that Go does not have",
+    ),
+    "a group name in a rule": (
+        _rule(r'request.user matches "(?P<user-id>x)"'),
+        "names a group with another sign",
+    ),
     "require": (
         _input_validation("require_patterns", "(?=x)"),
         "require_patterns[0] cannot",
@@ -609,6 +617,60 @@ def test_a_new_pattern_beside_a_stored_one_is_judged_by_itself(
     more = _input_validation("deny_patterns", OLD_PATTERN, "(noon|night")
     answer = PATTERN_SAVES[route](auth_client, more, key)
     _refused(answer, "deny_patterns[1] cannot run")
+
+
+HARD = r"(?:\w{1,100}\s){50}"
+
+
+@pytest.mark.parametrize("route", PATTERN_SAVES)
+def test_a_stored_pattern_that_cannot_compile_stays_and_is_named(
+    auth_client, user, key, route
+):
+    """Also in a key policy, whose older check does not know this kind."""
+    _store(user, guardrails={"rules": [_input_validation("deny_patterns", HARD)]})
+    check = _input_validation("deny_patterns", HARD, action="warn")
+    answer = PATTERN_SAVES[route](auth_client, check, key)
+    assert answer.status_code == 200, answer.json()
+    (note,) = answer.json()["result"]["guardrail_notes"]
+    says = "cannot run in a policy on a key" if route == "key policy" else "never match"
+    assert says in note
+    assert "repeats a repetition, together more than 1000 times" in note
+
+
+def test_on_a_key_a_good_pattern_beside_a_bad_one_does_not_work_either(
+    auth_client, user, key
+):
+    """The gateway does not run such a check at all, and refuses the calls of the key."""
+    _store(user, guardrails={"rules": [_input_validation("deny_patterns", HARD)]})
+    both = _input_validation("deny_patterns", "night", HARD, action="warn")
+    notes = {}
+    for route in ("key policy", "global policy"):
+        answer = PATTERN_SAVES[route](auth_client, both, key)
+        (notes[route],) = answer.json()["result"]["guardrail_notes"]
+        _forget_the_policy(user)
+    assert "the rest works" in notes["global policy"]
+    assert "the rest works" not in notes["key policy"]
+    refused = "calls with the key are refused, unless guardrails fail open"
+    assert refused in notes["key policy"]
+
+    new = _input_validation("deny_patterns", "night", r"\p{Nope}")
+    answer = PATTERN_SAVES["key policy"](auth_client, new, key)
+    _refused(answer, "cannot run in a policy on a key", "names a Unicode class")
+
+
+@pytest.mark.parametrize("beside", ["a map of checks", "switched to null"])
+def test_a_new_rule_that_the_gateway_does_not_run_is_not_refused(
+    auth_client, user, beside
+):
+    _store(user)
+    rule = _rule("request.model ==", enabled=True)
+    fine = {"enabled": True, "action": "log", "config": {"expression": "true"}}
+    guardrails = {"rules": [rule], "checks": {"fine": fine}}
+    if beside == "switched to null":
+        guardrails = {"rules": [{**rule, "enabled": None}]}
+    answer = auth_client.post(UPDATE_CONFIG, {"guardrails": guardrails}, format="json")
+    assert answer.status_code == 200, answer.json()
+    assert "guardrail_notes" not in answer.json()["result"]
 
 
 def test_a_text_that_another_organization_has_stored_is_new_here(

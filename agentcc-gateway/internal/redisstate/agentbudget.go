@@ -136,6 +136,22 @@ func (s *AgentBudgetStore) Reserve(ctx context.Context, org, scope, holdID strin
 		ttlSeconds(scopeTTL), billing.SweepLimit)
 }
 
+// Extend lets holdID's hold live for holdTTL from now, when that is longer than it
+// would. It checks no limit, adds nothing, and works on a stopped scope. It reports
+// whether holdID still holds anything; a hold of a strict run is not here.
+func (s *AgentBudgetStore) Extend(ctx context.Context, org, scope, holdID string, holdTTL, scopeTTL time.Duration) (held bool, err error) {
+	if err := validAgentBudgetKey(org, scope); err != nil {
+		return false, err
+	}
+	err = s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
+		var err error
+		held, err = agentBudgetExtendScript.Run(ctx, rdb, s.keys(org, scope),
+			holdID, s.now().Add(holdTTL).UnixMilli(), ttlSeconds(max(scopeTTL, holdTTL))).Bool()
+		return err
+	})
+	return held, err
+}
+
 // Settle releases holdID's hold, if it is still held, and adds micros to
 // spent: a call settles once, and what it cost is counted even when its hold
 // is gone (another call of the same attempt released it, or it expired), so
@@ -264,6 +280,18 @@ else
 end
 slide(ARGV[6])
 return state(status)
+`)
+
+// agentBudgetExtendScript is EXTEND: the hold of ARGV[1], if it is still held, lives
+// until ARGV[2] (ms), and the scope's keys for ARGV[3] seconds. Nothing gets shorter. It
+// replies 0 without a hold.
+var agentBudgetExtendScript = redis.NewScript(agentBudgetLua + `
+if redis.call('HEXISTS', KEYS[4], ARGV[1]) == 0 then return 0 end
+if (tonumber(redis.call('ZSCORE', KEYS[5], ARGV[1]) or '0') or 0) < tonumber(ARGV[2]) then redis.call('ZADD', KEYS[5], ARGV[2], ARGV[1]) end
+for i = 1, 5 do
+  if redis.call('TTL', KEYS[i]) < tonumber(ARGV[3]) then redis.call('EXPIRE', KEYS[i], ARGV[3]) end
+end
+return 1
 `)
 
 // agentBudgetSettleScript is SETTLE and VOID: release the hold of ARGV[1] if

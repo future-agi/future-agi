@@ -200,7 +200,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	}
 	cr.InferenceConfig = cfg
 
-	for _, msg := range req.Messages {
+	for _, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
 		if msg.Role == "system" {
 			if text := extractTextContent(msg.Content); text != "" {
 				cr.System = append(cr.System, converseSystemMsg{Text: text})

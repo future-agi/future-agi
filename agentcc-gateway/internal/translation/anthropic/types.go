@@ -37,6 +37,9 @@ type MessagesRequest struct {
 	// Output configuration (e.g., effort level).
 	OutputConfig *OutputConfig `json:"output_config,omitempty"`
 
+	// OutputFormat is the earlier place of output_config.format.
+	OutputFormat *AnswerFormat `json:"output_format,omitempty"`
+
 	// Metadata.
 	Metadata *RequestMetadata `json:"metadata,omitempty"`
 }
@@ -49,7 +52,24 @@ type ThinkingConfig struct {
 
 // OutputConfig controls optional output settings on /v1/messages.
 type OutputConfig struct {
-	Effort string `json:"effort,omitempty"` // "minimal", "low", "medium", "high", "max"
+	Effort string        `json:"effort,omitempty"` // "minimal", "low", "medium", "high", "max"
+	Format *AnswerFormat `json:"format,omitempty"`
+}
+
+// AnswerFormat is the shape that the answer must have.
+type AnswerFormat struct {
+	Type   string          `json:"type"` // "json_schema"
+	Schema json.RawMessage `json:"schema"`
+}
+
+// UnmarshalJSON reads something else than a format as an empty one. Such a
+// request was answered before the field was read, and its answer names the field.
+func (f *AnswerFormat) UnmarshalJSON(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil && json.Unmarshal(fields["type"], &f.Type) == nil {
+		f.Schema = fields["schema"]
+	}
+	return nil
 }
 
 // RequestMetadata holds optional user-id / request metadata.

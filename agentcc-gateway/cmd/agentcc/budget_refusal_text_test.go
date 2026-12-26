@@ -41,7 +41,7 @@ func TestBudgetRefusalsOnTheEstimateSayWhy(t *testing.T) {
 	d, caps := ownKeyGateway(t, ctx, store, &mdb)
 	cost := costplugin.New(true, mdb.Load, nil, nil)
 	cost.SetPricer(costplugin.NewPricer(mdb.Load, func() models.PriceLookup { return d.handlers.Deps().Prices }))
-	estimate := orgAdmissionEstimator(d.handlers.Deps().Prices, cost.AdmissionPrice, nil, 0, 4096)
+	estimate := orgAdmissionEstimator(d.handlers.Deps().Prices, cost.AdmissionPrice, nil, 0, 4096, nil)
 
 	stamp := regexp.MustCompile(`\d{4}-\d\d-\d\dT00:00:00Z`)
 	long := `"` + strings.Repeat("word ", 230000) + `"`

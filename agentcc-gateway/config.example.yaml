@@ -96,7 +96,8 @@ server:
 #                   remote, 10 local.
 #   queue_timeout   the longest a call waits for a free slot. Unset:
 #                   provider_defaults.queue_timeout below, else 5s.
-# A value a provider sets always wins. A call still without a slot after
+# A value a provider sets always wins. A slot that comes free goes to the
+# organization with the fewest calls at the entry. A call still without a slot after
 # queue_timeout is answered 503 with error code provider_busy and
 # Retry-After: 1. It was never sent upstream, so it is not charged, and it
 # moves to a fallback only in the same billing mode (BYOK or managed). The
@@ -610,6 +611,12 @@ managed:
 #     new_org_daily_cap_usd: 25  # each UTC day, for an org's first 7 days
 #     alert_usd_per_hour: 25     # managed_spend.anomaly alert past it (or on a 10x spike)
 #     auto_pause: false          # true: an anomaly also pauses the org (402 managed_spend_paused)
+#   stopped_streams:         # a stream on credits that ended before the provider reported its cost (needs Redis)
+#     cost_lookups: [2s, 5s, 10s, 20s, 40s, 1m, 2m, 5m, 10m]  # when to ask the provider for it, from the end of the stream;
+#                            # in rising order, at most 1h. [] asks for no cost: the text that was received is charged
+#     max_pending: 2000          # streams that may wait for their cost, over all replicas
+#     max_pending_per_org: 500
+#     max_lookups: 16            # how many costs one replica asks for at the same time
 
 # Explicit model-to-provider mapping (overrides provider-level models).
 # model_map:

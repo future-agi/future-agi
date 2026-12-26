@@ -1,19 +1,21 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
-// The overview reads start, end and api_key_id (agentcc/views/analytics.py);
+// The overview reads start, end, api_key_id and cache_savings, which costs one
+// more look through the period's requests (agentcc/views/analytics.py);
 // its contract has no gateway_id, so none is sent: a dev build enforces the
 // request contract and refuses an unknown key. `gatewayId` stays in the
 // signature for the callers that pass it.
 export function useAnalyticsOverview(
   // eslint-disable-next-line no-unused-vars
-  { start, end, gatewayId, apiKeyId } = {},
+  { start, end, gatewayId, apiKeyId, cacheSavings } = {},
   options = {},
 ) {
   const params = {};
   if (start) params.start = start;
   if (end) params.end = end;
   if (apiKeyId) params.api_key_id = apiKeyId;
+  if (cacheSavings) params.cache_savings = true;
 
   return useQuery({
     queryKey: ["analytics", "overview", params],

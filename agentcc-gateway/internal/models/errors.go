@@ -76,7 +76,7 @@ type APIError struct {
 	// cohere adapters parse from a provider's JSON body and on the speech
 	// relay's handshake refusals: those carry the provider's answer only in
 	// Code (provider_<status>, or the provider's error type or RPC status),
-	// from which routing's upstreamStatusOf reads a status when this is 0.
+	// from which routing's UpstreamStatus reads a status when this is 0.
 	// Status is what the client gets (an upstream 5xx is a 502); retry and
 	// circuit breaker status lists match either one, and a failover list
 	// judges a provider's 4xx by that status alone
@@ -107,6 +107,9 @@ type APIError struct {
 	// where the gateway called that provider; "" when unknown. Never written
 	// to the client.
 	Provider string
+	// ModelEnded is what the client is told when this answer of Provider says that the
+	// model is gone, "" when no day of its vendor is past for the model that was called.
+	ModelEnded string `json:"-"`
 	// ProviderRejected is set only by an adapter reading a real provider error
 	// response/envelope. UpstreamStatus alone also includes synthesized errors.
 	ProviderRejected bool `json:"-"`

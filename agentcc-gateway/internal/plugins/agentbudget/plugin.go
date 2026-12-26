@@ -371,7 +371,7 @@ func (p *Plugin) exit(rc *models.RequestContext, st *runState) {
 		p.states.Delete(rc)
 		return
 	}
-	if st.reserved && st.done.CompareAndSwap(false, true) {
+	if st.reserved && !waits(rc, st) && st.done.CompareAndSwap(false, true) {
 		for _, id := range append(st.moreHolds, st.holdID) {
 			if _, err := p.runScopes().Void(context.Background(), st.org, st.scope, id, st.pol.scopeTTL); err != nil {
 				slog.Warn("run budget: void on exit failed; the hold expires on its own",

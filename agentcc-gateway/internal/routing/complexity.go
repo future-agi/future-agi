@@ -306,11 +306,11 @@ func scoreKeywords(messages []models.Message) int {
 }
 
 func scoreStructuredOutput(req *models.ChatCompletionRequest) int {
-	if req.ResponseFormat == nil {
+	format := req.RequiredFormat()
+	if format == nil {
 		return 0
 	}
-	// ResponseFormat is a struct with Type field.
-	switch req.ResponseFormat.Type {
+	switch format.Type {
 	case "json_schema":
 		return 70
 	case "json_object":

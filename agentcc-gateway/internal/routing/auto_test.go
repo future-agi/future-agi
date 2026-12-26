@@ -3,6 +3,10 @@ package routing
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math/rand"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -233,4 +237,87 @@ func rejected(d *AutoDecision, model string) bool {
 		}
 	}
 	return false
+}
+
+// A day of the vendor changes nothing in the plan. For each model of it that may be gone,
+// one without a day is tried after the plan.
+func TestChooseAutoEndedModels(t *testing.T) {
+	req := &models.ChatCompletionRequest{Messages: []models.Message{userMsg("hi, what's the capital of France?")}}
+	plan := func(pool []AutoCandidate, policy AutoPolicy) (string, string) {
+		t.Helper()
+		d, err := ChooseAuto(req, pool, policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(append([]string{d.Model}, d.Fallbacks...), " "), strings.Join(d.More, " ")
+	}
+	six := append(autoPool(),
+		AutoCandidate{Model: "vendor/grand", ProviderID: "or", Info: autoInfo(6, 28, allCaps)},
+		AutoCandidate{Model: "vendor/giant", ProviderID: "or", Info: autoInfo(8, 30, allCaps)})
+	const usual = "vendor/nano vendor/mini vendor/mid"
+	for _, tc := range []struct{ ended, more string }{
+		{"", ""},
+		{"vendor/nano", "vendor/frontier"},
+		{"vendor/mini vendor/mid", "vendor/frontier vendor/grand"},
+		{"vendor/nano vendor/mini vendor/mid", "vendor/frontier vendor/grand vendor/giant"},
+		{"vendor/nano vendor/frontier", "vendor/grand"},
+		{"vendor/frontier", ""},
+		{"vendor/nano vendor/mini vendor/mid vendor/frontier vendor/grand vendor/giant", ""},
+	} {
+		pool := slices.Clone(six)
+		for i := range pool {
+			pool[i].Ended = contains(strings.Fields(tc.ended), pool[i].Model)
+		}
+		if got, more := plan(pool, AutoPolicy{}); got != usual || more != tc.more {
+			t.Errorf("ended %q: the plan is %q and then %q, want %q and then %q", tc.ended, got, more, usual, tc.more)
+		}
+	}
+
+	// The same on many random lists: what is refused, chosen and planned is as without days.
+	random := rand.New(rand.NewSource(1))
+	for range 5000 {
+		var with, without []AutoCandidate
+		for i := range 1 + random.Intn(9) {
+			c := AutoCandidate{Model: fmt.Sprintf("m%d", i), ProviderID: "or", Ended: random.Intn(2) == 0}
+			if random.Intn(5) > 0 {
+				c.Info = autoInfo(float64(1+random.Intn(60))/10, float64(1+random.Intn(90))/10, allCaps)
+			}
+			with = append(with, c)
+			c.Ended = false
+			without = append(without, c)
+		}
+		policy := AutoPolicy{Preference: []string{"", AutoPreferCost, AutoPreferQuality}[random.Intn(3)]}
+		a, errA := ChooseAuto(req, with, policy)
+		b, errB := ChooseAuto(req, without, policy)
+		if (errA == nil) != (errB == nil) {
+			t.Fatalf("refused: %v, without days: %v", errA, errB)
+		}
+		if errA != nil {
+			continue
+		}
+		more := a.More
+		a.More = nil
+		if !reflect.DeepEqual(a, b) {
+			t.Fatalf("with days %+v, without %+v", a, b)
+		}
+		for _, model := range more {
+			if model == a.Model || contains(a.Fallbacks, model) || slices.ContainsFunc(with, func(c AutoCandidate) bool { return c.Model == model && c.Ended }) {
+				t.Fatalf("%s is tried after the plan %v", model, a)
+			}
+		}
+	}
+}
+
+// The word is in many names. Only the price table says what is of the Realtime API.
+func TestChooseAutoRealtime(t *testing.T) {
+	req := &models.ChatCompletionRequest{Messages: []models.Message{userMsg("hi")}}
+	session := autoInfo(0.1, 0.2, allCaps)
+	session.Mode = modeldb.ModeRealtime
+	d, err := ChooseAuto(req, []AutoCandidate{
+		{Model: "gpt-realtime-9", ProviderID: "openai", Info: session},
+		{Model: "acme-realtime-support", ProviderID: "own", Info: autoInfo(1, 2, allCaps)},
+	}, AutoPolicy{})
+	if err != nil || d.Model != "acme-realtime-support" || len(d.Fallbacks) != 0 || !rejected(d, "gpt-realtime-9") {
+		t.Errorf("chose %+v: %v", d, err)
+	}
 }

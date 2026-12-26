@@ -736,12 +736,14 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
 			return nil, nil, apiErr
 		}
+		handlers.noteEndedModel(rc, orgCfg, rc.Provider, rc.Request.Model)
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			handlers.rewriteUpstreamRouting(callRC, provider, callRC.Request)
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
-			resp, err := provider.ChatCompletion(callCtx, callRC.Request)
+			resp, err := handlers.sendChat(callCtx, callRC, provider, callRC.Request, provider.ChatCompletion)
 			if err != nil {
+				stampProvider(callRC, err, callRC.Provider)
 				return err
 			}
 			recordServedBy(callRC, provider)
@@ -755,7 +757,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		for k, v := range rc.Metadata {
 			meta[k] = v
 		}
-		return rc.Response, meta, err
+		return rc.Response, meta, endedModelFailure(rc, err)
 	}
 
 	workerCfg := asyncWorkerConfig(cfg)

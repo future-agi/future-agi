@@ -38,6 +38,7 @@ type messagesChain struct {
 	model    string             // what routing sends it
 	req      models.NativeBody
 	headers  map[string]string
+	asked    string // the model that the checks on the request read, for model
 
 	answer  []byte        // the serving provider's answer, not streamed
 	begun   sync.Map      // of each streamed attempt that began: its chunks -> *begunStream
@@ -85,6 +86,7 @@ func (c *messagesChain) carrying(ctx context.Context, rc *models.RequestContext,
 		*carrier = *chat
 	}
 	carrier.Model, carrier.Stream, carrier.TranslatedFrom = c.model, rc.IsStream, "anthropic"
+	c.asked = checkedModel(rc)
 	before := rc.Request
 	rc.Request = carrier
 	defer func() { rc.Request = before }()

@@ -1,21 +1,12 @@
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
-import {
-  moneySign,
-  multiplyMoneyValues,
-} from "src/sections/common/format/money";
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Typography, Box, Stack, Button, Alert } from "@mui/material";
+import { Typography, Stack, Button, Alert } from "@mui/material";
 import Section from "src/components/section";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { perRequest, val } from "../utils/analyticsHelpers";
-import {
-  costTotal,
-  EMPTY,
-  formatCost,
-  formatExactCost,
-} from "../utils/formatters";
+import { costTotal, EMPTY } from "../utils/formatters";
 import { useOrgConfig, useCreateOrgConfig } from "./hooks/useOrgConfig";
 import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
 import { useNavigate } from "react-router-dom";
@@ -37,23 +28,6 @@ function cacheEnforcementText(gatewayCacheOn) {
   if (gatewayCacheOn === undefined) return "Enforcement unknown";
   if (gatewayCacheOn) return null;
   return "Off on this gateway: saved, not applied (response caching is off on this gateway)";
-}
-
-// An average is not a recorded amount, so it reads as one rounded figure: to
-// the cent, or two digits of a smaller one, never "$0.00" for more than zero.
-// A floor ("at least") rounds down, so that it stays one.
-function roundedAverage(sum, count, isFloor) {
-  const amount = Number(sum) / count;
-  if (!Number.isFinite(amount) || amount <= 0) return null;
-  const digits =
-    amount >= 0.01 ? 2 : Math.min(20, 1 - Math.floor(Math.log10(amount)));
-  const unit = 10 ** digits;
-  // A hair more, so that 0.29 (28.999999999999996 cents) is 29 cents.
-  const units = amount * unit + 1e-9;
-  const rounded = (isFloor ? Math.floor : Math.round)(units) / unit;
-  return `${isFloor ? "\u2265" : "\u2248"}\u00a0${formatExactCost(
-    rounded.toFixed(digits),
-  )}`;
 }
 
 // Providers > Cache: what the org's cache stores and applies, and the last
@@ -132,14 +106,24 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
   });
   // A failed read gives no figures: each one reads a dash, never a zero.
   const overview = overviewFailed ? undefined : loaded;
+  // A read of its own: on a very large log it can reach the server's time limit,
+  // and the other figures stay then.
+  const savingsRead = useAnalyticsOverview(
+    { start: weekAgo, end: now, gatewayId, cacheSavings: true },
+    { meta: { errorHandled: true } },
+  );
 
   // Compute cache hits from hit rate and total requests
   // A week with no requests has no hit rate (a dash, not 0.0%).
   const totalRequests = val(overview?.total_requests);
   const cacheHitRate = perRequest(totalRequests, val(overview?.cache_hit_rate));
-  const totalCost = val(overview?.total_cost);
 
-  let cacheHits = val(overview?.cache_hits);
+  // What the cached answers cost when they were paid for. The server counts a
+  // hit without such a request apart, and never guesses it: a floor then.
+  const savings = savingsRead.isError
+    ? undefined
+    : savingsRead.data?.cache_savings;
+  let cacheHits = savings?.hits ?? val(overview?.cache_hits);
   if (cacheHits == null && cacheHitRate != null && totalRequests != null) {
     cacheHits = Math.round(
       (Number(cacheHitRate) / 100) * Number(totalRequests),
@@ -148,50 +132,16 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
     // No requests: no hits either, a true 0.
     if (Number(totalRequests) === 0) cacheHits = 0;
   }
-
-  // Estimate savings: cache hits * avg cost per request not served from the
-  // cache. Requests that failed or were refused count too, so with many of them
-  // the estimate is low: the API does not say how many cost nothing, and an
-  // answer that a guardrail withheld was paid for. A request the gateway found no
-  // price for counts 0 in the total, so with some the estimate is a floor and
-  // with all of them it is unknown. The API counts unpriced requests over the
-  // whole week, so the note does too. The exact sum behind the rounded figure
-  // stands below it.
-  let estSavings = val(overview?.cacheSavings);
-  let savingsDivisor = 1;
-  // A supplied unknown is authoritative. Only an absent field permits an
-  // estimate; retain its exact numerator/count instead of rounding division.
-  const hits = Number(cacheHits);
-  const requests = Number(totalRequests);
-  if (
-    overview &&
-    !Object.prototype.hasOwnProperty.call(overview, "cacheSavings") &&
-    Number.isSafeInteger(hits) &&
-    hits > 0 &&
-    Number.isSafeInteger(requests) &&
-    requests > 0
-  ) {
-    savingsDivisor = requests > hits ? requests - hits : requests;
-    estSavings = multiplyMoneyValues(totalCost, hits);
-  }
-  const savingsDisplay = costTotal(estSavings, {
-    unpriced: overview?.total_cost?.unpriced_requests,
-    requests: totalRequests,
-    of: "estimate",
+  const uncounted = Number(savings?.uncounted_hits) || 0;
+  const savingsDisplay = costTotal(savings?.value, {
+    unpriced: uncounted,
+    requests: savings?.hits,
   });
-  const averaged =
-    savingsDivisor > 1 &&
-    savingsDisplay.text !== EMPTY &&
-    moneySign(estSavings) !== 0
-      ? roundedAverage(
-          estSavings,
-          savingsDivisor,
-          Number(overview?.total_cost?.unpriced_requests) > 0,
-        )
-      : null;
-  const savingsSum = averaged
-    ? `${hits.toLocaleString()} cache ${hits === 1 ? "hit" : "hits"} \u00d7 ${formatCost(totalCost)} total cost / ${savingsDivisor.toLocaleString()} requests${requests > hits ? " not served from the cache" : ""}`
-    : null;
+  let savingsNote = null;
+  if (savingsRead.isError && !overviewFailed)
+    savingsNote = "What the cache saved this week could not be worked out.";
+  else if (uncounted > 0)
+    savingsNote = `Est. savings leaves out ${uncounted.toLocaleString()} of ${Number(savings.hits).toLocaleString()} cache hits: no request of this week shows what their answers cost.`;
 
   const servedFromCache = Number(cacheHits) > 0;
 
@@ -334,17 +284,13 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
             {
               key: "savings",
               label: "Est. savings",
-              value: (
-                <Box component="span" title={savingsDisplay.title ?? undefined}>
-                  {averaged ?? savingsDisplay.text}
-                </Box>
-              ),
+              value: savingsDisplay.text,
             },
           ]}
         />
-        {savingsSum && (
+        {savingsNote && (
           <Typography typography="s2" color="text.secondary">
-            Est. savings: {savingsSum}.
+            {savingsNote}
           </Typography>
         )}
       </Stack>

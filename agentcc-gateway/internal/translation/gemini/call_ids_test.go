@@ -65,7 +65,8 @@ func TestAResultAnswersTheCallWithItsID(t *testing.T) {
 }
 
 // Some servers give two calls one id, or begin with the same ids in every answer. A result
-// goes to a call of its own function, and to one that was made before it.
+// goes to a call of its own function, and to one that was made before it. A call that has
+// none gets the short one (answerOpenCalls).
 func TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn(t *testing.T) {
 	call := func(id, name, args string) string {
 		return `{"functionCall":{"id":"` + id + `","name":"` + name + `","args":{"is":"` + args + `"}}}`
@@ -90,9 +91,9 @@ func TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn(t *testing.T) {
 		"two functions, one id": {turns(call("x", "get_balance", "balance")+","+call("x", "get_limit", "limit"), result("x", "get_limit", "5000")+","+result("x", "get_balance", "100")),
 			map[string]string{"balance": "100", "limit": "5000"}},
 		"the call before it has no result": {turns(call("call_0", "ask_user", "ask"), `{"text":"No."}`, call("call_0", "search", "search"), result("call_0", "search", "found")),
-			map[string]string{"search": "found"}},
+			map[string]string{"ask": noResult, "search": "found"}},
 		"nor has an earlier one of the same function": {turns(call("call_0", "search", "first"), `{"text":"Again."}`, call("call_0", "search", "second"), result("call_0", "search", "found")),
-			map[string]string{"second": "found"}},
+			map[string]string{"first": noResult, "second": "found"}},
 		"two calls of one function, one id, one turn": {turns(call("x", "search", "first")+","+call("x", "search", "second"), result("x", "search", "1")+","+result("x", "search", "2")),
 			map[string]string{"first": "1", "second": "2"}},
 		"a result that names no function": {turns(call("a", "get_balance", "balance")+","+call("b", "get_limit", "limit"), result("b", "", "5000")+","+result("a", "", "100")),
@@ -106,15 +107,23 @@ func TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn(t *testing.T) {
 		"two open turns, one id, the second result a turn later": {turns(call("call_0", "search", "first"), `{"text":"Go on."}`, call("call_0", "search", "second"), result("call_0", "search", "1"), `{"text":"And?"}`, result("call_0", "search", "2")),
 			map[string]string{"first": "1", "second": "2"}},
 		"a result between two such calls": {turns(call("x", "search", "first"), `{"text":"Go on."}`, call("x", "search", "second"), result("x", "search", "2"), call("x", "search", "third"), result("x", "search", "3")),
-			map[string]string{"second": "2", "third": "3"}},
+			map[string]string{"first": noResult, "second": "2", "third": "3"}},
 		"one answer in several contents, one result": {strings.Replace(turns(call("x", "search", "first")+"|"+call("x", "search", "second"), result("x", "search", "1")), "|", `]},{"role":"model","parts":[`, 1),
-			map[string]string{"first": "1"}},
+			map[string]string{"first": "1", "second": noResult}},
 		"three open calls, two results together": {turns(call("x", "search", "first"), `{"text":"Go on."}`, call("x", "search", "second")+","+call("x", "search", "third"), result("x", "search", "2")+","+result("x", "search", "3")),
-			map[string]string{"second": "2", "third": "3"}},
+			map[string]string{"first": noResult, "second": "2", "third": "3"}},
 		"a call that was found by its id is not open for the next": {turns(call("a", "search", "first")+","+call("b", "search", "second"), result("a", "search", "1")+","+result("z", "search", "2")),
 			map[string]string{"first": "1", "second": "2"}},
 		"a function that was never called": {turns(call("x", "search", "first"), result("x", "other", "0")+","+result("x", "search", "1")),
 			map[string]string{"first": "1", "": "0"}},
+		"no ids, the call before it has lost its result": {turns(call("", "search", "first"), `{"text":"Again."}`, call("", "search", "second"), result("", "search", "found")),
+			map[string]string{"first": noResult, "second": "found"}},
+		"no ids, two calls in the last answer": {turns(call("", "search", "first"), `{"text":"Again."}`, call("", "search", "second")+","+call("", "search", "third"), result("", "search", "2")+","+result("", "search", "3")),
+			map[string]string{"first": noResult, "second": "2", "third": "3"}},
+		"no ids, two open turns, results together": {turns(call("", "search", "first"), `{"text":"Go on."}`, call("", "search", "second"), result("", "search", "1")+","+result("", "search", "2")),
+			map[string]string{"first": "1", "second": "2"}},
+		"no ids, a result after an answer without a call": {turns(call("", "search", "first"), `{"text":"Go on."}`, `{"text":"Yes?"}`, result("", "search", "1")),
+			map[string]string{"first": "1"}},
 		"an id of a call that comes later": {turns(call("a", "search", "first"), result("b", "search", "1"), call("b", "search", "second"), result("b", "search", "2")),
 			map[string]string{"first": "1", "second": "2"}},
 	} {
@@ -124,7 +133,7 @@ func TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn(t *testing.T) {
 			if call == "" {
 				key = "" // a result of no call
 			}
-			if text := got[key]; !strings.Contains(text, `\"output\":\"`+want+`\"`) {
+			if text := got[key]; !strings.Contains(text, `\"output\":\"`+want+`\"`) && (want != noResult || text != `"`+noResult+`"`) {
 				t.Errorf("%s: %s got %q, want %s; all: %v", name, call, text, want, got)
 			}
 		}
@@ -168,7 +177,9 @@ func TestALongHistoryOfCallsTakesNoLongerPerCall(t *testing.T) {
 			var made, answered []string
 			countTogether(contents)
 			for _, content := range contents {
-				ids.turn++
+				if ids.turn++; content.Role == "model" {
+					ids.answer = ids.turn
+				}
 				for _, part := range content.Parts {
 					if part.FunctionCall != nil {
 						made = append(made, ids.next(part.FunctionCall))

@@ -34,7 +34,7 @@ type catalogSnapshotView struct {
 }
 
 func (s *Server) catalogCreditAvailable(cat *catalog.Catalog, provider string, m *catalog.Model, now time.Time) bool {
-	_, retired := s.handlers.deprecations.ShutDown(s.handlers.deprecationHost(nil, provider), m.ID, now)
+	_, retired := s.handlers.deprecations.Ended(s.handlers.deprecationHost(nil, provider), m.ID, now)
 	live, exists := cat.Get(provider, m.ID)
 	return exists && cat.ServesManaged(provider, m.ID) && live.Servable(now) && m.Servable(now) && !retired
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { budgetsEnabled } from "../budgets/budgetLevels";
 import { MAX_MODEL_FALLBACKS } from "../fallbacks/fallbackLimits";
 import { extractChannels } from "../monitoring/alertingModel";
@@ -18,6 +18,19 @@ export function useTyped(editorTyped, onTypedChange) {
   const type = (values) =>
     (onTypedChange ?? setOwn)((latest) => ({ ...latest, ...values }));
   return [typed, type];
+}
+
+/**
+ * The models that a field offers. A chosen one that is not among them any more is
+ * emptied, so it is not saved unseen. While no list is there, it stays and shows.
+ */
+export function useOfferedModels(models, chosen, empty) {
+  const known = models.length > 0;
+  const gone = known && Boolean(chosen) && !models.includes(chosen);
+  useEffect(() => {
+    if (gone) empty();
+  });
+  return known || !chosen ? models : [chosen];
 }
 
 // The field's key in the typed entries and the list it adds to.

@@ -22954,6 +22954,10 @@
             "type": "string",
             "maxLength": 255,
             "description": "Gateway key id (not the API key's UUID primary key)."
+          },
+          "cache_savings": {
+            "type": "boolean",
+            "description": "Add what the answers served from the cache had cost."
           }
         },
         "additionalProperties": false
@@ -22973,7 +22977,8 @@
             "start",
             "end",
             "granularity",
-            "api_key_id"
+            "api_key_id",
+            "cache_savings"
           ],
           "body": []
         }

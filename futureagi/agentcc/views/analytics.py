@@ -116,6 +116,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 period_start,
                 period_end,
                 metric_buckets=self.get_metric_buckets(),
+                cache_savings=request.validated_query_data.get("cache_savings", False),
             )
             return self._gm.success_response(result)
         except Exception as e:

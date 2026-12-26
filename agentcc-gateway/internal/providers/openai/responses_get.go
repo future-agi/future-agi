@@ -17,7 +17,7 @@ func (p *Provider) GetResponse(ctx context.Context, responseID string) ([]byte, 
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint("/v1/responses")+"/"+url.PathEscape(responseID), nil)
 	if err != nil {

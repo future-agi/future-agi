@@ -1,0 +1,76 @@
+package models
+
+import (
+	"bytes"
+	"sync/atomic"
+)
+
+// The gateway adds a part to a client's request that it used to leave out without
+// a word: the schema of the answer. No list says for certain which provider and
+// model takes which one. So an attempt has two forms and no third. The first has
+// the schema. The earlier one is the request as the gateway sent it before it added
+// anything, byte for byte (WithoutAddedParts): it goes out when the provider refuses
+// the first, and at once when it is known that it would. The worst that can happen
+// to a request is that it goes out as before, a little later.
+
+// WithoutAddedParts is req in the earlier form. req is not changed.
+func WithoutAddedParts(req *ChatCompletionRequest) *ChatCompletionRequest {
+	before := *req
+	before.SchemaAsBefore = true
+	if req.TranslatedFrom != "" {
+		before.ResponseFormat = req.FormatBefore
+	}
+	return &before
+}
+
+// SameFormat reports whether two response formats go out as the same bytes.
+func SameFormat(a, b *ResponseFormat) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Type == b.Type && bytes.Equal(a.JSONSchema, b.JSONSchema)
+}
+
+// RequiredFormat is the response format that a model must be able to give: a
+// chat client's own. The schema of a translated request is sent where it can be,
+// and nobody is refused for it, so its earlier format counts.
+func (r *ChatCompletionRequest) RequiredFormat() *ResponseFormat {
+	if r.TranslatedFrom != "" {
+		return r.FormatBefore
+	}
+	return r.ResponseFormat
+}
+
+// AnswerSchemaPart names the schema of a translated request that was left out, as
+// the translators name a field that has no place.
+const AnswerSchemaPart = "response_schema_unsupported"
+
+// SentForm is what an attempt sent: the request as its adapter got it, and the
+// parts that are missing in it. It is written by the attempt, which can
+// outlive the request's interest in it, and read for the notes of the answer.
+type SentForm struct {
+	Request *ChatCompletionRequest
+	LeftOut []string
+}
+
+// SentForms holds the form of one attempt's latest call.
+type SentForms struct{ latest atomic.Pointer[SentForm] }
+
+func (s *SentForms) Set(form SentForm) { s.latest.Store(&form) }
+
+// SentRequest is the request as the latest call sent it, which can lack a part that
+// was left out, for an estimate of what the provider read.
+func (rc *RequestContext) SentRequest() *ChatCompletionRequest {
+	if sent := rc.Sent.Get(); sent != nil && sent.Request != nil {
+		return sent.Request
+	}
+	return rc.Request
+}
+
+// Get is the latest form, or nil when nothing was sent.
+func (s *SentForms) Get() *SentForm {
+	if s == nil {
+		return nil
+	}
+	return s.latest.Load()
+}

@@ -633,6 +633,24 @@ describe("Plans page after the card page", () => {
       },
     );
 
+    it("keeps the monthly payment that a customer who pays by the year has chosen", async () => {
+      plans = async () => {
+        const reply = await plansWithYearlyPrices();
+        Object.assign(reply.data.result, plansOn("team").data.result, {
+          billing_interval: "annual",
+          plan_minimum_usd: 1,
+        });
+        return reply;
+      };
+      const { unmount } = await openPage("");
+      expect(yearlySwitch()).toBeChecked();
+      unmount();
+      savePurchase({ plan: "business", interval: "monthly", before: "team" });
+
+      await openPage("?upgrade=cancelled");
+      expect(yearlySwitch()).not.toBeChecked();
+    });
+
     it("asks for the billing period that was bought, also after a reload", async () => {
       plans = plansWithYearlyPrices;
       await buy("Team", { yearly: true });

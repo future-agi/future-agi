@@ -118,16 +118,20 @@ def summarize(doc, check=False):
         micros = estimate(row)
         if check and micros != row["go_micros"]:
             raise ValueError(f"{row['model']} {row['scenario']}: Python={micros}, Go={row['go_micros']}")
+        hold = row.get("hold_micros") or micros
+        if check and hold < micros:
+            raise ValueError(f"{row['model']} {row['scenario']}: hold_micros={hold} < go_micros={micros}")
         item = {k: row[k] for k in ("model", "scenario", "input_tokens", "output_tokens", "n", "images")}
         item.update(input_images=row.get("input_images", 0),
                     modalities=row.get("modalities", []),
                     provider_only=row.get("provider_only", ""))
-        item["micros"] = micros
-        item["usd"] = micros / 1_000_000
+        item["micros"] = hold
+        item["estimate_micros"] = micros
+        item["usd"] = hold / 1_000_000
         item["formula"] = "inclusive-two-stage" if row.get("inclusive") else "token-ceil"
         if row["scenario"] == "default-output":
             defaults.append(item)
-        if micros > per_model.get(row["model"], {}).get("micros", -1):
+        if hold > per_model.get(row["model"], {}).get("micros", -1):
             per_model[row["model"]] = item
     ranked = sorted(per_model.values(), key=lambda r: (-r["micros"], r["model"]))
     if not ranked:

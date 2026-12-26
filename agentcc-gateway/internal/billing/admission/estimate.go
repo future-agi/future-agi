@@ -28,6 +28,7 @@ type Estimate struct {
 	Inclusive        bool
 	Unpriced         bool
 	LongPrompt       bool
+	FeeMicros        int64 // the part of CreditBound for searches and for reading files
 }
 
 // WorstCase estimates the exact hop using its pinned inclusive card, its

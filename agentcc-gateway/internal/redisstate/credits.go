@@ -137,11 +137,18 @@ end
 return {1, tonumber(raw) or 0}
 `)
 
+// KeyHoldBalanceAbsent is returned by ReserveKeyHold when Redis holds no
+// balance key for the requested key ID (distinct from -1, which means the
+// balance exists but is insufficient for the hold).
+const KeyHoldBalanceAbsent int64 = -2
+
 // keyReserveHoldScript sweeps expired holds, checks balance >= amount, deducts
 // the hold, and records it with its expiry, so that a hold of a crashed replica
 // comes back at the key's next call after its expiry. The list of holds itself
 // never expires, as the balance does not: only a call on the key gives an
 // expired hold back, and without the list its amount is lost.
+// Returns the new balance (>= 0), -1 for insufficient balance, or -2 when
+// bal_key does not exist in Redis.
 var keyReserveHoldScript = redis.NewScript(`
 local bal_key = KEYS[1]
 local holds_key = KEYS[2]
@@ -157,9 +164,17 @@ end
 -- Sent twice after a lost connection: the first one took the hold. Another
 -- gateway's charge can have made the balance negative, which means "refused".
 if redis.call('HEXISTS', holds_key, hold_id) == 1 then
-    return math.max(tonumber(redis.call('GET', bal_key) or '0'), 0)
+    local raw = redis.call('GET', bal_key)
+    if not raw then
+        return -2
+    end
+    return math.max(tonumber(raw) or 0, 0)
 end
-local balance = tonumber(redis.call('GET', bal_key) or '0')
+local raw = redis.call('GET', bal_key)
+if not raw then
+    return -2
+end
+local balance = tonumber(raw) or 0
 if balance <= 0 or balance < amount then
     return -1
 end

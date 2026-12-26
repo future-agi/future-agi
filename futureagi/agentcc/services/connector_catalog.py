@@ -3787,22 +3787,27 @@ def remove_connector(org: Organization, app_id: str, *, actor: User) -> dict:
             del servers[server_id]
             _allow_server_removal(server_id)
             revoked += mcp_credentials.revoke_server_credentials(org, server_id)
-        virtual_servers = mcp.get("virtual_servers")
-        virtual_servers = virtual_servers if isinstance(virtual_servers, dict) else {}
-        removed_vs = []
-        for slug, vs in virtual_servers.items():
-            members = vs.get("members") if isinstance(vs, dict) else None
-            if not isinstance(members, list):
+        removed_vs: list[str] = []
+        for vs_key in ("virtual_servers", "virtualServers"):
+            virtual_servers = mcp.get(vs_key)
+            if not isinstance(virtual_servers, dict):
                 continue
-            kept = [m for m in members if str(m).split("@", 1)[0] not in server_ids]
-            if kept == members:
-                continue
-            if not kept and slug in server_ids:
-                removed_vs.append(slug)
-            else:
-                vs["members"] = kept
-        for slug in removed_vs:
-            del virtual_servers[slug]
+            key_removed_vs: list[str] = []
+            for slug, vs in virtual_servers.items():
+                members = vs.get("members") if isinstance(vs, dict) else None
+                if not isinstance(members, list):
+                    continue
+                kept = [m for m in members if str(m).split("@", 1)[0] not in server_ids]
+                if kept == members:
+                    continue
+                if not kept and slug in server_ids:
+                    key_removed_vs.append(slug)
+                else:
+                    vs["members"] = kept
+            for slug in key_removed_vs:
+                del virtual_servers[slug]
+                if slug not in removed_vs:
+                    removed_vs.append(slug)
         mcp["servers"] = servers
         if pins := mcp_revisions.pins_of(mcp):
             mcp_revisions.set_pins(mcp, pins)

@@ -20,7 +20,7 @@ func (p *Provider) CreateDecision(ctx context.Context, req *models.DecisionReque
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, models.ErrGatewayTimeout(decisionsVendor + " request timed out")
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint("/v1/decisions"), bytes.NewReader(req.Body))
 	if err != nil {
