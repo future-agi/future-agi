@@ -174,10 +174,10 @@ func withoutCost(rc *models.RequestContext) {
 	rc.Billing.Charge.Known, rc.Billing.Charge.Billable = false, true
 }
 
-// settleLate settles rec at rec.Decided. Only the settlement that the ledger applied
-// is counted by the bookers, so that no budget counts a call twice. When a worker had
-// settled the call before and stopped, its cost is logged again: the request log keeps
-// one. A call that its request settled is in the log already, and so is one from Marks
+// settleLate settles rec at rec.Decided, counts it on the budgets and logs its cost. When
+// a worker had settled the call before and stopped, both are done again: a budget counts a
+// call once (bookLate), and the request log keeps one entry. A call that its request
+// settled is on the budgets and in the log already, and so is one from Marks
 // (finalcost.Record.Unsettled) that was settled as a call that waited.
 func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 	s := *rec.Decided
@@ -189,6 +189,7 @@ func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 	if s.BilledMicros <= 0 {
 		settle = p.orgLedger.Void
 	}
+	began := p.late.Now().Round(0) // the time of day goes on while a machine stands still
 	res, err := settle(ctx, rec.OrgID, rec.HoldID, s)
 	if err != nil {
 		// Redis may have settled it and answered too late. Only this attempt knows its
@@ -198,9 +199,7 @@ func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 	if err != nil || !res.Applied && !res.Late {
 		return err
 	}
-	if res.Applied {
-		p.bookLate(ctx, rec, s)
-	}
+	p.bookLate(ctx, rec, s, res, began)
 	if p.late.Log != nil {
 		if err := p.late.Log(ctx, rec, s); err != nil {
 			slog.Error("managed credits: the cost of a call that waited for it is not in the request log",
@@ -210,16 +209,29 @@ func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 	return nil
 }
 
-// bookLate counts what the ledger charged for rec.
-func (p *Plugin) bookLate(ctx context.Context, rec finalcost.Record, s billing.Settlement) {
-	slog.Info("managed credits: settled a call that waited for its cost", "request_id", rec.HoldID, "org_id", rec.OrgID,
+// bookLate counts what the ledger charged for rec, as res says, on the budgets. began is
+// when the settlement began. Each budget knows the call by its id and counts it once, but
+// only for a time: a call that was charged longer ago than billing.LateBookingWindow may
+// be counted already, by a gateway that took it over while this one stood still. What the
+// budgets hold for such a call ends by itself.
+func (p *Plugin) bookLate(ctx context.Context, rec finalcost.Record, s billing.Settlement, res billing.SettleResult, began time.Time) {
+	slog.Info("managed credits: settled a call that waited for its cost", "again", res.Late, "request_id", rec.HoldID, "org_id", rec.OrgID,
 		"charged_micros", s.BilledMicros, "without_cost_micros", rec.Fallback.BilledMicros, "cost_source", s.CostSource)
 	for _, b := range p.late.Bookers {
 		booking, ok := rec.Bookings[b.Name()]
 		if !ok {
 			continue
 		}
-		if err := b.Book(ctx, booking, max(s.BilledMicros, 0)); err != nil {
+		// How long ago it was charged when the ledger answered, and the time since.
+		if age := res.LateAge + p.late.Now().Round(0).Sub(began); age > billing.LateBookingWindow {
+			if s.BilledMicros <= 0 {
+				continue
+			}
+			slog.Error("managed credits: a budget may not count a call that waited for its cost: it was charged too long ago",
+				"request_id", rec.HoldID, "org_id", rec.OrgID, "budget", b.Name(), "micros", s.BilledMicros, "charged_before", age)
+			continue
+		}
+		if err := b.Book(ctx, "late:"+rec.HoldID, res.Late, booking, max(s.BilledMicros, 0)); err != nil {
 			slog.Error("managed credits: a budget does not count a call that waited for its cost",
 				"request_id", rec.HoldID, "org_id", rec.OrgID, "budget", b.Name(), "micros", s.BilledMicros, "error", err)
 		}
