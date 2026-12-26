@@ -280,7 +280,19 @@ def test_measure_above_fires_only_on_the_change_to_above(
     assert "back above 87%" in senders.messages[0]
 
 
-def test_volume_below_fires_only_when_the_count_comes_back_under(
+def traffic(monkeypatch, daily, usual=None):
+    """The project's units a day, in the days that end now and before them."""
+    rate = {"now": daily, "usual": daily if usual is None else usual}
+
+    def units(project, config, window):
+        days = (window[1] - window[0]) / timedelta(days=1)
+        return round(rate["now" if window[1] == Store.now else "usual"] * days)
+
+    monkeypatch.setattr(alerts, "all_units", units)
+    return rate
+
+
+def test_volume_below_fires_once_the_count_stayed_under_for_a_day(
     observe_project, monkeypatch, senders
 ):
     # A falls-short topic's goal is fewer units a day: tell me when it is
@@ -288,7 +300,7 @@ def test_volume_below_fires_only_when_the_count_comes_back_under(
     live(observe_project)
     tool = topic(observe_project, "Said it was done but the tool failed")
     store = Store(monkeypatch, day=1268)
-    monkeypatch.setattr(alerts, "all_units", lambda *_: 5000)
+    traffic(monkeypatch, 5000)
     watch = monitor_for(observe_project, tool, "volume_below", 640, lens="short")
 
     # First look: over, and nothing to compare with. Only recorded.
@@ -296,18 +308,31 @@ def test_volume_below_fires_only_when_the_count_comes_back_under(
     assert fired(watch) == 0
     assert watch.logs[-1] == {"state": "over", "value": 1268, "at": NOW.isoformat()}
 
+    # Under for a night and over again: nothing came to an end.
     store.counts["day"] = 600
     watch = run(watch, NOW + timedelta(hours=1))
+    watch = run(watch, NOW + timedelta(hours=9))
+    store.counts["day"] = 700
+    watch = run(watch, NOW + timedelta(hours=10))
+    assert fired(watch) == 0
+
+    # Under at every look of a whole day: that is what it waits for.
+    store.counts["day"] = 600
+    for hour in range(11, 35):
+        watch = run(watch, NOW + timedelta(hours=hour))
+    assert fired(watch) == 0
+    watch = run(watch, NOW + timedelta(hours=35))
     assert fired(watch) == 1
     [message] = senders.messages
     assert message.startswith(
         "Said it was done but the tool failed is back under 640 sessions a day: "
-        "600 in the last 24 hours."
+        "600 a day over the last 24 hours.\n"
     )
 
-    # Still under the next hour: it already said so.
+    # Still under the days after: it already said so.
     store.counts["day"] = 590
-    run(watch, NOW + timedelta(hours=2))
+    for hour in (60, 90, 120):
+        watch = run(watch, NOW + timedelta(hours=hour))
     assert fired(watch) == 1
 
 
@@ -318,20 +343,77 @@ def test_volume_below_waits_while_the_project_reads_nothing(
     live(observe_project)
     tool = topic(observe_project, "Said it was done but the tool failed")
     store = Store(monkeypatch, day=900)
-    everyone = {"n": 5000}
-    monkeypatch.setattr(alerts, "all_units", lambda *_: everyone["n"])
+    rate = traffic(monkeypatch, 5000)
     watch = monitor_for(observe_project, tool, "volume_below", 640, lens="short")
     run(watch)
 
-    store.counts["day"] = everyone["n"] = 0
+    store.counts["day"] = rate["now"] = 0
     watch = run(watch, NOW + timedelta(hours=1))
+    watch = run(watch, NOW + timedelta(hours=30))
     assert fired(watch) == 0
     assert watch.logs[-1]["state"] == "over"
 
     # Traffic is back and the failure is not: that is what it waits for.
-    store.counts["day"], everyone["n"] = 3, 800
-    run(watch, NOW + timedelta(hours=2))
+    store.counts["day"], rate["now"] = 3, 800
+    watch = run(watch, NOW + timedelta(hours=31))
+    run(watch, NOW + timedelta(hours=55))
     assert fired(watch) == 1
+    assert "3 a day over the last 24 hours, all sessions −84%." in senders.messages[0]
+
+
+def test_volume_below_says_nothing_of_days_quiet_for_every_topic(
+    observe_project, monkeypatch, senders
+):
+    """Half the project's sessions bring half of every topic's: the count is
+    under its line, and nothing about the topic got better."""
+    live(observe_project)
+    tool = topic(observe_project, "Said it was done but the tool failed")
+    store = Store(monkeypatch, day=1000)
+    rate = traffic(monkeypatch, 5000)
+    watch = monitor_for(observe_project, tool, "volume_below", 640, lens="short")
+    run(watch)
+
+    store.counts["day"], rate["now"] = 500, 2500
+    for hour in (1, 13, 25, 37):
+        watch = run(watch, NOW + timedelta(hours=hour))
+
+    assert fired(watch) == 0
+    assert watch.logs[-1]["state"] == "over"
+    row = alerts.alert_row(watch, now=Store.now)
+    assert row["fires_now"] is False
+
+
+@pytest.mark.parametrize(
+    "line, counts, level, value",
+    [
+        # 10 a day make 30 in 3 days, 5 a day in 7; 2 a day never do.
+        (10, {"day": 1, "3d": 21}, (True, 3), 7.0),
+        (5, {"day": 0, "3d": 4, "7d": 14}, (True, 7), 2.0),
+        (2, {"day": 0, "3d": 1, "7d": 9, "14d": 25}, (False, 14), None),
+    ],
+)
+def test_volume_below_is_judged_on_enough_days_or_not_at_all(
+    observe_project, monkeypatch, senders, line, counts, level, value
+):
+    live(observe_project)
+    tool = topic(observe_project, "Said it was done but the tool failed")
+    Store(monkeypatch, **counts)
+    traffic(monkeypatch, 60)
+    over = [{"state": "over", "value": 20.0, "at": NOW.isoformat()}]
+    watch = monitor_for(
+        observe_project, tool, "volume_below", line, lens="short", logs=over
+    )
+
+    # What the alert's row shows is what the sweep judges.
+    Store.now = NOW
+    row = alerts.alert_row(watch, now=NOW, topic=tool, topic_known=True)
+    assert (row["level"]["judged"], row["level"]["days"]) == level
+    watch.logs = []
+    assert alerts.alert_row(watch, now=NOW)["last_value"] == value
+
+    for hour in (0, 12, 24):
+        run(watch, NOW + timedelta(hours=hour))
+    assert fired(watch) == (1 if value is not None else 0)
 
 
 def test_volume_below_names_and_bounds_its_count():
