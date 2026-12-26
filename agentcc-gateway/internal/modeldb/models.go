@@ -3,6 +3,9 @@ package modeldb
 import (
 	_ "embed"
 	"log"
+	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 //go:embed litellm.json
@@ -20,6 +23,19 @@ func init() {
 	addDecisionModels(BundledModels)
 	addFrontierModels(BundledModels)
 	addMiniMaxModels(BundledModels)
+	models.TakesPictures = takesPictures
+}
+
+// takesPictures reads the table that is in force, so a model that comes with a
+// refresh of the catalogue counts at once.
+func takesPictures(id string) bool {
+	table := BaseModels()
+	for _, name := range []string{id, id[strings.IndexByte(id, '/')+1:], id[strings.LastIndexByte(id, '/')+1:]} {
+		if info := table[name]; info != nil {
+			return info.Capabilities.Vision
+		}
+	}
+	return false
 }
 
 func addMiniMaxModels(models map[string]*ModelInfo) {
