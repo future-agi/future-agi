@@ -501,6 +501,22 @@ describe("Annotation scores", () => {
     expect(lastAll().params).not.toHaveProperty("score_source");
   });
 
+  it("names the giver beside the scores that one did not give", () => {
+    hook.list = ok(
+      overview([overviewRow("t")], { unscored: [{ id: "c", name: "Verdict" }] }),
+    );
+    const { unmount } = renderView(`${PAGE}?source=end_user`);
+    expect(
+      screen.getByText(/End users did not give these in this range/),
+    ).toBeInTheDocument();
+    unmount();
+    renderView(`${PAGE}?person=asha`);
+    expect(
+      screen.getByText(/Asha Rao did not give these in this range/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nobody gave/)).toBeNull();
+  });
+
   it("does not call a range empty that was only looked through in part", () => {
     hook.list = ok(
       overview([], {

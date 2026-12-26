@@ -268,6 +268,29 @@ describe("the row of a score", () => {
     ).toBe("12 before");
   });
 
+  it("says of one giver's scores only that this one gave none", () => {
+    const none = (givenBy) =>
+      changeCell(thumbs(null, { before: null }), { ...against, givenBy }).hint;
+    expect(none({ source: "", person: null })).toMatch(/^Nobody gave/);
+    expect(none({ source: "end_user", person: null })).toBe(
+      "End users did not give this score in the 30 days before.",
+    );
+    const asha = { source: "human", person: { id: "asha", name: "Asha Rao" } };
+    expect(none(asha)).toBe(
+      "Asha Rao did not give this score in the 30 days before.",
+    );
+    // One who gave nothing in the range has no name in its answer.
+    expect(none({ ...asha, person: { id: "asha", name: null } })).toMatch(
+      /^That person did not give/,
+    );
+    expect(
+      changeSentence(
+        withScale(thumbsReport({ details: { before: null } })),
+        asha,
+      ),
+    ).toBe("Asha Rao did not give this score in the 30 days before.");
+  });
+
   it("names who gave it", () => {
     expect(
       giversText({

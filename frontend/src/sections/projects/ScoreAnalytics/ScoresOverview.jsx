@@ -26,6 +26,7 @@ import {
   headline,
   itemsText,
   list,
+  nobodyGave,
   plural,
   sortRows,
 } from "./scoreText";
@@ -503,7 +504,9 @@ export function OverviewLoading() {
   );
 }
 
-export default function ScoresOverview({ overview, scoreHref, now }) {
+/** `givenBy` is whose scores alone these are ({ source, person }), if one is
+ * picked. */
+export default function ScoresOverview({ overview, scoreHref, givenBy, now }) {
   const [sort, setSort, clearSort] = useUrlState("sort", "");
   const sorting = {
     by: sort,
@@ -512,6 +515,7 @@ export default function ScoresOverview({ overview, scoreHref, now }) {
   const comparison = {
     beforeWindow: overview.before_window,
     beforeCounted: overview.before_counted,
+    givenBy,
   };
   return (
     <>
@@ -550,7 +554,7 @@ export default function ScoresOverview({ overview, scoreHref, now }) {
         <Typography
           sx={{ ...text12, color: "text.tertiary", mt: 1.5, maxWidth: "90ch" }}
         >
-          Nobody gave these{" "}
+          {nobodyGave(givenBy)} these{" "}
           {overview.counted_from ? "since then" : "in this range"}:{" "}
           {overview.unscored.map((label, index) => (
             <React.Fragment key={label.id}>
@@ -580,5 +584,6 @@ export default function ScoresOverview({ overview, scoreHref, now }) {
 ScoresOverview.propTypes = {
   overview: PropTypes.object.isRequired,
   scoreHref: PropTypes.func.isRequired,
+  givenBy: PropTypes.object,
   now: PropTypes.number,
 };

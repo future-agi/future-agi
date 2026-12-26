@@ -366,7 +366,11 @@ function ScoresPage({ observeId }) {
       body = (
         <>
           <OverviewLead overview={overview} />
-          <ScoresOverview overview={overview} scoreHref={hrefWith} />
+          <ScoresOverview
+            overview={overview}
+            scoreHref={hrefWith}
+            givenBy={givenBy}
+          />
         </>
       );
     } else if (isNew) {

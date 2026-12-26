@@ -39,8 +39,9 @@ const comparable = (details, labels, compareId) => {
   return named ? [...offered, { ...named, n: null }] : offered;
 };
 
-/** What the score says, in the title, and in a line what that is made of. */
-function Lead({ report, linksOf, children }) {
+/** What the score says, in the title, and in a line what that is made of.
+ * `givenBy` is whose answers alone it is made of, if one is picked. */
+function Lead({ report, givenBy, linksOf, children }) {
   const { distribution, details } = report;
   const { label } = distribution;
   const full = { ...report, scale: details.scale };
@@ -85,7 +86,7 @@ function Lead({ report, linksOf, children }) {
         <Box component="p" sx={{ m: 0 }}>
           {basis ? `${basis} on ` : "On "}
           <ItemsInText links={linksOf(details.items, {})} />. {answerNote(full)}{" "}
-          {changeSentence(full)}{" "}
+          {changeSentence(full, givenBy)}{" "}
           {worst && worstLinks.length > 0 && (
             <>
               {worst.text} <ItemsInText links={worstLinks} />.
@@ -101,6 +102,7 @@ function Lead({ report, linksOf, children }) {
 }
 Lead.propTypes = {
   report: PropTypes.object.isRequired,
+  givenBy: PropTypes.object,
   linksOf: PropTypes.func.isRequired,
   children: PropTypes.node,
 };
@@ -207,7 +209,7 @@ export default function OneScore({
 
   return (
     <OpenItemContext.Provider value={open}>
-      <Lead report={report} linksOf={linksOf}>
+      <Lead report={report} givenBy={given} linksOf={linksOf}>
         <WhereLead found={found} report={report} linksOfGroup={linksOfGroup} />
       </Lead>
       {/* The lines between the parts are the gaps. */}

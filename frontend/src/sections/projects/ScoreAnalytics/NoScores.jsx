@@ -8,7 +8,7 @@ import EmptyState from "src/components/empty-state";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
 import { formatDate } from "src/utils/report-utils";
-import { giversText } from "./scoreText";
+import { pickedGiver } from "./scoreText";
 
 // Nothing to show: no scores yet, a score nobody has given, none in the range,
 // or none from the picked giver. Each says which it is and leads on.
@@ -214,12 +214,7 @@ export function NoScoresHere({
   onEveryone,
   onAnnotate,
 }) {
-  const { source, person } = givenBy ?? {};
-  const [giver] = person
-    ? [person.name || "that person"]
-    : source
-      ? giversText({ sources: [{ score_source: source }] }, true)
-      : [];
+  const giver = pickedGiver(givenBy);
   if (label && !giver && !lastAt)
     return (
       <FirstScore

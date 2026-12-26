@@ -266,6 +266,17 @@ describe("all scores", () => {
 });
 
 describe("one score", () => {
+  it("does not say nobody gave it before of one person's answers", () => {
+    const { container } = one(thumbsReport({ details: { before: null } }), {
+      source: "human",
+      person: { id: "asha", name: "Asha Rao" },
+    });
+    expect(container).toHaveTextContent(
+      "Asha Rao did not give this score in the 30 days before.",
+    );
+    expect(container).not.toHaveTextContent(/Nobody gave/);
+  });
+
   it("answers first, in a sentence that opens the thumbs down", () => {
     one(thumbsReport());
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(

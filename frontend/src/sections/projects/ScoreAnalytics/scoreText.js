@@ -183,7 +183,10 @@ const beforeValue = ({ label, kind, scale }, before) =>
  * A tone is given only to a change larger than chance would explain, and is
  * good or bad only where the score says which way is better. `from` is what
  * it was, beside such a change. */
-export function changeCell(row, { beforeWindow, beforeCounted = true }) {
+export function changeCell(
+  row,
+  { beforeWindow, beforeCounted = true, givenBy },
+) {
   const period = beforeText(beforeWindow);
   if (!beforeCounted)
     return {
@@ -195,7 +198,7 @@ export function changeCell(row, { beforeWindow, beforeCounted = true }) {
     return {
       text: "nothing before",
       tone: "quiet",
-      hint: `Nobody gave this score in ${period}.`,
+      hint: `${nobodyGave(givenBy)} this score in ${period}.`,
     };
   if (row.kind === "text")
     return {
@@ -266,6 +269,22 @@ export function giversText({ people, sources }, inSentence = false) {
   );
   if (!has.has("human")) return words;
   return [people ? plural(people, "person", "people") : "people", ...words];
+}
+
+/** Whose scores alone are looked at, as a sentence names them; "" where they
+ * are everyone's. */
+export function pickedGiver({ source, person } = {}) {
+  if (person) return person.name || "that person";
+  const [giver = ""] = source
+    ? giversText({ sources: [{ score_source: source }] }, true)
+    : [];
+  return giver;
+}
+
+/** "Nobody gave"; of one giver's scores only that this one did not. */
+export function nobodyGave(givenBy) {
+  const giver = pickedGiver(givenBy);
+  return giver ? `${capital(giver)} did not give` : "Nobody gave";
 }
 
 /** "1,904 traces, 312 spans and 96 sessions". */
@@ -345,14 +364,15 @@ export function answerNote({ distribution, scale, details }) {
     : "";
 }
 
-/** What the period before says about it, in a sentence; "" when unknown. */
-export function changeSentence({ distribution, scale, details }) {
+/** What the period before says about it, in a sentence; "" when unknown.
+ * `givenBy` is whose answers the report is made of ({ source, person }). */
+export function changeSentence({ distribution, scale, details }, givenBy) {
   const { label, kind } = distribution;
   const { before, change, before_window: window, before_too_many } = details;
   const period = beforeText(window);
   if (before_too_many)
     return `${capital(period)} hold too many answers to compare with.`;
-  if (!before) return `Nobody gave this score in ${period}.`;
+  if (!before) return `${nobodyGave(givenBy)} this score in ${period}.`;
   if (kind === "text")
     return `In ${period} there ${before.n === 1 ? "was" : "were"} ${before.n.toLocaleString()}.`;
   if (!change) return "";
