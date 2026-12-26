@@ -155,6 +155,8 @@ func TestNativeStreamsAreReadInEveryForm(t *testing.T) {
 		"Responses: a shell of the provider's own":              {responses, sse(responsesEnd("completed", `{"type":"shell_call","id":"s1","call_id":"c1","action":{"commands":["ls"]},"environment":{"type":"container_reference","container_id":"x"}}`)), "", ""},
 		"Responses: a local shell command":                      {responses, sse(responsesItem("done", 0, `{"type":"local_shell_call","id":"s1","call_id":"c1","action":{"type":"exec","command":["echo","`+forbiddenWord+`"],"env":{}}}`)), "", blocked},
 		"Responses: a patch":                                    {responses, sse(responsesItem("done", 0, `{"type":"apply_patch_call","id":"p1","call_id":"c1","operation":{"type":"update_file","path":"a","diff":"+`+forbiddenWord+`"}}`)), "", blocked},
+		"Responses: a patch in parts, cut off":                  {responses, sse(responsesItem("added", 0, `{"type":"apply_patch_call","id":"p1","call_id":"c1","operation":{"type":"create_file","path":"a","diff":""}}`), `{"type":"response.apply_patch_call_operation_diff.delta","item_id":"p1","output_index":0,"delta":"+AKIAABCDEF"}`, `{"type":"response.apply_patch_call_operation_diff.delta","item_id":"p1","output_index":0,"delta":"GHIJKLMNOP"}`), "", blocked},
+		"Responses: a patch that is only done, cut off":         {responses, sse(responsesItem("added", 0, `{"type":"apply_patch_call","id":"p1","call_id":"c1","operation":{"type":"create_file","path":"a","diff":""}}`), `{"type":"response.apply_patch_call_operation_diff.done","item_id":"p1","output_index":0,"diff":"+`+forbiddenWord+`"}`), "", blocked},
 		"Responses: a text to type":                             {responses, sse(responsesEnd("completed", `{"type":"computer_call","id":"u1","call_id":"c1","action":null,"actions":[{"type":"click","x":1,"y":2},{"type":"type","text":"`+forbiddenWord+`"}]}`)), "", blocked},
 		"Responses: a call that is to be approved":              {responses, sse(responsesEnd("completed", `{"type":"mcp_approval_request","id":"m1","server_label":"docs","name":"`+tool+`","arguments":"{\"id\":\"`+forbiddenWord+`\"}"}`)), blocked, blocked},
 		"Responses: a tool search of the caller's":              {responses, sse(responsesEnd("completed", `{"type":"tool_search_call","id":"s1","call_id":"c1","execution":"client","arguments":{"query":"`+forbiddenWord+`"}}`)), "", blocked},
@@ -245,10 +247,11 @@ func TestNativeStreamsSayThatTheyMakeCalls(t *testing.T) {
 	}{
 		"Gemini": {newGenAIEvents, sse(genaiCalls("", `{"name":"a","args":{"x":1},"willContinue":true}`), genaiCalls("", `{"partialArgs":[{"jsonPath":"$.city","stringValue":"New "},{"jsonPath":"$['a b'][0]","boolValue":true}],"willContinue":true}`),
 			genaiCalls("STOP", `{"partialArgs":[{"jsonPath":"$.city","stringValue":"<Delhi>"},{"jsonPath":"$.none","nullValue":"NULL_VALUE"}]}`)), "tool_calls", `{"a b":[true],"city":"New <Delhi>","none":null,"x":1}`},
-		"Gemini, no call": {newGenAIEvents, sse(`{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}]}`), "stop", ""},
-		"Gemini, cut":     {newGenAIEvents, sse(genaiCalls("MAX_TOKENS", `{"name":"a","args":{}}`)), "length", "{}"},
-		"Responses":       {newResponsesEvents, sse(responsesEnd("completed", responsesCallItem(0, "a", "{}"))), "tool_calls", "{}"},
-		"Responses, cut":  {newResponsesEvents, sse(responsesItem("added", 0, responsesCallItem(0, "a", "")), responsesPart(0, `{"x":"y`), responsesEnd("incomplete", responsesCallItem(0, "a", `{"x":"yz`))), "length", `{"x":"yz"}`},
+		"Gemini, no call":       {newGenAIEvents, sse(`{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}]}`), "stop", ""},
+		"Gemini, cut":           {newGenAIEvents, sse(genaiCalls("MAX_TOKENS", `{"name":"a","args":{}}`)), "length", "{}"},
+		"Responses":             {newResponsesEvents, sse(responsesEnd("completed", responsesCallItem(0, "a", "{}"))), "tool_calls", "{}"},
+		"Responses, cut":        {newResponsesEvents, sse(responsesItem("added", 0, responsesCallItem(0, "a", "")), responsesPart(0, `{"x":"y`), responsesEnd("incomplete", responsesCallItem(0, "a", `{"x":"yz`))), "length", `{"x":"yz"}`},
+		"Responses, never done": {newResponsesEvents, sse(responsesItem("added", 0, shellItem("s", "", "ls")), responsesEnd("completed")), "tool_calls", `{"commands":["ls"],"timeout_ms":null}`},
 	} {
 		a := newSSEAnswer(true, tc.reader)
 		readStream(a, tc.stream)
@@ -318,6 +321,8 @@ func TestACommandForTheCallerGoesOutUnchanged(t *testing.T) {
 		`{"type":"response.shell_call_command.delta","output_index":0,"command_index":0,"delta":` + command + `}`,
 		`{"type":"response.shell_call_command.done","output_index":0,"command_index":0,"command":` + command + `}`,
 		`{"type":"response.shell_call_output_content.done","output_index":0,"output":[{"stdout":` + command + `}]}`,
+		`{"type":"response.apply_patch_call_operation_diff.delta","output_index":0,"delta":` + command + `}`,
+		`{"type":"response.apply_patch_call_operation_diff.done","output_index":0,"diff":` + command + `}`,
 	} {
 		event, err := streaming.NewEventReader(strings.NewReader("data: " + data + "\n\n")).Next()
 		if err != nil {

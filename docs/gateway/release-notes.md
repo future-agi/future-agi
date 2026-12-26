@@ -4391,12 +4391,14 @@ When a stored virtual server gets its id, this happens once:
 
 On `/v1/responses` a model can ask the caller's own program for more than a function: a
 shell command, a patch, an action on a computer, a tool search, or the approval of a call
-to an MCP server. The rules on an answer read these like calls of functions now, streamed
-or not. The tool has the name `shell`, `local_shell`, `apply_patch`, `computer` or
-`tool_search`, and a call that is to be approved the name of the tool on the MCP server.
-What the provider runs itself is not read, as before.
+to an MCP server. For the rules on an answer each of these is one call, streamed or not,
+and what the model asks for are its arguments. The tool has the name `shell`,
+`local_shell`, `apply_patch`, `computer` or `tool_search`, and a call that is to be
+approved the name of the tool on the MCP server. What the provider runs itself, such as a
+shell in its own container, is no call for these rules.
 
-Proof: `TestResponsesAnswerReadsTheCallersCalls`, `TestNativeStreamsAreReadInEveryForm`.
+Proof: `TestResponsesAnswerReadsTheCallersCalls`, `TestNativeStreamsAreReadInEveryForm`,
+`TestAStreamedShellIsReadByWhoRunsIt`, `TestACallWithPartsOfItsOwnIsOneCall`.
 
 **Who notices:** organizations with a rule on answers that reads tool calls, and such
 tools. **What to do:** when a list allows only some tools, add these names to it.

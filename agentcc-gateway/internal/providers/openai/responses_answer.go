@@ -22,9 +22,9 @@ type responsesItem struct {
 	Name      string
 	Arguments string // of a function, or the free text for a custom tool
 	// callersOwn says that the item is a call that the caller's program carries out
-	// (callersTools).
-	callersOwn bool
-	Content    []responsesAnswerPart
+	// (callersTools), providersShell that it is a shell call that the provider runs.
+	callersOwn, providersShell bool
+	Content                    []responsesAnswerPart
 }
 
 type responsesAnswerPart struct {
@@ -99,7 +99,8 @@ func (i *responsesItem) callersCall(name string, data []byte) error {
 		Type string `json:"type"`
 	}
 	_ = json.Unmarshal(item.Environment, &environment) // null for most items
-	if name == "tool_search" && item.Execution != "client" || environment.Type != "" && environment.Type != "local" {
+	i.providersShell = name == "shell" && environment.Type != "" && environment.Type != "local"
+	if i.providersShell || name == "tool_search" && item.Execution != "client" {
 		return nil // the provider runs it
 	}
 	i.callersOwn, i.CallID, i.Name = true, cmp.Or(item.CallID, i.ID), name
@@ -134,14 +135,23 @@ func ResponsesText(raw json.RawMessage) string {
 type ResponsesCall struct {
 	Place  int // of its item in the output of a whole response
 	ItemID string
+	// Asks says that the arguments are a value of the item (callersTools). A stream has it
+	// whole when the item is done. Until then events of their own have the commands of a
+	// shell call and the diff of a patch in parts, each as plain text: PartsOf is the field
+	// that they belong to, "commands" or "diff", and empty for the other tools.
+	Asks    bool
+	PartsOf string
 	models.ToolCall
 }
+
+// partsOf is ResponsesCall.PartsOf for each type of item that has such parts.
+var partsOf = map[string]string{"shell_call": "commands", "apply_patch_call": "diff"}
 
 func (i responsesItem) call() (ResponsesCall, bool) {
 	if i.Type != "function_call" && i.Type != "custom_tool_call" && !i.callersOwn {
 		return ResponsesCall{}, false
 	}
-	return ResponsesCall{ItemID: i.ID, ToolCall: models.ToolCall{ID: i.CallID, Type: "function",
+	return ResponsesCall{ItemID: i.ID, Asks: i.callersOwn, PartsOf: partsOf[i.Type], ToolCall: models.ToolCall{ID: i.CallID, Type: "function",
 		Function: models.FunctionCall{Name: i.Name, Arguments: i.Arguments}}}, true
 }
 
@@ -153,6 +163,17 @@ func ResponsesCallOf(item json.RawMessage) (call ResponsesCall, ok bool) {
 		return ResponsesCall{}, false
 	}
 	return i.call()
+}
+
+// ResponsesProvidersShell reports whether an output item is a shell call that the provider
+// runs, and its id. A stream has the parts of its commands in the same events as those of
+// a call for the caller, and only this item tells whose they are.
+func ResponsesProvidersShell(item json.RawMessage) (id string, ok bool) {
+	var i responsesItem
+	if json.Unmarshal(item, &i) != nil {
+		return "", false
+	}
+	return i.ID, i.providersShell
 }
 
 // ResponsesOutput is the text of every output_text part of a response object, joined, and
