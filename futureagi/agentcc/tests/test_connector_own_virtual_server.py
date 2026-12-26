@@ -580,3 +580,38 @@ def test_the_gateway_tests_run_the_config_an_add_pushes(
     own["id"] = "vs_01M4ZEB9E0J3AADR85Z4T4429X"
     mcp["servers"]["board"]["credential"]["credential_id"] = "synthetic-id"
     assert json.loads(GATEWAY_COPY.read_text()) == {"mcp": mcp}
+
+
+@pytest.mark.django_db
+def test_removing_a_connector_drops_it_from_camel_case_virtual_servers(
+    call,
+    gateway,  # noqa: F811
+    user,
+):
+    _save(
+        user,
+        {
+            "servers": {
+                "a": A,
+                "tavily": {
+                    "url": "https://tavily.example.test/mcp",
+                    "transport": "http",
+                    "catalog_ref": {"app": "tavily"},
+                },
+            },
+            "virtualServers": {
+                "team": _vs(1, "a", "tavily", "tavily@v1"),
+                "tavily": _vs(2, "tavily"),
+            },
+        },
+    )
+
+    response = call("delete")
+    assert response.status_code == 200, response.content
+    assert response.json()["result"]["removed_virtual_servers"] == ["tavily"]
+
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True
+    )
+    assert active.mcp["virtualServers"]["team"]["members"] == ["a"]
+    assert "tavily" not in active.mcp["virtualServers"]
