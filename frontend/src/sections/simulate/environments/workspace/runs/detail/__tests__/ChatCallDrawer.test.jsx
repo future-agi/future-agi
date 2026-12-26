@@ -599,7 +599,10 @@ describe("ChatCallDrawer transcript search", () => {
         onClose={vi.fn()}
       />,
     );
-    await user.type(screen.getByPlaceholderText("Search transcript"), "ships");
+    await user.type(
+      screen.getByPlaceholderText("Search transcript"),
+      "ships{Enter}",
+    );
     expect(document.querySelector("mark")).toHaveTextContent("ships");
     await user.click(screen.getByRole("tab", { name: "Participants" }));
     await user.click(screen.getByRole("tab", { name: "Transcript" }));

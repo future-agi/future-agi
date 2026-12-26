@@ -12,6 +12,7 @@ import {
 import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import { getApiErrorStatus, getApiErrorText } from "src/utils/apiError";
 import SideDrawer from "../../../../components/SideDrawer";
 import {
   useDebugAnalysis,
@@ -24,7 +25,7 @@ import ToolCheckWarningNote from "./ToolCheckWarningNote";
 import {
   DEBUG_FAILURES_REFUSALS,
   debugFailuresRefusalReason,
-} from "src/sections/test-detail/debugFailuresRule";
+} from "src/api/simulate-environments/debugFailuresRule";
 
 /**
  * Fix my agent — the Debug-failures drawer.
@@ -49,20 +50,32 @@ function rerunErrorMessage(error) {
   if (!error) return null;
   const refusal = refusalMessage(error);
   if (refusal) return refusal;
-  const statusCode = error?.statusCode ?? error?.response?.status;
+  const statusCode = getApiErrorStatus(error);
   if (statusCode === 402 || statusCode === 403) {
-    const detail =
-      error?.response?.data?.message ||
-      error?.response?.data?.detail ||
-      error?.message;
-    if (typeof detail === "string" && detail.trim()) {
-      return detail.trim();
-    }
-    return "Insufficient credits or usage limit reached to re-run analysis.";
+    return (
+      getApiErrorText(error, ["message"]) ||
+      "Insufficient credits or usage limit reached to re-run analysis."
+    );
   }
   return "Couldn't re-run analysis. Try again.";
 }
 
+/**
+ * @typedef {object} FixMyAgentDrawerProps
+ * @property {boolean} [open]
+ * @property {() => void} [onClose]
+ * @property {string | null} [envId]
+ * @property {string} [executionId]
+ * @property {boolean} [canRegrade]
+ * @property {{ failed?: number | null, failingCalls?: number | null }} [stats]
+ * @property {string | null} [blockedReason]
+ * @property {boolean} [diagnosisOnly]
+ * @property {string | null} [evalsUpdatedAt]
+ * @property {() => void} [onLaunch]
+ * @property {(callExecutionIds: string[]) => void} [onViewCalls]
+ */
+
+/** @param {FixMyAgentDrawerProps} props */
 export default function FixMyAgentDrawer({
   open,
   onClose,

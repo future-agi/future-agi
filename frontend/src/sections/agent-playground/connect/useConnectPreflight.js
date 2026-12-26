@@ -4,7 +4,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { hasBlockingPreflightCheck } from "src/api/simulate-environments/preflightChecks";
 import { useRuntimePreflight } from "src/api/simulate-environments/useRuntimePreflight";
 import { prepareSourceForBuild } from "src/sections/simulate/environments/hooks/prepareSourceForBuild";
-import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
+import { keyGate } from "src/sections/common/agents/keyGate";
 
 export default function useConnectPreflight() {
   const preflight = useRuntimePreflight();

@@ -16,7 +16,10 @@ import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { isPlatformSource, sourceLabel } from "../connectedAgentLabels";
+import {
+  isPlatformSource,
+  sourceLabel,
+} from "src/sections/common/agents/connectedAgentLabels";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
@@ -40,7 +43,11 @@ import ToolBindingFlag from "./ToolBindingFlag";
 import AgentEnvValues from "./AgentEnvValues";
 import useAgentRoute from "./useAgentRoute";
 import useClampOverflow from "./useClampOverflow";
-import { STEP_LABEL, failureText, isReadingFailure } from "./versionLabels";
+import {
+  STEP_LABEL,
+  failureText,
+  isReadingFailure,
+} from "src/sections/common/agents/versionLabels";
 
 const TRACED = new Set(["traceai", "opentelemetry"]);
 
@@ -374,7 +381,7 @@ export default function AgentDefinitionTab() {
       version?.isActive === true ||
       (agent?.activeVersionId != null && versionId === agent.activeVersionId);
     configRows = storedAgentRows(details, {
-      observeProject: isCurrentVersion ? (agent?.observeProject ?? null) : null,
+      observeProject: isCurrentVersion ? agent?.observeProject ?? null : null,
       configuredEnvNames,
     });
     configNote = (

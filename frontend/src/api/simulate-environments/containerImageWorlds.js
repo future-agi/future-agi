@@ -205,10 +205,11 @@ export const inspectImageWorld = async ({
 };
 
 /** Fetch an inspected container image world by ID. */
-export const getImageWorld = async (id) =>
+export const getImageWorld = async (id, { signal } = {}) =>
   (
     await axios.get(
       apiPath("/simulate/api/harness-image-worlds/{id}/", { id }),
+      { signal },
     )
   ).data;
 

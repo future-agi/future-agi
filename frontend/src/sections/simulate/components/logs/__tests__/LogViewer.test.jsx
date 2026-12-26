@@ -591,7 +591,7 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
       await waitFor(() => {
         expect(getSpy).toHaveBeenCalledWith(
           endpoints.sandboxLogs.run("exec-live-tail"),
-          { params: { tail: 1 } },
+          { params: { tail: 1 }, signal: expect.any(AbortSignal) },
         );
       });
 
@@ -601,7 +601,7 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
       await waitFor(() => {
         expect(getSpy).toHaveBeenCalledWith(
           endpoints.sandboxLogs.run("exec-live-tail"),
-          { params: {} },
+          { params: {}, signal: expect.any(AbortSignal) },
         );
       });
     } finally {

@@ -160,7 +160,7 @@ vi.mock("../LLMTracingSpanDetailDrawer", () => ({ default: () => null }));
 
 import SpanGrid from "../SpanGrid";
 import TraceGrid from "../TraceGrid";
-import * as listCursorPagination from "../listCursorPagination";
+import * as listCursorPagination from "src/utils/listCursorPagination";
 import { paintedGridRowSignature } from "../useCursorGridPagination";
 import {
   OBSERVE_LIST_REFRESH_EVENT,

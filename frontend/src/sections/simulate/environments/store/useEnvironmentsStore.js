@@ -2,6 +2,10 @@ import { create } from "src/utils/zustand";
 import { createJSONStorage, devtools, persist } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { CURRENT_ENVIRONMENT } from "src/config-global";
+import {
+  keepInWorkspace,
+  workspaceScopedStorage,
+} from "src/utils/workspaceScopedStorage";
 import { emptyEnvState } from "./envState";
 
 export const useEnvironmentsStore = create(
@@ -116,7 +120,9 @@ export const useEnvironmentsStore = create(
       }),
       {
         name: "simulate-environments-draft",
-        storage: createJSONStorage(() => sessionStorage),
+        storage: createJSONStorage(() =>
+          workspaceScopedStorage(sessionStorage),
+        ),
         // The draft and the env slices survive a refresh so a workspace deep
         // link rehydrates and the panel form can be restored after a
         // back-navigation.
@@ -124,6 +130,13 @@ export const useEnvironmentsStore = create(
           draft: state.draft,
           byEnv: state.byEnv,
           workspaceEnvs: state.workspaceEnvs,
+        }),
+        merge: (saved, current) => ({
+          ...current,
+          draft: null,
+          byEnv: {},
+          workspaceEnvs: {},
+          ...saved,
         }),
       },
     ),
@@ -133,6 +146,8 @@ export const useEnvironmentsStore = create(
     },
   ),
 );
+
+keepInWorkspace(useEnvironmentsStore);
 
 export const useEnvironmentsStoreShallow = (fn) =>
   useEnvironmentsStore(useShallow(fn));

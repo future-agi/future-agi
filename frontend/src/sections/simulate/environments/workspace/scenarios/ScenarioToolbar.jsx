@@ -4,7 +4,6 @@ import {
   Box,
   Stack,
   Button,
-  TextField,
   Menu,
   MenuItem,
   ListItemIcon,
@@ -25,8 +24,8 @@ import {
   orderGroupings,
 } from "./scenarioGroupingUtils";
 import DisplayPanel from "./DisplayPanel";
+import ScenarioSearchBox from "./ScenarioSearchBox";
 
-const SEARCH_OWN_ROW = "@container (max-width: 599px)";
 const SINGLE_ROW_TOOLBAR = "@container (min-width: 720px)";
 
 export default function ScenarioToolbar({
@@ -73,36 +72,7 @@ export default function ScenarioToolbar({
             [SCENARIO_TOOLBAR_COMPACT]: { columnGap: 0.5 },
           }}
         >
-          <TextField
-            size="small"
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-            placeholder={SCENARIOS_COPY.searchPlaceholder}
-            InputProps={{
-              startAdornment: (
-                <Box
-                  sx={{
-                    pr: 0.75,
-                    pl: 0.25,
-                    display: "flex",
-                    color: "text.subtitle",
-                  }}
-                >
-                  <Iconify icon="solar:magnifer-linear" width={13} />
-                </Box>
-              ),
-            }}
-            sx={{
-              flex: "1 1 110px",
-              minWidth: 96,
-              maxWidth: 220,
-              [SEARCH_OWN_ROW]: {
-                flexBasis: "100%",
-                width: "100%",
-                maxWidth: "none",
-              },
-            }}
-          />
+          <ScenarioSearchBox query={query} onQueryChange={onQueryChange} />
 
           <Button
             size="small"

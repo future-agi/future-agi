@@ -31,7 +31,7 @@ function HeaderRow({ index, control, onRemove }) {
         fullWidth
         size="small"
       />
-      <IconButton onClick={onRemove}>
+      <IconButton aria-label={`Remove header ${index + 1}`} onClick={onRemove}>
         <SvgColor
           src="/assets/icons/ic_close.svg"
           sx={{

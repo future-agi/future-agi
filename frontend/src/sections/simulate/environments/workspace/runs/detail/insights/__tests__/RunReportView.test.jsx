@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
   model: { tree: [], categories: [], order: [] },
 }));
 
-vi.mock("../runInsightsApi", () => ({
+vi.mock("src/api/simulate-environments/runInsights", () => ({
   useRunInsightsConfig: () => mocks.config,
   useRunReport: (_executionId, runId) => {
     mocks.runIds.push(runId);

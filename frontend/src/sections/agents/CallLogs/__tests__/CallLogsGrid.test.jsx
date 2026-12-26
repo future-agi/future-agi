@@ -4,14 +4,12 @@ import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
 
 const {
   agGridState,
-  agentDetailsState,
   getCallLogsColumnDefsMock,
   prefetchCallLogsMock,
   queryClientMock,
   useCallLogsMock,
 } = vi.hoisted(() => ({
   agGridState: { props: null },
-  agentDetailsState: { selectedVersion: "version-1" },
   getCallLogsColumnDefsMock: vi.fn(() => []),
   prefetchCallLogsMock: vi.fn(),
   queryClientMock: { prefetchQuery: vi.fn() },
@@ -47,11 +45,11 @@ vi.mock("src/hooks/use-ag-theme", () => ({
 }));
 vi.mock("src/sections/agents/helper", () => ({
   getCallLogsColumnDefs: (...args) => getCallLogsColumnDefsMock(...args),
+}));
+vi.mock("src/api/agents/callLogs", async (importOriginal) => ({
+  ...(await importOriginal()),
   prefetchCallLogs: (...args) => prefetchCallLogsMock(...args),
   useCallLogs: (...args) => useCallLogsMock(...args),
-}));
-vi.mock("src/sections/agents/store/agentDetailsStore", () => ({
-  useAgentDetailsStore: () => agentDetailsState,
 }));
 vi.mock("src/sections/agents/store", () => ({
   useShallowToggleAnnotationsStore: (selector) =>
@@ -142,7 +140,6 @@ const agentDefinitionRead =
 describe("CallLogsGrid bounded-read state", () => {
   beforeEach(() => {
     agGridState.props = null;
-    agentDetailsState.selectedVersion = "version-1";
     getCallLogsColumnDefsMock.mockReset().mockReturnValue([]);
     prefetchCallLogsMock.mockReset();
     useCallLogsMock.mockReset();
@@ -351,7 +348,14 @@ describe("CallLogsGrid bounded-read state", () => {
     // 137 calls into a single unreachable page.
     useCallLogsMock.mockImplementation(agentDefinitionRead(137));
 
-    render(<CallLogsGrid id="agent-1" module="simulate" hideDrawer />);
+    render(
+      <CallLogsGrid
+        id="agent-1"
+        module="simulate"
+        versionId="version-1"
+        hideDrawer
+      />,
+    );
 
     await waitFor(() => expect(prefetchCallLogsMock).toHaveBeenCalledOnce());
     expect(prefetchCallLogsMock).toHaveBeenCalledWith(
@@ -372,7 +376,14 @@ describe("CallLogsGrid bounded-read state", () => {
     // asks for a page 3 the server answers with 404.
     useCallLogsMock.mockImplementation(agentDefinitionRead(30));
 
-    render(<CallLogsGrid id="agent-1" module="simulate" hideDrawer />);
+    render(
+      <CallLogsGrid
+        id="agent-1"
+        module="simulate"
+        versionId="version-1"
+        hideDrawer
+      />,
+    );
     await waitFor(() => expect(prefetchCallLogsMock).toHaveBeenCalledOnce());
 
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
@@ -392,7 +403,14 @@ describe("CallLogsGrid bounded-read state", () => {
     // unreachable.
     useCallLogsMock.mockImplementation(agentDefinitionRead(137));
 
-    render(<CallLogsGrid id="agent-1" module="simulate" hideDrawer />);
+    render(
+      <CallLogsGrid
+        id="agent-1"
+        module="simulate"
+        versionId="version-1"
+        hideDrawer
+      />,
+    );
 
     expect(
       await screen.findByRole("button", { name: "Go to page 2" }),
@@ -408,7 +426,14 @@ describe("CallLogsGrid bounded-read state", () => {
     // count proves nothing follows them.
     useCallLogsMock.mockImplementation(agentDefinitionRead(30));
 
-    render(<CallLogsGrid id="agent-1" module="simulate" hideDrawer />);
+    render(
+      <CallLogsGrid
+        id="agent-1"
+        module="simulate"
+        versionId="version-1"
+        hideDrawer
+      />,
+    );
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Go to page 2" }),
@@ -428,7 +453,14 @@ describe("CallLogsGrid bounded-read state", () => {
     // terminal page. Back to page one has to restore Next and page two.
     useCallLogsMock.mockImplementation(agentDefinitionRead(30));
 
-    render(<CallLogsGrid id="agent-1" module="simulate" hideDrawer />);
+    render(
+      <CallLogsGrid
+        id="agent-1"
+        module="simulate"
+        versionId="version-1"
+        hideDrawer
+      />,
+    );
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Go to page 2" }),
@@ -454,43 +486,32 @@ describe("CallLogsGrid bounded-read state", () => {
     ).not.toBeDisabled();
   });
 
-  it("keeps project pagination stable when an unrelated agent version changes", async () => {
-    useCallLogsMock.mockImplementation(({ page }) => ({
-      data:
-        page === 1
-          ? completeData
-          : {
-              ...completeData,
-              current_page: 2,
-              total_pages: 2,
-              has_more: false,
-              next_cursor: null,
-            },
-      isLoading: false,
-      error: null,
-      queryKey: ["callLogs", "project", "project-1", 25, {}, page],
-    }));
-    const view = render(
-      <CallLogsGrid id="project-1" module="project" hideDrawer />,
+  it("starts at page 1 again when another agent version is shown", async () => {
+    useCallLogsMock.mockImplementation(agentDefinitionRead(137));
+    const grid = (versionId) => (
+      <CallLogsGrid
+        id="agent-1"
+        module="simulate"
+        versionId={versionId}
+        hideDrawer
+      />
     );
-
+    const view = render(grid("version-1"));
     await userEvent.click(
       await screen.findByRole("button", { name: /go to page 2/i }),
     );
     await waitFor(() =>
       expect(useCallLogsMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ page: 2, pageLimit: 25 }),
+        expect.objectContaining({ version: "version-1", page: 2 }),
       ),
     );
 
-    agentDetailsState.selectedVersion = "version-2";
-    view.rerender(<CallLogsGrid id="project-1" module="project" hideDrawer />);
+    view.rerender(grid("version-2"));
 
-    expect(
-      screen.getByRole("button", { name: "Go to page 2" }),
-    ).toHaveAttribute("aria-current", "page");
-    expect(useCallLogsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 2, pageLimit: 25 }),
+    await waitFor(() =>
+      expect(useCallLogsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ version: "version-2", page: 1 }),
+      ),
     );
   });
 

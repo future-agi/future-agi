@@ -3,6 +3,7 @@ import { Box, Typography } from "@mui/material";
 import { STATUS_ROLES } from "src/utils/runStatus";
 
 // A small label beside a version's name, e.g. "runs use this" or "draft".
+/** @param {{ label?: string | null, tone?: string, role?: import("react").ComponentProps<typeof import("src/components/status-badge/StatusBadge").default>["role"] }} props */
 export function VersionBadge({ label, tone, role }) {
   const statusRole = role || (STATUS_ROLES.includes(tone) ? tone : null);
   return (

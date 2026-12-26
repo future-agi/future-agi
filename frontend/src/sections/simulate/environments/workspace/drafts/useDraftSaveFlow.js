@@ -10,6 +10,7 @@ import {
 } from "src/api/simulate-environments/versions";
 import { useRunningScenarioValidation } from "src/api/simulate-environments/scenariosHooks";
 import { useActiveEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
+import { saveDesignDrafts } from "../../design/designEnvironment";
 import { refusalText } from "../evals/refusalText";
 import { DRAFTS_COPY as COPY } from "../workspace.constants";
 
@@ -46,7 +47,9 @@ export default function useDraftSaveFlow(env, { reviewEnabled = true } = {}) {
   const review = useDraftReview(env?.id, {
     enabled: enabled && reviewEnabled && Boolean(drafts?.any),
   });
-  const save = useSaveDrafts(env?.id);
+  const save = useSaveDrafts(env?.id, {
+    saveDesign: (name) => saveDesignDrafts(env.id, name),
+  });
   const discard = useDiscardDraft(env?.id);
   const validate = useValidateDrafts(env?.id);
   const saveValidated = useSaveCandidates(env?.id);

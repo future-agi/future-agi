@@ -73,6 +73,21 @@ const initialWidth = () => {
 };
 
 /**
+ * @typedef {object} ChatPaneControls
+ * @property {() => void} collapse
+ * @property {boolean} open
+ * @property {import("react").RefObject<HTMLButtonElement>} collapseRef
+ */
+
+/**
+ * @typedef {object} ChatSplitPaneProps
+ * @property {(controls: ChatPaneControls) => import("react").ReactNode} chat
+ * @property {import("react").ReactNode} [children]
+ * @property {boolean} [busy]
+ * @property {string | null} [openKey]
+ */
+
+/**
  * The builder chat and the environment panes as one flush surface.
  *
  * The chat sits on the left at a draggable width; a 1px line separates it from
@@ -85,6 +100,8 @@ const initialWidth = () => {
  * `chat` is a render prop, `({ collapse, open, collapseRef }) => node`, so the
  * chat owns its collapse button (attach `collapseRef` to it so focus can move
  * between it and the rail's expand arrow) and knows when it is visible again.
+ *
+ * @param {ChatSplitPaneProps} props
  */
 export default function ChatSplitPane({
   chat,

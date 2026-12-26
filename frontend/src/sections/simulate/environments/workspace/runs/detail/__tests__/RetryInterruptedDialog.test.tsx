@@ -92,6 +92,7 @@ describe("RetryInterruptedDialog (T21)", () => {
 
     expect(axiosGet).toHaveBeenCalledWith(
       `/simulate/v3/test-executions/${LIVE_VIEW_IDS.testExecutionId}/resume-plan/`,
+      { signal: expect.any(AbortSignal) },
     );
     expect(
       screen.getByText("Checking which trials will restart…"),

@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   render as baseRender,
@@ -6,6 +10,7 @@ import {
   screen,
   waitFor,
 } from "src/utils/test-utils";
+import { handleError } from "src/utils/queryErrorHandler";
 
 vi.mock("../../sources/SourceReviewPanel", () => ({
   default: ({ reviewId, acceptLabel }) => (
@@ -68,7 +73,9 @@ const jobOf = (state, extra = {}, failure = null) => ({
 });
 
 const render = (job, chat = CHAT) => {
+  // The app's own mutation cache handler, which toasts what no page reports.
   const client = new QueryClient({
+    mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { queries: { retry: false } },
   });
   baseRender(
@@ -278,6 +285,7 @@ describe("The copy's design", () => {
     continueHarnessCustomization.mockRejectedValue({
       error: "customization_still_stopping",
       message: "This copy is still stopping. Try again in a moment.",
+      result: "This copy is still stopping. Try again in a moment.",
       statusCode: 409,
     });
     render(jobOf("parked"));
@@ -290,6 +298,7 @@ describe("The copy's design", () => {
         { variant: "error" },
       ),
     );
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
   });
 
   it("a viewer can't continue a paused copy", () => {

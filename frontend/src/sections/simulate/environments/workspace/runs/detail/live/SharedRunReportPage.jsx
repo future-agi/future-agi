@@ -7,7 +7,6 @@ import {
   Box,
   Button,
   Chip,
-  InputAdornment,
   Skeleton,
   Stack,
   Table,
@@ -17,10 +16,10 @@ import {
   TableHead,
   TablePagination,
   TableRow,
-  TextField,
   Typography,
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import Iconify from "src/components/iconify";
 import MetricStrip from "src/components/metric-strip/MetricStrip";
 import Section from "src/components/section";
@@ -37,7 +36,8 @@ import {
   toValidDate,
 } from "src/utils/format-time";
 import { dataColor } from "../../runs.constants";
-import { stopChipOf, stopLiveLineOf, stopNoteOf } from "../../runStop";
+import { stopLiveLineOf, stopNoteOf } from "../../runStop";
+import { stopChipOf } from "src/api/simulate-environments/runLifecycle";
 import {
   RUN_SHARE_COPY,
   SHARED_RUN_STATUS_META,
@@ -868,9 +868,7 @@ export default function SharedRunReportPage({ token: tokenProp = null }) {
             </Box>
 
             {/* Additive counts */}
-            {metricItems.length > 0 && (
-              <MetricStrip items={metricItems} wrap />
-            )}
+            {metricItems.length > 0 && <MetricStrip items={metricItems} wrap />}
 
             {/* Critical scenarios bar */}
             <CriticalScenariosBar critical={report.critical} />
@@ -917,28 +915,15 @@ export default function SharedRunReportPage({ token: tokenProp = null }) {
                       ))}
                     </Stack>
 
-                    <TextField
-                      size="small"
-                      placeholder={
-                        RUN_SHARE_COPY.report.trials.searchPlaceholder
-                      }
+                    <DebouncedSearchField
+                      label={RUN_SHARE_COPY.report.trials.searchPlaceholder}
                       value={searchQuery}
-                      onChange={(event) => {
-                        setSearchQuery(event.target.value);
+                      onSearch={(text) => {
+                        setSearchQuery(text);
                         setPage(0);
                       }}
                       sx={{ minWidth: { md: 280 } }}
-                      InputProps={{
-                        startAdornment: (
-                          <InputAdornment position="start">
-                            <Iconify
-                              icon="solar:magnifer-linear"
-                              width={16}
-                              sx={{ color: "text.disabled" }}
-                            />
-                          </InputAdornment>
-                        ),
-                      }}
+                      iconProps={{ width: 16, sx: { color: "text.disabled" } }}
                     />
                   </Stack>
 

@@ -41,8 +41,9 @@ export function useEvidenceDatasets(search: string, enabled = true) {
     enabled,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await axios.get(endpoints.develop.getDatasets(), {
+        signal,
         params: {
           search_text: search || null,
           page: 0,
@@ -97,7 +98,7 @@ export function useDatasetRows(
 
 // Every row id matching a search, for "Select all" while searching: an import
 // names filtered rows one by one. At most `cap` are read.
-export async function matchingRowIds(
+async function matchingRowIds(
   datasetId: string,
   search: string,
   cap: number,
@@ -124,6 +125,22 @@ export async function matchingRowIds(
   return ids.slice(0, cap);
 }
 
+export function useMatchingRowIds() {
+  return useMutation({
+    networkMode: "always",
+    meta: { errorHandled: true },
+    mutationFn: ({
+      datasetId,
+      search,
+      cap,
+    }: {
+      datasetId: string;
+      search: string;
+      cap: number;
+    }) => matchingRowIds(datasetId, search, cap),
+  });
+}
+
 const UPLOAD_POLL_MS = MIN_FALLBACK_POLL_MS;
 
 // A file's dataset is filled in the background; this asks until it is done.
@@ -133,11 +150,12 @@ export function useDatasetCreationProgress(datasetId: string | null) {
 
   return useQuery({
     queryKey: ["evidence-dataset-progress", datasetId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await axios.get(
         apiPath("/model-hub/develops/dataset-creation-progress/{dataset_id}/", {
           dataset_id: datasetId,
         }),
+        { signal },
       );
       return (data as DatasetCreationProgressResponseApi | undefined)?.result;
     },

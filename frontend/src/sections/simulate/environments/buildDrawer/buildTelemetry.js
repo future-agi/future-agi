@@ -1,4 +1,5 @@
 import { Events, trackEvent } from "src/utils/Mixpanel";
+import { getApiErrorStatus, getApiErrorText } from "src/utils/apiError";
 import { hasBlockingPreflightCheck } from "src/api/simulate-environments/preflightChecks";
 import { worldWayOf } from "./starts/startItems";
 
@@ -78,14 +79,13 @@ export function classifyPreflightReason(data, keys) {
 }
 
 export function classifyErrorReason(error) {
-  const status = error?.response?.status ?? error?.status ?? null;
-  const httpStatus = typeof status === "number" ? status : null;
-  const rawMessage = String(
-    error?.response?.data?.detail ||
-      error?.response?.data?.message ||
-      error?.message ||
-      "",
-  ).toLowerCase();
+  const httpStatus =
+    getApiErrorStatus(error) ??
+    (typeof error?.status === "number" ? error.status : null);
+  const rawMessage = getApiErrorText(error, [
+    "detail",
+    "message",
+  ]).toLowerCase();
 
   if (
     rawMessage.includes("not found") &&
@@ -105,7 +105,11 @@ export function classifyErrorReason(error) {
   if (httpStatus !== null && httpStatus >= 500) {
     return { failureClass: "server_error", httpStatus };
   }
-  if (error?.code === "ERR_NETWORK" || rawMessage.includes("network")) {
+  if (
+    error?.code === "ERR_NETWORK" ||
+    error?.transportCode === "ERR_NETWORK" ||
+    rawMessage.includes("network")
+  ) {
     return { failureClass: "network_error", httpStatus };
   }
   return { failureClass: "client_error", httpStatus };

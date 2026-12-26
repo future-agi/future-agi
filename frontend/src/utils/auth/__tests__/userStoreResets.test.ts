@@ -10,6 +10,7 @@ const noOp = () => {};
 afterEach(() => {
   registerUserStoreReset("agent-playground", noOp);
   registerUserStoreReset("graph-builder", noOp);
+  registerUserStoreReset("environment-chat-grace", noOp);
   vi.restoreAllMocks();
 });
 
@@ -51,6 +52,14 @@ describe("custom user store resets", () => {
 
     expect(resetAllUserStores()).toBeUndefined();
     expect(calls).toEqual(["agent-playground", "graph-builder"]);
+  });
+
+  it("clears the environment chats being followed on logout", () => {
+    const reset = vi.fn();
+    registerUserStoreReset("environment-chat-grace", reset);
+
+    resetAllUserStores();
+    expect(reset).toHaveBeenCalledOnce();
   });
 
   it("continues synchronously if a registered reset fails", () => {

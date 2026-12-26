@@ -95,6 +95,7 @@ describe("useHarnessScenarios", () => {
     expect(listScenarios).toHaveBeenCalledWith(
       "job-1",
       expect.objectContaining({ page: 2, limit: 5 }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -138,6 +139,7 @@ describe("useHarnessScenarios", () => {
         ordering: "-name",
         "persona.accent": ["Canadian"],
       }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -238,6 +240,7 @@ describe("useScenarioCoverage", () => {
         col_axis: "interface",
         "persona.accent": ["Canadian"],
       }),
+      { signal: expect.any(AbortSignal) },
     );
   });
 

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ANALYTICS_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { SPAN_REFERENCE_ERROR } from "src/sections/projects/LLMTracing/spanReadReference";
-import * as listReads from "src/sections/projects/LLMTracing/listCursorPagination";
+import * as listReads from "src/utils/listCursorPagination";
 import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import {
   ATTRIBUTE_LOOKUP_UNAVAILABLE_MESSAGE,

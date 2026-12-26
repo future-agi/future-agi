@@ -6,10 +6,10 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import VersionsListSkeleton from "./skeletons/VersionsListSkeleton";
 import { AgentDropdown } from "./VersionDetails/AgentDropdown";
 import Iconify from "src/components/iconify";
-import { useAgentDetailsStore } from "./store/agentDetailsStore";
-import { useUrlState } from "src/routes/hooks/use-url-state";
+import { useSelectedVersion } from "./useSelectedVersion";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import { useAgentDetail } from "src/api/agents/agentDetail";
+import ErrorState from "src/components/error-state";
 import SvgColor from "src/components/svg-color";
 import CreateAgentScenarioHelp from "./CreateAgentScenarioHelp";
 
@@ -17,14 +17,18 @@ const AgentDetailsView = () => {
   const { agentDefinitionId } = useParams();
   const navigate = useNavigate();
   const { pathname, state } = useLocation();
-  const { selectedVersion, setSelectedVersion } = useAgentDetailsStore();
   const [openScenarioHelp, setOpenScenarioHelp] = useState(false);
   const isNewAgentRef = useRef(state?.newAgent);
 
-  const [, setUrlVersion] = useUrlState("version", "");
-
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
-    useAgentDefinitionVersions({ selectedAgentId: agentDefinitionId });
+  const {
+    data,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    isLoading,
+    isError,
+    refetch,
+  } = useAgentDefinitionVersions({ selectedAgentId: agentDefinitionId });
   const agent = useAgentDetail(agentDefinitionId);
 
   // To access the flattened results:
@@ -33,20 +37,10 @@ const AgentDetailsView = () => {
     [data],
   );
 
-  useEffect(() => {
-    if (selectedVersion) {
-      setUrlVersion(selectedVersion);
-    }
-  }, [selectedVersion, setUrlVersion]);
-
-  useEffect(() => {
-    if (versions?.length && !selectedVersion) {
-      const latest = versions.find((v) => v.is_latest);
-      if (latest) {
-        setSelectedVersion(latest.id);
-      }
-    }
-  }, [versions, selectedVersion, setSelectedVersion]);
+  const [selectedVersion, setSelectedVersion] = useSelectedVersion(
+    agentDefinitionId,
+    versions,
+  );
 
   useEffect(() => {
     if (isNewAgentRef.current) {
@@ -131,17 +125,32 @@ const AgentDetailsView = () => {
             <VersionsListSkeleton />
           ) : (
             <VersionManagement
+              key={agentDefinitionId}
               agentId={agentDefinitionId}
               connected={!!agent.data?.connected}
               fetchNextVersions={fetchNextPage}
               hasNextVersions={hasNextPage}
               isFetchingNextVersions={isFetchingNextPage}
               versions={versions}
+              selectedVersion={selectedVersion}
+              onVersionChange={setSelectedVersion}
             />
           )}
         </Box>
         <Box bgcolor={"background.paper"} flex={4} overflow="auto">
-          <VersionDetails />
+          {isError && !selectedVersion ? (
+            <ErrorState
+              title="Could not load this agent's versions"
+              detail="Try again in a moment."
+              onRetry={refetch}
+            />
+          ) : (
+            <VersionDetails
+              key={agentDefinitionId}
+              versionId={selectedVersion}
+              onVersionChange={setSelectedVersion}
+            />
+          )}
         </Box>
       </Box>
       <CreateAgentScenarioHelp

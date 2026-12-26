@@ -20,8 +20,8 @@ import PlatformConnectFlow from "./PlatformConnectFlow";
 import SdkFrameworks from "./SdkFrameworks";
 import UploadConnectFlow from "./UploadConnectFlow";
 import UploadDropZone from "./UploadDropZone";
-import DraftStrip from "./DraftStrip";
-import DiscardChangesDialog from "./DiscardChangesDialog";
+import DraftStrip from "src/sections/common/agents/DraftStrip";
+import DiscardChangesDialog from "src/sections/common/agents/DiscardChangesDialog";
 import {
   AGENT_CONNECT_ITEMS,
   COMING_SOON_FRAMEWORKS,
@@ -39,7 +39,11 @@ import {
   saveConnectDraft,
   useDraftsVersion,
 } from "./connectDraft";
-import { FOLDER_KIND, scannedFolder, uploadTitleFor } from "./uploadKind";
+import {
+  FOLDER_KIND,
+  scannedFolder,
+  uploadTitleFor,
+} from "src/sections/common/agents/uploadKind";
 
 // The kept drafts, except the one the open drawer is showing.
 const draftRows = (openSource) =>

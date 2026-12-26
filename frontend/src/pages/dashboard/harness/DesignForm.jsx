@@ -26,6 +26,7 @@ import {
   createHarnessDesign,
   useHarnessReleases,
 } from "src/api/harness/releases";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { paths } from "src/routes/paths";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
@@ -162,7 +163,7 @@ export default function DesignForm({
         envId: created.job?.job_id,
         sourceKind: scratch ? "scratch" : "design",
       });
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
       navigate(
         paths.dashboard.simulate.environments.detail(created.job.job_id),
       );

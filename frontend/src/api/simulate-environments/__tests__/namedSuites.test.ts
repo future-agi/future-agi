@@ -71,6 +71,7 @@ describe("namedSuites API contract", () => {
 
     expect(mockAxios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/named-suites/",
+      { signal: undefined },
     );
     expect(suites).toEqual([SAMPLE_SUITE]);
   });

@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Dialog,
@@ -7,16 +8,18 @@ import {
   DialogTitle,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { useAgentConfigForm, useAgentSubmit } from "../useAgentConfigForm";
 import { createAgentDefinitionSchema } from "../helper";
 import KeyConfiguration from "./KeyConfiguration";
 import { LoadingButton } from "@mui/lab";
-import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "src/components/snackbar";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const UpdateKeysDialogChild = ({
   agentDetails,
+  isSaving,
+  onSavingChange,
   onClose,
   onComplete,
   agentDefinitionId,
@@ -32,26 +35,42 @@ const UpdateKeysDialogChild = ({
       },
     };
   }, [agentDetails]);
+  const schema = useMemo(
+    () =>
+      createAgentDefinitionSchema({ keysRequired: true, agentDefinitionId }),
+    [agentDefinitionId],
+  );
   const { control, handleSubmit, reset, formState } = useAgentConfigForm(
-    createAgentDefinitionSchema({ keysRequired: true, agentDefinitionId }),
+    schema,
     defaultValue,
   );
 
-  const queryClient = useQueryClient();
-  const { onSubmit, isPending } = useAgentSubmit({
+  const { canEdit } = useSimulationAccess();
+  const { onSubmit, error } = useAgentSubmit({
     agentDefinitionId,
     reset,
-    queryClient,
     enqueueSnackbar,
-    setError: () => {},
     onClose: onComplete,
-    setSelectedVersion: () => {},
   });
 
-  const { errors } = formState;
+  const { errors, isSubmitting } = formState;
+
+  const save = async (data) => {
+    onSavingChange(true);
+    try {
+      await onSubmit(data);
+    } finally {
+      onSavingChange(false);
+    }
+  };
 
   return (
-    <>
+    <Box
+      component="form"
+      noValidate
+      onSubmit={handleSubmit(save)}
+      sx={{ display: "contents" }}
+    >
       <DialogTitle sx={{ padding: 2 }}>
         Update Keys for {agentDetails?.configuration_snapshot?.agent_name}
       </DialogTitle>
@@ -59,29 +78,37 @@ const UpdateKeysDialogChild = ({
         <Box
           sx={{ display: "flex", flexDirection: "column", gap: 2, paddingY: 1 }}
         >
+          {error && <Alert severity="error">{error}</Alert>}
           <KeyConfiguration control={control} errors={errors} required={true} />
         </Box>
       </DialogContent>
       <DialogActions sx={{ padding: 2 }}>
-        <Button variant="outlined" color="inherit" onClick={onClose}>
+        <Button
+          variant="outlined"
+          color="inherit"
+          disabled={isSaving}
+          onClick={onClose}
+        >
           Cancel
         </Button>
         <LoadingButton
           variant="contained"
           color="primary"
           type="submit"
-          onClick={handleSubmit(onSubmit)}
-          loading={isPending}
+          loading={isSubmitting}
+          disabled={!canEdit}
         >
           Save
         </LoadingButton>
       </DialogActions>
-    </>
+    </Box>
   );
 };
 
 UpdateKeysDialogChild.propTypes = {
   agentDetails: PropTypes.object,
+  isSaving: PropTypes.bool,
+  onSavingChange: PropTypes.func,
   onClose: PropTypes.func,
   onComplete: PropTypes.func,
   agentDefinitionId: PropTypes.string,
@@ -94,16 +121,19 @@ const UpdateKeysDialog = ({
   onComplete,
   agentDefinitionId,
 }) => {
+  const [isSaving, setIsSaving] = useState(false);
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={isSaving ? undefined : onClose}
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
       <UpdateKeysDialogChild
         agentDetails={agentDetails}
+        isSaving={isSaving}
+        onSavingChange={setIsSaving}
         onClose={onClose}
         onComplete={onComplete}
         agentDefinitionId={agentDefinitionId}

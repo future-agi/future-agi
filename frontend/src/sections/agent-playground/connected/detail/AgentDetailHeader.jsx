@@ -11,16 +11,20 @@ import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
+import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
 import PlatformLogo from "src/sections/simulate/environments/components/PlatformLogo";
 import { PLATFORM_LOGOS } from "src/sections/simulate/environments/components/platformLogos";
-import { isProviderSource, sourceLabel } from "../connectedAgentLabels";
+import {
+  isProviderSource,
+  sourceLabel,
+} from "src/sections/common/agents/connectedAgentLabels";
 import AddVersionDialog from "./AddVersionDialog";
 import SyncAgentDialog from "./SyncAgentDialog";
 import UploadVersionDialog from "./UploadVersionDialog";
 import { newVersionAction } from "./newVersionAction";
 import AgentMoreMenu from "./AgentMoreMenu";
 import { LineSkeleton, Pill } from "./bits";
-import { noCodeChangesLabel } from "./versionLabels";
+import { noCodeChangesLabel } from "src/sections/common/agents/versionLabels";
 import {
   MONO,
   ago,
@@ -114,12 +118,11 @@ export function NewVersionButton({ agent, onMade }) {
   );
   return (
     <>
-      <CustomTooltip show={!!reason} title={reason} size="small" arrow>
-        <span
-          tabIndex={reason ? 0 : undefined}
-          aria-label={reason || undefined}
-        >
-          {button}
+      <CustomTooltip show title={disabled ? "" : reason} size="small" arrow>
+        <span>
+          <DisabledReason disabled={disabled} reason={reason}>
+            {button}
+          </DisabledReason>
         </span>
       </CustomTooltip>
       {adding && next.kind === "upload" && (

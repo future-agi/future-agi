@@ -199,8 +199,10 @@ describe("Reopened status across Error Feed UI", () => {
 
   it("locks Fix again for a Viewer and omits the CTA sentence", () => {
     vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
       canEdit: false,
       canRun: false,
+      canUnlockVersion: false,
     });
     const onFixAgain = vi.fn();
     try {
@@ -227,8 +229,10 @@ describe("Reopened status across Error Feed UI", () => {
       expect(onFixAgain).not.toHaveBeenCalled();
     } finally {
       vi.mocked(useSimulationAccess).mockReturnValue({
+        canCreate: true,
         canEdit: true,
         canRun: true,
+        canUnlockVersion: true,
       });
     }
   });

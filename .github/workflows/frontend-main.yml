@@ -34,12 +34,10 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
-      # The real compiler now runs (frontend/tsconfig.json). 36 generated-contract
-      # diagnostics remain, so this stays advisory until they are resolved, as in
-      # frontend-develop.yml.
-      - name: Type check (advisory)
-        continue-on-error: true
-        run: yarn type-check
+      # Errors the code already has are recorded in scripts/types-baseline.json;
+      # any other error fails, as in frontend-develop.yml.
+      - name: Type check (no new errors)
+        run: yarn type-check:baseline
 
       - name: Run full test suite with coverage
         run: yarn test:ci

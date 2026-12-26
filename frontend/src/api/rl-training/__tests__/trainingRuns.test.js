@@ -232,16 +232,20 @@ describe("training runs adapters", () => {
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(u("runs/"), {
         params: { page: 1, page_size: 10 },
+        signal: expect.any(AbortSignal),
       }),
     );
     renderHook(() => useTrainingRun(rid, "tr_r1"), { wrapper });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith(u("runs/tr_r1/")),
+      expect(axios.get).toHaveBeenCalledWith(u("runs/tr_r1/"), {
+        signal: expect.any(AbortSignal),
+      }),
     );
     renderHook(() => useCompare(rid, ["tr_r1", "tr_r2"]), { wrapper });
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(u("compare/"), {
         params: { runs: "tr_r1,tr_r2" },
+        signal: expect.any(AbortSignal),
       }),
     );
   });

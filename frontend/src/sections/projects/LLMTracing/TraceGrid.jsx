@@ -59,7 +59,7 @@ import {
   retryServerSideCursorLoad,
   resumePendingListPage,
   shareInFlightListPage,
-} from "./listCursorPagination";
+} from "src/utils/listCursorPagination";
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
 import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
 import { trackEvent } from "src/utils/Mixpanel";

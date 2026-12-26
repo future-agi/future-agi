@@ -21,6 +21,7 @@ describe("runCalibration api", () => {
     await expect(getVerdictOverrides("run-1")).resolves.toEqual([{ id: "o1" }]);
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/test-executions/run-1/verdict-overrides/",
+      { signal: undefined },
     );
   });
 
@@ -29,6 +30,7 @@ describe("runCalibration api", () => {
     await expect(getGraderAgreement("run-1")).resolves.toEqual([]);
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/test-executions/run-1/grader-agreement/",
+      { signal: undefined },
     );
   });
 

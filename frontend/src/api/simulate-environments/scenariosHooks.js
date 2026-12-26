@@ -18,6 +18,10 @@ import {
   restoreScenario,
   getSourceChanges,
 } from "src/api/simulate-environments/scenarios";
+import {
+  isDesignEnvId,
+  readDesignAnswers,
+} from "src/api/simulate-environments/designDrafts";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
 import {
   environmentVersionsKey,
@@ -28,6 +32,11 @@ import {
   ENVIRONMENT_UPDATE_RESOURCE,
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
+
+const designRowsOf = (queryClient, envId) =>
+  isDesignEnvId(envId)
+    ? { designRows: readDesignAnswers(queryClient, envId).scenarioRows }
+    : {};
 
 /**
  * The scenarios list read path, mirroring useMyEnvironments: 0-indexed page in
@@ -40,6 +49,7 @@ import {
  * after an amend without knowing the current page.
  */
 
+/** @param {string | null | undefined} jobId */
 export const harnessScenariosListKey = (jobId) => ["harness-scenarios", jobId];
 
 export const harnessScenariosKey = (
@@ -57,8 +67,13 @@ export const harnessScenariosKey = (
   { page, pageSize, search, groupBy, ordering, filters },
 ];
 
-// Map the RAW response to the page the seam reads: mapped rows plus the server's
-// counts, sections and filter catalogue.
+/**
+ * Map the RAW response to the page the seam reads: mapped rows plus the server's
+ * counts, sections and filter catalogue.
+ * @param {(import("./scenarios").ServedScenarioList & {
+ *   proof_counts?: Partial<import("src/generated/api-contracts/api.schemas").HarnessLifecycleCountsApi>,
+ * }) | null | undefined} data
+ */
 const toPage = (data) => ({
   rows: (Array.isArray(data?.results) ? data.results : []).map(scenarioFromApi),
   total: data?.count ?? 0,
@@ -78,6 +93,17 @@ const toPage = (data) => ({
   privateFields: Array.isArray(data?.private_fields) ? data.private_fields : [],
 });
 
+/**
+ * @param {{
+ *   jobId?: string | null,
+ *   page?: number,
+ *   pageSize?: number,
+ *   search?: string,
+ *   groupBy?: string | null,
+ *   ordering?: string | null,
+ *   filters?: Record<string, string | string[]>,
+ * }} [options]
+ */
 export function useHarnessScenarios({
   jobId,
   page = 0,
@@ -115,15 +141,19 @@ export function useHarnessScenarios({
       ordering,
       filters,
     }),
-    queryFn: () =>
-      listScenarios(jobId, {
-        page: page + 1,
-        limit: pageSize,
-        search,
-        group_by: groupBy,
-        ordering,
-        ...filters,
-      }),
+    queryFn: ({ signal }) =>
+      listScenarios(
+        jobId,
+        {
+          page: page + 1,
+          limit: pageSize,
+          search,
+          group_by: groupBy,
+          ordering,
+          ...filters,
+        },
+        { signal, ...designRowsOf(queryClient, jobId) },
+      ),
     select: toPage,
     placeholderData: keepPreviousData,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
@@ -152,6 +182,7 @@ export function useScenarioCoverage(
   jobId,
   { search = "", filters = {}, rowAxis, colAxis } = {},
 ) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: harnessScenarioCoverageKey(jobId, {
       search,
@@ -159,15 +190,19 @@ export function useScenarioCoverage(
       rowAxis,
       colAxis,
     }),
-    queryFn: () =>
-      scenarioCoverage(jobId, {
-        search,
-        // Send an axis only when the user picked one, so the server default
-        // (task × overlay) stands until then.
-        ...(rowAxis ? { row_axis: rowAxis } : {}),
-        ...(colAxis ? { col_axis: colAxis } : {}),
-        ...filters,
-      }),
+    queryFn: ({ signal }) =>
+      scenarioCoverage(
+        jobId,
+        {
+          search,
+          // Send an axis only when the user picked one, so the server default
+          // (task × overlay) stands until then.
+          ...(rowAxis ? { row_axis: rowAxis } : {}),
+          ...(colAxis ? { col_axis: colAxis } : {}),
+          ...filters,
+        },
+        { signal, ...designRowsOf(queryClient, jobId) },
+      ),
     placeholderData: keepPreviousData,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -181,11 +216,13 @@ export function useScenarioCoverage(
 // visible list page and the coverage grid — since a drop or a re-proof reshapes
 // the suite and the counts. An edit to a versioned environment also records a
 // new scenario version, so the version history is refreshed too.
+/** @param {string} jobId */
 export function useAmendScenarios(jobId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (body) => amendScenarios(jobId, body),
+    mutationFn: (/** @type {import("./scenarios").ScenarioAmend} */ body) =>
+      amendScenarios(jobId, body),
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: harnessScenariosListKey(jobId),
@@ -214,6 +251,7 @@ export const runningValidationKey = (envId) => [
 
 // The default pair's validation still running, so a reload or another page follows it. Read again while it runs;
 // when it ends, the scenarios and the run plan are read again, since what can run changed.
+/** @param {string | null | undefined} envId */
 export function useRunningScenarioValidation(envId) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId);
@@ -233,7 +271,7 @@ export function useRunningScenarioValidation(envId) {
   });
   const query = useQuery({
     queryKey: runningValidationKey(envId),
-    queryFn: () => getRunningScenarioValidation(envId),
+    queryFn: ({ signal }) => getRunningScenarioValidation(envId, { signal }),
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
@@ -260,11 +298,14 @@ export function useRunningScenarioValidation(envId) {
   return query;
 }
 
+/** @param {string} envId */
 export function useValidateScenarios(envId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (args = {}) => validateScenarios(envId, args),
+    mutationFn: (
+      /** @type {{ keys?: string[], reproveAll?: boolean } | undefined} */ args = {},
+    ) => validateScenarios(envId, args),
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: runningValidationKey(envId),
@@ -274,7 +315,11 @@ export function useValidateScenarios(envId) {
   });
 }
 
-// Poll one validation until it settles, then refetch the list so each case shows its new state.
+/**
+ * Poll one validation until it settles, then refetch the list so each case shows its new state.
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} validationJobId
+ */
 export function useScenarioValidation(envId, validationJobId) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId && validationJobId);
@@ -295,8 +340,10 @@ export function useScenarioValidation(envId, validationJobId) {
   return useQuery({
     // Outside the list prefix: a key under it would be refetched by the invalidate below, forever.
     queryKey,
-    queryFn: async () => {
-      const status = await getScenarioValidation(envId, validationJobId);
+    queryFn: async ({ signal }) => {
+      const status = await getScenarioValidation(envId, validationJobId, {
+        signal,
+      });
       if (status.state !== "validating") {
         queryClient.invalidateQueries({
           queryKey: harnessScenariosListKey(envId),
@@ -316,11 +363,15 @@ export function useScenarioValidation(envId, validationJobId) {
   });
 }
 
-// Archive or restore one scenario; the caller reads `live` and `lifecycle` from the answer.
+/**
+ * Archive or restore one scenario; the caller reads `live` and `lifecycle` from the answer.
+ * @param {string} envId
+ */
 export function useArchiveScenario(envId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
+    /** @param {{ key: string, reason?: string, restore?: boolean }} change */
     mutationFn: ({ key, reason, restore = false }) =>
       restore
         ? restoreScenario(envId, key)
@@ -336,10 +387,12 @@ export function useArchiveScenario(envId) {
   });
 }
 
+/** @param {string} envId */
 export function useBulkArchiveScenarios(envId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
+    /** @param {{ scenarioKeys: string[], reason?: string }} selection */
     mutationFn: ({ scenarioKeys, reason }) =>
       bulkArchiveScenarios(envId, { scenarioKeys, reason }),
     onSuccess: () => {
@@ -355,7 +408,7 @@ export function useBulkArchiveScenarios(envId) {
 export function useSourceChanges(envId, versionId, { enabled = true } = {}) {
   return useQuery({
     queryKey: [...harnessScenariosListKey(envId), "source-changes", versionId],
-    queryFn: () => getSourceChanges(envId, versionId),
+    queryFn: ({ signal }) => getSourceChanges(envId, versionId, { signal }),
     meta: { errorHandled: true },
     enabled: Boolean(enabled && envId && versionId),
   });

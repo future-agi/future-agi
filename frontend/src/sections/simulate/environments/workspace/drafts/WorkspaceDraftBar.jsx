@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Stack, Typography } from "@mui/material";
 
-import { isDesignEnvId } from "src/api/simulate-environments/designEnvironment";
+import { isDesignEnvId } from "src/api/simulate-environments/designDrafts";
 import { draftsKey, useDrafts } from "src/api/simulate-environments/versions";
 import {
   sourceGenerationPending,

@@ -1,3 +1,4 @@
+import { buildConfig, clampSample } from "src/api/project/insightReports";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { DATE_OPTION_LABELS } from "src/sections/projects/LLMTracing/DateRangePill";
 import {
@@ -11,6 +12,12 @@ import {
   splitWindow,
 } from "src/sections/projects/observeScope";
 import { formatCount } from "./insightsFormat";
+
+export {
+  DEFAULT_SAMPLE_SIZE,
+  buildConfig,
+  cleanAttributes,
+} from "src/api/project/insightReports";
 
 // What a report reads, and the request bodies that start it.
 //
@@ -40,8 +47,6 @@ export const sampleSizeOptions = (current) =>
   Number.isInteger(current) && !SAMPLE_SIZES.includes(current)
     ? [...SAMPLE_SIZES, current].sort((a, b) => a - b)
     : SAMPLE_SIZES;
-export const DEFAULT_SAMPLE_SIZE = 300;
-const MIN_SAMPLE_SIZE = 10;
 const LABEL_MAX = 300;
 
 export const isFixedScope = (scope) => scope?.preset === FIXED_PRESET;
@@ -249,37 +254,6 @@ export function toPopulation(items = []) {
     out.push(row);
   });
   return out;
-}
-
-const clampSample = (size) =>
-  Math.min(
-    1000,
-    Math.max(MIN_SAMPLE_SIZE, Math.round(size || DEFAULT_SAMPLE_SIZE)),
-  );
-
-export const cleanAttributes = (attributes = []) =>
-  attributes
-    .filter((a) => a?.key?.trim())
-    .map((a) => ({
-      key: a.key.trim(),
-      type: a.type || "boolean",
-      description: (a.description || "").trim().slice(0, 300),
-      filter_by: a.type === "boolean" ? Boolean(a.filter_by) : false,
-    }));
-
-/** The config part shared by draft-preview and new-run requests. */
-export function buildConfig(draft) {
-  const config = {
-    name: (draft.name || "").trim().slice(0, 255),
-    unit: draft.unit,
-    lens: draft.lens,
-    question: (draft.question || "").trim().slice(0, 500),
-    agent_description: (draft.agentDescription || "").trim().slice(0, 500),
-    instructions: (draft.instructions || "").trim().slice(0, 1000),
-    attributes: cleanAttributes(draft.attributes),
-  };
-  if (draft.sampleSize) config.sample_size = clampSample(draft.sampleSize);
-  return config;
 }
 
 // Rows handed over ride along; a scope of filters is read on the server.

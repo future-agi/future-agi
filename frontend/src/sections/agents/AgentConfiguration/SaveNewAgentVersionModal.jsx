@@ -1,5 +1,6 @@
 import { LoadingButton } from "@mui/lab";
 import {
+  Alert,
   Box,
   Dialog,
   DialogActions,
@@ -12,7 +13,6 @@ import PropTypes from "prop-types";
 import React from "react";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import Iconify from "src/components/iconify";
-import { useAgentDetailsStore } from "../store/agentDetailsStore";
 
 const SaveNewAgentVersionModal = ({
   open,
@@ -21,20 +21,24 @@ const SaveNewAgentVersionModal = ({
   handleSubmit,
   onSubmit,
   isSubmitting,
+  latestVersion = 0,
+  error = "",
 }) => {
-  const { latestVersionNumber } = useAgentDetailsStore();
-  const handleSave = async () => {
-    await handleSubmit(onSubmit)();
-    onClose();
-  };
+  // Stays open on an invalid field or a failed save, so its error can be read.
+  const handleSave = handleSubmit(async (values) => {
+    if (await onSubmit(values)) onClose();
+  });
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={isSubmitting ? undefined : onClose}
       maxWidth="md"
       fullWidth
       PaperProps={{
+        component: "form",
+        noValidate: true,
+        onSubmit: handleSave,
         sx: {
           width: 560,
           borderRadius: 3,
@@ -55,10 +59,15 @@ const SaveNewAgentVersionModal = ({
             color="text.primary"
             typography="m3"
           >
-            Save version {latestVersionNumber + 1}
+            Save version {latestVersion + 1}
           </Typography>
 
-          <IconButton onClick={onClose} size="small">
+          <IconButton
+            onClick={onClose}
+            disabled={isSubmitting}
+            size="small"
+            aria-label="Close"
+          >
             <Iconify
               icon="solar:close-linear"
               color="text.primary"
@@ -80,6 +89,11 @@ const SaveNewAgentVersionModal = ({
 
       <Divider sx={{ borderColor: "divider" }} />
       <Box sx={{ px: 2.5, pt: 2 }}>
+        {error && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {error}
+          </Alert>
+        )}
         <FormTextFieldV2
           control={control}
           fieldName="commitMessage"
@@ -103,8 +117,8 @@ const SaveNewAgentVersionModal = ({
           fullWidth
           color="primary"
           size="medium"
+          type="submit"
           loading={isSubmitting}
-          onClick={handleSave}
         >
           <Typography
             typography={"s1"}
@@ -126,6 +140,8 @@ SaveNewAgentVersionModal.propTypes = {
   handleSubmit: PropTypes.func,
   onSubmit: PropTypes.func,
   isSubmitting: PropTypes.bool,
+  latestVersion: PropTypes.number,
+  error: PropTypes.string,
 };
 
 export default SaveNewAgentVersionModal;

@@ -9,9 +9,11 @@ export const SCAN_POLL_MS = 3000;
 
 const unwrap = (data) => data?.result ?? data;
 
+/** @param {{ status?: string } | null | undefined} scan */
 export const scanOpen = (scan) =>
   !scan || scan.status === "pending" || scan.status === "running";
 
+/** @param {import("src/generated/api-contracts/api.schemas").AgentScanResponseApi} raw */
 export const mapScan = (raw) => ({
   id: raw.id,
   status: raw.status,
@@ -42,6 +44,7 @@ export const mapScan = (raw) => ({
   failure: raw.failure ?? null,
 });
 
+/** @returns {import("@tanstack/react-query").UseMutationResult<import("src/generated/api-contracts/api.schemas").AgentScanStartedResponseApi, Error, import("src/generated/api-contracts/api.schemas").AgentSourceRequestApi>} */
 export function useStartScan() {
   return useMutation({
     meta: { errorHandled: true },
@@ -50,19 +53,28 @@ export function useStartScan() {
   });
 }
 
-// Polls while the scan runs; stops on its result, its failure, or a request
-// that errored, so a 404 or 500 is not asked again every few seconds.
+/**
+ * Polls while the scan runs; stops on its result, its failure, or a request
+ * that errored, so a 404 or 500 is not asked again every few seconds.
+ *
+ * @param {{ state?: { status?: string, data?: import("src/generated/api-contracts/api.schemas").AgentScanResponseApi } } | undefined} query
+ */
 export const scanPollInterval = (query) =>
   query?.state?.status !== "error" && scanOpen(query?.state?.data)
     ? SCAN_POLL_MS
     : false;
 
+/** @param {string | null | undefined} scanId */
 export function useAgentScan(scanId) {
   return useQuery({
     queryKey: ["agents", "scan", scanId],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       unwrap(
-        (await axios.get(endpoints.agentDefinitions.scanDetail(scanId))).data,
+        (
+          await axios.get(endpoints.agentDefinitions.scanDetail(scanId), {
+            signal,
+          })
+        ).data,
       ),
     select: mapScan,
     enabled: !!scanId,
@@ -74,7 +86,7 @@ export function useStopScan() {
   const queryClient = useQueryClient();
   const stop = useMutation({
     meta: { errorHandled: true },
-    mutationFn: async (scanId) =>
+    mutationFn: async (/** @type {string} */ scanId) =>
       unwrap(
         (await axios.post(endpoints.agentDefinitions.scanStop(scanId), {}))
           .data,
@@ -83,7 +95,7 @@ export function useStopScan() {
   const stopRef = useRef(stop.mutate);
   stopRef.current = stop.mutate;
   return useCallback(
-    (scanId) => {
+    (/** @type {string | null | undefined} */ scanId) => {
       if (!scanId) return;
       const known = queryClient.getQueryData(["agents", "scan", scanId]);
       if (known && !scanOpen(known)) return;
@@ -93,6 +105,7 @@ export function useStopScan() {
   );
 }
 
+/** @param {string | null | undefined} scanId */
 export function useStopReplacedScan(scanId) {
   const stopScan = useStopScan();
   const previous = useRef(scanId);
@@ -104,20 +117,27 @@ export function useStopReplacedScan(scanId) {
   return stopScan;
 }
 
-// The connected agent a Vapi, Retell or LiveKit build would run on, with its key
-// names as references; null when there is none.
+/**
+ * The connected agent a Vapi, Retell or LiveKit build would run on, with its key
+ * names as references; null when there is none.
+ *
+ * @param {object | null | undefined} query
+ */
 export function useConnectedAgent(query) {
   return useQuery({
     queryKey: ["agents", "connected-lookup", query],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       unwrap(
         (
           await axios.get(endpoints.agentDefinitions.connected, {
             params: query,
+            signal,
           })
         ).data,
       ),
-    select: (raw) =>
+    select: (
+      /** @type {import("src/generated/api-contracts/api.schemas").ConnectedAgentResponseApi | null} */ raw,
+    ) =>
       raw?.agent_id
         ? {
             id: raw.agent_id,
@@ -134,11 +154,17 @@ export function useConnectAvailability({ enabled = true } = {}) {
   return useQuery({
     ...(!enabled && { enabled: false }),
     queryKey: ["agents", "connect", "availability"],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       unwrap(
-        (await axios.get(endpoints.agentDefinitions.connectAvailability)).data,
+        (
+          await axios.get(endpoints.agentDefinitions.connectAvailability, {
+            signal,
+          })
+        ).data,
       ),
-    select: (raw) => ({
+    select: (
+      /** @type {import("src/generated/api-contracts/api.schemas").AgentConnectAvailabilityResponseApi | null} */ raw,
+    ) => ({
       readingEnabled: raw?.reading_enabled === true,
       githubAppConfigured:
         raw?.github_app_configured === undefined
@@ -156,6 +182,7 @@ export function useConnectAvailability({ enabled = true } = {}) {
   });
 }
 
+/** @returns {import("@tanstack/react-query").UseMutationResult<import("src/generated/api-contracts/api.schemas").AgentConnectResponseApi, Error, import("src/generated/api-contracts/api.schemas").AgentConnectRequestApi>} */
 export function useConnectAgent() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -167,6 +194,10 @@ export function useConnectAgent() {
   });
 }
 
+/**
+ * @param {string | undefined} agentId
+ * @returns {import("@tanstack/react-query").UseMutationResult<import("src/generated/api-contracts/api.schemas").AgentFoundCheckResponseApi, Error, void>}
+ */
 export function useFoundCheck(agentId) {
   const queryClient = useQueryClient();
   return useMutation({

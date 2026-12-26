@@ -37,21 +37,12 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("@hookform/resolvers/zod", () => ({
   zodResolver: () => async (values) => ({ values, errors: {} }),
 }));
-vi.mock("../helper", () => ({
+vi.mock("../agentDefinitionSchema", () => ({
   createAgentDefinitionSchema: () => ({}),
   get defaultAgentDefinitionValues() {
     return mocks.formValues;
   },
   stepFields: [[], [], []],
-}));
-vi.mock("../store/createNewAgentStore", () => ({
-  useCreateNewAgentStore: () => ({
-    currentStep: 2,
-    reset: vi.fn(),
-    nextStep: vi.fn(),
-    prevStep: vi.fn(),
-    setStepValidated: vi.fn(),
-  }),
 }));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "Owner" }),
@@ -134,6 +125,7 @@ const livekitAgent = {
   livekitAgentName: "synthetic-agent",
   livekitConfigJson: JSON.stringify({ room_token: MARK, note: MARK }),
   livekitMaxConcurrency: 3,
+  _livekitCredentialsValid: true,
   ...credentialFields,
   apiKey: "",
 };
@@ -208,6 +200,18 @@ const trackedProperties = (eventName) =>
     .filter(([name]) => name === eventName)
     .map(([, properties]) => properties);
 
+function Wrapper({ children }) {
+  const [client] = React.useState(
+    () => new QueryClient({ defaultOptions: { mutations: { retry: false } } }),
+  );
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+Wrapper.propTypes = { children: PropTypes.node };
+
 describe("agent definition analytics events", () => {
   beforeEach(() => {
     mocks.posthog.capture.mockClear();
@@ -221,14 +225,15 @@ describe("agent definition analytics events", () => {
     "create sends only the declared form fields for %s",
     async (_label, values, expected) => {
       mocks.formValues = values;
-      render(
-        <MemoryRouter>
-          <CreateNewAgentDefinitionView />
-        </MemoryRouter>,
-      );
+      render(<CreateNewAgentDefinitionView />, { wrapper: Wrapper });
 
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Back" })).toBeEnabled(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
       fireEvent.click(
-        screen.getByRole("button", { name: /create agent definition/i }),
+        await screen.findByRole("button", { name: /create agent definition/i }),
       );
       await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
 
@@ -247,21 +252,11 @@ describe("agent definition analytics events", () => {
   it.each(cases)(
     "update sends only the declared form fields for %s",
     async (_label, values, expected) => {
-      const client = new QueryClient({
-        defaultOptions: { mutations: { retry: false } },
-      });
-      function Wrapper({ children }) {
-        return (
-          <QueryClientProvider client={client}>{children}</QueryClientProvider>
-        );
-      }
-      Wrapper.propTypes = { children: PropTypes.node };
       const { result } = renderHook(
         () =>
           useAgentSubmit({
             agentDefinitionId: "agent-1",
             reset: vi.fn(),
-            queryClient: { invalidateQueries: vi.fn() },
             enqueueSnackbar: vi.fn(),
             setError: vi.fn(),
             setSelectedVersion: vi.fn(),

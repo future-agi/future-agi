@@ -83,9 +83,13 @@ describe("rlAccess API client", () => {
       },
     });
 
-    const resp = await getRlAccess("11111111-2222-3333-4444-555555555555");
+    const { signal } = new AbortController();
+    const resp = await getRlAccess("11111111-2222-3333-4444-555555555555", {
+      signal,
+    });
     expect(getMock).toHaveBeenCalledWith(
       "/simulate/api/rl-access/11111111-2222-3333-4444-555555555555/",
+      { signal },
     );
     expect(resp.locked).toBe(true);
   });

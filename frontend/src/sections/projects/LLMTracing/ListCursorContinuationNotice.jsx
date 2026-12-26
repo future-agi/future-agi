@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { Box, Button, Typography } from "@mui/material";
 
-import { LIST_CURSOR_CONTINUATION_NOTICE } from "./listCursorPagination";
+import { LIST_CURSOR_CONTINUATION_NOTICE } from "src/utils/listCursorPagination";
 
 export default function ListCursorContinuationNotice({ pending, onContinue }) {
   if (!pending) return null;

@@ -1,5 +1,7 @@
 import PropTypes from "prop-types";
 import { useRef, useState } from "react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm, useWatch } from "react-hook-form";
 import {
   Box,
   Button,
@@ -16,6 +18,11 @@ import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { refusalText } from "../evals/refusalText";
 import { checkMissing, missingRequired } from "./agentVersionStatus";
+import {
+  credentialsFormSchema,
+  nameProblems,
+  newRow,
+} from "./credentialsFormSchema";
 
 const COPY = AGENT_VERSIONS_COPY.credentials;
 const MONO = "ui-monospace, Menlo, monospace";
@@ -28,13 +35,7 @@ const FIELD_SX = {
     padding: 0,
   },
 };
-const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-let nextRowKey = 0;
-const newRow = (name = "") => {
-  nextRowKey += 1;
-  return { key: nextRowKey, name, value: "" };
-};
 // What the check found missing first, then every other name the version has.
 const rowsFor = (version) =>
   [
@@ -44,26 +45,11 @@ const rowsFor = (version) =>
       ...missingRequired(version),
     ]),
   ].map((name) => newRow(name));
-
-// Each sent row's problem with its name, if any; a row with no value is not
-// sent, so its name is left alone.
-const nameErrors = (rows) => {
-  const sent = rows.filter((row) => row.value);
-  const counts = sent.reduce((acc, row) => {
-    const name = row.name.trim();
-    acc[name] = (acc[name] || 0) + 1;
-    return acc;
-  }, {});
-  return Object.fromEntries(
-    sent.map((row) => {
-      const name = row.name.trim();
-      let problem = null;
-      if (!NAME_RE.test(name)) problem = COPY.invalidName;
-      else if (counts[name] > 1) problem = COPY.duplicateName;
-      return [row.key, problem];
-    }),
-  );
-};
+// Without extras the form asks only for what the check found missing.
+const startRows = (version, extras) =>
+  extras || !checkMissing(version).length
+    ? rowsFor(version)
+    : [...new Set(checkMissing(version))].map((name) => newRow(name));
 
 const changeErrorText = (error) => {
   const text = COPY.errors[error?.error];
@@ -86,22 +72,33 @@ export default function CredentialsForm({
   const { canEdit } = useSimulationAccess();
   // Dropped from the cache on reset, so the picked File doesn't linger.
   const upload = useUploadSecretFile({ gcTime: 0 });
-  // Without extras the form asks only for what the check found missing.
-  const [rows, setRows] = useState(() =>
-    extras || !checkMissing(version).length
-      ? rowsFor(version)
-      : [...new Set(checkMissing(version))].map((name) => newRow(name)),
-  );
-  const [file, setFile] = useState(null);
-  const [formError, setFormError] = useState(null);
+  // Taken once: a refetch of the version must not touch what has been typed.
+  const [defaultValues] = useState(() => ({
+    rows: startRows(version, extras),
+    file: null,
+  }));
+  const {
+    control,
+    getValues,
+    setValue,
+    handleSubmit,
+    setError,
+    clearErrors,
+    formState: { errors },
+  } = useForm({ resolver: zodResolver(credentialsFormSchema), defaultValues });
+  const [rows, file] = useWatch({ control, name: ["rows", "file"] });
+  const formError = errors.root?.message;
   const fileInput = useRef(null);
 
   const names = version?.credentialNames || [];
-  const errors = nameErrors(rows);
+  const problems = nameProblems(rows);
   const addsName = rows.some(
     (row) => row.value && row.name.trim() && !names.includes(row.name.trim()),
   );
 
+  // The rows are one form value, not a field array: a field array keeps its own
+  // copy of them, so clearing the typed values would leave them there.
+  const setRows = (update) => setValue("rows", update(getValues("rows")));
   const setRow = (key, patch) =>
     setRows((current) =>
       current.map((row) => (row.key === key ? { ...row, ...patch } : row)),
@@ -118,40 +115,35 @@ export default function CredentialsForm({
     // The same file can be picked again after it is removed.
     event.target.value = "";
     if (!picked) return;
-    setFormError(null);
+    clearErrors("root");
     upload.mutate(
       { file: picked },
       {
         onSuccess: (result) => {
-          setFile({ secretRef: result.secret_ref, name: result.name });
+          setValue("file", {
+            secretRef: result.secret_ref,
+            name: result.name,
+          });
           upload.reset();
         },
       },
     );
   };
 
-  const submit = (event) => {
-    event.preventDefault();
-    if (change.isPending) return;
-    if (Object.values(errors).some(Boolean)) return;
-    const values = Object.fromEntries(
-      rows
-        .filter((row) => row.name.trim() && row.value)
-        .map((row) => [row.name.trim(), row.value]),
-    );
-    if (!Object.keys(values).length && !file) {
-      setFormError(COPY.nothingToSave);
+  const save = handleSubmit(({ values, files }) => {
+    if (!Object.keys(values).length && !files) {
+      setError("root", { message: COPY.nothingToSave });
       return;
     }
-    setFormError(null);
     change.mutate(
-      { values, files: file ? [file.secretRef] : undefined },
+      { values, files },
       {
         onSuccess: (data) => {
           upload.reset();
           onSaved(data);
         },
-        onError: (error) => setFormError(changeErrorText(error)),
+        onError: (error) =>
+          setError("root", { message: changeErrorText(error) }),
         onSettled: () => {
           clearValues();
           // Drop the request, values included, from the mutation's state.
@@ -159,6 +151,12 @@ export default function CredentialsForm({
         },
       },
     );
+  });
+  const submit = (event) => {
+    event.preventDefault();
+    // A name's problem already shows under its field.
+    if (change.isPending || problems.some(Boolean)) return;
+    save();
   };
 
   return (
@@ -190,8 +188,8 @@ export default function CredentialsForm({
               label={COPY.name}
               value={row.name}
               onChange={(e) => setRow(row.key, { name: e.target.value })}
-              error={Boolean(errors[row.key])}
-              helperText={errors[row.key] || undefined}
+              error={Boolean(problems[index])}
+              helperText={problems[index] || undefined}
               InputProps={{ readOnly: !extras }}
               inputProps={{
                 "aria-label": `${COPY.name} ${index + 1}`,
@@ -232,7 +230,8 @@ export default function CredentialsForm({
       </Stack>
       {extras && (
         <>
-          <Button variant="outlined"
+          <Button
+            variant="outlined"
             size="small"
             color="inherit"
             onClick={() => setRows((current) => [...current, newRow()])}
@@ -256,10 +255,11 @@ export default function CredentialsForm({
                 <Typography sx={{ typography: "s3", fontFamily: MONO }}>
                   {file.name}
                 </Typography>
-                <Button variant="outlined"
+                <Button
+                  variant="outlined"
                   size="small"
                   color="inherit"
-                  onClick={() => setFile(null)}
+                  onClick={() => setValue("file", null)}
                 >
                   {COPY.removeFile}
                 </Button>

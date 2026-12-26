@@ -11,7 +11,7 @@
  * `SIMULATION_COLUMNS` and `simulationPreviewData` live in `./evalPreview` and
  * are re-exported here so callers import one module.
  */
-import { BUILD_TONES } from "src/sections/simulate/environments/buildEnvironment/buildTones";
+import { BUILD_TONES } from "src/api/simulate-environments/_fixtures/buildTones";
 
 export { SIMULATION_COLUMNS, simulationPreviewData } from "./evalPreview";
 

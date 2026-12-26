@@ -12,7 +12,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 const mocks = vi.hoisted(() => ({ ask: vi.fn() }));
-vi.mock("../runInsightsApi", () => ({
+vi.mock("src/api/simulate-environments/runInsights", () => ({
   runInsightsKeys: { cost: (id) => ["run-insights", id, "cost"] },
   askRunReport: (...args) => mocks.ask(...args),
 }));

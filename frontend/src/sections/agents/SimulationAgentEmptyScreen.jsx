@@ -4,8 +4,7 @@ import { Box, Button, Grid, Skeleton, Typography } from "@mui/material";
 import React, { useState } from "react";
 import SvgColor from "src/components/svg-color";
 import { emptyAgentSteps } from "./helper";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { useAuthContext } from "src/auth/hooks";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import {
   Events,
   handleOnDocsClicked,
@@ -16,7 +15,7 @@ import { useNavigate } from "react-router";
 
 const SimulationAgentEmptyScreen = () => {
   const [isLoading, setIsLoading] = useState(false);
-  const { role } = useAuthContext();
+  const { canCreate } = useSimulationAccess();
   const navigate = useNavigate();
   const handleAddAgent = () => {
     trackEvent(Events.addAgentDefClicked, { [PropertyName.click]: true });
@@ -204,9 +203,7 @@ const SimulationAgentEmptyScreen = () => {
                   width="18px"
                 />
               }
-              disabled={
-                !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
-              }
+              disabled={!canCreate}
               onClick={handleAddAgent}
             >
               <Typography typography="s1" fontWeight={"fontWeightMedium"}>

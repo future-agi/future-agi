@@ -18,6 +18,8 @@ import {
   RUN_PLAN_COPY as COPY,
 } from "./readiness/readiness.constants";
 import { RUN_DIALOG_COPY } from "../workspace.constants";
+import useSearchDraft from "../scenarios/useSearchDraft";
+import { KEYS_SETTLE_MS } from "./useRunPick";
 
 type Member = {
   scenario_key: string;
@@ -221,6 +223,30 @@ function FoldedGroup({
   );
 }
 
+function ChecklistSearch({
+  query,
+  onQueryChange,
+}: {
+  query: string;
+  onQueryChange: (query: string) => void;
+}) {
+  const search = useSearchDraft(query, onQueryChange, KEYS_SETTLE_MS);
+  return (
+    <FormSearchField
+      searchQuery={search.text}
+      onChange={(event: ChangeEvent<HTMLInputElement>) =>
+        search.type(event.target.value)
+      }
+      // The server reads at most 200 characters of a search.
+      inputProps={{ "aria-label": COPY.searchScenarios, maxLength: 200 }}
+      sx={{
+        width: 168,
+        "& .MuiInputBase-input": { py: 0.5, typography: "s1" },
+      }}
+    />
+  );
+}
+
 /**
  * Which scenarios run, in the standard bulk selection: one header checkbox for the whole suite, the count that will
  * run, and search. The server searches and sends the list a page at a time; more load as it scrolls. What can't run
@@ -259,6 +285,7 @@ export default function ScenarioChecklist({
   asked?: number | null;
   // The header checkbox: the whole suite picked, some, or none.
   allState?: "all" | "some" | "none";
+  // The search the list shows; what is still being typed stays in the box.
   query?: string;
   onQueryChange: (query: string) => void;
   hasMore?: boolean;
@@ -415,18 +442,7 @@ export default function ScenarioChecklist({
               <Skeleton variant="rounded" width={140} height={12} />
             </Box>
           )}
-          <FormSearchField
-            searchQuery={query}
-            onChange={(event: ChangeEvent<HTMLInputElement>) =>
-              onQueryChange(event.target.value)
-            }
-            // The server reads at most 200 characters of a search.
-            inputProps={{ "aria-label": COPY.searchScenarios, maxLength: 200 }}
-            sx={{
-              width: 168,
-              "& .MuiInputBase-input": { py: 0.5, typography: "s1" },
-            }}
-          />
+          <ChecklistSearch query={query} onQueryChange={onQueryChange} />
         </Stack>
         <Box
           ref={listRef}

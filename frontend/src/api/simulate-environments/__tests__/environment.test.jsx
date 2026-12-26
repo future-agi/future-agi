@@ -6,8 +6,9 @@ import {
   BUILD_STATUS,
   ENV_STATUS,
   PARKED_REFETCH_MS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
-import { environmentName } from "src/pages/dashboard/harness/harnessShared";
+} from "src/api/simulate-environments/environmentStatus";
+import { environmentName } from "src/api/simulate-environments/harnessJob";
+import { resetUserStore } from "src/utils/auth/userStoreResets";
 
 vi.mock("src/api/harness/harness", () => ({ getHarnessJob: vi.fn() }));
 vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
@@ -30,9 +31,6 @@ const {
   jobRefetchInterval,
   SAVE_GRACE_MS,
 } = await import("../environment");
-const { useEnvironmentsStore, resetEnvironmentsStore } = await import(
-  "src/sections/simulate/environments/store/useEnvironmentsStore"
-);
 const { MOCK_WORLD } = await import("../_fixtures/world");
 
 // A completed harness job detail. `platform` sits at the TOP LEVEL, sibling of
@@ -140,22 +138,20 @@ const makeWrapper = () => {
   return { queryClient, Wrapper };
 };
 beforeEach(() => {
-  resetEnvironmentsStore();
   getHarnessJob.mockReset();
   getHarnessEnvironment.mockReset();
   getHarnessEnvironment.mockResolvedValue(null);
 });
 
 describe("useEnvironment resolution order", () => {
-  it("returns a client env from the store without fetching", async () => {
-    useEnvironmentsStore
-      .getState()
-      .adoptEnvironment({ id: "env-1", name: "My Build" }, Date.now());
+  it("returns the client env it is given without fetching", async () => {
+    const clientEnv = { id: "env-1", name: "My Build" };
     const { Wrapper } = makeWrapper();
 
-    const { result } = renderHook(() => useEnvironment("env-1"), {
-      wrapper: Wrapper,
-    });
+    const { result } = renderHook(
+      () => useEnvironment("env-1", { clientEnv }),
+      { wrapper: Wrapper },
+    );
 
     await waitFor(() => expect(result.current.source).toBe("client"));
     expect(result.current.env.id).toBe("env-1");
@@ -683,10 +679,18 @@ describe("useEnvironment keeps the versions current", () => {
       wrapper: Wrapper,
       initialProps: { id: "job-a" },
     });
-    await waitFor(() => expect(getHarnessJob).toHaveBeenCalledWith("job-a"));
+    await waitFor(() =>
+      expect(getHarnessJob).toHaveBeenCalledWith("job-a", {
+        signal: expect.any(AbortSignal),
+      }),
+    );
 
     rerender({ id: "job-done" });
-    await waitFor(() => expect(getHarnessJob).toHaveBeenCalledWith("job-done"));
+    await waitFor(() =>
+      expect(getHarnessJob).toHaveBeenCalledWith("job-done", {
+        signal: expect.any(AbortSignal),
+      }),
+    );
 
     expect(versionsCalls(spy)).toBe(0);
   });
@@ -854,7 +858,7 @@ describe("harnessJobQuery", () => {
       conversation,
       sequences: conversation.events?.map((one) => one.sequence),
       start: conversation.history?.events,
-      asked: getHarnessJob.mock.calls.map(([, options]) => options),
+      asked: getHarnessJob.mock.calls.map(([, options]) => options.eventsAfter),
     };
   };
 
@@ -866,7 +870,7 @@ describe("harnessJobQuery", () => {
     );
     expect(sequences).toEqual([3, 4, 5, 6]);
     expect(start).toEqual({ oldest_sequence: 3, has_older: true });
-    expect(asked).toEqual([undefined, { eventsAfter: 5 }, { eventsAfter: 6 }]);
+    expect(asked).toEqual([undefined, 5, 6]);
   });
 
   it("reads on until it has caught up, when more than a page is new", async () => {
@@ -876,7 +880,7 @@ describe("harnessJobQuery", () => {
       answer({ events: events(6, 7), events_has_newer: false }),
     );
     expect(sequences).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    expect(asked).toEqual([undefined, { eventsAfter: 2 }, { eventsAfter: 5 }]);
+    expect(asked).toEqual([undefined, 2, 5]);
   });
 
   it("starts over when events were missed, rather than leave a gap", async () => {
@@ -895,7 +899,7 @@ describe("harnessJobQuery", () => {
       answer({ conversation_id: "c2", events: events(1, 2) }),
     );
     expect(sequences).toEqual([1, 2]);
-    expect(asked).toEqual([undefined, { eventsAfter: 3 }, undefined]);
+    expect(asked).toEqual([undefined, 3, undefined]);
   });
 
   it("reads a design's chat from the start on its first read", async () => {
@@ -910,7 +914,7 @@ describe("harnessJobQuery", () => {
       design({ events: events(4, 5), events_has_newer: false }),
     );
     expect(sequences).toEqual([1, 2, 3, 4, 5]);
-    expect(asked).toEqual([undefined, { eventsAfter: 0 }, { eventsAfter: 3 }]);
+    expect(asked).toEqual([undefined, 0, 3]);
   });
 
   it("leaves a finished design's older chat unread", async () => {
@@ -923,7 +927,7 @@ describe("harnessJobQuery", () => {
       done({ events: events(4, 5), history: starts(4, true) }),
       done({ events: [], history: {} }),
     );
-    expect(asked).toEqual([undefined, { eventsAfter: 5 }]);
+    expect(asked).toEqual([undefined, 5]);
   });
 
   it("reads the job whole where the provider refuses the cursor", async () => {
@@ -1085,6 +1089,18 @@ describe("jobRefetchInterval", () => {
       0,
     );
     expect(jobRefetchInterval(idle, 1000 + SAVE_GRACE_MS)).toBe(false);
+  });
+
+  it("forgets the chats it was following once the person signs out", () => {
+    jobRefetchInterval(
+      completed({ conversation_id: "c-signed-out", state: "responding" }),
+      1000,
+    );
+    const idle = completed({ conversation_id: "c-signed-out", state: "idle" });
+    expect(jobRefetchInterval(idle, 1001)).toBeGreaterThan(0);
+
+    resetUserStore("environment-chat-grace");
+    expect(jobRefetchInterval(idle, 1001)).toBe(false);
   });
 
   it("polls slowly while the design waits for approval", () => {

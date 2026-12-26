@@ -38,7 +38,10 @@ describe("run detail reads", () => {
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
         "/simulate/api/rl-ui/env-1/attempts/",
-        { params: { run: "tr_1", page: 1, page_size: 50, result: "failed" } },
+        {
+          params: { run: "tr_1", page: 1, page_size: 50, result: "failed" },
+          signal: expect.any(AbortSignal),
+        },
       ),
     );
   });
@@ -115,11 +118,14 @@ describe("run detail reads", () => {
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(u("attempts/"), {
         params: { run: "tr_r1", page: 1, page_size: 50 },
+        signal: expect.any(AbortSignal),
       }),
     );
     renderHook(() => useAttempt(`ready:${sid}`, "s_1"), { wrapper });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith(u("attempts/s_1/")),
+      expect(axios.get).toHaveBeenCalledWith(u("attempts/s_1/"), {
+        signal: expect.any(AbortSignal),
+      }),
     );
   });
 });

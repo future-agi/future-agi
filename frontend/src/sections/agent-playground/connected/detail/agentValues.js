@@ -3,7 +3,7 @@ import {
   choiceOf,
   mergeChoices,
   normaliseChoices,
-} from "src/sections/agent-playground/connect/envChoices";
+} from "src/sections/common/agents/envChoices";
 
 // The Values tab's pending change: values to set (new or changed) and names to
 // remove, saved together as one new version.

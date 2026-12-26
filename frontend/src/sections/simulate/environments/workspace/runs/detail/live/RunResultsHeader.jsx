@@ -92,6 +92,28 @@ function formatUnfinishedSubline(summary) {
   return parts.join(" · ");
 }
 
+/**
+ * @typedef {object} RunResultsHeaderProps
+ * @property {string | null} [executionId]
+ * @property {import("src/generated/api-contracts/api.schemas").LiveRunSummaryApi | null} [run]
+ * @property {readonly import("src/generated/api-contracts/api.schemas").LiveTrialRowApi[]} [trials]
+ * @property {string | null} [envName]
+ * @property {string | null} [runLabel]
+ * @property {import("src/generated/api-contracts/api.schemas").RunCostSummaryApi | null} [cost]
+ * @property {boolean} [costLoading]
+ * @property {boolean} [costError]
+ * @property {(() => void) | null} [onBack]
+ * @property {(() => void) | null} [onOpenCost]
+ * @property {import("react").ReactNode} [shareSlot]
+ * @property {(() => void) | null} [onShare]
+ * @property {object | null} [reliability]
+ * @property {boolean} [reliabilityPending]
+ * @property {import("react").ReactNode} [reliabilitySlot]
+ * @property {import("react").ReactNode} [actions]
+ * @property {boolean} [renderCostDrawer]
+ */
+
+/** @param {RunResultsHeaderProps} props */
 export default function RunResultsHeader({
   executionId = null,
   run,
@@ -346,10 +368,7 @@ export default function RunResultsHeader({
             )}
 
             {summary.requested > 0 && (
-              <Tooltip
-                arrow
-                title={`${evaluatedLabel} · ${breakdownTooltip}`}
-              >
+              <Tooltip arrow title={`${evaluatedLabel} · ${breakdownTooltip}`}>
                 <Typography
                   component="span"
                   noWrap

@@ -49,15 +49,12 @@ const environmentEvaluationPath = (id, evalConfigId) =>
  *   agentType?: string | null,
  *   agentDefinitionId?: string | null,
  * }} [filters]
+ * @param {{ signal?: AbortSignal }} [options]
  */
-export const listHarnessEnvironments = async ({
-  page,
-  limit,
-  search,
-  status,
-  agentType,
-  agentDefinitionId,
-} = {}) => {
+export const listHarnessEnvironments = async (
+  { page, limit, search, status, agentType, agentDefinitionId } = {},
+  { signal } = {},
+) => {
   const params = {};
   if (page != null) params.page = page;
   if (limit != null) params.limit = limit;
@@ -65,7 +62,7 @@ export const listHarnessEnvironments = async ({
   if (status) params.status = status;
   if (agentType) params.agent_type = agentType;
   if (agentDefinitionId) params.agent_definition_id = agentDefinitionId;
-  return (await axios.get(environmentsPath(), { params })).data;
+  return (await axios.get(environmentsPath(), { params, signal })).data;
 };
 
 export const deleteHarnessEnvironment = async (id) =>
@@ -74,14 +71,28 @@ export const deleteHarnessEnvironment = async (id) =>
 // Detail: the full environment (overview / contract / world / scenarios /
 // evaluations / settings). Sections are null until the stage that produces them
 // finishes, so every consumer must be null-tolerant.
-export const getHarnessEnvironment = async (id) =>
-  (await axios.get(environmentPath(id))).data;
+export const getHarnessEnvironment = async (id, { signal } = {}) =>
+  (await axios.get(environmentPath(id), { signal })).data;
 
 // `picks` ({agent, environment, suite} → version id) carries only the pieces
 // the user changed; the rest run the environment's defaults. A `split` of the
 // locked version with no scenarioIds runs every scenario of that split. A
 // `rerun` ({ sourceRunId, only }) marks a re-run of that run's failed or flaky
 // scenarios; named scenarios still win over the server's pick.
+/**
+ * @param {string} id
+ * @param {string[] | null | undefined} scenarioIds
+ * @param {number} trials
+ * @param {string} idempotencyKey
+ * @param {import("./versions").VersionPicks | null} [picks]
+ * @param {string | null} [seed]
+ * @param {string | null} [split]
+ * @param {string[] | null} [excludeIds]
+ * @param {number | string | null} [maxCredits]
+ * @param {{ sourceRunId: string, only: string } | null} [rerun]
+ * @param {string | null} [personaId]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessRunSubmitResponseApi>}
+ */
 export const runHarnessEnvironment = async (
   id,
   scenarioIds,
@@ -125,6 +136,11 @@ export const runHarnessEnvironment = async (
 // §8 rename: `name` is the only editable field. The response is the full §6
 // detail body with `overview.name` updated, so callers can seed the detail
 // cache from it rather than refetching.
+/**
+ * @param {string} id
+ * @param {string} key
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").RunByIdempotencyKeyResponseApi>}
+ */
 export const getRunByIdempotencyKey = async (id, key) =>
   (
     await axios.get(environmentRunByIdempotencyKeyPath(id), {

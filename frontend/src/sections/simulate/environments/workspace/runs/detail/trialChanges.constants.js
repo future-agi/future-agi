@@ -237,9 +237,6 @@ export const ACTION_TONE = {
   warning: "warning.dark",
 };
 
-// A call's outcome while it is still under way (the server's `queued` and `in_progress`): its World state is not in yet.
-export const TRIAL_UNDER_WAY = new Set(["queued", "in_progress"]);
-
 // Records shared between a call's participants are not an actors feature: the tab shows them with actors off too.
 export const hasSharedRecords = (trialState) =>
   Boolean(trialState?.shared_records?.length);

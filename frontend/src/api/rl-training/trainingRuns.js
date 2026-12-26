@@ -20,8 +20,10 @@ export const rlTrainingUrl = (key, id, ...rest) =>
 export const RUNS_PAGE_SIZE = 10;
 
 // A decimal string, or null on a stack with no prices: null stays null ("Not priced"), never 0.
+/** @param {string | null | undefined} value */
 export const creditsFromApi = (value) => (value == null ? null : Number(value));
 
+/** @param {import("src/generated/api-contracts/api.schemas").RlUiHeldOutSummaryApi | import("src/generated/api-contracts/api.schemas").RlUiRunHeldOutItemApi | null | undefined} heldOut */
 const heldOutSummaryFromApi = (heldOut) =>
   heldOut
     ? {
@@ -36,6 +38,7 @@ const heldOutSummaryFromApi = (heldOut) =>
     : null;
 
 // One lock as a screen names it (rl_ui_runs.lock_ref).
+/** @param {import("src/generated/api-contracts/api.schemas").RlUiLockRefApi | null | undefined} lock */
 export const lockRefFromApi = (lock) =>
   lock
     ? {
@@ -46,6 +49,7 @@ export const lockRefFromApi = (lock) =>
       }
     : null;
 
+/** @param {Partial<Pick<import("src/generated/api-contracts/api.schemas").RlUiRunRowApi, "run_ref" | "kind" | "trains" | "name" | "state" | "lock">>} row */
 const runBaseFromApi = (row) => ({
   id: row.run_ref,
   // labelled | hosted | untagged
@@ -58,6 +62,7 @@ const runBaseFromApi = (row) => ({
   lock: lockRefFromApi(row.lock),
 });
 
+/** @param {import("src/generated/api-contracts/api.schemas").RlUiRunRowApi | null | undefined} row */
 export const runFromApi = (row) =>
   row
     ? {
@@ -83,6 +88,7 @@ export const runFromApi = (row) =>
 
 // The untagged bucket is a row of its own (kind "untagged"), counted in count and first on
 // page 1; run counts on screen use namedCount, the named runs only.
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiRunListApi>} [data] */
 export const runsFromApi = (data = {}) => ({
   count: data.count ?? 0,
   namedCount: data.named_count ?? 0,
@@ -90,6 +96,7 @@ export const runsFromApi = (data = {}) => ({
   results: (data.results ?? []).map(runFromApi),
 });
 
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiRunDetailApi>} [data] */
 export const runDetailFromApi = (data = {}) => ({
   ...runBaseFromApi(data),
   attempts: data.tiles?.attempts ?? null,
@@ -107,6 +114,7 @@ export const runDetailFromApi = (data = {}) => ({
 });
 
 // Baseline is the first run sent, the target the last; headline and counts compare those two.
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiCompareApi>} [data] */
 export const compareFromApi = (data = {}) => {
   const runs = (data.runs ?? []).map((run) => ({
     id: run.run_ref,
@@ -150,7 +158,18 @@ export const compareFromApi = (data = {}) => {
 // workspace/runs/ (rl_ui_runs.list_workspace_runs) sends one row per run, newest first
 // across environments and ready releases, plus a row with run null for an environment with
 // none. The page's rows are grouped by target here, in the order each first shows.
+/** @param {Partial<import("src/generated/api-contracts/api.schemas").RlUiWorkspaceRunListApi>} [data] */
 export const workspaceRunsFromApi = (data = {}) => {
+  /**
+   * @type {Map<string, {
+   *   environmentId: string | null,
+   *   suiteReleaseId: string | null,
+   *   isReady: boolean,
+   *   environmentName: string,
+   *   lock: ReturnType<typeof lockRefFromApi>,
+   *   runs: ReturnType<typeof runFromApi>[],
+   * }>}
+   */
   const groups = new Map();
   (data.results ?? []).forEach((row) => {
     const isReady = Boolean(row.suite_release_id) && !row.environment_id;
@@ -179,6 +198,17 @@ const NO_RUNS = { count: 0, named_count: 0, results: [] };
 // runs stay with those locks. With no active lock there are none, so nothing is read.
 // lockId reads one given lock's runs instead (an earlier lock's). keepPage keeps the page
 // on screen while another page or size of the same lock loads (isPlaceholderData).
+/**
+ * @param {string | undefined} envId
+ * @param {{
+ *   page?: number,
+ *   pageSize?: number,
+ *   enabled?: boolean,
+ *   refetchInterval?: import("@tanstack/react-query").UseQueryOptions<import("src/generated/api-contracts/api.schemas").RlUiRunListApi>["refetchInterval"],
+ *   lockId?: string,
+ *   keepPage?: boolean,
+ * }} [options]
+ */
 export const useTrainingRuns = (
   envId,
   {
@@ -206,11 +236,12 @@ export const useTrainingRuns = (
   const lock = isReady ? "" : lockId ?? activeLock;
   return useQuery({
     queryKey: rlTrainingKeys.runs(envId, page, lock, pageSize),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       lock === null
         ? NO_RUNS
         : (
             await axios.get(rlTrainingUrl("runs", envId), {
+              signal,
               params: {
                 page,
                 page_size: pageSize,
@@ -233,16 +264,29 @@ export const useTrainingRuns = (
   });
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} runRef
+ * @param {{ enabled?: boolean }} [options]
+ */
 export const useTrainingRun = (envId, runRef, { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.run(envId, runRef),
-    queryFn: async () =>
-      (await axios.get(rlTrainingUrl("run", envId, runRef))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(rlTrainingUrl("run", envId, runRef), { signal })).data,
     select: runDetailFromApi,
     enabled: Boolean(envId && runRef) && enabled,
     meta: { errorHandled: true },
   });
 
+/**
+ * @param {{
+ *   page?: number,
+ *   pageSize?: number,
+ *   enabled?: boolean,
+ *   refetchInterval?: import("@tanstack/react-query").UseQueryOptions<import("src/generated/api-contracts/api.schemas").RlUiWorkspaceRunListApi>["refetchInterval"],
+ * }} [options]
+ */
 export const useWorkspaceRuns = ({
   page = 1,
   pageSize,
@@ -251,9 +295,10 @@ export const useWorkspaceRuns = ({
 } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.workspaceRuns(page, pageSize),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get(endpoints.rlTraining.workspaceRuns, {
+          signal,
           params: { page, page_size: pageSize },
         })
       ).data,
@@ -266,12 +311,18 @@ export const useWorkspaceRuns = ({
   });
 
 // refs in order: the first is the baseline, the last the run it is measured against.
+/**
+ * @param {string | null | undefined} envId
+ * @param {string[]} [refs]
+ * @param {{ enabled?: boolean }} [options]
+ */
 export const useCompare = (envId, refs = [], { enabled = true } = {}) =>
   useQuery({
     queryKey: rlTrainingKeys.compare(envId, refs),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get(rlTrainingUrl("compare", envId), {
+          signal,
           params: { runs: refs.join(",") },
         })
       ).data,

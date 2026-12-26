@@ -50,7 +50,6 @@ vi.mock(
 );
 
 const { default: axios } = await import("src/utils/axios");
-const { useAgentDetailsStore } = await import("../store/agentDetailsStore");
 const { concurrencyFieldProps } = await import("../constants");
 const { default: AgentVoiceForm } = await import(
   "../CreateNewAgent/AgentConfigurationStep/AgentVoiceForm"
@@ -119,17 +118,12 @@ function CreateRetellForm() {
 const MOUNTS = [
   {
     name: "the Current Configuration page",
-    mount: () => {
-      useAgentDetailsStore.setState({
-        agentDetails: RETELL_AGENT,
-        selectedVersion: "v1",
-      });
+    mount: () =>
       render(
         <Providers>
-          <AgentConfigurationView />
+          <AgentConfigurationView agentDetails={RETELL_AGENT} />
         </Providers>,
-      );
-    },
+      ),
   },
   {
     name: "the Create Agent voice step",

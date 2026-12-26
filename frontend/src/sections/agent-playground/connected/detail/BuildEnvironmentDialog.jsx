@@ -57,7 +57,7 @@ import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/fo
 import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
 import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
-import { AGENT_PROMPT_MAX_CHARS } from "src/sections/agents/constants";
+import { AGENT_PROMPT_MAX_CHARS } from "src/api/agents/agentConstants";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
@@ -78,7 +78,7 @@ import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import {
   missingChoiceText,
   normaliseChoices,
-} from "src/sections/agent-playground/connect/envChoices";
+} from "src/sections/common/agents/envChoices";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const DEFAULT_PARALLELISM = 1;

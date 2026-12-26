@@ -170,7 +170,6 @@ describe("saving the Vapi public key", () => {
         useAgentSubmit({
           agentDefinitionId: "agent-1",
           reset,
-          queryClient: { invalidateQueries: vi.fn() },
           enqueueSnackbar: vi.fn(),
           setError: vi.fn(),
           setSelectedVersion: vi.fn(),

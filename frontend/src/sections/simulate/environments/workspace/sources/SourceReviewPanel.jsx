@@ -1028,6 +1028,43 @@ SourceReviewEditor.propTypes = {
   suppressedFailureDiagnostics: PropTypes.arrayOf(PropTypes.object),
 };
 
+/**
+ * @typedef {object} SourceReviewApproval
+ * @property {string} reviewId
+ * @property {string} state
+ * @property {boolean} canAccept
+ * @property {boolean} accepting
+ * @property {boolean} applying
+ * @property {boolean} cancelling
+ * @property {boolean} pending
+ * @property {boolean} stale
+ */
+
+/**
+ * @typedef {object} SourceReviewPanelProps
+ * @property {string} reviewId
+ * @property {string} ownerId
+ * @property {{ environment_version_id?: string | null, draft?: { id?: string, revision?: number } | null }} [environmentBasis]
+ * @property {string[]} [readingNames]
+ * @property {boolean} [compact]
+ * @property {string} [defaultPersonalDataMode]
+ * @property {string} acceptLabel
+ * @property {boolean} [canEdit]
+ * @property {(review: object, request: object) => void} [onAccepted]
+ * @property {() => void} [onCancelled]
+ * @property {() => void} [onDismiss]
+ * @property {Element | null} [actionsEl]
+ * @property {boolean} [inlineActions]
+ * @property {() => void} [onShown]
+ * @property {(acceptable: object | null) => void} [onAcceptable]
+ * @property {(approval: SourceReviewApproval | null) => void} [onApprovalStateChange]
+ * @property {boolean} [serverApplying]
+ * @property {boolean} [suppressAcceptanceError]
+ * @property {object[]} [suppressedFailureDiagnostics]
+ * @property {(byButton: boolean, revision: number) => void} [onApplying]
+ */
+
+/** @param {SourceReviewPanelProps} props */
 export default function SourceReviewPanel({
   reviewId,
   ownerId,
@@ -1063,7 +1100,9 @@ export default function SourceReviewPanel({
           {query.error?.message || "The source review could not be opened."}
         </Alert>
         <Box>
-          <Button variant="outlined" onClick={query.refetch}>Retry</Button>
+          <Button variant="outlined" onClick={query.refetch}>
+            Retry
+          </Button>
           {onDismiss && <Button onClick={onDismiss}>Close</Button>}
         </Box>
       </Stack>

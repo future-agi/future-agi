@@ -161,8 +161,10 @@ describe("Issue epoch strip never upsells coding agent on paid Epochs (A14)", ()
 describe("IssueEpochStrip Viewer locks", () => {
   it("disables Stop with viewer.stop copy when measuring and sends no stop request", async () => {
     vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
       canEdit: false,
       canRun: false,
+      canUnlockVersion: false,
     });
     issue.epoch = null;
     issue.phase = "measuring";
@@ -177,16 +179,20 @@ describe("IssueEpochStrip Viewer locks", () => {
       expect(issue.stopMutate).not.toHaveBeenCalled();
     } finally {
       vi.mocked(useSimulationAccess).mockReturnValue({
+        canCreate: true,
         canEdit: true,
         canRun: true,
+        canUnlockVersion: true,
       });
     }
   });
 
   it("disables Run Epoch again for a Viewer on a failed retryable epoch", () => {
     vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
       canEdit: false,
       canRun: false,
+      canUnlockVersion: false,
     });
     issue.epoch = structuredClone(fixtureFixRun("fix-failed"));
     issue.phase = "launched";
@@ -196,8 +202,10 @@ describe("IssueEpochStrip Viewer locks", () => {
       expect(againBtn).toBeDisabled();
     } finally {
       vi.mocked(useSimulationAccess).mockReturnValue({
+        canCreate: true,
         canEdit: true,
         canRun: true,
+        canUnlockVersion: true,
       });
     }
   });

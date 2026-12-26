@@ -12,7 +12,7 @@ import {
   ReviewDecisionSchema,
 } from "./draftReview.contract";
 import { environmentVersionsKey } from "./versions";
-import { designReviewOf, isDesignEnvId } from "./designEnvironment";
+import { isDesignEnvId, readDesignAnswers } from "./designDrafts";
 
 const CHECK_CONTRACT = import.meta.env.DEV || import.meta.env.MODE === "test";
 
@@ -38,7 +38,7 @@ export function useDraftReview(envId, { enabled = true } = {}) {
     queryKey: draftReviewKey(envId),
     queryFn: async () => {
       const review = isDesignEnvId(envId)
-        ? designReviewOf(envId)
+        ? readDesignAnswers(queryClient, envId).review
         : freshSampleReview(queryClient.getQueryData(draftReviewKey(envId)));
       if (CHECK_CONTRACT) DraftReviewSchema.parse(review);
       return review;

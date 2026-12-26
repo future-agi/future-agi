@@ -9,25 +9,26 @@ import { rlTrainingKeys } from "./keys";
  * What one environment shows for RL training: its active lock, the trainer key that
  * reaches it and the attempts on it.
  *
- * @typedef {{ id: string, label: string, lockedAt: string | null,
+ * @typedef {{ id: string, label?: string | null, lockedAt: string | null,
  *   stale: boolean, changedAt: string | null,
  *   trainTasks: number, testTasks: number,
- *   servedToTrainers: boolean, envName: string | null, modelEnvName: string,
- *   baseUrl: string, rewardVersion: string }} RlLock
- * @typedef {{ kind: string, runId: string | null, episodeId: string | null,
- *   sessionId: string | null, task: string | null, split: "train" | "test",
- *   release: object | null, rewardVersion: string | null, status: string,
+ *   servedToTrainers: boolean, envName: string | null, modelEnvName?: string | null,
+ *   baseUrl: string, rewardVersion?: string | null }} RlLock
+ * @typedef {{ kind?: string, runId: string | null, episodeId: string | null,
+ *   sessionId: string | null, task: string | null, split?: string,
+ *   release: object | null, rewardVersion: string | null, status?: string | null,
  *   ended: string | null, reward: number | null, scored: boolean,
  *   grading: object | null,
  *   cancelReason: string | null, openedAt: string | null,
  *   finishedAt: string | null, endedAt: string | null }} RlSession
  * @typedef {{ maskedApiKey: string, scope: "environment" | "workspace",
  *   createdAt: string | null }} RlTrainerKey
- * @typedef {{ environmentId: string, locked: boolean, lock: RlLock | null,
+ * @typedef {{ environmentId?: string, locked: boolean, lock: RlLock | null,
  *   rlAvailable: boolean | null, unavailableReason: string | null,
  *   trainerKey: RlTrainerKey | null, sessions: RlSession[] }} RlAccess
  */
 
+/** @param {import("src/generated/api-contracts/api.schemas").RlAccessLockApi | null | undefined} lock */
 const lockFromApi = (lock) =>
   lock && {
     id: lock.id,
@@ -46,6 +47,7 @@ const lockFromApi = (lock) =>
     rewardVersion: lock.reward_version,
   };
 
+/** @param {import("src/generated/api-contracts/api.schemas").RlAccessSessionApi} row */
 const sessionFromApi = (row) => ({
   kind: row.kind,
   runId: row.run_id ?? null,
@@ -67,6 +69,7 @@ const sessionFromApi = (row) => ({
 });
 
 // rl_sessions.trainer_key_of: the key a trainer can use here, masked in api_key; null offers to make one.
+/** @param {import("src/generated/api-contracts/api.schemas").RlAccessTrainerKeyApi | null | undefined} key */
 const trainerKeyFromApi = (key) =>
   key
     ? {
@@ -76,7 +79,10 @@ const trainerKeyFromApi = (key) =>
       }
     : null;
 
-/** @returns {RlAccess} */
+/**
+ * @param {Partial<import("src/api/simulate-environments/rlAccess").RlAccessResponse>} [data]
+ * @returns {RlAccess}
+ */
 export const accessFromApi = (data = {}) => ({
   environmentId: data.environment_id,
   locked: Boolean(data.locked),
@@ -117,13 +123,20 @@ export const readyAccessFromApi = (data = {}) => ({
 // One reader for the route, shared with the Run from code drawer.
 export { getReadyRlAccess, getRlAccess };
 
+/**
+ * @param {string | undefined} envId
+ * @param {{
+ *   enabled?: boolean,
+ *   refetchInterval?: import("@tanstack/react-query").UseQueryOptions<import("src/api/simulate-environments/rlAccess").RlAccessResponse>["refetchInterval"],
+ * }} [options]
+ */
 export const useRlAccess = (
   envId,
   { enabled = true, refetchInterval = false } = {},
 ) =>
   useQuery({
     queryKey: rlTrainingKeys.access(envId),
-    queryFn: () => getRlAccess(envId),
+    queryFn: ({ signal }) => getRlAccess(envId, { signal }),
     select: accessFromApi,
     enabled: Boolean(envId) && enabled,
     refetchInterval,

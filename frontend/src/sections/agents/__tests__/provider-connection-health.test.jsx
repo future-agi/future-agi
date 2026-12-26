@@ -46,7 +46,6 @@ vi.mock("src/utils/Mixpanel", async (importOriginal) => {
 const { default: axios, endpoints } = await import("src/utils/axios");
 const { enqueueSnackbar } = await import("notistack");
 const { handleError } = await import("src/utils/queryErrorHandler");
-const { useAgentDetailsStore } = await import("../store/agentDetailsStore");
 const { default: AgentConfigurationView } = await import(
   "../AgentConfiguration/AgentConfigurationView"
 );
@@ -126,17 +125,15 @@ function serve({ health, providerId = "prov-1", enabled = true, gone }) {
   });
 }
 
-const mount = () => {
-  useAgentDetailsStore.setState({
-    agentDetails: RETELL_NO_KEY,
-    selectedVersion: "v1",
-  });
-  return render(
+const mount = () =>
+  render(
     <Providers>
-      <AgentConfigurationView />
+      <AgentConfigurationView agentDetails={RETELL_NO_KEY} />
     </Providers>,
   );
-};
+
+const readOf = (url) => [url, { signal: expect.any(AbortSignal) }];
+const urlsRead = () => axios.get.mock.calls.map(([url]) => url);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -150,7 +147,7 @@ describe("provider connection health on the agent page", () => {
     const alert = await screen.findByTestId("provider-health");
     expect(alert).toHaveTextContent("Can't import calls: API key missing.");
     expect(alert).toHaveTextContent("Next try at");
-    expect(axios.get).toHaveBeenCalledWith(PROVIDER_URL);
+    expect(axios.get).toHaveBeenCalledWith(...readOf(PROVIDER_URL));
   });
 
   it("shows nothing once the connection is healthy again", async () => {
@@ -166,7 +163,9 @@ describe("provider connection health on the agent page", () => {
     mount();
 
     await screen.findByText("Enable Observability");
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(PROVIDER_URL));
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(...readOf(PROVIDER_URL)),
+    );
     expect(screen.queryByTestId("provider-health")).not.toBeInTheDocument();
   });
 
@@ -176,8 +175,10 @@ describe("provider connection health on the agent page", () => {
     mount();
 
     await screen.findByText("Enable Observability");
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(AGENT_URL));
-    expect(axios.get).not.toHaveBeenCalledWith(PROVIDER_URL);
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(...readOf(AGENT_URL)),
+    );
+    expect(urlsRead()).not.toContain(PROVIDER_URL);
     expect(screen.queryByTestId("provider-health")).not.toBeInTheDocument();
   });
 
@@ -186,7 +187,9 @@ describe("provider connection health on the agent page", () => {
     mount();
 
     await screen.findByText("Enable Observability");
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(PROVIDER_URL));
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(...readOf(PROVIDER_URL)),
+    );
     expect(screen.queryByTestId("provider-health")).not.toBeInTheDocument();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
@@ -196,8 +199,10 @@ describe("provider connection health on the agent page", () => {
     mount();
 
     await screen.findByText("Enable Observability");
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(AGENT_URL));
-    expect(axios.get).not.toHaveBeenCalledWith(PROVIDER_URL);
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(...readOf(AGENT_URL)),
+    );
+    expect(urlsRead()).not.toContain(PROVIDER_URL);
     expect(screen.queryByTestId("provider-health")).not.toBeInTheDocument();
   });
 });

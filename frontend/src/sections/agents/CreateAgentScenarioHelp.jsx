@@ -145,7 +145,7 @@ export default function CreateAgentScenarioHelp({ open, onClose }) {
             Use your agent definition to create scenarios and run tests
           </Typography>
         </Stack>
-        <IconButton onClick={onClose}>
+        <IconButton aria-label="Close" onClick={onClose}>
           <SvgColor
             src="/assets/icons/ic_close.svg"
             color="text.primary"

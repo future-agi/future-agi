@@ -25,6 +25,7 @@ import {
   isNotFound,
   useEnvironmentFixRuns,
   useFixLaunchOptions,
+  useLaunchFix,
 } from "src/api/simulate-environments/fixRuns";
 import { isOutsideAttempt } from "src/api/simulate-environments/codingAgent";
 import { useVerifyOptions } from "src/api/simulate-environments/verifyChange";
@@ -57,7 +58,7 @@ import {
   originOf,
   winnerOf,
 } from "./fixRunView";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
+import { BUILD_TONES } from "src/api/simulate-environments/_fixtures/buildTones";
 
 const ROW_HEIGHT = 44;
 const HEADER_HEIGHT = 40;
@@ -311,8 +312,10 @@ function EnvRunEpochDrawer({ envId, onClose }) {
     (selectedRunId && baselineRuns.some((r) => r.id === selectedRunId)
       ? selectedRunId
       : baselineRuns[0]?.id) ?? null;
-  const launch = useFixLaunchOptions(activeRunId);
-  const setupReady = Boolean(activeRunId) && (launch.options || launch.error);
+  const setup = useFixLaunchOptions(activeRunId);
+  const setupReady = Boolean(activeRunId) && (setup.options || setup.error);
+  // Held here: picking another run swaps the form out, and the epoch it started still has to open.
+  const launch = useLaunchFix(envId);
   const runPicker =
     baselineRuns.length > 0 ? (
       <TextField
@@ -353,6 +356,7 @@ function EnvRunEpochDrawer({ envId, onClose }) {
           envId={envId}
           sourceRunId={activeRunId}
           lead={runPicker}
+          launch={launch}
           onClose={onClose}
         />
       ) : (

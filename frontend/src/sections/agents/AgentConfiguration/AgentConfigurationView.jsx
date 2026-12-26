@@ -1,23 +1,22 @@
-import React, { useState } from "react";
+import PropTypes from "prop-types";
+import React from "react";
 import { Alert, Box, Button, Divider, Link, Typography } from "@mui/material";
 import EditAgentDetails from "./EditAgentDetails";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
 import { useAgentConfigForm, useAgentSubmit } from "../useAgentConfigForm";
-import { useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
-import { createAgentDefinitionSchema } from "../helper";
+import { createAgentDefinitionSchema } from "../agentDefinitionSchema";
 import { useSnackbar } from "notistack";
 import { LoadingButton } from "@mui/lab";
-import { useAgentDetailsStore } from "../store/agentDetailsStore";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 // import SaveNewAgentVersionModal from "./SaveNewAgentVersionModal";
 
-const AgentConfigurationView = () => {
+const AgentConfigurationView = ({ agentDetails, onVersionChange }) => {
   const { agentDefinitionId } = useParams();
-  const { agentDetails, setSelectedVersion } = useAgentDetailsStore();
   const { enqueueSnackbar } = useSnackbar();
-  const queryClient = useQueryClient();
   const agentKind = agentDetails?.agent_kind;
+  const { canEdit } = useSimulationAccess();
   // const [open, setOpen] = useState(false);
   const {
     control,
@@ -35,19 +34,15 @@ const AgentConfigurationView = () => {
   );
 
   const { errors, isSubmitting, isDirty } = formState;
-  const [error, setError] = useState("");
 
-  const { onSubmit } = useAgentSubmit({
+  const { onSubmit, error, clearError } = useAgentSubmit({
     agentDefinitionId,
     agentKind,
     reset,
-    queryClient,
     enqueueSnackbar,
-    setError,
     setFieldError,
     setValue,
-    onClose: null,
-    setSelectedVersion,
+    setSelectedVersion: onVersionChange,
   });
 
   return (
@@ -118,7 +113,15 @@ const AgentConfigurationView = () => {
             {/* Right side buttons */}
             {isDirty && (
               <Box display="flex" gap={1}>
-                <Button variant="outlined" size="small" onClick={() => reset()}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    reset();
+                    clearError();
+                  }}
+                >
                   Cancel
                 </Button>
                 <LoadingButton
@@ -128,6 +131,7 @@ const AgentConfigurationView = () => {
                   onClick={handleSubmit(onSubmit)}
                   // onClick={() => setOpen(true)}
                   loading={isSubmitting}
+                  disabled={!canEdit}
                   // disabled={!isValid}
                 >
                   Save
@@ -183,6 +187,11 @@ const AgentConfigurationView = () => {
       /> */}
     </Box>
   );
+};
+
+AgentConfigurationView.propTypes = {
+  agentDetails: PropTypes.object,
+  onVersionChange: PropTypes.func,
 };
 
 export default AgentConfigurationView;

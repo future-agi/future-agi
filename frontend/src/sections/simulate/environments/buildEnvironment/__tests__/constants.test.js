@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 
-import { ORIGIN_KINDS, ORIGIN_ID } from "../provenance.constants";
+import { ORIGIN_KINDS } from "../provenance.constants";
+import { ORIGIN_ID } from "src/api/simulate-environments/originIds";
 import {
   BUILD_PIPELINE,
   PIPELINE_PHASE,

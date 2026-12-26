@@ -4,17 +4,17 @@ import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
 } from "src/api/harness/publicBenchmarks.adapters";
-import { environmentName } from "src/pages/dashboard/harness/harnessShared";
+import { environmentName } from "src/api/simulate-environments/harnessJob";
 import {
   SOURCE_LED_STAGES,
   buildStatusFor,
   envStatusFor,
-} from "src/sections/simulate/environments/helpers/harnessJobToRow";
+} from "src/api/simulate-environments/harnessJobToRow";
 import {
   AWAITING_USER_INPUT_STAGE,
   BUILD_STATUS,
   ENV_STATUS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
+} from "src/api/simulate-environments/environmentStatus";
 
 /**
  * §6 environment-detail adapter.

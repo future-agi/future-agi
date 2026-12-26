@@ -14,26 +14,6 @@ import { refusalText } from "../evals/refusalText";
 import { isReadyToShip, isShipped, winnerOf } from "./fixRunView";
 import { scenarioOutcomes } from "./scenarioOutcomes";
 
-interface AmendPayload {
-  rework: boolean;
-  changes: Array<{
-    op: "set_field";
-    scenarios: string[];
-    field: "must_pass";
-    value: boolean;
-  }>;
-}
-
-interface AmendReceipt {
-  scenario?: string;
-  outcome?: string;
-  why?: string;
-}
-
-interface AmendResponse {
-  receipts?: AmendReceipt[];
-}
-
 interface ScenarioOutcomeRow {
   key: string;
   outcome: string;
@@ -84,9 +64,6 @@ function KeepAsMustPassBarContent({
 }: KeepAsMustPassBarContentProps) {
   const [kept, setKept] = useState(false);
   const amend = useAmendScenarios(fix.environment_id);
-  const mutateAmend = amend.mutateAsync as unknown as (
-    payload: AmendPayload,
-  ) => Promise<AmendResponse | undefined>;
   const { before, after, isLoading, isError } = useFixScenarioRows(
     fix,
     winner.id,
@@ -109,7 +86,7 @@ function KeepAsMustPassBarContent({
 
   const handleKeep = async () => {
     try {
-      const data = await mutateAmend({
+      const data = await amend.mutateAsync({
         rework: false,
         changes: [
           {

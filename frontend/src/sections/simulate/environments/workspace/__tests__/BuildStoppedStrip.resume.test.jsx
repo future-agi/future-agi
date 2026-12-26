@@ -122,16 +122,10 @@ describe("buildSteps multi-stage resume and code-issue helpers", () => {
   it("distinguishes awaiting_user_input from design approval parked state", () => {
     const step = stepOfStage("validating_environment");
     expect(
-      stopCase(
-        { state: "parked", stage: "awaiting_user_input" },
-        step,
-      ),
+      stopCase({ state: "parked", stage: "awaiting_user_input" }, step),
     ).toBe("needsInput");
     expect(
-      stopCase(
-        { state: "parked", stage: "awaiting_approval" },
-        step,
-      ),
+      stopCase({ state: "parked", stage: "awaiting_approval" }, step),
     ).not.toBe("needsInput");
     expect(
       stoppedStep({ state: "parked", stage: "awaiting_approval" }),
@@ -155,6 +149,59 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     mockResumeMutate.mockReset();
     mockUploadMutate.mockReset();
     mockSnackbar.mockReset();
+  });
+
+  it("says which required input is missing and moves to it", async () => {
+    renderWithQuery(
+      <BuildStoppedStrip
+        envId="env-123"
+        status={{
+          state: "parked",
+          stage: "awaiting_user_input",
+          retry_from: "validation",
+          input_request: {
+            resume_stage: "validation",
+            summary: "Provide the missing values.",
+            fields: [
+              {
+                key: "TENANT_REGION",
+                kind: "env_var",
+                label: "Tenant region",
+                required: true,
+              },
+              {
+                key: "PLAN",
+                kind: "choice",
+                label: "Plan",
+                required: true,
+                options: [
+                  { value: "basic", label: "Basic" },
+                  { value: "pro", label: "Pro" },
+                ],
+              },
+            ],
+          },
+        }}
+        step={stepOfStage("validating_environment")}
+        readsAgent
+      />,
+    );
+    const region = screen.getByTestId("missing-input-field-TENANT_REGION");
+    const resume = screen.getByRole("button", {
+      name: /Validate & resume from validation/i,
+    });
+
+    fireEvent.click(resume);
+    expect(region).toBeInvalid();
+    expect(mockResumeMutate).not.toHaveBeenCalled();
+
+    fireEvent.change(region, { target: { value: "us-east" } });
+    fireEvent.click(resume);
+    expect(await screen.findByText("Plan is required.")).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: "Basic" })).toHaveFocus(),
+    );
+    expect(mockResumeMutate).not.toHaveBeenCalled();
   });
 
   it("renders inline missing-input form, submits to resume, and surfaces 422 field errors", async () => {
@@ -227,7 +274,9 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     });
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Validate & resume from validation/i }),
+      screen.getByRole("button", {
+        name: /Validate & resume from validation/i,
+      }),
     );
 
     await waitFor(() => {
@@ -279,7 +328,8 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
       opts.onError({
         statusCode: 422,
         error: "build_input_invalid",
-        message: "One or more credentials or connection settings failed validation.",
+        message:
+          "One or more credentials or connection settings failed validation.",
         retryable: false,
         field_errors: {
           OPENAI_API_KEY: "API key format is invalid.",
@@ -309,7 +359,9 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
       target: { value: "sk-invalid" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: /Validate & resume from validation/i }),
+      screen.getByRole("button", {
+        name: /Validate & resume from validation/i,
+      }),
     );
 
     const alert = await screen.findByRole("alert");
@@ -370,7 +422,9 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
       target: { value: "sk-valid-looking" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: /Validate & resume from validation/i }),
+      screen.getByRole("button", {
+        name: /Validate & resume from validation/i,
+      }),
     );
 
     const alert = await screen.findByRole("alert");
@@ -432,7 +486,9 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
       target: { value: "bad" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: /Validate & resume from validation/i }),
+      screen.getByRole("button", {
+        name: /Validate & resume from validation/i,
+      }),
     );
 
     const alert = await screen.findByRole("alert");
@@ -461,9 +517,10 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
       failure_summary: {
         owner: "agent_code",
         title: "Your agent crashed during startup",
-        message: "Your agent code is missing a Python dependency or has a broken import.",
+        message:
+          "Your agent code is missing a Python dependency or has a broken import.",
         evidence_excerpt:
-          'File "agent/app.py", line 14\nModuleNotFoundError: No module named \'stripe\'',
+          "File \"agent/app.py\", line 14\nModuleNotFoundError: No module named 'stripe'",
         action_hint:
           "Check your agent's startup code and dependencies, push a fix, then rebuild.",
       },
@@ -483,9 +540,7 @@ describe("BuildStoppedStrip missing-input recovery and code-issue display", () =
     expect(
       screen.getByText(/ModuleNotFoundError: No module named 'stripe'/),
     ).toBeTruthy();
-    expect(
-      screen.getByText(/push a fix, then rebuild/i),
-    ).toBeTruthy();
+    expect(screen.getByText(/push a fix, then rebuild/i)).toBeTruthy();
     expect(
       screen.getByRole("button", { name: /Resume from scenarios/i }),
     ).toBeTruthy();

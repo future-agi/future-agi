@@ -18,7 +18,8 @@ const scenariosPath = (id) =>
 const amendScenariosPath = (id) =>
   apiPath("/simulate/api/harness-jobs/{id}/scenarios/amend/", { id });
 
-export const listHarnessJobs = async () => (await axios.get(jobsPath())).data;
+export const listHarnessJobs = async ({ signal } = {}) =>
+  (await axios.get(jobsPath(), { signal })).data;
 
 // `crypto.randomUUID` is not available in every browser/webview context (browsers
 // offer it only in secure contexts, so not on a self-hosted install served over
@@ -78,16 +79,20 @@ export const uploadHarnessSecretFile = async (formData) =>
       timeout: 60000,
     })
   ).data;
-// `eventsAfter` limits the builder chat's events to the newer ones, oldest first
-// and a page at a time; without it the newest ones come.
-export const getHarnessJob = async (id, { eventsAfter } = {}) =>
+/**
+ * `eventsAfter` limits the builder chat's events to the newer ones, oldest first
+ * and a page at a time; without it the newest ones come.
+ * @param {string} id
+ * @param {{ eventsAfter?: number, signal?: AbortSignal }} [options]
+ */
+export const getHarnessJob = async (id, { eventsAfter, signal } = {}) =>
   (
-    await axios.get(
-      jobPath(id),
-      eventsAfter !== undefined
-        ? { params: { events_after: eventsAfter } }
-        : {},
-    )
+    await axios.get(jobPath(id), {
+      signal,
+      ...(eventsAfter !== undefined && {
+        params: { events_after: eventsAfter },
+      }),
+    })
   ).data;
 // The contract marks this endpoint runtimeRequestValidation: true against
 // HarnessJobAction, so it must be sent an object. Posting no body at all makes the

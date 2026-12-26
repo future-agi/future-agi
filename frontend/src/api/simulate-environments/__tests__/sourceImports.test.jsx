@@ -38,6 +38,7 @@ describe("Environment source API", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/sources/",
+      { signal: expect.any(AbortSignal) },
     );
   });
 

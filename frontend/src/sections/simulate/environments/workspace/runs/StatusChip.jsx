@@ -6,7 +6,7 @@ import {
   LIVE_STATUSES,
   PULSING_DOT_CLASS,
 } from "./runs.constants";
-import { STOP_CHIP_STATUSES } from "./runStop";
+import { STOP_CHIP_STATUSES } from "src/api/simulate-environments/runLifecycle";
 
 // Statuses this area uses that the shared status map doesn't name yet.
 const ROLE_FALLBACK = {

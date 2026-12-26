@@ -8,7 +8,7 @@
 // only because MOCK_WORLD derives its tool set from it; the failing-check
 // questions/section-issues that lived alongside it are gone — the source panels
 // now render the real preflight `checks[]` inline.
-import { ORIGIN_ID } from "src/sections/simulate/environments/buildEnvironment/provenance.constants";
+import { ORIGIN_ID } from "src/api/simulate-environments/originIds";
 
 // 12 tools — the first four read from config, the rest from the call-graph.
 export const MOCK_READING = {

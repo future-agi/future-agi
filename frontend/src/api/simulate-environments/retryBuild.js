@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { myEnvironmentsListKey } from "./environments";
 import { environmentVersionsKey } from "./versions";
 
@@ -27,7 +28,7 @@ export const resumeBuild = async (envId, body = {}) =>
 
 export const invalidateBuildQueries = (queryClient, envId) =>
   Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["harness-job", envId] }),
+    queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) }),
     queryClient.invalidateQueries({
       queryKey: ["harness-environment", envId],
     }),

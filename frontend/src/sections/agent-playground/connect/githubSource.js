@@ -1,4 +1,4 @@
-import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
+import { parseGitHubInput } from "src/utils/githubRepository";
 
 // The source as the scan and connect endpoints take it.
 export const githubSource = ({

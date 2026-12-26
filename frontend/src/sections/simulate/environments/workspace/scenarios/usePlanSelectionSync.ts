@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  resolveScenarioSelection as resolveScenarioSelectionJs,
-  runnableScenarioKey,
-} from "src/api/simulate-environments/scenarioSelection";
+import { runnableScenarioKey } from "src/api/simulate-environments/scenarioSelection";
+import resolveScenarioSelection from "./resolveScenarioSelection";
 
 // Quick ticks on either side are synced once, when they stop.
 const SETTLE_MS = 300;
@@ -22,15 +20,6 @@ type TableSelection = {
   quietRef?: { current: boolean };
 };
 
-// The JS reader, typed here for what this hook passes it.
-const resolveScenarioSelection = resolveScenarioSelectionJs as unknown as (
-  envId: string,
-  options: {
-    mode: "all";
-    pick: (row: { id: string; scenario_key: string }) => TableRow;
-  },
-) => Promise<TableRow[]>;
-
 const sigOf = (keys: string[]) => [...keys].sort().join("\n");
 // One pick as a signature: only these keys, or every scenario but these.
 const pickSig = (keys?: string[], exclude?: string[]) =>
@@ -41,7 +30,7 @@ const pickSig = (keys?: string[], exclude?: string[]) =>
 export const readTableRows = (envId: string): Promise<TableRow[]> =>
   resolveScenarioSelection(envId, {
     mode: "all",
-    pick: (row: { id: string; scenario_key: string }) => ({
+    pick: (row) => ({
       id: row.id,
       key: row.scenario_key,
       runnable: runnableScenarioKey(row),

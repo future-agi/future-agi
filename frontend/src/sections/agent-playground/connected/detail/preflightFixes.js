@@ -2,7 +2,7 @@ import {
   canRetryFailure,
   failureText,
   isReadingFailure,
-} from "./versionLabels";
+} from "src/sections/common/agents/versionLabels";
 
 // What the person does about a preflight check that didn't pass. `action` is
 // one of: retry, newVersion, keys, pickVersion, agents, definition, confirm, or null

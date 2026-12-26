@@ -1,13 +1,10 @@
+import PropTypes from "prop-types";
 import React from "react";
 import { agentDefinitionSections } from "../helper";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, ButtonBase, Stack, Typography } from "@mui/material";
 import SvgColor from "src/components/svg-color";
-import { useCreateNewAgentStore } from "../store/createNewAgentStore";
 
-const StepsTracker = () => {
-  const { currentStep, setCurrentStep, validatedSteps } =
-    useCreateNewAgentStore();
-
+const StepsTracker = ({ currentStep, validatedSteps, onStepChange }) => {
   return (
     <Stack
       direction="row"
@@ -22,21 +19,21 @@ const StepsTracker = () => {
       {agentDefinitionSections.map((section, index) => {
         const isActive = currentStep === index;
         const isValidated = validatedSteps[index];
+        const canOpen = isActive || isValidated;
 
         return (
-          <Box
+          <ButtonBase
             key={section.id}
-            display="flex"
-            alignItems="center"
-            gap={2}
+            disableRipple
+            disabled={!canOpen}
+            aria-current={isActive ? "step" : undefined}
+            onClick={() => onStepChange(index)}
             sx={{
               flexShrink: 0,
-              cursor:
-                isValidated || index === currentStep ? "pointer" : "default",
-              opacity: isValidated || index === currentStep ? 1 : 0.5,
-            }}
-            onClick={() => {
-              if (isValidated || index === currentStep) setCurrentStep(index);
+              gap: 2,
+              font: "inherit",
+              borderRadius: 0.5,
+              opacity: canOpen ? 1 : 0.5,
             }}
           >
             {/* Step Number or Check */}
@@ -95,11 +92,17 @@ const StepsTracker = () => {
                 }}
               />
             )}
-          </Box>
+          </ButtonBase>
         );
       })}
     </Stack>
   );
+};
+
+StepsTracker.propTypes = {
+  currentStep: PropTypes.number.isRequired,
+  validatedSteps: PropTypes.arrayOf(PropTypes.bool).isRequired,
+  onStepChange: PropTypes.func.isRequired,
 };
 
 export default StepsTracker;

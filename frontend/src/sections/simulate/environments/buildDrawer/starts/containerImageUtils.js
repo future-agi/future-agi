@@ -1,5 +1,6 @@
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { INSPECTION_STAGES } from "src/api/simulate-environments/containerImageWorlds";
+import { getApiErrorData } from "src/utils/apiError";
 
 /** Format a list cleanly as "A, B and C" (matching Vel's ImageWorldDrawer). */
 export const listOf = (xs) =>
@@ -50,12 +51,7 @@ function inferFailedStage(code, needsRegistryAuth) {
 }
 
 export function parseInspectionFailure(err) {
-  const payload =
-    err?.response?.data && typeof err.response.data === "object"
-      ? err.response.data
-      : err && typeof err === "object"
-        ? err
-        : {};
+  const payload = getApiErrorData(err);
   const rawCode =
     typeof payload.error === "string"
       ? payload.error
@@ -104,6 +100,7 @@ function normalizeStageStatus(rawStatus) {
   return "pending";
 }
 
+/** @param {{ stages?: unknown, failedStage?: string | null, inspecting?: boolean, inspected?: boolean }} progress */
 export function normalizeInspectionStages({
   stages = null,
   failedStage = null,

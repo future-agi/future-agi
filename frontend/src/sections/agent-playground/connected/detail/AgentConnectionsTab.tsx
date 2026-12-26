@@ -28,14 +28,14 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import PlatformLogo from "src/sections/simulate/environments/components/PlatformLogo";
 import { PLATFORM_LOGOS } from "src/sections/simulate/environments/components/platformLogos";
-import { noCodeChangesLabel } from "./versionLabels";
+import { noCodeChangesLabel } from "src/sections/common/agents/versionLabels";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import {
   isProviderSource,
   isTestedByEnvironment,
   sourceLabel,
-} from "../connectedAgentLabels";
+} from "src/sections/common/agents/connectedAgentLabels";
 import AddVersionDialog from "./AddVersionDialog";
 import { deleteBlockedReason } from "./agentDelete";
 import { agentDetailPath } from "./agentDetailTabs";

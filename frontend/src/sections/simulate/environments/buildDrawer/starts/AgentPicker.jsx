@@ -106,6 +106,9 @@ AgentRow.propTypes = {
 /**
  * The connected agents a world source can build for, by modality. In the
  * Build environment drawer the sample agents connected there come first.
+ *
+ * @param {"voice" | "text" | null} [modality]
+ * @param {{ persistedOnly?: boolean }} [options]
  */
 export function useWorldAgents(
   modality = null,
@@ -134,6 +137,19 @@ export function useWorldAgents(
  * environment drawer "Connect a new agent" opens the ways to connect one of
  * that type, and the agent connected is picked; elsewhere it only says it's
  * UI only.
+ *
+ * @param {{
+ *   agents: object[],
+ *   isLoading?: boolean,
+ *   value?: string | null,
+ *   onChange: (id: string) => void,
+ *   title?: string,
+ *   subtitle?: string | null,
+ *   connectHref?: string | null,
+ *   onConnect?: (() => void) | null,
+ *   modality?: "voice" | "text" | null,
+ *   disabled?: boolean,
+ * }} props
  */
 export default function AgentPicker({
   agents,
@@ -185,7 +201,8 @@ export default function AgentPicker({
               ? `Your ${typeWord} agents. This world is for ${typeWord} agents.`
               : "The environment belongs to this agent in Agents.")}
         </Typography>
-        <Button variant="outlined"
+        <Button
+          variant="outlined"
           size="small"
           disabled={disabled}
           {...(connectHref

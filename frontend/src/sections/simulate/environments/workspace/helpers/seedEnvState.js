@@ -1,4 +1,4 @@
-import { AGENT_TYPES } from "src/sections/agents/constants";
+import { AGENT_TYPES } from "src/api/agents/agentConstants";
 import { generatedPool } from "src/api/simulate-environments/_fixtures/scenarioPool";
 import { MOCK_WORLD } from "src/api/simulate-environments/_fixtures/world";
 import { SEED_COPY } from "./seedEnvState.constants";
@@ -8,7 +8,9 @@ import { SEED_COPY } from "./seedEnvState.constants";
 const VOICE_PROVIDERS = ["livekit", "vapi", "retell", "twilio", "pipecat"];
 
 const surfaceFromDraft = (draft) =>
-  draft?.provider && VOICE_PROVIDERS.includes(draft.provider) ? "voice" : "chat";
+  draft?.provider && VOICE_PROVIDERS.includes(draft.provider)
+    ? "voice"
+    : "chat";
 
 // The world (tools/rules/seed/description) an agent build derives against. The
 // accepted read-audit is the real seam, but today its `reading` is a display
@@ -16,8 +18,7 @@ const surfaceFromDraft = (draft) =>
 // so a reading without a `seed` block falls back to the v1 MOCK_WORLD overlay.
 // A future read-audit that carries a full world satisfies the guard and is used
 // verbatim.
-const worldFor = (audit) =>
-  audit?.reading?.seed ? audit.reading : MOCK_WORLD;
+const worldFor = (audit) => (audit?.reading?.seed ? audit.reading : MOCK_WORLD);
 
 // Build the env record adopted for an agent-built environment. The id is minted
 // by the build step and spread in by the caller, so it is intentionally absent

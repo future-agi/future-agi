@@ -27,14 +27,15 @@ export const runResumePlanKey = (executionId) => [
  * untouched, and which live-system tools could act again.
  *
  * @param {string} executionId
+ * @param {{ signal?: AbortSignal }} [options]
  * @returns {Promise<import("src/generated/api-contracts/api.schemas").RunResumePlanResponseApi>}
  */
-export async function fetchRunResumePlan(executionId) {
+export async function fetchRunResumePlan(executionId, { signal } = {}) {
   const path = apiPath(
     "/simulate/v3/test-executions/{test_execution_id}/resume-plan/",
     { test_execution_id: executionId },
   );
-  const { data } = await axios.get(path);
+  const { data } = await axios.get(path, { signal });
   return data;
 }
 
@@ -47,7 +48,7 @@ export async function fetchRunResumePlan(executionId) {
 export function useRunResumePlan(executionId, { enabled = true } = {}) {
   return useQuery({
     queryKey: runResumePlanKey(executionId),
-    queryFn: () => fetchRunResumePlan(executionId),
+    queryFn: ({ signal }) => fetchRunResumePlan(executionId, { signal }),
     enabled: Boolean(executionId) && enabled,
     staleTime: 0,
     meta: { errorHandled: true },

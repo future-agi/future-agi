@@ -6,12 +6,12 @@ import {
 import { useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
-import { STOPPABLE_STATUSES } from "src/sections/common/simulation/constants/statusStyles";
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import {
   ACTIVE_EXECUTION_STATUSES,
+  STOPPABLE_STATUSES,
   runStateFor,
-} from "src/sections/simulate/environments/workspace/runs/runs.constants";
+} from "src/api/simulate-environments/runLifecycle";
 import { MOCK_RUNS } from "./_fixtures/runs";
 import { harnessEnvironmentKey } from "./environment";
 import { automaticRunOutcome } from "./automaticRun";
@@ -39,15 +39,20 @@ const STOPPABLE_RUN_STATUSES = STOPPABLE_STATUSES.filter(
 // endpoint is already registered — this adds no apiPath.
 export const RUNS_PAGE_SIZE = 10;
 
-// `summary` reads only each run's id, status, agent version, stop, status reason
-// and pinned versions, not its calls. `ids` narrows the page query to those runs.
+/**
+ * `summary` reads only each run's id, status, agent version, stop, status reason
+ * and pinned versions, not its calls. `ids` narrows the page query to those runs.
+ * @param {string} runTestId
+ * @param {{ page?: number, limit?: number, summary?: boolean, ids?: string[], signal?: AbortSignal }} [options]
+ */
 export function listRunTestExecutions(
   runTestId,
-  { page, limit, summary, ids } = {},
+  { page, limit, summary, ids, signal } = {},
 ) {
   const hasParams = page != null || ids?.length;
   return axios
     .get(endpoints.runTests.detailExecutions(runTestId), {
+      signal,
       params: hasParams
         ? {
             ...(page != null ? { page, limit } : {}),
@@ -231,7 +236,11 @@ export function nextActivePollInterval(unchangedPolls) {
 // mapped through executionToRun so filter facets read the table's own labels.
 // When a previous index already exists, poll only page 1 plus any older active
 // run ids so polling cost stays flat as an environment accumulates runs.
-export async function listRunFilterIndex(runTestId, previous = null) {
+export async function listRunFilterIndex(
+  runTestId,
+  previous = null,
+  { signal } = {},
+) {
   const prevRuns = Array.isArray(previous?.runs) ? previous.runs : null;
   const prevCount = typeof previous?.count === "number" ? previous.count : null;
   const prevIncrementalPolls =
@@ -243,6 +252,7 @@ export async function listRunFilterIndex(runTestId, previous = null) {
     page: 1,
     limit: RUN_INDEX_PAGE_SIZE,
     summary: true,
+    signal,
   });
   const firstRuns = (first?.results ?? []).map(executionToRun);
   const count = first?.count ?? firstRuns.length;
@@ -283,6 +293,7 @@ export async function listRunFilterIndex(runTestId, previous = null) {
           page: 1,
           limit: olderActiveIds.length,
           ids: olderActiveIds,
+          signal,
         });
         for (const raw of activePayload?.results ?? []) {
           const mapped = executionToRun(raw);
@@ -318,6 +329,7 @@ export async function listRunFilterIndex(runTestId, previous = null) {
         page: i + 2,
         limit: RUN_INDEX_PAGE_SIZE,
         summary: true,
+        signal,
       }),
     ),
   );
@@ -362,8 +374,10 @@ export function useRunFilterIndex(env, envState, { poll = true } = {}) {
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, "filter-index"],
-    queryFn: ({ queryKey }) =>
-      listRunFilterIndex(runTestId, queryClient.getQueryData(queryKey)),
+    queryFn: ({ queryKey, signal }) =>
+      listRunFilterIndex(runTestId, queryClient.getQueryData(queryKey), {
+        signal,
+      }),
     enabled,
     placeholderData: keepPreviousData,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
@@ -453,12 +467,12 @@ export function useEnvironmentRuns(
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, page, pageSize, pageIdsKey],
-    queryFn: async ({ queryKey }) => {
+    queryFn: async ({ queryKey, signal }) => {
       const payload = await listRunTestExecutions(
         runTestId,
         pageIds
-          ? { page: 1, limit: pageSize, ids: pageIds }
-          : { page: page + 1, limit: pageSize },
+          ? { page: 1, limit: pageSize, ids: pageIds, signal }
+          : { page: page + 1, limit: pageSize, signal },
       );
       const runs = mapExecutions(payload, pageIds ? 0 : page * pageSize);
       const liveIds = new Set(

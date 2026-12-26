@@ -1,3 +1,5 @@
+import { getApiErrorData } from "src/utils/apiError";
+
 export const VALUE_REASON = { MISSING: "missing", REJECTED: "rejected" };
 export const VALUE_KIND = { VALUE: "value", FILE: "file" };
 export const REASON_TEXT = {
@@ -34,15 +36,15 @@ export function valuesToUpdate(missing, rejected, fileNames = []) {
 }
 
 export function valuesFromCreateError(error) {
-  const body = error?.response?.data || error;
-  if (body?.error === "agent_preflight_failed") {
+  const body = getApiErrorData(error);
+  if (body.error === "agent_preflight_failed") {
     const report = body.preflight_report || {};
     return valuesToUpdate(report.missing, report.rejected ?? report.invalid, [
       ...failedCheckNames(report.checks, "credential_files"),
       ...names(report.source_scan?.required_files),
     ]);
   }
-  if (body?.error === "credential_missing" && body.name) {
+  if (body.error === "credential_missing" && body.name) {
     return valuesToUpdate(
       [body.name],
       [],
@@ -53,8 +55,8 @@ export function valuesFromCreateError(error) {
 }
 
 export function agentOfCreateError(error) {
-  const body = error?.response?.data || error;
-  return body?.error === "agent_preflight_failed" && body.agent_definition_id
+  const body = getApiErrorData(error);
+  return body.error === "agent_preflight_failed" && body.agent_definition_id
     ? String(body.agent_definition_id)
     : null;
 }

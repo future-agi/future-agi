@@ -49,6 +49,28 @@ describe("TrialsPicker — which value is chosen", () => {
   });
 });
 
+describe("TrialsPicker from the keyboard", () => {
+  it("picks a preset with Enter", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<TrialsPicker trials={1} onChange={onChange} scenarioCount={2} />);
+    await user.click(screen.getByText("Repeats: 1"));
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("menuitemradio", { name: /^3×/ })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledWith(3);
+  });
+
+  it("opens Custom with Space", async () => {
+    const user = userEvent.setup();
+    await openPicker(user, 1);
+    screen.getByRole("menuitemradio", { name: /Custom/ }).focus();
+    await user.keyboard(" ");
+    expect(await screen.findByRole("spinbutton")).toBeInTheDocument();
+  });
+});
+
 describe("TrialsPicker with a custom value out of range", () => {
   const openCustom = async (
     user,

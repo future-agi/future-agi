@@ -60,9 +60,10 @@ export function compareRunsParams(runIds, opts) {
   };
 }
 
-export const getRunComparison = async (envId, runIds, opts) =>
+export const getRunComparison = async (envId, runIds, opts, { signal } = {}) =>
   (
     await axios.get(comparePath(envId), {
+      signal,
       params: compareRunsParams(runIds, opts),
     })
   ).data;
@@ -262,7 +263,8 @@ export function compareRunsQueryOptions(envId, runIds, opts) {
   const { liveViewEnabled = false, ...queryOpts } = opts ?? {};
   return {
     queryKey: compareRunsKey(envId, runIds, queryOpts),
-    queryFn: () => getRunComparison(envId, runIds, queryOpts),
+    queryFn: ({ signal }) =>
+      getRunComparison(envId, runIds, queryOpts, { signal }),
     select: (data) => mapCompareResponse(data, { liveViewEnabled }),
     enabled: Boolean(envId) && runIds.length >= 2,
     placeholderData: keepPreviousData,

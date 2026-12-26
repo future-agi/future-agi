@@ -1,21 +1,8 @@
-import { SCORING_STATUS, STATUS_META } from "../../runs.constants";
-
-export const SUB_GOAL_VERDICT = {
-  PASSED: "passed",
-  FAILED: "failed",
-  PARTIAL: "partial",
-  SKIPPED: "skipped",
-  PENDING: "pending",
-  SCORING_FAILED: "scoring_failed",
-  TIMED_OUT: "timed_out",
-};
-
-export const SUB_GOAL_SUBJECT_KIND = {
-  TASK: "task",
-  WORKER: "worker",
-};
-
-const WORKER_SUBJECT_PREFIX = "worker:";
+import {
+  SUB_GOAL_VERDICT,
+  resolveSubGoalVerdict,
+} from "src/api/simulate-environments/subGoals";
+import { STATUS_META } from "../../runs.constants";
 
 export const SUB_GOAL_TOOLTIP_COPY = {
   grading: "Grading…",
@@ -77,89 +64,6 @@ export function formatSubGoalEvidence({ evidence, citedTurn }) {
     );
   }
   return parts.join(" · ");
-}
-
-export function subGoalSubjectKind(goal) {
-  if (goal?.subject_kind === SUB_GOAL_SUBJECT_KIND.WORKER) {
-    return SUB_GOAL_SUBJECT_KIND.WORKER;
-  }
-  if (
-    goal?.worker_id ||
-    String(goal?.subject || "").startsWith(WORKER_SUBJECT_PREFIX)
-  ) {
-    return SUB_GOAL_SUBJECT_KIND.WORKER;
-  }
-  return SUB_GOAL_SUBJECT_KIND.TASK;
-}
-
-export function subGoalKey(goal) {
-  const subjectKind = subGoalSubjectKind(goal);
-  const subject = goal?.worker_id || goal?.subject || "";
-  return `${subjectKind}:${subject}:${goal?.name || ""}`;
-}
-
-export function findMatchingSubGoal(
-  subGoalResults,
-  names,
-  {
-    subjectKind = SUB_GOAL_SUBJECT_KIND.TASK,
-    subject = null,
-    workerId = null,
-  } = {},
-) {
-  const targetNames = (Array.isArray(names) ? names : [names]).filter(Boolean);
-  if (!targetNames.length) return null;
-  return (
-    (subGoalResults || []).find((goal) => {
-      if (subGoalSubjectKind(goal) !== subjectKind) return false;
-      if (subjectKind === SUB_GOAL_SUBJECT_KIND.WORKER) {
-        if (workerId && goal.worker_id !== workerId) return false;
-        if (subject && goal.subject !== subject) return false;
-      }
-      return targetNames.some(
-        (targetName) =>
-          goal.display_name === targetName || goal.name === targetName,
-      );
-    }) ?? null
-  );
-}
-
-export function resolveSubGoalVerdict({
-  verdict,
-  passed,
-  status,
-  grading = false,
-}) {
-  if (
-    grading ||
-    verdict === SUB_GOAL_VERDICT.PENDING ||
-    status === SCORING_STATUS.PENDING
-  ) {
-    return SUB_GOAL_VERDICT.PENDING;
-  }
-  if (verdict === SUB_GOAL_VERDICT.PARTIAL) {
-    return SUB_GOAL_VERDICT.PARTIAL;
-  }
-  if (verdict === SUB_GOAL_VERDICT.PASSED || passed === true) {
-    return SUB_GOAL_VERDICT.PASSED;
-  }
-  if (verdict === SUB_GOAL_VERDICT.FAILED || passed === false) {
-    return SUB_GOAL_VERDICT.FAILED;
-  }
-  if (
-    verdict === SUB_GOAL_VERDICT.SCORING_FAILED ||
-    status === SCORING_STATUS.FAILED ||
-    status === SCORING_STATUS.ERROR
-  ) {
-    return SUB_GOAL_VERDICT.SCORING_FAILED;
-  }
-  if (
-    verdict === SUB_GOAL_VERDICT.TIMED_OUT ||
-    status === SCORING_STATUS.TIMED_OUT
-  ) {
-    return SUB_GOAL_VERDICT.TIMED_OUT;
-  }
-  return SUB_GOAL_VERDICT.SKIPPED;
 }
 
 export function formatSubGoalVerdictLabel(

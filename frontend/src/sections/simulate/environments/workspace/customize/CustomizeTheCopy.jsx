@@ -34,6 +34,7 @@ import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { designApproved } from "../../design/designQuestion";
 import { designValidationProgress } from "src/api/simulate-environments/conversationProjection";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { resolveSourceReviewState } from "../designReview/designReview.utils";
 import { WORKSPACE_COPY } from "../workspace.constants";
 import SourceReviewDesign from "../../design/SourceReviewDesign";
@@ -126,7 +127,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
       (["reading", "accepting"].includes(prev) ||
         ["cancelled", "expired"].includes(next))
     ) {
-      queryClient.invalidateQueries({ queryKey: ["harness-job", jobId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(jobId) });
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
     }
   }, [reviewingSources, sourceReviewQuery.data?.state, queryClient, jobId]);
@@ -159,15 +160,17 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
       ? sourceReviewState.headerLabel
       : undefined;
   const cancel = useMutation({
+    meta: { errorHandled: true },
     mutationFn: () => cancelHarnessJob(jobId),
     onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
   const resume = useMutation({
+    meta: { errorHandled: true },
     mutationFn: () => continueHarnessCustomization(jobId),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["harness-job", jobId] }),
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(jobId) }),
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
@@ -258,12 +261,12 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 )}
                 onAccepted={() =>
                   queryClient.invalidateQueries({
-                    queryKey: ["harness-job", jobId],
+                    queryKey: harnessJobKeys.detail(jobId),
                   })
                 }
                 onCancelled={() => {
                   queryClient.invalidateQueries({
-                    queryKey: ["harness-job", jobId],
+                    queryKey: harnessJobKeys.detail(jobId),
                   });
                   queryClient.invalidateQueries({
                     queryKey: myEnvironmentsListKey(),

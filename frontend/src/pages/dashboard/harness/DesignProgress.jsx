@@ -14,6 +14,7 @@ import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { continueHarnessDesign } from "src/api/harness/releases";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { paths } from "src/routes/paths";
 
 import {
@@ -62,7 +63,7 @@ export default function DesignProgress({ job, conversation, stage, failure }) {
       const next = await continueHarnessDesign(job.job_id, {
         idempotency_key: idempotencyKey,
       });
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
       navigate(paths.dashboard.simulate.environments.detail(next.job.job_id));
     } catch (requestError) {
       setError(errorMessage(requestError));

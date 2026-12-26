@@ -1,4 +1,5 @@
 import { uploadHarnessDesignDocument } from "src/api/harness/releases";
+import { getApiErrorData } from "src/utils/apiError";
 
 export const DESIGN_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
 
@@ -11,7 +12,8 @@ const upload = async (file, options) => {
   try {
     return await uploadHarnessDesignDocument(file, options);
   } catch (error) {
-    const code = error?.response?.data?.code || error?.code || error?.error;
+    const data = getApiErrorData(error);
+    const code = data.code || data.error;
     const normalized = {
       document_too_large: "too_large",
       document_unsupported: "unsupported",

@@ -63,6 +63,10 @@ const toSafeSeconds = (milliseconds) => {
   return Math.max(0, milliseconds / 1000);
 };
 
+/**
+ * @param {Partial<import("./callPlayer/callPlayer.types").CallTurn> | null | undefined} turn
+ * @param {number | { turnWidth?: number, barPitch?: number }} [optionsOrBarsPerSecond]
+ */
 export const buildTurnBars = (
   turn,
   optionsOrBarsPerSecond = CALL_TIMELINE_LAYOUT.BARS_PER_SECOND,

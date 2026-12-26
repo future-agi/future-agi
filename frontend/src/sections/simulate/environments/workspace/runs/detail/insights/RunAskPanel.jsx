@@ -29,7 +29,10 @@ import {
 } from "src/sections/projects/Insights/insightsReport";
 import { useReport } from "src/sections/projects/Insights/reportContext";
 
-import { askRunReport, runInsightsKeys } from "./runInsightsApi";
+import {
+  askRunReport,
+  runInsightsKeys,
+} from "src/api/simulate-environments/runInsights";
 
 /*
   Questions about a run report: the follow-up box pinned to the bottom of the

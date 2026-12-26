@@ -96,7 +96,9 @@ describe("run budgets API helpers", () => {
     });
     const policy = await getSimulationRunPolicy();
     expect(policy.max_run_credits).toBe(5000);
-    expect(mockGet).toHaveBeenCalledWith("/simulate/api/run-policy/");
+    expect(mockGet).toHaveBeenCalledWith("/simulate/api/run-policy/", {
+      signal: undefined,
+    });
 
     mockPut.mockResolvedValueOnce({
       data: {

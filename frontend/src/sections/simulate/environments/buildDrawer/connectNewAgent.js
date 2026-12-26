@@ -11,7 +11,10 @@ import { createContext, useContext } from "react";
 export const ConnectNewAgentContext = createContext(null);
 export const useConnectNewAgent = () => useContext(ConnectNewAgentContext);
 
-/** `{ item, modality, onConnected, sample? }` around a way's form opened to connect an agent; `sample` finishes it with a sample agent. */
+/**
+ * Around a way's form opened to connect an agent; `sample` finishes it with a sample agent.
+ * @type {import("react").Context<{ item: { id: string, name: string }, modality: string, onConnected: (agent: object) => void, sample?: boolean } | null>}
+ */
 export const ConnectModeContext = createContext(null);
 export const useConnectMode = () => useContext(ConnectModeContext);
 

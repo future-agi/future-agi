@@ -713,7 +713,9 @@ describe("LiveRunView", () => {
     });
 
     const stage = screen.getByTestId("live-column-stage");
-    expect(within(stage).getByTestId("thread-evidence-error")).toBeInTheDocument();
+    expect(
+      within(stage).getByTestId("thread-evidence-error"),
+    ).toBeInTheDocument();
     expect(
       within(stage).getByText("Couldn't load conversation"),
     ).toBeInTheDocument();
@@ -772,5 +774,83 @@ describe("LiveRunView", () => {
     const trialHeader = screen.getByTestId("live-stage-trial-header");
     expect(within(trialHeader).getByText(/2 turns/i)).toBeInTheDocument();
     expect(within(trialHeader).queryByText(/4 turns/i)).toBeNull();
+  });
+
+  describe("while the clock ticks", () => {
+    const START = new Date("2026-12-04T10:15:40.000Z");
+    const snapshot = {
+      ...LIVE_VIEW_FIXTURES.snapshotRunning,
+      server_now: START.toISOString(),
+      run: {
+        ...LIVE_VIEW_FIXTURES.snapshotRunning.run,
+        started_at: "2026-12-04T10:15:00.000Z",
+        last_event_at: START.toISOString(),
+      },
+    };
+    const renderTicking = (liveRun = buildLiveRun(snapshot)) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(START);
+      const renders = {
+        list: vi.fn(() => null),
+        rightPane: vi.fn(() => null),
+        groupBar: vi.fn(() => null),
+      };
+      renderLiveRunView({
+        liveRun,
+        scenarioListSlot: renders.list,
+        rightPaneSlot: renders.rightPane,
+        groupBarSlot: renders.groupBar,
+      });
+      return renders;
+    };
+    const summary = () => screen.getByTestId("live-header-summary").textContent;
+
+    it("counts the run's time up without rendering the columns or the banners again", () => {
+      const renders = renderTicking();
+      expect(summary()).toContain(" · 0:40 · ");
+      const before = Object.values(renders).map((r) => r.mock.calls.length);
+
+      act(() => vi.advanceTimersByTime(5000));
+
+      expect(summary()).toContain(" · 0:45 · ");
+      expect(Object.values(renders).map((r) => r.mock.calls.length)).toEqual(
+        before,
+      );
+    });
+
+    it("shows the real time after the browser held its timers back", () => {
+      renderTicking();
+      // A tab in the background: the clock moves on, no timer fires.
+      vi.setSystemTime(new Date("2026-12-04T10:25:40.000Z"));
+      act(() => vi.advanceTimersByTime(1000));
+      expect(summary()).toContain(" · 10:41 · ");
+      expect(screen.getByTestId("live-stalled-banner")).toHaveTextContent(
+        "No heartbeat for 601s",
+      );
+    });
+
+    it("counts on from the server's clock when the browser's is wrong", () => {
+      renderTicking(
+        buildLiveRun({ ...snapshot, server_now: "2026-12-04T10:16:00.000Z" }),
+      );
+      expect(summary()).toContain(" · 1:00 · ");
+      act(() => vi.advanceTimersByTime(2000));
+      expect(summary()).toContain(" · 1:02 · ");
+    });
+
+    it("runs no timer once the run has ended", () => {
+      renderTicking(
+        buildLiveRun(
+          {
+            ...snapshot,
+            run: { ...snapshot.run, ended_at: "2026-12-04T10:15:30.000Z" },
+          },
+          { isTerminal: true },
+        ),
+      );
+      act(() => vi.advanceTimersByTime(5000));
+      expect(summary()).toContain(" · 0:30 · ");
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });

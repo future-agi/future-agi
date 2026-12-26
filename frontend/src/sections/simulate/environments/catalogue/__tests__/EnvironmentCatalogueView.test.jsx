@@ -799,12 +799,12 @@ describe("T29 Environment Catalogue", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add link" }));
 
-    expect(input).toHaveAttribute("aria-invalid", "true");
     expect(
-      within(dialog).getByText(
+      await within(dialog).findByText(
         "Only OpenReward (openreward.ai) and GitHub (github.com) environment links are supported.",
       ),
     ).toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "true");
     expect(axiosPost).not.toHaveBeenCalled();
   });
 

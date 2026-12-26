@@ -24,7 +24,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { sourceLabel } from "../connectedAgentLabels";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 import { agentDetailPath } from "./agentDetailTabs";
 import {
   MOVE_PROJECT_WARNING,
@@ -37,7 +37,7 @@ import { observeProjectPath } from "./observeProject";
 import BuildEnvironmentButton from "./BuildEnvironmentButton";
 import { LineSkeleton } from "./bits";
 import LinkTracingProjectPanel from "./LinkTracingProjectPanel";
-import ObserveProjectPicker from "./ObserveProjectPicker";
+import ObserveProjectPicker from "src/sections/common/agents/ObserveProjectPicker";
 import SendTracesSetup from "./SendTracesSetup";
 
 const NEXT_STEPS_HIDDEN_PREFIX = "agent.nextSteps.hidden.";

@@ -44,6 +44,7 @@ Dot.propTypes = {
  * @property {"md" | "sm"} [size]
  * @property {import("react").ReactNode} [icon]
  * @property {boolean} [dot]
+ * @property {boolean} [disabled]
  * @property {import("@mui/system").SystemStyleObject<import("@mui/material/styles").Theme>} [sx]
  */
 /**

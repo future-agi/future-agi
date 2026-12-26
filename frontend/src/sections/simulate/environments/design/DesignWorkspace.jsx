@@ -308,6 +308,26 @@ ProposedPlan.propTypes = {
   edits: PropTypes.object.isRequired,
 };
 
+/**
+ * @typedef {object} DesignWorkspaceProps
+ * @property {string} [envId]
+ * @property {import("../workspace/shell/workspaceShell.types").WorkspaceChat} chat
+ * @property {boolean} [canEdit]
+ * @property {import("src/generated/api-contracts/api.schemas").HarnessConversationBlockingInputApi | null} [question]
+ * @property {import("src/generated/api-contracts/api.schemas").HarnessConversationBlockingInputApi | null} [typeAsk]
+ * @property {boolean} [drafting]
+ * @property {import("react").ReactNode} [review]
+ * @property {string | null} [reviewChatEmpty]
+ * @property {string | null} [reviewChatFrozenReason]
+ * @property {import("react").ReactNode} [progress]
+ * @property {string} [requirements]
+ * @property {string} [modality]
+ * @property {string | null} [sourceReviewId]
+ * @property {boolean} [designBuild]
+ * @property {{ definitionId: string, versionId: string } | null} [agent]
+ */
+
+/** @param {DesignWorkspaceProps} props */
 export default function DesignWorkspace({
   envId,
   chat,

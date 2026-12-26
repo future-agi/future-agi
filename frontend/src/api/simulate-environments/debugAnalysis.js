@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { DEBUG_FAILURES_REFUSALS } from "src/sections/test-detail/debugFailuresRule";
+import { DEBUG_FAILURES_REFUSALS } from "src/api/simulate-environments/debugFailuresRule";
 import { runResultsKey } from "./runEvals";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -144,9 +144,9 @@ export function useDebugAnalysis(executionId, { poll = true } = {}) {
   });
   const query = useQuery({
     queryKey,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.testExecutions.debugAnalysis(executionId))
+        .get(endpoints.testExecutions.debugAnalysis(executionId), { signal })
         .then((res) => res.data),
     enabled: !!executionId,
     refetchIntervalInBackground: false,

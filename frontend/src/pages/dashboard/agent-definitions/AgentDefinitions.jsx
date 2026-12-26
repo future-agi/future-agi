@@ -4,7 +4,7 @@ import SelectionBar from "src/components/selection-bar";
 import { Box, Button, Typography } from "@mui/material";
 import React, { useCallback, useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
 import Iconify from "src/components/iconify";
@@ -18,7 +18,8 @@ import SimulationAgentEmptyScreen from "src/sections/agents/SimulationAgentEmpty
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import { useAuthContext } from "src/auth/hooks";
 import { useDebounce } from "src/hooks/use-debounce";
-import axios, { endpoints } from "src/utils/axios";
+import { useAgentDefinitionPage } from "src/api/agent-definition/agentDefinitions";
+import { agentKeys } from "src/api/agents/agentKeys";
 import {
   Events,
   PropertyName,
@@ -111,29 +112,18 @@ function AgentDefinitions() {
 
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["agentDefinitions", page, pageSize, debouncedSearchQuery],
-    queryFn: () =>
-      axios.get(endpoints.agentDefinitions.list, {
-        params: {
-          page: page + 1,
-          limit: pageSize,
-          search: debouncedSearchQuery,
-        },
-      }),
-    select: (d) => d.data,
-    keepPreviousData: true,
-    // The page shows its own error with Try again: no second toast.
-    meta: { errorHandled: true },
-  });
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } =
+    useAgentDefinitionPage({ page, pageSize, search: debouncedSearchQuery });
 
   const items = useMemo(() => data?.results ?? [], [data]);
   const total = data?.count ?? 0;
+  // The page before had no rows to keep, so there is nothing to show yet.
+  const isWaiting = isLoading || (isPlaceholderData && items.length === 0);
 
   // Show the empty screen only when there are truly zero agents (first page,
   // no search). `data` becomes defined after the first fetch.
   const showEmptyScreen =
-    !isLoading && data && total === 0 && debouncedSearchQuery === "";
+    !isWaiting && data && total === 0 && debouncedSearchQuery === "";
 
   // Selected items — matched by stable record ID.
   const selectedItems = useMemo(
@@ -229,7 +219,7 @@ function AgentDefinitions() {
   const handleCancelSelection = useCallback(() => setRowSelection({}), []);
 
   const handleDeleteSuccess = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["agentDefinitions"] });
+    queryClient.invalidateQueries({ queryKey: agentKeys.definitionPages });
     setRowSelection({});
     setDeleteDialogOpen(false);
   }, [queryClient]);
@@ -355,7 +345,7 @@ function AgentDefinitions() {
                 <DataTable
                   columns={columns}
                   data={items}
-                  isLoading={isLoading}
+                  isLoading={isWaiting}
                   rowCount={total}
                   rowSelection={rowSelection}
                   selectionScope={[

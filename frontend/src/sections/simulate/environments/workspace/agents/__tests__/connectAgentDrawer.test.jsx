@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -191,6 +191,34 @@ describe("ConnectAgentDrawer", () => {
         expect.objectContaining({ search: "Agent 7" }),
       ),
     );
+  });
+
+  it("keeps the search box, and the last answer, until a search settles", async () => {
+    const user = userEvent.setup();
+    agents.list = [1, 2, 3, 4, 5, 6, 7].map(agent);
+    onTestFinished(() => listAgents.mockReset());
+    listAgents.mockImplementation(({ search }) => {
+      const items = agents.list.filter((a) => a.name.includes(search));
+      return { data: { items, total: items.length }, isLoading: false };
+    });
+    render(<ConnectAgentDrawer open env={env} onClose={vi.fn()} />);
+    const box = screen.getByRole("textbox", { name: "Search" });
+    listAgents.mockClear();
+    await user.type(box, "Zed");
+    expect(screen.getByRole("radio", { name: "Agent 7" })).toBeInTheDocument();
+    expect(
+      await screen.findByText('No chat agent matches "Zed".'),
+    ).toBeInTheDocument();
+    expect(
+      new Set(listAgents.mock.calls.map(([asked]) => asked.search)),
+    ).toEqual(new Set(["Zed"]));
+
+    await user.clear(box);
+    expect(box).toBeInTheDocument();
+    expect(
+      await screen.findByRole("radio", { name: "Agent 7" }),
+    ).toBeInTheDocument();
+    expect(box).toHaveFocus();
   });
 
   it("opens Retell, a chat environment's only way, straight away and takes a new agent that fits straight to its review", async () => {

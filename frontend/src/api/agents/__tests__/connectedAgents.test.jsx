@@ -109,6 +109,7 @@ describe("useConnectedAgents", () => {
     expect(axios.get).toHaveBeenCalledWith("/simulate/agent-definitions/", {
       params: { page: 2, limit: 25, search: "voice" },
       paramsSerializer: expect.any(Object),
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -133,6 +134,7 @@ describe("useConnectedAgents", () => {
     expect(axios.get).toHaveBeenCalledWith("/simulate/agent-definitions/", {
       params: { page: 1, limit: 100, view: "options" },
       paramsSerializer: expect.any(Object),
+      signal: expect.any(AbortSignal),
     });
     expect(
       connectedAgentsQueryKey({ page: 0, pageSize: 100, view: "options" }),

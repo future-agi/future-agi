@@ -4,6 +4,7 @@ import { Box, Stack, Typography, Button } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { clearChunkReloadAttempt } from "src/utils/lazyWithRetry";
+import { logger } from "src/utils/logger";
 import { WORKSPACE_COPY } from "./workspace.constants";
 
 /**
@@ -26,8 +27,9 @@ export default class WorkspaceErrorBoundary extends ReactComponent {
   }
 
   componentDidCatch(err, info) {
-    // eslint-disable-next-line no-console
-    console.error("[WorkspaceErrorBoundary] caught:", err, info?.componentStack);
+    logger.error("Environment workspace render failed", err, {
+      componentStack: info?.componentStack,
+    });
   }
 
   render() {

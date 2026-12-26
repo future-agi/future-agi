@@ -1,7 +1,38 @@
-import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { agentKeys } from "src/api/agents/agentKeys";
 import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
+/**
+ * A version as its routes serve it: always with its id and number, and with
+ * `is_active` and `is_latest` as booleans, which the contract types as text.
+ *
+ * @template Version
+ * @typedef {Omit<Version, "id" | "version_number" | "is_active" | "is_latest"> & {
+ *   id: string,
+ *   version_number: number,
+ *   is_active?: boolean,
+ *   is_latest?: boolean,
+ * }} ServedAgentVersion
+ */
+
+/**
+ * One page of an agent's versions, newest first.
+ * @typedef {{
+ *   count: number,
+ *   next: string | null,
+ *   previous: string | null,
+ *   total_pages: number,
+ *   current_page: number,
+ *   results: ServedAgentVersion<import("src/generated/api-contracts/api.schemas").AgentVersionListResponseApi>[],
+ * }} AgentVersionPage
+ */
+
+/** @param {unknown} error */
 export function getAgentDefinitionCreationErrorMessage(error) {
   const fallback =
     "Agent definition creation could not be confirmed. Check the agent definitions before trying again.";
@@ -14,6 +45,16 @@ export function getAgentDefinitionCreationErrorMessage(error) {
   return getSafeActionErrorMessage(error, fallback);
 }
 
+/**
+ * @param {{
+ *   selectedAgentId: string | null | undefined,
+ *   refetchInterval?: import("@tanstack/react-query").UseInfiniteQueryOptions<AgentVersionPage>["refetchInterval"],
+ *   refetchIntervalInBackground?: boolean,
+ *   refetchOnWindowFocus?: boolean,
+ *   staleTime?: number,
+ * }} options
+ * @returns {import("@tanstack/react-query").UseInfiniteQueryResult<import("@tanstack/react-query").InfiniteData<AgentVersionPage, number>>}
+ */
 export const useAgentDefinitionVersions = ({
   selectedAgentId,
   refetchInterval,
@@ -22,8 +63,8 @@ export const useAgentDefinitionVersions = ({
   staleTime = undefined,
 }) => {
   return useInfiniteQuery({
-    queryKey: ["agent-definition-versions", selectedAgentId],
-    queryFn: async ({ pageParam = 1 }) => {
+    queryKey: agentKeys.versionList(selectedAgentId),
+    queryFn: async ({ pageParam = 1, signal }) => {
       const res = await axios.get(
         endpoints.agentDefinitions.versions(selectedAgentId),
         {
@@ -31,6 +72,7 @@ export const useAgentDefinitionVersions = ({
             page: pageParam,
             limit: 10,
           },
+          signal,
         },
       );
       return res.data;
@@ -47,25 +89,64 @@ export const useAgentDefinitionVersions = ({
   });
 };
 
-// create agent definition version
-export const useCreateAgentDefinitionVersion = ({ agentDefinitionId }) => {
+/** @typedef {import("axios").AxiosResponse<import("src/generated/api-contracts/api.schemas").AgentVersionCreateResponseApi>} VersionCreated */
+
+/**
+ * @param {{
+ *   agentDefinitionId: string | undefined,
+ *   onSuccess?: (response: VersionCreated) => void,
+ *   errorHandled?: boolean,
+ * }} options
+ * @returns {import("@tanstack/react-query").UseMutationResult<VersionCreated, Error, import("src/generated/api-contracts/api.schemas").AgentVersionCreateRequestApi | void>}
+ */
+export const useCreateAgentDefinitionVersion = ({
+  agentDefinitionId,
+  onSuccess = undefined,
+  errorHandled = false,
+}) => {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload) =>
       axios.post(
         endpoints.agentDefinitions.createVersion(agentDefinitionId),
         payload,
       ),
+    meta: { errorHandled },
+    onSuccess: (response) => {
+      queryClient.invalidateQueries({
+        queryKey: agentKeys.versionList(agentDefinitionId),
+      });
+      // Both lists carry each agent's latest version.
+      queryClient.invalidateQueries({ queryKey: agentKeys.allDefinitions });
+      queryClient.invalidateQueries({ queryKey: agentKeys.definitionPages });
+      onSuccess?.(response);
+    },
   });
 };
 
-// create agent definition
-export const useCreateAgentDefinition = ({ onError } = {}) => {
+/** @typedef {import("axios").AxiosResponse<import("src/generated/api-contracts/api.schemas").AgentDefinitionCreateResponseApi>} AgentCreated */
+
+/**
+ * @param {{
+ *   onSuccess?: (response: AgentCreated) => void,
+ *   onError?: (error: Error) => void,
+ *   networkMode?: import("@tanstack/react-query").NetworkMode,
+ * }} [options]
+ * @returns {import("@tanstack/react-query").UseMutationResult<AgentCreated, Error, import("src/generated/api-contracts/api.schemas").AgentDefinitionCreateRequestApi>}
+ */
+export const useCreateAgentDefinition = ({
+  onSuccess,
+  onError,
+  networkMode,
+} = {}) => {
   return useMutation({
+    networkMode,
     mutationFn: (payload) =>
       axios.post(endpoints.agentDefinitions.create, payload),
     // Creation may have committed before its response failed.
     retry: false,
     meta: { errorHandled: Boolean(onError) },
+    onSuccess,
     onError,
   });
 };

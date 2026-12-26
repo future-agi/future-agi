@@ -85,6 +85,14 @@ ApproveButton.propTypes = {
   onClick: PropTypes.func,
 };
 
+/**
+ * @typedef {object} DesignReviewStageProps
+ * @property {string} envId
+ * @property {import("../shell/workspaceShell.types").ReviewedSources | null} [sources]
+ * @property {ReturnType<typeof useDesignReviewController> | null} [controller]
+ */
+
+/** @param {DesignReviewStageProps} props */
 export default function DesignReviewStage({
   envId,
   sources = null,
@@ -877,7 +885,9 @@ export default function DesignReviewStage({
                   size="small"
                   variant="text"
                   disabled={busy}
-                  startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+                  startIcon={
+                    <Iconify icon="solar:add-circle-linear" width={14} />
+                  }
                   onClick={() => {
                     setEditingRule(null);
                     setAddingRule(true);

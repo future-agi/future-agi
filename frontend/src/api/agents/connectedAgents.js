@@ -16,6 +16,22 @@ export const CONNECTED_AGENT_FILTERS = [
 
 const AGENT_OPTIONS_VIEW = "options";
 
+/**
+ * What the list can be narrowed to; the keys are CONNECTED_AGENT_FILTERS.
+ * @typedef {Partial<Record<"agent_type" | "source" | "environments" | "observe", string[]>>} ConnectedAgentFilters
+ */
+
+/**
+ * One read of the list. `page` is 0-based, or "all" for every page at once.
+ * @typedef {object} ConnectedAgentsQuery
+ * @property {number | "all"} page
+ * @property {number} [pageSize]
+ * @property {string} [search]
+ * @property {ConnectedAgentFilters | null} [filters]
+ * @property {string} [view] "options" asks for the short rows a picker needs
+ */
+
+/** @param {ConnectedAgentsQuery} query */
 export const connectedAgentsQueryKey = ({
   page,
   pageSize,
@@ -28,8 +44,12 @@ export const connectedAgentsQueryKey = ({
   { page, pageSize, search, filters, ...(view && { view }) },
 ];
 
-// The list takes a 1-based page; the table keeps a 0-based one. Unknown
-// params are a 400, so send only these.
+/**
+ * The list takes a 1-based page; the table keeps a 0-based one. Unknown
+ * params are a 400, so send only these.
+ *
+ * @param {ConnectedAgentsQuery & { page: number }} query
+ */
 export const buildConnectedAgentsParams = ({
   page,
   pageSize,
@@ -50,6 +70,7 @@ export const buildConnectedAgentsParams = ({
   return params;
 };
 
+/** @param {import("src/generated/api-contracts/api.schemas").AgentDefinitionListResponseApi} raw */
 export const mapConnectedAgent = (raw) => ({
   id: raw.id,
   name: raw.agent_name,
@@ -78,35 +99,44 @@ export const mapConnectedAgent = (raw) => ({
   updatedAt: raw.updated_at ?? null,
 });
 
-// The generated client types this response as a bare array, but the server
-// sends the paginated envelope, so read it here rather than through it.
-const fetchConnectedAgents = async (args) => {
+/**
+ * The generated client types this response as a bare array, but the server
+ * sends the paginated envelope, so read it here rather than through it.
+ *
+ * @param {ConnectedAgentsQuery & { page: number }} args
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").AgentDefinitionListPaginatedResponseApi>}
+ */
+const fetchConnectedAgents = async (args, signal) => {
   const res = await axios.get(endpoints.agentDefinitions.list, {
     params: buildConnectedAgentsParams(args),
     paramsSerializer: paramsSerializer(),
+    signal,
   });
   return res.data;
 };
 
 export const MAX_CONNECTED_AGENT_PAGES = 100;
 
-export const fetchAllConnectedAgents = async ({
-  pageSize = 100,
-  search,
-  filters,
-} = {}) => {
+/**
+ * @param {Omit<ConnectedAgentsQuery, "page">} [query]
+ * @param {AbortSignal} [signal]
+ */
+export const fetchAllConnectedAgents = async (
+  { pageSize = 100, search, filters } = {},
+  signal,
+) => {
+  /** @type {import("src/generated/api-contracts/api.schemas").AgentDefinitionListResponseApi[]} */
   const results = [];
   const seen = new Set();
   let total = 0;
 
-  const loadPage = async (page) => {
+  const loadPage = async (/** @type {number} */ page) => {
     if (page >= MAX_CONNECTED_AGENT_PAGES) return;
-    const data = await fetchConnectedAgents({
-      page,
-      pageSize,
-      search,
-      filters,
-    });
+    const data = await fetchConnectedAgents(
+      { page, pageSize, search, filters },
+      signal,
+    );
     if (page === 0) {
       total = data?.count ?? 0;
     }
@@ -125,6 +155,15 @@ export const fetchAllConnectedAgents = async ({
   return { results, count: total || results.length };
 };
 
+/**
+ * @param {ConnectedAgentsQuery & { optionsOnly?: boolean }} query
+ * @param {{
+ *   refetchOnMount?: boolean | "always",
+ *   refetchOnWindowFocus?: boolean,
+ *   enabled?: boolean,
+ *   staleTime?: number,
+ * }} [options]
+ */
 export function useConnectedAgents(
   { page, pageSize, search, filters, optionsOnly = false },
   { refetchOnMount, refetchOnWindowFocus, enabled, staleTime } = {},
@@ -141,11 +180,16 @@ export function useConnectedAgents(
       filters,
       view,
     }),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       page === "all"
-        ? fetchAllConnectedAgents({ pageSize, search, filters })
-        : fetchConnectedAgents({ page, pageSize, search, filters, view }),
-    select: (d) => ({
+        ? fetchAllConnectedAgents({ pageSize, search, filters }, signal)
+        : fetchConnectedAgents(
+            { page, pageSize, search, filters, view },
+            signal,
+          ),
+    select: (
+      /** @type {Pick<import("src/generated/api-contracts/api.schemas").AgentDefinitionListPaginatedResponseApi, "results" | "count">} */ d,
+    ) => ({
       items: (d.results ?? []).map(mapConnectedAgent),
       total: d.count ?? 0,
     }),
@@ -157,15 +201,22 @@ export function useConnectedAgents(
   });
 }
 
-// The same list a page at a time, for a list that loads more as it scrolls.
+/**
+ * The same list a page at a time, for a list that loads more as it scrolls.
+ *
+ * @param {Omit<ConnectedAgentsQuery, "page">} query
+ */
 export function useConnectedAgentsInfinite({ pageSize, search, filters }) {
   return useInfiniteQuery({
     queryKey: [
       ...connectedAgentsQueryKey({ page: "all", pageSize, search, filters }),
       "infinite",
     ],
-    queryFn: ({ pageParam }) =>
-      fetchConnectedAgents({ page: pageParam, pageSize, search, filters }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchConnectedAgents(
+        { page: pageParam, pageSize, search, filters },
+        signal,
+      ),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => (last?.next ? pages.length : undefined),
     select: (d) => ({
@@ -179,7 +230,7 @@ export function useConnectedAgentsInfinite({ pageSize, search, filters }) {
 export function useDeleteConnectedAgents() {
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (agentIds) =>
+    mutationFn: (/** @type {string[]} */ agentIds) =>
       axios.delete(endpoints.agentDefinitions.delete, {
         data: { agent_ids: agentIds },
       }),

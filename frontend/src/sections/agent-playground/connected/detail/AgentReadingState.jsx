@@ -27,7 +27,7 @@ import {
   failureText,
   isReadingFailure,
   isStalled,
-} from "./versionLabels";
+} from "src/sections/common/agents/versionLabels";
 
 const KEY_FAILURES = new Set(["credentials_missing", "credentials_rejected"]);
 

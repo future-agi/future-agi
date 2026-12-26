@@ -170,11 +170,33 @@ describe("opening a run", () => {
     expect(run()).toBeDisabled();
     expect(navigate).not.toHaveBeenCalled();
     fireEvent.click(run());
-    expect(createHarnessAdaptation).toHaveBeenCalledTimes(1);
-    await act(async () => resolve({ job: { job_id: "adapt-job" } }));
-    expect(navigate).toHaveBeenCalledWith(
-      "/dashboard/simulate/environments/adapt-job?tab=runs",
+    await waitFor(() =>
+      expect(createHarnessAdaptation).toHaveBeenCalledTimes(1),
     );
+    await act(async () => resolve({ job: { job_id: "adapt-job" } }));
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/adapt-job?tab=runs",
+      ),
+    );
+    expect(createHarnessAdaptation).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not pull someone who already left to the new environment", async () => {
+    let resolve;
+    createHarnessAdaptation.mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    const { unmount } = render();
+    fireEvent.click(run());
+    await waitFor(() => expect(createHarnessAdaptation).toHaveBeenCalled());
+    unmount();
+    await act(async () => resolve({ job: { job_id: "adapt-job" } }));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(navigate).not.toHaveBeenCalled();
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
   });
 });
 

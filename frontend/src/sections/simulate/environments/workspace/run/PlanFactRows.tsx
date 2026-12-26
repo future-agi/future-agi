@@ -180,7 +180,8 @@ function EvaluationsRow({
             <Typography sx={MUTED_SX}>{COPY.noEvaluations}</Typography>
           )}
           {canEdit && (
-            <Button variant="outlined"
+            <Button
+              variant="outlined"
               size="small"
               color="inherit"
               onClick={() => setAdding(true)}

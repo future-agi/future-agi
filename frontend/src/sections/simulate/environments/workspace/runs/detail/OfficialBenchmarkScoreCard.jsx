@@ -21,9 +21,19 @@ import {
 const formatFractionPercent = (score) => `${Math.round(score * 1000) / 10}%`;
 
 /**
+ * @typedef {object} OfficialBenchmarkScoreCardProps
+ * @property {object | null} [officialScore]
+ * @property {object | null} [release]
+ * @property {boolean} [defaultExpanded]
+ * @property {import("@mui/material/styles").SxProps<import("@mui/material/styles").Theme>} [sx]
+ */
+
+/**
  * Compact, collapsible "Official score" card for public benchmark runs (T26).
  * Collapsed to a single scannable header bar by default; expands on click to
  * show full metrics, grader details, subset notice, and NL-judge pinning.
+ *
+ * @param {OfficialBenchmarkScoreCardProps} props
  */
 export default function OfficialBenchmarkScoreCard({
   officialScore,

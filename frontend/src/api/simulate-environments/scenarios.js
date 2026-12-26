@@ -2,11 +2,7 @@ import { visibleScenarioTest } from "./reviewedScenarioText";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { isScenarioSampleMode } from "./scenariosSampleMode";
-import {
-  designNotSaved,
-  designScenarioRowsOf,
-  isDesignEnvId,
-} from "./designEnvironment";
+import { designNotSaved, isDesignEnvId } from "./designDrafts";
 
 // Dev sample mode (?scnSample=1): serve the in-repo captured 20-row suite from
 // the fixtures emulator instead of the live endpoints. Dynamically imported so
@@ -56,10 +52,49 @@ export const serializeScenarioParams = (params = {}) => {
   return search.toString();
 };
 
-export const listScenarios = async (jobId, params = {}) => {
+/**
+ * Where a scenario stands. The server can leave `state` and `must_pass` out, but never sends them as null.
+ * @typedef {Omit<import("./served").Served<import("src/generated/api-contracts/api.schemas").HarnessScenarioLifecycleApi>, "state" | "must_pass"> & { state?: string, must_pass?: boolean }} ServedLifecycle
+ */
+/** @typedef {Omit<import("./served").Served<import("src/generated/api-contracts/api.schemas").HarnessScenarioLifecycleResponseApi>, "lifecycle"> & { lifecycle?: ServedLifecycle | null }} LifecycleAnswer */
+/**
+ * @typedef {Omit<import("src/generated/api-contracts/api.schemas").HarnessScenarioBatchApi, "source" | "version_label" | "added_by" | "added_at"> & {
+ *   source: string,
+ *   version_label: string | null,
+ *   added_by: import("src/generated/api-contracts/api.schemas").HarnessScenarioActorRefApi | null,
+ *   added_at: string | null,
+ * }} ServedBatch
+ */
+/**
+ * A row as the list route serves it. An old row's persona is only its name.
+ * @typedef {Omit<import("./served").Served<import("src/generated/api-contracts/api.schemas").HarnessScenarioRowApi>, "id" | "scenario_key" | "name" | "persona" | "lifecycle" | "batch" | "quality_review"> & {
+ *   id: string,
+ *   scenario_key: string,
+ *   name: string,
+ *   lifecycle?: ServedLifecycle | null,
+ *   batch?: ServedBatch | null,
+ *   quality_review?: import("./scenarioQualityReview").ScenarioQualityReview | null,
+ *   persona?: import("./served").Served<import("src/generated/api-contracts/api.schemas").HarnessScenarioPersonaApi> | string | null,
+ * }} ServedScenarioRow
+ */
+/** @typedef {Omit<import("./served").Served<import("src/generated/api-contracts/api.schemas").HarnessScenarioListResponseApi>, "results"> & { results: ServedScenarioRow[] }} ServedScenarioList */
+
+/**
+ * A design draft has no scenarios on the server; its caller passes `designRows`.
+ * @param {string} jobId
+ * @param {Record<string, string | string[] | number | null | undefined>} [params]
+ * @param {{ signal?: AbortSignal, designRows?: object[] | null }} [options]
+ * @returns {Promise<ServedScenarioList>}
+ */
+export const listScenarios = async (
+  jobId,
+  params = {},
+  { signal, designRows = null } = {},
+) => {
   if (isDesignEnvId(jobId)) {
+    if (!designRows) throw designNotSaved();
     const { queryScenarioFixture } = await sampleEmulator();
-    return queryScenarioFixture(params, designScenarioRowsOf(jobId));
+    return queryScenarioFixture(params, designRows);
   }
   if (isScenarioSampleMode()) {
     const { queryScenarioFixture } = await sampleEmulator();
@@ -69,6 +104,7 @@ export const listScenarios = async (jobId, params = {}) => {
     await axios.get(scenariosPath(jobId), {
       params,
       paramsSerializer: serializeScenarioParams,
+      signal,
     })
   ).data;
 };
@@ -76,6 +112,22 @@ export const listScenarios = async (jobId, params = {}) => {
 // Amend one job's scenarios — edit (set_field / set_persona) and delete/bulk
 // delete (drop). The body is { rework, changes:[...] }; the response is
 // { receipts:[{ scenario, outcome, why }] }. There is no create route.
+/**
+ * A receipt always says what happened to which scenario; the rest comes with a refusal.
+ * @typedef {Pick<import("src/generated/api-contracts/api.schemas").HarnessScenarioAmendReceiptApi, "scenario" | "outcome" | "why"> & import("./served").Served<import("src/generated/api-contracts/api.schemas").HarnessScenarioAmendReceiptApi>} ScenarioReceipt
+ */
+/** @typedef {Omit<import("src/generated/api-contracts/api.schemas").HarnessScenarioAmendResponseApi, "receipts"> & { receipts: ScenarioReceipt[] }} ScenarioAmendAnswer */
+/**
+ * The contract types a change's `value` as a map; the route takes any JSON value.
+ * @typedef {Omit<import("src/generated/api-contracts/api.schemas").HarnessScenarioAmendApi, "changes"> & {
+ *   changes: (Omit<import("src/generated/api-contracts/api.schemas").HarnessScenarioChangeApi, "value"> & { value?: unknown })[],
+ * }} ScenarioAmend
+ */
+/**
+ * @param {string} jobId
+ * @param {ScenarioAmend} body
+ * @returns {Promise<ScenarioAmendAnswer>}
+ */
 export const amendScenarios = async (jobId, body) => {
   if (isDesignEnvId(jobId)) throw designNotSaved();
   if (isScenarioSampleMode()) {
@@ -88,10 +140,15 @@ export const amendScenarios = async (jobId, body) => {
 // The coverage cross-tab for one job — separate from the list because the grid
 // does not change with the page but does change with the filter. Takes the same
 // search + object-style filters as the list, plus row_axis / col_axis.
-export const scenarioCoverage = async (jobId, params = {}) => {
+export const scenarioCoverage = async (
+  jobId,
+  params = {},
+  { signal, designRows = null } = {},
+) => {
   if (isDesignEnvId(jobId)) {
+    if (!designRows) throw designNotSaved();
     const { coverageScenarioFixture } = await sampleEmulator();
-    return coverageScenarioFixture(params, designScenarioRowsOf(jobId));
+    return coverageScenarioFixture(params, designRows);
   }
   if (isScenarioSampleMode()) {
     const { coverageScenarioFixture } = await sampleEmulator();
@@ -101,6 +158,7 @@ export const scenarioCoverage = async (jobId, params = {}) => {
     await axios.get(scenariosCoveragePath(jobId), {
       params,
       paramsSerializer: serializeScenarioParams,
+      signal,
     })
   ).data;
 };
@@ -158,6 +216,11 @@ export const DRAFT_CHANGE_KIND = Object.freeze({
 
 // Prove the default pair's scenarios: those with no current proof, only `keys`, or all with `reprove_all`.
 // 200 answers `ready` (nothing to prove) or `unavailable`; 202 a running job to poll.
+/**
+ * @param {string} envId
+ * @param {{ keys?: string[], reproveAll?: boolean }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioValidateResponseApi>}
+ */
 export const validateScenarios = async (
   envId,
   { keys, reproveAll = false } = {},
@@ -168,13 +231,36 @@ export const validateScenarios = async (
   return (await axios.post(validatePath(envId), body)).data;
 };
 
-export const getScenarioValidation = async (envId, jobId) =>
-  (await axios.get(validatePath(envId), { params: { job_id: jobId } })).data;
+/**
+ * @param {string} envId
+ * @param {string} jobId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioValidationStatusApi>}
+ */
+export const getScenarioValidation = async (envId, jobId, { signal } = {}) =>
+  (
+    await axios.get(validatePath(envId), {
+      params: { job_id: jobId },
+      signal,
+    })
+  ).data;
 
-// The default pair's validation still running, so a page opened later follows it instead of starting another.
-export const getRunningScenarioValidation = async (envId) =>
-  (await axios.get(runningValidationPath(envId))).data;
+/**
+ * The default pair's validation still running, so a page opened later follows it instead of starting another.
+ * Every field is null while none runs.
+ * @param {string} envId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<{ [Field in keyof import("src/generated/api-contracts/api.schemas").HarnessScenarioRunningValidationApi]: import("src/generated/api-contracts/api.schemas").HarnessScenarioRunningValidationApi[Field] | null }>}
+ */
+export const getRunningScenarioValidation = async (envId, { signal } = {}) =>
+  (await axios.get(runningValidationPath(envId), { signal })).data;
 
+/**
+ * @param {string} envId
+ * @param {string} key
+ * @param {string} [reason]
+ * @returns {Promise<LifecycleAnswer>}
+ */
 export const archiveScenario = async (envId, key, reason = "") => {
   const trimmed = reason.trim().slice(0, ARCHIVE_REASON_MAX);
   return (
@@ -185,6 +271,11 @@ export const archiveScenario = async (envId, key, reason = "") => {
   ).data;
 };
 
+/**
+ * @param {string} envId
+ * @param {{ scenarioKeys?: string[], reason?: string }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessScenarioBulkArchiveResponseApi>}
+ */
 export const bulkArchiveScenarios = async (
   envId,
   { scenarioKeys = [], reason = "" } = {},
@@ -198,16 +289,27 @@ export const bulkArchiveScenarios = async (
   ).data;
 };
 
+/**
+ * @param {string} envId
+ * @param {string} key
+ * @returns {Promise<LifecycleAnswer>}
+ */
 export const restoreScenario = async (envId, key) =>
   (await axios.post(restorePath(envId, key), {})).data;
 
-export const getSourceChanges = async (envId, versionId) =>
-  (await axios.get(sourceChangesPath(envId, versionId))).data;
+export const getSourceChanges = async (envId, versionId, { signal } = {}) =>
+  (await axios.get(sourceChangesPath(envId, versionId), { signal })).data;
 
 // Map a server row to the SCENARIO_SHAPE the table/list render, carrying the
 // raw row on `_raw` for the Phase-2 edit drawer. The persona is normalised to
 // the shape's camelCase keys; coverage/keywords and the run fields ride along
 // untouched.
+/**
+ * @template {string} [ReviewStatus=import("./scenarioQualityReview").QualityReviewStatus]
+ * @param {Omit<ServedScenarioRow, "quality_review"> & {
+ *   quality_review?: (Omit<import("./scenarioQualityReview").ScenarioQualityReview, "status"> & { status: ReviewStatus }) | null,
+ * }} [row]
+ */
 export const scenarioFromApi = (row = {}) => {
   const persona = row.persona || null;
   const expected = visibleScenarioTest(row.tests);

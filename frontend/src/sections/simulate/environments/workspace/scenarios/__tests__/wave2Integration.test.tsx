@@ -443,6 +443,7 @@ describe("Wave 2 ScenariosStep full integration", () => {
       expect(listScenarios).toHaveBeenCalledWith(
         VERSIONED_ENV.id,
         expect.objectContaining({ named_suite_id: "suite-1" }),
+        { signal: expect.any(AbortSignal) },
       ),
     );
     fireEvent.click(within(suitesBar).getByRole("button", { name: /All scenarios/ }));
@@ -598,6 +599,7 @@ describe("Benchmark-imported environments in ScenariosStep", () => {
     await waitFor(() =>
       expect(getRunningScenarioValidation).toHaveBeenCalledWith(
         VERSIONED_ENV.id,
+        { signal: expect.any(AbortSignal) },
       ),
     );
   });

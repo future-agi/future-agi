@@ -1,7 +1,7 @@
 import {
   isLegacyListCursorValidationError,
   listContinuationParams,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import { TracerTraceListVoiceCallsResponse } from "src/generated/api-contracts/api.zod";
 
 const DEFAULT_MAX_RESPONSES_PER_ATTEMPT = 13;

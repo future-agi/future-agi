@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import { useState } from "react";
 import { Box, Skeleton, Stack, Tooltip, Typography } from "@mui/material";
 import EmptyState from "src/components/empty-state";
-import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { RL_COMPARE_COPY, pct } from "../rl.constants";
 
@@ -107,11 +107,9 @@ export default function RlCompareTable({ runs, counts, scenarios }) {
         spacing={2}
         sx={{ px: 2.5, py: 1.25 }}
       >
-        <FormSearchField
-          searchQuery={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={COPY.search}
-          inputProps={{ "aria-label": COPY.search }}
+        <DebouncedSearchField
+          label={COPY.search}
+          onSearch={setQuery}
           sx={{ width: 280, flexShrink: 0 }}
         />
         <OverflowTooltip title={changedLine}>

@@ -6,15 +6,13 @@ import {
   Box,
   Button,
   Chip,
-  IconButton,
-  InputAdornment,
   Skeleton,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
 
-import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
 import StatusBadge from "src/components/status-badge/StatusBadge";
@@ -547,37 +545,6 @@ export default function LiveScenarioList({
     }
   }, [activeSelectedTrial]);
 
-  const handleSearchChange = useCallback((event) => {
-    setSearchQuery(event.target.value);
-  }, []);
-
-  const handleClearSearch = useCallback(() => {
-    setSearchQuery("");
-  }, []);
-
-  const searchInputProps = useMemo(
-    () =>
-      searchQuery.length > 0
-        ? {
-            endAdornment: (
-              <InputAdornment position="end">
-                <Tooltip arrow title={LIVE_SCENARIO_COPY.clearSearchAriaLabel}>
-                  <IconButton
-                    size="small"
-                    edge="end"
-                    aria-label={LIVE_SCENARIO_COPY.clearSearchAriaLabel}
-                    onClick={handleClearSearch}
-                  >
-                    <Iconify icon="solar:close-circle-linear" width={15} />
-                  </IconButton>
-                </Tooltip>
-              </InputAdornment>
-            ),
-          }
-        : undefined,
-    [handleClearSearch, searchQuery.length],
-  );
-
   const displayedTotal = totalCount ?? trials.length;
   const searchPlaceholder =
     visibleTrials.length === trials.length
@@ -715,13 +682,13 @@ export default function LiveScenarioList({
             borderColor: "divider",
           }}
         >
-          <FormSearchField
+          <DebouncedSearchField
             fullWidth
-            searchQuery={searchQuery}
-            onChange={handleSearchChange}
+            label={LIVE_SCENARIO_COPY.searchAriaLabel}
             placeholder={searchPlaceholder}
-            inputProps={{ "aria-label": LIVE_SCENARIO_COPY.searchAriaLabel }}
-            InputProps={searchInputProps}
+            value={searchQuery}
+            onSearch={setSearchQuery}
+            clearLabel={LIVE_SCENARIO_COPY.clearSearchAriaLabel}
           />
         </ListToolbar>
 

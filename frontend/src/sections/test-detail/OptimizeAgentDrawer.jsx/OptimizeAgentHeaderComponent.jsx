@@ -20,10 +20,8 @@ import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { ShowComponent } from "src/components/show";
 import SvgColor from "src/components/svg-color";
 import CallStatus from "src/sections/test/CallLogs/CallStatus";
-import {
-  KeyOptimizerMapping,
-  mapConfigurationToForm,
-} from "../CreateEditOptimization/common";
+import { mapConfigurationToForm } from "../CreateEditOptimization/common";
+import { KeyOptimizerMapping } from "src/api/simulate-environments/optimizerLabels";
 import RerunOptimizationModal from "../CreateEditOptimization/RerunOptimizationModal";
 import OptimizeAgentHeaderComponentSkeleton from "./OptimizeAgentHeaderComponentSkeleton";
 import { AgentPromptOptimizerRerunStatus } from "../FixMyAgentDrawer/common";

@@ -25,7 +25,7 @@ import { useUploadSecretFile } from "src/api/simulate-environments/environments"
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
 import { HintLine } from "src/sections/simulate/environments/buildDrawer/forms/formBits";
-import { choiceNeededText } from "src/sections/agent-playground/connect/envChoices";
+import { choiceNeededText } from "src/sections/common/agents/envChoices";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {

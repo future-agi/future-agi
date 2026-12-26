@@ -20,7 +20,7 @@ import {
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
-import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
 import StatusBadge from "src/components/status-badge";
@@ -211,16 +211,11 @@ export default function FailingCasesPanel({
           {FAILING_CASES_COPY.subtitle}
         </Typography>
         <ListToolbar sx={{ flexWrap: "wrap", rowGap: 1 }}>
-          <FormSearchField
-            searchQuery={search}
-            onChange={(event: { target: { value: string } }) =>
-              setSearch(event.target.value)
-            }
-            placeholder={FAILING_CASES_COPY.search}
-            inputProps={{
-              "aria-label": FAILING_CASES_COPY.search,
-              maxLength: 200,
-            }}
+          <DebouncedSearchField
+            label={FAILING_CASES_COPY.search}
+            value={search}
+            onSearch={setSearch}
+            maxLength={200}
             sx={{ flex: 1, minWidth: 220, maxWidth: 340 }}
           />
           <TextField

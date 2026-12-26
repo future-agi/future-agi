@@ -19,6 +19,7 @@ import type {
   FailingCaseRowApi,
   FailingCaseRunApi,
   FailingCasesResponseApi,
+  HarnessEnvironmentDetailApi,
   ImportedSourcesResponseApi,
 } from "src/generated/api-contracts/api.schemas";
 
@@ -245,7 +246,7 @@ export function useUpdateWorkspaceProductionScenarios(envId?: string) {
     onMutate: async ({ allowProductionScenarios }) => {
       await queryClient.cancelQueries({ queryKey: key, exact: true });
       const previous = queryClient.getQueryData(key);
-      queryClient.setQueryData(key, (detail: any) =>
+      queryClient.setQueryData<HarnessEnvironmentDetailApi>(key, (detail) =>
         detail
           ? {
               ...detail,
