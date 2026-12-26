@@ -830,6 +830,9 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 	// Handle tool result messages.
 	if msg.Role == "tool" {
 		text := extractTextContent(msg.Content)
+		if models.HasMedia(msg) {
+			text, _ = common.SplitMedia(msg.Content)
+		}
 		gc.Role = "user" // Gemini uses "user" role for function responses.
 
 		// Gemini requires functionResponse.Name and it must match the

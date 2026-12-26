@@ -147,6 +147,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	br, _ := translateRequest(req)
+	models.LeaveOut(ctx, req, br.leftOut...)
 
 	body, err := json.Marshal(br)
 	if err != nil {
@@ -254,6 +255,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		br, _ := translateRequest(req)
+		models.LeaveOut(ctx, req, br.leftOut...)
 
 		body, err := json.Marshal(br)
 		if err != nil {

@@ -1043,10 +1043,37 @@ func flattenPartsText(parts []geminiPart) string {
 }
 
 // responseIsError reports whether a functionResponse.response tells of a failed
-// call, which Gemini reads from its "error" field.
+// call: with an "error" that says something, and nothing else that does. Any other key
+// can hold the output, and a tool that worked often has an empty "error" beside it.
+// https://ai.google.dev/api/caching#FunctionResponse
 func responseIsError(raw json.RawMessage) bool {
-	var response map[string]json.RawMessage
-	return json.Unmarshal(raw, &response) == nil && isSet(response["error"]) && !isSet(response["output"])
+	var response map[string]any
+	if json.Unmarshal(raw, &response) != nil || !says(response["error"]) {
+		return false
+	}
+	delete(response, "error")
+	return !says(response)
+}
+
+// says is false for a value that is null, false, 0 or empty, or holds only such ones.
+func says(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v) != ""
+	case float64:
+		return v != 0
+	case bool:
+		return v
+	case []any:
+		return slices.ContainsFunc(v, says)
+	case map[string]any:
+		for _, field := range v {
+			if says(field) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // resultWithMedia is the content of a tool message with the pictures that the

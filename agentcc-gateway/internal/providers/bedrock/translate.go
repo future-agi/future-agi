@@ -49,6 +49,8 @@ type bedrockRequest struct {
 	Tools            []bedrockTool         `json:"tools,omitempty"`
 	ToolChoice       *bedrockToolChoice    `json:"tool_choice,omitempty"`
 	OutputConfig     *bedrockOutputConfig  `json:"output_config,omitempty"`
+
+	leftOut []string // of its messages
 }
 
 // MarshalJSON writes the system text as blocks when one of them has a cache mark.
@@ -75,6 +77,8 @@ type bedrockOutputFormat struct {
 type bedrockMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
+
+	leftOut []string // the kinds of parts that could not be sent (models.LeaveOut)
 }
 
 // messageContentHasToolResult reports whether the Content RawMessage decodes
@@ -232,6 +236,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		}
 
 		bm := translateMessage(msg)
+		br.leftOut = append(br.leftOut, bm.leftOut...)
 		// Bedrock requires alternating user/assistant roles. Merge consecutive
 		// same-role messages ONLY when BOTH sides are tool results — that's
 		// the only case the API forces us to collapse (multiple OpenAI "tool"
@@ -315,7 +320,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		}
 	}
 
-	if schema := models.BedrockAnswerSchema(req); len(schema) > 0 {
+	if schema := extractResponseFormatSchema(req.ResponseFormat); len(schema) > 0 {
 		br.OutputConfig = &bedrockOutputConfig{
 			Format: &bedrockOutputFormat{
 				Type:   "json_schema",
@@ -325,6 +330,19 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	}
 
 	return br, modelID
+}
+
+func extractResponseFormatSchema(rf *models.ResponseFormat) json.RawMessage {
+	if rf == nil || rf.Type != "json_schema" || len(rf.JSONSchema) == 0 {
+		return nil
+	}
+	var wrapper struct {
+		Schema json.RawMessage `json:"schema"`
+	}
+	if json.Unmarshal(rf.JSONSchema, &wrapper) == nil && len(wrapper.Schema) > 0 {
+		return wrapper.Schema
+	}
+	return rf.JSONSchema
 }
 
 func translateMessage(msg models.Message) bedrockMessage {
@@ -341,7 +359,8 @@ func translateMessage(msg models.Message) bedrockMessage {
 			ToolUseID:    msg.ToolCallID,
 			CacheControl: msg.BlockMark(0).Control(),
 		}
-		blocks := translateVisionContent(msg.Content)
+		blocks, leftOut := mediaBlocks(msg.Content)
+		bm.leftOut = leftOut
 		if len(blocks) == 0 {
 			blocks = textBlocks(msg.Content)
 		}
@@ -386,7 +405,9 @@ func translateMessage(msg models.Message) bedrockMessage {
 
 	// Standard message: check vision content first (handles both text + images),
 	// then fall back to text-only, then pass-through.
-	if blocks := translateVisionContent(msg.Content); blocks != nil {
+	blocks, leftOut := mediaBlocks(msg.Content)
+	bm.leftOut = leftOut
+	if blocks != nil {
 		content, _ := json.Marshal(blocks)
 		bm.Content = content
 	} else if blocks := textBlocks(msg.Content); len(blocks) > 0 {
@@ -399,11 +420,17 @@ func translateMessage(msg models.Message) bedrockMessage {
 	return bm
 }
 
-// translateVisionContent converts OpenAI vision content parts to Bedrock (Anthropic) format.
-// Handles image_url, input_audio, and file content part types.
 func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
+	blocks, _ := mediaBlocks(content)
+	return blocks
+}
+
+// mediaBlocks converts OpenAI vision content parts to Bedrock (Anthropic) format.
+// Handles image_url, input_audio, and file content part types. leftOut names the
+// pictures and files among them that could not be read or loaded.
+func mediaBlocks(content json.RawMessage) (blocks []bedrockContentBlock, leftOut []string) {
 	if len(content) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var parts []struct {
@@ -423,7 +450,7 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 		} `json:"file"`
 	}
 	if err := json.Unmarshal(content, &parts); err != nil {
-		return nil
+		return nil, nil
 	}
 
 	// Only process if we find multimodal content parts (image_url, input_audio, or file).
@@ -437,10 +464,9 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 		}
 	}
 	if !hasMultimodal {
-		return nil
+		return nil, nil
 	}
 
-	var blocks []bedrockContentBlock
 	for _, p := range parts {
 		before := len(blocks)
 		switch p.Type {
@@ -453,6 +479,8 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 			block := convertImageToBedrock(p.ImageURL.URL)
 			if block != nil {
 				blocks = append(blocks, *block)
+			} else {
+				leftOut = append(leftOut, "image")
 			}
 		case "input_audio":
 			// Bedrock Claude does not support audio input — skip and warn rather
@@ -464,12 +492,14 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 			continue
 		case "file":
 			if p.File == nil || p.File.FileID == "" {
+				leftOut = append(leftOut, "file")
 				continue
 			}
 			// file_id holds the URL; format holds the MIME type (e.g. "video/mp4").
 			// Bedrock only supports base64-encoded data, so download and encode.
 			mediaType, data, err := downloadImageAsBase64(p.File.FileID)
 			if err != nil {
+				leftOut = append(leftOut, "file")
 				continue
 			}
 			// Prefer the format from the content part if provided.
@@ -489,7 +519,7 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 			blocks[before].CacheControl = cacheControl(p.CacheControl)
 		}
 	}
-	return blocks
+	return blocks, leftOut
 }
 
 // cacheControl is the mark on a part of a content, nil for none. MessagesFor puts it
