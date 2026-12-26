@@ -550,8 +550,9 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		toolOrder    []string
 		toolByKey    = make(map[string]*models.ToolCall)
 		usage        *models.Usage
-		finishReason = "stop"
+		finishReason string
 		incomplete   string
+		ended        bool
 	)
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -626,6 +627,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 				}
 			}
 		case "response.completed", "response.incomplete":
+			ended = true
 			if ev.Type == "response.incomplete" {
 				incomplete = codexIncompleteFinishReason(ev.Response)
 			}
@@ -654,11 +656,15 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 			toolCalls = append(toolCalls, *tc)
 		}
 	}
-	if len(toolCalls) > 0 {
-		finishReason = "tool_calls"
-	}
-	if incomplete != "" {
+	switch {
+	case incomplete != "":
 		finishReason = incomplete
+	case !ended:
+		finishReason = ""
+	case len(toolCalls) > 0:
+		finishReason = "tool_calls"
+	default:
+		finishReason = "stop"
 	}
 
 	var contentRaw json.RawMessage
