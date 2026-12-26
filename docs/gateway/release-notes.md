@@ -132,6 +132,21 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### One agent run is found at once in a large request log
+
+- Opening one agent run read every request of the organization, and stopping one read
+  those of seven days. With millions of requests that took minutes. The request log has
+  two indexes for it now: one for the agent run, one for the budget scope.
+- The update builds them while the gateway goes on storing requests. A row without a run
+  and without a scope is in neither. Building took 15 and 10 seconds for five million rows
+  with a run, on a test machine; a slow disk takes longer. An update that is interrupted
+  meanwhile can be started again.
+
+Proof: `test_one_run_is_found_by_its_index`,
+`test_a_run_or_a_scope_is_found_by_both_indexes`.
+
+**Who notices:** companies with very many gateway requests. **What to do:** nothing.
+
 ### Gateway logs can be deleted by the days you enter
 
 - "Request log retention (days)" in the gateway settings could be saved before, but up to
@@ -166,7 +181,6 @@ to start, tick "When I save, start deleting logs older than … days" beside the
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
 
-
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
@@ -190,6 +204,13 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   are all ones it cannot compile, is refused with the place of the mistake, such as
   "a value is missing at the end". Before, it was saved, shown as on, and never
   matched a request.
+- Patterns are read as the gateway's Go reads them. Named are also a class that Go does
+  not have (`\p{Script=Greek}` is written `\p{Greek}`), a group name with another sign
+  than letters, digits and `_`, a `\x` without two hex digits, and repetitions inside
+  one another that are more than 1000 together.
+- In a policy on a key one such pattern stops the whole check, and calls with the key are
+  refused while the policy is enforced and the check blocks, unless guardrails fail
+  open. The note says so, and a new pattern of this kind is refused there.
 - A check with a mistake that a request can match is saved as before. The answer names
   the mistake in `guardrail_notes`. When only a part of a check is sent, the check
   is judged as it stands after the save.
@@ -206,6 +227,7 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 - The gateway writes a warning with the name of a check whose rule it cannot read.
 
 Proof: `TestSavedRulesActAsTheAppSays`,
+`TestPatternsCompileAsTheAppSays`,
 `test_a_new_check_that_would_never_act_is_refused`,
 `test_a_part_is_judged_with_what_is_stored`,
 `test_a_stored_text_is_refused_on_no_way`.
@@ -378,13 +400,32 @@ Proof: `TestTriggerRefusedEventCanBeSentAgain`,
 - What the default virtual server leaves out is not served: an item of a server that it
   does not have, and a prompt whose flat name is already in use. The page says which
   setting it is.
+- Two prompts of one server can have the same name for the gateway, which reads every sign
+  but letters, digits, `_`, `.` and `-` as `_` and does not tell capitals apart. The one
+  that is served opens. The other one says so, and never shows the text of the first.
 - What agents and other MCP clients list and read has not changed.
 
 Proof: `TestMCPAdminOpensEachListedItem`, `TestMCPAdminOpensNothingElse`,
-`TestGatewayMCPResourcesAndPrompts`.
+`TestMCPAdminOpensPromptsWithLikeNames`, `TestGatewayMCPResourcesAndPrompts`.
 
 **Who notices:** people who open Gateway > MCP > Resources and prompts, or a
 server's details. **What to do:** nothing.
+
+### Try a tool says why a listed tool is not served
+
+- A tool that the organization's default virtual server does not serve was refused with
+  "The gateway doesn't list this tool", next to the list that shows it. The answer now
+  has the code `mcp_tool_not_served` and says which it is: the virtual server does not
+  have the tool's server, leaves the tool out, serves it under another name, or another
+  tool has its name.
+- Such a tool does not run, as before. What agents and other MCP clients are answered
+  has not changed.
+
+Proof: `TestAdminTryToolNamesTheSettingThatKeepsAToolOut`,
+`test_a_listed_tool_that_is_not_served_names_the_setting`.
+
+**Who notices:** people who use Try a tool. Programs that read its answers get status 409
+in place of 404 for these tools. **What to do:** nothing.
 
 ### A wrong provider key is noticed in more cases
 
@@ -479,6 +520,20 @@ Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
 `x-agentcc-run-id` on calls other than chat. **What to do:** a program that stops runs over
 the API reads `scopes_left`, and stops the run again when it is not empty.
 
+### The tool pages say what is wrong and what is missing
+
+- "Test connection" of an MCP server answered some failures with a code only, such as
+  "The server did not connect: egress_refused." Each of the gateway's codes has a
+  sentence now that says what to do, for example that the server wants a token.
+- With SIEM export switched off, the SIEM export drawer said that it could not be loaded.
+  It says now that export is off, and where the switch is.
+- With export switched on, the General page and the drawer say that deliveries leave when
+  the operator runs `agentcc_siem_deliver`. This has not changed; the pages did not say it.
+
+Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx`.
+
+**Who notices:** Owners and Admins on the pages of tool servers. **What to do:** nothing.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -560,6 +615,39 @@ Proof: `TestLogFlusher_HoldsNoBodyAboveTheLimit`,
 
 **Who notices:** operators who switched `include_bodies` on, by the memory of a
 gateway with large calls. **What to do:** nothing.
+
+### A stopped stream on credits is charged what the provider reports for it
+
+- A caller can stop a streamed call, and a stream can break. The provider can then
+  report the cost only after the end. For a call on credits the gateway asks for
+  that cost and charges the call once. The first lookup is 2 seconds after the end
+  and the last planned one after 10 minutes, with the default settings.
+- Until the cost is known, the credits that the call holds stay held. The budgets of
+  the organization and the run hold the call too. A key's budget counts a stopped
+  stream when its cost is known.
+- The request log has the call at once, marked as waiting for its cost. The cost and
+  the estimated tokens follow in the same row. The call counts as one request.
+- An error answer that goes out before the cost is known gives no amount. It has
+  `x-agentcc-charge-known: false`.
+- When the provider reports no cost, the charge is an estimate. For a call that the
+  caller stopped, it can include output that was generated and not sent. It is never
+  above the credit that was held for the call.
+- A call to a provider without such a lookup, and a call on an own key, do not wait.
+- `managed.stopped_streams` in `config.yaml` sets the times and how many calls can
+  wait. An empty `cost_lookups` turns the lookups off. The lookups need Redis.
+
+**Who notices:** organizations on credits whose callers stop streams. They have nothing to do.
+With a small balance, the next call can be refused until the cost is known.
+Operators update the backend before the gateway. The gateway's own metrics, alerts and
+traces show such a call without a cost. After a rollback, credits held for
+stopped streams are free again after 20 minutes at most with the default settings. A
+customer with a very small balance can see a few refusals until then.
+
+Proof: `TestStoppedStreamIsChargedItsFinalCost`, `TestStreamWithoutAFinalCost`,
+`TestStoppedStreamNeverCostsMoreThanItsHold`,
+`TestBrokenStreamThatWaitsGivesNoAmount`,
+`TestStoppedStreamCountsOnEveryBudget`, `TestLateCostIsLogged`,
+`TestUnfinishedStreamOnTheCallersOwnKey`, `TestStoppedStreamsLoadFromYAML`.
 
 ### A webhook says when the cost of a request is not known
 
@@ -1546,6 +1634,49 @@ that were saved with the provider in another letter case and never ran; delete t
 that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
+
+### Answers with reasoning from Mistral arrive whole
+
+- **Text was lost.** Mistral writes the content of an answer with reasoning as a list of
+  parts. In a stream every piece in that form was thrown away, also the one with the
+  first words of the answer, and a finish reason or token counts in it. In an answer that
+  is not streamed a Gemini client got no text at all, and `/v1/completions` the list as
+  JSON.
+- All of the text now arrives. A stream of chat completions also has the reasoning, in
+  `reasoning_content`. An answer of chat completions that is not streamed stays as Mistral
+  wrote it.
+- `reasoning_content` in the history goes back to Mistral in its own form, as its page
+  asks for. It is left out when `reasoning_effort` is `none` and for a model that is known
+  not to reason. Mistral has no field of that name.
+- A part of a kind that the gateway does not read, such as a picture, is left out with a
+  line in the log. The text beside it stays; in a stream it was lost, too.
+
+**Who notices:** clients of Mistral models that use `reasoning_effort`, and of Mistral
+Large 4 and the `zai-glm` models there, which always reason. **What to do:** nothing.
+
+### A tool that Anthropic runs itself is no function of the client
+
+- A Messages client can offer tools that Anthropic runs: web search, web fetch, code
+  execution, tool search, an advisor, an MCP toolset. With a model that is not served
+  over the Messages API they went out as functions without parameters. The model could
+  call one, and nobody ran the call; Claude over Amazon Bedrock's InvokeModel refused the
+  request.
+- Such a tool is now left out, and `x-agentcc-translation-drops` and the request log name
+  it, for example `web_search_unsupported`, as they do for a Gemini client. A
+  `tool_choice` that asks for it goes with it.
+- **The model then answers without the tool.** The text of an answer to a search does not
+  say that nobody searched; the header does.
+- Nothing changes when an earlier turn has called the tool and the client has answered
+  it: then the client runs it.
+
+**Who notices:** Messages clients with a model of another provider that offer such a tool,
+for example a coding client that searches the web: it gets the model's own answer.
+Organizations with a tool policy: a tool that is left out is not judged or counted by it,
+so a `reject` of `web_search` no longer refuses such a request; the log names the tool.
+And when `strip` takes out the tool that `tool_choice` names, or the last tool, the choice
+goes with it, on chat and in translated requests. Providers refused the request before.
+**What to do:** use a Claude model over the Messages API for it, or offer the model a
+function of your own.
 
 ### Clients of the Gemini API are told how long to wait
 
@@ -4573,6 +4704,50 @@ Proof: `TestAResultAnswersTheCallWithItsID`,
 
 **Who notices:** callers whose code looks at the finish reason. **What to do:** handle
 `content_filter` and `refusal` as an answer without a result, if your code does not yet.
+
+### A streamed chat of a Google SDK keeps its turns with other providers' models
+
+- With a model of another provider, the stream that a Gemini client gets had events
+  without a part: for the role, for each fragment of a call, for the end and for the
+  usage. The chat of the `google-genai` SDK (`chats`, `send_message_stream`) then drops
+  the whole turn, with the user's message, from the next request. The model did not know
+  what was said before, and an agent lost its last call.
+- Every event of an answer now has a part. The last one has the `finishReason`, the
+  usage and the calls together, with an empty text when there is nothing else, as
+  Google sends it. An answer that was blocked has no content, as at Google.
+- This needs `google-genai` 1.58.0 or newer for Python and `google.golang.org/genai`
+  1.76.0 or newer for Go. Python up to 1.55.0 and Go up to 1.75.0 take an empty text for no
+  part. They still drop most turns of text, but none that they keep today, unless the
+  server leaves its stream open for more than a second after the last text. They keep a call
+  now, but drop its result. For TypeScript, `@google/genai` 1.5.0 will do. It drops an
+  empty answer, as Go does up to 1.85.0, and 3.12.0 keeps that one too.
+- A call in the history that has no result gets `(no result)`, and `(empty answer)` for the
+  answer to it, in what the provider gets. Without them the providers refuse such a chat
+  for good.
+- The SDK sends each event of an earlier answer back as a content of its own. The
+  provider gets them as one message. So two messages of the model that follow each other
+  in a history that a program writes itself are one message too, without a space between.
+- An answer that was empty, or only spaces and line breaks, is `(empty answer)` in the
+  history that the provider gets. With a call beside it, its text is left out. Some
+  providers refuse a blank text, and others two messages of the user in a row.
+- Text goes out at once. Only a text beside a finish reason waits for the server's next
+  chunk, or its end, but no longer than a second: when it was the last one, it goes out
+  together with the finish reason. From a server that writes one on every chunk, each text
+  comes one chunk later than before, and its calls come whole. The usage comes with the end
+  of the answer only.
+- While the pieces of a long call arrive, or the thoughts of a model that sends them in
+  OpenAI's form, an event with an empty text goes out every ten seconds, so that no proxy
+  on the way ends the connection. While a provider sends nothing, or thinks in the form
+  of Anthropic or Bedrock, nothing goes out, as before.
+
+Proof: `TestStreamEventsFromCanonical_EveryEventHasAPart`,
+`TestAStreamedAnswerIsOneMessageOfTheHistory`,
+`TestALongCallDoesNotLeaveTheStreamQuiet`.
+
+**Who notices:** programs on a Gemini SDK that stream answers of other providers'
+models. Code that counts events gets fewer. **What to do:** update `google-genai` for
+Python if it is older than 1.58.0, and `google.golang.org/genai` for Go if it is older than
+1.76.0.
 
 ### Provider failures name their cause class
 

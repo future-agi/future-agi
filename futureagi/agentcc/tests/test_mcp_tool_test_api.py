@@ -318,6 +318,8 @@ def test_a_connectors_tool_is_not_sent_without_its_virtual_server(
         ({"code": "approval_required"}, 403, "mcp_approval_required"),
         ({"code": "tool_call_blocked"}, 403, "mcp_call_blocked"),
         ({"code": "tool_not_found"}, 404, "mcp_tool_not_found"),
+        ({"code": "tool_not_found", "rule": "new.rule"}, 404, "mcp_tool_not_found"),
+        ({"code": "tool_not_found", "rule": ["x"]}, 404, "mcp_tool_not_found"),
         # Not found, ambiguous or unreadable arguments: only the text says which.
         ({"code": ""}, 409, "mcp_run_refused"),
         ({}, 409, "mcp_run_refused"),
@@ -408,6 +410,33 @@ def test_an_unknown_outcome_is_not_a_failure_and_is_sent_once(
     }
     assert len(gateway.runs) == 1
     assert recorded(user.organization).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("setting", "says"),
+    [
+        ("members", "doesn't have this tool's server"),
+        ("tools", "leaves this tool out"),
+        ("renamed", "under another name"),
+        ("naming", "already has this name"),
+        ("same_name", "already has this name"),
+        ("account_label", "an account label that the gateway can't use"),
+    ],
+)
+def test_a_listed_tool_that_is_not_served_names_the_setting(
+    auth_client, config, gateway, setting, says
+):
+    gateway.run = {
+        "code": "tool_not_found",
+        "rule": f"virtual_server.{setting}",
+        "is_error": False,
+        "error": "secret-detail",
+    }
+    body = refused(run(auth_client), 409, "mcp_tool_not_served")
+    assert says in body["message"] and "did not run" in body["message"]
+    assert "secret-detail" not in json.dumps(body)
+    # A connector's tool goes through the connector's own virtual server.
+    refused(run(auth_client, "tracker__create"), 404, "mcp_tool_not_found")
 
 
 @pytest.mark.parametrize(

@@ -1004,13 +1004,16 @@ func checkOutputItem(itemType string) *models.APIError {
 
 // finishReason is the chat finish reason for a response that ended.
 func (r *responsesResponse) finishReason(calledTools bool) string {
-	if r.Status == "incomplete" && r.IncompleteDetails != nil {
-		switch r.IncompleteDetails.Reason {
-		case "max_output_tokens":
-			return "length"
-		case "content_filter":
-			return "content_filter"
+	if r.Status == "incomplete" {
+		if r.IncompleteDetails != nil {
+			switch r.IncompleteDetails.Reason {
+			case "max_output_tokens":
+				return "length"
+			case "content_filter":
+				return "content_filter"
+			}
 		}
+		return "length"
 	}
 	if calledTools {
 		return "tool_calls"

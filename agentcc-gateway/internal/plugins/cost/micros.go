@@ -61,6 +61,12 @@ func billedAndLanded(upstream int64, managed bool, markupBps, upstreamFeeBps, pr
 	return billed, landed
 }
 
+// BilledAndLanded is what a managed attempt with a cost of upstream micros is billed
+// and lands at these rates.
+func BilledAndLanded(upstream int64, markupBps, upstreamFeeBps, processingFeeBps int) (billed, landed int64) {
+	return billedAndLanded(upstream, true, markupBps, upstreamFeeBps, processingFeeBps)
+}
+
 // markupBpsOf converts a markup percentage (managed.markup_percent) to basis
 // points: 5 is 500.
 func markupBpsOf(percent float64) int {

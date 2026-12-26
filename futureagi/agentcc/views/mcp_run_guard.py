@@ -158,7 +158,7 @@ def _run_target(org_id, run_id):
 
 
 def _scopes_in(calls, run_id):
-    # One pass: neither column of the request logs has an index.
+    # One query for both columns: the request logs have an index for each.
     scope = Case(
         When(agent_run_id=run_id, then="budget_scope"),
         default=Value(run_id),
@@ -175,10 +175,9 @@ def _tool_call_scopes(org_id, run_id):
 def _request_scopes(org_id, run_id):
     """The scopes of a run's model calls.
 
-    The request logs have no index on the run, so only the period that the Runs
-    page lists is read. A run without a call for so long has nothing to stop, and a
-    stop ends by itself after 24 hours unless the organization keeps its budget
-    scopes longer.
+    Only the period that the Runs page lists is read. A run without a call for so
+    long has nothing to stop, and a stop ends by itself after 24 hours unless the
+    organization keeps its budget scopes longer.
     """
     return _scopes_in(
         AgentccRequestLog.no_workspace_objects.filter(
