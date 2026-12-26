@@ -633,6 +633,12 @@ func AttemptReason(prev error) string {
 		return models.ReasonNone
 	}
 	class, _ := ClassifyError(prev, 0)
+	return ReasonOfClass(class)
+}
+
+// ReasonOfClass is the reason for an attempt made after a failure of class, "" when no
+// reason names it.
+func ReasonOfClass(class models.ErrorClass) string {
 	switch class {
 	case models.ErrClassRateLimited:
 		return models.ReasonStatus429
