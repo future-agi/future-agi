@@ -14,6 +14,7 @@ def test_the_last_day_of_single_sign_on_and_what_helps():
     )
 
     assert html.count("January 8, 2027") == 2
+    assert "January 8, 2027 (UTC)" in html
     assert "mailto:support@futureagi.com" in html
     assert "https://app.example.com/dashboard/settings/pricing" in html
 

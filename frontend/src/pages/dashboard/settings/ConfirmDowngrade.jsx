@@ -26,6 +26,7 @@ const ConfirmDowngrade = ({
   previewLoading = false,
   previewError = null,
   previewUnavailable = false,
+  removedAddonsNotice = null,
 }) => {
   const targetLabel = preview?.target_plan_display_name || "Developer";
   const { data: credits } = useGatewayCreditSummary({ enabled: Boolean(open) });
@@ -141,6 +142,7 @@ const ConfirmDowngrade = ({
                 ))}
               </Alert>
             )}
+            {removedAddonsNotice}
             {lostFeatures.length > 0 && (
               <Box data-testid="downgrade-lost-features">
                 <Typography variant="caption" fontWeight={600} display="block">
@@ -211,6 +213,7 @@ ConfirmDowngrade.propTypes = {
   previewLoading: PropTypes.bool,
   previewError: PropTypes.string,
   previewUnavailable: PropTypes.bool,
+  removedAddonsNotice: PropTypes.node,
 };
 
 export default ConfirmDowngrade;
