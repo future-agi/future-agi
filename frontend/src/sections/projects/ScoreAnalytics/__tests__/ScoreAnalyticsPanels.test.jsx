@@ -157,12 +157,12 @@ describe("all scores", () => {
     expect(text).toHaveTextContent("100% “Too long”");
   });
 
-  it("leads to the scores whose reviewers differ, the most first", () => {
+  it("leads from each row to the ones its reviewers differ on", () => {
     show(
       overview([
-        overviewRow("t", { differ: 23 }),
-        overviewRow("s", { differ: 38 }),
-        overviewRow("c"),
+        overviewRow("t", { differ: 23, tied: 16 }),
+        overviewRow("c", { differ: 2 }),
+        overviewRow("s"),
       ]),
     );
     expect(
@@ -173,9 +173,19 @@ describe("all scores", () => {
           link.getAttribute("href"),
         ]),
     ).toEqual([
-      ["Quality 38", "/scores?score=s"],
-      ["Helpful 23", "/scores?score=t"],
+      [
+        "Helpful: reviewers differ on 23, 16 of them tied. Show them",
+        "/scores?score=t#agreement",
+      ],
+      [
+        "Verdict: reviewers differ on 2, none of them tied. Show them",
+        "/scores?score=c#agreement",
+      ],
     ]);
+    // The row says it too, for where there is no room for the column.
+    expect(screen.getAllByTestId("score-row")[0]).toHaveAccessibleName(
+      /reviewers differ on 23/,
+    );
   });
 
   it("puts the rows in the order of a column, and back", () => {
@@ -838,6 +848,84 @@ describe("one score", () => {
       }),
     );
     expect(screen.getByText(/add up to more than 100%/)).toBeInTheDocument();
+  });
+
+  it("lets one choose the category it is about, and shows the period before", () => {
+    const onFollow = vi.fn();
+    const report = thumbsReport({
+      distribution: {
+        label: label("c"),
+        n: 4,
+        categories: [
+          { value: "Correct", count: 3 },
+          { value: "Wrong", count: 1 },
+        ],
+      },
+      details: {
+        headline: { value: 0.75, category: "Correct" },
+        before_shares: [0.4, 0.6],
+      },
+    });
+    const { unmount } = one(report, { onFollow });
+    const marks = screen.getAllByTestId("score-follow");
+    expect(marks.map((mark) => mark.getAttribute("aria-pressed"))).toEqual([
+      "true",
+      "false",
+    ]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show “Wrong” in the title, the trend and who scored",
+      }),
+    );
+    expect(onFollow).toHaveBeenCalledWith("Wrong");
+    expect(screen.getAllByTestId("score-bar-before")).toHaveLength(2);
+    expect(
+      screen.getByText("Thin lines: the shares in the 30 days before."),
+    ).toBeInTheDocument();
+    unmount();
+    // Thumbs are always about the thumbs up.
+    one(thumbsReport(), { onFollow });
+    expect(screen.queryByTestId("score-follow")).toBeNull();
+    expect(screen.queryByTestId("score-bar-before")).toBeNull();
+  });
+
+  it("sets each giver on one line with all, and names who is apart", () => {
+    const report = starReport([1, 0, 2, 3, 4], {
+      details: {
+        people: [
+          {
+            score_source: "human",
+            annotator_id: "ben",
+            name: "Ben Ortiz",
+            n: 6,
+            value: 2.7,
+            apart: { n: 34, delta: -0.82 },
+            items: items(6),
+            last_at: "2026-11-05T10:00:00Z",
+          },
+          {
+            score_source: "human",
+            annotator_id: "mei",
+            name: "Mei Lin",
+            n: 4,
+            value: 4.6,
+            apart: null,
+            items: items(4),
+            last_at: "2026-11-05T10:00:00Z",
+          },
+        ],
+      },
+    });
+    one(report);
+    expect(screen.getAllByTestId("score-line")).toHaveLength(2);
+    expect(
+      screen.getByText("The line down: all together, 3.9."),
+    ).toBeInTheDocument();
+    expect(screen.getAllByTestId("score-apart")).toHaveLength(1);
+    const [ben] = screen.getAllByTestId("score-giver");
+    expect(ben).toHaveAccessibleName(
+      "Ben Ortiz: 6 answers, average stars 2.7. 0.8 stars below the others on the 34 they share. Opens 6 traces",
+    );
   });
 
   it("lists where two people differ, side by side, five and then all", async () => {

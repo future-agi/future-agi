@@ -156,6 +156,9 @@ function ScoresPage({ observeId }) {
   const { pathname, search } = useLocation();
   const [scoreId, , clearScore] = useUrlState("score", "");
   const [compareId, setCompareId, clearCompare] = useUrlState("compare", "");
+  // Of a score with categories: the one the page is about, where one is marked.
+  const [answer, setAnswer] = useUrlState("answer", "");
+  const category = String(answer ?? "");
   const { source, person, setGiver } = useGiver();
   const { canEdit } = useObserveProjectPermissions();
   const { isReloading, read } = useHeaderReload(observeId);
@@ -197,10 +200,11 @@ function ScoresPage({ observeId }) {
       ...shared,
       label_id: scoreId,
       timezone: timeZone(),
+      ...(category && { category }),
       ...(compareId &&
         compareId !== scoreId && { compare_label_id: compareId }),
     }),
-    [shared, scoreId, compareId],
+    [shared, scoreId, category, compareId],
   );
   const overviewQuery =
     useScoreOverview(observeId, shared, { enabled: !isOne && !tooLong }) ?? {};
@@ -237,6 +241,7 @@ function ScoresPage({ observeId }) {
     (id) => {
       const params = new URLSearchParams(search);
       params.delete("compare");
+      params.delete("answer");
       params.delete(SHOWN_PARAM);
       if (id) params.set("score", id);
       else params.delete("score");
@@ -340,6 +345,7 @@ function ScoresPage({ observeId }) {
           labels={report.labels}
           compareId={compareId}
           onCompare={(id) => (id ? setCompareId(id) : clearCompare())}
+          onFollow={setAnswer}
           onSaved={read}
         />
       </>

@@ -47,17 +47,20 @@ export function spreadNames({ spread, label, scale, n }) {
 }
 
 /**
- * The bars of one score: { key, name, count, share, items, isHeadline, bar }.
- * Named answers (stars, thumbs, categories) and ranges of numbers alike.
+ * The bars of one score: { key, name, count, share, before, items,
+ * isHeadline, bar }. Named answers (stars, thumbs, categories) and ranges of
+ * numbers alike; `before` is the share in the period before, where there is.
  */
 export function scoreBars({ distribution, scale, details }) {
   const { label, kind, n } = distribution;
+  const before = (index) => details.before_shares?.[index];
   if (kind === "categorical")
     return distribution.categories.map((entry, index) => ({
       key: entry.value,
       name: valueName(label.type, entry.value),
       count: entry.count,
       share: n ? entry.count / n : 0,
+      before: before(index),
       items: distribution.category_items?.[index],
       isHeadline: entry.value === details.headline.category,
       bar: { value: entry.value },
@@ -71,6 +74,7 @@ export function scoreBars({ distribution, scale, details }) {
         : rangeName(bucket, label.type, scale),
     count: bucket.count,
     share: n ? bucket.count / n : 0,
+    before: before(index),
     items: distribution.bucket_items?.[index],
     isHeadline: false,
     bar: {

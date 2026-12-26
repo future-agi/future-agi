@@ -380,6 +380,94 @@ export function ShareLine({ share, height = 8 }) {
 }
 ShareLine.propTypes = { share: PropTypes.number, height: PropTypes.number };
 
+const clamp = (share) => Math.max(0, Math.min(1, share)) * 100;
+
+/** Whether results of this kind have a line to stand on: a share has, and a
+ * number whose score says how low and how high it goes. */
+export const hasLine = ({ kind }, scale) =>
+  kind === "categorical" ||
+  (kind === "numeric" && scale?.min != null && scale?.max != null);
+
+/**
+ * One result on the line of all it can be: a share as a bar of two parts, a
+ * number as a dot on its scale. `all` is the result of everybody, a line down
+ * through the rows; `before` what this one was in the period before, a short
+ * one. As tall as its row.
+ */
+export function ResultLine({ value, all, before, isShare, scale }) {
+  if (value == null) return null;
+  const from = isShare ? 0 : scale.min;
+  const to = isShare ? 1 : scale.max;
+  const at = (number) => `${clamp((number - from) / (to - from || 1))}%`;
+  const mark = (number, sx) => ({
+    position: "absolute",
+    left: at(number),
+    ml: "-1px",
+    width: 2,
+    ...sx,
+  });
+  return (
+    <Box
+      aria-hidden
+      data-testid="score-line"
+      sx={{ position: "relative", height: 28, minWidth: 0 }}
+    >
+      {all != null && (
+        <Box
+          sx={mark(all, {
+            top: 0,
+            bottom: 0,
+            width: "1px",
+            bgcolor: "text.disabled",
+          })}
+        />
+      )}
+      <Box sx={{ position: "absolute", left: 0, right: 0, top: 11 }}>
+        {isShare ? (
+          <ShareLine share={value} height={6} />
+        ) : (
+          <Box sx={{ height: 2, mt: "2px", bgcolor: "divider" }} />
+        )}
+      </Box>
+      {!isShare && (
+        <Box
+          sx={{
+            position: "absolute",
+            left: at(value),
+            top: 9,
+            width: 10,
+            height: 10,
+            ml: "-5px",
+            borderRadius: "50%",
+            bgcolor: markColor,
+            boxShadow: (theme) =>
+              `0 0 0 2px ${theme.palette.background.paper}`,
+          }}
+        />
+      )}
+      {before != null && (
+        <Box
+          data-testid="score-line-before"
+          sx={mark(before, {
+            top: 7,
+            height: 14,
+            bgcolor: "text.primary",
+            boxShadow: (theme) =>
+              `0 0 0 1px ${theme.palette.background.paper}`,
+          })}
+        />
+      )}
+    </Box>
+  );
+}
+ResultLine.propTypes = {
+  value: PropTypes.number,
+  all: PropTypes.number,
+  before: PropTypes.number,
+  isShare: PropTypes.bool,
+  scale: PropTypes.object,
+};
+
 /** The small drawing of a row: how the answers spread, in the colours of the
  * score's own page. On hover it names every bar. */
 export function MiniSpread({ row }) {

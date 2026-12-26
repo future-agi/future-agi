@@ -21,10 +21,32 @@ export const ROW_SX = {
   boxSizing: "border-box",
 };
 
-export function Part({ title, aside, children, sx }) {
+export const LIST_SX = { m: 0, p: 0, listStyle: "none" };
+export const COUNT_SX = { ...text12, ...NUM, textAlign: "right" };
+
+/** What has to be known to read the drawing above; empty ones are left out.
+ * One may be `{ text, display }`: about lines that only a wide page has. */
+export const Notes = ({ notes }) =>
+  notes
+    .filter(Boolean)
+    .map((note) => (note.text ? note : { text: note }))
+    .map(({ text, display }) => (
+      <Typography
+        key={text}
+        variant="caption"
+        component="p"
+        sx={{ color: "text.tertiary", mt: 0.5, display }}
+      >
+        {text}
+      </Typography>
+    ));
+
+/** `id` is for a part that a link leads to. */
+export function Part({ id, title, aside, children, sx }) {
   return (
     <Box
       component="section"
+      id={id}
       aria-label={typeof title === "string" ? title : undefined}
       sx={{ px: 2, pt: 1.5, pb: 2, minWidth: 0, ...sx }}
     >
@@ -52,6 +74,7 @@ export function Part({ title, aside, children, sx }) {
   );
 }
 Part.propTypes = {
+  id: PropTypes.string,
   title: PropTypes.node,
   aside: PropTypes.node,
   children: PropTypes.node,

@@ -1,322 +1,32 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, MenuItem, TextField, Typography } from "@mui/material";
-import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { dsRadius } from "src/theme/ds-tokens";
 import Agreement from "./Agreement";
+import { Answers, SaidMost } from "./AnswerBars";
 import CompareScores from "./CompareScores";
+import Givers from "./Givers";
 import OpenedItem from "./OpenedItem";
 import ScoreTrend from "./ScoreTrend";
 import Written from "./Written";
 import { itemKey } from "./ownAnswer";
-import { MIN_TREND_SLOTS, scoreBars, trendSlots } from "./scoreBars";
-import { markColor, quietMarkColor } from "./scoreColors";
+import { MIN_TREND_SLOTS, trendSlots } from "./scoreBars";
 import { barAnswer, openLinks } from "./scoreLinks";
+import { ItemsInText, OpenItemContext } from "./scoreParts";
+import { Part } from "./ScorePart";
 import {
-  ItemsInText,
-  OpenItemContext,
-  OpensItems,
-  ShareLine,
-} from "./scoreParts";
-import { NUM, Part, ROW_SX, ShowMore, text12, useShown } from "./ScorePart";
-import {
-  SOURCE_LABELS,
   answerBasis,
   answerNote,
   answerTitle,
   changeSentence,
   measureName,
-  measureValue,
-  percent,
-  plural,
   worstAnswer,
 } from "./scoreText";
 
 // One score in full: what it says, how the answers spread and who gave them,
-// day by day, whether those who scored the same agree and where they differ,
-// what they wrote. Every number opens the traces, spans or sessions it counts;
-// a listed one opens beside the page.
-
-const SHOWN_PEOPLE = 8;
-// A longer text would make an address no browser takes.
-const MAX_LINKED_TEXT = 500;
-
-const LIST_SX = { m: 0, p: 0, listStyle: "none" };
-const COUNT_SX = { ...text12, ...NUM, textAlign: "right" };
-
-/** Bars with a name, a count and a share, in columns that line up: a name
- * takes what it needs, up to half of the row. */
-function Bars({ bars, linksOfBar, isStrong }) {
-  const top = Math.max(...bars.map((bar) => bar.count), 1);
-  const columns = { gridColumn: "1 / -1", gridTemplateColumns: "subgrid" };
-  return (
-    <Box
-      component="ul"
-      sx={{
-        ...LIST_SX,
-        display: "grid",
-        gridTemplateColumns:
-          "fit-content(50%) minmax(40px, 1fr) minmax(24px, auto) minmax(36px, auto)",
-        columnGap: 1.25,
-      }}
-    >
-      {bars.map((bar) => (
-        <Box component="li" key={bar.key} sx={{ display: "grid", ...columns }}>
-          <OpensItems
-            links={linksOfBar(bar)}
-            label={`${bar.name}: ${plural(bar.count, "answer")}`}
-            data-testid="score-bar"
-            sx={{ ...ROW_SX, ...columns }}
-          >
-            <OverflowTooltip title={bar.name}>
-              <Typography noWrap sx={{ ...text12, ...NUM, minWidth: 64 }}>
-                {bar.name}
-              </Typography>
-            </OverflowTooltip>
-            <Box
-              sx={{
-                height: 12,
-                width: `${(bar.count / top) * 100}%`,
-                minWidth: bar.count ? 2 : 0,
-                borderRadius: `${dsRadius.xs}px ${dsRadius.sm}px ${dsRadius.sm}px ${dsRadius.xs}px`,
-                bgcolor:
-                  isStrong || bar.isHeadline ? markColor : quietMarkColor,
-              }}
-            />
-            <Typography sx={COUNT_SX}>{bar.count.toLocaleString()}</Typography>
-            <Typography
-              sx={{
-                ...COUNT_SX,
-                color: "text.tertiary",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {bar.count ? percent(bar.share) : ""}
-            </Typography>
-          </OpensItems>
-        </Box>
-      ))}
-    </Box>
-  );
-}
-Bars.propTypes = {
-  bars: PropTypes.array.isRequired,
-  linksOfBar: PropTypes.func.isRequired,
-  isStrong: PropTypes.bool,
-};
-
-function Answers({ report, linksOf }) {
-  const { distribution, details } = report;
-  const { label } = distribution;
-  const bars = scoreBars({ ...report, scale: details.scale });
-  const given = bars.reduce((sum, bar) => sum + bar.count, 0);
-  const notes = [
-    // Several choices in one answer: the shares are of the answers.
-    given > distribution.n &&
-      "One answer can name several, so these add up to more than 100%.",
-    distribution.categories_truncated &&
-      `Only the ${distribution.categories.length} most frequent values are shown; rarer values are left out.`,
-  ].filter(Boolean);
-  return (
-    <>
-      <Bars
-        bars={bars}
-        isStrong={distribution.kind === "numeric"}
-        linksOfBar={(bar) =>
-          linksOf(bar.items, { answer: barAnswer(label.type, bar.bar) })
-        }
-      />
-      {notes.map((note) => (
-        <Typography
-          key={note}
-          variant="caption"
-          component="p"
-          sx={{ color: "text.tertiary", mt: 0.5 }}
-        >
-          {note}
-        </Typography>
-      ))}
-    </>
-  );
-}
-Answers.propTypes = {
-  report: PropTypes.object.isRequired,
-  linksOf: PropTypes.func.isRequired,
-};
-
-/** What was written more than once, most often first. The words are what there
- * is to read: they get the row, and a thin line below it is their share. */
-function SaidMost({ report, linksOf }) {
-  const { distribution, details } = report;
-  return (
-    <Box component="ul" sx={LIST_SX}>
-      {details.said_most.map(({ text, n, items }) => (
-        <li key={text}>
-          <OpensItems
-            links={
-              text.length > MAX_LINKED_TEXT
-                ? []
-                : linksOf(items, {
-                    answer: barAnswer("text", { value: text }),
-                  })
-            }
-            label={`${text}: ${plural(n, "answer")}`}
-            data-testid="score-bar"
-            sx={{
-              ...ROW_SX,
-              py: 0.75,
-              rowGap: 0.5,
-              alignItems: "baseline",
-              gridTemplateColumns:
-                "minmax(0, 1fr) minmax(24px, auto) minmax(36px, auto)",
-            }}
-          >
-            <Typography
-              sx={{
-                ...text12,
-                overflowWrap: "anywhere",
-                display: "-webkit-box",
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: "vertical",
-                overflow: "hidden",
-              }}
-            >
-              {text}
-            </Typography>
-            <Typography sx={COUNT_SX}>{n.toLocaleString()}</Typography>
-            <Typography sx={{ ...COUNT_SX, color: "text.tertiary" }}>
-              {percent(n / distribution.n)}
-            </Typography>
-            <Box
-              aria-hidden
-              sx={{
-                gridColumn: "1 / -1",
-                height: 4,
-                borderRadius: `${dsRadius.xs}px`,
-                bgcolor: "border.subtle",
-              }}
-            >
-              <Box
-                sx={{
-                  height: 1,
-                  width: `${(n / distribution.n) * 100}%`,
-                  borderRadius: "inherit",
-                  bgcolor: markColor,
-                }}
-              />
-            </Box>
-          </OpensItems>
-        </li>
-      ))}
-    </Box>
-  );
-}
-SaidMost.propTypes = Answers.propTypes;
-
-const giverName = (entry) =>
-  entry.score_source === "human"
-    ? entry.name || "Someone no longer here"
-    : SOURCE_LABELS[entry.score_source] ?? entry.score_source;
-
-function Givers({ report, linksOf }) {
-  const [all, toggle] = useShown("people");
-  const { distribution, details } = report;
-  const { people, people_total: total, scale } = details;
-  const measured = distribution.kind !== "text";
-  const isShare = distribution.kind === "categorical";
-  const shown = all ? people : people.slice(0, SHOWN_PEOPLE);
-  const columns = !measured
-    ? "minmax(0, 1fr) 56px"
-    : isShare
-      ? {
-          xs: "minmax(0, 1fr) 72px 56px",
-          sm: "minmax(0, 1.2fr) 72px minmax(60px, 0.8fr) 56px",
-        }
-      : "minmax(0, 1fr) 72px 56px";
-  return (
-    <>
-      <Box
-        aria-hidden
-        sx={{ ...ROW_SX, minHeight: 20, gridTemplateColumns: columns }}
-      >
-        <span />
-        {measured && (
-          <Typography noWrap variant="caption" sx={{ color: "text.tertiary" }}>
-            {measureName(distribution, details.headline.category)}
-          </Typography>
-        )}
-        {isShare && (
-          <Box component="span" sx={{ display: { xs: "none", sm: "block" } }} />
-        )}
-        <Typography
-          variant="caption"
-          sx={{ color: "text.tertiary", textAlign: "right" }}
-        >
-          Answers
-        </Typography>
-      </Box>
-      <Box component="ul" sx={LIST_SX}>
-        {shown.map((entry) => {
-          const name = giverName(entry);
-          const value = measured
-            ? measureValue(distribution, entry.value, scale)
-            : "";
-          const isHuman = entry.score_source === "human";
-          return (
-            <Box
-              component="li"
-              key={`${entry.score_source}-${entry.annotator_id ?? ""}`}
-            >
-              <OpensItems
-                links={linksOf(entry.items, {
-                  source: entry.score_source,
-                  ...(isHuman && {
-                    person: { id: entry.annotator_id, name: entry.name },
-                  }),
-                })}
-                label={`${name}: ${plural(entry.n, "answer")}${
-                  measured
-                    ? `, ${measureName(
-                        distribution,
-                        details.headline.category,
-                      ).toLowerCase()} ${value}`
-                    : ""
-                }`}
-                data-testid="score-giver"
-                sx={{ ...ROW_SX, gridTemplateColumns: columns }}
-              >
-                <OverflowTooltip title={name}>
-                  <Typography noWrap sx={{ ...text12, fontWeight: 500 }}>
-                    {name}
-                  </Typography>
-                </OverflowTooltip>
-                {measured && (
-                  <Typography sx={{ ...text12, ...NUM }}>{value}</Typography>
-                )}
-                {isShare && (
-                  <Box sx={{ display: { xs: "none", sm: "block" } }}>
-                    <ShareLine share={entry.value} height={6} />
-                  </Box>
-                )}
-                <Typography sx={{ ...COUNT_SX, color: "text.tertiary" }}>
-                  {entry.n.toLocaleString()}
-                </Typography>
-              </OpensItems>
-            </Box>
-          );
-        })}
-      </Box>
-      {people.length > SHOWN_PEOPLE && (
-        <ShowMore open={all} onClick={toggle}>
-          {all
-            ? "Show fewer"
-            : `Show ${total > people.length ? `the first ${people.length} of ${total}` : `all ${total}`}`}
-        </ShowMore>
-      )}
-    </>
-  );
-}
-Givers.propTypes = Answers.propTypes;
+// day by day, where it is high and low, whether those who scored the same agree
+// and where they differ, what they wrote. Every number opens the traces, spans
+// or sessions it counts; a listed one opens beside the page.
 
 /** The scores this one can be set against, and the one the address names if
  * it is none of them. */
@@ -329,7 +39,7 @@ const comparable = (details, labels, compareId) => {
 };
 
 /** What the score says, in the title, and in a line what that is made of. */
-function Lead({ report, linksOf }) {
+function Lead({ report, linksOf, children }) {
   const { distribution, details } = report;
   const { label } = distribution;
   const full = { ...report, scale: details.scale };
@@ -362,7 +72,7 @@ function Lead({ report, linksOf }) {
         {answerTitle(full)}
       </Typography>
       <Typography
-        component="p"
+        component="div"
         sx={{
           fontSize: 13,
           lineHeight: "20px",
@@ -371,66 +81,40 @@ function Lead({ report, linksOf }) {
           textWrap: "pretty",
         }}
       >
-        {basis ? `${basis} on ` : "On "}
-        <ItemsInText links={linksOf(details.items, {})} />. {answerNote(full)}{" "}
-        {changeSentence(full)}{" "}
-        {worst && worstLinks.length > 0 && (
-          <>
-            {worst.text} <ItemsInText links={worstLinks} />.
-          </>
-        )}
-        {most &&
-          `Written most often, ${most.n.toLocaleString()} times: “${most.text}”`}
+        <Box component="p" sx={{ m: 0 }}>
+          {basis ? `${basis} on ` : "On "}
+          <ItemsInText links={linksOf(details.items, {})} />. {answerNote(full)}{" "}
+          {changeSentence(full)}{" "}
+          {worst && worstLinks.length > 0 && (
+            <>
+              {worst.text} <ItemsInText links={worstLinks} />.
+            </>
+          )}
+          {most &&
+            `Written most often, ${most.n.toLocaleString()} times: “${most.text}”`}
+        </Box>
+        {children}
       </Typography>
     </Box>
   );
 }
-Lead.propTypes = Answers.propTypes;
+Lead.propTypes = {
+  report: PropTypes.object.isRequired,
+  linksOf: PropTypes.func.isRequired,
+  children: PropTypes.node,
+};
 
-export default function OneScore({
-  projectId,
-  report,
-  source = "",
-  person = null,
-  labels,
-  compareId,
-  onCompare,
-  onSaved,
-  now,
-}) {
-  const { distribution, details, window } = report;
-  const { label } = distribution;
-  const { scale, items_from: itemsFrom } = details;
-  const given = useMemo(
-    () => ({ source: source || undefined, person: person || undefined }),
-    [source, person],
-  );
-  const linksOf = useCallback(
-    (items, narrowed) =>
-      openLinks(
-        projectId,
-        label,
-        items,
-        {
-          from: window.start,
-          to: window.end,
-          itemsFrom,
-          ...(given.source && { source: given.source }),
-          ...(given.person && { person: given.person }),
-          ...narrowed,
-        },
-        now,
-      ),
-    [projectId, label, window.start, window.end, itemsFrom, given, now],
-  );
-  // The list as it is now stays the list to go through: an answer given on
-  // the way reorders the page, not the way.
+/** The list one goes through beside the page, as it was when one of it was
+ * opened: an answer given on the way reorders the page, not the way. */
+function useOpened() {
   const [opened, setOpened] = useState(null);
   const open = useCallback(
     (entries, index, { more, opener } = {}) =>
       setOpened({ entries, index, opener, ...more }),
     [],
   );
+  const move = (index) => setOpened((last) => last && { ...last, index });
+  /** The next page of a list that is longer than what is shown of it. */
   const readOn = async () => {
     const { entries, read } = opened;
     const page = await read(entries.length).catch(() => []);
@@ -457,6 +141,44 @@ export default function OneScore({
       if (back?.isConnected) back.focus({ preventScroll: !row });
     });
   };
+  return { opened, open, move, readOn, close };
+}
+
+export default function OneScore({
+  projectId,
+  report,
+  source = "",
+  person = null,
+  labels,
+  compareId,
+  onCompare,
+  onFollow,
+  onSaved,
+  now,
+}) {
+  const { distribution, details, window } = report;
+  const { label } = distribution;
+  const { scale, items_from: itemsFrom } = details;
+  const given = useMemo(
+    () => ({ source: source || undefined, person: person || undefined }),
+    [source, person],
+  );
+  const range = useMemo(
+    () => ({
+      from: window.start,
+      to: window.end,
+      itemsFrom,
+      ...(given.source && { source: given.source }),
+      ...(given.person && { person: given.person }),
+    }),
+    [window.start, window.end, itemsFrom, given],
+  );
+  const linksOf = useCallback(
+    (items, narrowed) =>
+      openLinks(projectId, label, items, { ...range, ...narrowed }, now),
+    [projectId, label, range, now],
+  );
+  const { opened, open, move, readOn, close } = useOpened();
   const trend = trendSlots(report.trend, {
     step: report.trend_step,
     window,
@@ -479,13 +201,11 @@ export default function OneScore({
     gap: "1px",
     gridTemplateColumns: "minmax(0, 1fr)",
   };
-  const written = (
-    <Written projectId={projectId} report={report} given={given} />
-  );
 
   return (
     <OpenItemContext.Provider value={open}>
-      <Lead report={report} linksOf={linksOf} />
+      <Lead report={report} linksOf={linksOf}>
+      </Lead>
       {/* The lines between the parts are the gaps. */}
       <Box
         sx={{
@@ -530,7 +250,11 @@ export default function OneScore({
               <Part
                 title={distribution.kind === "numeric" ? "Spread" : "Answers"}
               >
-                <Answers report={report} linksOf={linksOf} />
+                <Answers
+                  report={report}
+                  linksOf={linksOf}
+                  onFollow={onFollow}
+                />
               </Part>
             )}
             {isText && details.said_most.length > 0 && (
@@ -554,7 +278,7 @@ export default function OneScore({
         {details.reviewers && canDiffer && (
           <Agreement projectId={projectId} report={report} />
         )}
-        {written}
+        <Written projectId={projectId} report={report} given={given} />
         {others.length > 0 && (
           <Part title="Against another score">
             <TextField
@@ -601,7 +325,7 @@ export default function OneScore({
           form={details.form}
           scale={scale}
           opened={opened}
-          onMove={(index) => setOpened((last) => last && { ...last, index })}
+          onMove={move}
           onMore={readOn}
           onClose={close}
           onSaved={onSaved}
@@ -618,6 +342,7 @@ OneScore.propTypes = {
   labels: PropTypes.array.isRequired,
   compareId: PropTypes.string,
   onCompare: PropTypes.func.isRequired,
+  onFollow: PropTypes.func,
   onSaved: PropTypes.func,
   now: PropTypes.number,
 };
