@@ -13606,6 +13606,8 @@ export const AgentccMcpRunsStopCreateResponse = zod.object({
   max_calls: zod.number(),
   on_breach: zod.string(),
   paused: zod.boolean(),
+  stopped_scopes: zod.array(zod.string().min(1)),
+  scopes_left: zod.array(zod.string().min(1)),
 });
 
 /**

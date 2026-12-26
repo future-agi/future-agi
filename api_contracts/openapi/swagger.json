@@ -20277,7 +20277,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/MCPRunGuardState"
+                            "$ref": "#/definitions/MCPRunStopResult"
                         }
                     },
                     "400": {
@@ -196882,6 +196882,72 @@
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_.:-]{1,64}$",
                     "minLength": 1
+                }
+            }
+        },
+        "MCPRunStopResult": {
+            "required": [
+                "org_id",
+                "run_id",
+                "stopped",
+                "stop_reason",
+                "calls",
+                "max_calls",
+                "on_breach",
+                "paused",
+                "stopped_scopes",
+                "scopes_left"
+            ],
+            "type": "object",
+            "properties": {
+                "org_id": {
+                    "title": "Org id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stopped": {
+                    "title": "Stopped",
+                    "type": "boolean"
+                },
+                "stop_reason": {
+                    "title": "Stop reason",
+                    "type": "string"
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                },
+                "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "on_breach": {
+                    "title": "On breach",
+                    "type": "string"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                },
+                "stopped_scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "scopes_left": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
