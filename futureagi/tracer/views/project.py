@@ -832,17 +832,17 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
     @staticmethod
     def _has_live_project_name_conflict(project: Project, new_name: str) -> bool:
-        return (
-            Project.with_simulation.filter(
-                organization_id=project.organization_id,
-                workspace_id=project.workspace_id,
-                trace_type=project.trace_type,
-                name=new_name,
-                deleted=False,
-            )
-            .exclude(pk=project.pk)
-            .exists()
+        duplicate_qs = Project.with_simulation.filter(
+            organization_id=project.organization_id,
+            trace_type=project.trace_type,
+            name=new_name,
+            deleted=False,
         )
+        if project.workspace_id is None:
+            duplicate_qs = duplicate_qs.filter(workspace_id__isnull=True)
+        else:
+            duplicate_qs = duplicate_qs.filter(workspace_id=project.workspace_id)
+        return duplicate_qs.exclude(pk=project.pk).exists()
 
     @action(detail=False, methods=["post"])
     @validated_request(request_serializer=ProjectNameUpdateSerializer)
