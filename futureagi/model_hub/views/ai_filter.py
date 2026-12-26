@@ -1997,10 +1997,7 @@ def _authorize_smart_property_schema(
 
         if source not in {"traces", "sessions"} or kind not in trace_kinds:
             raise _grounding_too_broad()
-        if (
-            kind != "system_attribute"
-            and field_schema.get("type") in _DATE_FIELD_TYPES
-        ):
+        if kind != "system_attribute" and field_schema.get("type") in _DATE_FIELD_TYPES:
             continue
         if kind == "system_attribute" and decoded.get("definition_source") in {
             "datasets",
@@ -2172,6 +2169,9 @@ class AIFilterView(APIView):
                         )
                     from tracer.services.simulation_recordings import (
                         request_recording_memo,
+                    )
+                    from tracer.utils.property_registry import (
+                        parse_property_registry_id,
                     )
 
                     # One memo of the recording lookups and evidence for every
