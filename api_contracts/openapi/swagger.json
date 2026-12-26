@@ -154841,6 +154841,150 @@
             },
             "parameters": []
         },
+        "/tracer/topics/verdicts/": {
+            "get": {
+                "operationId": "tracer_topics_verdicts_list",
+                "description": "What people say of one unit's reading, the newest word first.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "unit_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicVerdictsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "tracer_topics_verdicts_create",
+                "description": "Say that a unit's reading is right or wrong, and with wrong that\nnothing broke or in which turn it really broke. It takes the place of\nwhat the same person said before; a null verdict takes that back.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TopicVerdictRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicVerdictsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/topics/{topic_id}/": {
             "get": {
                 "operationId": "tracer_topics_read",
@@ -401926,6 +402070,68 @@
                 }
             }
         },
+        "TopicVerdictPerson": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicVerdict": {
+            "required": [
+                "verdict",
+                "nothing_broke",
+                "turn",
+                "by",
+                "mine",
+                "at"
+            ],
+            "type": "object",
+            "properties": {
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "string",
+                    "enum": [
+                        "right",
+                        "wrong"
+                    ]
+                },
+                "nothing_broke": {
+                    "title": "Nothing broke",
+                    "type": "boolean"
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "by": {
+                    "$ref": "#/definitions/TopicVerdictPerson"
+                },
+                "mine": {
+                    "title": "Mine",
+                    "type": "boolean"
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "TopicDiagnosis": {
             "required": [
                 "by_model",
@@ -402024,6 +402230,9 @@
                     "items": {
                         "$ref": "#/definitions/TopicDiagnosisEval"
                     }
+                },
+                "verdict": {
+                    "$ref": "#/definitions/TopicVerdict"
                 }
             },
             "x-nullable": true
@@ -402156,6 +402365,12 @@
                 "diagnosis": {
                     "$ref": "#/definitions/TopicDiagnosis"
                 },
+                "verdicts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicVerdict"
+                    }
+                },
                 "exchanges": {
                     "type": "array",
                     "items": {
@@ -402177,6 +402392,109 @@
                 },
                 "result": {
                     "$ref": "#/definitions/TopicTranscript"
+                }
+            }
+        },
+        "TopicVerdicts": {
+            "required": [
+                "unit_id",
+                "lens",
+                "read_at",
+                "verdicts"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "read_at": {
+                    "title": "Read at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "verdicts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicVerdict"
+                    }
+                }
+            }
+        },
+        "TopicVerdictsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/TopicVerdicts"
+                }
+            }
+        },
+        "TopicVerdictRequest": {
+            "required": [
+                "project_id",
+                "unit_id",
+                "lens",
+                "read_at",
+                "verdict"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "read_at": {
+                    "title": "Read at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "string",
+                    "enum": [
+                        "right",
+                        "wrong"
+                    ],
+                    "x-nullable": true
+                },
+                "nothing_broke": {
+                    "title": "Nothing broke",
+                    "type": "boolean",
+                    "default": false
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer",
+                    "maximum": 100000,
+                    "minimum": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -403557,6 +403875,24 @@
             },
             "x-nullable": true
         },
+        "TopicSessionsChecked": {
+            "required": [
+                "total",
+                "right"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "right": {
+                    "title": "Right",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "TopicSessions": {
             "required": [
                 "total",
@@ -403595,6 +403931,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "checked": {
+                    "$ref": "#/definitions/TopicSessionsChecked"
                 }
             }
         },

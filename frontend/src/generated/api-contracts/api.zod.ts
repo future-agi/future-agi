@@ -202102,9 +202102,46 @@ export const TracerTopicsTranscriptListResponse = zod.object({
               label: zod.string(),
             }),
           ),
+          verdict: zod
+            .union([
+              zod.object({
+                verdict: zod.enum(["right", "wrong"]),
+                nothing_broke: zod.boolean(),
+                turn: zod.union([zod.number(), zod.null()]),
+                by: zod.union([
+                  zod.object({
+                    id: zod.string().min(1),
+                    name: zod.string(),
+                  }),
+                  zod.null(),
+                ]),
+                mine: zod.boolean(),
+                at: zod.string().min(1),
+              }),
+              zod.null(),
+            ])
+            .optional(),
         }),
         zod.null(),
       ])
+      .optional(),
+    verdicts: zod
+      .array(
+        zod.object({
+          verdict: zod.enum(["right", "wrong"]),
+          nothing_broke: zod.boolean(),
+          turn: zod.union([zod.number(), zod.null()]),
+          by: zod.union([
+            zod.object({
+              id: zod.string().min(1),
+              name: zod.string(),
+            }),
+            zod.null(),
+          ]),
+          mine: zod.boolean(),
+          at: zod.string().min(1),
+        }),
+      )
       .optional(),
     exchanges: zod
       .array(
@@ -202117,6 +202154,104 @@ export const TracerTopicsTranscriptListResponse = zod.object({
         }),
       )
       .optional(),
+  }),
+});
+
+/**
+ * What people say of one unit's reading, the newest word first.
+ */
+export const tracerTopicsVerdictsListQueryUnitIdMax = 128;
+
+export const tracerTopicsVerdictsListQueryLensMax = 64;
+
+export const TracerTopicsVerdictsListQueryParams = zod.object({
+  project_id: zod.guid(),
+  unit_id: zod.string().min(1).max(tracerTopicsVerdictsListQueryUnitIdMax),
+  lens: zod.string().min(1).max(tracerTopicsVerdictsListQueryLensMax),
+});
+
+export const tracerTopicsVerdictsListResponseStatusDefault = true;
+
+export const TracerTopicsVerdictsListResponse = zod.object({
+  status: zod.boolean().default(tracerTopicsVerdictsListResponseStatusDefault),
+  result: zod.object({
+    unit_id: zod.string().min(1),
+    lens: zod.string().min(1),
+    read_at: zod.string().min(1),
+    verdicts: zod.array(
+      zod.object({
+        verdict: zod.enum(["right", "wrong"]),
+        nothing_broke: zod.boolean(),
+        turn: zod.union([zod.number(), zod.null()]),
+        by: zod.union([
+          zod.object({
+            id: zod.string().min(1),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        mine: zod.boolean(),
+        at: zod.string().min(1),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Say that a unit's reading is right or wrong, and with wrong that
+nothing broke or in which turn it really broke. It takes the place of
+what the same person said before; a null verdict takes that back.
+ */
+export const tracerTopicsVerdictsCreateBodyUnitIdMax = 128;
+
+export const tracerTopicsVerdictsCreateBodyLensMax = 64;
+
+export const tracerTopicsVerdictsCreateBodyNothingBrokeDefault = false;
+export const tracerTopicsVerdictsCreateBodyTurnOneMax = 100000;
+
+export const TracerTopicsVerdictsCreateBody = zod.object({
+  project_id: zod.guid(),
+  unit_id: zod.string().min(1).max(tracerTopicsVerdictsCreateBodyUnitIdMax),
+  lens: zod.string().min(1).max(tracerTopicsVerdictsCreateBodyLensMax),
+  read_at: zod.iso.datetime({ offset: true }),
+  verdict: zod.union([zod.enum(["right", "wrong"]), zod.null()]),
+  nothing_broke: zod
+    .boolean()
+    .default(tracerTopicsVerdictsCreateBodyNothingBrokeDefault),
+  turn: zod
+    .union([
+      zod.number().min(1).max(tracerTopicsVerdictsCreateBodyTurnOneMax),
+      zod.null(),
+    ])
+    .optional(),
+});
+
+export const tracerTopicsVerdictsCreateResponseStatusDefault = true;
+
+export const TracerTopicsVerdictsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerTopicsVerdictsCreateResponseStatusDefault),
+  result: zod.object({
+    unit_id: zod.string().min(1),
+    lens: zod.string().min(1),
+    read_at: zod.string().min(1),
+    verdicts: zod.array(
+      zod.object({
+        verdict: zod.enum(["right", "wrong"]),
+        nothing_broke: zod.boolean(),
+        turn: zod.union([zod.number(), zod.null()]),
+        by: zod.union([
+          zod.object({
+            id: zod.string().min(1),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        mine: zod.boolean(),
+        at: zod.string().min(1),
+      }),
+    ),
   }),
 });
 
@@ -202659,6 +202794,25 @@ export const TracerTopicsSessionsListResponse = zod.object({
                   label: zod.string(),
                 }),
               ),
+              verdict: zod
+                .union([
+                  zod.object({
+                    verdict: zod.enum(["right", "wrong"]),
+                    nothing_broke: zod.boolean(),
+                    turn: zod.union([zod.number(), zod.null()]),
+                    by: zod.union([
+                      zod.object({
+                        id: zod.string().min(1),
+                        name: zod.string(),
+                      }),
+                      zod.null(),
+                    ]),
+                    mine: zod.boolean(),
+                    at: zod.string().min(1),
+                  }),
+                  zod.null(),
+                ])
+                .optional(),
             }),
             zod.null(),
           ])
@@ -202677,6 +202831,15 @@ export const TracerTopicsSessionsListResponse = zod.object({
       zod.null(),
     ]),
     ids: zod.array(zod.string().min(1)).optional(),
+    checked: zod
+      .union([
+        zod.object({
+          total: zod.number(),
+          right: zod.number(),
+        }),
+        zod.null(),
+      ])
+      .optional(),
   }),
 });
 

@@ -88426,6 +88426,30 @@ export interface TopicDiagnosisEvalApi {
   label: string;
 }
 
+export type TopicVerdictApiVerdict =
+  (typeof TopicVerdictApiVerdict)[keyof typeof TopicVerdictApiVerdict];
+
+export const TopicVerdictApiVerdict = {
+  right: "right",
+  wrong: "wrong",
+} as const;
+
+export interface TopicVerdictPersonApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export interface TopicVerdictApi {
+  verdict: TopicVerdictApiVerdict;
+  nothing_broke: boolean;
+  turn: number | null;
+  by: TopicVerdictPersonApi | null;
+  mine: boolean;
+  /** @minLength 1 */
+  at: string;
+}
+
 export interface TopicDiagnosisApi {
   by_model: boolean;
   failure_present: boolean;
@@ -88443,6 +88467,7 @@ export interface TopicDiagnosisApi {
   read_at: string | null;
   metrics: TopicDiagnosisMetricsApi;
   evals: TopicDiagnosisEvalApi[];
+  verdict?: TopicVerdictApi | null;
 }
 
 export interface TopicTranscriptExchangeApi {
@@ -88470,12 +88495,46 @@ export interface TopicTranscriptApi {
   content_unavailable?: boolean;
   reading?: TopicTranscriptReadingApi | null;
   diagnosis?: TopicDiagnosisApi | null;
+  verdicts?: TopicVerdictApi[];
   exchanges?: TopicTranscriptExchangeApi[];
 }
 
 export interface TopicTranscriptResponseApi {
   status?: boolean;
   result: TopicTranscriptApi;
+}
+
+export interface TopicVerdictsApi {
+  /** @minLength 1 */
+  unit_id: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  read_at: string;
+  verdicts: TopicVerdictApi[];
+}
+
+export interface TopicVerdictsResponseApi {
+  status?: boolean;
+  result: TopicVerdictsApi;
+}
+
+export interface TopicVerdictRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  unit_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
+  read_at: string;
+  verdict: "right" | "wrong" | null;
+  nothing_broke?: boolean;
+  turn?: number | null;
 }
 
 export interface TopicTopicOutcomesApi {
@@ -88903,12 +88962,18 @@ export interface TopicSessionsDayApi {
   this_week: boolean;
 }
 
+export interface TopicSessionsCheckedApi {
+  total: number;
+  right: number;
+}
+
 export interface TopicSessionsApi {
   total: number;
   rows: TopicExampleCardApi[];
   next_cursor: string | null;
   daily: TopicSessionsDayApi[] | null;
   ids?: string[];
+  checked?: TopicSessionsCheckedApi | null;
 }
 
 export interface TopicSessionsResponseApi {
@@ -108819,6 +108884,20 @@ export type TracerTopicsTranscriptListParams = {
    * @maxLength 64
    */
   lens?: string;
+};
+
+export type TracerTopicsVerdictsListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  unit_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
 };
 
 export type TracerTopicsReadParams = {
