@@ -1,5 +1,11 @@
 // The numbers behind the page's drawings. Pure.
-import { addDays, format, startOfDay, startOfWeek } from "date-fns";
+import {
+  addDays,
+  differenceInCalendarDays,
+  format,
+  startOfDay,
+  startOfWeek,
+} from "date-fns";
 import { toDate } from "../timeWindowPresets";
 import { number, percent, valueName } from "./scoreText";
 
@@ -78,8 +84,21 @@ export function scoreBars({ distribution, scale, details }) {
 
 const dayKey = (date) => format(date, "yyyy-MM-dd");
 
+/** With fewer days than this there is nothing to draw through them. */
+export const MIN_TREND_SLOTS = 3;
+
+/** How many days of a week lie inside the range and have begun; null for a
+ * whole one. */
+function daysOfCutWeek(monday, start, end) {
+  const from = Math.max(monday, start);
+  const to = Math.min(addDays(monday, 7), end);
+  const days = Math.max(1, differenceInCalendarDays(to - 1, from) + 1);
+  return days < 7 ? days : null;
+}
+
 /** Every day (or week) of the range, those without answers too, so a gap
- * looks like one. The server's days are the reader's own. */
+ * looks like one. The server's days are the reader's own. `days` is set on a
+ * week the range holds only in part: it is lower for that alone. */
 export function trendSlots(trend, { step, window, now = Date.now() }) {
   const weekly = step === "week";
   const byDate = new Map(trend.map((point) => [point.date, point]));
@@ -93,17 +112,19 @@ export function trendSlots(trend, { step, window, now = Date.now() }) {
   while (day <= last && slots.length < 400) {
     const date = dayKey(day);
     const next = addDays(day, weekly ? 7 : 1);
-    slots.push(
-      byDate.get(date) ?? {
+    const cut = weekly && daysOfCutWeek(day, start, new Date(+last + 1));
+    slots.push({
+      ...(byDate.get(date) ?? {
         date,
         empty: true,
         n: 0,
         mean: null,
         ratios: [],
-        start: day.toISOString(),
+        start: new Date(Math.max(day, weekly ? start : day)).toISOString(),
         end: next.toISOString(),
-      },
-    );
+      }),
+      ...(cut && { days: cut }),
+    });
     byDate.delete(date);
     day = next;
   }

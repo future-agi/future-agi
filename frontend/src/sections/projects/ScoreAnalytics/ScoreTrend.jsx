@@ -7,7 +7,13 @@ import { FEW_ANSWERS, barHeights, trendModel } from "./scoreBars";
 import { faintMarkColor, markColor, quietMarkColor } from "./scoreColors";
 import { ItemsInText, OpensItems, useOneTabStop } from "./scoreParts";
 import { NUM, text12 } from "./ScorePart";
-import { beforeText, measureName, measureValue, plural } from "./scoreText";
+import {
+  beforeText,
+  list,
+  measureName,
+  measureValue,
+  plural,
+} from "./scoreText";
 
 // The headline day by day (or week by week), with how many answers each day
 // had under it, and the period before as a dashed line. Single days of few
@@ -72,6 +78,19 @@ function Ticks({ ticks }) {
   });
 }
 Ticks.propTypes = { ticks: PropTypes.arrayOf(PropTypes.string).isRequired };
+
+/** The bar of how many answers there were; hatched for a week the range holds
+ * only in part, which is lower for that alone. */
+function volumeSx(theme, isText, isCut) {
+  const color = isText ? quietMarkColor(theme) : theme.palette.divider;
+  if (!isCut) return { bgcolor: color };
+  return {
+    boxSizing: "border-box",
+    border: `1px solid ${color}`,
+    borderBottom: 0,
+    backgroundImage: `repeating-linear-gradient(135deg, ${color} 0 2px, transparent 2px 5px)`,
+  };
+}
 
 /** One day: a small faint dot, or a full one where the line goes through the
  * days themselves or chance does not explain the day. */
@@ -169,8 +188,20 @@ export default function ScoreTrend({ report, linksOf }) {
   // What the marks mean, only for the ones that are there.
   const unusual = points.filter((point) => point.unusual).length;
   const one = step === "week" ? "week" : "day";
+  const cut = points.filter((point) => point.days && point.n);
+  const hatched =
+    cut.length > 0 &&
+    `Hatched: only part of the week is in the range, ${list(
+      cut.map(
+        (point) =>
+          `${plural(point.days, "day")} from ${format(
+            new Date(point.start),
+            "d MMM",
+          )}`,
+      ),
+    )}.`;
   const key = isText
-    ? []
+    ? [hatched].filter(Boolean)
     : [
         isFaint &&
           `Line: the ${line.over} days up to each day${
@@ -193,6 +224,7 @@ export default function ScoreTrend({ report, linksOf }) {
           ) &&
           `Hollow: fewer than ${FEW_ANSWERS} answers.`,
         "Grey bars: how many answers.",
+        hatched,
       ].filter(Boolean);
 
   const stops = useOneTabStop();
@@ -321,7 +353,7 @@ export default function ScoreTrend({ report, linksOf }) {
                   mx: "auto",
                   maxWidth: 24,
                   borderRadius: "2px 2px 0 0",
-                  bgcolor: isText ? quietMarkColor : "divider",
+                  ...volumeSx(theme, isText, Boolean(points[index].days)),
                 }}
               />
             </Box>

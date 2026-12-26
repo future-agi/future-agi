@@ -149,6 +149,28 @@ describe("the trend", () => {
     ).toEqual(["2026-10-26", "2026-11-02", "2026-11-09"]);
   });
 
+  it("says how many days of a week that the range cuts are in it", () => {
+    const at = (month, day, hour = 0) =>
+      new Date(2026, month, day, hour).toISOString();
+    const days = (start, end, now = Date.parse(at(11, 31))) =>
+      trendSlots([], { step: "week", window: { start, end }, now }).map(
+        (slot) => slot.days ?? 7,
+      );
+    // From Thursday 26 November to the Saturday that is running.
+    expect(
+      days(at(10, 26), at(11, 27), Date.parse(at(11, 26, 9))),
+    ).toEqual([4, 7, 7, 7, 6]);
+    // From a Monday to a Sunday's end: whole weeks.
+    expect(days(at(10, 2), at(10, 16))).toEqual([7, 7]);
+    // Days are never cut: each is drawn for itself.
+    const [first] = trendSlots([], {
+      step: "day",
+      window: { start: at(10, 26, 5), end: at(10, 28) },
+      now: Date.parse(at(11, 31)),
+    });
+    expect(first).not.toHaveProperty("days");
+  });
+
   it("plots the daily mean on the scale of the score", () => {
     const model = trendModel({
       ...numeric({}, { before: { n: 9, value: 2.5 } }),
