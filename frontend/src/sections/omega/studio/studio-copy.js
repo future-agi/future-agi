@@ -166,6 +166,8 @@ export const TOOLBAR = {
     "needs-key": "Needs the link",
     refused: "Link not accepted",
     timeout: "Not connected",
+    // Connected before, and the server answers no more.
+    lost: "Connection lost",
   },
 };
 
