@@ -8036,8 +8036,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             item.reserved_by_id
             and item.reserved_by_id != request.user.pk
             and (
-                item.reservation_expires_at is None
-                or item.reservation_expires_at > now
+                item.reservation_expires_at is None or item.reservation_expires_at > now
             )
         ):
             return self._gm.custom_error_response(
