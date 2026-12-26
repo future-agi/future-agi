@@ -217,3 +217,8 @@ func TestReplicasShareTheBudget(t *testing.T) {
 		t.Fatal("replica b did not see replica a's spend")
 	}
 }
+
+func (f *fakeShared) RecordLateSpend(id, org, level, key, period, model string, cost float64) bool {
+	_, ok := f.RecordSpendOnce(id, org, level, key, period, model, cost)
+	return ok
+}

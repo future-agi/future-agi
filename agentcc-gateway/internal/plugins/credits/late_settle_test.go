@@ -28,10 +28,12 @@ const (
 	lateFinal    = 210 // that with the markup
 )
 
-// lateBooker is a budget that keeps what it is told.
+// lateBooker is a budget that keeps what it is told. As a real one does, it counts a call
+// that is booked again only when it does not have it.
 type lateBooker struct {
 	kept   int
 	booked []int64
+	ids    map[string]bool
 	fail   error
 }
 
@@ -47,9 +49,13 @@ func (b *lateBooker) Keep(_ context.Context, booking json.RawMessage, ttl time.D
 	return b.fail
 }
 
-func (b *lateBooker) Book(_ context.Context, booking json.RawMessage, micros int64) error {
-	if string(booking) == `"req"` {
+func (b *lateBooker) Book(_ context.Context, id string, again bool, booking json.RawMessage, micros int64) error {
+	if id != "late:req" && string(booking) == `"req"` {
+		return errors.New("not the id of the call: " + id)
+	}
+	if string(booking) == `"req"` && !(again && b.ids[id]) {
 		b.booked = append(b.booked, micros)
+		b.ids = map[string]bool{id: true}
 	}
 	return b.fail
 }
@@ -109,8 +115,8 @@ func newLateLabOn(t *testing.T, g *managedGateway) *lateLab {
 		Cost:    func(context.Context, finalcost.Record) (int64, error) { return l.cost() },
 		Bookers: []finalcost.Booker{l.budget}, Now: func() time.Time { return l.clock },
 		Payer: func(rc *models.RequestContext) (json.RawMessage, error) { return json.Marshal(rc.RequestID) },
-		Log: func(_ context.Context, payer json.RawMessage, s billing.Settlement) error {
-			if string(payer) == `"req"` {
+		Log: func(_ context.Context, rec finalcost.Record, s billing.Settlement) error {
+			if string(rec.Payer) == `"req"` {
 				l.logged = append(l.logged, s.BilledMicros)
 			}
 			return errors.New("the log is down") // it changes nothing
@@ -504,4 +510,86 @@ func TestDrainWaitsForTheLateCostWorker(t *testing.T) {
 	}
 	stop()
 	l.plugin.Drain(context.Background()) // returns, as the worker ends
+}
+
+// agedLedger answers a late settlement as if the first one were age ago, and lets pass
+// before it answers.
+type agedLedger struct {
+	billing.Ledger
+	age  time.Duration
+	pass func()
+}
+
+func (l *agedLedger) Settle(ctx context.Context, org, id string, s billing.Settlement) (billing.SettleResult, error) {
+	return l.end(l.Ledger.Settle(ctx, org, id, s))
+}
+
+func (l *agedLedger) Void(ctx context.Context, org, id string, s billing.Settlement) (billing.SettleResult, error) {
+	return l.end(l.Ledger.Void(ctx, org, id, s))
+}
+
+func (l *agedLedger) end(res billing.SettleResult, err error) (billing.SettleResult, error) {
+	if res.Late {
+		res.LateAge = l.age
+	}
+	if l.pass != nil {
+		l.pass()
+	}
+	return res, err
+}
+
+// The ledger charged a call for a gateway that stopped before it told the budgets. The next
+// one tells them. After billing.LateBookingWindow a budget may have forgotten that it has
+// the call, so nobody tells it then, and the log says so. The same goes for a gateway that
+// stood still for so long after its own settlement.
+func TestALateCallIsBookedForATimeAfterItsSettlement(t *testing.T) {
+	const window = billing.LateBookingWindow
+	for name, tc := range map[string]struct {
+		settled bool // by a gateway that stopped
+		age     time.Duration
+		still   time.Duration
+		booked  []int64
+		free    bool
+	}{
+		"it cost nothing, and this one stood still for long": {false, 0, window + time.Second, nil, true},
+		"another gateway settled it a moment ago":            {true, time.Second, 0, []int64{lateFinal}, false},
+		"another gateway settled it an hour ago":             {true, window, 0, []int64{lateFinal}, false},
+		"another gateway settled it long ago":                {true, window + time.Second, 0, nil, false},
+		"this one stood still for a time":                    {false, 0, window, []int64{lateFinal}, false},
+		"both, and together for long":                        {true, window / 2, window/2 + time.Second, nil, false},
+		"this one stood still for long":                      {false, 0, window + time.Second, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(previous)
+			l := newLateLab(t)
+			aged := &agedLedger{Ledger: l.plugin.OrgLedger().Ledger(), age: tc.age}
+			l.plugin.SetOrgLedger(NewOrgLedger(aged), true)
+			charged := int64(lateFinal)
+			if tc.free {
+				charged = 0
+				l.cost = func() (int64, error) { return 0, inclusive.ErrNoCost }
+				l.costsNothing()
+			}
+			l.end()
+			if tc.settled {
+				if _, err := aged.Ledger.Settle(context.Background(), testOrg, "req", billing.Settlement{OrgID: testOrg, RequestID: "req", BilledMicros: lateFinal, LateID: "stopped"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			aged.pass = func() { l.clock = l.clock.Add(tc.still) }
+			l.work(t)
+			if !slices.Equal(l.budget.booked, tc.booked) || !slices.Equal(l.logged, []int64{charged}) {
+				t.Errorf("the budget counted %v, logged %v; want %v, and one entry", l.budget.booked, l.logged, tc.booked)
+			}
+			if said := strings.Contains(logs.String(), "a budget may not count a call"); said != (tc.booked == nil && !tc.free) {
+				t.Errorf("the log says that the budget may miss it: %v\n%s", said, logs.String())
+			}
+			if acct := l.account(t); acct.SpentMicros != charged || acct.HeldMicros != 0 {
+				t.Errorf("spent %d, held %d", acct.SpentMicros, acct.HeldMicros)
+			}
+		})
+	}
 }

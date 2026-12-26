@@ -218,6 +218,17 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 // RecordSpendOnce is RecordSpend for a caller that sends a cost again when it had no
 // answer: the same id counts once while its marker stays (bookingLife).
 func (s *BudgetStore) RecordSpendOnce(id, org, level, key, period, model string, cost float64) (float64, bool) {
+	return s.recordSpend(id, false, org, level, key, period, model, cost)
+}
+
+// RecordLateSpend is RecordSpend for the call id, which waited for its cost: it counts
+// once, whichever gateways book it and however often.
+func (s *BudgetStore) RecordLateSpend(id, org, level, key, period, model string, cost float64) bool {
+	_, ok := s.recordSpend(id, true, org, level, key, period, model, cost)
+	return ok
+}
+
+func (s *BudgetStore) recordSpend(id string, late bool, org, level, key, period, model string, cost float64) (float64, bool) {
 	if s.client == nil || !s.client.Available() {
 		return -1, false
 	}
@@ -232,8 +243,9 @@ func (s *BudgetStore) RecordSpendOnce(id, org, level, key, period, model string,
 	ttlSec := int64(ttl.Seconds())
 	keys, receiptSec := s.receiptKeys(redisKey, period)
 	// In braces: a Redis in cluster mode runs a script only on keys of one slot. For a
-	// name with a brace of its own there is no such marker.
-	if receiptSec == 0 && !strings.Contains(redisKey[len(s.prefix):], "}") {
+	// name with a brace of its own there is no such marker, but for a late call: that needs
+	// the credits, which have keys of more than one slot anyway.
+	if receiptSec == 0 && (late || !strings.Contains(redisKey[len(s.prefix):], "}")) {
 		keys = append(keys, s.prefix+"sent:{"+redisKey+"}:"+id)
 	}
 
@@ -244,7 +256,7 @@ func (s *BudgetStore) RecordSpendOnce(id, org, level, key, period, model string,
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
 		res, err := recordSpendScript.Run(ctx, rdb,
 			keys,
-			costMicros, modelField, ttlSec, receiptSec, s.client.bookingLife(),
+			costMicros, modelField, ttlSec, receiptSec, s.client.markerLife(late),
 		).Int64()
 		if err != nil {
 			return err

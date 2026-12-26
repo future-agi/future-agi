@@ -80,4 +80,16 @@ describe("SpanDetailPane read-only", () => {
     await user.click(screen.getByText("Evals"));
     expect(evalsProps.mock.lastCall[0].showFixWithFalcon).toBe(false);
   });
+
+  it("hides tag editing and Add Label for viewers while keeping annotations list and preview", async () => {
+    const user = userEvent.setup();
+    renderPane({ readOnly: false, canEdit: false, onAction: vi.fn() });
+
+    expect(screen.getByText("billing")).toBeInTheDocument();
+    expect(screen.queryByText("tag")).toBeNull();
+
+    await user.click(screen.getByText("Annotations"));
+    expect(screen.getByTestId("scores-list")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Label" })).toBeNull();
+  });
 });
