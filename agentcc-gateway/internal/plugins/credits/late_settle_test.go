@@ -1,9 +1,12 @@
 package credits
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +22,7 @@ import (
 )
 
 const (
+	lateText     = 40 // what the call is charged without a wait
 	lateFallback = 315
 	lateUpstream = 200 // what the provider tells
 	lateFinal    = 210 // that with the markup
@@ -112,7 +116,7 @@ func newLateLabOn(t *testing.T, g *managedGateway) *lateLab {
 			return errors.New("the log is down") // it changes nothing
 		},
 	})
-	l.rc = stoppedRequest(t, l.managedGateway, "req", 0, 1000, 700, lateFallback)
+	l.rc = stoppedRequest(t, l.managedGateway, "req", lateText, 1000, 700, lateFallback)
 	t.Cleanup(l.rc.Release)
 	return l
 }
@@ -121,6 +125,12 @@ func (l *lateLab) lookAt(lookups []time.Duration) {
 	late := *l.plugin.late
 	late.Lookups = lookups
 	l.plugin.SetLateCosts(late)
+}
+
+// costsNothing makes the call one that broke off before any text.
+func (l *lateLab) costsNothing() {
+	l.rc.UpdateAttempt(l.rc.AttemptsSnapshot()[0].AttemptID, func(a *models.Attempt) { a.CallerStopped, a.BilledCostMicros = false, 0 })
+	l.rc.Billing.BilledMicros = 0
 }
 
 func (l *lateLab) end() { l.plugin.ProcessResponse(context.Background(), l.rc) }
@@ -161,8 +171,8 @@ func TestLateCallIsSettledOnce(t *testing.T) {
 		booked []int64
 	}{
 		"nothing fails":                   {func(*lateLab, *brokenLedger) {}, false, lateFinal, []int64{lateFinal}},
-		"the save fails":                  {func(l *lateLab, _ *brokenLedger) { l.store.Fail = once("save", down) }, true, lateFallback, nil},
-		"the answer of the save is lost":  {func(l *lateLab, _ *brokenLedger) { l.store.Lose = once("save", down) }, true, lateFallback, nil},
+		"the save fails":                  {func(l *lateLab, _ *brokenLedger) { l.store.Fail = once("save", down) }, true, lateText, nil},
+		"the answer of the save is lost":  {func(l *lateLab, _ *brokenLedger) { l.store.Lose = once("save", down) }, true, lateText, nil},
 		"the holds cannot live longer":    {func(l *lateLab, b *brokenLedger) { b.keep, l.budget.fail = down, down }, false, lateFinal, []int64{lateFinal}},
 		"the claim is lost":               {func(l *lateLab, _ *brokenLedger) { l.store.Lose = once("claim", down) }, false, lateFinal, []int64{lateFinal}},
 		"the decision is not saved":       {func(l *lateLab, _ *brokenLedger) { l.store.Fail = once("update", down) }, false, lateFinal, []int64{lateFinal}},
@@ -231,7 +241,7 @@ func TestLateSettlementSentTwiceIsCountedOnce(t *testing.T) {
 			if noCost {
 				want = 0
 				l.cost = func() (int64, error) { return 0, inclusive.ErrNoCost }
-				l.rc.UpdateAttempt(l.rc.AttemptsSnapshot()[0].AttemptID, func(a *models.Attempt) { a.CallerStopped = false })
+				l.costsNothing()
 			}
 			l.end()
 			proxy.set(func(cmd string) bool { return strings.Contains(cmd, "\r\nlate") }, breakConnection, 1)
@@ -412,17 +422,57 @@ func TestCallThatDoesNotWait(t *testing.T) {
 			l := newLateLab(t)
 			change(l)
 			l.end()
-			if acct := l.account(t); acct.SpentMicros != lateFallback || acct.HeldMicros != 0 || l.rc.Billing.WaitsForCost {
-				t.Errorf("spent %d, held %d, waits %v; want %d at once", acct.SpentMicros, acct.HeldMicros, l.rc.Billing.WaitsForCost, lateFallback)
+			if acct := l.account(t); acct.SpentMicros != lateText || acct.HeldMicros != 0 || l.rc.Billing.WaitsForCost {
+				t.Errorf("spent %d, held %d, waits %v; want %d at once", acct.SpentMicros, acct.HeldMicros, l.rc.Billing.WaitsForCost, lateText)
 			}
 		})
+	}
+}
+
+// A call that cannot wait is logged with the reason, at most once a minute. One that waits,
+// or whose organization has too many that wait, is not.
+func TestCallThatCannotWaitIsLogged(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+	l := newLateLab(t)
+	stop := func(id string, store finalcost.Store, limits finalcost.Limits) string {
+		logs.Reset()
+		l.plugin.late.Store, l.plugin.late.Limits = store, limits
+		rc := stoppedRequest(t, l.managedGateway, id, lateText, 1000, 700, lateFallback)
+		defer rc.Release()
+		l.plugin.ProcessResponse(context.Background(), rc)
+		if text := logs.String(); strings.Contains(text, "does not wait") {
+			return text
+		}
+		return ""
+	}
+	free, full, own := finalcost.Limits{Pending: 9, PendingPerOrg: 9}, finalcost.Limits{PendingPerOrg: 9}, finalcost.Limits{Pending: 9}
+	broken := &finalcosttest.Store{Fail: func(string) error { return errors.New("the save is down") }}
+	for i, tc := range []struct {
+		after  time.Duration
+		store  finalcost.Store
+		limits finalcost.Limits
+		want   string
+	}{
+		{0, l.store, free, ""},
+		{0, l.store, own, ""},
+		{0, l.store, full, finalcost.ErrFull.Error()},
+		{time.Minute - 1, broken, free, ""},
+		{1, broken, free, "the save is down"},
+	} {
+		l.clock = l.clock.Add(tc.after)
+		if got := stop(fmt.Sprintf("req-%d", i), tc.store, tc.limits); (got == "") != (tc.want == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("call %d: logged %q, want %q", i, got, tc.want)
+		}
 	}
 }
 
 // A call that costs nothing when no cost comes is voided then.
 func TestLateCallWithNoCostAndNoFallback(t *testing.T) {
 	l := newLateLab(t)
-	l.rc.UpdateAttempt(l.rc.AttemptsSnapshot()[0].AttemptID, func(a *models.Attempt) { a.CallerStopped = false })
+	l.costsNothing()
 	l.cost = func() (int64, error) { return 0, inclusive.ErrNoCost }
 	l.end()
 	l.work(t)

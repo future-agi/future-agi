@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -70,9 +71,7 @@ func TestWaitingRecordAndItsFinalCost(t *testing.T) {
 	defer rc.Release()
 	first := rc.AttemptsSnapshot()[0]
 	rc.UpdateAttempt(first.AttemptID, func(a *models.Attempt) { a.ProcessingFeeBps, a.UpstreamFeeBps = 320, 550 })
-	if !g.plugin.chargeAtHold(rc) {
-		t.Fatal("the fallback was not charged")
-	}
+	before, metadata := rc.Billing, maps.Clone(rc.Metadata)
 	a, lookup, ok := lateCostAttempt(rc)
 	if !ok {
 		t.Fatal("the call does not wait")
@@ -83,8 +82,16 @@ func TestWaitingRecordAndItsFinalCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rec.OrgID != testOrg || rec.HoldID != "req" || rec.AttemptID != first.AttemptID || rec.GenerationID != "gen-1" ||
-		rec.Credential != "key-1" || !rec.EndedAt.Equal(ended) || rec.Fallback.BilledMicros != 315 || rec.Fallback.UpstreamMicros != 300 {
+		rec.Credential != "key-1" || !rec.EndedAt.Equal(ended) || rec.Fallback.BilledMicros != 315 || rec.Fallback.UpstreamMicros != 300 || !rec.Fallback.UsageEstimated {
 		t.Fatalf("record %+v", rec)
+	}
+	// The call may still not wait.
+	if after := rc.Billing; after.BilledMicros != 0 || after.UpstreamMicros != 0 || after.LandedMicros != 0 || after.MarkupMicros != 0 ||
+		after.CostSource != before.CostSource || after.UsageEstimated || !maps.Equal(rc.Metadata, metadata) {
+		t.Errorf("the request changed to %+v, %v", after, rc.Metadata)
+	}
+	if after := rc.AttemptsSnapshot()[0]; after.BilledCostMicros != 0 || after.UpstreamCostMicros != 0 || after.LandedCostMicros != 0 || after.CostSource != a.CostSource {
+		t.Errorf("the attempt changed to %+v", after)
 	}
 	if len(rec.Bookings) != 1 || string(rec.Bookings["one"]) != `{"a":1}` {
 		t.Errorf("bookings %s", rec.Bookings)

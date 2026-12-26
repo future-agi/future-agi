@@ -184,7 +184,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// (markDispatchedWithoutUsage): the visible text misses hidden reasoning
 	// and output not yet delivered. A stream its caller stopped keeps the
 	// estimate of what was received, unless its cost could be asked for
-	// (credits stoppedCharge).
+	// (credits waitForCost).
 	finalizeStream := func(detach bool) (final *models.StreamChunk, usage *models.Usage) {
 		effectiveUsage := lastUsage
 		if effectiveUsage == nil && provisionalUsage != nil {
@@ -883,7 +883,7 @@ func estimatedManagedStreamUsage(rc *models.RequestContext, o *streamedOutput) *
 // context was cancelled (a timeout ends it with DeadlineExceeded instead), or
 // a write to the client failed while no deadline had passed. Such a stream
 // is charged on what was received, the visible-text estimate, unless its cost
-// could be asked for (credits stoppedCharge).
+// could be asked for (credits waitForCost).
 func callerStoppedStream(ctx context.Context, clientWriteFailed bool) bool {
 	if isServerShutdown(ctx) {
 		return false

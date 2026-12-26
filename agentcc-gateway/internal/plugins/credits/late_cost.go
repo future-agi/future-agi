@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -83,9 +84,10 @@ func settledLater(rc *models.RequestContext, res billing.SettleResult) {
 	}
 }
 
-// waitForCost lets rc's call wait for its cost, when its provider can tell it. rc's
-// billing is already what the call is charged when no cost comes. It reports false
-// when the call is to be settled at once.
+// waitForCost lets rc's call wait for its cost, when its provider can tell it. It
+// reports false when the call is to be settled at once, at what rc's billing says. That
+// is what the call costs without a wait, or its fallback (stoppedCharge) when as many
+// calls of its organization wait as may.
 //
 // When the save fails although the call was saved, both the request and a worker
 // settle the call. The ledger takes the first one. That is the request, unless Redis
@@ -103,14 +105,32 @@ func (p *Plugin) waitForCost(rc *models.RequestContext, org string) bool {
 	if err == nil {
 		err = p.late.Store.Save(context.Background(), rec, now.Add(max(p.late.Lookups[0], firstLookup)), p.late.Limits)
 	}
+	if errors.Is(err, finalcost.ErrOrgFull) {
+		p.chargeInstead(rc, func(_ int, x *models.Attempt) int64 {
+			if x.AttemptID != a.AttemptID {
+				return 0
+			}
+			return stoppedCharge(rc, x)
+		})
+		return false
+	}
 	if err != nil {
-		slog.Warn("managed credits: a call does not wait for its cost and is charged at once", "request_id", rc.RequestID,
-			"org_id", org, "charged_micros", rec.Fallback.BilledMicros, "error", err)
+		p.warnNotWaiting(rc, org, err)
 		return false
 	}
 	rc.Billing.WaitsForCost, rc.Billing.Reserved = true, false
 	p.keepWaiting(context.Background(), rec)
 	return true
+}
+
+// warnNotWaiting logs, at most once a minute, that a call could not wait for its cost.
+func (p *Plugin) warnNotWaiting(rc *models.RequestContext, org string, why error) {
+	now, last := p.late.Now().UnixNano(), p.lateWarned.Load()
+	if now-last < int64(time.Minute) || !p.lateWarned.CompareAndSwap(last, now) {
+		return
+	}
+	slog.Warn("managed credits: a call does not wait for its cost and is charged at once", "request_id", rc.RequestID,
+		"org_id", org, "charged_micros", rc.Billing.BilledMicros, "error", why)
 }
 
 // keepWaiting lets everything that rec holds live until its next lookup, and a hold's
@@ -135,7 +155,7 @@ func (p *Plugin) keepWaiting(ctx context.Context, rec finalcost.Record) {
 	}
 }
 
-// withoutCost takes back what rc's call would be charged when no cost comes. Nothing
+// withoutCost takes back what rc's call would be charged without a wait. Nothing
 // reports it as the cost of the call.
 func withoutCost(rc *models.RequestContext) {
 	for _, k := range []string{"cost", "cost_base", "cost_markup_percent", "usage_estimated"} {
@@ -207,8 +227,7 @@ func lateCostAttempt(rc *models.RequestContext) (a models.Attempt, lookup models
 	return a, lookup, ok
 }
 
-// waitingRecord is rc's call as it waits for the cost of a. rc's billing is already
-// what the call is charged when no cost comes (chargeAtHold).
+// waitingRecord is rc's call as it waits for the cost of a. It does not change rc.
 func (p *Plugin) waitingRecord(rc *models.RequestContext, org string, a models.Attempt, lookup models.CostLookup, endedAt time.Time) (finalcost.Record, error) {
 	rec := finalcost.Record{
 		OrgID: org, HoldID: rc.RequestID, Fallback: settlementOf(rc, org),
@@ -217,6 +236,7 @@ func (p *Plugin) waitingRecord(rc *models.RequestContext, org string, a models.A
 		Provider: a.Provider, GenerationID: lookup.GenerationID, Credential: lookup.Credential,
 		EndedAt: endedAt, Bookings: map[string]json.RawMessage{},
 	}
+	p.chargeStopped(rc, &a, &rec)
 	for _, b := range p.late.Bookers {
 		booking, err := b.Booking(rc)
 		if err != nil {
@@ -235,13 +255,56 @@ func (p *Plugin) waitingRecord(rc *models.RequestContext, org string, a models.A
 	return rec, nil
 }
 
+// stoppedCharge is what a, a stream that its caller stopped, is charged when its cost
+// does not come: its Pricing.StoppedMicros and its fees, within its hold. The text of a
+// misses what the provider generated and did not send. 0 when the text is worth as much,
+// and for an attempt that is charged at its hold (chargeAtHold).
+func stoppedCharge(rc *models.RequestContext, a *models.Attempt) int64 {
+	marked := rc.Metadata[metaUsageUnreadable] == UsageDispatchedWithoutUsage
+	if !a.CallerStopped || a.Pricing.StoppedMicros == nil || attemptHold(a, true, marked, 0) > 0 {
+		return 0
+	}
+	charge := min(max(a.Pricing.StoppedMicros(rc), a.BilledCostMicros)+a.Pricing.FeeMicros, a.Pricing.HoldMicros)
+	if charge == a.BilledCostMicros {
+		return 0
+	}
+	return charge
+}
+
+// chargeStopped makes the fallback of rec the stoppedCharge of a, as chargeInstead would
+// on rc, which it does not change.
+func (p *Plugin) chargeStopped(rc *models.RequestContext, a *models.Attempt, rec *finalcost.Record) {
+	charge := stoppedCharge(rc, a)
+	if charge <= 0 {
+		return
+	}
+	markupBps := p.settings.markupBps()
+	upstream := charge * 10000 / int64(10000+markupBps)
+	rec.Fallback, _ = repriced(*rec, charge, upstream, upstream)
+	rec.AttemptLandedMicros = upstream
+	rec.Fallback.MarkupBps, rec.Fallback.UsageEstimated = markupBps, true
+	if !slices.ContainsFunc(rc.AttemptsSnapshot(), func(o models.Attempt) bool {
+		return o.AttemptID != a.AttemptID && o.Billable && o.CostSource != models.CostSourceCatalogMax
+	}) {
+		rec.Fallback.CostSource = string(models.CostSourceCatalogMax)
+	}
+}
+
 // atFinalCost is rec's settlement when the provider charged upstream micros for the
 // attempt that it asks for: that with the markup, and the other attempts as they are.
 func atFinalCost(rec finalcost.Record, upstream int64) billing.Settlement {
-	s := rec.Fallback
+	billed, landed := cost.BilledAndLanded(upstream, rec.Fallback.MarkupBps, rec.UpstreamFeeBps, rec.ProcessingFeeBps)
+	s, others := repriced(rec, billed, upstream, landed)
+	s.CostSource = string(models.CostSourceProviderReported)
+	s.UsageEstimated = s.UsageEstimated && others // theirs may still be an estimate
+	return s
+}
+
+// repriced is rec's fallback with these amounts for the attempt that it asks for.
+// others is whether another attempt is billed too.
+func repriced(rec finalcost.Record, billed, upstream, landed int64) (s billing.Settlement, others bool) {
+	s = rec.Fallback
 	s.Attempts = slices.Clone(s.Attempts)
-	billed, landed := cost.BilledAndLanded(upstream, s.MarkupBps, rec.UpstreamFeeBps, rec.ProcessingFeeBps)
-	others := false
 	for i := range s.Attempts {
 		a := &s.Attempts[i]
 		if a.AttemptID != rec.AttemptID {
@@ -254,7 +317,5 @@ func atFinalCost(rec finalcost.Record, upstream int64) billing.Settlement {
 	}
 	s.LandedMicros += landed - rec.AttemptLandedMicros
 	s.MarkupMicros = s.BilledMicros - s.UpstreamMicros
-	s.CostSource = string(models.CostSourceProviderReported)
-	s.UsageEstimated = s.UsageEstimated && others // theirs may still be an estimate
-	return s
+	return s, others
 }

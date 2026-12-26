@@ -64,6 +64,15 @@ func (s *Store) Save(_ context.Context, rec finalcost.Record, due time.Time, lim
 		if s.calls == nil {
 			s.calls = map[string]*waiting{}
 		}
+		own := 0
+		for _, c := range s.calls {
+			if c.rec.OrgID == rec.OrgID {
+				own++
+			}
+		}
+		if own >= limits.PendingPerOrg {
+			return finalcost.ErrOrgFull
+		}
 		if len(s.calls) >= limits.Pending {
 			return finalcost.ErrFull
 		}

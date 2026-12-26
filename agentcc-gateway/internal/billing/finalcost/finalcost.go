@@ -79,8 +79,10 @@ type Claim struct {
 }
 
 var (
-	// ErrFull is returned by Save when as many calls wait as may.
-	ErrFull = errors.New("finalcost: too many calls wait for their cost")
+	// ErrFull is returned by Save when as many calls wait as may, and ErrOrgFull when as
+	// many of the organization do, whether or not others could wait.
+	ErrFull    = errors.New("finalcost: too many calls wait for their cost")
+	ErrOrgFull = errors.New("finalcost: too many calls of the organization wait for their cost")
 	// ErrLost is returned to a worker whose claim another worker has taken over.
 	ErrLost = errors.New("finalcost: another worker has this call")
 	// ErrNotReadable is returned by Claim for a call that this gateway cannot read. A

@@ -4,74 +4,152 @@ import (
 	"context"
 	"strconv"
 	"testing"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost/finalcosttest"
+	"github.com/futureagi/agentcc-gateway/internal/billing/inclusive"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// A stream that its caller stopped and whose cost could be asked for is charged the
-// larger of the price of its text and Pricing.StoppedMicros, and never more than its
-// hold. Any other one keeps its price.
+// A stream that its caller stopped is charged the larger of the price of its text and
+// Pricing.StoppedMicros, and never more than its hold, when it waited in vain for its cost
+// or when too many calls of its organization wait. Any other one keeps its price.
 func TestStoppedStreamCharge(t *testing.T) {
 	const hold, unanswered, stopped = 1000, 700, 300
+	const catalog, catalogMax = string(models.CostSourceCatalog), string(models.CostSourceCatalogMax)
+	noID := func(a *models.Attempt) { a.StreamCostLookup = models.CostLookup{} }
+	fee := func(micros int64) func(*models.Attempt) {
+		return func(a *models.Attempt) { a.Pricing.FeeMicros = micros }
+	}
+	noAnswer := func(a *models.Attempt) { a.DispatchedWithoutUsage = true }
 	for name, tc := range map[string]struct {
 		text, hold int64
 		change     func(*models.Attempt)
-		want       int64
-		source     models.CostSource
+		atOnce     int64
+		waited     int64 // and at the organization's limit; atOnce for a call that never waits
+		source     string
 	}{
-		"no text":               {0, hold, nil, stopped, models.CostSourceCatalogMax},
-		"a short text":          {299, hold, nil, stopped, models.CostSourceCatalogMax},
-		"an equal text":         {stopped, hold, nil, stopped, models.CostSourceCatalog},
-		"a long text":           {301, hold, nil, 301, models.CostSourceCatalog},
-		"a text above the hold": {1001, hold, nil, hold, models.CostSourceCatalogMax},
-		"a free model":          {0, 0, nil, 0, ""},
-		"no generation id":      {299, hold, func(a *models.Attempt) { a.StreamCostLookup = models.CostLookup{} }, 299, models.CostSourceCatalog},
-		"no id and no text":     {0, hold, func(a *models.Attempt) { a.StreamCostLookup = models.CostLookup{} }, 0, ""},
-		"a fee and no text":     {0, hold, func(a *models.Attempt) { a.Pricing.FeeMicros = 50 }, stopped + 50, models.CostSourceCatalogMax},
-		"a fee and a long text": {301, hold, func(a *models.Attempt) { a.Pricing.FeeMicros = 50 }, 351, models.CostSourceCatalogMax},
-		"a fee above the hold":  {0, hold, func(a *models.Attempt) { a.Pricing.FeeMicros = 5000 }, hold, models.CostSourceCatalogMax},
-		"a fee and no id":       {299, hold, func(a *models.Attempt) { a.Pricing.FeeMicros, a.StreamCostLookup = 50, models.CostLookup{} }, 299, models.CostSourceCatalog},
-		"two ids":               {299, hold, func(a *models.Attempt) { a.Generation.ID = "gen-2" }, 299, models.CostSourceCatalog},
-		"not by its caller":     {299, hold, func(a *models.Attempt) { a.CallerStopped = false }, 299, models.CostSourceCatalog},
-		"a time limit ended it": {299, hold, func(a *models.Attempt) { a.CallerStopped, a.DispatchedWithoutUsage = false, true }, unanswered, models.CostSourceCatalogMax},
+		"no text":               {0, hold, nil, 0, stopped, catalogMax},
+		"a short text":          {299, hold, nil, 299, stopped, catalogMax},
+		"an equal text":         {stopped, hold, nil, stopped, stopped, catalog},
+		"a long text":           {301, hold, nil, 301, 301, catalog},
+		"a text above the hold": {1001, hold, nil, 1001, hold, catalogMax},
+		"a free model":          {0, 0, nil, 0, 0, ""},
+		"no generation id":      {299, hold, noID, 299, 299, catalog},
+		"no id and no text":     {0, hold, noID, 0, 0, ""},
+		"a fee and no text":     {0, hold, fee(50), 0, stopped + 50, catalogMax},
+		"a fee and a long text": {301, hold, fee(50), 301, 351, catalogMax},
+		"a fee above the hold":  {0, hold, fee(5000), 0, hold, catalogMax},
+		"a fee and no id":       {299, hold, func(a *models.Attempt) { fee(50)(a); noID(a) }, 299, 299, catalog},
+		"two ids":               {299, hold, func(a *models.Attempt) { a.Generation.ID = "gen-2" }, 299, 299, catalog},
+		"not by its caller":     {299, hold, func(a *models.Attempt) { a.CallerStopped = false }, 299, 299, catalog},
+		"a time limit ended it": {299, hold, func(a *models.Attempt) { a.CallerStopped = false; noAnswer(a) }, unanswered, unanswered, catalogMax},
+		"no answer and a stop":  {0, hold, func(a *models.Attempt) { fee(50)(a); noAnswer(a) }, unanswered, unanswered, catalogMax},
 	} {
-		t.Run(name, func(t *testing.T) {
-			g := newManagedGateway(t, 1_000_000)
-			rc := stoppedRequest(t, g, name, tc.text, tc.hold, unanswered, stopped)
-			defer rc.Release()
-			if tc.change != nil {
-				rc.UpdateAttempt(rc.AttemptsSnapshot()[0].AttemptID, tc.change)
-			}
-			g.plugin.ProcessResponse(context.Background(), rc)
+		for _, mode := range []string{"at once", "waited", "at its limit"} {
+			t.Run(name+" "+mode, func(t *testing.T) {
+				wait := mode == "waited"
+				g := newManagedGateway(t, 1_000_000)
+				rc := stoppedRequest(t, g, name, tc.text, tc.hold, unanswered, stopped)
+				defer rc.Release()
+				if tc.change != nil {
+					rc.UpdateAttempt(rc.AttemptsSnapshot()[0].AttemptID, tc.change)
+				}
+				want, source := tc.atOnce, string(models.CostSourceCatalog)
+				if tc.atOnce == tc.waited {
+					source = tc.source
+				}
+				switch mode {
+				case "waited":
+					want, source = tc.waited, tc.source
+					waitInVain(g, rc)
+				case "at its limit":
+					want, source = tc.waited, tc.source
+					endAtItsLimit(g, rc)
+				default:
+					g.plugin.ProcessResponse(context.Background(), rc)
+				}
+				if tc.atOnce != tc.waited && rc.Billing.WaitsForCost != wait {
+					t.Fatalf("the call waits: %v", rc.Billing.WaitsForCost)
+				}
 
-			acct, recs := g.account(t), g.records(t)
-			if acct.SpentMicros != tc.want || acct.HeldMicros != 0 || rc.Billing.BilledMicros != tc.want {
-				t.Fatalf("spent %d, held %d, billed %d; want %d and nothing held", acct.SpentMicros, acct.HeldMicros, rc.Billing.BilledMicros, tc.want)
-			}
-			if len(recs) != 1 || (recs[0]["kind"] == "void") != (tc.want == 0) {
-				t.Fatalf("records = %v, want one, a void only for a charge of 0", recs)
-			}
-			if got := rc.AttemptsSnapshot()[0].CostSource; tc.want > 0 && got != tc.source {
-				t.Errorf("cost source %q, want %q", got, tc.source)
-			}
-		})
+				acct, recs := g.account(t), g.records(t)
+				if acct.SpentMicros != want || acct.HeldMicros != 0 {
+					t.Fatalf("spent %d, held %d; want %d and nothing held", acct.SpentMicros, acct.HeldMicros, want)
+				}
+				if len(recs) != 1 || (recs[0]["kind"] == "void") != (want == 0) {
+					t.Fatalf("records = %v, want one, a void only for a charge of 0", recs)
+				}
+				if got := recs[0]["cost_source"]; want > 0 && got != source {
+					t.Errorf("cost source %q, want %q", got, source)
+				}
+			})
+		}
 	}
 }
 
-// The other attempts of the request keep their price.
-func TestStoppedStreamLeavesTheOtherAttempts(t *testing.T) {
+// A request that is marked as without an answer is charged at its hold, also when its
+// caller stopped it and it waited.
+func TestStoppedStreamOfAMarkedRequest(t *testing.T) {
 	g := newManagedGateway(t, 1_000_000)
-	rc := stoppedRequest(t, g, "req-two", 0, 1000, 700, 300)
+	rc := stoppedRequest(t, g, "req", 0, 1000, 700, 300)
 	defer rc.Release()
-	rc.AddAttempt(models.Attempt{
-		Kind: models.AttemptModelFallback, Provider: rc.Provider, Model: rc.Request.Model, CredentialType: models.CredentialManaged,
-		Outcome: models.OutcomeSuccess, Billable: true, BilledCostMicros: 70, UpstreamCostMicros: 67, CostSource: models.CostSourceCatalog,
-		Pricing: &models.AttemptPricing{HoldMicros: 500},
+	rc.UpdateAttempt(rc.AttemptsSnapshot()[0].AttemptID, func(a *models.Attempt) { a.Pricing.FeeMicros = 50 })
+	rc.Metadata[metaUsageUnreadable] = UsageDispatchedWithoutUsage
+	waitInVain(g, rc)
+	if acct := g.account(t); acct.SpentMicros != 700 || !rc.Billing.WaitsForCost {
+		t.Errorf("spent %d, waits %v; want 700 after a wait", acct.SpentMicros, rc.Billing.WaitsForCost)
+	}
+}
+
+// waitInVain ends rc's request on a gateway whose provider tells no cost.
+func waitInVain(g *managedGateway, rc *models.RequestContext) {
+	clock := time.Now()
+	g.plugin.SetLateCosts(LateCosts{
+		Store: &finalcosttest.Store{}, Limits: finalcost.Limits{Pending: 1, PendingPerOrg: 1}, Lookups: []time.Duration{firstLookup},
+		Cost: func(context.Context, finalcost.Record) (int64, error) { return 0, inclusive.ErrNoCost },
+		Now:  func() time.Time { return clock },
 	})
-	rc.Billing.BilledMicros += 70
 	g.plugin.ProcessResponse(context.Background(), rc)
-	if acct := g.account(t); acct.SpentMicros != 370 {
-		t.Fatalf("spent %d, want 300 for the stopped stream and 70 for the other attempt", acct.SpentMicros)
+	clock = clock.Add(firstLookup)
+	g.plugin.LateCostWorker().Step(context.Background())
+}
+
+// endAtItsLimit ends rc's request while as many calls of its organization wait as may.
+func endAtItsLimit(g *managedGateway, rc *models.RequestContext) {
+	g.plugin.SetLateCosts(LateCosts{Store: &finalcosttest.Store{}, Limits: finalcost.Limits{Pending: 1}, Lookups: []time.Duration{firstLookup}})
+	g.plugin.ProcessResponse(context.Background(), rc)
+}
+
+// The other attempts of the request keep their price, stopped or not, and the charge names
+// more than one source as that of the request.
+func TestStoppedStreamLeavesTheOtherAttempts(t *testing.T) {
+	for source, want := range map[models.CostSource]models.CostSource{
+		models.CostSourceCatalogMax:       models.CostSourceCatalogMax,
+		models.CostSourceProviderReported: models.CostSourceCatalog, // as the cost plugin wrote it
+	} {
+		for name, end := range map[string]func(*managedGateway, *models.RequestContext){"waited": waitInVain, "at its limit": endAtItsLimit} {
+			t.Run(string(source)+" "+name, func(t *testing.T) {
+				g := newManagedGateway(t, 1_000_000)
+				rc := stoppedRequest(t, g, "req-two", 40, 1000, 700, 300)
+				defer rc.Release()
+				first := rc.AttemptsSnapshot()[0]
+				stopped := first
+				stopped.AttemptID, stopped.FinancialID, stopped.Kind = "", "", models.AttemptModelFallback
+				rc.UpdateAttempt(first.AttemptID, func(a *models.Attempt) {
+					a.UnfinishedStream, a.StreamCostLookup = false, models.CostLookup{}
+					a.BilledCostMicros, a.UpstreamCostMicros, a.CostSource = 70, 67, source
+				})
+				rc.AddAttempt(stopped)
+				rc.Billing.BilledMicros += 70
+				end(g, rc)
+				recs := g.records(t)
+				if acct := g.account(t); acct.SpentMicros != 370 || len(recs) != 1 || recs[0]["cost_source"] != string(want) {
+					t.Fatalf("spent %d, records %v; want 300 for the stopped stream and 70 for the other attempt, from %s", acct.SpentMicros, recs, want)
+				}
+			})
+		}
 	}
 }
 
@@ -122,5 +200,9 @@ func stoppedRequest(t *testing.T, g *managedGateway, id string, text, hold, unan
 		a.Billable, a.BilledCostMicros, a.CostSource = text > 0, text, models.CostSourceCatalog
 	})
 	rc.Billing.BilledMicros, rc.Billing.AttemptHoldMicros = text, hold
+	if text > 0 {
+		rc.Billing.CostSource, rc.Billing.UsageEstimated = models.CostSourceCatalog, true
+		publishCost(rc, rc.Billing.CostSource)
+	}
 	return rc
 }

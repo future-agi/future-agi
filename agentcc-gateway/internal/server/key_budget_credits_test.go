@@ -21,8 +21,9 @@ func newKeyBudgetGateway(t *testing.T, limit string) (*managedTestGateway, func(
 	return g, spent
 }
 
-// newKeyBudgetGatewayWith is newKeyBudgetGateway with the plugin of the budget.
-func newKeyBudgetGatewayWith(t *testing.T, limit string) (*managedTestGateway, func() int64, *keyscopeplugin.Plugin) {
+// newKeyBudgetGatewayWith is newKeyBudgetGateway with extra plugins and the plugin of the
+// budget.
+func newKeyBudgetGatewayWith(t *testing.T, limit string, extra ...pipeline.Plugin) (*managedTestGateway, func() int64, *keyscopeplugin.Plugin) {
 	t.Helper()
 	keys := []config.AuthKeyConfig{{
 		Name: "org-user", Key: managedOrgKey, Owner: "user", KeyType: "byok",
@@ -34,7 +35,7 @@ func newKeyBudgetGatewayWith(t *testing.T, limit string) (*managedTestGateway, f
 	g := newManagedTestGatewayWith(t, managedOptIn(), managedGatewayOptions{
 		authPlugin:   true,
 		configure:    func(cfg *config.Config) { cfg.Auth.Keys = keys },
-		extraPlugins: []pipeline.Plugin{budgetPlugin},
+		extraPlugins: append(extra, budgetPlugin),
 	})
 	g.ledger.SetMicros("org-m", auth.USDToMicros(1))
 	key := store.Lookup(managedOrgKey)

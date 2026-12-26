@@ -178,55 +178,78 @@ func TestUnfinishedStreamOnTheCallersOwnKey(t *testing.T) {
 	}
 }
 
-// A stream that its caller stops is charged on its text, and nothing before its first
-// answer. Only when its cost could be asked for is it charged for its output limit, at
-// most 4,096 tokens.
+// A stream that its caller stops is charged on its text. Only when it waited in vain for
+// its cost is it charged for its output limit, at most 4,096 tokens.
 func TestStoppedStreamWithoutItsCost(t *testing.T) {
-	const text = 59 // 8 input and 4 output tokens at limitModel's prices, plus 5%
+	const text, prompt = 59, 17 // 8 input and 4 output tokens at limitModel's prices, plus 5%
 	for name, tc := range map[string]struct {
 		headerID, chunkID string
 		limit             int64
-		want              int64
+		atOnce, waited    int64
 	}{
-		"no id":                     {"", "gen-1", 32_000, text},
-		"two ids":                   {"gen-1", "gen-2", 32_000, text},
-		"an id":                     {"gen-1", "gen-1", 32_000, holdAt(4_096)},
-		"an id and a lower limit":   {"gen-1", "gen-1", 64, holdAt(64)},
-		"an id before any text":     {"gen-1", "", 32_000, holdAt(4_096)},
-		"no id and before any text": {"", "", 32_000, 17},
+		"no id":                     {"", "gen-1", 32_000, text, text},
+		"two ids":                   {"gen-1", "gen-2", 32_000, text, text},
+		"an id":                     {"gen-1", "gen-1", 32_000, text, holdAt(4_096)},
+		"an id and a lower limit":   {"gen-1", "gen-1", 64, text, holdAt(64)},
+		"an id before any text":     {"gen-1", "", 32_000, prompt, holdAt(4_096)},
+		"no id and before any text": {"", "", 32_000, prompt, prompt},
 	} {
 		for _, surface := range managedSurfaces {
 			t.Run(name+surface, func(t *testing.T) {
-				g := newManagedTestGateway(t, managedOptIn())
-				g.ledger.SetMicros("org-m", auth.USDToMicros(5))
-				stopStream(g, surface, limitModel, tc.limit, tc.headerID, tc.chunkID)
-				if spent, held := settledAccount(t, g); spent != tc.want || held != 0 {
-					t.Errorf("spent %d, held %d; want %d and nothing held", spent, held, tc.want)
-				}
+				assertStoppedCharge(t, func() *managedTestGateway {
+					g := newManagedTestGateway(t, managedOptIn())
+					g.ledger.SetMicros("org-m", auth.USDToMicros(5))
+					return g
+				}, func(g *managedTestGateway) {
+					stopStream(g, surface, limitModel, tc.limit, tc.headerID, tc.chunkID)
+				}, tc.atOnce, tc.waited)
 			})
 		}
 	}
 }
 
-// The charge has the fee of a search or a PDF that was sent.
+// After a wait in vain, the charge has the fee of a search or a PDF that was sent.
 func TestStoppedStreamWithAFee(t *testing.T) {
 	const sonar = "perplexity/sonar-pro" // $3/$15, and $0.005 for its search
+	const text = 88                      // 8 input and 4 output tokens, plus 5%
 	for name, tc := range map[string]struct {
-		id   string
-		want int64
+		id     string
+		waited int64
 	}{
 		"an id": {"gen-1", billing.WithMarkup(8*3e-6+4_096*15e-6, 500) + 5_250},
-		"no id": {"", 88}, // its text: 8 input and 4 output tokens, plus 5%
+		"no id": {"", text},
 	} {
 		for _, surface := range managedSurfaces {
 			t.Run(name+surface, func(t *testing.T) {
-				g := newFeeGateway(t, 0)
-				before := g.account(t, "org-m").SpentMicros
-				stopStream(g, surface, sonar, 32_000, tc.id, "gen-1")
-				if acct := g.account(t, "org-m"); acct.SpentMicros-before != tc.want || acct.HeldMicros != 0 {
-					t.Errorf("spent %d, held %d; want %d and nothing held", acct.SpentMicros-before, acct.HeldMicros, tc.want)
-				}
+				assertStoppedCharge(t, func() *managedTestGateway { return newFeeGateway(t, 0) }, func(g *managedTestGateway) {
+					stopStream(g, surface, sonar, 32_000, tc.id, "gen-1")
+				}, text, tc.waited)
 			})
+		}
+	}
+}
+
+// assertStoppedCharge runs stop on a gateway without lookups, which charges atOnce, and
+// on one whose provider tells no cost, which charges waited.
+func assertStoppedCharge(t *testing.T, gateway func() *managedTestGateway, stop func(*managedTestGateway), atOnce, waited int64) {
+	t.Helper()
+	for want, wait := range map[string]bool{"at once": false, "after the wait": true} {
+		g, charge := gateway(), atOnce
+		before := g.account(t, "org-m").SpentMicros
+		if wait {
+			charge = waited
+			l := waitForCosts(t, g, "memory")
+			if stop(g); atOnce != waited && g.account(t, "org-m").HeldMicros == 0 {
+				t.Error("the call does not wait")
+			}
+			for range 5 {
+				l.after(20 * time.Second)
+			}
+		} else {
+			stop(g)
+		}
+		if spent, held := settledAccount(t, g); spent-before != charge || held != 0 {
+			t.Errorf("%s: spent %d, held %d; want %d and nothing held", want, spent-before, held, charge)
 		}
 	}
 }

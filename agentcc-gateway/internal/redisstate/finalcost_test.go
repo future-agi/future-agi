@@ -173,8 +173,8 @@ func TestFinalCostStoreLimitPerOrganization(t *testing.T) {
 	if err := s.Save(bg, waitingCall("busy", "2"), at(100), limits); err != nil {
 		t.Fatalf("the same call again: %v", err)
 	}
-	if err := s.Save(bg, waitingCall("busy", "3"), at(100), limits); !errors.Is(err, finalcost.ErrFull) {
-		t.Fatalf("a third call of one organization: %v, want ErrFull", err)
+	if err := s.Save(bg, waitingCall("busy", "3"), at(100), limits); !errors.Is(err, finalcost.ErrOrgFull) {
+		t.Fatalf("a third call of one organization: %v, want ErrOrgFull", err)
 	}
 	if err := s.Save(bg, waitingCall("other", "1"), at(200), limits); err != nil {
 		t.Fatalf("another organization: %v", err)
@@ -186,8 +186,15 @@ func TestFinalCostStoreLimitPerOrganization(t *testing.T) {
 	if err := s.Save(bg, waitingCall("busy", "3"), at(100), limits); err != nil {
 		t.Fatalf("no room after one ended: %v", err)
 	}
-	if err := s.Save(bg, waitingCall("busy", "4"), at(100), limits); !errors.Is(err, finalcost.ErrFull) {
+	if err := s.Save(bg, waitingCall("busy", "4"), at(100), limits); !errors.Is(err, finalcost.ErrOrgFull) {
 		t.Fatalf("one ended call made room for two: %v", err)
+	}
+	// No call can wait any more, and each organization is told its own reason.
+	limits.Pending = 3
+	for org, want := range map[string]error{"busy": finalcost.ErrOrgFull, "other": finalcost.ErrFull, "new": finalcost.ErrFull} {
+		if err := s.Save(bg, waitingCall(org, "9"), at(100), limits); !errors.Is(err, want) {
+			t.Errorf("a call of %q: %v, want %v", org, err, want)
+		}
 	}
 }
 

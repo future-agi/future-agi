@@ -70,6 +70,7 @@ type Plugin struct {
 	late        *LateCosts
 	lateWorker  *finalcost.Worker
 	lateRunning sync.WaitGroup
+	lateWarned  atomic.Int64 // when warnNotWaiting last logged
 	// unknownMax is the models whose missing maximum output was logged.
 	unknownMax sync.Map
 }

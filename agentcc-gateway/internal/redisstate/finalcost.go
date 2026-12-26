@@ -59,9 +59,9 @@ func (s *FinalCostStore) eval(ctx context.Context, script *redis.Script, args ..
 // ARGV: call, record, due, most calls, most calls of one organization, now.
 var finalCostSave = redis.NewScript(`
 if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then return 1 end
-if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[4]) then return 0 end
 local org = string.match(ARGV[1], '^[^\n]*')
-if tonumber(redis.call('HGET', KEYS[4], org) or 0) >= tonumber(ARGV[5]) then return 0 end
+if tonumber(redis.call('HGET', KEYS[4], org) or 0) >= tonumber(ARGV[5]) then return -1 end
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[4]) then return 0 end
 redis.call('HINCRBY', KEYS[4], org, 1)
 redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
 redis.call('HSET', KEYS[5], ARGV[1], ARGV[6])
@@ -80,6 +80,9 @@ func (s *FinalCostStore) Save(ctx context.Context, rec finalcost.Record, due tim
 		return err
 	}
 	saved, err := s.eval(ctx, finalCostSave, finalCostCall(rec), raw, due.UnixMilli(), limits.Pending, limits.PendingPerOrg, rec.EndedAt.UnixMilli())
+	if err == nil && saved < 0 {
+		return finalcost.ErrOrgFull
+	}
 	if err == nil && saved == 0 {
 		return finalcost.ErrFull
 	}

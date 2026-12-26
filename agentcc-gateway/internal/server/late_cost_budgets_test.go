@@ -28,7 +28,8 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 		for name, tc := range map[string]struct {
 			told  float64
 			twice bool // the settlement is sent twice
-		}{"its cost": {0.002, false}, "no cost": {0, false}, "its cost, sent twice": {0.002, true}} {
+			taken bool // another gateway settles the call again
+		}{"its cost": {0.002, false, false}, "no cost": {0, false, false}, "its cost, sent twice": {0.002, true, false}, "its cost, taken over": {0.002, false, true}} {
 			t.Run(surface+" "+name, func(t *testing.T) {
 				prefix := fmt.Sprintf("test:latebudget:%d:", time.Now().UnixNano())
 				client := r7AgentRedis(t, prefix)
@@ -53,6 +54,10 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 				l.told["gen-1"] = tc.told
 				if tc.twice {
 					l.sendSettlementTwice()
+				}
+				store := &takenOver{Store: l.store}
+				if tc.taken {
+					l.askWith(store, g.srv.handlers.registry, budget, run, guard)
 				}
 
 				sum := func(pattern string) (total int64) {
@@ -97,7 +102,12 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 				stopStreamWith(g, surface, limitModel, 32_000, "gen-1", "gen-1", headers)
 				expect("while it waits", 0, holdMicros)
 				for range 5 {
-					l.after(20 * time.Second)
+					if l.after(20 * time.Second); store.ends == 1 {
+						l.askWith(store, g.srv.handlers.registry, budget, run, guard) // the other gateway's worker
+					}
+				}
+				if tc.taken && store.ends != 2 {
+					t.Fatalf("the call was settled %d times, want 2", store.ends)
 				}
 				charged := int64(2_100)
 				if tc.told == 0 {

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,13 +85,17 @@ func waitForCosts(t *testing.T, g *managedTestGateway, ledger string, bookers ..
 }
 
 func (l *lateCosts) askWith(store finalcost.Store, registry *providers.Registry, bookers ...finalcost.Booker) {
-	l.credits.SetLateCosts(creditsplugin.LateCosts{
+	l.credits.SetLateCosts(l.settings(store, registry, bookers...))
+}
+
+func (l *lateCosts) settings(store finalcost.Store, registry *providers.Registry, bookers ...finalcost.Booker) creditsplugin.LateCosts {
+	return creditsplugin.LateCosts{
 		Store: store, Limits: finalcost.Limits{Pending: 10, PendingPerOrg: 10}, Lookups: lateLookups, Bookers: bookers, Now: l.now,
 		Payer: l.srv.handlers.LateCostPayer, Log: l.srv.handlers.LogLateCost,
 		Cost: func(ctx context.Context, rec finalcost.Record) (int64, error) {
 			return registry.GenerationCost(ctx, rec.Provider, models.CostLookup{GenerationID: rec.GenerationID, Credential: rec.Credential})
 		},
-	})
+	}
 }
 
 // after moves the clock and lets the worker work on what is due.
@@ -187,6 +193,20 @@ func (l *lateCosts) sendSettlementTwice() {
 	l.credits.SetOrgLedger(l.ledger, true)
 }
 
+// takenOver is a store in which the first worker is gone when it has settled a call: the
+// call stays, and another worker settles it again.
+type takenOver struct {
+	finalcost.Store
+	ends int
+}
+
+func (s *takenOver) End(ctx context.Context, c *finalcost.Claim) error {
+	if s.ends++; s.ends == 1 {
+		return errors.New("gone")
+	}
+	return s.Store.End(ctx, c)
+}
+
 type twiceLedger struct {
 	billing.Ledger
 	sent atomic.Bool
@@ -250,11 +270,13 @@ func TestStreamWithoutAFinalCost(t *testing.T) {
 					g.managed.streamWith.Store(&up)
 					g.send(surface, fmt.Sprintf(`{"model":%q,"stream":true,"max_tokens":32000,"messages":[{"role":"user","content":"hi"}]}`, limitModel), nil)
 				}
-				plain := newManagedTestGateway(t, managedOptIn())
-				send(plain)
-				want, _ := settledAccount(t, plain)
-				if want <= 0 || (tc.stopped && want != holdAt(4_096)) {
-					t.Fatalf("without a wait it costs %d", want)
+				want := holdAt(4_096)
+				if !tc.stopped {
+					plain := newManagedTestGateway(t, managedOptIn())
+					send(plain)
+					if want, _ = settledAccount(t, plain); want <= 0 {
+						t.Fatalf("without a wait it costs %d", want)
+					}
 				}
 
 				l := waitForCosts(t, newManagedTestGateway(t, managedOptIn()), ledger)
@@ -271,6 +293,138 @@ func TestStreamWithoutAFinalCost(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A stopped stream that does not wait is charged like the same stream from a provider that
+// gives no generation ID: its text, on credits, on the budget of its key and for every
+// later plugin. Only when too many calls of its own organization wait is it charged the
+// estimate.
+func TestStoppedStreamThatDoesNotWait(t *testing.T) {
+	fill := func(t *testing.T, l *lateCosts, limits finalcost.Limits, orgs ...string) {
+		t.Helper()
+		for i, org := range orgs {
+			rec := finalcost.Record{OrgID: org, HoldID: fmt.Sprintf("waits-%d", i), EndedAt: l.now()}
+			if err := l.store.Save(context.Background(), rec, l.now().Add(time.Hour), limits); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const ownLimit = "the organization has as many as may"
+	for name, change := range map[string]func(*testing.T, *lateCosts, *creditsplugin.LateCosts){
+		"no Redis":   nil,
+		"no lookups": func(_ *testing.T, _ *lateCosts, s *creditsplugin.LateCosts) { s.Lookups = nil },
+		"others fill the queue": func(t *testing.T, l *lateCosts, s *creditsplugin.LateCosts) {
+			s.Limits = finalcost.Limits{Pending: 2, PendingPerOrg: 2}
+			fill(t, l, s.Limits, "org-a", "org-m")
+		},
+		ownLimit: func(t *testing.T, l *lateCosts, s *creditsplugin.LateCosts) {
+			s.Limits = finalcost.Limits{Pending: 10, PendingPerOrg: 2}
+			fill(t, l, s.Limits, "org-m", "org-m")
+		},
+		ownLimit + " and nobody can wait": func(t *testing.T, l *lateCosts, s *creditsplugin.LateCosts) {
+			s.Limits = finalcost.Limits{Pending: 3, PendingPerOrg: 2}
+			fill(t, l, s.Limits, "org-m", "org-m", "org-a")
+		},
+		"the save fails": func(_ *testing.T, _ *lateCosts, s *creditsplugin.LateCosts) {
+			s.Store = &finalcosttest.Store{Fail: func(string) error { return errors.New("down") }}
+		},
+		"a damaged booking": func(_ *testing.T, _ *lateCosts, s *creditsplugin.LateCosts) {
+			s.Bookers = append(s.Bookers, brokenBooker{})
+		},
+	} {
+		for _, surface := range managedSurfaces {
+			t.Run(name+surface, func(t *testing.T) {
+				run := func(id string, change func(*testing.T, *lateCosts, *creditsplugin.LateCosts)) stoppedOutcome {
+					probe := &attemptsAtHoldProbe{}
+					g, spent, keyBudget := newKeyBudgetGatewayWith(t, "1.00", probe)
+					l := &lateCosts{managedTestGateway: g}
+					if change != nil {
+						l = waitForCosts(t, g, "redis", keyBudget)
+						settings := l.settings(l.store, g.srv.handlers.registry, keyBudget)
+						change(t, l, &settings)
+						g.credits.SetLateCosts(settings)
+					}
+					g.ledger.SetMicros("org-m", auth.USDToMicros(5))
+					stopStream(g, surface, limitModel, 32_000, id, "gen-1")
+					return stoppedOutcomeOf(t, l, probe, spent)
+				}
+				got, want := run("gen-1", change), run("", nil)
+				if want.Spent != 59 { // 8 input and 4 output tokens, plus 5%
+					t.Fatalf("without a generation ID: %+v", want)
+				}
+				if strings.HasPrefix(name, ownLimit) {
+					want = want.at(holdAt(4_096))
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%+v\nwant %+v", got, want)
+				}
+			})
+		}
+	}
+}
+
+type brokenBooker struct{}
+
+func (brokenBooker) Name() string { return "broken" }
+func (brokenBooker) Booking(*models.RequestContext) (json.RawMessage, error) {
+	return nil, errors.New("damaged")
+}
+func (brokenBooker) Keep(context.Context, json.RawMessage, time.Duration) error { return nil }
+func (brokenBooker) Book(context.Context, json.RawMessage, int64) error         { return nil }
+
+// stoppedOutcome is what a stopped stream cost, without what differs between two calls.
+type stoppedOutcome struct {
+	Spent, Held, KeyBudget, Billed         int64
+	CostSource, MetaSource, UsageEstimated string
+	Record                                 map[string]any
+	Attempts                               []stoppedAttempt
+}
+
+// at is o with the estimate billed as its charge.
+func (o stoppedOutcome) at(billed int64) stoppedOutcome {
+	upstream, source := billed*100/105, models.CostSourceCatalogMax
+	o.Spent, o.KeyBudget, o.Billed, o.CostSource, o.MetaSource = billed, billed, billed, string(source), string(source)
+	o.Attempts = []stoppedAttempt{{billed, upstream, upstream, source, true, true}}
+	summary := o.Record["attempts"].([]billing.AttemptSummary)
+	summary[0].BilledMicros, summary[0].UpstreamMicros = billed, upstream
+	for k, v := range map[string]int64{"billed_micros": billed, "upstream_micros": upstream, "landed_micros": upstream, "markup_micros": billed - upstream} {
+		o.Record[k] = strconv.FormatInt(v, 10)
+	}
+	o.Record["cost_source"] = string(source)
+	return o
+}
+
+type stoppedAttempt struct {
+	Billed, Upstream, Landed int64
+	Source                   models.CostSource
+	Billable, Estimated      bool
+}
+
+func stoppedOutcomeOf(t *testing.T, l *lateCosts, probe *attemptsAtHoldProbe, keyBudget func() int64) stoppedOutcome {
+	t.Helper()
+	spent, held := settledAccount(t, l.managedTestGateway)
+	records, seen := l.records(t), probe.only(t)
+	if len(records) != 1 {
+		t.Fatalf("%d records", len(records))
+	}
+	record := records[0]
+	for _, k := range []string{"request_id", "generation_id", "ts_ms"} {
+		delete(record, k)
+	}
+	var attempts []billing.AttemptSummary
+	if err := json.Unmarshal([]byte(record["attempts"].(string)), &attempts); err != nil {
+		t.Fatal(err)
+	}
+	for i := range attempts {
+		attempts[i].AttemptID = ""
+	}
+	record["attempts"] = attempts
+	o := stoppedOutcome{Spent: spent, Held: held, KeyBudget: keyBudget(), Billed: seen.billed, Record: record,
+		CostSource: seen.costSource, MetaSource: seen.metaCostSource, UsageEstimated: seen.usageEstimated}
+	for _, a := range seen.attempts {
+		o.Attempts = append(o.Attempts, stoppedAttempt{a.BilledCostMicros, a.UpstreamCostMicros, a.LandedCostMicros, a.CostSource, a.Billable, a.UsageEstimated})
+	}
+	return o
 }
 
 // Other calls are settled when they end.
