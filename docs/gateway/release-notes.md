@@ -118,6 +118,41 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### Gateway logs can be deleted by the days you enter
+
+- "Request log retention (days)" in the gateway settings could be saved before, but up to
+  1.68.2 nothing was deleted by it. From this release on, a nightly job deletes gateway
+  logs that are older than these days. Deleted logs cannot be brought back. Spend totals
+  are kept.
+- A number that was entered before the update deletes nothing by itself. The settings
+  page says so beside it, with the date of the oldest log.
+- A number that is saved after the update counts from the next night on. The page asks
+  first when that deletes logs.
+- Saving something else on a page starts nothing. A whole version posted to `org-configs`
+  with the same number as the active one starts nothing either. Every request to
+  `update-config` that contains the number counts as saving it, so leave it out when you
+  change something else.
+- An older version that is put back deletes only by days that somebody saved since the
+  update. Putting back a version without days, or clearing the field, forgets the days
+  that were saved.
+- `GET /agentcc/gateways/default/config/` says in `log_retention` which days are entered,
+  whether logs are deleted by them, and when the oldest log is from.
+- On a self-hosted install only this number deletes gateway logs, not the log storage
+  mode.
+
+Proof: `test_an_old_value_deletes_nothing_until_it_is_saved_again`,
+`test_saving_something_else_does_not_count`,
+`test_a_whole_version_with_the_same_days_is_no_save_of_them`,
+`test_a_restored_version_without_days_forgets_them`,
+`test_a_value_that_is_entered_after_the_update_counts_at_once`,
+`test_an_older_version_that_is_restored_starts_no_deletion`.
+
+**Who notices:** owners who entered a number of days before the update. **What to do:**
+to start, tick "When I save, start deleting logs older than … days" beside the number and
+save, or send `privacy.retention.request_log_days` once more through `update-config`. To
+keep all logs, do nothing or clear the field.
+
+
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
