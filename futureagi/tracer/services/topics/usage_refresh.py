@@ -6,8 +6,11 @@ Only what a unit used is read: no text, and no model, so nothing is charged
 and no reading, topic or outcome changes. A unit is read once: its numbers are
 marked as they are written. One whose spans are gone keeps the numbers it has,
 marked as its roots' (``ROOTS``), and is not asked for again. Its hours are
-marked with it (``_write``), so the hour counts follow, and the pages' kept
-copies are left behind (``analytics.note_moved``).
+marked with it (``_write``), so the hour counts follow. The pages' kept copies
+are left behind (``analytics.note_moved``) once the project is read through:
+left behind after every pass, its pages were each built again, with someone
+waiting, every few minutes for the hours a large project takes. Meanwhile they
+follow as their copies end (``freshness.MAX_AGE_S``).
 
 A pass goes on where the last one stopped (``_Place``). At the oldest unit it
 looks from the newest once more, for those stored or left since, before the
@@ -80,12 +83,14 @@ WHERE f.id = mine.id
 @dataclass
 class _Place:
     """What one pass over a project leaves the next: the batch it could read,
-    the units it passed over ({fact id: until when, epoch seconds}), and the
-    last unit it read (when it started, its fact's id; None at the end)."""
+    the units it passed over ({fact id: until when, epoch seconds}), the last
+    unit it read (when it started, its fact's id; None at the end), and whether
+    it wrote numbers the pages were not told of."""
 
     size: int
     passed: dict[str, float] = field(default_factory=dict)
     before: tuple[datetime, uuid.UUID] | None = None
+    untold: bool = False
 
     @classmethod
     def of(cls, project_id: str) -> _Place:
@@ -106,6 +111,7 @@ class _Place:
                 if before
                 else None
             ),
+            untold=bool(kept.get("untold")),
         )
 
     def keep(self, project_id: str) -> None:
@@ -120,6 +126,7 @@ class _Place:
                 "before": [self.before[0].isoformat(), str(self.before[1])]
                 if self.before
                 else None,
+                "untold": self.untold,
             },
             DONE_S,
         )
@@ -309,9 +316,11 @@ def refresh(project, unit: str, *, until: float | None = None) -> dict:
     except Exception:  # noqa: BLE001 - the rest waits for the next pass
         logger.exception("topics_usage_refresh_failed", project_id=pid)
         left = True
-    place.keep(pid)
-    if written:
+    place.untold = place.untold or written > 0
+    if place.untold and not left:
         analytics.note_moved(project)
+        place.untold = False
+    place.keep(pid)
     if written or place.passed:
         logger.info(
             "topics_usage_read",

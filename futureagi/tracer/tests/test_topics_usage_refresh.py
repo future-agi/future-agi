@@ -403,6 +403,32 @@ def test_projects_take_turns_the_one_tried_longest_ago_first(
     assert costs(theirs) == [0.1]
 
 
+def test_the_pages_are_told_once_when_the_project_is_read_through(
+    clock, project, monkeypatch
+):
+    """Told after every pass, a large project's pages were built again from
+    nothing every five minutes until its last session was read."""
+    monkeypatch.setattr(usage_refresh, "BATCH", 1)
+    priced(clock, *unread(project, 2))
+    told = TopicConfig.objects.filter(project=project).values_list(
+        "updated_at", flat=True
+    )
+    before = told.get()
+    stamp = analytics.lens_stamp(project, "want")
+    clock.takes = usage_refresh.READ_MS / 1000
+
+    for _ in range(2):
+        assert usage_refresh.refresh_all(20) == {"projects": 1, "read": 1, "left": 1}
+        assert told.get() == before
+    assert analytics.lens_stamp(project, "want") == stamp
+    # Nothing is left for the last pass but to say so, once.
+    assert usage_refresh.refresh_all(20) == {"projects": 1, "read": 0, "left": 0}
+    after = told.get()
+    assert after > before
+    assert usage_refresh.refresh(project, "sessions") == {"read": 0, "left": False}
+    assert told.get() == after
+
+
 def test_only_the_days_its_sessions_are_of_are_read(reader, project):
     made = unread(project, 3)
     priced(reader, *made)
