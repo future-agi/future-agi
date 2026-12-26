@@ -504,8 +504,8 @@
     },
     {
       "pattern": "futureagi/tracer/services/instant_eval_answers.py",
-      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement. Re-pinned after forget_answers locks the retained InstantEvalRun in transaction.atomic() before DELETE FROM, which adds no ClickHouse statement.",
-      "sha256": "2179550c5f3161fb4bcf75a27c95414916baf8fc6f3e07be11a054c894c4620f"
+      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement. Re-pinned after forget_answers locks the retained InstantEvalRun in transaction.atomic() before DELETE FROM, which adds no ClickHouse statement. Re-pinned after _bump_cancelled_version increments InstantEvalRun.answers_version via Django ORM on late answer writes for cancelled runs, which adds no ClickHouse statement.",
+      "sha256": "e5f82a3c2f4d4b334fdd4b26020705bf41f4ec89e6d2ac3a8f072353eee1e6fd"
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
