@@ -193,8 +193,36 @@ describe("the Add server dialog's Server ID", () => {
       gatewayId: "default",
       serverId,
       config: { transport: "http", url: MCP_URL },
+      create: true,
     });
     expect(snackbars).toEqual([]);
+  });
+
+  it("refuses an id that another server has, and sends nothing", () => {
+    open({ takenIds: ["github", "stock"] });
+    fill(" stock ");
+    expect(serverIdField()).toHaveAttribute("aria-invalid", "true");
+    expect(serverIdField()).toHaveAccessibleDescription(
+      "A server with this ID exists already. Choose another ID, or edit that server.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    expect(mockMutate).not.toHaveBeenCalled();
+    fill("stock-2");
+    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    expect(mockMutate).toHaveBeenCalledOnce();
+  });
+
+  it("does not take a saved server's own id for a used one", () => {
+    open({
+      takenIds: ["stock"],
+      editServer: {
+        serverId: "stock",
+        config: { transport: "http", url: MCP_URL },
+      },
+    });
+    expect(serverIdField()).not.toHaveAttribute("aria-invalid", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockMutate.mock.calls[0][0].create).toBeUndefined();
   });
 
   it.each([

@@ -63,6 +63,7 @@ describe("AddMCPServerDialog from a registry entry", () => {
       gatewayId: "gw-1",
       serverId: "scores",
       config: { transport: "sse", url: "https://mcp.acme.com/scores/sse" },
+      create: true,
     });
   });
 

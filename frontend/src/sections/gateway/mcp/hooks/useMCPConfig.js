@@ -93,10 +93,12 @@ async function postForResult(url, body) {
 
 export function useUpdateMCPServer() {
   return useGatewayConfigWrite(
-    ({ gatewayId, serverId, config }) =>
+    ({ gatewayId, serverId, config, create = false }) =>
       postForResult(endpoints.gateway.updateMcpServer(gatewayId), {
         server_id: serverId,
         config,
+        // A new server: Django refuses it when the ID is in use.
+        ...(create ? { create } : {}),
       }),
     refreshMCPServers,
   );

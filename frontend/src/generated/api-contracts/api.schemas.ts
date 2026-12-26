@@ -6014,6 +6014,8 @@ export interface GatewayMCPServerUpdateRequestApi {
   /** @minLength 1 */
   server_id: string;
   config: GatewayMCPServerUpdateRequestApiConfig;
+  /** True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced. */
+  create?: boolean;
 }
 
 export type GatewayMCPServerUpdateResultApiConnectionState =

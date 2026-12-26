@@ -16233,7 +16233,8 @@
         "/agentcc/gateways/{id}/update-mcp-server/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_server",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "summary": "Add a server, or replace the one with this ID.",
+                "description": "With ``create`` it only adds: an ID that is in use answers 409 and\nnothing is saved.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16252,6 +16253,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -191893,6 +191900,12 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                },
+                "create": {
+                    "title": "Create",
+                    "description": "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
