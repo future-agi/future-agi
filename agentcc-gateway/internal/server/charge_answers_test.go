@@ -44,6 +44,11 @@ const brokenOff = `{"error":{"message":"synthetic: overloaded","type":"server_er
 
 func cutConnection(w http.ResponseWriter) {
 	w.(http.Flusher).Flush()
+	noAnswer(w, nil, "")
+}
+
+// noAnswer drops the connection of a call that was sent.
+func noAnswer(w http.ResponseWriter, _ *http.Request, _ string) {
 	if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 		conn.Close()
 	}
@@ -72,6 +77,18 @@ func TestACallOnCreditsSaysWhetherItWasCharged(t *testing.T) {
 					}
 				})
 			}
+			// A call that was sent and got no answer is charged at its hold.
+			t.Run(api+"/no answer", func(t *testing.T) {
+				drop := upstreamStream(noAnswer)
+				w, spent := send(t, api, stream, func(g *managedTestGateway) {
+					g.managed.responseWith.Store(&drop)
+					g.managed.streamWith.Store(&drop)
+				})
+				h, charge := w.Header(), fmt.Sprintf("%.6f", float64(spent)/1e6)
+				if w.Code < 400 || h.Get("x-agentcc-charge-known") != "true" || h.Get("x-agentcc-charge-billable") != "true" || h.Get("x-agentcc-charge") != charge || spent == 0 {
+					t.Errorf("HTTP %d says known %q, billable %q, charge %q; the ledger has %d", w.Code, h.Get("x-agentcc-charge-known"), h.Get("x-agentcc-charge-billable"), h.Get("x-agentcc-charge"), spent)
+				}
+			})
 		})
 		for _, tc := range []struct {
 			name  string
@@ -151,6 +168,39 @@ func TestACallOnAnOwnKeySaysWhoseKeyItWas(t *testing.T) {
 	}
 }
 
+// A prepaid key pays from its own balance, also for a call on the organization's key.
+func TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken(t *testing.T) {
+	const words = "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]%s}\n\n"
+	for _, api := range []string{"chat", "messages"} {
+		for _, tc := range []struct{ name, answer string }{
+			{"with usage", fmt.Sprintf(words, `,"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500}`)},
+			{"without usage", fmt.Sprintf(words, "")},
+			{"used nothing", fmt.Sprintf(words, `,"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}`)},
+		} {
+			t.Run(api+"/"+tc.name, func(t *testing.T) {
+				org := ownKeyConfig(nil)
+				org.CostTracking = &tenant.CostTrackingConfig{Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{"org-model": {InputPerMTok: 2, OutputPerMTok: 10}}}
+				g := newManagedTestGatewayWith(t, org, managedGatewayOptions{authPlugin: true, configure: func(cfg *config.Config) {
+					cfg.Auth.Keys[0].KeyType, cfg.Auth.Keys[0].CreditBalance = "managed", 10
+				}})
+				answer := upstreamStream(func(w http.ResponseWriter, _ *http.Request, _ string) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, tc.answer)
+					cutConnection(w)
+				})
+				g.operator.streamWith.Store(&answer)
+				path, body := chargeRequest(api, "org-model", true)
+				w := dxRequest(g.srv, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer " + managedOrgKey, "Content-Type": "application/json", "anthropic-version": "2023-06-01"})
+				taken := 10_000_000 - g.srv.keyStore.Lookup(managedOrgKey).BalanceMicros()
+				said := lastFrame(t, w.Body.String())
+				if said["charged"] != (taken > 0) || said["own_key"] != true || (taken > 0) != (tc.name != "used nothing") {
+					t.Errorf("the last event says %v; %d were taken from the key's balance: %s", said, taken, w.Body)
+				}
+			})
+		}
+	}
+}
+
 // A refusal before anything is sent is free, and says so on each API.
 func TestARefusalBeforeACallSaysThatItIsFree(t *testing.T) {
 	g := newOKGateway(t, func(*config.Config, *tenant.OrgConfig) {})
@@ -191,19 +241,29 @@ func TestABrokenStreamDoesNotCallAnUnknownChargeFree(t *testing.T) {
 	for _, tc := range []struct {
 		name, billing string
 		evidence      models.ChargeEvidence
+		prepaid       string // "" for no prepaid key, "0" for one whose balance was left alone, else what was taken
 		charged       any
 		ownKey        any
 	}{
-		{"credits, not settled", billingManaged, models.ChargeEvidence{}, nil, nil},
-		{"credits, settled without a known amount", billingManaged, models.ChargeEvidence{Finalized: true, Billable: true}, nil, nil},
-		{"credits, charged", billingManaged, models.ChargeEvidence{Finalized: true, Known: true, Billable: true, Micros: 1}, true, nil},
-		{"credits, free", billingManaged, models.ChargeEvidence{Finalized: true, Known: true}, false, nil},
-		{"an own key", billingBYOK, models.ChargeEvidence{}, false, true},
+		{"credits, not settled", billingManaged, models.ChargeEvidence{}, "", nil, nil},
+		{"credits, settled without a known amount", billingManaged, models.ChargeEvidence{Finalized: true, Billable: true}, "", nil, nil},
+		{"credits, charged", billingManaged, models.ChargeEvidence{Finalized: true, Known: true, Billable: true, Micros: 1}, "", true, nil},
+		{"credits, free", billingManaged, models.ChargeEvidence{Finalized: true, Known: true}, "", false, nil},
+		{"an own key", billingBYOK, models.ChargeEvidence{}, "", false, true},
+		{"a prepaid key, not settled", billingBYOK, models.ChargeEvidence{}, "0", nil, true},
+		{"a prepaid key, charged", billingBYOK, models.ChargeEvidence{Finalized: true}, "0.000003", true, true},
+		{"a prepaid key, not charged", billingBYOK, models.ChargeEvidence{Finalized: true}, "0", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rc := models.AcquireRequestContext()
 			defer rc.Release()
 			rc.Metadata["billing_mode"], rc.Billing.Charge = tc.billing, tc.evidence
+			if tc.prepaid != "" {
+				rc.Metadata["key_type"] = "managed"
+			}
+			if tc.prepaid > "0" {
+				rc.Metadata["credits_used"] = tc.prepaid
+			}
 			said := chargeOfStream(rc)
 			charged, there := said["charged"]
 			if !there || charged != tc.charged || said["own_key"] != tc.ownKey {
@@ -218,5 +278,11 @@ func TestABrokenStreamDoesNotCallAnUnknownChargeFree(t *testing.T) {
 	rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, CredentialType: models.CredentialManaged})
 	if said := chargeOfStream(rc); said["charged"] != nil || said["own_key"] != true {
 		t.Errorf("credits, then an own key: says %v, want null and own_key", said)
+	}
+	// Once it is settled, what the own key's provider took is not told as our charge.
+	rc.AddAttempt(models.Attempt{Kind: models.AttemptFailover, CredentialType: models.CredentialBYOK, Billable: true, BilledCostMicros: 7})
+	rc.Billing.Charge = models.ChargeEvidence{Finalized: true, Known: true, Billable: true, Micros: 7}
+	if said := chargeOfStream(rc); said["charged"] != false || said["own_key"] != true {
+		t.Errorf("credits for nothing, then an own key: says %v, want false and own_key", said)
 	}
 }

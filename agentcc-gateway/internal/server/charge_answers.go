@@ -10,7 +10,8 @@ import (
 // chargedAnswers says on every refusal that goes through it whether the call was
 // charged (setFailedChargeEvidenceHeaders), whichever writer makes it. It sets the
 // headers last, so they stay on a refusal whose other headers a guardrail policy's
-// release boundary takes away.
+// release boundary takes away. The answer to a repeated request keeps the headers of
+// the first one: that call may have been charged, and this request made none.
 type chargedAnswers struct {
 	http.ResponseWriter
 	rc    *models.RequestContext
@@ -32,7 +33,7 @@ func saysCharge(w http.ResponseWriter, rc *models.RequestContext) http.ResponseW
 }
 
 func (w *chargedAnswers) WriteHeader(status int) {
-	if !w.wrote && status >= http.StatusBadRequest {
+	if !w.wrote && status >= http.StatusBadRequest && !w.rc.Billing.IdempotentReplay {
 		setFailedChargeEvidenceHeaders(w.ResponseWriter, w.rc)
 	}
 	w.wrote = w.wrote || status >= http.StatusOK
@@ -57,26 +58,41 @@ func (w *chargedAnswers) GuardrailError(err *models.APIError) *models.APIError {
 }
 
 // chargeOfStream says, for the last event of a stream that broke, once the call is
-// settled, whether it was charged: true, false, or null when that is not known. A caller
+// settled, whether we charged it: true, false, or null when that is not known. A caller
 // can tell by it whether asking again pays twice. own_key says that the last call ran on
-// a key or account of the organization's own: we charge nothing for it, and the provider
-// may.
+// a key or account of the organization's own, whose provider may bill it.
 func chargeOfStream(rc *models.RequestContext) map[string]any {
 	said := map[string]any{"charged": nil}
-	onCredits := credentialType(rc) == models.CredentialManaged
-	for _, attempt := range rc.AttemptsSnapshot() {
-		onCredits = onCredits || attempt.CredentialType == models.CredentialManaged
-	}
-	switch evidence := rc.Billing.Charge; {
-	case !onCredits:
-		said["charged"] = false
-	case evidence.Finalized && evidence.Known:
-		said["charged"] = evidence.Micros > 0
+	if charged, known := chargedByUs(rc); known {
+		said["charged"] = charged
 	}
 	if owner := credentialOwner(rc); owner == credentialOrg || owner == credentialPool {
 		said["own_key"] = true
 	}
 	return said
+}
+
+// chargedByUs reports whether the settled call took from the organization's credits or
+// from the balance of a prepaid key, and whether that is known.
+func chargedByUs(rc *models.RequestContext) (charged, known bool) {
+	evidence, attempts := rc.Billing.Charge, rc.AttemptsSnapshot()
+	onCredits := credentialType(rc) == models.CredentialManaged
+	if onCredits && len(attempts) == 0 {
+		charged = evidence.Micros > 0
+	}
+	for _, attempt := range attempts {
+		if attempt.CredentialType == models.CredentialManaged { // an own key's cost is not ours
+			onCredits = true
+			charged = charged || attempt.BilledCostMicros > 0
+		}
+	}
+	if !onCredits && !paidFromPrepaidCredit(rc) {
+		return false, true
+	}
+	if _, taken := rc.Metadata["credits_used"]; taken { // of a prepaid key
+		charged = true
+	}
+	return charged, evidence.Finalized && (charged || evidence.Known || !onCredits)
 }
 
 // brokenStream is apiErr with chargeOfStream in its metadata, for the last event of a

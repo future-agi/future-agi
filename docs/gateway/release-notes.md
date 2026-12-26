@@ -217,17 +217,26 @@ in the gateway's settings.
 
 ### A refused or broken call says whether it was charged
 
-- Every refusal of `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed
-  or not, has the headers `x-agentcc-charge-known`, `x-agentcc-charge-billable` and,
-  when it is known, `x-agentcc-charge`. Before, chat had them, `/v1/messages` only for a
-  request that is not streamed, and `/v1/responses` never. They also stay on a refusal
-  of a call under a guardrail policy of the key.
+- Every refusal of a request with a valid key on `/v1/chat/completions`, `/v1/messages`
+  and `/v1/responses`, streamed or not, has the headers `x-agentcc-charge-known`,
+  `x-agentcc-charge-billable` and, when it is known, `x-agentcc-charge`. Before, chat had
+  them, `/v1/messages` only for a request that is not streamed, and `/v1/responses`
+  never. They also stay on a refusal of a call under a guardrail policy of the key.
+- A call on credits that was sent and got no answer is charged at the amount that was
+  held for it. The headers say so now, with that amount. Before, chat and `/v1/messages`
+  said that it was not billable.
 - The error event that ends a broken stream says it too, in `error.metadata.charged`:
-  `true`, `false`, or `null` when that is not known. The gateway settles the call before
-  it writes this event, so on chat the event comes a moment later than before.
+  `true`, `false`, or `null` when that is not known. It means the organization's credits
+  and the balance of a prepaid key. The gateway settles the call before it writes this
+  event. So on chat the event waits for the checks on the answer and for the booking, up
+  to their time limits: seconds when a check or Redis is slow.
 - `error.metadata.own_key: true` stands beside it when the call ran on a key or a
-  connected account of the organization's own. We charge nothing for such a call, and
-  the provider may.
+  connected account of the organization's own. Its provider may bill the call.
+- For a call on an own key, the amount in the headers is what its provider asks for it,
+  and not a charge of ours. On `/v1/messages` and `/v1/responses`, a call on an own key
+  that got no answer says `0.000000`, though the provider may have worked on it.
+- The answer to a repeated request with the same `Idempotency-Key` has the headers of the
+  first answer, as before.
 - These are additions. `x-agentcc-dispatched: false` still says that nothing was sent to
   a provider.
 - An error event of the provider's own that is passed on as it came, such as
@@ -235,7 +244,8 @@ in the gateway's settings.
 
 Proof: `TestACallOnCreditsSaysWhetherItWasCharged`,
 `TestACallOnAnOwnKeySaysWhoseKeyItWas`, `TestARefusalBeforeACallSaysThatItIsFree`,
-`TestARefusalUnderAPolicySaysWhetherItWasCharged`.
+`TestARefusalUnderAPolicySaysWhetherItWasCharged`,
+`TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken`.
 
 **Who notices:** programs that ask again after an error. **What to do:** ask again
 without a second charge when `charged` is `false` and `own_key` is not there.
