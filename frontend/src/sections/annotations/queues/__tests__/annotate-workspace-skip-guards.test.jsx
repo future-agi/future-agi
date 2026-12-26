@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   detailError: null,
   queue: {
     status: "active",
+    auto_assign: false,
     viewer_roles: ["annotator", "reviewer"],
     annotators: [],
   },
