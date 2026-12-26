@@ -43,14 +43,14 @@ func TestTheSecondFormHasNoSeed(t *testing.T) {
 	for route, takes := range map[ChatRoute]func(*ChatCompletionRequest) bool{RouteGemini: GeminiTakesSeed, RouteCohere: CohereTakesSeed} {
 		req := &ChatCompletionRequest{Model: "some-model", Seed: &seed}
 		before := WithoutAddedParts(req)
-		if !takes(req) || !AddsParts(route, req) || len(OmittedParams(route, req)) != 0 {
+		if !takes(req) || AddsParts(route, req) != AddsSetting || len(OmittedParams(route, req)) != 0 {
 			t.Errorf("%s: the seed is not sent, or not known to be new", route)
 		}
-		if takes(before) || AddsParts(route, before) || !slices.Equal(OmittedParams(route, before), []string{"seed"}) {
+		if takes(before) || AddsParts(route, before) != AddsNothing || !slices.Equal(OmittedParams(route, before), []string{"seed"}) {
 			t.Errorf("%s: the second form has the seed, or does not name it", route)
 		}
 	}
-	if req := (&ChatCompletionRequest{Model: "claude-haiku-4-5", Seed: &seed}); AddsParts(RouteMessages, req) {
+	if req := (&ChatCompletionRequest{Model: "claude-haiku-4-5", Seed: &seed}); AddsParts(RouteMessages, req) != AddsNothing {
 		t.Error("nothing is added for Claude")
 	}
 }
