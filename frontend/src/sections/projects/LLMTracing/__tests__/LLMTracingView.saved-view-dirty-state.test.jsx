@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import LLMTracingView from "../LLMTracingView";
@@ -656,6 +657,64 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
     expect(harness.observeHeader.setActiveViewConfig).toHaveBeenCalledWith(
       payload.config,
     );
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Filters saved", {
+      variant: "success",
+    });
+  });
+
+  it("primary filter bar Save does not toast success when saving the active view fails (403)", async () => {
+    enqueueSnackbar.mockClear();
+    harness.observeHeader.activeViewConfig = savedView({
+      extra_filters: canonicalFilter("primary-fail"),
+    });
+    await mountView();
+    await act(async () => harness.filterChipsProps.onSave());
+    const [, callbacks] = harness.updateSavedView.mock.calls[0];
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+    await act(async () =>
+      callbacks.onError({
+        response: { status: 403, data: { message: "Forbidden" } },
+      }),
+    );
+
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Filters saved",
+      expect.anything(),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Forbidden", {
+      variant: "error",
+    });
+    expect(harness.observeHeader.setActiveViewConfig).not.toHaveBeenCalled();
+  });
+
+  it("compare-mode filter bar Save does not toast success when saving the active view fails (403)", async () => {
+    enqueueSnackbar.mockClear();
+    harness.observeHeader.activeViewConfig = savedView({
+      compare_extra_filters: canonicalFilter("compare-fail"),
+      display: {
+        dateFilter: { dateOption: "Custom", dateFilter: originalRange },
+        showCompare: true,
+      },
+    });
+    await mountView();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const [, callbacks] = harness.updateSavedView.mock.calls[0];
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+    await act(async () =>
+      callbacks.onError({
+        response: { status: 403, data: { message: "Forbidden" } },
+      }),
+    );
+
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Filters saved",
+      expect.anything(),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Forbidden", {
+      variant: "error",
+    });
   });
 });
 
