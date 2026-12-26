@@ -10,10 +10,10 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import UUID
 
-from django.db.models import Avg, Case, Count, FloatField, Q, When
+from django.db.models import Avg, Case, Count, FloatField, Q, Value, When
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import TruncDay, TruncHour
-from django.db.models.lookups import Range
+from django.db.models.functions import Lower, TruncDay, TruncHour
+from django.db.models.lookups import Exact, Range
 
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.insights import InsightRun, InsightUnit
@@ -298,6 +298,13 @@ def _reading(metric, value):
     return value * (100 if unit_of(metric) == "%" else 1)
 
 
+def in_group(key: str, value: str) -> Q:
+    """Facts whose attribute ``key`` reads as ``value``: as text with case
+    ignored, as a system metric's groups compare it, so a stored 2 or true
+    matches "2" or "true"."""
+    return Q(Exact(Lower(KeyTextTransform(key, "attrs")), Lower(Value(value))))
+
+
 def _facts(project, metric, start, end):
     # Use the same topic expansion (including merged topics and subtopics)
     # as the topic page. Restrict facts separately, even for imported data.
@@ -318,7 +325,7 @@ def _facts(project, metric, start, end):
     # whose attribute holds the group's value.
     group = metric.get("group")
     if group:
-        facts = facts.filter(attrs__contains={group["key"]: group["value"]})
+        facts = facts.filter(in_group(group["key"], group["value"]))
     if is_all_topics(metric):
         # Every session, as the project's own number on Topics reads it,
         # whatever topic it went to.

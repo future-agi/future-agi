@@ -472,6 +472,58 @@ def test_a_topic_group_reads_only_its_sessions(observe_project):
     assert [round(point["value"]) for point in found["points"]] == [90] * 14
 
 
+def _seed_two(project, key, a, b, model=None):
+    """Two weeks where each day 10 sessions with ``key`` = ``a`` resolve 8 and
+    10 with ``key`` = ``b`` resolve 5, the attribute stored as given."""
+    topic = _topic(project)
+    for day in range(14):
+        at = DAY + timedelta(days=day, hours=12)
+        for i in range(10):
+            extra = {"model": model} if model else {}
+            _session(project, topic, at, i < 8, {key: a, **extra})
+            _session(project, topic, at, i < 5, {key: b, **extra})
+    return topic
+
+
+def _side(project, topic, split, side):
+    metric = groups.side_metric(_metric(project, topic), {"split": split}, side)
+    return topic_series.build(project, metric, DAY, END, "day")["points"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stored_a", "stored_b", "typed_a", "typed_b"),
+    [
+        (2, 1, "2", "1"),
+        (True, False, "true", "false"),
+        ("Spanish", "English", "spanish", "ENGLISH"),
+        ("ÉTÉ", "HIVER", "ÉTÉ", "HIVER"),
+        ("ÉTÉ", "HIVER", "été", "hiver"),
+    ],
+)
+def test_a_topic_group_matches_its_value_as_text_ignoring_case(
+    observe_project, stored_a, stored_b, typed_a, typed_b
+):
+    topic = _seed_two(observe_project, "tier", stored_a, stored_b)
+    split = {"key": "attr:tier", "a": typed_a, "b": typed_b}
+    a = _side(observe_project, topic, split, "a")
+    b = _side(observe_project, topic, split, "b")
+    assert [point["n"] for point in a] == [10] * 14
+    assert [round(point["value"]) for point in a] == [80] * 14
+    assert [point["n"] for point in b] == [10] * 14
+    assert [round(point["value"]) for point in b] == [50] * 14
+
+
+@pytest.mark.django_db
+def test_lane_cells_reads_a_number_group(observe_project):
+    topic = _seed_two(observe_project, "tier", 2, 1, model="m-1")
+    metric = _metric(observe_project, topic)
+    asked = {"split": {"key": "attr:tier", "a": "2", "b": "1"}}
+    cells = groups.lane_cells(observe_project, metric, asked, (DAY, END), "model")
+    n0, _, _, n1, _, _ = cells["m-1"]
+    assert (n0, n1) == (140, 140)
+
+
 # ---------------------------------------------------------------- the API
 
 
