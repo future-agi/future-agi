@@ -4,14 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/batch"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-const maxCallerBatchItems = 1000
+const (
+	maxCallerBatchItems = 1000
+	// maxBatchBodySize is the limit for the body of a batch, instead of max_request_body_size.
+	maxBatchBodySize = 10 << 20
+)
 
 // registerCallerBatchRoutes exposes caller-scoped batch submission, listing,
 // polling, and cancellation under /v1/batches for authenticated API keys.
@@ -42,14 +45,22 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	const maxBatchBodySize = 10 << 20
-	limited := io.LimitReader(r.Body, maxBatchBodySize+1)
+	// The decoder stops at the end of the batch, so it does not see what is behind it.
+	raw, err := peekBody(r, maxBatchBodySize)
+	if err != nil {
+		models.WriteError(w, bodyReadRefusal(err, "invalid_request", "invalid JSON: "+models.DescribeJSONError(err)))
+		return
+	}
+	if len(raw) > maxBatchBodySize {
+		models.WriteError(w, errRequestTooLarge(maxBatchBodySize))
+		return
+	}
 
 	var body struct {
-		Requests       []*models.ChatCompletionRequest `json:"requests"`
-		MaxConcurrency int                             `json:"max_concurrency"`
+		Requests       []batchItem `json:"requests"`
+		MaxConcurrency int         `json:"max_concurrency"`
 	}
-	if err := json.NewDecoder(limited).Decode(&body); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		models.WriteError(w, bodyReadRefusal(err, "invalid_request", "invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
@@ -62,24 +73,25 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 	for _, item := range body.Requests {
-		if item == nil {
+		if item.request == nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_request", "requests must not contain null items"))
 			return
 		}
 	}
 
-	caller := batch.CallerForAPIKey(r, id)
+	caller, requests, refusal := s.roomForBatch(r.Context(), batch.CallerForAPIKey(r, id), id, body.Requests, body.MaxConcurrency)
+	if refusal != nil {
+		models.WriteError(w, refusal)
+		return
+	}
 	traceID := w.Header().Get("x-agentcc-trace-id")
-	var (
-		b   *batch.Batch
-		err error
-	)
+	var b *batch.Batch
 	if idempotencyKey != "" {
 		// A retry with the same Idempotency-Key gets the batch already
 		// submitted and runs nothing new, on any replica (SubmitWithKeyAs).
 		// The keyed id is scoped to the org; the submitting key's id is added
 		// so another key of the same org never gets this key's batch.
-		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, s.batchProcessor.KeyName(id)+"\x00"+idempotencyKey, traceID, body.Requests, body.MaxConcurrency)
+		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, s.batchProcessor.KeyName(id)+"\x00"+idempotencyKey, traceID, requests, body.MaxConcurrency)
 		if errors.Is(err, batch.ErrIdempotencyKeyReused) {
 			models.WriteError(w, models.ErrIdempotencyReused(batchIdempotencyKeyHeader+" was already used for a different batch request"))
 			return
@@ -90,7 +102,7 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 			return
 		}
 	} else {
-		b, err = s.batchProcessor.SubmitFor(body.Requests, body.MaxConcurrency, traceID, caller)
+		b, err = s.batchProcessor.SubmitFor(requests, body.MaxConcurrency, traceID, caller)
 	}
 	if writeBatchOutcomeUnknown(w, err) {
 		return

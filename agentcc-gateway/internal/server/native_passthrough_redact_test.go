@@ -92,7 +92,7 @@ func TestNativePassthroughErrorsRedactCredentialsAndKeepValidJSON(t *testing.T) 
 		}
 		defer func() { _ = p.Close() }()
 
-		gotBody, status, err := p.CreateAnthropicMessage(context.Background(), []byte(`{"model":"claude-sonnet-5-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`), nil)
+		gotBody, status, _, err := p.CreateAnthropicMessage(context.Background(), []byte(`{"model":"claude-sonnet-5-5","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`), nil)
 		if err != nil || status != http.StatusTooManyRequests {
 			t.Fatalf("status=%d err=%v", status, err)
 		}
@@ -101,7 +101,7 @@ func TestNativePassthroughErrorsRedactCredentialsAndKeepValidJSON(t *testing.T) 
 		}
 		checkRedacted(t, "CreateAnthropicMessage", string(gotBody))
 
-		countBody, countStatus, err := p.CountAnthropicTokens(context.Background(), []byte(`{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`), nil)
+		countBody, countStatus, _, err := p.CountAnthropicTokens(context.Background(), []byte(`{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`), nil)
 		if err != nil || countStatus != http.StatusTooManyRequests {
 			t.Fatalf("count status=%d err=%v", countStatus, err)
 		}

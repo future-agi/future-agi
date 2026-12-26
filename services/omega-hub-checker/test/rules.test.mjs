@@ -95,6 +95,24 @@ test("dependency rules D1-D3", () => {
   assert.deepEqual(dependencyFindings(fixture("good")), []);
 });
 
+test("an entry's scripts are from a short list", () => {
+  const found = (scripts, rel = "package.json") => dependencyFindings(new Map([[rel, Buffer.from(JSON.stringify({ type: "module", scripts }))]]));
+  assert.deepEqual(found({ build: "x", dev: "x", format: "x", lint: "x", start: "x", test: "x", typecheck: "x" }), []);
+  assert.deepEqual(found({}), []);
+  for (const name of ["deploy", "release", "pretest", "Test", "test:unit", ""]) {
+    for (const rel of ["package.json", "Package.json", "tools/package.json"]) {
+      const [item, ...rest] = found({ test: "node --test", [name]: "x" }, rel);
+      assert.deepEqual([item.rule, item.severity, item.file, rest], ["D2", "block", rel, []], name);
+      assert.ok(item.message.startsWith(`scripts names "${name}";`), item.message);
+    }
+  }
+  for (const value of [["x"], "x", null, 1]) assert.deepEqual(rulesOf(found(value)), ["D2"], JSON.stringify(value));
+  const many = found(Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${"n".repeat(200)}${i}`, "x"])));
+  assert.equal(many.length, 1);
+  assert.match(many[0].message, / and 295 more;/);
+  assert.ok(many[0].message.length < 400);
+});
+
 test("nothing steers what npm installs beside the dependencies", () => {
   const pkg = (value) => dependencyFindings(new Map([["package.json", Buffer.from(JSON.stringify(value))]]));
   for (const field of ["overrides", "resolutions", "workspaces", "bundleDependencies", "bundledDependencies", "pnpm", "packageManager"]) {
@@ -105,7 +123,7 @@ test("nothing steers what npm installs beside the dependencies", () => {
     for (const value of ["1", ["x@^1"], null, 1]) assert.deepEqual(rulesOf(pkg({ [field]: value })), ["D1"], `${field} ${JSON.stringify(value)}`);
     assert.deepEqual(pkg({ [field]: {} }), [], field);
   }
-  for (const lock of ["package-lock.json", "Package-Lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", ".yarnrc.yml", ".NPMRC", "pnpm-workspace.yaml"]) {
+  for (const lock of ["package-lock.json", "Package-Lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", ".yarnrc.yml", ".NPMRC", "pnpm-workspace.yaml", ".pnpmfile.mjs"]) {
     const found = dependencyFindings(new Map([[lock, Buffer.from("https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz")]]));
     assert.deepEqual(rulesOf(found), ["D3"], lock);
   }

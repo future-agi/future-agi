@@ -31,7 +31,11 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
 
 import { useProjectList, DOC_LINKS } from "./LLMTracing/common";
-import { resetTraceGridStore, resetSpanGridStore } from "./LLMTracing/states";
+import {
+  resetTraceGridStore,
+  resetSpanGridStore,
+  useLLMTracingStore,
+} from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -347,6 +351,7 @@ const ObserveHeader = ({
     // doesn't touch AG Grid's internal server-side selection model.
     resetTraceGridStore();
     resetSpanGridStore();
+    useLLMTracingStore.getState().resetStates();
     window.dispatchEvent(new CustomEvent("observe-reset-selection"));
 
     // Get current tab from the URL to preserve it when switching projects
