@@ -302,8 +302,9 @@ class TestOverview:
                 )
             return len(report["scores"]), len(captured.captured_queries)
 
-        assert queries(3) == (3, 2)
-        assert queries(27) == (30, 2)
+        # The names, where the latest scores begin, and the scores.
+        assert queries(3) == (3, 3)
+        assert queries(27) == (30, 3)
 
     def test_more_scores_than_are_read_says_from_when_it_counts(
         self, auth_client, project, thumbs_label, monkeypatch  # noqa: F811
@@ -325,6 +326,50 @@ class TestOverview:
         assert result["before_counted"] is False
         assert result["scores"][0]["before"] is None
         assert result["scores"][0]["change"] is None
+
+    def test_older_scores_than_are_counted_are_not_read(
+        self, auth_client, project, thumbs_label, monkeypatch  # noqa: F811
+    ):
+        monkeypatch.setattr(score_overview, "OVERVIEW_MAX_ROWS", 3)
+        for hour in range(5):
+            _score(
+                thumbs_label,
+                {"value": "up"},
+                project=project,
+                created_at=DAY + timedelta(hours=hour),
+            )
+        with CaptureQueriesContext(connection) as captured:
+            _result(_overview(auth_client, project))
+        cut = (DAY + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+        [statement] = [
+            query["sql"] for query in captured if "MATERIALIZED" in query["sql"]
+        ]
+        assert f'"created_at" >= \'{cut}' in statement
+
+    def test_a_filter_looks_through_more_and_says_from_when(
+        self, auth_client, project, thumbs_label, monkeypatch  # noqa: F811
+    ):
+        monkeypatch.setattr(score_overview, "OVERVIEW_MAX_FILTERED_ROWS", 3)
+        for hour, source in enumerate(("human", "human", "api", "human", "api")):
+            _score(
+                thumbs_label,
+                {"value": "up"},
+                project=project,
+                created_at=DAY + timedelta(hours=hour),
+                score_source=source,
+            )
+        third = DAY + timedelta(hours=2)
+        result = _result(_overview(auth_client, project, score_source="human"))
+        assert result["n"] == 1
+        assert datetime.fromisoformat(result["counted_from"]) == third
+        assert result["before_counted"] is False
+        # None among those looked through: it still says from when, and when
+        # the last one was given.
+        result = _result(_overview(auth_client, project, score_source="end_user"))
+        assert result["scores"] == []
+        assert datetime.fromisoformat(result["counted_from"]) == third
+        # The whole range fits without the filter's bound.
+        assert _result(_overview(auth_client, project))["counted_from"] is None
 
     def test_a_cut_period_before_is_not_compared(
         self, auth_client, project, thumbs_label, monkeypatch  # noqa: F811

@@ -2,9 +2,9 @@
 
 One Postgres statement answers it, however many scores the project has: it
 reads the latest ``OVERVIEW_MAX_ROWS`` scores of the range and of the equally
-long period before it (an index range on the project and the time), and groups
-those. A project with more than that is not refused: the answer says from when
-on it counts.
+long period before it, and groups those. Where they begin is one probe of the
+index on the project and the time, so what lies before is never read. A project
+with more than that is not refused: the answer says from when on it counts.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import Any
 from django.db import connections
 
 from model_hub.models.choices import ScoreSource
+from model_hub.models.score import Score
 from tracer.services import score_analytics as base
 from tracer.services.score_details import (
     ITEM_KINDS,
@@ -29,6 +30,8 @@ from tracer.services.score_details import (
 )
 
 OVERVIEW_MAX_ROWS = 100_000
+# With a filter fewer of the latest scores count, so more are looked through.
+OVERVIEW_MAX_FILTERED_ROWS = 1_000_000
 OVERVIEW_BINS = 10
 # Categories drawn in a row; the rest are one "other" bar.
 OVERVIEW_CATEGORIES = 6
@@ -65,6 +68,24 @@ UNION ALL
  FROM marked WHERE in_range AND label_id = ANY(%s::uuid[])
  ORDER BY label_id, created_at DESC)
 """
+
+
+def _cut_at(
+    project: Any, *, start: datetime, end: datetime, rows: int
+) -> datetime | None:
+    """When the ``rows``-th latest score of the range was given; None when it
+    holds fewer. Read from ``score_proj_created_live_idx`` alone."""
+    times = (
+        Score.no_workspace_objects.filter(
+            tracer_project_id=project.id,
+            deleted=False,
+            created_at__gte=start,
+            created_at__lt=end,
+        )
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+    )
+    return next(iter(times[rows - 1 : rows]), None)
 
 
 def _read(queryset: Any, text_label_ids: list[str], start: datetime) -> list[tuple]:
@@ -218,9 +239,19 @@ def score_overview(
 
     by_id = {str(label.id): label for label in labels}
     text_ids = [key for key, label in by_id.items() if base.kind_of(label.type) == "text"]
+    cut = _cut_at(
+        project,
+        start=before_start,
+        end=end,
+        rows=OVERVIEW_MAX_FILTERED_ROWS if filters else OVERVIEW_MAX_ROWS,
+    )
     rows = _read(
         base.project_scores(
-            project, organization, start=before_start, end=end, filters=filters
+            project,
+            organization,
+            start=cut or before_start,
+            end=end,
+            filters=filters,
         ).filter(label_id__in=list(by_id)),
         text_ids,
         start,
@@ -233,12 +264,13 @@ def score_overview(
     for part, label_id, a, b, n, at in rows:
         key = str(label_id) if label_id else ""
         if part == "read":
-            if n >= OVERVIEW_MAX_ROWS:
+            since = at if n >= OVERVIEW_MAX_ROWS else cut
+            if since is not None:
                 # Older ones were left out: of the period before, or of both.
                 before_complete = False
                 report["before_counted"] = False
-                if at > start:
-                    report["counted_from"] = at
+                if since > start:
+                    report["counted_from"] = since
         elif part == "value":
             label = by_id[key]
             if b is None:
