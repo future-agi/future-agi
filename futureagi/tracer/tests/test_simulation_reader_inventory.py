@@ -103,6 +103,7 @@ CATEGORIES = (
 # adds up every span of a trace or a project shows new numbers. These readers are
 # filed under one of these rows and under a category above, so the list of them
 # is known.
+CHILDREN_ERROR_FEED_LATENCY = "children counted: error-feed latency"
 CHILDREN_MONITOR_RESPONSE_TIME = "children counted: monitor SPAN_RESPONSE_TIME"
 CHILDREN_MONITOR_FUNCTION_ERRORS = (
     "children counted: monitor ERROR_RATES_FOR_FUNCTION_CALLING"
@@ -115,6 +116,7 @@ CHILDREN_TRACE_FILTERS = (
     "children counted: trace filters on type, name, status and values; span list"
 )
 CHILDREN_ROWS = (
+    CHILDREN_ERROR_FEED_LATENCY,
     CHILDREN_MONITOR_RESPONSE_TIME,
     CHILDREN_MONITOR_FUNCTION_ERRORS,
     CHILDREN_PROJECT_CHART,

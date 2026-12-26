@@ -86,9 +86,7 @@ def _make_project_and_cluster(
 ) -> tuple[Organization, Project]:
     org = Organization.objects.create(name=f"Org {uuid.uuid4().hex[:6]}")
     ws = Workspace.objects.create(name="WS", organization=org)
-    project = Project.objects.create(
-        name=f"Proj {uuid.uuid4().hex[:6]}", workspace=ws
-    )
+    project = Project.objects.create(name=f"Proj {uuid.uuid4().hex[:6]}", workspace=ws)
     group = TraceErrorGroup.objects.create(
         cluster_id=cluster_id,
         project=project,
