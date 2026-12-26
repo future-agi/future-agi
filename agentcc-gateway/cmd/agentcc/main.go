@@ -768,7 +768,7 @@ func main() {
 				in, out, _ := db.GetLimits(model)
 				return in, out
 			},
-			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
+			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens, h.FirstForm))
 	}
 	costPlugin.SetPriceTables(srv.PriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)

@@ -325,7 +325,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 			ToolUseID:    msg.ToolCallID,
 			CacheControl: msg.BlockMark(0).Control(),
 		}
-		blocks := translateVisionContent(msg.Content)
+		blocks := slices.DeleteFunc(translateVisionContent(msg.Content), func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
 		if len(blocks) == 0 {
 			blocks = textBlocksPreservingCacheControl(extractTextParts(msg.Content))
 		}

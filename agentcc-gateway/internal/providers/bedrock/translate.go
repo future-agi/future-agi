@@ -361,6 +361,7 @@ func translateMessage(msg models.Message) bedrockMessage {
 		}
 		blocks, leftOut := mediaBlocks(msg.Content)
 		bm.leftOut = leftOut
+		blocks = slices.DeleteFunc(blocks, func(b bedrockContentBlock) bool { return b.Type == "text" && b.Text == "" })
 		if len(blocks) == 0 {
 			blocks = textBlocks(msg.Content)
 		}

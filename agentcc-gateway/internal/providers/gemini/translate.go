@@ -512,7 +512,9 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	toolCallNames := make(map[string]string)
 	messages := models.MessagesFor(models.RouteGemini, req)
 	if !takesResultMedia(model) {
-		messages = common.PicturesAfterToolResults(messages)
+		messages = common.PicturesAfterToolResults(messages, func(part json.RawMessage) bool {
+			return len(resultMedia(slices.Concat([]byte("["), part, []byte("]")))) > 0
+		})
 	}
 	for _, msg := range messages {
 		for _, tc := range msg.ToolCalls {

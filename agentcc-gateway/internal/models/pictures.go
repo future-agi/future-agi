@@ -158,8 +158,7 @@ func addedMedia(route ChatRoute, req *ChatCompletionRequest) *mediaRule {
 		return nil
 	}
 	if req.AsBefore {
-		// Cohere has no place for a file, in either form.
-		rule.takes = func(part mediaPart) bool { return part.kind != "image_url" && route == RouteCohere }
+		rule.takes = func(mediaPart) bool { return false }
 		return rule
 	}
 	limit := pictureLimit{types: []string{"image/png", "image/jpeg", "image/webp", "image/gif"}, side: 8000}
@@ -187,10 +186,10 @@ func addedMedia(route ChatRoute, req *ChatCompletionRequest) *mediaRule {
 	}
 	rule.takes = func(part mediaPart) bool {
 		switch part.kind {
-		case "input_audio": // Claude has no place for a sound
-			return !toClaude && !converse
+		case "input_audio": // Claude has no place for a sound, and Cohere for neither
+			return !toClaude && !converse && route != RouteCohere
 		case "file":
-			return !converse
+			return !converse && route != RouteCohere
 		}
 		return takes && limit.fits(part)
 	}
@@ -279,7 +278,7 @@ func joinedParts(parts []json.RawMessage, translated, result bool) json.RawMessa
 			texts = append(texts, part.Text)
 		}
 	}
-	if translated && len(texts) == len(parts) && (len(parts) == 1 || result && len(parts) > 1) {
+	if translated && len(texts) == len(parts) && (len(parts) == 1 || result) {
 		content, _ := json.Marshal(strings.Join(texts, " "))
 		return content
 	}
