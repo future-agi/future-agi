@@ -31,6 +31,7 @@ import (
 func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -1113,7 +1114,7 @@ relay:
 		}
 	}
 	redactEvent := func(apiErr *models.APIError) []byte {
-		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))
+		return responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(apiErr)))
 	}
 	switch {
 	case ended:

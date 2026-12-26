@@ -225,28 +225,30 @@ func (s *BatchStore) Save(ctx context.Context, w batch.Write) (bool, error) {
 // Renew extends owner's lease only while it exists (SET XX): a lease that
 // has expired stays gone, and every replica keeps reading the batch as lost.
 // It also reads the cancel request, and keeps the batch for ttl.
+//
+// It asks Redis also while the circuit is open, which stays so for longer than
+// an owner goes without a renewal: one small call each second must not end a
+// batch that runs. Its result is not recorded: a success would close the
+// circuit for everyone while other calls still fail.
 func (s *BatchStore) Renew(ctx context.Context, id, orgID, owner string, lease, ttl time.Duration) (held, cancel bool, err error) {
-	err = s.client.Do(func(rdb redis.UniversalClient) error {
-		var renewed *redis.BoolCmd
-		var requested *redis.IntCmd
-		_, err := rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
-			renewed = p.SetXX(ctx, s.leaseKey(id), owner, lease)
-			requested = p.Exists(ctx, s.cancelKey(id))
-			p.PExpire(ctx, s.recordKey(id), ttl)
-			p.PExpire(ctx, s.resultsKey(id), ttl)
-			s.keepSets(ctx, p, orgID, ttl)
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		held, cancel = renewed.Val(), requested.Val() > 0
+	var renewed *redis.BoolCmd
+	var requested *redis.IntCmd
+	_, err = s.client.Redis().TxPipelined(ctx, func(p redis.Pipeliner) error {
+		renewed = p.SetXX(ctx, s.leaseKey(id), owner, lease)
+		requested = p.Exists(ctx, s.cancelKey(id))
+		p.PExpire(ctx, s.recordKey(id), ttl)
+		p.PExpire(ctx, s.resultsKey(id), ttl)
+		s.keepSets(ctx, p, orgID, ttl)
 		return nil
 	})
-	return held, cancel, err
+	if err != nil {
+		return false, false, err
+	}
+	return renewed.Val(), requested.Val() > 0, nil
 }
 
-// Load reads one batch, its results and its lease in one transaction. A
+// Load reads one batch and its lease in one transaction, and leaves its
+// results to ResultsFrom: they can be newer than the record. A
 // batch that does not exist is an answer, not a failure: it never counts
 // against the circuit the gateway's other Redis state shares.
 func (s *BatchStore) Load(ctx context.Context, id string) (batch.StoredBatch, bool, error) {
@@ -254,11 +256,9 @@ func (s *BatchStore) Load(ctx context.Context, id string) (batch.StoredBatch, bo
 	found := false
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
 		var record *redis.StringCmd
-		var results *redis.MapStringStringCmd
 		var lease *redis.IntCmd
 		_, err := rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
 			record = p.Get(ctx, s.recordKey(id))
-			results = p.HGetAll(ctx, s.resultsKey(id))
 			lease = p.Exists(ctx, s.leaseKey(id))
 			return nil
 		})
@@ -270,18 +270,23 @@ func (s *BatchStore) Load(ctx context.Context, id string) (batch.StoredBatch, bo
 		}
 		stored = batch.StoredBatch{
 			Record:    []byte(record.Val()),
-			Results:   make(map[int][]byte, len(results.Val())),
 			LeaseHeld: lease.Val() > 0,
-		}
-		for field, value := range results.Val() {
-			if index, err := strconv.Atoi(field); err == nil {
-				stored.Results[index] = []byte(value)
-			}
+			ResultsFrom: func(ctx context.Context, from, total int) (map[int][]byte, int, error) {
+				return s.resultsFrom(ctx, id, from, total)
+			},
 		}
 		found = true
 		return nil
 	})
 	return stored, found, err
+}
+
+func (s *BatchStore) resultsFrom(ctx context.Context, id string, from, total int) (results map[int][]byte, next int, err error) {
+	err = s.client.Do(func(rdb redis.UniversalClient) error {
+		results, next, err = batch.ReadResults(ctx, rdb, s.recordKey(id), s.resultsKey(id), from, total)
+		return err
+	})
+	return results, next, err
 }
 
 // RequestCancel sets the batch's cancel request, which its owner reads at

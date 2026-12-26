@@ -354,6 +354,9 @@ func TestChargeEvidenceKnownAfterDefinitiveProviderRejectionFallback(t *testing.
 	if rc.Billing.Charge.Known {
 		t.Fatalf("Charge = %+v; non-rejected failure without usage must stay unknown", rc.Billing.Charge)
 	}
+	if all := rc.AttemptsSnapshot(); !all[0].ChargeUnknown || all[1].ChargeUnknown {
+		t.Fatalf("attempts = %+v; want the charge of the first one alone unknown", all)
+	}
 
 	// Provider-rejected error that still carried unpriced usage must NOT be
 	// treated as a known zero.
