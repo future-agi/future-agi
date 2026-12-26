@@ -288,12 +288,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
 	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
-	toolDrops, refusal := anthropictrans.LeaveOutServerTools(body, canonicalReq)
-	if refusal != nil {
-		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
-		return
-	}
-	drops = append(drops, toolDrops...)
+	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
 	rc.TranslationDrops = drops
 	if len(drops) > 0 {
 		joined := strings.Join(drops, ",")

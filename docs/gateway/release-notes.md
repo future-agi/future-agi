@@ -1110,19 +1110,16 @@ To send a chat request without a fallback, add the header
   over the Messages API they went out as functions without parameters. The model could
   call one, and nobody ran the call; Claude over Amazon Bedrock's InvokeModel refused the
   request.
-- Beside other tools such a tool is now left out, and `x-agentcc-translation-drops` names
-  it, for example `web_search_unsupported`, as it does for a Gemini client.
-- **A request that is about such a tool now answers 400 `server_tool_unsupported`**: when
-  it offers nothing else, or `tool_choice` asks for it by name. It got a call that nobody
-  can run, and without the tool a model would answer from memory in a text that looks
-  like search results. Chat completions answers the same.
-- A conversation that already holds results of the tool goes on without it, and the
-  answer names it, unless `tool_choice` asks for a tool.
+- Such a tool is now left out, and `x-agentcc-translation-drops` and the request log name
+  it, for example `web_search_unsupported`, as they do for a Gemini client. A
+  `tool_choice` that asks for it goes with it.
+- **The model then answers without the tool.** The text of an answer to a search does not
+  say that nobody searched; the header does.
 - Nothing changes when an earlier turn has called the tool and the client has answered
   it: then the client runs it.
 
 **Who notices:** Messages clients with a model of another provider that offer such a tool,
-for example a coding client that searches the web: the search fails and says why.
+for example a coding client that searches the web: it gets the model's own answer.
 **What to do:** use a Claude model over the Messages API for it, or offer the model a
 function of your own.
 

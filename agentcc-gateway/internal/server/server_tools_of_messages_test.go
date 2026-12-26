@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,8 +16,8 @@ import (
 )
 
 // A web search that Anthropic runs, asked of a model that is not served over the Messages
-// API: beside other tools it is left out and named, and alone it is refused before anybody
-// is asked. Claude over the Messages API gets it as it was written.
+// API, is left out and named, beside other tools and alone, also when it is asked for.
+// Claude over the Messages API gets it as it was written.
 func TestAWebSearchOfAnthropicsOnAnotherAPI(t *testing.T) {
 	const search, look = `{"type":"web_search_20250305","name":"web_search","max_uses":8}`, `{"name":"look","input_schema":{"type":"object"}}`
 	for _, tc := range []struct {
@@ -49,43 +50,30 @@ func TestAWebSearchOfAnthropicsOnAnotherAPI(t *testing.T) {
 			}
 			srv, _ := newCachedResponsesBridgeServer(t)
 			srv.registry.RegisterProvider(p.ID(), p, []string{tc.model})
-			ask := func(tools, before string) *httptest.ResponseRecorder {
-				req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"`+tc.model+`","max_tokens":20,"tools":[`+tools+`],"messages":[`+before+`{"role":"user","content":"weather?"}]}`))
+			for i, more := range []string{
+				`"tools":[` + search + `,` + look + `]`,
+				`"tools":[` + search + `,` + look + `],"tool_choice":{"type":"tool","name":"web_search"}`,
+				`"tools":[` + search + `]`,
+				`"tools":[` + search + `],"tool_choice":{"type":"tool","name":"web_search"}`,
+			} {
+				req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"`+tc.model+`","max_tokens":20,`+more+`,"messages":[{"role":"user","content":"weather? `+strconv.Itoa(i)+`"}]}`))
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("anthropic-version", "2023-06-01")
 				req.Header.Set("Authorization", "Bearer "+cachedBridgeKey)
 				w := httptest.NewRecorder()
 				srv.httpServer.Handler.ServeHTTP(w, req)
-				return w
-			}
-
-			w := ask(search+","+look, "")
-			if w.Code != http.StatusOK || len(sent) != 1 || !strings.Contains(sent[0], `"look"`) || strings.Contains(sent[0], "web_search") != tc.native {
-				t.Fatalf("beside a function: status %d, sent %s: %s", w.Code, sent, w.Body)
-			}
-			if drops := w.Header().Get("x-agentcc-translation-drops"); (drops == "web_search_unsupported") == tc.native {
-				t.Errorf("named %q", drops)
-			}
-
-			// A conversation that Claude has searched for goes on with another model.
-			w = ask(search, `{"role":"user","content":"Paris?"},{"role":"assistant","content":[{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"Paris"}},{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]},{"type":"text","text":"It is sunny."}]},`)
-			if w.Code != http.StatusOK || len(sent) != 2 || !strings.Contains(sent[1], "It is sunny.") || strings.Contains(sent[1], "web_search") != tc.native || strings.Contains(sent[1], `"tools"`) != tc.native {
-				t.Fatalf("with results before: status %d, sent %s: %s", w.Code, sent, w.Body)
-			}
-			if drops := w.Header().Get("x-agentcc-translation-drops"); (drops == "web_search_unsupported") == tc.native {
-				t.Errorf("with results before: named %q", drops)
-			}
-			sent = sent[:1]
-
-			w = ask(search, "")
-			if tc.native {
-				if w.Code != http.StatusOK || len(sent) != 2 || !strings.Contains(sent[1], search) {
-					t.Errorf("alone, to Claude: status %d, sent %s: %s", w.Code, sent, w.Body)
+				if w.Code != http.StatusOK || len(sent) != i+1 {
+					t.Fatalf("%s: status %d after %d calls: %s", more, w.Code, len(sent), w.Body)
 				}
-				return
-			}
-			if w.Code != http.StatusBadRequest || len(sent) != 1 || !strings.Contains(w.Body.String(), "server_tool_unsupported") || !strings.Contains(w.Body.String(), "The tool web_search runs at Anthropic") {
-				t.Errorf("alone: status %d after %d calls: %s", w.Code, len(sent), w.Body)
+				if native := strings.Contains(sent[i], more); native != tc.native || !native && strings.Contains(sent[i], "web_search") {
+					t.Errorf("%s: sent %s", more, sent[i])
+				}
+				if !tc.native && (strings.Contains(sent[i], `"look"`) != strings.Contains(more, "look") || strings.Contains(sent[i], "tool_choice")) {
+					t.Errorf("%s: sent %s", more, sent[i])
+				}
+				if drops := w.Header().Get("x-agentcc-translation-drops"); (drops == "web_search_unsupported") == tc.native {
+					t.Errorf("%s: named %q", more, drops)
+				}
 			}
 		})
 	}
