@@ -208,6 +208,8 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   not have (`\p{Script=Greek}` is written `\p{Greek}`), a group name with another sign
   than letters, digits and `_`, a `\x` without two hex digits, and repetitions inside
   one another that are more than 1000 together.
+- 46 scripts have a Unicode name that the gateway's Go refuses, such as
+  `\p{Old_Persian}`. They are named, too. Write their characters as a range.
 - In a policy on a key one such pattern stops the whole check, and calls with the key are
   refused while the policy is enforced and the check blocks, unless guardrails fail
   open. The note says so, and a new pattern of this kind is refused there.
@@ -217,6 +219,8 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 - A rule or pattern that the organization has stored already is never refused, in no
   version, policy or check, on or off, except patterns in key policies, which were
   checked before. Nothing about it changes.
+- For a policy on a key only what stands in a policy on a key counts as stored. Elsewhere
+  the rest of a check with such a pattern works, and there it would stop every call.
 - The Rules and Policies pages and the answers name every saved check with a mistake,
   and say what is known of it: that it never matches a request, that it acts on every
   call, that the rest works, or that it may let through or block other calls than you
@@ -233,7 +237,8 @@ Proof: `TestSavedRulesActAsTheAppSays`,
 `test_a_stored_text_is_refused_on_no_way`.
 
 **Who notices:** programs that save expression rules or patterns. **What to do:**
-correct what the answer names. For older checks, open Guardrails > Rules.
+correct what the answer names. For older checks, open Guardrails > Rules and
+Guardrails > Policies.
 
 ### Daily caps cannot be turned on by API either
 
@@ -416,13 +421,22 @@ server's details. **What to do:** nothing.
 - A tool that the organization's default virtual server does not serve was refused with
   "The gateway doesn't list this tool", next to the list that shows it. The answer now
   has the code `mcp_tool_not_served` and says which it is: the virtual server does not
-  have the tool's server, leaves the tool out, serves it under another name, or another
-  tool has its name.
+  have the tool's server, leaves the tool out, hides it, serves it under another name, or
+  another tool has its name. It is said for the tools of a connector as well, about the
+  connector's own virtual server.
+- A tool that is held for review said "The gateway refused this call (tool_quarantined)".
+  The answer names Gateway > MCP > Tool revisions now, where it is accepted.
+- When the virtual server gave the name of the chosen tool to another tool, that one ran
+  in its place. Nothing runs then, and the answer says that the chosen tool has another
+  name.
+- What is set through the API alone, and what the pages can change, is told apart.
 - Such a tool does not run, as before. What agents and other MCP clients are answered
   has not changed.
 
 Proof: `TestAdminTryToolNamesTheSettingThatKeepsAToolOut`,
-`test_a_listed_tool_that_is_not_served_names_the_setting`.
+`TestAdminTryToolRunsNoOtherTool`,
+`test_a_listed_tool_that_is_not_served_names_the_setting`,
+`test_a_tool_that_is_held_for_review_names_the_page_where_it_is_accepted`.
 
 **Who notices:** people who use Try a tool. Programs that read its answers get status 409
 in place of 404 for these tools. **What to do:** nothing.
