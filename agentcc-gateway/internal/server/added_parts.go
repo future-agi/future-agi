@@ -683,10 +683,10 @@ func askedOf(at hop, req *models.ChatCompletionRequest) string {
 	return at.provider + "\x00" + req.Model
 }
 
-// failedHere reports whether a first form failed at the provider in this request already,
-// or took too long anywhere.
+// failedHere reports whether a first form failed at the provider in this request already.
+// After one that took too long formsAt leaves out what can take longer, and no more.
 func failedHere(rc *models.RequestContext, at hop, req *models.ChatCompletionRequest) bool {
-	return rc != nil && (rc.FormTimedOut || slices.Contains(rc.FailedForms, askedOf(at, req)))
+	return rc != nil && slices.Contains(rc.FailedForms, askedOf(at, req))
 }
 
 // tooLong reports whether a refusal speaks of the length of the whole request.
