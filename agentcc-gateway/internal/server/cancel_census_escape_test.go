@@ -29,8 +29,6 @@ import (
 var escapeCensus = map[string]string{
 	"models.WithStreamLimit called from server/handlers.go withRequestTimeout": "a request's own time limit, as those in cancelCensus: its cancel runs when " +
 		"the handler returns, after the handler's records, and the limit itself ends the context as DeadlineExceeded",
-	"models.WithStreamLimit called from server/openrouter_routing.go Handlers.withModelAttemptTimeout": "a model's time for one attempt, when its call can go " +
-		"out in two forms: a child of the context that the records read, and its cancel runs after them, as with the time limit beside it (cancelCensus)",
 }
 
 // cancelHelper is a function that returns a context.Context together with a
