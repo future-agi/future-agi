@@ -1493,6 +1493,35 @@ def test_other_attribute_sources_keep_exact_legacy_statements(source):
 
 
 @pytest.mark.parametrize(
+    "source,column",
+    [("resource", "resource_attrs"), ("metadata", "metadata")],
+)
+def test_dotted_keys_on_typed_json_columns_use_nested_paths(source, column):
+    query = SamplingQuery(_spans_task(), validate_policy(policy(), now=NOW), "v", NOW)
+    exists, value = query.attribute(
+        {"source": source, "key": "deployment.environment.name"}
+    )
+    assert exists == (
+        f"JSONHas(toJSONString(s.{column}),"
+        " %(sp_value_1)s, %(sp_value_2)s, %(sp_value_3)s)"
+    )
+    assert value == f"JSON_VALUE(toJSONString(s.{column}), %(sp_value_4)s)"
+    assert query.params["sp_value_1"] == "deployment"
+    assert query.params["sp_value_2"] == "environment"
+    assert query.params["sp_value_3"] == "name"
+    assert query.params["sp_value_4"] == '$."deployment"."environment"."name"'
+
+
+def test_dotted_key_on_span_source_keeps_flat_attributes_extra_path():
+    query = SamplingQuery(_spans_task(), validate_policy(policy(), now=NOW), "v", NOW)
+    exists, value = query.attribute({"source": "span", "key": "service.name"})
+    assert "JSONHas(toJSONString(s.attributes_extra), %(sp_value_1)s)" in exists
+    assert "JSON_VALUE(toJSONString(s.attributes_extra), %(sp_value_2)s)" in value
+    assert query.params["sp_value_1"] == "service.name"
+    assert query.params["sp_value_2"] == '$."service.name"'
+
+
+@pytest.mark.parametrize(
     "stripped,allowed", [(True, False), (False, False), (True, True)]
 )
 def test_rendered_budget_counts_escaped_utf8_and_fails_before_dispatch(
