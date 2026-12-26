@@ -10,6 +10,6 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 
 // AddsParts reports whether a tool result goes out with more than it did before
 // (server/added_parts.go).
-func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) models.Added {
 	return models.AddsParts(models.RouteBedrock, req)
 }

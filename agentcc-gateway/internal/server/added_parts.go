@@ -31,8 +31,11 @@ type attemptForms struct {
 	first   models.SentForm
 	earlier *models.SentForm
 	asked   schemaSent
-	schema  bool // the first form adds the schema
-	more    bool // it adds other parts
+	schema  bool         // the first form adds the schema
+	more    bool         // it adds other parts
+	setting models.Added // what it adds when that is a setting and nothing else
+	// The provider's own pages have what is added, so a failure of it has another reason.
+	documented bool
 
 	started time.Time
 	within  time.Duration // the time that the attempt has, or unlimited
@@ -46,7 +49,7 @@ type schemaAdder interface {
 }
 
 type partsAdder interface {
-	AddsParts(*models.ChatCompletionRequest) bool
+	AddsParts(*models.ChatCompletionRequest) models.Added
 }
 
 // hop is where an attempt goes: the provider, by its name in the request's context, and
@@ -92,11 +95,14 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 		}
 	}
 	if parts, ok := provider.(partsAdder); ok {
-		forms.more = parts.AddsParts(first.Request)
+		added := parts.AddsParts(first.Request)
+		if forms.more = added != models.AddsNothing; added != models.AddsPart && !forms.schema {
+			forms.setting, forms.documented = added, h.schemas.documentedBy(provider)
+		}
 	}
 	if forms.more {
 		forms.asked = schemaSentOf(rc, provider, req)
-		if h.leftOut(rc, forms.asked.anyPart(), forms.within) { // the schema can stay
+		if forms.setting != models.AddsSetting && h.leftOut(rc, forms.asked.anyPart(), forms.within) { // the schema can stay
 			without := slices.DeleteFunc(slices.Clone(earlier.LeftOut), func(part string) bool { return forms.schema && part == models.AnswerSchemaPart })
 			first, forms.more = models.SentForm{Request: models.WithoutOtherParts(first.Request), LeftOut: without}, false
 		}
@@ -176,9 +182,10 @@ const statusOverloaded = 529
 //     what the gateway added is enough. So they do after a provider that gave up by itself,
 //     which leaves time for the earlier form (noteEarlierForm).
 //
-// Whatever it was, the request's other tries at this provider go out as before.
+// Whatever it was, the request's other tries at this provider go out as before, unless err
+// says nothing about what was added (attemptForms.notTheReason).
 func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, forms attemptForms, err error) bool {
-	if err == nil {
+	if err == nil || forms.notTheReason(ctx, err) {
 		return false
 	}
 	if rc != nil {
@@ -204,6 +211,27 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 		return !routing.TryFollows(ctx, err)
 	}
 	return true
+}
+
+// notTheReason reports whether a setting is all that was added, and err surely has another
+// reason: a limit, an overload, a failure of the vendor's own server, or a lack of time
+// for a setting that needs none. The attempt then ends as it did before there were two
+// forms, and a next try goes out as this one did. Claude keeps another cache for another
+// effort, so a try without it would pay the whole conversation once more:
+// https://platform.claude.com/docs/en/build-with-claude/effort (best practices)
+func (forms attemptForms) notTheReason(ctx context.Context, err error) bool {
+	if forms.setting == models.AddsNothing {
+		return false
+	}
+	if ranOutOfTime(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return forms.setting == models.AddsSetting
+	}
+	switch status, _ := statusOf(err); status {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
+		return true
+	default:
+		return forms.documented && (status == 0 || status >= 500)
+	}
 }
 
 // statusOf is the provider's own status in err; answered is false when the error is the
@@ -271,7 +299,11 @@ func (h *Handlers) sendChat(ctx context.Context, rc *models.RequestContext, prov
 		return resp, err
 	}
 	if err == nil && saysNothing(resp) {
-		err = models.ErrUpstreamProvider(http.StatusBadGateway, "the provider's answer is empty")
+		empty := models.ErrUpstreamProvider(http.StatusBadGateway, "the provider's answer is empty")
+		if forms.notTheReason(ctx, empty) {
+			return resp, nil
+		}
+		err = empty
 	}
 	if !h.sendsEarlier(ctx, rc, forms, err) {
 		return resp, err

@@ -287,17 +287,20 @@ func (p *Provider) AddsSchema(req *models.ChatCompletionRequest) bool {
 	return schema != nil && p.ServesNativeGenAI(req.Model) && !genaifmt.FitsResponseSchema(schema)
 }
 
-func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) models.Added {
 	api, model := p.modelTarget(req.Model)
 	if api == vertexGemini {
 		return models.AddsParts(models.RouteGemini, req)
 	}
 	partner, ok := p.partners[api].(interface {
-		AddsParts(*models.ChatCompletionRequest) bool
+		AddsParts(*models.ChatCompletionRequest) models.Added
 	})
+	if !ok {
+		return models.AddsNothing
+	}
 	asked := *req
 	asked.Model = model
-	return ok && partner.AddsParts(&asked)
+	return partner.AddsParts(&asked)
 }
 
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
