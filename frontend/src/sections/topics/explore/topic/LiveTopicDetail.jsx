@@ -1268,7 +1268,7 @@ function ScopedTopic({
     switch (body.op) {
       case "rename":
         return edit(body, {
-          message: `Renamed to "${body.name}" everywhere.`,
+          message: `Renamed to "${body.name}" in Insights and in its alerts.`,
           optimistic: {
             apply: () =>
               setRenamed({ id: topic.id, name: body.name, held: true }),

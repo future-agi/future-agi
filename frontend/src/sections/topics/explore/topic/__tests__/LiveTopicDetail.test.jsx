@@ -1492,7 +1492,7 @@ describe("live topic changes", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        'Renamed to "Refund state" everywhere.',
+        'Renamed to "Refund state" in Insights and in its alerts.',
         expect.objectContaining({ variant: "success" }),
       ),
     );
