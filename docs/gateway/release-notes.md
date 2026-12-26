@@ -747,6 +747,62 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
+### Long lists count for the memory they use
+
+- A request with a long list of short entries takes more memory than its text. The
+  gateway now counts these entries in `server.max_in_flight_body_bytes`: messages,
+  content parts, tools, stop words, inputs, prompts and the calls of a batch. Such
+  a request waits for room like a larger one. Normal messages need no more than
+  their text.
+- With more entries than the gateway has room for, the answer is
+  `413 too_many_entries`. It names the list, its number of entries and how many are
+  possible.
+- Batches and Google's `generateContent` with more than 16 KiB now also wait for
+  their turn to be decoded (`server.max_waiting_bodies`).
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+  `server.max_waiting_bodies: 0` does not.
+
+Proof: `TestEntriesCountForWhatTheyKeep`,
+`TestEntriesWaitForRoom`,
+`TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
+`TestTooManyEntries`,
+`TestNormalTextsNeedNoRoomForEntries`,
+`TestEntriesNeedRoomOnEveryRoute`,
+`TestBodyLineWhoWaits`.
+
+**Who notices:** callers that send very many short entries in one list.
+**What to do:** after a `413 too_many_entries`, send the entries in more than one
+request, or give the gateway more memory.
+
+### Open batches count for the memory they keep
+
+- A batch now counts in `server.max_in_flight_body_bytes` from its submit until its
+  last item has ended. It counts for the requests that it keeps, and for the items that
+  run at once.
+- Open batches hold at most half of this room together. Those of one organization hold
+  at most half of what one organization may hold. A batch larger than that runs when its
+  organization has no other one open.
+- One batch holds at most half of this room, or as much as its text needs if that is
+  more. One that needs more for its list entries gets `413 too_many_entries`.
+- A batch that finds no room gets `503 server_overloaded` with `Retry-After: 30`.
+- The items of a batch need no room of their own.
+- A batch larger than 10 MiB now gets `413 request_too_large`, no longer `400`.
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+
+Proof: `TestAnOpenBatchHoldsRoom`,
+`TestBatchesHoldAPartOfTheRoom`,
+`TestCallsHaveRoomBesideBatches`,
+`TestNoBatchHoldsMoreThanThePartOfAll`,
+`TestABatchWithoutRoomIsRefusedUnread`,
+`TestABatchHoldsItsRoomUntilItEnds`,
+`TestABatchThatGoesOnKeepsItsRoom`,
+`TestABatchIsReadUpToItsOwnLimit`.
+
+**Who notices:** callers that submit many or large batches at the same time. A batch
+larger than 10 MiB is now always refused, also when the part over the limit is white space.
+**What to do:** after the `503`, wait for the time in `Retry-After` and send the batch
+again. After the `413`, send it as several smaller batches.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the
@@ -861,6 +917,42 @@ Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
 `TestAnAnswerThatCannotBeReadIsNotAskedForAgain`,
 `TestTheProvidersErrorCodeReachesTheClient`,
 `TestClaudeCodeRequestsToTheGatewaysOwnProviders`.
+
+### A provider's refusal reads the same on `/v1/messages`, streamed or not
+
+- A request that goes to a provider of the Messages API as it was written gets one
+  answer for one refusal: the provider's own status and text, and the code
+  `provider_<status>`, whether it is streamed and whether the organization has
+  failover, retries or a fallback chain. Before, a stream without these settings
+  answered a provider's 5xx, such as 529, with 502, and an unstreamed request with
+  them had a code such as `provider_overloaded_error`.
+- The provider's `Retry-After` goes back to the caller, also for
+  `/v1/messages/count_tokens`. Before, it was lost. A refused provider key has none,
+  because waiting does not cure it.
+- Retries wait that long too, up to their `max_delay`, when nothing else can take the
+  request. Where another provider, connected account or fallback model can, they keep
+  to their own delays, as before, and the request moves on.
+- A connected account that is refused with 429 rests as long as the provider asks, and
+  five minutes at most, as after a chat request. Before, it rested for the time that
+  the gateway sets when the provider names none. The caller that met the refusal is
+  told how long the account rests, as the next one is, on every API. Before, that
+  caller was told what the provider asked for, up to days.
+- Retries and failover judge both kinds of request by the provider's own status. 502 is
+  in the retry list when an organization names no list of its own. It no longer repeats
+  an unstreamed request that the provider refused with 402, 408, 409, 413, 418, 422 or
+  451. A provider's 408 counts as a timeout for both, so with `on_timeout` it moves to
+  the next provider.
+
+Proof: `TestAProvidersRefusalReadsTheSameInEveryForm`,
+`TestAProvidersRefusalIsJudgedTheSameInEveryForm`,
+`TestARetryWaitsAsLongAsAskedOnlyWhereNothingElseCanServe`,
+`TestARefusedTokenCountTellsHowLongToWait`,
+`TestAConnectedAccountRestsAsLongAsItsProviderAsks`.
+
+**Who notices:** programs that call `/v1/messages` and read the status or the code of
+a failed call. **What to do:** where a program looks for 502 on a stream, or for a code
+such as `provider_overloaded_error`, let it look for the provider's status or for
+`provider_529`. `error.metadata.provider_type` still holds the provider's own type.
 
 ### Failover and fallback models follow the provider's own status
 

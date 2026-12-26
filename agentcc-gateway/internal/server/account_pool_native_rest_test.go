@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 // as the provider of the path does.
 type nativeLimits struct {
 	code  string
+	wait  string // the seconds that it asks for, 120 without one
 	mu    sync.Mutex
 	calls []string // tokens, in order
 }
@@ -35,7 +37,7 @@ func (n *nativeLimits) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n.mu.Unlock()
 	stream := strings.Contains(string(body), `"stream":true`) || strings.Contains(r.URL.Path, "streamGenerateContent")
 	if token == "oa-one" {
-		w.Header().Set("Retry-After", "120")
+		w.Header().Set("Retry-After", cmp.Or(n.wait, "120"))
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error","code":"`+n.code+`","message":"refused"}}`)
 		return

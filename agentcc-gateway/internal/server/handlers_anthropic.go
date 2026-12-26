@@ -430,9 +430,10 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 		prepareInputOnlyInspection(ctx, rc, "anthropic.count_tokens", "token counting returns counts, not text output")
 		var respBody []byte
 		var statusCode int
+		var respHeaders http.Header
 		if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 			var callErr error
-			respBody, statusCode, callErr = ap.CountAnthropicTokens(models.WithRemovedErrorSecretsSink(ctx, rc), passThrough.Body(), anthropicHeaders)
+			respBody, statusCode, respHeaders, callErr = ap.CountAnthropicTokens(models.WithRemovedErrorSecretsSink(ctx, rc), passThrough.Body(), anthropicHeaders)
 			if callErr == nil {
 				// The answer is passed through as the provider sent it: the
 				// log records its status and the count (rc has no answer).
@@ -445,7 +446,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			writeAnthropicErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 			return
 		}
-		if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
+		if failure := withheldNativeFailure(rc, statusCode, respBody, respHeaders); failure != nil {
 			h.setAgentccErrorHeaders(w, rc)
 			writeAnthropicErrorFromError(w, failure)
 			return
@@ -491,6 +492,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	prepareTextInspection(ctx, rc, "anthropic.messages")
 	var respBody []byte
 	var statusCode int
+	var respHeaders http.Header
 	// readAnswer gives the plugins after the call the usage and the text of
 	// respBody.
 	readAnswer := func() {
@@ -532,7 +534,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr
 		}
-		respBody, statusCode, callErr = ap.CreateAnthropicMessage(models.WithRemovedErrorSecretsSink(callCtx, rc), body, headers)
+		respBody, statusCode, respHeaders, callErr = ap.CreateAnthropicMessage(models.WithRemovedErrorSecretsSink(callCtx, rc), body, headers)
 		if callErr != nil {
 			hold.Rollback()
 			return callErr
@@ -564,19 +566,13 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, err)
-		// An error quoting a credential goes out with the fixed message (see
-		// withheldProviderError), named for its provider as any other.
-		failure := withheldProviderError(rc, 0, chain.answered(err))
-		if chain != nil {
-			failure = h.attemptLimitError(w, rc, failure)
-		}
-		writeAnthropicErrorFromError(w, providerFailure(rc, failure))
+		writeAnthropicErrorFromError(w, h.messagesFailure(w, rc, chain, err))
 		return
 	}
 
-	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody, respHeaders); failure != nil {
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, failure)
-		shortWaitWhenNextServed(rc, failure)
+		waitForAccount(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
 		return
@@ -811,14 +807,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	if err = pipelineErr(rc, err); err != nil {
 		postComplete = true
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, err)
-		// An error quoting a credential goes out with the fixed message (see
-		// withheldProviderError), named for its provider as any other.
-		failure := withheldProviderError(rc, 0, chain.answered(err))
-		if chain != nil {
-			writeAnthropicErrorFromError(w, providerFailure(rc, h.attemptLimitError(w, rc, failure)))
-			return
-		}
-		writeAnthropicErrorFromError(w, nativeStreamProviderFailure(rc, failure))
+		writeAnthropicErrorFromError(w, h.messagesFailure(w, rc, chain, err))
 		return
 	}
 

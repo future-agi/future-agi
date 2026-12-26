@@ -261,6 +261,22 @@ func (s *Store) CanContinueErr(id, orgID, binding string) (bool, error) {
 	return r != nil && !r.deleted && r.ContinuationBinding == binding && !time.Now().After(r.ExpiresAt), nil
 }
 
+// ContinuationMetaErr returns the creating provider ID and continuation binding
+// for any live response owned by orgID, including unfinished streams whose
+// final body has not been written yet.
+func (s *Store) ContinuationMetaErr(id, orgID string) (providerID, binding string, found bool, err error) {
+	if s.redis != nil {
+		return s.redis.continuationMeta(id, orgID)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	r := s.responses[storeKey{orgID: orgID, id: id}]
+	if r == nil || r.deleted || time.Now().After(r.ExpiresAt) {
+		return "", "", false, nil
+	}
+	return r.ProviderID, r.ContinuationBinding, true, nil
+}
+
 // TakePayerErr returns the payer that r was put with, to the first call only,
 // whichever replica makes it. Every later call, and one for a response that was
 // deleted or replaced, returns nil.
