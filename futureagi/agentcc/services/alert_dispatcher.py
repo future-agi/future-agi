@@ -450,24 +450,18 @@ def _budgets_of(pending):
     return (pending.get("budget.exceeded") or {}).get("budgets") or {}
 
 
-def _off_the_way(state, budgets, since):
-    """The budgets of an email that began at ``since`` are not on their way any more."""
-    for key in budgets:
-        if state["sending"].get(key, {}).get("since") == since:
-            del state["sending"][key]
-
-
 def _put_back(alert, state, budgets):
     """Budgets that no email named wait again, if the alert still asks for them. If not,
     their next refusal brings them: they do not count as told."""
-    if wanted_pending(alert, {"budget.exceeded": budgets}):
-        for key, budget in budgets.items():
-            if key not in state["budget_keys"]:
-                _add_budget(
-                    state["pending"],
-                    key,
-                    {name: v for name, v in budget.items() if name != "since"},
-                )
+    wanted = wanted_pending(alert, {"budget.exceeded": budgets})
+    for key, budget in budgets.items():
+        state["sending"].pop(key, None)
+        if wanted and key not in state["budget_keys"]:
+            _add_budget(
+                state["pending"],
+                key,
+                {name: v for name, v in budget.items() if name != "since"},
+            )
 
 
 def _put_back_lost(alert, state, now):
@@ -479,8 +473,6 @@ def _put_back_lost(alert, state, now):
         if alert.cooldown_minutes > 0
         or (_expiry(budget.get("since")) or now) + MAX_SEND_TIME <= now
     }
-    for key in lost:
-        del state["sending"][key]
     _put_back(alert, state, lost)
 
 
@@ -530,7 +522,8 @@ def _finish(alert, pending, now, result):
         if current is None:
             return
         state = _state(current)
-        _off_the_way(state, budgets, now.isoformat())
+        for key in budgets:
+            state["sending"].pop(key, None)
         state["unconfirmed"] = bool(result.get("unconfirmed"))
         if not state["unconfirmed"]:
             for key, budget in budgets.items():
@@ -557,7 +550,6 @@ def _release(alert, pending, previous, failures, now, result):
             return
         state = _state(current)
         budgets = _budgets_of(pending)
-        _off_the_way(state, budgets, now.isoformat())
         _put_back(current, state, budgets)
         for event_type, item in wanted_pending(current, pending).items():
             if item.get("budgets"):

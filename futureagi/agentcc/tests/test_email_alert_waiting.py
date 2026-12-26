@@ -233,6 +233,28 @@ def test_a_budget_of_a_send_that_takes_very_long_is_told_once(alert):
     assert set(alert.dispatch_state["budget_keys"]) == {"user:Anna", "user:Ben"}
 
 
+def test_a_budget_that_a_later_email_told_does_not_wait_again(alert):
+    """The first send takes longer than the cooldown and fails after the second one."""
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+    now = timezone.now()
+    first_alert, first, previous, failures = alert_dispatcher._claim(alert.id, now)
+    assert _named(_run(alert, 6), ["Anna"]) == ["Anna"]
+    refused = {"success": False, "error": email_sender.PROVIDER_REFUSED}
+    alert_dispatcher._release(first_alert, first, previous, failures + 1, now, refused)
+    assert _run(alert, 60) == []
+
+
+def test_a_cut_off_email_of_an_alert_that_was_switched_off_is_over(auth_client, alert):
+    """Its budgets do not wait, and they are not told either."""
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+    _stopped_in_the_middle(alert)
+    for active in (False, True):
+        assert _save(auth_client, alert, is_active=active).status_code == 200
+    assert _run(alert, 6) == []
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+    assert _named(_run(alert, 6), ["Anna"]) == ["Anna"]
+
+
 def test_a_budget_counts_as_told_when_its_email_was_confirmed(alert):
     """A server that has the email can still refuse it, so the next refusal names it."""
     alert_dispatcher._record([alert.id], [_budget("Anna"), _error()])
@@ -383,6 +405,41 @@ def test_the_password_of_a_save_meanwhile_stays_with_its_server(
     smtp_alert.refresh_from_db()
     now = CredentialManager.decrypt(bytes(smtp_alert.encrypted_config))
     assert now == moved
+
+
+def test_a_user_name_needs_the_password_that_is_saved_now(
+    auth_client, smtp_alert, monkeypatch
+):
+    """Somebody else takes the login out meanwhile."""
+    config = CredentialManager.decrypt(bytes(smtp_alert.encrypted_config))
+    without = config | {"username": "", "password": ""}
+    _during_the_save(
+        monkeypatch,
+        lambda: AgentccEmailAlert.no_workspace_objects.filter(id=smtp_alert.id).update(
+            encrypted_config=CredentialManager.encrypt(without)
+        ),
+    )
+    saved = _save(auth_client, smtp_alert, provider_config={"username": "somebody"})
+    assert saved.status_code == 400 and "or neither" in saved.content.decode()
+
+
+def test_another_provider_starts_without_the_notes_of_the_old_one(
+    auth_client, smtp_alert
+):
+    AgentccEmailAlert.no_workspace_objects.filter(id=smtp_alert.id).update(
+        dispatch_state={"unconfirmed": True, "certificate_unverified": True}
+    )
+    config = {"api_key": "a-made-up-key", "from_email": "a@example.com"}
+    saved = _save(auth_client, smtp_alert, provider="resend", provider_config=config)
+    shown = saved.json()["result"]
+    assert (shown["delivery_unconfirmed"], shown["certificate_unverified"]) == (
+        False,
+        False,
+    )
+    assert shown["provider_config"] == {
+        "api_key": "****",
+        "from_email": "a@example.com",
+    }
 
 
 def test_an_alert_that_was_deleted_meanwhile_is_not_saved(
