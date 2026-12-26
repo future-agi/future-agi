@@ -29,6 +29,15 @@ NATIVE_EVAL_COLUMNS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _reset_public_clickhouse_health_cache():
+    from tracer.views import clickhouse_health
+
+    clickhouse_health._public_result.clear()
+    yield
+    clickhouse_health._public_result.clear()
+
+
 @pytest.fixture
 def configure(monkeypatch, settings):
     settings.CLICKHOUSE_V2 = {}
@@ -743,3 +752,83 @@ def test_internal_monitoring_auth_receives_full_diagnostics(configure, settings)
     assert result.data["status"] == "healthy"
     assert result.data["clickhouse_connected"] is True
     assert set(result.data["cdc_lag"]) == set(CDC_TABLES)
+
+
+@pytest.mark.unit
+def test_public_health_burst_runs_one_probe(monkeypatch, settings):
+    from tracer.views import clickhouse_health
+
+    settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
+    checker_cls = Mock()
+    checker_cls.return_value.get_health_status.return_value = Mock(status="healthy")
+    monkeypatch.setattr(clickhouse_health, "ConsistencyChecker", checker_cls)
+
+    for _ in range(5):
+        result = response()
+        assert result.status_code == 200
+        assert result.data == {"status": "healthy"}
+    assert checker_cls.call_count == 1
+
+
+@pytest.mark.unit
+def test_public_health_probes_again_after_the_window(monkeypatch, settings):
+    from tracer.views import clickhouse_health
+
+    settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
+    checker_cls = Mock()
+    checker_cls.return_value.get_health_status.return_value = Mock(status="healthy")
+    monkeypatch.setattr(clickhouse_health, "ConsistencyChecker", checker_cls)
+
+    assert response().status_code == 200
+    clickhouse_health._public_result["checked_at"] -= (
+        clickhouse_health._PUBLIC_RESULT_SECONDS + 1.0
+    )
+    assert response().status_code == 200
+    assert checker_cls.call_count == 2
+
+
+@pytest.mark.unit
+def test_public_health_failure_is_shared_without_detail(monkeypatch, settings):
+    from tracer.views import clickhouse_health
+
+    settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
+    checker_cls = Mock(side_effect=RuntimeError("internal host 10.0.0.5 refused"))
+    monkeypatch.setattr(clickhouse_health, "ConsistencyChecker", checker_cls)
+
+    for _ in range(3):
+        result = response()
+        assert result.status_code == 503
+        assert result.data["health_status"] == "unhealthy"
+        assert "10.0.0.5" not in str(result.data)
+    assert checker_cls.call_count == 1
+
+
+@pytest.mark.unit
+def test_internal_monitoring_is_never_served_from_the_public_result(
+    monkeypatch, settings
+):
+    from tracer.views import clickhouse_health
+
+    settings.INTERNAL_API_SECRET = _TEST_INTERNAL_SECRET
+    checker_cls = Mock()
+    checker_cls.return_value.get_health_status.return_value = Mock(
+        status="healthy",
+        clickhouse_connected=True,
+        cdc_lag={"tracer_trace": 0.0},
+        cdc_lag_verified={"tracer_trace": True},
+        details={"routing": {"traces": "clickhouse"}},
+    )
+    monkeypatch.setattr(clickhouse_health, "ConsistencyChecker", checker_cls)
+
+    assert response().status_code == 200
+    for _ in range(2):
+        internal = response(bearer=_TEST_INTERNAL_SECRET)
+        assert internal.status_code == 200
+        assert {
+            "status",
+            "clickhouse_connected",
+            "cdc_lag",
+            "cdc_lag_verified",
+            "routing",
+        } <= internal.data.keys()
+    assert checker_cls.call_count == 3
