@@ -296,6 +296,7 @@ def _sent_sessions(environment, import_ids) -> dict[str, tuple[str | None, Any]]
     whoever sent it: a session that already is a test needs no second one. The
     import is the one that holds the case."""
     from simulate.models.evidence_import import EvidenceImportCase
+    from simulate.services.evidence_import import _gone_from_suite, _stale_drafts
 
     there = EvidenceImportCase.no_workspace_objects.filter(
         evidence_import__environment_id=environment.id,
@@ -324,16 +325,23 @@ def _sent_sessions(environment, import_ids) -> dict[str, tuple[str | None, Any]]
         if not next_ids:
             break
         wanted = Q(id__in=next_ids)
+    # A test somebody removed since, and a draft the environment changed under,
+    # are no longer there: sending the session again is how it comes back.
+    left = set(
+        there.filter(id__in=list(cases))
+        .filter(_gone_from_suite(environment) | _stale_drafts(environment))
+        .values_list("id", flat=True)
+    )
 
     def held_by(row):
-        """The case that says what became of ``row``."""
+        """The case that says what became of ``row``, if it is still there."""
         seen = set()
         while row is not None and row["status"] in follows:
             if row["id"] in seen:
                 return None
             seen.add(row["id"])
             row = cases.get(row[follows[row["status"]]])
-        return row
+        return None if row is None or row["id"] in left else row
 
     rank = {state: n for n, state in enumerate((*TEST_STATES, None))}
     states: dict[str, tuple[str | None, Any]] = {}

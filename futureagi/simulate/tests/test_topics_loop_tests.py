@@ -10,7 +10,7 @@ import uuid
 import pytest
 
 from model_hub.models.ai_model import AIModel
-from simulate.models import EvidenceImport, EvidenceImportCase
+from simulate.models import EvidenceImport, EvidenceImportCase, HarnessSuiteMember
 from simulate.serializers.evidence_import import EvidenceImportCreateSerializer
 from simulate.services.evidence_import import create_evidence_import
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
@@ -185,6 +185,37 @@ class TestTopicTests:
         [found] = loop.loop_of(project, refunds.id)["tests"]
 
         assert (found["sent"], found["added"]) == (3, 3)
+
+    def test_a_test_removed_from_the_suite_is_none(self, environment, project):
+        refunds = _topic(project)
+        made = _sent(environment, project, refunds, [Status.ADDED])
+        _sent(
+            environment,
+            project,
+            refunds,
+            [Status.DUPLICATE],
+            repeats=made.cases.all(),
+        )
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+        assert (found["sent"], found["added"]) == (2, 2)
+
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id, scenario_key=KEYS[0]
+        ).delete()
+
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+        assert (found["sent"], found["added"]) == (2, 0)
+
+    def test_a_draft_of_an_environment_that_changed_waits_for_no_review(
+        self, environment, project
+    ):
+        refunds = _topic(project)
+        made = _sent(environment, project, refunds, [Status.DRAFTED, Status.DRAFTED])
+        made.cases.filter(position=0).update(environment_hash="an-earlier-one")
+
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+
+        assert (found["sent"], found["to_review"]) == (2, 1)
 
     def test_belong_to_the_topic_they_were_sent_from(self, environment, project):
         want = _topic(project, "Other")
