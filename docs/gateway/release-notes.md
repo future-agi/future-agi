@@ -72,6 +72,17 @@ without cluster mode for `redis.address`.
 
 Proof: `TestARedisInClusterModeGetsAWarning`.
 
+### Reading an answer of an MCP tool takes less processor time
+
+- Reading an answer of an MCP tool takes less processor time. What the gateway accepts
+  and refuses, and how it says so, did not change.
+
+**Who notices:** nobody. **What to do:** nothing.
+
+Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
+`TestAPartOfAnAcceptedTextKeepsItsResult`,
+`TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
+
 ### A cost counts once on a budget when the answer of Redis is lost
 
 - When the gateway adds a cost to a budget and Redis does not answer, the gateway can
