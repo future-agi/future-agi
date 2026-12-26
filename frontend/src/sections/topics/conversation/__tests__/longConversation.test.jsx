@@ -1,0 +1,216 @@
+import React from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { createTheme, ThemeProvider } from "@mui/material/styles";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+
+import ConversationReader from "../ConversationReader";
+import { long } from "./conversations";
+
+// The words in a page that has heights: jsdom gives none, so here a turn is
+// 300 px high, every other row of the words 30, and the drawer 800.
+
+const HEIGHT = 800;
+let height = HEIGHT;
+const talk = () => document.querySelector(".talk");
+const turn = (n) => document.querySelector(`#turn-${n}`);
+const turns = () => [...document.querySelectorAll(".turn")];
+const heightOf = (el) => (el.classList.contains("turn") ? 300 : 30);
+const sum = (rows) => rows.reduce((all, el) => all + heightOf(el), 0);
+const isTalk = (el) => Boolean(el.matches?.(".talk"));
+let scrolled = 0;
+
+function rectOf(el) {
+  const column = el.closest?.(".col");
+  if (!column || el === column) return { top: 0, bottom: height };
+  const rows = [...column.children];
+  const at = rows.findIndex((row) => row.contains(el));
+  const top = sum(rows.slice(0, at)) - scrolled;
+  return { top, bottom: top + heightOf(rows[at]) };
+}
+
+const before = new Map();
+const define = (name, how) => {
+  before.set(name, Object.getOwnPropertyDescriptor(Element.prototype, name));
+  Object.defineProperty(Element.prototype, name, {
+    configurable: true,
+    ...how,
+  });
+};
+
+beforeEach(() => {
+  scrolled = 0;
+  height = HEIGHT;
+  const all = () => sum([...document.querySelector(".col").children]);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+    function rect() {
+      return { left: 0, right: 0, width: 0, height: 0, ...rectOf(this) };
+    },
+  );
+  define("clientHeight", {
+    get() {
+      return isTalk(this) || this.matches?.(".reader") ? height : 0;
+    },
+  });
+  define("scrollHeight", {
+    get() {
+      return isTalk(this) ? all() : 0;
+    },
+  });
+  define("scrollTop", {
+    get() {
+      return isTalk(this) ? scrolled : 0;
+    },
+    set(value) {
+      if (isTalk(this)) {
+        scrolled = Math.max(0, Math.min(value, all() - height));
+      }
+    },
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  before.forEach((was, name) => {
+    if (was) Object.defineProperty(Element.prototype, name, was);
+    else delete Element.prototype[name];
+  });
+});
+
+// Until a scroll counts as at rest and what is near has come in.
+const rest = (ms = 400) =>
+  act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const scrollBy = async (by) => {
+  talk().scrollTop += by;
+  fireEvent.scroll(talk());
+  await rest(170);
+};
+const at = (y) => turns().find((el) => rectOf(el).bottom > y);
+const runsInSight = () =>
+  [...document.querySelectorAll(".run")].filter(
+    (el) => rectOf(el).bottom > 0 && rectOf(el).top < HEIGHT,
+  ).length;
+
+const ui = (id, data) => (
+  <MemoryRouter>
+    <ThemeProvider
+      theme={createTheme({ palette: palette("light"), typography })}
+    >
+      <ConversationReader
+        id={id}
+        status="ready"
+        data={data}
+        opened={new Set()}
+        actions={[]}
+        more={[]}
+        onOpen={() => {}}
+        onOpened={() => {}}
+        onClose={() => {}}
+        onRetry={() => {}}
+      />
+    </ThemeProvider>
+  </MemoryRouter>
+);
+const button = (name) => screen.getByRole("button", { name });
+const press = (name) => fireEvent.click(button(name), { detail: 1 });
+
+describe("every reply of five hundred turns", () => {
+  it("opens around the turn being read, which stands still", async () => {
+    render(ui("a", long(500, 253)));
+    const { top } = rectOf(turn(253));
+    press("Show replies");
+    expect(turn(253).querySelector(".reply.open")).not.toBeNull();
+    expect(turn(254).querySelector(".reply.open")).not.toBeNull();
+    expect(turns().length).toBeLessThan(30);
+    expect(rectOf(turn(253)).top).toBe(top);
+    expect(button("Fold replies")).toBeVisible();
+    // The next ones are there before one gets to them, on both sides.
+    await rest();
+    expect(turn(249)).not.toBeNull();
+    expect(turn(258)).not.toBeNull();
+    expect(rectOf(turn(253)).top).toBe(top);
+    expect(runsInSight()).toBe(0);
+    press("Fold replies");
+    expect(document.querySelectorAll(".reply.open")).toHaveLength(1);
+    expect(rectOf(turn(253)).top).toBe(top);
+    expect(button(/turns between/)).toHaveTextContent("Show 20");
+  });
+
+  it("brings turns in as one scrolls, moves none in sight and lets far ones go", async () => {
+    render(ui("a", long(500, 253)));
+    press("Show replies");
+    await rest();
+    const go = async (by, times) => {
+      for (let k = 0; k < times; k += 1) {
+        const middle = at(HEIGHT / 2);
+        const { top } = rectOf(middle);
+        await scrollBy(by);
+        expect(rectOf(middle).top).toBe(top - by);
+        expect(middle.querySelector(".reply.open")).not.toBeNull();
+        expect(runsInSight()).toBe(0);
+        expect(turns().length).toBeLessThan(70);
+      }
+    };
+    await go(750, 13);
+    expect(Number(at(60).dataset.x)).toBeGreaterThan(280);
+    expect(turn(258)).toBeNull();
+    // The turn that broke stays, and with it the button for all replies.
+    expect(turn(253)).not.toBeNull();
+    await go(-750, 20);
+    expect(Number(at(60).dataset.x)).toBeLessThan(245);
+    expect(turn(285)).toBeNull();
+    expect(button("Fold replies")).toBeVisible();
+  }, 30000);
+
+  it("goes to either end in one step, though the way there is not drawn", async () => {
+    render(ui("a", long(500, 253)));
+    press("Show replies");
+    await rest();
+    // `false`: the key was taken.
+    expect(fireEvent.keyDown(talk(), { key: "End" })).toBe(false);
+    fireEvent.scroll(talk());
+    await rest();
+    expect(rectOf(turn(500)).bottom).toBeLessThanOrEqual(HEIGHT);
+    expect(turn(495)).not.toBeNull();
+    expect(runsInSight()).toBe(0);
+    const up = { key: "ArrowUp", metaKey: true };
+    expect(fireEvent.keyDown(talk(), up)).toBe(false);
+    fireEvent.scroll(talk());
+    await rest();
+    expect(rectOf(turn(1)).top).toBe(0);
+    expect(turn(6)).not.toBeNull();
+    // Where all is drawn the browser goes there by itself.
+    press("Fold replies");
+    expect(fireEvent.keyDown(talk(), { key: "End" })).toBe(true);
+  });
+
+  it("gives whoever stands on the line of the next turns the first of them", async () => {
+    render(ui("a", long(500, 253)));
+    button(/later turns/).focus();
+    fireEvent.click(button("Show replies"));
+    await rest();
+    expect(document.activeElement).toHaveAttribute("data-x", "257");
+  });
+
+  it("draws fewer of them on coming back, at the same place", async () => {
+    const first = long(500, 253);
+    const { rerender } = render(ui("a", first));
+    for (let k = 0; k < 3; k += 1) press(/later turns/);
+    expect(turns().length).toBeGreaterThan(80);
+    await scrollBy(12000);
+    const was = at(60);
+    const { top } = rectOf(was);
+    rerender(ui("b", long(3, 1)));
+    await rest(50);
+    expect(turns()).toHaveLength(3);
+    rerender(ui("a", first));
+    await rest(50);
+    expect(turns().length).toBeLessThan(30);
+    expect(rectOf(turn(was.dataset.x)).top).toBe(top);
+  });
+});

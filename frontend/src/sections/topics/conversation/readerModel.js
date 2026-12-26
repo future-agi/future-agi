@@ -525,6 +525,20 @@ export function firstTurns(model, wide) {
   return model.turns.slice(from - 1, to).map((x) => x.n);
 }
 
+/** More turns than this are never drawn in one go: that would stand still
+ * for seconds. */
+export const MANY = 24;
+
+/** The turns that are drawn at once when every reply opens or folds, or when
+ * one comes back: all of them, of a long conversation the first, the last,
+ * those around the break and around the one being read. */
+export function turnsAt(model, reading) {
+  const N = model.turns.length;
+  const near = (n) =>
+    [1, model.home, reading, N].some((at) => n >= at - 2 && n <= at + 3);
+  return model.turns.map((x) => x.n).filter((n) => N <= MANY || near(n));
+}
+
 /**
  * Which turns a list has room for, in order; a negative number stands for a
  * gap and names the first turn it leaves out. First, last, the broken one

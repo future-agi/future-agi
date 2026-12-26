@@ -33,7 +33,13 @@ import { ReaderContext } from "./readerContext";
 import ReaderList from "./ReaderList";
 import { Press, Square } from "./ReaderParts";
 import Turn, { LeftOut, Run } from "./ReaderTurn";
-import { firstTurns, noOf, readConversation } from "./readerModel";
+import {
+  firstTurns,
+  MANY,
+  noOf,
+  readConversation,
+  turnsAt,
+} from "./readerModel";
 import { readerSx } from "./readerStyles";
 import { count, grouped, plain, same, tidy } from "./readerText";
 import {
@@ -382,6 +388,7 @@ Ending.propTypes = {
 const Words = React.memo(function Words({ model, wide, view, allOpen, end }) {
   const N = model.turns.length;
   const rows = [];
+  let runs = 0;
   // In two columns the button for all replies stands where they fold: after
   // the turn that broke, else before the others.
   const all = wide && N > 1 && (
@@ -413,9 +420,12 @@ const Words = React.memo(function Words({ model, wide, view, allOpen, end }) {
       if (last < model.home) place = "before";
       else if (last === N) place = "after";
       const ask = model.msgs.find((message) => message.role === "user");
+      // Counted, not named by its turns: it stays the same run while turns
+      // leave it at either end.
+      runs += 1;
       rows.push(
         <Run
-          key={`run-${place}-${n}`}
+          key={`run-${runs}`}
           from={n}
           to={last}
           place={place}
@@ -451,10 +461,12 @@ const startView = (model, wide, startAt) => {
     open.add(model.turns.length);
   }
   return {
-    // The turns in the page, the replies read in full, long messages and
-    // replies unfolded, replies as written, lists of tool calls unfolded,
-    // calls opened or closed, folds opened inside a reply.
+    // The turns in the page, whether the others come in as one scrolls to
+    // them, the replies read in full, long messages and replies unfolded,
+    // replies as written, lists of tool calls unfolded, calls opened or
+    // closed, folds opened inside a reply.
     shown,
+    all: false,
     open,
     whole: new Set(),
     raw: new Set(),
@@ -464,6 +476,13 @@ const startView = (model, wide, startAt) => {
     full: false,
   };
 };
+
+// A conversation one comes back to is drawn as it was left; where a great
+// many turns had come in, those around the place one was at.
+const viewAgain = (model, { view, reading }) =>
+  view.shown.size > 2 * MANY
+    ? { ...view, shown: new Set(turnsAt(model, reading)) }
+    : view;
 
 // Everything but the words that are open: one conversation, from its opening
 // to the next one.
@@ -501,8 +520,8 @@ const Body = React.forwardRef(function Body(
     () => model.turns.find((x) => x.no === startTurn)?.n ?? null,
     [model, startTurn],
   );
-  const [view, setView] = useState(
-    () => kept.view ?? startView(model, wide, startAt),
+  const [view, setView] = useState(() =>
+    kept.view ? viewAgain(model, kept) : startView(model, wide, startAt),
   );
   kept.view = view;
   const [told, setTold] = useState(false);
@@ -520,7 +539,7 @@ const Body = React.forwardRef(function Body(
   });
   kept.reading = reading;
   const allOpen = model.turns.every(
-    (x) => view.open.has(x.n) && view.shown.has(x.n),
+    (x) => view.open.has(x.n) && (view.all || view.shown.has(x.n)),
   );
 
   // The same object for as long as the conversation is open: what it calls
@@ -594,11 +613,12 @@ const Body = React.forwardRef(function Body(
       toggleAll: () => {
         const { model: m, allOpen: all, reading: n } = at();
         const every = m.turns.map((x) => x.n);
-        at().place.keep(`#turn-${n}`, (was) =>
-          all
-            ? { ...was, open: new Set([m.home]) }
-            : { ...was, open: new Set(every), shown: new Set(every) },
-        );
+        at().place.keep(`#turn-${n}`, (was) => ({
+          ...was,
+          open: new Set(all ? [m.home] : every),
+          shown: new Set(turnsAt(m, n)),
+          all: !all,
+        }));
       },
       toggleEnding: () => setView((was) => ({ ...was, full: !was.full })),
       toggleTold: () => {
@@ -614,6 +634,7 @@ const Body = React.forwardRef(function Body(
     escape: () => place.untell(true),
     focusWords: place.focusWords,
     scroller: place.scroller,
+    toEnd: place.toEnd,
     /** A click elsewhere closes the claim that was opened in place. */
     leave: () => place.untell(false),
     told,
@@ -1005,14 +1026,18 @@ export default function ConversationReader({
     const inside = root.current?.contains(target);
     if (!inside && target !== document.body && !target.contains?.(root.current))
       return;
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-      return;
+    if (event.altKey || event.ctrlKey || event.shiftKey) return;
     if (typing(target)) return;
     const take = () => {
       event.preventDefault();
       event.stopPropagation();
     };
     const key = event.key.toLowerCase();
+    // The keys for either end of the words, on a Mac the arrows as well.
+    const end = event.metaKey
+      ? { arrowup: -1, arrowdown: 1 }[key]
+      : { home: -1, end: 1 }[key];
+    if (event.metaKey && !end) return;
     if (key === "escape") {
       if (listOpen) {
         // Back to the conversation the list was opened from; Enter or a
@@ -1032,13 +1057,19 @@ export default function ConversationReader({
       step(key === "j" ? 1 : -1);
       return;
     }
-    // The keys that scroll reach the words also from the bar and from a
-    // claim that does not scroll itself.
     const sc = body.current?.scroller();
-    if (!sc || sc.contains(target) || listOpen) return;
-    if (target.closest?.(".turns ol, .rail ol")) return;
+    if (!sc || listOpen) return;
+    // These have keys, or a scroll, of their own.
+    if (target.closest?.(".turns ol, .rail ol, pre")) return;
     const claim = target.closest?.(".claim");
     if (claim && claim.scrollHeight > claim.clientHeight + 2) return;
+    if (end && body.current.toEnd(end)) {
+      take();
+      return;
+    }
+    // The keys that scroll reach the words also from the bar and from a
+    // claim that does not scroll itself.
+    if (event.metaKey || sc.contains(target)) return;
     const by = {
       pagedown: sc.clientHeight * 0.9,
       pageup: -sc.clientHeight * 0.9,

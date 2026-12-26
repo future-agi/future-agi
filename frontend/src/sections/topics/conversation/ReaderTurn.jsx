@@ -1,6 +1,8 @@
 import React, {
   createContext,
+  startTransition,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -16,6 +18,7 @@ import {
   brokeNotes,
   checkedWords,
   isBrief,
+  MANY,
   marksOf,
   namedLines,
   pastedCode,
@@ -845,6 +848,18 @@ export default React.memo(
     (a.view === b.view || ownView(a.x, a.view) === ownView(b.x, b.view)),
 );
 
+// The words of a turn that is not in the page yet, for the browser's search.
+const TurnToFind = React.memo(function TurnToFind({ x }) {
+  const { act } = useReader();
+  return (
+    <Findable
+      text={x.msgs.map((message) => message.text).join("\n")}
+      onFound={() => act.go(x.n)}
+    />
+  );
+});
+TurnToFind.propTypes = { x: PropTypes.object.isRequired };
+
 /** A run of turns that is not in the page yet: how many, and which quotes
  * wait in it. In one column, where the turns are not listed beside it, the
  * line also says how the conversation began. */
@@ -852,7 +867,11 @@ export function Run({ from, to, place, first = "" }) {
   const { model, act } = useReader();
   const turns = model.turns.slice(from - 1, to);
   const n = turns.length;
-  const all = n <= 24;
+  const all = n <= MANY;
+  // The words of a great many turns come after the first paint, for the
+  // search has time and the opening has not.
+  const [toFind, setToFind] = useState(all);
+  useEffect(() => startTransition(() => setToFind(true)), []);
   const msgs = turns.flatMap((x) => x.msgs);
   const held = model.ev.filter((v) => v.msg && msgs.includes(v.msg));
   const name = {
@@ -863,7 +882,7 @@ export function Run({ from, to, place, first = "" }) {
   let range = [from, to];
   if (!all) range = place === "before" ? [to - 19, to] : [from, from + 19];
   return (
-    <div className="run">
+    <div className="run" data-from={from} data-to={to}>
       <Fold className="folded" onClick={() => act.showTurns(...range)}>
         <span className="line" dir="ltr">
           {name}
@@ -878,13 +897,7 @@ export function Run({ from, to, place, first = "" }) {
         </span>
         {!all && <span className="size">Show 20</span>}
       </Fold>
-      {turns.map((x) => (
-        <Findable
-          key={x.n}
-          text={x.msgs.map((message) => message.text).join("\n")}
-          onFound={() => act.go(x.n)}
-        />
-      ))}
+      {toFind && turns.map((x) => <TurnToFind key={x.n} x={x} />)}
     </div>
   );
 }

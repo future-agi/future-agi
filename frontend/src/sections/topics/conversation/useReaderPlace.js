@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { noOf, turnName } from "./readerModel";
+import { flushSync } from "react-dom";
+import { noOf, turnName, turnsAt } from "./readerModel";
 import { tidy } from "./readerText";
 import { inWords } from "./readerWords";
 
@@ -25,6 +26,15 @@ const EARLIER_LINE = 18;
 const EARLIER_TURN = 40;
 const MOST_EARLIER = 12;
 const FAR = 4000;
+// With every reply open a long conversation comes in as one scrolls: so many
+// turns at a time, while they are still this far out of sight, above not
+// before the scroll has come to rest or they are close. Turns far away leave
+// again, for what a page costs to draw grows with everything that is in it.
+const NEXT_TURNS = 6;
+const AHEAD = 1400;
+const CLOSE = 500;
+const REST = 120;
+const AWAY = 5000;
 
 export const isLow = () =>
   typeof window !== "undefined" &&
@@ -98,6 +108,21 @@ export default function useReaderPlace({
   const settling = useRef(kept.top === undefined ? { tries: 0 } : null);
   const frame = useRef(0);
   const from = useRef(null);
+  const filling = useRef(null);
+  const filled = useRef(0);
+  const scrolledAt = useRef(-Infinity);
+  const soon = () => {
+    if (!view.all) return;
+    cancelAnimationFrame(filled.current);
+    filled.current = requestAnimationFrame(() => filling.current());
+  };
+  useLayoutEffect(
+    () => () => {
+      cancelAnimationFrame(filled.current);
+      cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
 
   const find = (selector) => root.current?.querySelector(selector) ?? null;
   const box = (n) => find(`#turn-${n}`);
@@ -180,7 +205,9 @@ export default function useReaderPlace({
       ),
     );
     const near = Math.abs(top - sc.scrollTop) < FAR;
-    const smooth = !jump && near && !isCalm();
+    // Turns that come in on the way would move the place it goes to.
+    const grows = view.all && find(".run");
+    const smooth = !jump && near && !grows && !isCalm();
     if (sc.scrollTo) sc.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
     else sc.scrollTop = top;
     return top;
@@ -217,6 +244,10 @@ export default function useReaderPlace({
       n = aim.current.n;
     }
     read(n);
+    // Where the turn being read stands: with it one finds the place again
+    // when fewer turns are drawn.
+    const turn = turns.find((el) => Number(el.dataset.x) === n);
+    kept.at = turn ? topOf(turn) - topOf(sc) : undefined;
   };
 
   // Lays everything around the line at which the break stands. Adding an
@@ -402,7 +433,14 @@ export default function useReaderPlace({
     // they were.
     keep(wait) {
       const el = find(wait.anchor);
-      if (el) scroller().scrollTop += topOf(el) - wait.top;
+      const moved = el ? topOf(el) - wait.top : 0;
+      if (moved) {
+        scroller().scrollTop += moved;
+        if (aim.current) {
+          const { n, top } = aim.current;
+          aim.current = { n, top: top + moved };
+        }
+      }
       if (wait.focus) find(wait.focus)?.focus({ preventScroll: true });
       if (wait.show && el && topOf(el) < topOf(scroller()) + headroom()) {
         bring(el, { jump: true });
@@ -422,16 +460,20 @@ export default function useReaderPlace({
       pending.current = null;
       if (!run[wait.kind](wait)) pending.current = wait;
     }
+    soon();
   });
 
   // Coming back to a conversation finds the same place.
   useLayoutEffect(() => {
     const sc = scroller();
     if (kept.top === undefined || !sc) return;
-    const { top } = kept;
+    const { top, at } = kept;
     if (kept.style) find(".talk > .col")?.setAttribute("style", kept.style);
     sc.scrollTop = top;
-    aim.current = { n: now.current, top };
+    const turn = at === undefined ? null : box(now.current);
+    const off = turn ? topOf(turn) - topOf(sc) - at : 0;
+    if (off) sc.scrollTop += off;
+    aim.current = { n: now.current, top: sc.scrollTop };
     look();
     // Only when the conversation is opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -484,6 +526,8 @@ export default function useReaderPlace({
     onScroll: (onMoved) => {
       cancelAnimationFrame(frame.current);
       frame.current = requestAnimationFrame(look);
+      scrolledAt.current = performance.now();
+      soon();
       const sc = scroller();
       if (aim.current && Math.abs(aim.current.top - sc.scrollTop) > 60) {
         onMoved?.();
@@ -521,6 +565,14 @@ export default function useReaderPlace({
       const back = mouse && !gone && !told ? el?.closest(".turn") : null;
       wait({ kind: "claim", v, inPlace: gone || told, back });
     },
+    /** Goes to the first or the last turn in one step, where turns would come
+     * in on the way there; false where the browser does it by itself. */
+    toEnd: (way) => {
+      if (!view.all || !find(".run")) return false;
+      const sc = scroller();
+      sc.scrollTop = way < 0 ? 0 : sc.scrollHeight;
+      return true;
+    },
     /** Changes what is shown without moving `anchor` under the eye. */
     keep: (anchor, change, more = {}) => {
       const el = find(anchor);
@@ -544,5 +596,59 @@ export default function useReaderPlace({
       return true;
     },
   };
+
+  // Adds the next turns where a run of them comes near, beside the turn being
+  // read: that one stands still, whichever side they come in. One batch a
+  // frame, drawn at once, so no scroll falls between measuring and drawing.
+  const fill = () => {
+    const sc = scroller();
+    if (!view.all || !sc?.clientHeight || settling.current || pending.current) {
+      return;
+    }
+    const edge = (wide ? sc : root.current).getBoundingClientRect();
+    const within = (el, far) =>
+      bottomOf(el) > edge.top - far && topOf(el) < edge.bottom + far;
+    const runs = [...root.current.querySelectorAll(".run")].filter((el) =>
+      within(el, AHEAD),
+    );
+    if (!runs.length) return;
+    const isAbove = (el) => Number(el.dataset.to) < now.current;
+    // What comes in above moves the scroll by as much: that would stop a
+    // scroll that is still on its way.
+    const rests = performance.now() - scrolledAt.current > REST;
+    const next =
+      runs.find((el) => !isAbove(el)) ??
+      runs.find((el) => rests || within(el, CLOSE));
+    if (!next) {
+      soon();
+      return;
+    }
+    const from = Number(next.dataset.from);
+    const to = Number(next.dataset.to);
+    const above = isAbove(next);
+    const first = above ? Math.max(from, to - NEXT_TURNS + 1) : from;
+    const last = above ? to : Math.min(to, from + NEXT_TURNS - 1);
+    // Whoever stands on the line of the run goes on to the turn beside it.
+    const focused = document.activeElement;
+    const held = next.contains(focused);
+    const stays = new Set(turnsAt(model, now.current));
+    const leave = [...root.current.querySelectorAll(".turn")]
+      .filter((el) => !within(el, AWAY) && !el.contains(focused))
+      .map((el) => Number(el.dataset.x))
+      .filter((n) => !stays.has(n));
+    flushSync(() =>
+      place.keep(
+        `#turn-${now.current}`,
+        (was) => {
+          const shown = new Set(was.shown);
+          for (let n = first; n <= last; n += 1) shown.add(n);
+          leave.forEach((n) => shown.delete(n));
+          return { ...was, shown };
+        },
+        held ? { focus: `#turn-${above ? last : first}` } : {},
+      ),
+    );
+  };
+  filling.current = fill;
   return { reading, place };
 }

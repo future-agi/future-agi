@@ -13,6 +13,7 @@ import {
   chooseTurns,
   folds,
   gapName,
+  MANY,
   misfits,
   noOf,
   quotesOf,
@@ -304,6 +305,11 @@ const QUOTE = 24;
 const LEAST_ROOM = 208;
 const TWO_LINES = 44;
 
+// How much room a list of turns has is measured in the page. Until then a
+// short one gets all it needs, and of a long one no more is drawn than a
+// drawer can hold.
+const roomAtFirst = (model) => (model.turns.length > MANY ? 900 : Infinity);
+
 // What a turn says beside its own line: a quote of the user stands in that
 // line, others under it, and in words where it broke when no quote shows it.
 function under(model, n) {
@@ -553,7 +559,7 @@ export function Claim({ reading, full, actions, moved }) {
   const listed = wide && model.turns.length > 1;
   const ref = useRef(null);
   // How much room the lines have: what the rest of the claim leaves.
-  const [room, setRoom] = useState(Infinity);
+  const [room, setRoom] = useState(() => roomAtFirst(model));
   const measure = useCallback(() => {
     const box = ref.current;
     if (!box?.clientHeight) return;
@@ -623,7 +629,7 @@ Claim.propTypes = {
 export function Rail({ reading, allOpen }) {
   const { model, act } = useReader();
   const ref = useRef(null);
-  const [room, setRoom] = useState(Infinity);
+  const [room, setRoom] = useState(() => roomAtFirst(model));
   useLayoutEffect(() => {
     const list = ref.current;
     const measure = () => {

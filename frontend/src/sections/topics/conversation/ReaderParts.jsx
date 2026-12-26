@@ -238,7 +238,13 @@ export function Findable({ text, onFound }) {
     el.addEventListener("beforematch", show);
     return () => el.removeEventListener("beforematch", show);
   }, []);
-  return <div ref={ref}>{text}</div>;
+  // Hidden from the start: what is measured before the effect above runs
+  // would lay out all of these words.
+  return (
+    <div ref={ref} hidden>
+      {text}
+    </div>
+  );
 }
 Findable.propTypes = { text: PropTypes.string, onFound: PropTypes.func };
 

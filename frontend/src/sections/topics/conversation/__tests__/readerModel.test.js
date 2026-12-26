@@ -12,6 +12,7 @@ import {
   readConversation,
   reasonOf,
   repeatOf,
+  turnsAt,
   withQuotes,
 } from "../readerModel";
 import { lasted, later, money, reactionOf } from "../readerWords";
@@ -425,6 +426,17 @@ describe("what folds", () => {
     expect(firstTurns(model, true)[0]).toBe(252);
     expect(firstTurns(model, false)[0]).toBe(253);
     expect(firstTurns(read(long(12, 2)), true)).toHaveLength(12);
+  });
+
+  it("draws all turns at once of a short conversation only", () => {
+    expect(turnsAt(read(long(24, 9)), 3)).toHaveLength(24);
+    const some = turnsAt(read(long(500, 253)), 100);
+    expect(some).toEqual([
+      ...[1, 2, 3, 4],
+      ...[98, 99, 100, 101, 102, 103],
+      ...[251, 252, 253, 254, 255, 256],
+      ...[498, 499, 500],
+    ]);
   });
 
   it("lists the turns there is room for, and names what it leaves out", () => {
