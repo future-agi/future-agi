@@ -130,13 +130,16 @@ func containsASCIIFold(b []byte, needle string) bool {
 // answerErrorSpans is the byte range of every error and last_error value in
 // body (the values of the keys isErrorKey accepts), in order, outermost only;
 // ok is false when body is not exactly one JSON value: a syntax error
-// anywhere, a second value or any text after the first makes the caller
-// redact the body whole.
+// anywhere, more levels than encoding/json reads, a second value or any text
+// after the first makes the caller redact the body whole.
 func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
-	var walk func() error
-	walk = func() error {
+	var walk func(depth int) error
+	walk = func(depth int) error {
+		if depth > maxAnswerDepth {
+			return errAnswerSpan
+		}
 		tok, err := dec.Token()
 		if err != nil {
 			return err
@@ -150,7 +153,7 @@ func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int
 				}
 				key, _ := keyTok.(string)
 				if !isErrorKey(key) {
-					if err := walk(); err != nil {
+					if err := walk(depth + 1); err != nil {
 						return err
 					}
 					continue
@@ -170,7 +173,7 @@ func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int
 			return err
 		case json.Delim('['):
 			for dec.More() {
-				if err := walk(); err != nil {
+				if err := walk(depth + 1); err != nil {
 					return err
 				}
 			}
@@ -179,7 +182,7 @@ func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int
 		}
 		return nil
 	}
-	if err := walk(); err != nil {
+	if err := walk(0); err != nil {
 		return nil, false
 	}
 	// Only the end of the input may follow the value: a second value, or
@@ -190,6 +193,10 @@ func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int
 	}
 	return spans, true
 }
+
+// maxAnswerDepth is how deep encoding/json reads objects and lists in each other. A
+// json.Decoder that is asked for tokens has no such limit.
+const maxAnswerDepth = 10_000
 
 // errAnswerSpan reports a value whose bytes could not be located in the body.
 var errAnswerSpan = errors.New("answer value not found in its body")

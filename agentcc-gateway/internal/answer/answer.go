@@ -1,14 +1,9 @@
-// Package answer reads what a provider or an agent sends back, and stops when
-// decoding it would need more memory than one answer may take.
-//
-// A size limit alone does not bound that memory. The gateway makes a struct for
-// each entry of a list, so an answer of many small entries needs far more
-// memory than its text. The scan here adds up what the entries and keys will
-// need while the bytes arrive, before anything decodes them.
+// Package answer reads what a provider or an agent sends back, within the memory
+// that one answer may take. It estimates what decoding the answer will need while
+// the bytes arrive, before anything decodes them.
 package answer
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,12 +21,8 @@ var ErrTooManyEntries = errors.New("the answer has more entries than the gateway
 var ErrTooLarge = errors.New("the answer is larger than the gateway reads")
 
 // The memory that one entry of a list needs, by the number of objects and lists
-// open around it, its own list included. Every format has its largest structs
-// in the lists near the top (choices, content, output), and a number or null
-// there takes as much as an object: decoding makes the struct before it looks
-// at the value. Long lists of numbers, such as embeddings, are deeper, where
-// the structs are smaller. The figures are the highest measured over all
-// adapters, rounded; growing the slice is in them.
+// open around it, its own list included. The figures are the highest measured over
+// all adapters, rounded; growing the slice is in them.
 var (
 	entryMemory  = [...]int64{0, topEntryMemory, topEntryMemory, 550, 550, 550}
 	numberMemory = [...]int64{0, topEntryMemory, topEntryMemory, 110, 110, 190}
@@ -46,9 +37,11 @@ const (
 	valueMemory = 100 // an object or a list that is the value of a key
 )
 
-// smallEvent is a size below which no text can need MaxMemory: the most
-// expensive one is a list of one-digit numbers, an entry for every two bytes.
+// smallEvent is a size below which no text can need MaxMemory.
 const smallEvent = MaxMemory / (topEntryMemory / 2)
+
+// maxDepth is how deep encoding/json reads objects and lists in each other.
+const maxDepth = 10_000
 
 // Read reads r to its end or to max bytes, whichever comes first, as io.ReadAll
 // of a limited reader does. It stops with ErrTooManyEntries.
@@ -56,17 +49,17 @@ func Read(r io.Reader, max int64) ([]byte, error) {
 	return io.ReadAll(io.TeeReader(io.LimitReader(r, max), &scan{}))
 }
 
-// Decode decodes the first JSON value of r into v. It fails with ErrTooLarge
-// when r has more than max bytes, and with ErrTooManyEntries.
+// Decode decodes the first JSON value of r into v, and does not wait for what comes
+// after it. It fails with ErrTooLarge when it had to read more than max bytes, and with
+// ErrTooManyEntries.
 func Decode(r io.Reader, max int64, v any) error {
-	data, err := Read(r, max+1)
-	if err != nil {
-		return err
-	}
-	if int64(len(data)) > max {
+	limited := &io.LimitedReader{R: r, N: max + 1}
+	// The decoder has read a value whole, and so counted, before it decodes it.
+	err := json.NewDecoder(io.TeeReader(limited, &scan{})).Decode(v)
+	if limited.N <= 0 {
 		return ErrTooLarge
 	}
-	return json.NewDecoder(bytes.NewReader(data)).Decode(v)
+	return err
 }
 
 // Small reports that a text of n bytes is too short to need MaxMemory.
@@ -83,8 +76,7 @@ func Check[T ~string | ~[]byte](event T) error {
 }
 
 // scan adds up what the JSON text written to it will need when it is decoded.
-// It reads text that is not JSON too, and then counts something: such text is
-// refused by the decoder before it makes anything.
+// It reads text that is not JSON too, and then counts something.
 type scan struct {
 	memory   int64
 	open     []byte // the objects and lists open here, as '{' and '['
@@ -134,7 +126,7 @@ func (s *scan) Write(p []byte) (int, error) {
 				s.open = append(s.open, c)
 			}
 		}
-		if s.memory > MaxMemory {
+		if s.memory > MaxMemory || len(s.open) > maxDepth {
 			return i, ErrTooManyEntries
 		}
 	}

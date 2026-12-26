@@ -1314,8 +1314,8 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 
 - The answer of an A2A agent can have up to 10 MiB, as the answer of a provider, and its
   card up to 1 MiB. The audio of one answer of `/v1/audio/speech` can have up to 50 MiB.
-- An answer that has more entries than the gateway reads ends its call with a `502`, as an
-  answer that is too large does. A fallback model is then tried as before.
+- An answer above the limits of the gateway ends its call with a `502`, as before, and a
+  fallback model is then tried.
 
 **Upgrade:** nothing to do.
 

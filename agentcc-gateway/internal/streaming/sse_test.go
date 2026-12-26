@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -251,5 +252,26 @@ func TestEventReader_StopsAnEventOfTooManyEntries(t *testing.T) {
 	large := "data: {\"text\":\"" + strings.Repeat("[1,", 1_000_000) + "\"}\n\n"
 	if ev, err := NewEventReader(strings.NewReader(large)).Next(); err != nil || string(ev.Raw) != large {
 		t.Errorf("an event with one long text: %v", err)
+	}
+}
+
+func TestAnEventWithoutDataIsCountedToo(t *testing.T) {
+	stream := "[" + strings.Repeat("1,", 600_000) + "1]\n\n"
+	if _, err := NewEventReader(strings.NewReader(stream)).Next(); !errors.Is(err, answer.ErrTooManyEntries) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestDataTakesNoMemoryForOtherLines(t *testing.T) {
+	ev := Event{Raw: []byte(strings.Repeat("\n", 1<<20) + "data: a\r\ndata:b\n\n")}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	data := ev.Data()
+	runtime.ReadMemStats(&after)
+	if string(data) != "a\nb" {
+		t.Errorf("data %q", data)
+	}
+	if took := after.TotalAlloc - before.TotalAlloc; took > 1<<20 {
+		t.Errorf("took %d bytes", took)
 	}
 }

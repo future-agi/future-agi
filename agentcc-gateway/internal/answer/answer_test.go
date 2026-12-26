@@ -1,6 +1,7 @@
 package answer
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -91,6 +92,8 @@ func TestTheLargestRealAnswersAreFarFromTheLimit(t *testing.T) {
 			})},
 		{"transcription with words", filled(tenMiB, `{"text":"a","words":[`, `]}`,
 			same(`{"word":"the","start":1234.5600000000,"end":1234.7800000000}`))},
+		{"Mistral with many parts", filled(tenMiB, `{"id":"x","choices":[{"message":{"role":"assistant","content":[`, `]}}]}`,
+			same(`{"type":"thinking","thinking":[{"type":"text","text":"The next step."}]},{"type":"reference","reference_ids":[1,2]},{"type":"text","text":"It is so."}`))},
 		{"list of 5,000 models", `{"object":"list","data":[` + strings.Repeat(`{"id":"vendor/model","object":"model","created":1700000000,"owned_by":"vendor","pricing":{"prompt":"0.1","completion":"0.2"},"supported_parameters":["tools","temperature","top_p"]},`, 4999) + `{"id":"m"}]}`},
 		{"stream event with a picture", `{"id":"x","choices":[{"index":0,"delta":{"images":[{"image_url":{"url":"data:image/png;base64,` + strings.Repeat("A", tenMiB) + `"}}]}}]}`},
 	}
@@ -118,6 +121,7 @@ func TestReadStopsAnAnswerThatNeedsTooMuchMemory(t *testing.T) {
 		{"spaces between the entries", top, " {\n} ", `]}`},
 		{"the answer is a list", `[`, `{}`, `]`},
 		{"empty objects deeper", inner, `{}`, `]}}]}`},
+		{"numbers as the parts of a content", `{"id":"x","choices":[{"message":{"content":[`, `1`, `]}}]}`},
 		{"texts with brackets and quotes before the list", `{"a":"[{\"]}\\","choices":[`, `{}`, `]}`},
 	}
 	for _, tt := range tests {
@@ -134,6 +138,25 @@ func TestReadStopsAnAnswerThatNeedsTooMuchMemory(t *testing.T) {
 				t.Fatalf("Check of bytes: %v", err)
 			}
 		})
+	}
+}
+
+// No decoder reads more levels than encoding/json does, so a walk over an answer that was
+// read has an end too.
+func TestReadStopsAnAnswerOfTooManyLevels(t *testing.T) {
+	nested := func(levels int) string { return strings.Repeat("[", levels) + strings.Repeat("]", levels) }
+	if _, err := Read(strings.NewReader(nested(maxDepth)), tenMiB); err != nil {
+		t.Errorf("%d levels: %v", maxDepth, err)
+	}
+	if _, err := Read(strings.NewReader(nested(maxDepth+1)), tenMiB); !errors.Is(err, ErrTooManyEntries) {
+		t.Errorf("%d levels: %v", maxDepth+1, err)
+	}
+	var v any
+	if err := json.Unmarshal([]byte(nested(maxDepth)), &v); err != nil {
+		t.Errorf("encoding/json refuses %d levels: %v", maxDepth, err)
+	}
+	if err := json.Unmarshal([]byte(nested(maxDepth+1)), &v); err == nil {
+		t.Errorf("encoding/json reads %d levels", maxDepth+1)
 	}
 }
 
@@ -209,6 +232,10 @@ func TestDecode(t *testing.T) {
 	}
 	if err := Decode(strings.NewReader(`{"data":[`), 100, &got); err == nil {
 		t.Error("a cut answer was accepted")
+	}
+	// The other side may keep the connection open, or end it badly, after its answer.
+	if err := Decode(io.MultiReader(strings.NewReader(exact), iotest.ErrReader(errors.New("reset"))), 100, &got); err != nil {
+		t.Errorf("waited for more than the answer: %v", err)
 	}
 }
 

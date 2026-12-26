@@ -24,6 +24,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers/deepgram"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
+	"github.com/futureagi/agentcc-gateway/internal/providers/systemone"
 	"github.com/futureagi/agentcc-gateway/internal/providers/twelvelabs"
 )
 
@@ -56,12 +57,16 @@ func drained(chunks <-chan models.StreamChunk, errs <-chan error) error {
 	return <-errs
 }
 
-// Every call of every adapter stops an answer that would need too much memory, and
-// ends as a call whose answer it cannot read.
-func TestEveryAdapterStopsAnAnswerOfTooManyEntries(t *testing.T) {
+// The calls of the adapters stop an answer that would need too much memory, and end as a
+// call whose answer they cannot read. The packages of video and of Vertex AI have their own.
+func TestAdaptersStopAnAnswerOfTooManyEntries(t *testing.T) {
 	stream := false
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
+		if strings.Contains(r.URL.Path, "copilot_internal") {
+			fmt.Fprintf(w, `{"token":"t","expires_at":%d}`, time.Now().Add(time.Hour).Unix())
+			return
+		}
 		if stream {
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, "data: ", tooManyEntries, "\n\ndata: [DONE]\n\n")
@@ -86,6 +91,15 @@ func TestEveryAdapterStopsAnAnswerOfTooManyEntries(t *testing.T) {
 		return &models.ChatCompletionRequest{Model: model, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
 	}
 	codex := accountpool.NewCodexUpstreamProvider("t", "a", "", &http.Client{Transport: toUpstream{strings.TrimPrefix(upstream.URL, "http://")}})
+	copilot := accountpool.NewCopilotUpstreamProvider("t", []string{"read:user"}, "", "", &http.Client{Transport: toUpstream{strings.TrimPrefix(upstream.URL, "http://")}})
+	so := built[*systemone.Provider](t)(systemone.NewForDialect("systemone", cfg, systemone.Generic))
+	decision := func(questions string) *models.DecisionRequest {
+		req, apiErr := models.ParseDecisionRequest([]byte(`{"model":"m","state":"a","input":"a","questions":` + questions + `}`))
+		if apiErr != nil {
+			t.Fatal(apiErr)
+		}
+		return req
+	}
 	embedding := &models.EmbeddingRequest{Model: "m", Input: json.RawMessage(`"a"`)}
 	image := &models.ImageRequest{Model: "m", Prompt: "a"}
 	audio := &models.TranscriptionRequest{Model: "m", FileData: []byte("a"), FileName: "a.wav"}
@@ -145,7 +159,17 @@ func TestEveryAdapterStopsAnAnswerOfTooManyEntries(t *testing.T) {
 		},
 		"bedrock claude":   func() error { _, err := be.ChatCompletion(ctx, chat("anthropic.claude-3")); return err },
 		"bedrock converse": func() error { _, err := be.ChatCompletion(ctx, chat("amazon.nova-pro")); return err },
-		"deepgram":         func() error { _, err := dg.CreateTranscription(ctx, audio); return err },
+		"gemini embeddings of a list": func() error {
+			_, err := ge.CreateEmbedding(ctx, &models.EmbeddingRequest{Model: "m", Input: json.RawMessage(`["a","b"]`)})
+			return err
+		},
+		"twelvelabs chat": func() error {
+			req := chat("pegasus1.5")
+			req.Messages[0].Content = json.RawMessage(`"What is in https://example.com/v.mp4 ?"`)
+			_, err := tl.ChatCompletion(ctx, req)
+			return err
+		},
+		"deepgram": func() error { _, err := dg.CreateTranscription(ctx, audio); return err },
 		"twelvelabs embeddings": func() error {
 			_, err := tl.CreateEmbedding(ctx, &models.EmbeddingRequest{Model: "marengo3.0", Input: json.RawMessage(`"a"`)})
 			return err
@@ -158,6 +182,7 @@ func TestEveryAdapterStopsAnAnswerOfTooManyEntries(t *testing.T) {
 		"anthropic chat":             func() error { return drained(an.StreamChatCompletion(ctx, chat("m"))) },
 		"cohere chat":                func() error { return drained(co.StreamChatCompletion(ctx, chat("m"))) },
 		"gemini chat":                func() error { return drained(ge.StreamChatCompletion(ctx, chat("m"))) },
+		"copilot":                    func() error { return drained(copilot.StreamChatCompletion(ctx, chat("gpt-4o"))) },
 		"codex": func() error {
 			return drained(codex.StreamChatCompletion(ctx, chat("m")))
 		},
@@ -178,6 +203,25 @@ func TestEveryAdapterStopsAnAnswerOfTooManyEntries(t *testing.T) {
 	}
 	for name, call := range calls {
 		t.Run(name, func(t *testing.T) { check(t, call) })
+	}
+	// These have an error of their own for an answer that they cannot read.
+	for name, call := range map[string]func() error{
+		"copilot": func() error { _, err := copilot.ChatCompletion(ctx, chat("gpt-4o")); return err },
+		"openai decision": func() error {
+			_, err := oa.CreateDecision(ctx, decision(`[{"id":"q","question":"a?","type":"boolean"}]`))
+			return err
+		},
+		"systemone": func() error {
+			_, err := so.SystemOne(ctx, decision(`{"q":{"question":"a?","type":"boolean"}}`))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var apiErr *models.APIError
+			if err := call(); !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadGateway || !strings.HasSuffix(apiErr.Code, "_invalid_response") {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 	stream = true
 	for name, call := range streams {

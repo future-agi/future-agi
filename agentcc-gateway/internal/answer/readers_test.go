@@ -27,12 +27,11 @@ var otherReaders = map[string]string{
 	"providers/gemini/vertex_partner.go address":           "our own request",
 }
 
-// smallLimits are limits below which no text needs MaxMemory: error texts and tokens.
+// smallLimits are the limits of error texts and tokens, which are decoded into small structs.
 var smallLimits = []string{"1024*1024", "1024*1024+1", "4096", "64<<10", "256<<10", "512<<10", "1<<20", "maxErrorBodyBytes", "maxVertexErrorInspectionBytes"}
 
-// A new reader of an answer that does not use this package fails here: it would bring
-// back an answer without a bound on its memory. Read one with Read or Decode, and give
-// each event of a stream to Check before anything decodes it.
+// A new reader of an answer that does not use this package fails here. Read one with Read
+// or Decode, and give each event of a stream to Check before anything decodes it.
 func TestEveryReaderOfAnAnswerCountsIt(t *testing.T) {
 	source := func(n ast.Node) string {
 		var b bytes.Buffer
@@ -72,14 +71,21 @@ func TestEveryReaderOfAnAnswerCountsIt(t *testing.T) {
 					if !ok || len(call.Args) == 0 {
 						return true
 					}
-					from := source(call.Args[0])
-					switch source(call.Fun) {
+					from, reader := source(call.Args[0]), source(call.Fun)
+					if reader == "io.Copy" && len(call.Args) == 2 && source(call.Args[0]) != "io.Discard" {
+						from = source(call.Args[1])
+					} else if strings.HasSuffix(reader, ".ReadFrom") {
+						reader = "io.Copy"
+					} else if reader == "io.Copy" {
+						return true
+					}
+					switch reader {
 					case "bufio.NewScanner":
 						// Each line of a stream is an event of its own.
 						if calls(fn.Body, "answer.Check") || calls(fn.Body, "nextStreamData") {
 							return true
 						}
-					case "io.ReadAll", "json.NewDecoder":
+					case "io.ReadAll", "json.NewDecoder", "io.Copy", "bufio.NewReader":
 						if strings.HasPrefix(from, "bytes.NewReader(") || strings.HasPrefix(from, "strings.NewReader(") {
 							return true // it is in memory
 						}

@@ -57,7 +57,7 @@ func TestAnAnswerOfTooManyEntriesGoesToTheFallback(t *testing.T) {
 	defer up.Close()
 	srv := r7Gateway(t, map[string]r7Op{"alpha": {&r7Upstream{Server: up}, []string{"org-model", "org-model-2"}}}, nil)
 	r7Push(t, srv, r7OrgA, `{`+r7FallbackProviders+`,"routing":{"model_fallbacks":{"org-model":["org-model-2"]}}}`)
-	if code, body, _ := r7Chat(t, srv, r7CustA, "org-model", false); code != http.StatusOK || !strings.Contains(body, "ok") {
+	if code, body, _ := r7Chat(t, srv, r7CustA, "org-model", false); code != http.StatusOK || !strings.Contains(body, `"content":"ok"`) {
 		t.Errorf("HTTP %d: %.300s", code, body)
 	}
 }
@@ -121,5 +121,32 @@ func TestTheAudioOfOneSpeechAnswerHasALimit(t *testing.T) {
 				t.Errorf("%d bytes of audio: HTTP %d with %d bytes: %.200s", size, w.Code, w.Body.Len(), w.Body)
 			}
 		})
+	}
+}
+
+// An answer of more levels than encoding/json reads is redacted whole.
+func TestTheWalkOverAnAnswerHasAnEnd(t *testing.T) {
+	nested := func(levels int) []byte {
+		return []byte(strings.Repeat(`{"a":`, levels) + `{"error":"x"}` + strings.Repeat("}", levels))
+	}
+	if spans, ok := answerErrorSpans(nested(9_000), isAnswerErrorKey); !ok || len(spans) != 1 {
+		t.Errorf("9,000 levels: %d errors, %v", len(spans), ok)
+	}
+	if _, ok := answerErrorSpans(nested(11_000), isAnswerErrorKey); ok {
+		t.Error("11,000 levels were walked")
+	}
+}
+
+func TestReplaceEventData(t *testing.T) {
+	for _, tc := range []struct{ raw, data, want string }{
+		{"event: a\ndata: 1\r\ndata:2\n\n", "x\ny", "event: a\ndata: x\r\ndata:y\n\n"},
+		{"data: 1\n\n", "", "data: \n\n"},
+		{"data: 1\n\n", "x\ny", ""},
+		{"data: 1\ndata: 2\n\n", "x", ""},
+	} {
+		got, ok := replaceEventData([]byte(tc.raw), []byte(tc.data))
+		if ok != (tc.want != "") || string(got) != tc.want {
+			t.Errorf("%q with %q: %q, %v", tc.raw, tc.data, got, ok)
+		}
 	}
 }
