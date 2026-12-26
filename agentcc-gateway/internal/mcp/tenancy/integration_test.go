@@ -36,8 +36,8 @@ func TestOrgClientConfigCarriesEraAndCallSettings(t *testing.T) {
 		t.Fatalf("github's ClientConfig era %q, call settings %+v; want 2025-06-18, 120 s, [X-Tenant]", got.Era, got.Call)
 	}
 	// A server that sets neither gets the org config defaults: era auto, timeout_ms
-	// 30000 (the tenant accessor's), no forwarded header.
-	if plain := cfgOf("plain"); plain.Era != "auto" || plain.Call.Timeout != 30*time.Second || len(plain.Call.ForwardHeaders) != 0 {
-		t.Fatalf("plain's ClientConfig era %q, call settings %+v; want auto, 30 s and no header", plain.Era, plain.Call)
+	// 290000 (the tenant accessor's), no forwarded header.
+	if plain := cfgOf("plain"); plain.Era != "auto" || plain.Call.Timeout != 290*time.Second || len(plain.Call.ForwardHeaders) != 0 {
+		t.Fatalf("plain's ClientConfig era %q, call settings %+v; want auto, 290 s and no header", plain.Era, plain.Call)
 	}
 }

@@ -34,6 +34,7 @@ import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isGatewayControlHidden } from "../../shell/page-status";
+import { DEFAULT_CALL_SECONDS, storedCallSeconds } from "./catalog";
 import { removeServerMessage } from "./removeServer";
 import ServedToolsPanel from "./ServedToolsPanel";
 import RuntimeNotice from "../runtimeNotice";
@@ -335,10 +336,8 @@ export default function ServerDrawer({
               { label: "Transport", value: row.transport },
               { label: "Authentication", value: authText(row.auth) },
               {
-                label: "Timeout",
-                value: row.config.timeout_ms
-                  ? `${row.config.timeout_ms} ms`
-                  : undefined,
+                label: "Time limit for one call",
+                value: `${storedCallSeconds(row.config) ?? DEFAULT_CALL_SECONDS} seconds`,
               },
               {
                 label: "Tool list refreshed",

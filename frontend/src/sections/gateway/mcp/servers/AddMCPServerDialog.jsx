@@ -24,6 +24,8 @@ import { useUpdateMCPServer } from "../hooks/useMCPConfig";
 import { useMCPProbe } from "../hooks/useMCPProbe";
 import { hasStoredCredential } from "../utils";
 import {
+  DEFAULT_CALL_SECONDS,
+  TIMEOUT_KEYS,
   TTL_KEYS,
   carriedFields,
   probeAuth,
@@ -49,6 +51,8 @@ const NEW_AUTH = [
 ];
 
 const TTL_RULE = "The tools cache TTL is a whole number of seconds.";
+const CALL_SECONDS_RULE =
+  "The time limit is a whole number of seconds, 1 or more.";
 
 // On edit a stored secret is never shown or sent back. Its field says one is
 // stored: left blank it is kept, and a typed value replaces it.
@@ -130,6 +134,7 @@ const AddMCPServerDialog = ({
   // top of the action row.
   const [notice, setNotice] = useState("");
   const [ttlError, setTtlError] = useState(false);
+  const [callSecondsError, setCallSecondsError] = useState(false);
   const [secretError, setSecretError] = useState("");
   const serverIdMissing =
     (submitTried || touched.server_id) && !isEditing && typedServerId === "";
@@ -140,6 +145,7 @@ const AddMCPServerDialog = ({
     setTouched({});
     setNotice("");
     setTtlError(false);
+    setCallSecondsError(false);
     setSecretError("");
     setForm(
       fromRegistry
@@ -162,6 +168,7 @@ const AddMCPServerDialog = ({
   const handleChange = (field) => (e) => {
     setNotice("");
     if (field === "toolsCacheTtl") setTtlError(false);
+    if (field === "callSeconds") setCallSecondsError(false);
     if (field === "token" || field === "apiKey" || field === "authType")
       setSecretError("");
     setForm((prev) => ({ ...prev, [field]: e.target.value }));
@@ -198,6 +205,7 @@ const AddMCPServerDialog = ({
     setSubmitTried(true);
     setNotice("");
     setTtlError(false);
+    setCallSecondsError(false);
     setSecretError("");
     if (!form.server_id.trim()) {
       // The field shows why, inline.
@@ -221,6 +229,19 @@ const AddMCPServerDialog = ({
       setTtlError(true);
       return;
     }
+    // The time limit is sent back unchanged in the same way.
+    const callSeconds = form.callSeconds.trim();
+    const callSecondsChanged =
+      !isEditing ||
+      callSeconds !== serverForm(editServer, hasCredential).callSeconds;
+    if (
+      callSecondsChanged &&
+      callSeconds &&
+      !/^0*[1-9]\d*$/.test(callSeconds)
+    ) {
+      setCallSecondsError(true);
+      return;
+    }
 
     const serverConfig = {
       ...(isEditing ? carriedFields(editServer.config) : {}),
@@ -235,6 +256,10 @@ const AddMCPServerDialog = ({
       // gateway's default, 300 seconds (as 0 is).
       TTL_KEYS.forEach((key) => delete serverConfig[key]);
       if (ttl) serverConfig.tools_cache_ttl_seconds = Number(ttl);
+    }
+    if (callSecondsChanged) {
+      TIMEOUT_KEYS.forEach((key) => delete serverConfig[key]);
+      if (callSeconds) serverConfig.timeout_ms = Number(callSeconds) * 1000;
     }
 
     if (form.authType === "bearer" || form.authType === "api_key") {
@@ -445,6 +470,21 @@ const AddMCPServerDialog = ({
               />
             </>
           )}
+
+          <TextField
+            label="Time limit for one tool call (seconds)"
+            value={form.callSeconds}
+            onChange={handleChange("callSeconds")}
+            fullWidth
+            size="small"
+            inputProps={{ inputMode: "numeric" }}
+            error={callSecondsError}
+            helperText={
+              callSecondsError
+                ? CALL_SECONDS_RULE
+                : `A call that takes longer ends for the agent, and its work may go on at the server. Empty is ${DEFAULT_CALL_SECONDS} seconds.`
+            }
+          />
 
           <TextField
             label="Tools cache TTL (seconds)"

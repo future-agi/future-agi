@@ -15,15 +15,16 @@ no test is not listed here as a feature.
 - The answer to a call that runs out of time says how long the gateway waited, and that the
   work may still be going on. It was "context deadline exceeded".
 - `timeout_ms` of a server and the operator's `mcp.tool_call_timeout` count as before when
-  they are set.
+  they are set. An Owner or Admin sets it on the pages now, in seconds, when they add or
+  edit a server.
 - Try a tool on the pages still waits 45 seconds.
 
-Proof: `TestUpstreamErrorCodeKept`, `TestATimeLimitInWords`, `TestMCPAccessorDefaults`.
+Proof: `TestUpstreamErrorCodeKept`, `TestATimeLimitInWords`, `TestMCPAccessorDefaults`,
+`AddMCPServerDialog.timeLimit.test.jsx`.
 
 **Who notices:** people whose agents use tools that make reports, builds or long searches.
-An agent waits longer for a server that hangs. **What to do:** nothing. For a shorter limit
-set `timeout_ms` of the server, or `mcp.tool_call_timeout` for the servers of the
-configuration file.
+An agent waits longer for a server that hangs. **What to do:** nothing. For another limit
+edit the server, or set `mcp.tool_call_timeout` for those of the configuration file.
 
 ### A call on credits that ended before it was settled is charged later
 

@@ -165,6 +165,20 @@ export const TTL_KEYS = [
   "toolsCacheTTL",
 ];
 
+// The names under which a server's time limit for one call is stored.
+export const TIMEOUT_KEYS = ["timeout_ms", "timeoutMs"];
+
+// The gateway's own time limit for one call, for a server without one
+// (config.DefaultToolCallTimeout).
+export const DEFAULT_CALL_SECONDS = 290;
+
+// A stored time limit in seconds, or null without one.
+export function storedCallSeconds(config) {
+  const key = TIMEOUT_KEYS.find((name) => config?.[name] != null);
+  const ms = Number(config?.[key]);
+  return key && ms > 0 ? ms / 1000 : null;
+}
+
 // Stored non-secret fields an edit keeps: the dialog does not edit them, and
 // update-mcp-server replaces the whole entry. Keep the allowlist explicit so
 // credentials, operator-only fields and unknown settings are never echoed.
@@ -172,8 +186,6 @@ export const TTL_KEYS = [
 // both) is sent back under that spelling, unchanged.
 const CARRIED = [
   "enabled",
-  "timeout_ms",
-  "timeoutMs",
   "era",
   "forward_headers",
   "forwardHeaders",
@@ -190,6 +202,7 @@ const CARRIED = [
   "urlVariables",
   "toolkits",
   "oauth",
+  ...TIMEOUT_KEYS,
   ...TTL_KEYS,
 ];
 
@@ -239,6 +252,7 @@ function storedTtlSeconds(cfg) {
 export function serverForm(editServer, hasCredential = false) {
   const cfg = editServer?.config || {};
   const ttl = storedTtlSeconds(cfg);
+  const callSeconds = storedCallSeconds(cfg);
   return {
     server_id: editServer?.serverId || editServer?.server_id || "",
     url: cfg.url || "",
@@ -248,6 +262,7 @@ export function serverForm(editServer, hasCredential = false) {
     header: cfg.auth?.header || editServer?.storedHeader || "",
     apiKey: "",
     toolsCacheTtl: ttl == null ? "" : String(ttl),
+    callSeconds: callSeconds == null ? "" : String(callSeconds),
   };
 }
 
