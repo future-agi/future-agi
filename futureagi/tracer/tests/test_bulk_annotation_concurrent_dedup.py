@@ -55,7 +55,12 @@ def test_save_data_converts_raced_duplicate_create_into_single_updated_score():
         organization=org,
         workspace=ws,
         project=project,
-        settings={"min": 0, "max": 10},
+        settings={
+            "min": 0,
+            "max": 10,
+            "step_size": 1,
+            "display_type": "slider",
+        },
     )
 
     # Simulate two concurrent requests that both prefetched before either wrote
