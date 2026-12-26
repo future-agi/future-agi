@@ -202,7 +202,7 @@ describe("Registry Use this server, Owner or Admin", () => {
       gatewayId: "gw-1",
       serverId: "weather",
       config: { transport: "http", url: "https://mcp.acme.com/weather" },
-      create: true,
+      addOnly: true,
     });
   });
 
@@ -234,7 +234,7 @@ describe("Registry Use this server, Owner or Admin", () => {
       gatewayId: "gw-1",
       serverId: "live_scores",
       config: { transport: "sse", url: "https://mcp.acme.com/scores/sse" },
-      create: true,
+      addOnly: true,
     });
   });
 

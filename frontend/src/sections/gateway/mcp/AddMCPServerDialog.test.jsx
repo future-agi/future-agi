@@ -57,7 +57,7 @@ describe("AddMCPServerDialog", () => {
       gatewayId: "default",
       serverId: "github",
       config: { transport: "http", url: "http://mcp:8080" },
-      create: true,
+      addOnly: true,
     });
   });
 

@@ -273,7 +273,7 @@ const AddMCPServerDialog = ({
         gatewayId,
         serverId: form.server_id.trim(),
         config: serverConfig,
-        ...(isEditing ? {} : { create: true }),
+        ...(isEditing ? {} : { addOnly: true }),
       },
       {
         onSuccess: (result) => {

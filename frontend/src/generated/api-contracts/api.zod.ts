@@ -10208,7 +10208,7 @@ export const AgentccGatewaysUpdateMcpGuardrailsResponse = zod.object({
 });
 
 /**
- * With ``create`` it only adds: an ID that is in use answers 409 and
+ * With ``add_only`` it only adds: an ID that is in use answers 409 and
 nothing is saved.
  * @summary Add a server, or replace the one with this ID.
  */
@@ -10216,7 +10216,7 @@ export const AgentccGatewaysUpdateMcpServerParams = zod.object({
   id: zod.string(),
 });
 
-export const agentccGatewaysUpdateMcpServerBodyCreateDefault = false;
+export const agentccGatewaysUpdateMcpServerBodyAddOnlyDefault = false;
 
 export const AgentccGatewaysUpdateMcpServerBody = zod.object({
   server_id: zod.string().min(1),
@@ -10224,9 +10224,9 @@ export const AgentccGatewaysUpdateMcpServerBody = zod.object({
     zod.string(),
     zod.looseObject({}).describe("Any valid JSON value."),
   ),
-  create: zod
+  add_only: zod
     .boolean()
-    .default(agentccGatewaysUpdateMcpServerBodyCreateDefault)
+    .default(agentccGatewaysUpdateMcpServerBodyAddOnlyDefault)
     .describe(
       "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
     ),

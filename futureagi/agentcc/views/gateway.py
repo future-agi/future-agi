@@ -3829,20 +3829,20 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     def update_mcp_server(self, request, pk=None):
         """Add a server, or replace the one with this ID.
 
-        With ``create`` it only adds: an ID that is in use answers 409 and
+        With ``add_only`` it only adds: an ID that is in use answers 409 and
         nothing is saved.
         """
         try:
             org = self._current_org(request)
             server_id = request.validated_data.get("server_id")
             server_config = request.validated_data.get("config")
-            create = request.validated_data.get("create") is True
+            add_only = request.validated_data.get("add_only") is True
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
-                if create and server_id in (mcp_cfg.get("servers") or {}):
+                if add_only and server_id in (mcp_cfg.get("servers") or {}):
                     raise _ServerIdTaken(
                         f'A server with the ID "{server_id}" exists already. '
                         "Choose another ID, or edit that server."
@@ -3882,7 +3882,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     org,
                     updater,
                     user=request.user,
-                    desc=f"{'Add' if create else 'Update'} MCP server {server_id}",
+                    desc=f"{'Add' if add_only else 'Update'} MCP server {server_id}",
                 )
             except _ServerIdTaken as taken:
                 return self._gm.custom_error_response(

@@ -193,7 +193,7 @@ describe("the Add server dialog's Server ID", () => {
       gatewayId: "default",
       serverId,
       config: { transport: "http", url: MCP_URL },
-      create: true,
+      addOnly: true,
     });
     expect(snackbars).toEqual([]);
   });
@@ -222,7 +222,7 @@ describe("the Add server dialog's Server ID", () => {
     });
     expect(serverIdField()).not.toHaveAttribute("aria-invalid", "true");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(mockMutate.mock.calls[0][0].create).toBeUndefined();
+    expect(mockMutate.mock.calls[0][0].addOnly).toBeUndefined();
   });
 
   it.each([

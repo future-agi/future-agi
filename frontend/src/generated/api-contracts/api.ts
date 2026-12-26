@@ -21910,7 +21910,7 @@ export const getAgentccGatewaysUpdateMcpServerUrl = (id: string) => {
 };
 
 /**
- * With ``create`` it only adds: an ID that is in use answers 409 and
+ * With ``add_only`` it only adds: an ID that is in use answers 409 and
 nothing is saved.
  * @summary Add a server, or replace the one with this ID.
  */

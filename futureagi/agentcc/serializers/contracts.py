@@ -702,7 +702,7 @@ class GatewayBatchRequestSerializer(serializers.Serializer):
 class GatewayMCPServerUpdateRequestSerializer(serializers.Serializer):
     server_id = serializers.CharField()
     config = serializers.DictField(child=JsonValueField())
-    create = serializers.BooleanField(
+    add_only = serializers.BooleanField(
         required=False,
         default=False,
         help_text=(

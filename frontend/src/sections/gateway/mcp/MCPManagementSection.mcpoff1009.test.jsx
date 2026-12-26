@@ -230,7 +230,7 @@ describe("RL-1009 explicit MCP-off allowlist", () => {
         expect(api.post).toHaveBeenCalledWith(gw.updateMcpServer("gw-1009"), {
           server_id: "beta",
           config: { transport: "http", url: "https://beta.example/mcp" },
-          create: true,
+          add_only: true,
         }),
       );
       expect(config.mcp.enabled).toBe(false);

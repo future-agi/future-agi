@@ -39,7 +39,7 @@ def post(auth_client, django_capture_on_commit_callbacks):
 
 
 def _add(post, server_id, config, **more):
-    body = {"server_id": server_id, "config": config, "create": True, **more}
+    body = {"server_id": server_id, "config": config, "add_only": True, **more}
     return post(SAVE, body)
 
 
@@ -61,7 +61,7 @@ def test_a_new_server_does_not_replace_the_one_with_its_id(post, gateway, user):
 
 def test_a_client_that_does_not_say_new_still_replaces(post, gateway, user):
     _seed(user, {"tools": SERVER})
-    for more in ({}, {"create": False}):
+    for more in ({}, {"add_only": False}):
         body = {"server_id": "tools", "config": MOVED, **more}
         assert post(SAVE, body).status_code == 200
         assert _entry(user)["url"] == MOVED_URL
