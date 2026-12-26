@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Collection
 from datetime import timedelta
 
 import structlog
@@ -234,7 +235,7 @@ def is_instant_eval_task(eval_task_id) -> bool:
 
 
 def get_unclustered_eval_results(
-    project_id: str, limit: int | None = None
+    project_id: str, limit: int | None = None, *, skip: Collection[str] = ()
 ) -> list[ClusterableEvalResult]:
     """
     Fetch EvalLogger rows that failed, have an explanation, and haven't
@@ -248,9 +249,10 @@ def get_unclustered_eval_results(
 
     ``limit`` bounds the returned batch (oldest-first). The caller drains a
     large backlog over successive bounded runs so a single clustering
-    activity can never grow unbounded and time out.
+    activity can never grow unbounded and time out. ``skip`` leaves out the
+    eval results this drain could not store, so they don't fill its batches.
     """
-    since = timezone.now() - timedelta(days=_CLUSTER_WINDOW_DAYS)
+    since =timezone.now() - timedelta(days=_CLUSTER_WINDOW_DAYS)
 
     # Project scope is the eval's *config* project — never the trace/session's.
     # Every candidate row has a config (``_FAILING_EVAL_Q`` requires it), the
@@ -282,6 +284,8 @@ def get_unclustered_eval_results(
     instant_task_ids = _instant_eval_task_ids()
     if instant_task_ids is not None:
         evals = evals.exclude(eval_task_id__in=instant_task_ids)
+    if skip:
+        evals = evals.exclude(id__in=skip)
     evals = (
         evals.filter(
             ~Exists(
@@ -693,6 +697,13 @@ def _eval_cluster_meta(eval_name: str, reasoning: str) -> EvalClusterMeta:
 # ---------------------------------------------------------------------------
 
 
+def _eval_name_in(field: str, eval_name: str | None) -> str:
+    """The eval's name as ``TraceErrorGroup.<field>`` holds it. A name can be a
+    whole question, longer than an issue's columns take; the issue shows its
+    start, and ``eval_config`` says which eval it is."""
+    return (eval_name or "")[: TraceErrorGroup._meta.get_field(field).max_length]
+
+
 def create_cluster(
     project_id: str,
     result: ClusterableEvalResult,
@@ -709,6 +720,7 @@ def create_cluster(
     )
     h = hashlib.md5(base.encode(), usedforsecurity=False).hexdigest()[:8]
     cluster_id = f"E-{h.upper()}"
+    issue_group = _eval_name_in("issue_group", result.eval_name)
 
     # A row already under this ID is almost always the SAME failure arriving
     # again, not an md5 collision: the ID hashes (project, target_type,
@@ -724,7 +736,7 @@ def create_cluster(
     if existing is not None:
         same_failure = (
             existing.eval_target_type == result.target_type
-            and existing.issue_group == result.eval_name
+            and existing.issue_group == issue_group
             and existing.combined_description == result.explanation
         )
         if same_failure:
@@ -766,7 +778,7 @@ def create_cluster(
                 cluster_id=cluster_id,
                 source=ClusterSource.EVAL,
                 eval_target_type=result.target_type,
-                issue_group=result.eval_name,
+                issue_group=issue_group,
                 issue_category=None,
                 fix_layer=meta.fix_layer,
                 title=meta.title,
@@ -774,7 +786,7 @@ def create_cluster(
                 combined_impact=_score_to_impact(result.score),
                 status=FeedIssueStatus.FOR_REVIEW,
                 priority=severity_to_priority(meta.severity),
-                error_type=result.eval_name,
+                error_type=_eval_name_in("error_type", result.eval_name),
                 eval_config_id=result.eval_config_id,
                 total_events=1,
                 unique_traces=1,

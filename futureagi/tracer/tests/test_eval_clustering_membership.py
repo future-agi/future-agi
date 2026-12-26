@@ -175,6 +175,65 @@ def test_reassigning_the_same_eval_does_not_strand_it(
     assert cluster.unique_traces == 1
 
 
+@pytest.mark.django_db
+def test_a_question_long_eval_name_still_makes_an_issue(
+    project, trace, observation_span, custom_eval_config, no_clickhouse
+):
+    """An eval may be named by its whole question. The issue shows the start of
+    it, the same failure recurring joins the same issue, and the eval is linked."""
+    custom_eval_config.name = "Did the agent get this right for “Refund status”? " * 5
+    custom_eval_config.save(update_fields=["name"])
+    first = _failing_eval(custom_eval_config, trace=trace, span=observation_span)
+    again = _failing_eval(custom_eval_config, trace=trace, span=observation_span)
+    assert len(custom_eval_config.name) > 200
+
+    ids = {
+        create_cluster(str(project.id), _result(one, trace=trace), _EMBEDDING)
+        for one in (first, again)
+    }
+
+    issue = TraceErrorGroup.objects.get(project=project)
+    assert ids == {issue.cluster_id}
+    assert issue.issue_group == custom_eval_config.name[:100]
+    assert issue.error_type == custom_eval_config.name[:200]
+    assert issue.eval_config_id == custom_eval_config.id
+    assert _unclustered_ids(project) == set()
+
+
+@pytest.mark.django_db
+def test_a_result_that_cannot_be_stored_does_not_hold_back_the_others(
+    project, trace, observation_span, custom_eval_config, no_clickhouse, monkeypatch
+):
+    """The batch takes the oldest first: a result the database refuses stays
+    there, so the drain leaves it out and goes on to the ones behind it."""
+    from django.db import DataError
+
+    from tracer.tasks import eval_clustering as task
+    from tracer.utils import eval_clustering
+
+    bad = _failing_eval(custom_eval_config, trace=trace, span=observation_span)
+    good = _failing_eval(custom_eval_config, trace=trace, span=observation_span)
+
+    def create(project_id, result, embedding):
+        if result.eval_logger_id == str(bad.id):
+            raise DataError("value too long for type character varying(100)")
+        return create_cluster(project_id, result, embedding)
+
+    monkeypatch.setattr(task, "close_old_connections", lambda: None)
+    monkeypatch.setattr(eval_clustering, "_CLUSTER_BATCH_LIMIT", 1)
+    monkeypatch.setattr(eval_clustering, "serving_available", lambda: True)
+    monkeypatch.setattr(eval_clustering, "distill_eval_failure_phrases", lambda r: None)
+    monkeypatch.setattr(eval_clustering, "embed_texts", lambda t: [_EMBEDDING for _ in t])
+    monkeypatch.setattr(eval_clustering, "create_cluster", create)
+
+    done = task.cluster_eval_results_task._original_func(str(project.id))
+
+    assert done["new_clusters"] == 1
+    assert _unclustered_ids(project) == {str(bad.id)}
+    stored = ErrorClusterTraces.objects.get(cluster__project=project)
+    assert stored.eval_logger_id == good.id
+
+
 # ---------------------------------------------------------------------------
 # The centroid store keeps every version of a centroid until it merges.
 # ---------------------------------------------------------------------------
