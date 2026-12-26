@@ -2,13 +2,13 @@ package a2a
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -142,7 +142,7 @@ func (r *Registry) FetchCards(ctx context.Context) {
 			}
 
 			var card AgentCard
-			if err := json.NewDecoder(resp.Body).Decode(&card); err != nil {
+			if err := answer.Decode(resp.Body, maxCardBytes, &card); err != nil {
 				slog.Warn("a2a: invalid agent card", "agent", a.Name, "error", err)
 				return
 			}

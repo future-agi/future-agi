@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -481,7 +482,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading response")
 	}
@@ -542,7 +543,8 @@ func nextStreamData(scanner *bufio.Scanner) (string, error) {
 	if data.Len() == 0 {
 		return "", io.EOF
 	}
-	return strings.TrimSuffix(data.String(), "\n"), nil
+	event := strings.TrimSuffix(data.String(), "\n")
+	return event, answer.Check(event)
 }
 
 // StreamChatCompletion sends a streaming request to Gemini.
@@ -820,7 +822,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}

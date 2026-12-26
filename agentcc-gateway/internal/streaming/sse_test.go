@@ -2,11 +2,13 @@ package streaming
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -227,5 +229,27 @@ func TestSSEWriter_MultipleChunksAndDone(t *testing.T) {
 	// 3 chunks + 1 [DONE] = 4 data lines
 	if count != 4 {
 		t.Errorf("expected 4 data lines, got %d", count)
+	}
+}
+
+// The entries are counted in the data alone: what other fields and comments hold can
+// not hide them.
+func TestEventReader_StopsAnEventOfTooManyEntries(t *testing.T) {
+	entries := `{"unknown":[` + strings.Repeat("1,", 600_000) + "1]}"
+	for name, stream := range map[string]string{
+		"data":                 "data: " + entries + "\n\n",
+		"a quote before":       ": \"\nevent: x\"\ndata: " + entries + "\n\n",
+		"two lines of data":    "data: " + entries[:500_000] + "\ndata: " + entries[500_000:] + "\n\n",
+		"no blank line at end": "data: " + entries,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NewEventReader(strings.NewReader(stream)).Next(); !errors.Is(err, answer.ErrTooManyEntries) {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+	large := "data: {\"text\":\"" + strings.Repeat("[1,", 1_000_000) + "\"}\n\n"
+	if ev, err := NewEventReader(strings.NewReader(large)).Next(); err != nil || string(ev.Raw) != large {
+		t.Errorf("an event with one long text: %v", err)
 	}
 }

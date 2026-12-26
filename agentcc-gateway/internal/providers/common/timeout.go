@@ -12,6 +12,7 @@ import (
 	"os"
 	"syscall"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -86,6 +87,8 @@ func TransportCause(err error) string {
 		return "request canceled"
 	case timedOut(err):
 		return "upstream request timed out"
+	case errors.Is(err, answer.ErrTooManyEntries), errors.Is(err, answer.ErrTooLarge):
+		return err.Error()
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return "upstream connection closed"
 	case errors.Is(err, syscall.ECONNREFUSED):

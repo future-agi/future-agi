@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -181,7 +182,7 @@ func (er *EventReader) Next() (Event, error) {
 		case len(field) == 0:
 			// A blank line ends an event; blank lines before one stay in its Raw.
 			if hasField && err == nil {
-				return ev, nil
+				return ev, checkEntries(ev)
 			}
 		case bytes.HasPrefix(field, []byte("event:")):
 			ev.Name = string(fieldValue(field, "event:"))
@@ -190,9 +191,22 @@ func (er *EventReader) Next() (Event, error) {
 			hasField = true
 		}
 		if err != nil {
+			if tooMany := checkEntries(ev); tooMany != nil {
+				return ev, tooMany
+			}
 			return ev, err
 		}
 	}
+}
+
+// checkEntries is answer.ErrTooManyEntries for an event whose data would need
+// too much memory. Data copies, so an event that is small enough is not looked
+// into.
+func checkEntries(ev Event) error {
+	if answer.Small(len(ev.Raw)) {
+		return nil
+	}
+	return answer.Check(ev.Data())
 }
 
 // fieldValue is a field's value with the one optional space after the colon removed.
