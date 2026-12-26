@@ -63,12 +63,13 @@ func readLength(r io.Reader, n int64) ([]byte, error) {
 }
 
 // readEventStreamMessage reads a single message from the AWS event stream.
-// Returns nil on EOF.
+// Returns nil when the stream ends between two messages. A connection that
+// breaks there gives io.ErrUnexpectedEOF, as one in a message does.
 func readEventStreamMessage(r io.Reader) (*eventStreamMessage, error) {
 	// Read prelude: total_byte_length (4) + headers_byte_length (4).
 	prelude := make([]byte, 8)
 	if _, err := io.ReadFull(r, prelude); err != nil {
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
+		if err == io.EOF {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("reading prelude: %w", err)

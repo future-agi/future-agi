@@ -516,6 +516,11 @@ type AgentccStreamGuardrailInfo struct {
 	ToolCallsBlocked []string `json:"tool_calls_blocked,omitempty"`
 }
 
+// Finishes reports whether the chunk says why a choice ended.
+func (c *StreamChunk) Finishes() bool {
+	return slices.ContainsFunc(c.Choices, func(ch StreamChoice) bool { return ch.FinishReason != nil })
+}
+
 type StreamChoice struct {
 	Index              int     `json:"index"`
 	Delta              Delta   `json:"delta"`

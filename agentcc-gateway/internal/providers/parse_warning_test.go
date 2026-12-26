@@ -186,6 +186,7 @@ func TestStreamSilentEventsEmitNoParseWarning(t *testing.T) {
 				`{"type":"ping"}`,
 				`{"type":"content_block_stop","index":0}`,
 				`{"type":"message_start","message":{"id":"anthropic-silent-ok","model":"claude-test"}}`,
+				`{"type":"message_stop"}`,
 			},
 			checkChunks: func(t *testing.T, got []models.StreamChunk) {
 				t.Helper()

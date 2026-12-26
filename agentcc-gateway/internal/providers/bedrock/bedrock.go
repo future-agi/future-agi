@@ -307,6 +307,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		models.MarkStreamAccepted(ctx)
 
 		state := newBedrockStreamState(modelID, p.errorSecrets()...)
+		finished := false // a finish_reason arrived
 
 		for {
 			select {
@@ -323,7 +324,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 			if msg == nil {
-				return // EOF.
+				if ctx.Err() == nil && state.begun && !finished {
+					errs <- models.ErrStreamEnded("upstream stream ended before completing")
+				}
+				return
 			}
 
 			chunk, done, err := state.parseStreamPayload(msg)
@@ -344,6 +348,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			if chunk != nil {
+				finished = finished || chunk.Finishes()
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():

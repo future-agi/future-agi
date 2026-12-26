@@ -589,6 +589,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 		models.MarkStreamAccepted(ctx)
 
 		state := newConverseStreamState(modelID, p.errorSecrets()...)
+		begun, finished := false, false // the model wrote something, a finish_reason arrived
 		for {
 			select {
 			case <-ctx.Done():
@@ -604,10 +605,14 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				return
 			}
 			if msg == nil {
+				if ctx.Err() == nil && begun && !finished {
+					errs <- models.ErrStreamEnded("upstream stream ended before completing")
+				}
 				return
 			}
 
 			if strings.HasPrefix(msg.Headers[":event-type"], "contentBlock") {
+				begun = true
 				models.StreamStarted(ctx) // also when the model thinks, which gives no chunk
 			}
 			chunk, done, err := state.parseConverseEvent(msg)
@@ -620,6 +625,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			}
 
 			if chunk != nil {
+				finished = finished || chunk.Finishes()
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():

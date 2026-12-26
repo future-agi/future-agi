@@ -264,6 +264,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 		state := newStreamState(p.apiKey)
+		finished := false // a finish_reason arrived
 		var currentEvent string
 
 		for scanner.Scan() {
@@ -303,6 +304,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			if chunk != nil {
+				finished = finished || chunk.Finishes()
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():
@@ -319,6 +321,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if ctx.Err() == nil {
 				errs <- common.ReadError(err, 0, "anthropic: stream read")
 			}
+			return
+		}
+		if ctx.Err() == nil && state.begun && !finished {
+			errs <- models.ErrStreamEnded("upstream stream ended before completing")
 		}
 	}()
 

@@ -7,6 +7,18 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### An Anthropic or Bedrock stream that ends early is an error
+
+- A stream that Anthropic or Bedrock ends in the middle of an answer ends with an error,
+  as those of the other providers do. Before, it looked like a whole answer.
+- A stream that has its finish reason and misses only the last event is still whole.
+
+**Who notices:** callers who stream from Anthropic or Bedrock. Send the request again when
+this error arrives.
+
+Proof: `TestStreamChatCompletion_EndWithoutMessageStop`, `TestReadEventStreamMessage_CutConnection`,
+`TestBedrockStream_EndWithoutAStop`.
+
 ### A call on credits that ended before it was settled is charged later
 
 - A call on credits that ended before it was settled is charged later, once. When the
