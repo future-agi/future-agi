@@ -26,7 +26,7 @@
     {
       "step": "dependencies",
       "title": "Dependencies",
-      "text": "package.json depends only on @omega/* packages, and its scripts are called build, dev, format, lint, start, test or typecheck. There is no lockfile and no settings file of a package manager, such as .npmrc."
+      "text": "package.json depends only on @omega/* packages, each by its published name (\"@omega/core\": \"npm:@future-agi/omega-core@^1\"), has no bin, and its scripts are called build, dev, format, lint, start, test or typecheck. There is no lockfile and no settings file of a package manager, such as .npmrc."
     },
     {
       "step": "static-scan",

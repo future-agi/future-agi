@@ -240,7 +240,13 @@ func isGuardrailError(apiErr *models.APIError) bool {
 //
 //	event: error
 //	data: {"type":"error","error":{"type":...,"message":...}}
-func StreamErrorEvent(apiErr *models.APIError) []byte {
-	data, _ := json.Marshal(apiErrorResponse(apiErr))
+//
+// metadata, when given, is what the gateway says beside it.
+func StreamErrorEvent(apiErr *models.APIError, metadata ...map[string]any) []byte {
+	resp := apiErrorResponse(apiErr)
+	if len(metadata) > 0 && resp.Error.Metadata == nil {
+		resp.Error.Metadata = metadata[0]
+	}
+	data, _ := json.Marshal(resp)
 	return []byte("event: error\ndata: " + string(data) + "\n\n")
 }

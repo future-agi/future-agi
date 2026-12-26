@@ -441,7 +441,8 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 		return nil, err
 	}
 	out.ToolChoice = choice
-	for _, m := range req.Messages {
+	messages := models.NormalizeLegacyFunctionCalls(req.Messages)
+	for _, m := range messages {
 		if m.Role == "assistant" {
 			for _, tc := range m.ToolCalls {
 				if tc.Type != "" && tc.Type != "function" {
@@ -450,7 +451,7 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 			}
 		}
 	}
-	for _, m := range req.Messages {
+	for _, m := range messages {
 		items, err := responsesInput(m)
 		if err != nil {
 			return nil, err
@@ -929,6 +930,9 @@ type responsesUsage struct {
 		CachedTokens models.ReportedCount `json:"cached_tokens"`
 		// CacheWriteTokens is no count for a model that does not report it.
 		CacheWriteTokens models.ReportedCount `json:"cache_write_tokens"`
+		// CacheWriteTokensDetails is raw JSON so malformed or non-object
+		// payloads from an upstream never fail the whole usage unmarshal.
+		CacheWriteTokensDetails json.RawMessage `json:"cache_write_tokens_details,omitempty"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails *struct {
 		ReasoningTokens models.ReportedCount `json:"reasoning_tokens"`
@@ -1030,6 +1034,14 @@ func (u *responsesUsage) toChat() *models.Usage {
 		usage.PromptTokensDetails = &raw
 		usage.PromptDetails.CachedTokens = details.CachedTokens.Int()
 		usage.PromptDetails.CacheWriteTokens = details.CacheWriteTokens.Int()
+		if len(details.CacheWriteTokensDetails) > 0 {
+			var byLifetime struct {
+				HalfDay int `json:"ttl_12h_tokens"`
+			}
+			if json.Unmarshal(details.CacheWriteTokensDetails, &byLifetime) == nil && byLifetime.HalfDay > 0 {
+				usage.HalfDayWriteTokens = byLifetime.HalfDay
+			}
+		}
 	}
 	if u.OutputTokensDetails != nil {
 		reasoning := u.OutputTokensDetails.ReasoningTokens.Int()

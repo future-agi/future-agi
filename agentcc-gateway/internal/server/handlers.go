@@ -1588,6 +1588,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	defer rc.RunFinalizers()
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")

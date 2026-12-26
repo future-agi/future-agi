@@ -195,7 +195,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	// Extract system messages and convert remaining messages.
 	var systemParts []string
 	merged := false // the last message holds several, and its Content is ours to extend
-	for _, msg := range req.Messages {
+	for _, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
 		if msg.Role == "system" {
 			text := extractTextContent(msg.Content)
 			if text != "" {

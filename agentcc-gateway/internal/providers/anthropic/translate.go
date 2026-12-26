@@ -194,7 +194,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	var systemStrings []string
 	var systemBlocks []anthropicContentBlock
 	hasSystemCacheControl := false
-	for _, msg := range req.Messages {
+	for _, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
 		if msg.Role == "system" {
 			parts := extractTextParts(msg.Content)
 			if len(parts) > 0 {

@@ -9260,6 +9260,23 @@ export const AgentccGatewaysConfigResponse = zod.object({
         mode: zod.string().min(1).optional(),
       })
       .optional(),
+    log_retention: zod
+      .object({
+        days: zod
+          .number()
+          .describe(
+            "privacy.retention.request_log_days of the settings, or null.",
+          ),
+        deletes: zod
+          .boolean()
+          .describe(
+            "Whether gateway logs older than these days are deleted every night. False for a number that was entered before logs were deleted by it, until somebody saves it again.",
+          ),
+        oldest_log_at: zod.iso
+          .datetime({ offset: true })
+          .describe("When the oldest gateway log is from."),
+      })
+      .optional(),
     gateway: zod.object({
       status: zod.string().min(1),
       deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),

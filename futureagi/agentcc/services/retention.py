@@ -3,7 +3,8 @@
 Combines each organization's saved Data Retention policy (`gateway_logs`) with
 its gateway privacy TTL (`AgentccOrgConfig.privacy.retention.request_log_days`),
 applying the stricter window whenever both are configured. The saved policy counts
-only on installs that enforce it; the privacy TTL counts everywhere.
+only on installs that enforce it; the privacy TTL counts everywhere, once somebody
+saved it since records are deleted by it (`AgentccSavedLogRetention`).
 """
 
 from __future__ import annotations
@@ -51,6 +52,157 @@ def extract_privacy_request_log_days(privacy: Any) -> int | None:
     return _positive_int(
         privacy.get("request_log_days") or privacy.get("requestLogDays")
     )
+
+
+def _saved_log_retention(org_id: Any) -> Any:
+    from agentcc.models import AgentccSavedLogRetention
+
+    return AgentccSavedLogRetention.objects.filter(organization_id=org_id).first()
+
+
+def _still_entered(entered: int | None, saved: int | None) -> int | None:
+    """``entered`` when a save allows a deletion that far. A larger number deletes
+    less than the one that was saved, so it counts too."""
+    if entered is None or saved is None or entered < saved:
+        return None
+    return entered
+
+
+def entered_log_days(org_id: Any, privacy: Any) -> int | None:
+    """The entered days that gateway logs are deleted by, or None.
+
+    A value from before the update deletes nothing until somebody saves it again.
+    """
+    entered = extract_privacy_request_log_days(privacy)
+    if entered is None:
+        return None
+    saved = _saved_log_retention(org_id)
+    return _still_entered(entered, saved.request_log_days if saved else None)
+
+
+# The names under which a request or a stored section can hold each keep time.
+_ENTERED_NAMES = {
+    "request_log_days": ("request_log_days", "requestLogDays"),
+    "attempt_days": ("attempt_days", "attemptDays"),
+}
+
+
+def _entered_days(privacy: Any) -> dict[str, int | None]:
+    """Each keep time that a privacy section holds."""
+    held = privacy.get("retention") if isinstance(privacy, Mapping) else None
+    held = held if isinstance(held, Mapping) else {}
+    attempts = held.get("attempt_days")
+    if attempts is None:
+        attempts = held.get("attemptDays")
+    return {
+        "request_log_days": extract_privacy_request_log_days(privacy),
+        "attempt_days": _days(attempts),
+    }
+
+
+def _named_days(sent: Any) -> dict[str, dict[str, Any]]:
+    """For each keep time the names that ``sent`` holds it under, with the values."""
+    if not isinstance(sent, Mapping):
+        return {field: {} for field in _ENTERED_NAMES}
+    held = sent.get("retention")
+    held = held if isinstance(held, Mapping) else {}
+    named = {
+        field: {name: held[name] for name in names if name in held}
+        for field, names in _ENTERED_NAMES.items()
+    }
+    # The request log days can stand beside the retention, too.
+    for name in _ENTERED_NAMES["request_log_days"]:
+        if name in sent and name not in held:
+            named["request_log_days"][name] = sent[name]
+    return named
+
+
+def without_cleared_days(sent: Any, privacy: Any) -> Any:
+    """``privacy``, the section to be stored, without the days that ``sent`` clears.
+
+    A null clears the days under both their names, whichever of them is stored. When
+    the same request sends a number under the other name, the number is meant.
+    """
+    if not isinstance(privacy, Mapping):
+        return privacy
+    kept = dict(privacy)
+    if isinstance(kept.get("retention"), Mapping):
+        kept["retention"] = dict(kept["retention"])
+    for field, values in _named_days(sent).items():
+        if not values:
+            continue
+        numbers = {name for name, value in values.items() if value is not None}
+        for name in _ENTERED_NAMES[field]:
+            if name in numbers:
+                continue
+            if isinstance(kept.get("retention"), dict):
+                kept["retention"].pop(name, None)
+            if field == "request_log_days":
+                kept.pop(name, None)
+    return kept
+
+
+def save_entered_retention(
+    org: Any, sent: Any, stored: Any, user: Any = None, *, before: Any = None
+) -> None:
+    """Remember the keep times that somebody saves, so that records are deleted by them.
+
+    ``sent`` is the privacy section as the request holds it: only a number in it counts,
+    and with ``before`` only one that differs from the number there. ``stored`` is the
+    section of the version that is active now. Days that it does not have are forgotten.
+
+    Call it in the transaction of the save, after the version was checked and stored. A
+    version that is restored names no days (``sent`` None), so it starts no deletion.
+    """
+    from agentcc.models import AgentccSavedLogRetention
+
+    row = _saved_log_retention(org.pk)
+    was = _entered_days(before)
+    named = _named_days(sent)
+    days: dict[str, int | None] = {}
+    saved_now = False
+    for field, entered in _entered_days(stored).items():
+        counts = (
+            entered is not None
+            and entered != was[field]
+            and any(value is not None for value in named[field].values())
+        )
+        saved_now |= counts
+        remembered = entered if counts else getattr(row, field, None)
+        days[field] = None if entered is None else remembered
+    if all(value is None for value in days.values()):
+        if row is not None:
+            row.delete()
+    elif saved_now or any(
+        getattr(row, field) != value for field, value in days.items()
+    ):
+        AgentccSavedLogRetention.objects.update_or_create(
+            organization=org,
+            defaults={
+                **days,
+                "saved_by": user if getattr(user, "is_authenticated", False) else None,
+            },
+        )
+
+
+def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
+    """What the settings page says beside the days: whether logs are deleted by them,
+    and when the oldest log is from."""
+    from agentcc.models import AgentccRequestLog
+
+    oldest = (
+        AgentccRequestLog.no_workspace_objects.filter(
+            organization=org, started_at__isnull=False
+        )
+        .order_by("started_at")
+        .values_list("started_at", flat=True)
+        .first()
+    )
+    return {
+        "days": extract_privacy_request_log_days(privacy),
+        "deletes": entered_log_days(org.pk, privacy) is not None,
+        "oldest_log_at": oldest.isoformat() if oldest is not None else None,
+    }
 
 
 def resolve_org_gateway_log_policy_days(org_id: str) -> int | None:
@@ -106,7 +258,7 @@ def resolve_org_gateway_log_retention_days(
     Cloud ``PlanEntitlement`` (``retention_gateway_logs_days``), and
     ``AgentccOrgConfig.privacy.retention.request_log_days`` wins.
     """
-    privacy_days = extract_privacy_request_log_days(privacy)
+    privacy_days = entered_log_days(org_id, privacy)
     org_policy_days = resolve_org_gateway_log_policy_days(str(org_id))
     ent_days = (
         _entitlement_gateway_log_days(str(org_id))
@@ -424,6 +576,24 @@ def retention_policy(privacy: Any) -> RetentionPolicy:
     return RetentionPolicy(log_days, attempt_days or log_days)
 
 
+def entered_retention(org_id: Any, privacy: Any) -> RetentionPolicy:
+    """The entered TTLs that records are deleted by, see ``entered_log_days``."""
+    entered = retention_policy(privacy)
+    if not entered.is_set:
+        return entered
+    saved = _saved_log_retention(org_id)
+    log_days = _still_entered(
+        entered.request_log_days, saved.request_log_days if saved else None
+    )
+    retention = privacy["retention"]
+    if _days(retention.get("attempt_days")) is None:
+        return RetentionPolicy(log_days, log_days)
+    return RetentionPolicy(
+        log_days,
+        _still_entered(entered.attempt_days, saved.attempt_days if saved else None),
+    )
+
+
 def _stricter_days(first: int | None, second: int | None) -> int | None:
     candidates = [d for d in (first, second) if d is not None]
     return min(candidates) if candidates else None
@@ -463,7 +633,7 @@ def purge_expired_request_records(
     failed_orgs: list[str] = []
     for cfg in configs:
         org = cfg.organization
-        policy = retention_policy(cfg.privacy)
+        policy = entered_retention(cfg.organization_id, cfg.privacy)
         saved_days = _saved_gateway_retention_days(org.pk)
         effective_log_days = _stricter_days(policy.request_log_days, saved_days)
         effective_attempt_days = _stricter_days(policy.attempt_days, saved_days)
