@@ -24,7 +24,7 @@ import ValueField from "./ValueField";
 import { NO_STUDIO_PAGE } from "../lib/reach";
 
 const SECRETS_HINT =
-  "Picked by name from this workspace's vault and injected when the revision starts. Values are never shown here or stored with the deployment.";
+  "Picked by name from this workspace's vault and injected when the revision starts. Values are never shown here or stored with the deployment. An app that calls a model needs a model key of its own: pick it here, for example OPENAI_API_KEY.";
 
 function Field({ label, hint, children }) {
   return (
