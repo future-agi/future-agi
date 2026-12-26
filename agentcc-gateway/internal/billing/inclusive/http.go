@@ -124,10 +124,11 @@ func (e TooManyLookupsError) Error() string { return "too many cost lookups" }
 func (a HTTPAdapters) GenerationCost(ctx context.Context, id string) (int64, error) {
 	g, err := a.Generation(ctx, id)
 	if err != nil {
+		// A 401 or 403 means not yet: the key made this call just before, so what is wrong
+		// with it can pass.
 		var status statusError
-		refused := errors.As(err, &status) &&
-			(status.code == http.StatusBadRequest || status.code == http.StatusUnauthorized || status.code == http.StatusForbidden)
-		if refused || errors.Is(err, errOtherGeneration) {
+		_ = errors.As(err, &status)
+		if status.code == http.StatusBadRequest || errors.Is(err, errOtherGeneration) {
 			return 0, fmt.Errorf("%w: %w", ErrNoCost, err)
 		}
 		if status.code == http.StatusTooManyRequests {

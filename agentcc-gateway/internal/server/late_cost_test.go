@@ -243,6 +243,31 @@ func TestLateSettlementSentTwiceCountsOnTheKeyBudget(t *testing.T) {
 	})
 }
 
+// The provider refuses the key for a moment. It is asked again and the call costs what it
+// then tells.
+func TestRefusedLookupIsAskedAgain(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			eachLateCase(t, func(t *testing.T, surface, ledger string) {
+				l := waitForCosts(t, newManagedTestGateway(t, managedOptIn()), ledger)
+				l.ledger.SetMicros("org-m", auth.USDToMicros(5))
+				l.status, l.told["gen-1"] = status, 0.002
+				stopStream(l.managedTestGateway, surface, limitModel, 32_000, "gen-1", "gen-1")
+				l.after(2 * time.Second)
+				if l.expect(t, "after the refusal", 0, true); l.lookups() != 1 {
+					t.Fatalf("%d lookups, want 1", l.lookups())
+				}
+				l.status = 0
+				l.after(8 * time.Second)
+				l.after(5 * time.Second)
+				if l.expect(t, "at the final cost", 2_100, false); l.lookups() != 3 {
+					t.Errorf("%d lookups, want 3", l.lookups())
+				}
+			})
+		})
+	}
+}
+
 // Without a final cost a stopped stream costs its fallback. A stream that broke off
 // costs what it does without a wait.
 func TestStreamWithoutAFinalCost(t *testing.T) {
@@ -256,11 +281,13 @@ func TestStreamWithoutAFinalCost(t *testing.T) {
 		costs   map[string]float64
 		lookups int
 	}{
-		"stopped, no cost":           {true, 0, nil, 3},
-		"stopped, a cost of 0":       {true, 0, map[string]float64{"gen-1": 0}, 3},
-		"stopped, a refused lookup":  {true, http.StatusForbidden, nil, 1},
-		"broken off, a cost of 0":    {false, 0, map[string]float64{"gen-1": 0}, 3},
-		"broken off, a refused look": {false, http.StatusForbidden, nil, 1},
+		"stopped, no cost":        {true, 0, nil, 3},
+		"stopped, a cost of 0":    {true, 0, map[string]float64{"gen-1": 0}, 3},
+		"stopped, 401":            {true, http.StatusUnauthorized, nil, 3},
+		"stopped, 403":            {true, http.StatusForbidden, nil, 3},
+		"stopped, 400":            {true, http.StatusBadRequest, nil, 1}, // no later lookup can tell it
+		"broken off, a cost of 0": {false, 0, map[string]float64{"gen-1": 0}, 3},
+		"broken off, 403":         {false, http.StatusForbidden, nil, 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachLateCase(t, func(t *testing.T, surface, ledger string) {
@@ -287,11 +314,15 @@ func TestStreamWithoutAFinalCost(t *testing.T) {
 				l.status, l.told = tc.status, tc.costs
 				send(l.managedTestGateway)
 				l.expect(t, "at the end of the stream", 0, true)
-				for range 5 {
-					l.after(20 * time.Second)
+				l.after(2 * time.Second)
+				l.after(8 * time.Second)
+				l.after(49 * time.Second)
+				if tc.lookups == len(lateLookups) {
+					l.expect(t, "a second before the last lookup", 0, true)
 				}
-				l.expect(t, "after the longest wait", want, false)
-				if n := l.lookups(); n < 1 || n > tc.lookups+1 || len(l.records(t)) != 1 {
+				l.after(time.Second)
+				l.expect(t, "after the last lookup", want, false)
+				if n := l.lookups(); n != tc.lookups || len(l.records(t)) != 1 {
 					t.Errorf("%d lookups, %d records", n, len(l.records(t)))
 				}
 			})
