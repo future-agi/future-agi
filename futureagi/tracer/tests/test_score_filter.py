@@ -16,6 +16,9 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
 )
 from tracer.services.clickhouse.query_builders.span_list import SpanListQueryBuilder
+from tracer.services.clickhouse.v2.query_builders.session_list import (
+    SessionListQueryBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
@@ -25,7 +28,7 @@ from tracer.tests.test_relational_filter_native import (
     _ensure_test_score_tenant_column,  # noqa: F401
     offline_only,  # noqa: F401
 )
-from tracer.tests.test_span_physical_identity_latest import PROJECT
+from tracer.tests.test_span_physical_identity_latest import PROJECT, START
 from tracer.tests.test_span_physical_identity_latest import engine as engine
 from tracer.tests.test_span_score_physical_identity import LABEL
 from tracer.tests.test_span_score_physical_identity import (
@@ -306,6 +309,90 @@ def test_the_trace_and_span_lists_start_from_the_scores():
             project_id=PROJECT, filters=[window, item]
         )._positive_annotation_seed_filter()
         == item
+    )
+
+
+def session_seed(value, **changes):
+    """The statement that finds the sessions the Sessions list looks at."""
+    start, end = START - timedelta(days=1), START + timedelta(days=1)
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [start.isoformat(), end.isoformat()],
+        },
+    }
+    builder = SessionListQueryBuilderV2(
+        **{
+            "project_id": PROJECT,
+            "filters": [window, score_leaf(value)],
+            "bounded_internal_scan": True,
+            **changes,
+        }
+    )
+    return builder.build_filter_seed_page(slice_start=start, slice_end=end, limit=50)
+
+
+def test_the_session_list_looks_only_at_the_scored_sessions(scored_engine):  # noqa: F811
+    """A Score names its session, by its own id or by one it was merged with;
+    the others of the range are not classified one by one."""
+    execute, insert_span, insert_score = scored_engine
+    for table in ("spans", "model_hub_score"):
+        execute(f"ALTER TABLE {table} ADD COLUMN trace_session_id Nullable(UUID)")
+    execute("ALTER TABLE spans ADD COLUMN _peerdb_is_deleted UInt8 ALIAS is_deleted")
+    for column in ("source_type", "score_source"):
+        execute(f"ALTER TABLE model_hub_score ADD COLUMN {column} String")
+    execute(
+        "CREATE TABLE trace_session_id_remap (old_id UUID, new_id UUID) "
+        "ENGINE = MergeTree ORDER BY old_id"
+    )
+    names = ("one", "old", "new", "sibling", "five", "by-trace", "unscored")
+    ids = {name: trace_id(f"session-{name}") for name in names}
+    for old in ("old", "sibling"):
+        execute(
+            "INSERT INTO trace_session_id_remap VALUES (%(old)s, %(new)s)",
+            {"old": ids[old], "new": ids["new"]},
+        )
+    for name in names:
+        insert_span(
+            id=name,
+            trace_id=trace_id(name),
+            parent_span_id=None,
+            trace_session_id=ids[name],
+        )
+
+    def score(name, rating, source_type="trace_session"):
+        insert_score(
+            id=f"score-{name}",
+            trace_id=None,
+            trace_session_id=ids[name],
+            source_type=source_type,
+            score_source="human",
+            created_at=NOON,
+            value=json.dumps({"rating": rating}),
+        )
+
+    score("one", 1)
+    score("old", 1)
+    score("five", 5)
+    score("by-trace", 1, source_type="trace")
+    found = execute(*session_seed({"answer": ONE_STAR, "source_type": "trace_session"}))
+    # The merged session is found by each of its ids.
+    assert {row["session_id"] for row in found} == {
+        ids[name] for name in ("one", "old", "new", "sibling")
+    }
+
+
+def test_other_session_reads_keep_their_seed():
+    """Scores of traces and spans say nothing about the session's id, a sample
+    is drawn from all sessions, and a read of several projects has no one."""
+    scored = {"answer": ONE_STAR, "source_type": "trace_session"}
+    assert "model_hub_score" in session_seed(scored)[0]
+    assert "model_hub_score" not in session_seed({"answer": ONE_STAR})[0]
+    assert (
+        "model_hub_score"
+        not in session_seed(scored, project_id=None, project_ids=[PROJECT])[0]
     )
 
 

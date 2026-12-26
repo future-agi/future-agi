@@ -36,6 +36,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
     SkillEvidenceWindow,
     boolean_meta_presence_condition,
+    build_annotation_value_predicate,
     build_numeric_filter_predicate,
     is_skill_filter,
     parse_boolean_meta_filter,
@@ -62,6 +63,7 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     resolved_id_expr,
     survivor_map_subquery,
 )
+from tracer.utils.score_filter import SCORE_FILTER_TYPE
 
 _SESSION_FILTER_ANCHOR_SENTINEL = 64
 _SESSION_FILTER_ANCHOR_TIMEOUT_MS = 900
@@ -1296,6 +1298,72 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                     AND ({witness})
               )"""
         return fragment, params
+
+    def _scored_session_gate(
+        self, residual_filters: list[dict[str, Any]] | tuple[dict[str, Any], ...]
+    ) -> tuple[str, dict[str, Any]]:
+        """Narrow the root seed to the sessions a ``score`` filter can match.
+
+        Such a filter on sessions is met by one Score that carries the session's
+        id, so the Score table names every candidate; without the gate the walk
+        classifies every session of the window to find a handful.
+
+        Exactness. The gate is a necessary condition of a match and removes only
+        sessions the classifier would reject. It reads Score rows without FINAL,
+        so a replaced or deleted version admits its session too, and admits every
+        id of a consolidation group that holds a scored one, because a root may
+        carry any of them while the Score carries another. Sampling hashes the
+        resolved id and an organization read has no single project, so both keep
+        the ungated seed.
+        """
+
+        if not self.project_id or self._bounded_sampling_rate is not None:
+            return "", {}
+        fragments: list[str] = []
+        params: dict[str, Any] = {}
+        for item in residual_filters:
+            config = item.get("filter_config") or item.get("filterConfig") or {}
+            kind = config.get("filter_type") or config.get("filterType")
+            value = config.get("filter_value", config.get("filterValue"))
+            if (
+                kind != SCORE_FILTER_TYPE
+                or not isinstance(value, dict)
+                or value.get("source_type") != "trace_session"
+            ):
+                continue
+
+            def bind(prefix: str, bound: Any) -> str:
+                name = f"seed_{prefix}_{len(params) + 1}"
+                params[name] = bound
+                return name
+
+            label = bind("ann_label", item.get("column_id") or item.get("columnId"))
+            predicate = build_annotation_value_predicate(
+                SCORE_FILTER_TYPE,
+                config.get("filter_op") or config.get("filterOp"),
+                value,
+                bind=bind,
+            )
+            scored = (
+                "SELECT s.trace_session_id FROM model_hub_score AS s "
+                "WHERE s.tracer_project_id = toUUID(%(project_id)s) "
+                f"AND s.label_id = toUUID(%({label})s) "
+                f"AND isNotNull(s.trace_session_id) AND {predicate}"
+            )
+            remap = "trace_session_id_remap"
+            fragments.append(f"""
+              AND seed_spans.trace_session_id IN (
+                  {scored}
+                  UNION ALL
+                  SELECT arrayJoin(arrayConcat(groupArray(old_id), [new_id]))
+                  FROM {remap}
+                  WHERE new_id IN (
+                      SELECT new_id FROM {remap}
+                      WHERE old_id IN ({scored}) OR new_id IN ({scored})
+                  )
+                  GROUP BY new_id
+              )""")
+        return "".join(fragments), params
 
     def recommended_filter_query_timeout_ms(self) -> int | None:
         """Use the request's remaining wall time for public session filters.
@@ -2705,6 +2773,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             _plans, slice_start=slice_start, slice_end=slice_end
         )
         params.update(witness_params)
+        scored_fragment, scored_params = self._scored_session_gate(residual)
+        params.update(scored_params)
         datetime_predicate, datetime_params = self.bounded_datetime_exclusion_sql(
             self.filters,
             column="start_time",
@@ -2774,7 +2844,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
               AND seed_spans.start_time < fromUnixTimestamp64Micro(%(filter_slice_end_us)s, 'UTC'){datetime_fragment}
             WHERE (seed_spans.parent_span_id IS NULL OR seed_spans.parent_span_id = '')
               AND isNotNull(seed_spans.trace_session_id)
-              AND seed_spans.trace_session_id != toUUID('{NIL_UUID}'){witness_fragment}{seed_keyset_fragment}
+              AND seed_spans.trace_session_id != toUUID('{NIL_UUID}'){witness_fragment}{scored_fragment}{seed_keyset_fragment}
             GROUP BY seed_spans.trace_session_id
         """
         if self._bounded_sampling_rate is not None:
