@@ -59385,6 +59385,12 @@ export const ModelHubScoresCreateBody = zod.object({
     .enum(["human", "api", "auto", "imported", "end_user"])
     .default(modelHubScoresCreateBodyScoreSourceDefault),
   queue_item_id: zod.guid().optional(),
+  project_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Tracer project the trace / span was opened from. The same id can exist in several projects; when supplied, the score is written to that project's copy.",
+    ),
 });
 
 export const modelHubScoresCreateResponseStatusDefault = true;
