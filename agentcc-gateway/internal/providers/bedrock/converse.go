@@ -527,7 +527,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 	}
 
 	var cr2 converseResponse
-	if err := json.Unmarshal(respBody, &cr2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &cr2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock converse: parsing response: %v", err))
 	}
 

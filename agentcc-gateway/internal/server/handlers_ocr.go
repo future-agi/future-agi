@@ -178,7 +178,7 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 		w.Write(raw)
 		return
 	}
-	json.NewEncoder(w).Encode(rc.OCRResponse)
+	writeAnswer(ctx, w, rc.OCRResponse)
 }
 
 // orgOptedIntoFullContent reports whether the org itself set

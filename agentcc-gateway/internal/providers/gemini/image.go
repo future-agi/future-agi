@@ -177,7 +177,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 		}
 		return p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
-	if err := json.Unmarshal(respBody, out); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, out); err != nil {
 		return models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing image response: %v", err))
 	}
 	return nil

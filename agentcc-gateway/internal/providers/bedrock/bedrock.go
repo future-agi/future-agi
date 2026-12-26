@@ -191,7 +191,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var br2 bedrockResponse
-	if err := json.Unmarshal(respBody, &br2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &br2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock: parsing response: %v", err))
 	}
 

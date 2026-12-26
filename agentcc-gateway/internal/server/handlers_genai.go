@@ -401,19 +401,24 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		}
 		recordServedBy(rc, gp)
 		if statusCode < 400 {
-			applyGenAIUsage(rc, respBody)
-			rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
-			setNativeOutputProjection(rc, "google", respBody)
+			answerInTurn(ctx, respBody, func() {
+				applyGenAIUsage(rc, respBody)
+				rc.GuardrailResponse = assistantText(genaiResponseText(respBody))
+				setNativeOutputProjection(rc, "google", respBody)
+			})
 			// An output check reads the answer the client gets, every
 			// candidate of it, not only its usage.
 			if rc.Flags.AnswerReaders != 0 {
-				if answer, err := geminiprov.AnswerFromNative(respBody); err == nil {
-					giveChecksTheAnswer(rc, answer)
+				var answer *models.ChatCompletionResponse
+				var err error
+				answerInTurn(ctx, respBody, func() { answer, err = geminiprov.AnswerFromNative(respBody) })
+				if err == nil {
+					giveChecksTheAnswer(ctx, rc, answer)
 				} else {
 					markAnswerUnreadable(rc)
 				}
 			} else {
-				completeOutputInspection(rc)
+				inspectOutput(ctx, rc)
 			}
 		}
 		if refusal := validateNativeResponse(ctx, req, rc.Routing.ComputerUse, respBody); refusal != nil {
@@ -453,9 +458,11 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if genaiCarriesError(bytes.TrimSpace(respBody)) {
-		respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
-	}
+	answerInTurn(ctx, respBody, func() {
+		if genaiCarriesError(bytes.TrimSpace(respBody)) {
+			respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
+		}
+	})
 	w.Write(respBody)
 }
 
@@ -956,7 +963,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 		}
 		recordServedBy(rc, provider)
 		rc.Response = canonicalResp
-		completeOutputInspection(rc)
+		inspectOutput(ctx, rc)
 		return nil
 	})
 	// An output check that withheld the answer is refused like a pre-stage
@@ -1030,7 +1037,9 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	}
 	h.recordAccountPoolOutcome(ctx, rc, nil)
 
-	respBody, marshalErr := translator.ResponseFromCanonical(canonicalResp)
+	var respBody []byte
+	var marshalErr error
+	answerInTurn(ctx, nil, func() { respBody, marshalErr = translator.ResponseFromCanonical(canonicalResp) })
 	if marshalErr != nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
 			Status:  http.StatusInternalServerError,

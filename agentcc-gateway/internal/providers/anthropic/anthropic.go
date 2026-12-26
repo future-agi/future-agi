@@ -178,7 +178,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var ar2 anthropicResponse
-	if err := json.Unmarshal(respBody, &ar2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &ar2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("anthropic: parsing response: %v", err))
 	}
 

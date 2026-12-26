@@ -524,7 +524,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var gr2 geminiResponse
-	if err := json.Unmarshal(respBody, &gr2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &gr2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing response: %v", err))
 	}
 

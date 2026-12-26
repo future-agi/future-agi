@@ -163,7 +163,7 @@ func (p *Provider) doSingleEmbed(ctx context.Context, model string, text string,
 	}
 
 	var gemResp geminiEmbedResponse
-	if err := json.Unmarshal(respBody, &gemResp); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &gemResp); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing embed response: %v", err))
 	}
 
@@ -226,7 +226,7 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 	}
 
 	var gemResp geminiBatchEmbedResponse
-	if err := json.Unmarshal(respBody, &gemResp); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &gemResp); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing batch embed response: %v", err))
 	}
 

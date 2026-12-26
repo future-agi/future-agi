@@ -88,7 +88,7 @@ func (a *Adapter) call(ctx context.Context, method, id string, query url.Values,
 		return nil, resp.Header, upstreamError(resp, redacted, method == http.MethodPost)
 	}
 	if out != nil {
-		if e = json.Unmarshal(raw, out); e != nil {
+		if e = answer.Unmarshal(ctx, raw, out); e != nil {
 			return nil, resp.Header, &video.SchemaError{Field: "response", Cause: e}
 		}
 	}

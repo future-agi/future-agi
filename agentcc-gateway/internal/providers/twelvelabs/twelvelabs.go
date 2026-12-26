@@ -184,7 +184,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var ar2 analyzeResponse
-	if err := json.Unmarshal(respBody, &ar2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &ar2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("twelvelabs: parsing analyze response: %v", err))
 	}
 
@@ -380,7 +380,7 @@ func (p *Provider) embedText(ctx context.Context, model, text string) ([]float64
 	}
 
 	var er embedResponse
-	if err := json.Unmarshal(respBody, &er); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &er); err != nil {
 		return nil, 0, false, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("twelvelabs: parsing embed response: %v", err))
 	}
 

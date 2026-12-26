@@ -110,7 +110,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	var gemResp geminiResponse
-	if err := json.Unmarshal(respBody, &gemResp); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &gemResp); err != nil {
 		return nil, "", models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing speech response: %v", err))
 	}
 

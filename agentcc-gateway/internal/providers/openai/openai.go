@@ -387,7 +387,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	}
 
 	var out models.OCRResponse
-	if err := json.Unmarshal(respBody, &out); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &out); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 	return &out, nil
@@ -439,7 +439,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	}
 
 	var result models.CompletionResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 	return &result, nil
@@ -522,7 +522,7 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 	}
 
 	var result models.ChatCompletionResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 
@@ -833,7 +833,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	var result models.ImageResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing image response: %v", err))
 	}
 
@@ -987,7 +987,10 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	var result *models.TranscriptionResponse
+	answer.InTurn(ctx, len(respBody), func() {
+		result, err = models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	})
 	if err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing transcription response: %v", err))
 	}
@@ -1147,7 +1150,10 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	var result *models.TranscriptionResponse
+	answer.InTurn(ctx, len(respBody), func() {
+		result, err = models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	})
 	if err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing translation response: %v", err))
 	}
@@ -1198,7 +1204,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	var result models.EmbeddingResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing embedding response: %v", err))
 	}
 
