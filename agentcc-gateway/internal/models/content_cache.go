@@ -58,6 +58,7 @@ type ParsedMessageContent struct {
 
 	mediaOnce sync.Once // for media, which is read when it is asked for
 	media     []mediaPart
+	others    json.RawMessage // the parts that are none of media
 }
 
 type parsedContentCache struct {

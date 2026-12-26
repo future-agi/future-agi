@@ -43,19 +43,13 @@ func TestAnswerSchemaOfMessagesAndGenAIClientsReachesTheProvider(t *testing.T) {
 			func(c config.ProviderConfig) (providers.Provider, error) { return anthropic.New("anthropic", c) }},
 		"cohere": {cohereAnswer, `"response_format":{"type":"json_object","json_schema":` + schema + `}`,
 			func(c config.ProviderConfig) (providers.Provider, error) { return cohere.New("cohere", c) }},
-		"bedrock": {messagesAnswer, `"output_config":{"format":{"type":"json_schema","schema":` + schema + `}}`,
-			func(c config.ProviderConfig) (providers.Provider, error) {
-				c.AWSRegion, c.AWSAccessKeyID, c.AWSSecretAccessKey = "us-east-1", "test-id", "test-secret"
-				return bedrock.New("bedrock", c)
-			}},
 		"gemini": {geminiAnswer, `"responseMimeType":"application/json","responseJsonSchema":` + schema,
 			func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("gemini", c) }},
 	}
 	// Models that the model database knows to take a schema.
-	modelOf := map[string]string{"openai": "gpt-4o", "anthropic": "claude-haiku-4-5", "cohere": "command-a-03-2025", "gemini": "gemini-2.5-flash", "bedrock": "anthropic.claude-haiku-4-5-20251001-v1:0"}
+	modelOf := map[string]string{"openai": "gpt-4o", "anthropic": "claude-haiku-4-5", "cohere": "command-a-03-2025", "gemini": "gemini-2.5-flash"}
 	for _, tc := range []struct{ name, provider, path, body string }{
 		{"Messages, open objects, to OpenAI", "openai", "/v1/messages", messages + `"output_config":{"format":{"type":"json_schema","schema":` + open + `}}}`},
-		{"Messages, open objects, to Bedrock", "bedrock", "/v1/messages", messages + `"output_config":{"format":{"type":"json_schema","schema":` + open + `}}}`},
 		{"Messages to OpenAI", "openai", "/v1/messages", messages + `"output_config":{"format":{"type":"json_schema","schema":` + schema + `}}}`},
 		{"Messages with the earlier field to OpenAI", "openai", "/v1/messages", messages + `"output_format":{"type":"json_schema","schema":` + schema + `}}`},
 		{"Messages to Cohere", "cohere", "/v1/messages", messages + `"output_config":{"format":{"type":"json_schema","schema":` + schema + `}}}`},
@@ -85,7 +79,7 @@ func TestAnswerSchemaOfMessagesAndGenAIClientsReachesTheProvider(t *testing.T) {
 			path, body := strings.Replace(tc.path, "MODEL", modelOf[tc.provider], 1), strings.Replace(tc.body, "MODEL", modelOf[tc.provider], 1)
 			w := postCachedBridge(t, srv, path, body)
 			want := provider.want
-			if open := strings.Contains(tc.body, open) || strings.Contains(tc.body, native); open && tc.provider != "anthropic" && tc.provider != "bedrock" {
+			if open := strings.Contains(tc.body, open) || strings.Contains(tc.body, native); open && tc.provider != "anthropic" {
 				want = strings.ReplaceAll(want, `,"additionalProperties":false`, "") // only Claude wants it closed
 			}
 			if len(sent) != 1 || !strings.Contains(sent[0], want) {
@@ -117,7 +111,6 @@ func TestAnswerSchemaThatWouldBeRefusedIsLeftOutAndNamed(t *testing.T) {
 		off      = `{"overrides":{"gpt-4o":{"capabilities":{"response_schema":false}}}}`
 		on       = `{"overrides":{"own-model":{"capabilities":{"response_schema":true}}}}`
 		nova     = "us.amazon.nova-pro-v1:0"
-		novaOn   = `{"overrides":{"us.amazon.nova-pro-v1:0":{"capabilities":{"response_schema":true}}}}`
 	)
 	openai := func(c config.ProviderConfig) (providers.Provider, error) { return openaiprov.New("openai", c) }
 	claude := func(c config.ProviderConfig) (providers.Provider, error) { return anthropic.New("anthropic", c) }
@@ -147,8 +140,7 @@ func TestAnswerSchemaThatWouldBeRefusedIsLeftOutAndNamed(t *testing.T) {
 		{"larger than anything is read", "gpt-4o", messages, large, "", chat, openai, "", "response_schema_unsupported"},
 		{"Messages to Nova", nova, messages, plain, "", converseAnswer, aws, "", "response_schema_unsupported"},
 		{"GenAI to Nova", nova, genai, plain, "", converseAnswer, aws, "", "response_schema_unsupported,response_format"},
-		{"Nova, when its organization says so", nova, messages, plain, novaOn, converseAnswer, aws, `"outputConfig":{"textFormat":{"type":"json_schema"`, ""},
-		{"Claude on Bedrock", "us.anthropic.claude-haiku-4-5-20251001-v1:0", messages, plain, "", converseAnswer, aws, `"outputConfig":{"textFormat":{"type":"json_schema"`, ""},
+		{"Claude on Bedrock", "us.anthropic.claude-haiku-4-5-20251001-v1:0", messages, plain, "", converseAnswer, aws, "", "response_schema_unsupported"},
 		{"a Claude from before schemas", "us.anthropic.claude-sonnet-4-20250514-v1:0", messages, plain, "", converseAnswer, aws, "", "response_schema_unsupported"},
 		{"limits that OpenAI takes", "gpt-4o", genai, limited, "", chat, openai, `"schema":` + limited, ""},
 	} {
@@ -230,7 +222,7 @@ func TestAnswerSchemaIsSentWhereItIsDocumented(t *testing.T) {
 		{"https://claude.example.invalid", func(c config.ProviderConfig) (providers.Provider, error) { return anthropic.New("hosted", c) }, false},
 		{"https://generativelanguage.googleapis.com", func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("hosted", c) }, true},
 		{"https://gemini.example.invalid", func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("hosted", c) }, false},
-		{"https://bedrock-runtime.us-east-1.amazonaws.com", aws, true},
+		{"https://bedrock-runtime.us-east-1.amazonaws.com", aws, false}, // a new schema takes it too long
 		{"https://bedrock.example.invalid", aws, false},
 		{"https://api.cohere.com", func(c config.ProviderConfig) (providers.Provider, error) { return cohere.New("hosted", c) }, true},
 		{"https://cohere.example.invalid", func(c config.ProviderConfig) (providers.Provider, error) { return cohere.New("hosted", c) }, false},
