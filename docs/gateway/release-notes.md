@@ -419,7 +419,7 @@ keep all logs, do nothing or clear the field.
 
 - A budget for the tag `season:winter` counts a request that sends it in the header
   `x-agentcc-tags: season:winter`, in its metadata (`x-agentcc-metadata:
-  {"season": "winter"}`, or `metadata` in the body), or with a gateway key that has
+{"season": "winter"}`, or `metadata` in the body), or with a gateway key that has
   the metadata `tag:season` = `winter`. Before, it counted only a metadata entry named
   `tag:season`, which no guide described, so such a budget stayed at zero and blocked
   nothing. A request that carries the tag in several ways counts once.
@@ -1770,6 +1770,24 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 **Who notices:** callers that send many large requests at the same time: some
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
+
+### Large answers of MCP tools and A2A agents take turns too
+
+- Large answers of MCP tools and A2A agents take turns too, as large answers of providers
+  do (see the next section). Small answers do not wait.
+- The gateway holds no turn while it waits for a tool, an agent or the caller. It refuses
+  no answer because of a turn.
+- The lease of a stored task is renewed until its text is made.
+
+**Who notices:** callers that get many large answers at the same moment can wait longer for
+some of them. **What to do:** nothing.
+
+Proof: `TestTheStepsOfALargeToolAnswer`, `TestLargeToolAnswersWaitForTheirTurn`,
+`TestNoPlaceIsHeldWhileAToolCallWaits`,
+`TestAToolAnswerIsChargedWhenItsCallerLeavesTheLine`,
+`TestASmallToolAnswerPassesALargeOneThatWaits`,
+`TestATaskThatRunsOnTakesTheTurnsOfItsRequest`,
+`TestTheResultInARecordAndATraceTakesTurns`, `TestALeaseIsRenewedWhileItsTaskWaits`.
 
 ### Large answers take turns
 
