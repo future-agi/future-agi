@@ -1494,7 +1494,7 @@ def _build_agent_graph_pg(project_id, filters, builder):
     }
 
 
-def _backfill_span_call_times(processed_log: dict, row: dict) -> None:
+def _backfill_span_call_times(processed_log: Any, row: Mapping[str, Any]) -> None:
     """Collector-routed calls carry no raw_log (OTLP); the root span's
     start/end times are the call start and duration."""
     if not processed_log.get("started_at"):
