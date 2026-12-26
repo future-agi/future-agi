@@ -117,6 +117,9 @@ func TestACallWithPartsOfItsOwnIsOneCall(t *testing.T) {
 	shell := func(event string, commands ...string) string {
 		return responsesItem(event, 0, shellItem("s", "", commands...))
 	}
+	shellHere := func(event string, commands ...string) string {
+		return responsesItem(event, 0, shellItem("s", `,"environment":{"type":"local"}`, commands...))
+	}
 	exec := func(event, command string) string {
 		return responsesItem(event, 0, `{"type":"local_shell_call","id":"l","call_id":"c","action":{"type":"exec","command":`+command+`}}`)
 	}
@@ -153,6 +156,12 @@ func TestACallWithPartsOfItsOwnIsOneCall(t *testing.T) {
 		"beside the provider's":                           {askStream(responsesItem("added", 1, shellItem("t", inAContainer)), shell("added"), shellParts(1, 0, "pwd"), shellEvent("delta", 0, 0, "ls -a")), []string{ls}},
 		"the provider's with its id":                      {askStream(shell("added"), responsesItem("added", 1, shellItem("s", inAContainer)), shellParts(1, 0, "pwd"), shellEvent("delta", 0, 0, "ls -a")), []string{ls}},
 		"at another place, with the id of the provider's": {askStream(responsesItem("added", 1, shellItem("t", inAContainer)), `{"type":"response.shell_call_command.delta","item_id":"t","output_index":0,"command_index":0,"delta":"pwd"}`), []string{" pwd"}},
+		"local with its command, done as the provider's":  {askStream(shellHere("added", "ls -a"), responsesItem("done", 0, shellItem("s", inAContainer, "ls -a"))), []string{ls}},
+		"local, in parts, done as the provider's":         {askStream(shellHere("added"), shellParts(0, 0, "ls", " -a"), responsesItem("done", 0, shellItem("s", inAContainer, "ls -a"))), []string{ls}},
+		"local, and the provider's at its place":          {askStream(shellHere("added"), shellParts(0, 0, "ls -a"), responsesItem("added", 0, shellItem("s", inAContainer))), []string{ls}},
+		"parts with the id alone":                         {askStream(shell("added"), responsesItem("added", 1, shellItem("s", inAContainer)), `{"type":"response.shell_call_command.delta","item_id":"s","command_index":0,"delta":"ls -a"}`), []string{ls}},
+		"an index that is a text":                         {askStream(shell("added"), `{"type":"response.shell_call_command.delta","output_index":0,"command_index":"1","delta":"pwd"}`, shellEvent("delta", 0, 0, "ls -a")), []string{both}},
+		"a part after its end":                            {askStream(shell("added"), shellParts(0, 0, "ls -a"), shellEvent("delta", 0, 0, "pwd")), []string{ls, `shell {"commands":["pwd"],"timeout_ms":null}`}},
 		"arguments at the place of the provider's":        {askStream(first, responsesItem("added", 0, shellItem("i0", inAContainer)), responsesPart(0, "{}")), []string{"a {}", " {}"}},
 		"all arguments at the place of the provider's":    {askStream(first, responsesItem("added", 0, shellItem("i0", inAContainer)), whole), []string{"a {}", " {}"}},
 		"arguments for a shell":                           {askStream(first, shell("added", "ls -a"), responsesPart(0, "{}")), []string{"a {}", " {}", ls}},
@@ -194,6 +203,15 @@ func TestCallsThatWaitAreBounded(t *testing.T) {
 		"parts":    func(int) string { return patchEvent("delta", strings.Repeat("x", part)) },
 		"commands": func(i int) string { return shellEvent("delta", 1, i, strings.Repeat("x", part)) },
 		"calls":    func(i int) string { return responsesItem("added", i+2, patchItem(strings.Repeat("x", part))) },
+		"ids of calls": func(i int) string {
+			return responsesItem("added", i+2, fmt.Sprintf(`{"type":"shell_call","id":"%d%s","call_id":"c","action":{"commands":[]}}`, i, strings.Repeat("x", part)))
+		},
+		"ids of shells": func(i int) string {
+			return responsesItem("added", i+2, shellItem(fmt.Sprint(i, strings.Repeat("x", part)), inAContainer))
+		},
+		"ids of functions": func(i int) string {
+			return responsesItem("done", i+2, fmt.Sprintf(`{"type":"function_call","id":"%d%s","call_id":"c%d","name":"a","arguments":"{}"}`, i, strings.Repeat("x", part), i))
+		},
 		"shells of others": func(i int) string {
 			return many(part/askOverhead, func(j int) string { return responsesItem("added", 2+i<<20+j, shellItem("s", inAContainer)) })
 		},
@@ -211,5 +229,29 @@ func TestCallsThatWaitAreBounded(t *testing.T) {
 		if read != maxStreamCaptureBytes/part {
 			t.Errorf("%s: %d MiB were read", name, read)
 		}
+	}
+}
+
+// They count as calls too: a capture that is not of a held answer takes few.
+func TestCallsThatWaitCountAsCalls(t *testing.T) {
+	for calls, whole := range map[int]bool{maxStreamCaptureTools: true, maxStreamCaptureTools + 1: false} {
+		for held, want := range map[bool]bool{false: whole, true: true} {
+			a := newSSEAnswer(true, newResponsesEvents)
+			if held {
+				a.holdAll()
+			}
+			readStream(a, many(calls, func(i int) string { return responsesItem("added", i, shellItem(fmt.Sprint(i), "")) }))
+			if a.complete() != want {
+				t.Errorf("%d calls, held %t: complete %t", calls, held, a.complete())
+			}
+		}
+	}
+	// One that is done waits no more.
+	a := newSSEAnswer(true, newResponsesEvents)
+	readStream(a, many(2*(maxStreamCaptureTools-1), func(i int) string {
+		return responsesItem([]string{"added", "done"}[i%2], i/2, shellItem(fmt.Sprint(i/2), ""))
+	}))
+	if !a.complete() {
+		t.Error("calls that are done count twice")
 	}
 }
