@@ -308,7 +308,7 @@ def test_an_org_with_a_server_id_over_64_chars_migrates_cleanly():
     assert "auth" not in _mcp(org)["servers"][long_id]
     assert "credential" not in _mcp(org)["servers"][long_id]
     assert _run("--check", org=str(org.pk))[0]
-    assert _run("--remove-kept", "--apply", org=str(org.pk))[0]
+    assert _run("--remove-kept", "--apply", before=None, org=str(org.pk))[0]
     assert not AgentccMCPCredential.objects.filter(
         organization=org, status="revoked"
     ).exists()
