@@ -158,6 +158,13 @@ class GatewayConfigProviderSerializer(serializers.Serializer):
     default_timeout = serializers.IntegerField(allow_null=True)
     max_concurrent = serializers.IntegerField(allow_null=True)
     conn_pool_size = serializers.IntegerField(allow_null=True)
+    pass_unknown_options = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Every field of a picture, speech or transcription request goes to this "
+            "provider as it came. Left out when this is off."
+        ),
+    )
     has_api_key = serializers.BooleanField(required=False)
     key_hint = GatewayConfigProviderKeyHintSerializer(required=False, allow_null=True)
 
