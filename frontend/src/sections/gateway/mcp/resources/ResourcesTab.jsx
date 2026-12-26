@@ -23,6 +23,8 @@ import useCardLayout from "../../components/useCardLayout";
 import { useMCPResources, useReadMCPResource } from "../hooks/useMCPConfig";
 import { emptyListText } from "../utils";
 import RuntimeNotice from "../runtimeNotice";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
+import AdminReadsOnly from "../components/AdminReadsOnly";
 
 const ROW_HEIGHT = 40;
 
@@ -42,6 +44,7 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
     enabled: !runtimeOff,
   });
   const readResource = useReadMCPResource();
+  const { canEdit: canRead } = useGatewayAdmin();
   const cards = useCardLayout();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(null);
@@ -50,12 +53,12 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
     (resource) => {
       setOpen(resource);
       readResource.reset();
-      if (resource?.uri && gatewayId && !runtimeOff) {
+      if (resource?.uri && gatewayId && !runtimeOff && canRead) {
         // Two servers can list the same URI; `ref` names this one.
         readResource.mutate({ gatewayId, uri: resource.ref || resource.uri });
       }
     },
-    [gatewayId, readResource, runtimeOff],
+    [gatewayId, readResource, runtimeOff, canRead],
   );
 
   const handleClose = useCallback(() => {
@@ -234,7 +237,9 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
               <Button
                 size="small"
                 variant="outlined"
-                disabled={runtimeOff || readResource.isPending || !gatewayId}
+                disabled={
+                  runtimeOff || !canRead || readResource.isPending || !gatewayId
+                }
                 onClick={() =>
                   readResource.mutate({
                     gatewayId,
@@ -245,6 +250,7 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
                 {readResource.isPending ? "Reading…" : "Read resource"}
               </Button>
             </Box>
+            {!canRead && <AdminReadsOnly />}
             {runtimeOff && (
               <Alert severity="info">
                 Reading resource contents requires a connected MCP runtime.

@@ -3688,6 +3688,40 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             request, "tools", lambda client, org_id: client.mcp_tools(org_id, vs=vs)
         )
 
+    def _mcp_gateway_failed(self, e, org, kind):
+        """The answer when the gateway did not serve the organization's ``kind``. The
+        error's own text can hold the gateway's internal address, so it stays out."""
+        if e.status_code == 404:
+            if e.error_code == "org_not_found":
+                return self._gm.custom_error_response(
+                    404,
+                    "The gateway serves no MCP server of this organization.",
+                    code="org_not_found",
+                )
+            if e.error_code == "virtual_server_not_found":
+                return self._gm.custom_error_response(
+                    404,
+                    "Virtual server not found.",
+                    code="virtual_server_not_found",
+                )
+            return self._gm.custom_error_response(
+                404,
+                "Gateway MCP is disabled.",
+                code="gateway_mcp_disabled",
+            )
+        logger.warning(
+            f"mcp_{kind}_gateway_unavailable",
+            org_id=str(org.id),
+            status_code=e.status_code,
+            error_code=e.error_code,
+        )
+        status_code = 503 if e.status_code is None or e.status_code >= 500 else 502
+        return self._gm.custom_error_response(
+            status_code,
+            f"Gateway MCP {kind} are currently unavailable.",
+            code=e.error_code,
+        )
+
     def _mcp_list(self, request, kind, fetch):
         """What the organization's own MCP servers list: ``kind`` is tools,
         resources or prompts. ``fetch`` asks the gateway for one organization,
@@ -3711,32 +3745,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         try:
             payload = fetch(get_gateway_client(), str(org.id))
         except GatewayClientError as e:
-            if e.status_code == 404:
-                if e.error_code == "org_not_found":
-                    return self._gm.success_response([])
-                if e.error_code == "virtual_server_not_found":
-                    return self._gm.custom_error_response(
-                        404,
-                        "Virtual server not found.",
-                        code="virtual_server_not_found",
-                    )
-                return self._gm.custom_error_response(
-                    404,
-                    "Gateway MCP is disabled.",
-                    code="gateway_mcp_disabled",
-                )
-            logger.warning(
-                f"mcp_{kind}_gateway_unavailable",
-                org_id=str(org.id),
-                status_code=e.status_code,
-                error_code=e.error_code,
-            )
-            status_code = 503 if e.status_code is None or e.status_code >= 500 else 502
-            return self._gm.custom_error_response(
-                status_code,
-                f"Gateway MCP {kind} are currently unavailable.",
-                code=e.error_code,
-            )
+            if e.status_code == 404 and e.error_code == "org_not_found":
+                return self._gm.success_response([])
+            return self._mcp_gateway_failed(e, org, kind)
 
         if isinstance(payload, dict):
             items = payload.get(kind) or []
@@ -4077,9 +4088,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result = client.mcp_read_resource(org.id, uri)
             return self._gm.success_response(mcp_admin.with_access_refusal(result))
         except GatewayClientError as e:
-            return self._gm.bad_request(
-                str(e) or "Failed to read MCP resource from gateway."
-            )
+            return self._mcp_gateway_failed(e, org, "resources")
         except Exception as e:  # noqa: BLE001 - action boundary
             return self._failed("read_mcp_resource_error", e)
 
@@ -4110,9 +4119,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result = client.mcp_get_prompt(org.id, name, arguments)
             return self._gm.success_response(mcp_admin.with_access_refusal(result))
         except GatewayClientError as e:
-            return self._gm.bad_request(
-                str(e) or "Failed to render MCP prompt from gateway."
-            )
+            return self._mcp_gateway_failed(e, org, "prompts")
         except Exception as e:  # noqa: BLE001 - action boundary
             return self._failed("get_mcp_prompt_error", e)
 
