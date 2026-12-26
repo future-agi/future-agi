@@ -7,6 +7,32 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The tool search finds the tools that a key can call
+
+- `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can
+  call a tool of the catalogue only when its organization has connected the app, and the
+  tools of the organization's own servers were missing.
+- The tools that the MCP endpoint offers the key come first now, in the search those that
+  share a word with the question. Access rules, the key's tool lists and reviews count as
+  on that endpoint.
+- Each entry has `callable`: whether the key can call it on the MCP endpoint by its
+  `full_name`. `own_tool_count` is how many such tools there are. `own_tools_unknown` is
+  there when they could not be read.
+- `total_matched` is the number to page `GET /v1/tools` by. `tool_count` and `totalTools`
+  count the catalogue alone.
+- `connector` also takes the ID of a server of the organization.
+- `POST /v1/tools/execute` still runs nothing. For a tool of the organization it says where
+  to call it.
+
+Proof: `TestTheCallersOwnToolsAreFoundFirst`, `TestTheCatalogIsStillSearched`,
+`TestOwnToolsKeepToTheFiltersOfASearch`, `TestAListHasTheCallersOwnToolsFirst`,
+`TestOfferedToolsAreThoseOfTheMCPEndpoint`, `TestASearchWithoutAMatchIsAnEmptyList`,
+`TestToolsRoutesHaveTheOrganizationsOwnTools`.
+
+**Who notices:** agents and programs that search for a tool there. A search still answers
+with at most `top_k` tools, so entries of the catalogue that no key can call may give way.
+**What to do:** nothing. To see only what a key can call, keep the entries with `callable`.
+
 ### A call on credits that ended before it was settled is charged later
 
 - A call on credits that ended before it was settled is charged later, once. When the

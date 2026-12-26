@@ -93,8 +93,8 @@ describe("ScoreAnalyticsView", () => {
     renderView();
     expect(hook.calls[hook.calls.length - 1].projectId).toBe("p1");
     expect(lastParams().label_id).toBe("a");
-    expect(lastParams().start_date).toMatch(/Z$/);
-    expect(lastParams().end_date).toMatch(/Z$/);
+    expect(lastParams().start_date).toMatch(/(Z|[+-]\d{2}:\d{2})$/);
+    expect(lastParams().end_date).toMatch(/(Z|[+-]\d{2}:\d{2})$/);
     expect(lastParams().compare_label_id).toBeUndefined();
     expect(screen.getByTestId("bar-chart")).toBeInTheDocument();
     expect(screen.getByTestId("line-chart")).toBeInTheDocument();
@@ -131,10 +131,16 @@ describe("ScoreAnalyticsView", () => {
   it("sends a picked date range", () => {
     renderView();
     fireEvent.click(screen.getByRole("button", { name: "Pick range" }));
-    expect(lastParams().start_date).toBe(
+    expect(lastParams().start_date).toMatch(
+      /^2026-10-01T00:00:00\.000[+-]\d{2}:\d{2}$/,
+    );
+    expect(lastParams().end_date).toMatch(
+      /^2026-10-08T00:00:00\.000[+-]\d{2}:\d{2}$/,
+    );
+    expect(new Date(lastParams().start_date).toISOString()).toBe(
       new Date(2026, 9, 1, 0, 0, 0).toISOString(),
     );
-    expect(lastParams().end_date).toBe(
+    expect(new Date(lastParams().end_date).toISOString()).toBe(
       new Date(2026, 9, 8, 0, 0, 0).toISOString(),
     );
   });
