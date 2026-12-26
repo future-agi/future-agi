@@ -79,7 +79,7 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from evaluations.constants import AGENT_EVALUATOR_TYPE_ID, FUTUREAGI_EVAL_TYPES
-from evaluations.usage_step import scheduled_activity
+from evaluations.usage_step import activity_event_id, scheduled_activity
 from model_hub.constants import (
     CREATE_KB_SDK_CODE,
     MAX_KB_SIZE,
@@ -8009,6 +8009,9 @@ class DatatypeConverter:
                 ),
                 org_id=getattr(cell.dataset, "organization_id", None)
                 or self._resolve_organization_id(),
+                usage_event_id=activity_event_id(
+                    scheduled_activity(), "audio_conversion", getattr(cell, "id", None)
+                ),
             )
             return audio_url, {}
         except Exception as e:
