@@ -55,6 +55,7 @@ from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
 )
 from tracer.services.clickhouse.query_builders.filters import (
+    build_message_filter_predicate,
     build_numeric_filter_predicate,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
@@ -3265,48 +3266,32 @@ def _session_having_clause(
         # span attributes silently changes membership and usually returns an
         # empty graph.
         if message_column is not None:
-            if filter_op in ("is_null", "is_not_null"):
-                clauses.append(
-                    f"({message_column} IS NULL OR {message_column} = '')"
-                    if filter_op == "is_null"
-                    else (f"({message_column} IS NOT NULL AND {message_column} != '')")
+            if filter_op not in ("is_null", "is_not_null"):
+                from tracer.services.clickhouse.v2 import trajectory_sql
+                from tracer.services.clickhouse.v2.trajectory_hydration import (
+                    TrajectoryHydrationUnavailable,
                 )
-                continue
-            from tracer.services.clickhouse.v2 import trajectory_sql
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryHydrationUnavailable,
-            )
 
-            # argMin/argMax of a root's stored input is a preview on a
-            # compacted side; no logical rewrite yet, so refuse while READY
-            # in a project scope that holds compacted rows.
-            if trajectory_sql.require_logical_reads_for(
-                params.get("project_id"), state
-            ):
-                raise TrajectoryHydrationUnavailable(
-                    "logical_session_message_unsupported"
-                )
-            text_operator = {
-                "equals": "=",
-                "not_equals": "!=",
-                "contains": "ILIKE",
-                "not_contains": "NOT ILIKE",
-                "starts_with": "ILIKE",
-                "ends_with": "ILIKE",
-            }.get(str(filter_op or ""))
-            if text_operator is None:
-                clauses.append("0 = 1")
-                continue
-            counter += 1
-            param_name = f"session_having_{counter}"
-            if filter_op in ("contains", "not_contains"):
-                filter_value = f"%{filter_value}%"
-            elif filter_op == "starts_with":
-                filter_value = f"{filter_value}%"
-            elif filter_op == "ends_with":
-                filter_value = f"%{filter_value}"
-            params[param_name] = filter_value
-            clauses.append(f"{message_column} {text_operator} %({param_name})s")
+                # argMin/argMax of a root's stored input is a preview on a
+                # compacted side; no logical rewrite yet, so refuse while READY
+                # in a project scope that holds compacted rows.
+                if trajectory_sql.require_logical_reads_for(
+                    params.get("project_id"), state
+                ):
+                    raise TrajectoryHydrationUnavailable(
+                        "logical_session_message_unsupported"
+                    )
+            param_name = f"session_having_{counter + 1}"
+            clause = build_message_filter_predicate(
+                message_column,
+                filter_op,
+                filter_value,
+                param_prefix=param_name,
+                params=params,
+            )
+            clauses.append(clause)
+            if f"%({param_name})s" in clause:
+                counter += 1
             continue
 
         counter += 1
