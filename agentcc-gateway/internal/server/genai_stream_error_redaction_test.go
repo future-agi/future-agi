@@ -78,8 +78,8 @@ type keyedGenAINativeProvider struct {
 	midStream bool
 }
 
-func (p keyedGenAINativeProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return nil, 0, p.err
+func (p keyedGenAINativeProvider) GenerateContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, 0, nil, p.err
 }
 func (p keyedGenAINativeProvider) StreamGenerateContent(context.Context, string, []byte, map[string]string) (io.ReadCloser, int, error) {
 	if !p.midStream {
@@ -90,11 +90,11 @@ func (p keyedGenAINativeProvider) StreamGenerateContent(context.Context, string,
 		err:   p.err,
 	}, http.StatusOK, nil
 }
-func (p keyedGenAINativeProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return nil, 0, p.err
+func (p keyedGenAINativeProvider) GenAICountTokens(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, 0, nil, p.err
 }
-func (p keyedGenAINativeProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, error) {
-	return nil, 0, p.err
+func (p keyedGenAINativeProvider) EmbedContent(context.Context, string, []byte, map[string]string) ([]byte, int, http.Header, error) {
+	return nil, 0, nil, p.err
 }
 
 // newGenAIStreamFailureServer is a gateway with no auth whose translated

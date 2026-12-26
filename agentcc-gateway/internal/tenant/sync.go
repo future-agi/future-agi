@@ -34,6 +34,10 @@ const (
 	// orgSyncPageRetries is how many times a page that failed in passing
 	// (passingError) is asked for again before the load fails.
 	orgSyncPageRetries = 3
+	// usageStateHeader carries the mark that the control plane keeps in the
+	// Redis it writes usage pauses to (futureagi agentcc/services/usage_state.py).
+	// An older one, or one that counts no usage, does not send it.
+	usageStateHeader = "X-Agentcc-Usage-State-Mark"
 )
 
 // Variables so tests can shorten them.
@@ -69,6 +73,8 @@ type orgConfigPage struct {
 	Result        map[string]json.RawMessage `json:"result"`
 	UnbuiltOrgIDs []string                   `json:"unbuilt_org_ids"`
 	NextAfterID   string                     `json:"next_after_id"`
+
+	usageState string // usageStateHeader
 }
 
 // passingError is a failure of one page that may be gone at the next try: no
@@ -127,6 +133,7 @@ func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID strin
 	if page.Result == nil {
 		return nil, 0, fmt.Errorf("sync response has no result")
 	}
+	page.usageState = resp.Header.Get(usageStateHeader)
 	return &page, len(body), nil
 }
 
@@ -192,6 +199,7 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		totalBytes  int
 		pages       int
 		afterID     string
+		usageState  string
 	)
 	for {
 		if pages >= maxOrgSyncPages {
@@ -203,6 +211,9 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		}
 		pages++
 		totalBytes += size
+		if pages == 1 {
+			usageState = page.usageState
+		}
 		// The load fails as a whole. Applied without the pages after this one,
 		// it would drop their orgs.
 		if totalBytes > store.syncMaxBytes {
@@ -246,6 +257,9 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 	}
 	store.SuspendUnbuilt(unbuilt, configs, fetchedAt)
 	store.orgConfigsLoaded.Store(true)
+	if store.onUsageState != nil {
+		store.onUsageState(ctx, usageState)
+	}
 	if parseErrors == 0 && len(unbuilt) == 0 {
 		store.initialSyncComplete.Store(true)
 	}

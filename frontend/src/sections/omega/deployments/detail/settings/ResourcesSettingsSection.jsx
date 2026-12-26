@@ -574,6 +574,19 @@ RunLimitsAndLogRetentionCard.propTypes = {
   onUpdated: PropTypes.func,
 };
 
+/** What the state of the limit means for the app. "ok" and "none" need no words. */
+const SPEND_STATE_WORDS = {
+  near: "This app has used 80% or more of its monthly model spend limit. New starts get only what is left.",
+  reached:
+    "The monthly model spend limit is reached. A new start of the app gets no model access until next month (UTC) or until the limit is raised.",
+  unavailable:
+    "This month's model spend could not be read. Until it can be read, a new start of the app gets no model access.",
+};
+
+/** Access to models is given only when the app starts, so room under the limit alone does not bring it back. */
+const NO_MODEL_ACCESS =
+  "The running app has no model access: this limit left it without when it started, or it has used up what it was given. When there is room under the limit, restart the app to give it model access again.";
+
 function ModelSpendLimitCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   const [view, setView] = useState(null);
@@ -676,6 +689,21 @@ function ModelSpendLimitCard({ deployment, canManage }) {
                 </Typography>
               ) : null}
             </Box>
+          ) : null}
+          {SPEND_STATE_WORDS[view.state] ? (
+            <Typography typography="s3" color="text.secondary">
+              {SPEND_STATE_WORDS[view.state]}
+            </Typography>
+          ) : null}
+          {view.restartNeeded ? (
+            <Typography
+              typography="s2"
+              color="error.main"
+              role="status"
+              data-testid="model-spend-limit-restart"
+            >
+              {NO_MODEL_ACCESS}
+            </Typography>
           ) : null}
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
             <TextField

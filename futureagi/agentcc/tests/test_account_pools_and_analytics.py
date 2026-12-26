@@ -219,6 +219,35 @@ def test_patch_and_delete_sync_persisted_record():
     )
 
 
+@pytest.mark.parametrize(
+    ("disconnected_here", "answer"),
+    [(1, (200, {"id": "acc_lost", "status": "deleted"})), (0, (404, {"error": "x"}))],
+)
+def test_disconnect_of_an_account_the_gateway_lost_answers_what_was_done(
+    disconnected_here, answer
+):
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (404, {"error": "x"})
+    req = factory.delete("/agentcc/account-pools/acc_lost")
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            "agentcc.views.account_pools._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(
+            "agentcc.views.account_pools.gateway_client.get_gateway_client",
+            return_value=gw,
+        ),
+        patch(
+            "agentcc.views.account_pools.soft_delete_persisted_account",
+            return_value=disconnected_here,
+        ),
+    ):
+        resp = AccountPoolsDetailView.as_view()(req, account_id="acc_lost")
+    assert (resp.status_code, resp.data) == answer
+
+
 def test_persistence_encrypt_decrypt_roundtrip():
     blob = _encrypt_payload({"access_token": "tok_secret_123"})
     assert b"tok_secret_123" not in blob

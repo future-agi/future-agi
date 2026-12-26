@@ -178,10 +178,19 @@ func (v *callView) refusal(cc *CallContext, e vserver.Entry) string {
 // Every other rule still applies to it. tools/list keeps refusal, so what
 // any principal lists is unchanged.
 func (v *callView) callRefusal(cc *CallContext, e vserver.Entry) string {
-	if v.denyAll == ruleAccessDefault && !v.denyAllStored && cc.Principal.Kind == PrincipalAdmin {
-		return v.ruleRefusal(cc, e)
+	if rule := v.deniesAll(cc); rule != "" {
+		return rule
 	}
-	return v.refusal(cc, e)
+	return v.ruleRefusal(cc, e)
+}
+
+// deniesAll is the view's deny-all for one call, or "" (callRefusal says what
+// the admin playground is let past).
+func (v *callView) deniesAll(cc *CallContext) string {
+	if v.denyAll == ruleAccessDefault && !v.denyAllStored && cc.Principal.Kind == PrincipalAdmin {
+		return ""
+	}
+	return v.denyAll
 }
 
 // ruleRefusal is refusal past the view's deny-all: the access rules, the
@@ -208,9 +217,10 @@ func (v *callView) ruleRefusal(cc *CallContext, e vserver.Entry) string {
 // for an account member), the deny side also by the exposed name. The key's
 // MCP lists, the x-agentcc-mcp-allow-tools header and a callback token's
 // allowed_tools name tools only, so they leave prompts and resources alone.
+// The admin playground is let past a default nobody stored, as for a tool.
 func (v *callView) itemRefusal(cc *CallContext, m vserver.Member, name, exposed string) string {
-	if v.denyAll != "" {
-		return v.denyAll
+	if rule := v.deniesAll(cc); rule != "" {
+		return rule
 	}
 	stable := vserver.Tool{Member: m, Name: name}.Names()
 	return vserver.DeniedByRules(v.vs.Access.Rules, principalOf(cc), stable, append(append([]string(nil), stable...), exposed))
@@ -344,14 +354,23 @@ func authorizeResource(s *Server, cc *CallContext) *Denial {
 	}
 	if v := callViewOf(cc); v != nil {
 		m, res, ok := v.resource(uri)
-		if !ok || v.itemRefusal(cc, m, res.URI, uri) != "" {
+		rule := ""
+		if item := cc.legacy.listed; item != nil {
+			if m, res, ok = v.listedResource(cc, item); !ok {
+				rule = v.leftOut(item, nil)
+			}
+		}
+		if ok {
+			rule = v.itemRefusal(cc, m, res.URI, resourceName(m.Key(), res.URI))
+		}
+		if !ok || rule != "" {
 			if rest, scheme := strings.CutPrefix(uri, resourceScheme); !ok && scheme {
 				key, item, _ := strings.Cut(rest, "/")
 				if d := v.personalRefusal(cc, key, func(m vserver.Member) string { return v.itemRefusal(cc, m, item, uri) }); d != nil {
 					return d
 				}
 			}
-			return resourceNotFound(cc, uri)
+			return withAdminRule(cc, resourceNotFound(cc, uri), rule)
 		}
 		cc.legacy.resource = &RegisteredResource{Server: m.Server, Resource: res}
 		cc.legacy.resourceURI = res.URI // the upstream reads its own URI
@@ -381,6 +400,16 @@ func resourceNotFound(cc *CallContext, uri string) *Denial {
 	return &Denial{Type: models.ErrTypeNotFound, Code: "resource_not_found", Message: "Resource not found", RPCCode: code, Data: data}
 }
 
+// withAdminRule names the access rule behind a "not found" to the admin
+// playground, which may know that the item is there. Any other caller gets the
+// same answer for an item that is hidden from it and for one that is not there.
+func withAdminRule(cc *CallContext, d *Denial, rule string) *Denial {
+	if rule != "" && cc.Principal.Kind == PrincipalAdmin {
+		d.Metadata = map[string]any{"rule": rule}
+	}
+	return d
+}
+
 // authorizePrompt resolves the prompt a prompts/get names: through the
 // virtual server (-32602 "Unknown prompt" when it is not there or an access
 // rule refuses it, so the two answer alike), else today's registry lookup.
@@ -390,13 +419,23 @@ func authorizePrompt(s *Server, cc *CallContext) *Denial {
 	name := cc.legacy.promptName
 	if v := callViewOf(cc); v != nil {
 		e, ok := v.prompts.Lookup(name)
-		if !ok || v.itemRefusal(cc, e.Member, e.Name, e.Exposed) != "" {
+		rule := ""
+		if item := cc.legacy.listed; item != nil {
+			if e, ok = v.listedPrompt(cc, item); !ok {
+				rule = v.leftOut(item, v.prompts.Rejected)
+			}
+		}
+		if ok {
+			rule = v.itemRefusal(cc, e.Member, e.Name, e.Exposed)
+		}
+		if !ok || rule != "" {
 			if key, prompt, prefixed := strings.Cut(name, vserver.Separator); !ok && prefixed {
 				if d := v.personalRefusal(cc, key, func(m vserver.Member) string { return v.itemRefusal(cc, m, prompt, name) }); d != nil {
 					return d
 				}
 			}
-			return &Denial{Type: models.ErrTypeInvalidRequest, Code: "prompt_not_found", Message: "Unknown prompt: " + name, RPCCode: ErrCodeInvalidParams}
+			d := &Denial{Type: models.ErrTypeInvalidRequest, Code: "prompt_not_found", Message: "Unknown prompt: " + name, RPCCode: ErrCodeInvalidParams}
+			return withAdminRule(cc, d, rule)
 		}
 		// The upstream hook strips server<separator> to get the upstream name.
 		cc.legacy.prompt = &RegisteredPrompt{Server: e.Member.Server, Prompt: Prompt{Name: e.Member.Server + s.registry.Separator() + e.Name}}

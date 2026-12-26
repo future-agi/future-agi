@@ -2,7 +2,15 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import PageHeader from "src/components/page-header";
 import PropTypes from "prop-types";
-import { Box, Button, Typography, Chip, Stack, Divider } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Typography,
+  Chip,
+  Stack,
+  Divider,
+} from "@mui/material";
 import Section from "src/components/section";
 import { useCapabilities } from "src/hooks/useCapabilities";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -71,6 +79,73 @@ const BAND_LABELS = {
   business: "Business",
   enterprise: "Enterprise",
   enterprise_plus: "Enterprise+",
+};
+
+// What a state that needs somebody's hand means here, and what helps.
+function stateNotice(state, expires, graceEnds) {
+  const ended = expires ? `ended on ${expires}` : "has ended";
+  switch (state) {
+    case "grace":
+      return {
+        severity: "warning",
+        text: `This license ${ended}. Its features stay on until ${graceEnds || "the grace period ends"}.`,
+      };
+    case "expired":
+      return {
+        severity: "error",
+        text: `This license ${ended}. Its features are switched off.`,
+      };
+    case "trial_expired":
+      return {
+        severity: "error",
+        text: `This trial ${ended}. Its features are switched off.`,
+      };
+    case "invalid":
+      return {
+        severity: "error",
+        text: "The license key on this deployment can't be used, so no license features are on. Check that EE_LICENSE_KEY is the whole key we sent you, then restart this deployment.",
+      };
+    default:
+      return null;
+  }
+}
+
+// A feature that is not on is either not part of the license or switched off
+// for another reason: the license ended, or this server cannot run it.
+const NOT_IN_LICENSE = "LICENSE_FEATURE_MISSING";
+
+function FeatureGroup({ title, entries, color }) {
+  if (entries.length === 0) return null;
+  return (
+    <Box mt={3}>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        fontWeight={600}
+        display="block"
+        mb={1}
+      >
+        {title}
+      </Typography>
+      <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+        {entries.map(([key, feat]) => (
+          <Chip
+            key={key}
+            label={feat.display_name || key.replace(/_/g, " ")}
+            size="small"
+            variant="outlined"
+            color={color}
+          />
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+
+FeatureGroup.propTypes = {
+  title: PropTypes.string.isRequired,
+  entries: PropTypes.array.isRequired,
+  color: PropTypes.string,
 };
 
 function DetailRow({ label, value }) {
@@ -166,7 +241,10 @@ export default function LicensePage() {
   }
 
   const stateChip = LICENSE_STATE_CHIP[license_state];
-  const expiresAt = license.expires_at ? new Date(license.expires_at) : null;
+  const day = (text) => (text ? new Date(text).toLocaleDateString() : null);
+  const expires = day(license.expires_at);
+  const graceEnds = day(license.grace_ends_at);
+  const notice = stateNotice(license_state, expires, graceEnds);
   // Licensed features only: the hosted Omega products and their parts
   // (`omega_*`) are decided by rollout and readiness, never by a license, and a
   // product or part that is not open must not be named here. A service state
@@ -175,9 +253,33 @@ export default function LicensePage() {
     ([key, feat]) => !key.startsWith("omega_") && feat?.kind !== SERVICE_STATE,
   );
 
+  const entriesWhere = (test) =>
+    featureEntries.filter(([, feat]) => test(feat));
+
   return (
     <Box>
       <LicenseHeader />
+
+      {notice && (
+        <Alert
+          severity={notice.severity}
+          sx={{ mb: 2, maxWidth: 720 }}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              href={CONTACT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              Talk to us
+            </Button>
+          }
+        >
+          {notice.text}
+        </Alert>
+      )}
 
       <Section variant="panel" sx={{ p: 3, maxWidth: 720 }}>
         <Stack
@@ -222,12 +324,12 @@ export default function LicensePage() {
             value={BAND_LABELS[license.band] || license.band}
           />
           <DetailRow label="License type" value={license.license_type} />
+          <DetailRow label="Expires" value={expires} />
+          {license_state === "grace" && (
+            <DetailRow label="Grace period until" value={graceEnds} />
+          )}
           <DetailRow
-            label="Expires"
-            value={expiresAt ? expiresAt.toLocaleDateString() : "—"}
-          />
-          <DetailRow
-            label="Features"
+            label="Licensed features"
             value={
               license.features_count != null
                 ? String(license.features_count)
@@ -236,30 +338,23 @@ export default function LicensePage() {
           />
         </Stack>
 
-        {featureEntries.length > 0 && (
-          <Box mt={3}>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              fontWeight={600}
-              display="block"
-              mb={1}
-            >
-              Included features
-            </Typography>
-            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-              {featureEntries.map(([key, feat]) => (
-                <Chip
-                  key={key}
-                  label={feat.display_name || key.replace(/_/g, " ")}
-                  size="small"
-                  variant="outlined"
-                  color={feat.allowed ? "success" : "default"}
-                />
-              ))}
-            </Stack>
-          </Box>
-        )}
+        <FeatureGroup
+          title="Switched on"
+          entries={entriesWhere((feat) => feat.allowed)}
+          color="success"
+        />
+        <FeatureGroup
+          title="Switched off"
+          entries={entriesWhere(
+            (feat) => !feat.allowed && feat.reason_code !== NOT_IN_LICENSE,
+          )}
+        />
+        <FeatureGroup
+          title="Not in this license"
+          entries={entriesWhere(
+            (feat) => !feat.allowed && feat.reason_code === NOT_IN_LICENSE,
+          )}
+        />
       </Section>
     </Box>
   );
