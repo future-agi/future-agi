@@ -1103,6 +1103,20 @@ that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
+### A tool that Anthropic runs itself is no function of the client
+
+- A Messages client that offers one of Anthropic's own tools (web search, web fetch,
+  code execution, tool search, an advisor, an MCP toolset) beside its functions, with a
+  model that another provider serves: the tool went out as a function without
+  parameters. The model could call it, and nobody ran the call; Claude on Amazon Bedrock
+  refused the request. The tool is now left out, and `x-agentcc-translation-drops` names
+  it, for example `web_search_unsupported`, as it does for a Gemini client.
+- It goes out as before when it is the only tool, when `tool_choice` asks for it, or when
+  an earlier turn has called it.
+
+**Who notices:** Messages clients that offer such a tool to a model of another provider.
+**What to do:** offer a search function of your own, or use a Claude model for it.
+
 ### Tokens from a provider's prompt cache are counted and told
 
 - **Some calls cost more than before.** Amazon Bedrock's Converse API counts the

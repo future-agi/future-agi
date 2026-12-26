@@ -118,6 +118,9 @@ type CacheControl struct {
 
 // AnthropicTool is a function tool definition.
 type AnthropicTool struct {
+	// Type is absent or "custom" for a function, and names a tool of Anthropic's own.
+	Type string `json:"type,omitempty"`
+
 	Name           string          `json:"name"`
 	Description    string          `json:"description,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema"`
