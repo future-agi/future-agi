@@ -1229,11 +1229,14 @@ To send a chat request without a fallback, add the header
 - All of the text now arrives. A stream of chat completions also has the reasoning, in
   `reasoning_content`. An answer of chat completions that is not streamed stays as Mistral
   wrote it.
-- `reasoning_content` in the history goes back to Mistral in its own form when the request
-  asks for reasoning, and is left out otherwise. Mistral has no field of that name.
+- `reasoning_content` in the history goes back to Mistral in its own form, as its page
+  asks for. It is left out when `reasoning_effort` is `none` and for a model that is known
+  not to reason. Mistral has no field of that name.
+- A part of a kind that the gateway does not read, such as a picture, is left out with a
+  line in the log. The text beside it stays; in a stream it was lost, too.
 
-**Who notices:** clients of Mistral models that use `reasoning_effort`, and of `zai-glm`
-models there, which always answer in this form. **What to do:** nothing.
+**Who notices:** clients of Mistral models that use `reasoning_effort`, and of Mistral
+Large 4 and the `zai-glm` models there, which always reason. **What to do:** nothing.
 
 ### Clients of the Gemini API are told how long to wait
 

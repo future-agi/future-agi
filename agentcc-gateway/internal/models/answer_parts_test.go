@@ -20,7 +20,9 @@ func TestAPieceOfAStreamWhoseContentIsAList(t *testing.T) {
 		{"a text with its source", `{"content":[{"type":"text","text":"a"},{"type":"reference","reference_ids":[1]}]}`, str("a"), nil, false},
 		{"an empty list", `{"content":[]}`, nil, nil, false},
 		{"none", `{"tool_calls":[{"index":0,"id":"c"}]}`, nil, nil, false},
-		{"another kind of part", `{"content":[{"type":"image_url"}]}`, nil, nil, true},
+		{"a text beside another kind of part", `{"content":[{"type":"text","text":"Look: "},{"type":"image_url","image_url":"x"}]}`, str("Look: "), nil, false},
+		{"another kind of part alone", `{"content":[{"type":"image_url"}]}`, nil, nil, false},
+		{"a bare string", `{"content":["a",{"type":"text","text":"b"},7]}`, str("ab"), nil, false},
 		{"another fault", `{"content":[{"type":"text","text":"a"}],"role":7}`, nil, nil, true},
 	} {
 		var got Delta
@@ -45,7 +47,8 @@ func TestAPieceOfAStreamWhoseContentIsAList(t *testing.T) {
 
 func TestJoinAnswerParts(t *testing.T) {
 	const list = `[{"type":"thinking","thinking":[{"type":"text","text":"hm"}]},{"type":"text","text":"a"},{"type":"text","text":"b"}]`
-	for content, want := range map[string]string{list: `"ab"`, `"a"`: `"a"`, `null`: `null`, `[{"type":"image_url"}]`: `[{"type":"image_url"}]`} {
+	for content, want := range map[string]string{list: `"ab"`, `"a"`: `"a"`, `null`: `null`, `[]`: `[]`, `[{"type":"image_url"}]`: `[{"type":"image_url"}]`,
+		`[{"type":"text","text":"Look: "},{"type":"image_url"}]`: `"Look: "`} {
 		resp := &ChatCompletionResponse{Choices: []Choice{{Message: Message{Content: json.RawMessage(content)}}}}
 		resp.JoinAnswerParts()
 		if m := resp.Choices[0].Message; string(m.Content) != want || (m.ReasoningContent == "hm") != (content == list) {
@@ -54,5 +57,8 @@ func TestJoinAnswerParts(t *testing.T) {
 	}
 	if got := AnswerText(json.RawMessage(list)); got != "ab" {
 		t.Errorf("AnswerText = %q", got)
+	}
+	if got := AnswerText(json.RawMessage(`[{"type":"image_url"}]`)); got != `[{"type":"image_url"}]` {
+		t.Errorf("AnswerText without a text = %q", got)
 	}
 }

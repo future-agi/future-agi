@@ -715,6 +715,7 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 			"request was answered internally but the response could not be formatted")
 		return
 	}
+	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)

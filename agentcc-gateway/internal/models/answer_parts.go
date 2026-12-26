@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"strings"
 )
 
@@ -12,22 +13,26 @@ import (
 // the beginning of the text.
 // https://docs.mistral.ai/capabilities/reasoning (Handling thinking chunks)
 
-// answerParts reads such a content. ok is false for any other one, also for a list with
-// a part of another kind, such as a picture.
+// answerParts reads such a content. ok is false for one that is no list. A part of
+// another kind, such as a picture, has no place in either of them.
 func answerParts(raw json.RawMessage) (text, reasoning string, ok bool) {
 	if raw = bytes.TrimSpace(raw); len(raw) == 0 || raw[0] != '[' {
 		return "", "", false
 	}
-	var parts []struct {
-		Type     string          `json:"type"`
-		Text     string          `json:"text"`
-		Thinking json.RawMessage `json:"thinking"`
-	}
+	var parts []json.RawMessage
 	if json.Unmarshal(raw, &parts) != nil {
 		return "", "", false
 	}
 	var said, thought strings.Builder
-	for _, part := range parts {
+	for _, raw := range parts {
+		var part struct {
+			Type     string          `json:"type"`
+			Text     string          `json:"text"`
+			Thinking json.RawMessage `json:"thinking"`
+		}
+		if json.Unmarshal(raw, &part) != nil && json.Unmarshal(raw, &part.Text) == nil {
+			part.Type = "text" // a bare string
+		}
 		switch part.Type {
 		case "text":
 			said.WriteString(part.Text)
@@ -41,10 +46,18 @@ func answerParts(raw json.RawMessage) (text, reasoning string, ok bool) {
 			}
 		case "reference": // the numbers of the sources of the text beside it
 		default:
-			return "", "", false
+			slog.Warn("a part of an answer is of a kind that is not read, and is left out", "kind", partKindOf(part.Type))
 		}
 	}
 	return said.String(), thought.String(), true
+}
+
+// partKindOf is a provider's name for a kind of part, for the log.
+func partKindOf(kind string) string {
+	if len(kind) == 0 || len(kind) > 40 || strings.Trim(kind, "abcdefghijklmnopqrstuvwxyz_") != "" {
+		return "unknown"
+	}
+	return kind
 }
 
 // UnmarshalJSON reads a piece of a stream. One whose content is a list of parts is read
@@ -86,7 +99,7 @@ func (r *ChatCompletionResponse) JoinAnswerParts() {
 	for i := range r.Choices {
 		m := &r.Choices[i].Message
 		text, reasoning, ok := answerParts(m.Content)
-		if !ok {
+		if !ok || text == "" && reasoning == "" {
 			continue
 		}
 		m.Content, _ = json.Marshal(text)
@@ -102,7 +115,7 @@ func AnswerText(content json.RawMessage) string {
 	if json.Unmarshal(content, &text) == nil {
 		return text
 	}
-	if text, _, ok := answerParts(content); ok {
+	if text, reasoning, _ := answerParts(content); text != "" || reasoning != "" {
 		return text
 	}
 	return string(content)

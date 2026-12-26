@@ -73,12 +73,28 @@ func TestAnAnswerInPartsReachesEveryClient(t *testing.T) {
 		}
 	}
 
+	// The cache is shared: a chat client's answer, in Mistral's form, can go to the others.
+	for _, tc := range [][3]string{
+		{"/v1/messages", `{"model":"thinker","max_tokens":7,"messages":[{"role":"user","content":"cached?"}]}`, `"max_tokens":7`},
+		{"/v1beta/models/thinker:generateContent", `{"contents":[{"role":"user","parts":[{"text":"cached?"}]}],"generationConfig":{"maxOutputTokens":8}}`, `"max_tokens":8`},
+	} {
+		ask("/v1/chat/completions", `{"model":"thinker",`+tc[2]+`,"messages":[{"role":"user","content":"cached?"}]}`)
+		sent = ""
+		if got := ask(tc[0], tc[1]); sent != "" || !strings.Contains(got, `"text":"It is 391."`) {
+			t.Errorf("%s: from the cache (sent %q): %s", tc[0], sent, got)
+		}
+	}
+
 	const history = `"messages":[{"role":"user","content":"17 * 23?"},{"role":"assistant","content":"It is 391.","reasoning_content":"Let me think."},{"role":"user","content":"And times 3?"}]`
 	ask("/v1/chat/completions", `{"model":"thinker","reasoning_effort":"high",`+history+`}`)
 	if want := `{"role":"assistant","content":[{"thinking":[{"text":"Let me think.","type":"text"}],"type":"thinking"},{"text":"It is 391.","type":"text"}]}`; !strings.Contains(sent, want) {
 		t.Errorf("sent %s\nwant %s", sent, want)
 	}
 	ask("/v1/chat/completions", `{"model":"thinker",`+history+`}`)
+	if !strings.Contains(sent, `"type":"thinking"`) { // some models always reason
+		t.Errorf("nothing said about reasoning: sent %s", sent)
+	}
+	ask("/v1/chat/completions", `{"model":"thinker","reasoning_effort":"none",`+history+`}`)
 	if want := `{"role":"assistant","content":"It is 391."}`; !strings.Contains(sent, want) {
 		t.Errorf("without reasoning: sent %s\nwant %s", sent, want)
 	}
