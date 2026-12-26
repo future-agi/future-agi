@@ -2286,11 +2286,13 @@ import type {
   ScoreAnalyticsOverviewParams,
   ScoreAnalyticsResponseApi,
   ScoreAnalyticsRetrieveParams,
+  ScoreAnalyticsWrittenParams,
   ScoreApi,
   ScoreDeleteResponseApi,
   ScoreForSourceResponseApi,
   ScoreOverviewResponseApi,
   ScoreResponseApi,
+  ScoreWrittenPageApi,
   ScratchDesignApproveRequestApi,
   ScratchDesignEditRequestApi,
   ScratchDesignEditsApi,
@@ -166962,6 +166964,93 @@ export const scoreAnalyticsOverview = async (
 ): Promise<scoreAnalyticsOverviewResponse> => {
   return apiMutator<scoreAnalyticsOverviewResponse>(
     getScoreAnalyticsOverviewUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type scoreAnalyticsWrittenResponse200 = {
+  data: ScoreWrittenPageApi;
+  status: 200;
+};
+
+export type scoreAnalyticsWrittenResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type scoreAnalyticsWrittenResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type scoreAnalyticsWrittenResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type scoreAnalyticsWrittenResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type scoreAnalyticsWrittenResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type scoreAnalyticsWrittenResponseSuccess =
+  scoreAnalyticsWrittenResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type scoreAnalyticsWrittenResponseError = (
+  | scoreAnalyticsWrittenResponse400
+  | scoreAnalyticsWrittenResponse401
+  | scoreAnalyticsWrittenResponse403
+  | scoreAnalyticsWrittenResponse404
+  | scoreAnalyticsWrittenResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type scoreAnalyticsWrittenResponse =
+  | scoreAnalyticsWrittenResponseSuccess
+  | scoreAnalyticsWrittenResponseError;
+
+export const getScoreAnalyticsWrittenUrl = (
+  params: ScoreAnalyticsWrittenParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/score-analytics/written/?${stringifiedParams}`
+    : `/tracer/score-analytics/written/`;
+};
+
+/**
+ * The written answers of a text score, or the comments left beside
+the answers of any other: the latest first, a page at a time.
+ */
+export const scoreAnalyticsWritten = async (
+  params: ScoreAnalyticsWrittenParams,
+  options?: RequestInit,
+): Promise<scoreAnalyticsWrittenResponse> => {
+  return apiMutator<scoreAnalyticsWrittenResponse>(
+    getScoreAnalyticsWrittenUrl(params),
     {
       ...options,
       method: "GET",

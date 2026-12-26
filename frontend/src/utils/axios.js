@@ -2278,6 +2278,7 @@ export const endpoints = {
     traceSession: apiPath("/tracer/trace-session/"),
     scoreAnalytics: () => apiPath("/tracer/score-analytics/"),
     scoreOverview: () => apiPath("/tracer/score-analytics/overview/"),
+    scoreWritten: () => apiPath("/tracer/score-analytics/written/"),
     traceSessionQuery: (id) =>
       apiPath("/tracer/trace-session/{id}/query/", { id }),
     projectExperimentDetail: (projectId) =>

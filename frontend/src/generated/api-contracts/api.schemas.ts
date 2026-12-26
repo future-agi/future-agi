@@ -84318,6 +84318,13 @@ export interface ScoreAnalyticsTrendPointApi {
   start: string;
   end: string;
   items: ScoreItemCountsApi;
+  /** Whether the average, or the share of the headline's category, is further from the other points than chance would explain. */
+  unusual: boolean;
+}
+
+export interface ScoreScaleApi {
+  min: number | null;
+  max: number | null;
 }
 
 export type ScoreAnalyticsAgreementApiKind =
@@ -84359,6 +84366,7 @@ export interface ScoreAnalyticsPairApi {
 
 export interface ScoreAnalyticsAgreementApi {
   label: ScoreAnalyticsLabelApi;
+  scale: ScoreScaleApi;
   kind: ScoreAnalyticsAgreementApiKind;
   status: ScoreAnalyticsAgreementApiStatus;
   n: number;
@@ -84378,11 +84386,6 @@ export interface ScoreAnalyticsAgreementApi {
 export interface ScoreHeadlineApi {
   value: number | null;
   category: string | null;
-}
-
-export interface ScoreScaleApi {
-  min: number | null;
-  max: number | null;
 }
 
 export interface ScoreBeforeApi {
@@ -84408,6 +84411,17 @@ export interface ScoreGiverApi {
   last_at: string;
 }
 
+/**
+ * Everyone who gave this score in the range, unfiltered.
+ */
+export interface ScoreGivenByApi {
+  /** @minLength 1 */
+  score_source: string;
+  annotator_id: string | null;
+  name: string | null;
+  n: number;
+}
+
 export type ScoreItemRefApiSourceType =
   (typeof ScoreItemRefApiSourceType)[keyof typeof ScoreItemRefApiSourceType];
 
@@ -84427,7 +84441,8 @@ export interface ScoreItemRefApi {
 
 export interface ScoreReviewerAnswerApi {
   /** @minLength 1 */
-  annotator_id: string;
+  score_source: string;
+  annotator_id: string | null;
   name: string | null;
   value: number | null;
   values: string[];
@@ -84453,6 +84468,35 @@ export interface ScoreReviewersApi {
   differences: ScoreDifferenceApi[];
 }
 
+/**
+ * Where every reviewer gave one answer and the end user another.
+ */
+export interface ScoreOpposedApi {
+  reviewers: string[];
+  end_user: string[];
+  n: number;
+}
+
+export interface ScoreEndUsersApi {
+  n: number;
+  items: ScoreItemCountsApi;
+  /** On how many the reviewers and the end user all said the same. */
+  same: number;
+  differ: number;
+  reviewers_mean: number | null;
+  end_users_mean: number | null;
+  /** Where every reviewer gave one answer and the end user another. */
+  opposed: ScoreOpposedApi[];
+  differences: ScoreDifferenceApi[];
+}
+
+export interface ScoreSaidMostApi {
+  /** @minLength 1 */
+  text: string;
+  n: number;
+  items: ScoreItemCountsApi;
+}
+
 export interface ScoreWrittenApi {
   /** @minLength 1 */
   text: string;
@@ -84465,6 +84509,15 @@ export interface ScoreWrittenApi {
   item: ScoreItemRefApi;
 }
 
+export interface ScoreCompareWithApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  type: string;
+  n: number | null;
+}
+
 export interface ScoreDetailsApi {
   headline: ScoreHeadlineApi;
   scale: ScoreScaleApi;
@@ -84475,8 +84528,15 @@ export interface ScoreDetailsApi {
   change: ScoreChangeApi | null;
   people: ScoreGiverApi[];
   people_total: number;
+  /** Everyone who gave this score in the range, unfiltered. */
+  given_by: ScoreGivenByApi[];
   reviewers: ScoreReviewersApi | null;
+  end_users: ScoreEndUsersApi | null;
+  said_most: ScoreSaidMostApi[];
   written: ScoreWrittenApi[];
+  written_total: number;
+  compare_with: ScoreCompareWithApi[];
+  items_from: string | null;
   last_at: string | null;
 }
 
@@ -84487,6 +84547,7 @@ export interface ScoreAnalyticsResponseApi {
   distribution: ScoreAnalyticsDistributionApi | null;
   trend: ScoreAnalyticsTrendPointApi[];
   trend_step: ScoreAnalyticsResponseApiTrendStep;
+  counted_from: string | null;
   agreement: ScoreAnalyticsAgreementApi | null;
   details: ScoreDetailsApi | null;
 }
@@ -84524,6 +84585,8 @@ export interface ScoreOverviewRowApi {
   before: ScoreBeforeApi | null;
   change: ScoreChangeApi | null;
   people: number;
+  /** On how many traces, spans and sessions the people who scored them gave different answers. */
+  differ: number;
   sources: ScoreSourceCountApi[];
   last_at: string;
 }
@@ -84536,11 +84599,18 @@ export interface ScoreOverviewResponseApi {
   items: ScoreItemCountsApi;
   people: number;
   sources: ScoreSourceCountApi[];
+  /** Everyone who gave a score in the range, unfiltered. */
+  given_by: ScoreGivenByApi[];
   counted_from: string | null;
   before_counted: boolean;
   scores: ScoreOverviewRowApi[];
   unscored: ScoreAnalyticsLabelApi[];
   last_at: string | null;
+}
+
+export interface ScoreWrittenPageApi {
+  total: number;
+  written: ScoreWrittenApi[];
 }
 
 export type SharedLinkListApiResourceType =
@@ -108559,6 +108629,51 @@ export type ScoreAnalyticsOverviewSourceType =
   (typeof ScoreAnalyticsOverviewSourceType)[keyof typeof ScoreAnalyticsOverviewSourceType];
 
 export const ScoreAnalyticsOverviewSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
+
+export type ScoreAnalyticsWrittenParams = {
+  project_id: string;
+  label_id: string;
+  start_date?: string;
+  end_date?: string;
+  score_source?: ScoreAnalyticsWrittenScoreSource;
+  source_type?: ScoreAnalyticsWrittenSourceType;
+  annotator_id?: string;
+  /**
+   * Only answers or comments that contain this text.
+   * @maxLength 200
+   */
+  search?: string;
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+};
+
+export type ScoreAnalyticsWrittenScoreSource =
+  (typeof ScoreAnalyticsWrittenScoreSource)[keyof typeof ScoreAnalyticsWrittenScoreSource];
+
+export const ScoreAnalyticsWrittenScoreSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+  end_user: "end_user",
+} as const;
+
+export type ScoreAnalyticsWrittenSourceType =
+  (typeof ScoreAnalyticsWrittenSourceType)[keyof typeof ScoreAnalyticsWrittenSourceType];
+
+export const ScoreAnalyticsWrittenSourceType = {
   trace: "trace",
   observation_span: "observation_span",
   trace_session: "trace_session",

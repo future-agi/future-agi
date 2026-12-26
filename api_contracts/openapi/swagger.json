@@ -150930,6 +150930,144 @@
             },
             "parameters": []
         },
+        "/tracer/score-analytics/written/": {
+            "get": {
+                "operationId": "score_analytics_written",
+                "description": "The written answers of a text score, or the comments left beside\nthe answers of any other: the latest first, a page at a time.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "label_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "start_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end_date",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "score_source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "human",
+                            "api",
+                            "auto",
+                            "imported",
+                            "end_user"
+                        ]
+                    },
+                    {
+                        "name": "source_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "trace",
+                            "observation_span",
+                            "trace_session"
+                        ]
+                    },
+                    {
+                        "name": "annotator_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Only answers or comments that contain this text.",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 10000,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 20,
+                        "maximum": 50,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScoreWrittenPage"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/shared-links/": {
             "get": {
                 "operationId": "tracer_shared-links_list",
@@ -391256,7 +391394,8 @@
                 "ratios",
                 "start",
                 "end",
-                "items"
+                "items",
+                "unusual"
             ],
             "type": "object",
             "properties": {
@@ -391292,6 +391431,30 @@
                 },
                 "items": {
                     "$ref": "#/definitions/ScoreItemCounts"
+                },
+                "unusual": {
+                    "title": "Unusual",
+                    "description": "Whether the average, or the share of the headline's category, is further from the other points than chance would explain.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ScoreScale": {
+            "required": [
+                "min",
+                "max"
+            ],
+            "type": "object",
+            "properties": {
+                "min": {
+                    "title": "Min",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "max": {
+                    "title": "Max",
+                    "type": "number",
+                    "x-nullable": true
                 }
             }
         },
@@ -391363,6 +391526,7 @@
         "ScoreAnalyticsAgreement": {
             "required": [
                 "label",
+                "scale",
                 "kind",
                 "status",
                 "n",
@@ -391381,6 +391545,9 @@
             "properties": {
                 "label": {
                     "$ref": "#/definitions/ScoreAnalyticsLabel"
+                },
+                "scale": {
+                    "$ref": "#/definitions/ScoreScale"
                 },
                 "kind": {
                     "title": "Kind",
@@ -391484,25 +391651,6 @@
                 }
             }
         },
-        "ScoreScale": {
-            "required": [
-                "min",
-                "max"
-            ],
-            "type": "object",
-            "properties": {
-                "min": {
-                    "title": "Min",
-                    "type": "number",
-                    "x-nullable": true
-                },
-                "max": {
-                    "title": "Max",
-                    "type": "number",
-                    "x-nullable": true
-                }
-            }
-        },
         "ScoreBefore": {
             "required": [
                 "n",
@@ -391596,6 +391744,39 @@
                 }
             }
         },
+        "ScoreGivenBy": {
+            "description": "Everyone who gave this score in the range, unfiltered.",
+            "required": [
+                "score_source",
+                "annotator_id",
+                "name",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "score_source": {
+                    "title": "Score source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "annotator_id": {
+                    "title": "Annotator id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
         "ScoreItemRef": {
             "required": [
                 "source_type",
@@ -391643,6 +391824,7 @@
         },
         "ScoreReviewerAnswer": {
             "required": [
+                "score_source",
                 "annotator_id",
                 "name",
                 "value",
@@ -391650,10 +391832,16 @@
             ],
             "type": "object",
             "properties": {
+                "score_source": {
+                    "title": "Score source",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "annotator_id": {
                     "title": "Annotator id",
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "name": {
                     "title": "Name",
@@ -391770,6 +391958,112 @@
             },
             "x-nullable": true
         },
+        "ScoreOpposed": {
+            "description": "Where every reviewer gave one answer and the end user another.",
+            "required": [
+                "reviewers",
+                "end_user",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "reviewers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "end_user": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
+        "ScoreEndUsers": {
+            "required": [
+                "n",
+                "items",
+                "same",
+                "differ",
+                "reviewers_mean",
+                "end_users_mean",
+                "opposed",
+                "differences"
+            ],
+            "type": "object",
+            "properties": {
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreItemCounts"
+                },
+                "same": {
+                    "title": "Same",
+                    "description": "On how many the reviewers and the end user all said the same.",
+                    "type": "integer"
+                },
+                "differ": {
+                    "title": "Differ",
+                    "type": "integer"
+                },
+                "reviewers_mean": {
+                    "title": "Reviewers mean",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "end_users_mean": {
+                    "title": "End users mean",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "opposed": {
+                    "description": "Where every reviewer gave one answer and the end user another.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreOpposed"
+                    }
+                },
+                "differences": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreDifference"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "ScoreSaidMost": {
+            "required": [
+                "text",
+                "n",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "items": {
+                    "$ref": "#/definitions/ScoreItemCounts"
+                }
+            }
+        },
         "ScoreWritten": {
             "required": [
                 "text",
@@ -391820,6 +392114,38 @@
                 }
             }
         },
+        "ScoreCompareWith": {
+            "required": [
+                "id",
+                "name",
+                "type",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "description": "How many traces and spans have both; null where the range holds too many scores to count them.",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
         "ScoreDetails": {
             "required": [
                 "headline",
@@ -391831,8 +392157,14 @@
                 "change",
                 "people",
                 "people_total",
+                "given_by",
                 "reviewers",
+                "end_users",
+                "said_most",
                 "written",
+                "written_total",
+                "compare_with",
+                "items_from",
                 "last_at"
             ],
             "type": "object",
@@ -391869,14 +392201,47 @@
                     "title": "People total",
                     "type": "integer"
                 },
+                "given_by": {
+                    "description": "Everyone who gave this score in the range, unfiltered.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreGivenBy"
+                    }
+                },
                 "reviewers": {
                     "$ref": "#/definitions/ScoreReviewers"
+                },
+                "end_users": {
+                    "$ref": "#/definitions/ScoreEndUsers"
+                },
+                "said_most": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreSaidMost"
+                    }
                 },
                 "written": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/ScoreWritten"
                     }
+                },
+                "written_total": {
+                    "title": "Written total",
+                    "type": "integer"
+                },
+                "compare_with": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreCompareWith"
+                    }
+                },
+                "items_from": {
+                    "title": "Items from",
+                    "description": "When the first of the scored traces, spans and sessions began: from when on a list has to look to hold them. Null when it is unknown.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 },
                 "last_at": {
                     "title": "Last at",
@@ -391895,6 +392260,7 @@
                 "distribution",
                 "trend",
                 "trend_step",
+                "counted_from",
                 "agreement",
                 "details"
             ],
@@ -391929,6 +392295,13 @@
                         "day",
                         "week"
                     ]
+                },
+                "counted_from": {
+                    "title": "Counted from",
+                    "description": "Set when the range holds more answers than are read: the report covers those given from then on, and ``window`` starts there.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 },
                 "agreement": {
                     "$ref": "#/definitions/ScoreAnalyticsAgreement"
@@ -391999,6 +392372,7 @@
                 "before",
                 "change",
                 "people",
+                "differ",
                 "sources",
                 "last_at"
             ],
@@ -392048,6 +392422,11 @@
                     "title": "People",
                     "type": "integer"
                 },
+                "differ": {
+                    "title": "Differ",
+                    "description": "On how many traces, spans and sessions the people who scored them gave different answers.",
+                    "type": "integer"
+                },
                 "sources": {
                     "type": "array",
                     "items": {
@@ -392070,6 +392449,7 @@
                 "items",
                 "people",
                 "sources",
+                "given_by",
                 "counted_from",
                 "before_counted",
                 "scores",
@@ -392105,6 +392485,13 @@
                         "$ref": "#/definitions/ScoreSourceCount"
                     }
                 },
+                "given_by": {
+                    "description": "Everyone who gave a score in the range, unfiltered.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreGivenBy"
+                    }
+                },
                 "counted_from": {
                     "title": "Counted from",
                     "description": "Set when the range holds more scores than are read: the numbers cover those given from then on.",
@@ -392133,6 +392520,25 @@
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
+                }
+            }
+        },
+        "ScoreWrittenPage": {
+            "required": [
+                "total",
+                "written"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "written": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScoreWritten"
+                    }
                 }
             }
         },

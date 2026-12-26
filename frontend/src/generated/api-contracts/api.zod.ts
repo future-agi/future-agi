@@ -197305,15 +197305,32 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
           sessions: zod.number(),
         })
         .describe("One entry per bucket, in the same order."),
+      unusual: zod
+        .boolean()
+        .describe(
+          "Whether the average, or the share of the headline's category, is further from the other points than chance would explain.",
+        ),
     }),
   ),
   trend_step: zod.enum(["day", "week"]),
+  counted_from: zod.union([
+    zod.iso
+      .datetime({ offset: true })
+      .describe(
+        "Set when the range holds more answers than are read: the report covers those given from then on, and ``window`` starts there.",
+      ),
+    zod.null(),
+  ]),
   agreement: zod.union([
     zod.object({
       label: zod.object({
         id: zod.guid(),
         name: zod.string().min(1),
         type: zod.string().min(1),
+      }),
+      scale: zod.object({
+        min: zod.union([zod.number(), zod.null()]),
+        max: zod.union([zod.number(), zod.null()]),
       }),
       kind: zod.enum(["numeric", "categorical", "incompatible"]),
       status: zod.enum(["ok", "insufficient_overlap", "incompatible"]),
@@ -197419,6 +197436,18 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
         }),
       ),
       people_total: zod.number(),
+      given_by: zod
+        .array(
+          zod
+            .object({
+              score_source: zod.string().min(1),
+              annotator_id: zod.union([zod.string().min(1), zod.null()]),
+              name: zod.union([zod.string().min(1), zod.null()]),
+              n: zod.number(),
+            })
+            .describe("Everyone who gave this score in the range, unfiltered."),
+        )
+        .describe("Everyone who gave this score in the range, unfiltered."),
       reviewers: zod.union([
         zod.object({
           n: zod.number(),
@@ -197463,7 +197492,8 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
               gap: zod.union([zod.number(), zod.null()]),
               answers: zod.array(
                 zod.object({
-                  annotator_id: zod.string().min(1),
+                  score_source: zod.string().min(1),
+                  annotator_id: zod.union([zod.string().min(1), zod.null()]),
                   name: zod.union([zod.string().min(1), zod.null()]),
                   value: zod.union([zod.number(), zod.null()]),
                   values: zod.array(zod.string().min(1)),
@@ -197474,6 +197504,81 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
         }),
         zod.null(),
       ]),
+      end_users: zod.union([
+        zod.object({
+          n: zod.number(),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+          same: zod
+            .number()
+            .describe(
+              "On how many the reviewers and the end user all said the same.",
+            ),
+          differ: zod.number(),
+          reviewers_mean: zod.union([zod.number(), zod.null()]),
+          end_users_mean: zod.union([zod.number(), zod.null()]),
+          opposed: zod
+            .array(
+              zod
+                .object({
+                  reviewers: zod.array(zod.string().min(1)),
+                  end_user: zod.array(zod.string().min(1)),
+                  n: zod.number(),
+                })
+                .describe(
+                  "Where every reviewer gave one answer and the end user another.",
+                ),
+            )
+            .describe(
+              "Where every reviewer gave one answer and the end user another.",
+            ),
+          differences: zod.array(
+            zod.object({
+              item: zod.object({
+                source_type: zod.enum([
+                  "trace",
+                  "observation_span",
+                  "trace_session",
+                ]),
+                trace_id: zod.union([zod.string().min(1), zod.null()]),
+                span_id: zod.union([zod.string().min(1), zod.null()]),
+                session_id: zod.union([zod.string().min(1), zod.null()]),
+                title: zod.union([zod.string().min(1), zod.null()]),
+              }),
+              at: zod.iso.datetime({ offset: true }),
+              gap: zod.union([zod.number(), zod.null()]),
+              answers: zod.array(
+                zod.object({
+                  score_source: zod.string().min(1),
+                  annotator_id: zod.union([zod.string().min(1), zod.null()]),
+                  name: zod.union([zod.string().min(1), zod.null()]),
+                  value: zod.union([zod.number(), zod.null()]),
+                  values: zod.array(zod.string().min(1)),
+                }),
+              ),
+            }),
+          ),
+        }),
+        zod.null(),
+      ]),
+      said_most: zod.array(
+        zod.object({
+          text: zod.string().min(1),
+          n: zod.number(),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+        }),
+      ),
       written: zod.array(
         zod.object({
           text: zod.string().min(1),
@@ -197495,6 +197600,30 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
           }),
         }),
       ),
+      written_total: zod.number(),
+      compare_with: zod.array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+          type: zod.string().min(1),
+          n: zod.union([
+            zod
+              .number()
+              .describe(
+                "How many traces and spans have both; null where the range holds too many scores to count them.",
+              ),
+            zod.null(),
+          ]),
+        }),
+      ),
+      items_from: zod.union([
+        zod.iso
+          .datetime({ offset: true })
+          .describe(
+            "When the first of the scored traces, spans and sessions began: from when on a list has to look to hold them. Null when it is unknown.",
+          ),
+        zod.null(),
+      ]),
       last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
     zod.null(),
@@ -197543,6 +197672,18 @@ export const ScoreAnalyticsOverviewResponse = zod.object({
       n: zod.number(),
     }),
   ),
+  given_by: zod
+    .array(
+      zod
+        .object({
+          score_source: zod.string().min(1),
+          annotator_id: zod.union([zod.string().min(1), zod.null()]),
+          name: zod.union([zod.string().min(1), zod.null()]),
+          n: zod.number(),
+        })
+        .describe("Everyone who gave this score in the range, unfiltered."),
+    )
+    .describe("Everyone who gave a score in the range, unfiltered."),
   counted_from: zod.union([
     zod.iso
       .datetime({ offset: true })
@@ -197605,6 +197746,11 @@ export const ScoreAnalyticsOverviewResponse = zod.object({
         zod.null(),
       ]),
       people: zod.number(),
+      differ: zod
+        .number()
+        .describe(
+          "On how many traces, spans and sessions the people who scored them gave different answers.",
+        ),
       sources: zod.array(
         zod.object({
           score_source: zod.string().min(1),
@@ -197622,6 +197768,70 @@ export const ScoreAnalyticsOverviewResponse = zod.object({
     }),
   ),
   last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+});
+
+/**
+ * The written answers of a text score, or the comments left beside
+the answers of any other: the latest first, a page at a time.
+ */
+export const scoreAnalyticsWrittenQuerySearchDefault = ``;
+export const scoreAnalyticsWrittenQuerySearchMax = 200;
+
+export const scoreAnalyticsWrittenQueryOffsetDefault = 0;
+export const scoreAnalyticsWrittenQueryOffsetMin = 0;
+export const scoreAnalyticsWrittenQueryOffsetMax = 10000;
+
+export const scoreAnalyticsWrittenQueryLimitDefault = 20;
+export const scoreAnalyticsWrittenQueryLimitMax = 50;
+
+export const ScoreAnalyticsWrittenQueryParams = zod.object({
+  project_id: zod.guid(),
+  label_id: zod.guid(),
+  start_date: zod.iso.datetime({ offset: true }).optional(),
+  end_date: zod.iso.datetime({ offset: true }).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
+  source_type: zod
+    .enum(["trace", "observation_span", "trace_session"])
+    .optional(),
+  annotator_id: zod.guid().optional(),
+  search: zod
+    .string()
+    .max(scoreAnalyticsWrittenQuerySearchMax)
+    .default(scoreAnalyticsWrittenQuerySearchDefault)
+    .describe("Only answers or comments that contain this text."),
+  offset: zod
+    .number()
+    .min(scoreAnalyticsWrittenQueryOffsetMin)
+    .max(scoreAnalyticsWrittenQueryOffsetMax)
+    .default(scoreAnalyticsWrittenQueryOffsetDefault),
+  limit: zod
+    .number()
+    .min(1)
+    .max(scoreAnalyticsWrittenQueryLimitMax)
+    .default(scoreAnalyticsWrittenQueryLimitDefault),
+});
+
+export const ScoreAnalyticsWrittenResponse = zod.object({
+  total: zod.number(),
+  written: zod.array(
+    zod.object({
+      text: zod.string().min(1),
+      value: zod.union([zod.number(), zod.null()]),
+      values: zod.array(zod.string().min(1)),
+      score_source: zod.string().min(1),
+      name: zod.union([zod.string().min(1), zod.null()]),
+      at: zod.iso.datetime({ offset: true }),
+      item: zod.object({
+        source_type: zod.enum(["trace", "observation_span", "trace_session"]),
+        trace_id: zod.union([zod.string().min(1), zod.null()]),
+        span_id: zod.union([zod.string().min(1), zod.null()]),
+        session_id: zod.union([zod.string().min(1), zod.null()]),
+        title: zod.union([zod.string().min(1), zod.null()]),
+      }),
+    }),
+  ),
 });
 
 /**
