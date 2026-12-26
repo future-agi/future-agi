@@ -152,7 +152,7 @@ import {
   displayTemplatesEqual,
   normalizeDisplayTemplate,
 } from "./traceDisplayTemplate";
-import { useParams, useNavigate } from "react-router";
+import { useLocation, useParams, useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
 
 import { PROJECT_SOURCE } from "src/utils/constants";
@@ -3619,22 +3619,31 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         : [],
     [selectedTab, columns],
   );
+  const location = useLocation();
   const bulkExportConfig = useMemo(() => {
     if (!observeId || projectSource === PROJECT_SOURCE.SIMULATOR) {
       return undefined;
     }
     const isSpans = selectedTab === "spans";
+    const topicParam =
+      isSpans || isUserMode
+        ? ""
+        : readTopicFilter(location.search || globalThis.location?.search)
+            ?.param || "";
     return {
       projectId: observeId,
       rowType: isSpans ? "spans" : "traces",
       filters: isSpans ? spanViewSeed.filters : traceViewSeed.filters,
       attributeKeys: bulkExportAttributeKeys,
       bookmarkedOnly: !isSpans && Boolean(bookmarkedOnly),
+      ...(topicParam ? { topic: topicParam } : {}),
     };
   }, [
     observeId,
     projectSource,
     selectedTab,
+    isUserMode,
+    location.search,
     spanViewSeed.filters,
     traceViewSeed.filters,
     bulkExportAttributeKeys,
