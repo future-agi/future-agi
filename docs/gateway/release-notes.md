@@ -159,6 +159,23 @@ at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
 one organization, the older version can neither send, give up nor take events for
 it. Delete triggers until fewer are left; that drops their events.
 
+### "Resources and prompts" lists what the MCP servers offer
+
+- `GET /agentcc/gateways/{id}/mcp-resources/` and `mcp-prompts/` answer with the
+  resources and prompts of the organization's own servers. Before, both lists were
+  always empty, and the page said that no server lists any.
+- Each item has a `ref` besides its URI or name. The two read calls take it, so an
+  item can be read also when two servers list the same one.
+- When an access rule refuses a read in the console, the answer names the setting.
+  Before, it said "Resource not found" or "Unknown prompt". An organization that
+  never set its MCP access default can read them, as it can already try its tools.
+- What agents and other MCP clients list and read has not changed.
+
+Proof: `TestMCPAdminListsAndReadsEachItem`, `TestGatewayMCPResourcesAndPrompts`.
+
+**Who notices:** people who open Gateway > MCP > Resources and prompts, or a
+server's details. **What to do:** nothing.
+
 ### A wrong provider key is noticed in more cases
 
 - Hugging Face lists its models for any key. The gateway's backend now asks
