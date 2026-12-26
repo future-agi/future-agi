@@ -234,3 +234,58 @@ func rejected(d *AutoDecision, model string) bool {
 	}
 	return false
 }
+
+// A model past its vendor's day is judged with the others, and stands behind them: it is
+// chosen when none of them can do the request, and tried last where it would have been
+// tried without a day.
+func TestChooseAutoEndedModels(t *testing.T) {
+	req := &models.ChatCompletionRequest{Messages: []models.Message{userMsg("hi, what's the capital of France?")}}
+	plan := func(pool []AutoCandidate, policy AutoPolicy) string {
+		t.Helper()
+		d, err := ChooseAuto(req, pool, policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(append([]string{d.Model}, d.Fallbacks...), " ")
+	}
+	ended := func(names ...string) []AutoCandidate {
+		pool := autoPool()
+		for i := range pool {
+			pool[i].Ended = contains(names, pool[i].Model)
+		}
+		return pool
+	}
+	for _, tc := range []struct{ name, ended, want string }{
+		{"none", "", "vendor/nano vendor/mini vendor/mid"},
+		{"the first choice", "vendor/nano", "vendor/mini vendor/mid vendor/frontier vendor/nano"},
+		{"a runner-up", "vendor/mini", "vendor/nano vendor/mid vendor/frontier vendor/mini"},
+		{"one that was not in the plan", "vendor/frontier", "vendor/nano vendor/mini vendor/mid"},
+		{"all but the last", "vendor/nano vendor/mini vendor/mid", "vendor/frontier vendor/nano vendor/mini vendor/mid"},
+		{"all", "vendor/nano vendor/mini vendor/mid vendor/frontier", "vendor/nano vendor/mini vendor/mid"},
+	} {
+		if got := plan(ended(strings.Fields(tc.ended)...), AutoPolicy{}); got != tc.want {
+			t.Errorf("%s: the plan is %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	old := AutoCandidate{Model: "vendor/old", ProviderID: "or", Info: autoInfo(1, 2, allCaps), Ended: true}
+	embedding, short, dear := autoInfo(0.1, 0, allCaps), autoInfo(0.1, 0.2, allCaps), autoInfo(50, 100, allCaps)
+	embedding.Mode, short.MaxInputTokens = modeldb.ModeEmbedding, 1
+	for name, other := range map[string]AutoCandidate{
+		"is for embeddings":        {Info: embedding},
+		"has no price":             {},
+		"has too short a context":  {Info: short},
+		"is above the price cap":   {Info: dear},
+		"has its circuit open":     {Info: autoInfo(0.1, 0.2, allCaps), Health: &ProviderHealth{CircuitState: "open"}},
+		"is of the Realtime API":   {Model: "gpt-realtime-9", Info: autoInfo(0.1, 0.2, allCaps)},
+		"is of the Realtime API 2": {Model: "openai/gpt-4o-Realtime-preview", Info: autoInfo(0.1, 0.2, allCaps)},
+	} {
+		if other.Model == "" {
+			other.Model = "vendor/other"
+		}
+		other.ProviderID = "or"
+		if got := plan([]AutoCandidate{other, old}, AutoPolicy{MaxInputPerMTok: 20}); got != "vendor/old" {
+			t.Errorf("the other one %s: the plan is %q", name, got)
+		}
+	}
+}

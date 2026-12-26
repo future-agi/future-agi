@@ -93,7 +93,6 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 	}
 	var rejected []routing.AutoRejection
 	endpoints := map[string]*catalog.Endpoint{}
-	var ended []routing.AutoCandidate
 	kept := pool[:0]
 	for i, c := range pool {
 		model := c.Model
@@ -130,19 +129,8 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 			rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: v.Code})
 			continue
 		}
-		if _, gone := h.endedModel(orgCfg, c.ProviderID, model); gone {
-			ended = append(ended, c)
-			continue
-		}
+		_, c.Ended = h.endedModel(orgCfg, c.ProviderID, model)
 		kept = append(kept, c)
-	}
-	// A model past its vendor's day is chosen only when no other one is left.
-	if len(kept) == 0 {
-		kept = ended
-	} else {
-		for _, c := range ended {
-			rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: eligibility.CodeModelExpired})
-		}
 	}
 	return h.chooseManagedSourcesWithEndpoints(rc, orgCfg, kept, endpoints), rejected
 }
@@ -342,18 +330,24 @@ func (h *Handlers) chooseManagedSources(rc *models.RequestContext, orgCfg *tenan
 }
 
 func (h *Handlers) chooseManagedSourcesWithEndpoints(rc *models.RequestContext, orgCfg *tenant.OrgConfig, pool []routing.AutoCandidate, endpoints map[string]*catalog.Endpoint) []routing.AutoCandidate {
-	byModel := map[string][]int{}
+	// A source whose vendor ended the model is not weighed against one that has it.
+	type offer struct {
+		model string
+		ended bool
+	}
+	byModel := map[offer][]int{}
 	for i, c := range pool {
 		if h.registry.IsManaged(c.ProviderID) && !orgHasCredentials(orgCfg, c.ProviderID) {
-			byModel[c.Model] = append(byModel[c.Model], i)
+			byModel[offer{c.Model, c.Ended}] = append(byModel[offer{c.Model, c.Ended}], i)
 		}
 	}
 	drop := map[int]bool{}
 	var choices []sourceChoice
-	for model, idx := range byModel {
+	for of, idx := range byModel {
 		if len(idx) < 2 {
 			continue
 		}
+		model := of.model
 		sources := make([]eligibility.Source, len(idx))
 		for j, i := range idx {
 			sources[j] = h.managedSource(pool[i].ProviderID, model)

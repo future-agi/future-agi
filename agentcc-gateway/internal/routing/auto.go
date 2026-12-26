@@ -3,6 +3,7 @@ package routing
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -37,6 +38,7 @@ type AutoCandidate struct {
 	ProviderID          string             // the provider that would serve it
 	Info                *modeldb.ModelInfo // nil when nothing is known about the model
 	Health              *ProviderHealth    // nil when the provider has no history
+	Ended               bool               // past its vendor's day: only when no other model can do the request
 	ComputerUseBindings []models.NativeRouteBinding
 }
 
@@ -192,6 +194,7 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 	type eligible struct {
 		AutoRanked
 		blendedPerMTok float64
+		ended          bool
 	}
 	var pool []eligible
 	seen := make(map[string]bool, len(candidates))
@@ -213,6 +216,7 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 				EstCostUSD: float64(inTokens)*p.InputPerToken + float64(outTokens)*p.OutputPerToken,
 			},
 			blendedPerMTok: (3*p.InputPerToken + p.OutputPerToken) / 4 * 1_000_000,
+			ended:          c.Ended,
 		}
 		if c.Health != nil {
 			e.LatencyMs = c.Health.LatencyEWMAMs
@@ -265,6 +269,16 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 		return pool[i].Model < pool[j].Model
 	})
 
+	// The vendor can still serve a model after its day. So one that the request would
+	// have tried without a day is tried here too, after every other choice.
+	var lastResorts []string
+	for _, e := range pool[:min(1+maxAutoFallbacks, len(pool))] {
+		if e.ended {
+			lastResorts = append(lastResorts, e.Model)
+		}
+	}
+	sort.SliceStable(pool, func(i, j int) bool { return !pool[i].ended && pool[j].ended })
+
 	d.Ranked = make([]AutoRanked, len(pool))
 	for i, e := range pool {
 		d.Ranked[i] = e.AutoRanked
@@ -272,10 +286,15 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 	d.Model = pool[0].Model
 	d.ProviderID = pool[0].ProviderID
 	for _, e := range pool[1:] {
-		if len(d.Fallbacks) == maxAutoFallbacks {
+		if e.ended || len(d.Fallbacks) == maxAutoFallbacks {
 			break
 		}
 		d.Fallbacks = append(d.Fallbacks, e.Model)
+	}
+	for _, model := range lastResorts {
+		if model != d.Model && !slices.Contains(d.Fallbacks, model) {
+			d.Fallbacks = append(d.Fallbacks, model)
+		}
 	}
 	return d, nil
 }
@@ -301,7 +320,8 @@ func ineligible(c AutoCandidate, req *models.ChatCompletionRequest, policy AutoP
 	if info.Mode != "" && info.Mode != modeldb.ModeChat {
 		return "not a chat model"
 	}
-	if modeldb.IsSafetyClassifierModel(c.Model) {
+	// The price table calls a model of the Realtime API a chat model.
+	if modeldb.IsSafetyClassifierModel(c.Model) || strings.Contains(strings.ToLower(c.Model), "realtime") {
 		return "not a chat model"
 	}
 	if !info.Pricing.HasPricing() {

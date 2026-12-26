@@ -92,7 +92,8 @@ type RequestV2 struct {
 }
 
 // EndedModel is what the client is told when Provider answers that the model is
-// gone.
+// gone. It is of the attempt that comes next, or runs: a finished one has it on its
+// error (APIError.ModelEnded).
 type EndedModel struct{ Provider, Reason string }
 
 // RequestContext carries request state through the plugin pipeline.
@@ -831,6 +832,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	cp.RoutedModel = rc.RoutedModel
 	cp.RoutedSent = rc.RoutedSent
 	cp.Provider = rc.Provider
+	cp.Ended = rc.Ended
 	if rc.Request != nil {
 		req := *rc.Request
 		cp.Request = &req

@@ -202,6 +202,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	h.noteEndedModel(rc, orgCfg, rc.Provider, upstreamModel)
 	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, upstreamModel, provider); apiErr != nil {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -1100,7 +1101,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				startErr = models.ErrUpstreamProvider(0, "provider stream could not start")
 			}
 		}
-		stampProvider(startErr, rc.Provider)
+		stampProvider(rc, startErr, rc.Provider)
 		if startErr != nil && first != nil && first.Usage != nil {
 			// Usage reported before the failure still belongs to this call.
 			if first.Model != "" {

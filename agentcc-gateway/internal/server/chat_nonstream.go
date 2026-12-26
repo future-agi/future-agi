@@ -294,7 +294,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	// the request's context, so a client that left counts toward nothing,
 	// and only for the operator's own instance (recordProviderOutcome).
 	h.recordProviderOutcome(ctx, p, time.Since(started), err)
-	stampProvider(err, providerID)
+	stampProvider(rc, err, providerID)
 	// Record the outcome before post-plugins finalize admission accounting.
 	if attemptCtx.Err() == context.DeadlineExceeded {
 		rc.Flags.Timeout = true

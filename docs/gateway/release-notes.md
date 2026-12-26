@@ -160,12 +160,15 @@ to do:** turn request logging on if you need these webhooks.
   `gpt-4o-realtime-preview`) and 41 with a day to come (`gpt-4o` and `gpt-4.1` on
   14 January 2027). For a provider at OpenAI's own API (`api.openai.com` and its
   regional addresses) the lists of models leave such a model out from its day on,
-  and auto routing takes it only when it has no other.
+  and auto routing takes it only when no other model can do the request, and tries
+  it after the others where it would have tried it before.
 - No call is refused by the day. A request that names the model is sent, since
   OpenAI can move a day and sells some customers access after it. When OpenAI
   answers that the model is gone, the client gets 410 `model_expired` with the
   day and the replacement in place of OpenAI's 404; the 404 stays in
-  `error.metadata`. A fallback takes over as for any model that is not there.
+  `error.metadata`. So it is in every form of the API (`not_found_error` on
+  Messages, `NOT_FOUND` in the Gemini form) and in the result of a job. A fallback
+  takes over as for any model that is not there.
 - **Fixed:** the days that the calendar had before held at every address. So the
   gateway refused `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `o3` and `o3-pro`
   through OpenRouter, a proxy or another `base_url` since 11 December, `o3` and
@@ -175,6 +178,7 @@ to do:** turn request logging on if you need these webhooks.
 - No price is taken away: the cost of past requests stays as it was.
 
 Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
+`TestTheEndedModelIsTheOneThatFailed`, `TestAJobForAModelThatIsGone`, `TestIsModelGone`,
 `TestADayHoldsAtTheHostThatGivesIt`, `TestOpenAIsOwnDaysFollowTheAddress`,
 `TestDeprecationsAgreeWithLiteLLM`.
 

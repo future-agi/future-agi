@@ -125,7 +125,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 				}
 			}
 		}
-		stampProvider(err, providerID)
+		stampProvider(rc, err, providerID)
 		var usage *models.Usage
 		if chunk != nil {
 			usage = chunk.Usage

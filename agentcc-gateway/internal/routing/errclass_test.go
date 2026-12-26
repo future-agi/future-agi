@@ -240,3 +240,39 @@ func TestShouldAutoFallback(t *testing.T) {
 		}
 	}
 }
+
+// Only an answer about the model itself says that it is gone.
+func TestIsModelGone(t *testing.T) {
+	param := func(name string) *string { return &name }
+	for _, tc := range []struct {
+		name string
+		err  models.APIError
+		want bool
+	}{
+		{"OpenAI's code", models.APIError{ProviderStatus: 404, Code: "model_not_found", Message: "The model has been deprecated, learn more here"}, true},
+		{"the code with a file in the text", models.APIError{ProviderStatus: 400, Code: "model_not_found", Message: "The file does not exist for this model"}, true},
+		{"no code: does not exist", models.APIError{ProviderStatus: 404, Message: "The model `gpt-4-turbo` does not exist or you do not have access to it."}, true},
+		{"no code: decommissioned", models.APIError{ProviderStatus: 400, Message: "The model `llama3-70b` has been decommissioned and is no longer supported."}, true},
+		{"no code: no longer available", models.APIError{ProviderStatus: 404, Param: param("model"), Message: "This model is no longer available."}, true},
+		{"the status for a code", models.APIError{ProviderStatus: 404, Code: "404", Message: "Model gpt-4.1-nano was retired."}, true},
+		{"a code made by us", models.APIError{ProviderStatus: 404, Code: "provider_404", Message: "The requested model was shut down"}, true},
+
+		{"nil status", models.APIError{Code: "model_not_found"}, false},
+		{"another code", models.APIError{ProviderStatus: 400, Code: "invalid_value", Message: "The model `x` does not exist"}, false},
+		{"another parameter", models.APIError{ProviderStatus: 400, Param: param("file"), Message: "The model `x` does not exist"}, false},
+		{"a file", models.APIError{ProviderStatus: 400, Message: "The file 'file-abc' attached for model gpt-4-turbo does not exist."}, false},
+		{"a file, the model first", models.APIError{ProviderStatus: 400, Message: "The model gpt-4-turbo was given a file that does not exist."}, false},
+		{"a parameter", models.APIError{ProviderStatus: 400, Message: "The parameter 'functions' is no longer available for this model"}, false},
+		{"content filter", models.APIError{ProviderStatus: 400, Code: "content_filter", Message: "The model does not exist"}, false},
+		{"context length", models.APIError{ProviderStatus: 400, Code: "context_length_exceeded", Message: "This model's maximum context length is 8192 tokens"}, false},
+		{"no access", models.APIError{ProviderStatus: 403, Code: "model_not_found", Message: "Project `p` does not have access to model `gpt-4-turbo`"}, false},
+		{"the provider is down", models.APIError{ProviderStatus: 503, Code: "model_not_found", Message: "The model does not exist"}, false},
+	} {
+		if got := IsModelGone(&tc.err); got != tc.want {
+			t.Errorf("%s: %t, want %t", tc.name, got, tc.want)
+		}
+	}
+	if IsModelGone(nil) {
+		t.Error("nil")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -20,20 +21,27 @@ import (
 )
 
 // ownOpenAI is a gateway whose provider "openai" is at OpenAI's own address, where a
-// stand-in answers: with status and body for a model that begins with "gpt-4", "gpt-3" or
-// "text-" or has "codex" in it, and with an answer for any other.
+// stand-in answers: with refusals[model], else with status and body for a model that begins
+// with "gpt-4", "gpt-3" or "text-" or has "codex" in it, and with an answer for any other.
 type ownOpenAI struct {
-	srv    *Server
-	status int
-	body   string
+	srv      *Server
+	status   int
+	body     string
+	refusals map[string]openAIRefusal
 
 	mu    sync.Mutex
 	asked []string
 }
 
+type openAIRefusal struct {
+	status int
+	body   string
+}
+
 const ownOpenAIKey = "sk-agentcc-ended-fixture"
 
-func newOwnOpenAI(t *testing.T, routing *tenant.RoutingConfig) *ownOpenAI {
+// newOwnOpenAI lists listed, or some models of each kind.
+func newOwnOpenAI(t *testing.T, routing *tenant.RoutingConfig, listed ...string) *ownOpenAI {
 	t.Helper()
 	g := &ownOpenAI{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +60,11 @@ func newOwnOpenAI(t *testing.T, routing *tenant.RoutingConfig) *ownOpenAI {
 		g.mu.Unlock()
 		name := strings.TrimPrefix(req.Model, "openai/")
 		old := strings.HasPrefix(name, "gpt-4") || strings.HasPrefix(name, "gpt-3") || strings.HasPrefix(name, "text-") || strings.Contains(name, "codex")
+		refused, has := g.refusals[name]
 		switch {
+		case has:
+			w.WriteHeader(refused.status)
+			_, _ = io.WriteString(w, refused.body)
 		case old && g.status != 0:
 			w.WriteHeader(g.status)
 			_, _ = io.WriteString(w, g.body)
@@ -68,8 +80,10 @@ func newOwnOpenAI(t *testing.T, routing *tenant.RoutingConfig) *ownOpenAI {
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "k", Key: ownOpenAIKey, Owner: "o", KeyType: "internal", Metadata: map[string]string{"org_id": "org-ended"}}}
-	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: "http://api.openai.com", APIKey: "sk-fixture", APIFormat: "openai",
-		Models: []string{"gpt-4-turbo", "gpt-6-luna", "gpt-4-0125-preview", "gpt-3.5-turbo-instruct", "text-similarity-ada-001", "gpt-5.2-codex", "gpt-4-unknown"},
+	if len(listed) == 0 {
+		listed = []string{"gpt-4-turbo", "gpt-6-luna", "gpt-4-0125-preview", "gpt-3.5-turbo-instruct", "text-similarity-ada-001", "gpt-5.2-codex", "gpt-4-unknown"}
+	}
+	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: "http://api.openai.com", APIKey: "sk-fixture", APIFormat: "openai", Models: listed,
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
 		}}
@@ -106,6 +120,7 @@ func (g *ownOpenAI) took() string {
 const (
 	goneAtOpenAI = `{"error":{"message":"The model has been deprecated, learn more here: https://platform.openai.com/docs/deprecations","type":"invalid_request_error","param":null,"code":"model_not_found"}}`
 	chatFor      = `{"model":"MODEL","messages":[{"role":"user","content":"hi"}]}`
+	geminiFor    = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 )
 
 // Past its day a model is still asked for by name. OpenAI says whether it is gone; then
@@ -120,19 +135,28 @@ func TestAModelPastItsDayIsStillAskedFor(t *testing.T) {
 		{"completions", "/v1/completions", "gpt-3.5-turbo-instruct", `{"model":"MODEL","prompt":"hi"}`, "gpt-5.6-terra"},
 		{"embeddings", "/v1/embeddings", "text-similarity-ada-001", `{"model":"MODEL","input":"hi"}`, "text-embedding-3-small"},
 		{"responses", "/v1/responses", "gpt-5.2-codex", `{"model":"MODEL","input":"hi"}`, "gpt-5.6-sol"},
+		{"the Gemini form", "/v1beta/models/MODEL:generateContent", "gpt-4-turbo", geminiFor, "gpt-5.6-sol"},
+		{"the Gemini form, streamed", "/v1beta/models/MODEL:streamGenerateContent", "gpt-4-turbo", geminiFor, "gpt-5.6-sol"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g.status, g.body = http.StatusNotFound, goneAtOpenAI
 			g.took()
-			w := g.ask(http.MethodPost, tc.path, strings.Replace(tc.body, "MODEL", tc.model, 1))
+			w := g.ask(http.MethodPost, strings.Replace(tc.path, "MODEL", tc.model, 1), strings.Replace(tc.body, "MODEL", tc.model, 1))
 			if asked := g.took(); asked == "" || strings.Contains(asked, " ") {
 				t.Fatalf("OpenAI was asked for %q, want one call; answer %d: %s", asked, w.Code, w.Body)
 			}
 			if w.Code != http.StatusGone || !strings.Contains(w.Body.String(), "use "+tc.replacement+" instead") {
 				t.Errorf("answer %d: %s, want 410 with the replacement %s", w.Code, w.Body, tc.replacement)
 			}
-			if tc.path != "/v1/messages" && !strings.Contains(w.Body.String(), `"code":"model_expired"`) {
-				t.Errorf("no code model_expired: %s", w.Body)
+			code := `"code":"model_expired"`
+			switch { // Anthropic's and Google's own words for it
+			case tc.path == "/v1/messages":
+				code = `"type":"not_found_error"`
+			case strings.Contains(tc.path, "MODEL"):
+				code = `"status":"NOT_FOUND"`
+			}
+			if !strings.Contains(w.Body.String(), code) {
+				t.Errorf("no %s: %s", code, w.Body)
 			}
 		})
 	}
@@ -164,8 +188,78 @@ func TestAModelPastItsDayIsStillAskedFor(t *testing.T) {
 	}
 }
 
-// A fallback takes over from a model that is gone as from any that is not there. Auto
-// chooses a model past its day only when it has no other.
+// A job says what an answer says.
+func TestAJobForAModelThatIsGone(t *testing.T) {
+	g := newOwnOpenAI(t, nil)
+	g.status, g.body = http.StatusNotFound, goneAtOpenAI
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(strings.Replace(chatFor, "MODEL", "gpt-4-turbo", 1)))
+	req.Header.Set("Authorization", "Bearer "+ownOpenAIKey)
+	req.Header.Set("x-agentcc-async", "true")
+	rec := httptest.NewRecorder()
+	g.srv.httpServer.Handler.ServeHTTP(rec, req)
+	var queued struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &queued); err != nil || queued.JobID == "" {
+		t.Fatalf("queueing: %d: %s", rec.Code, rec.Body)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		answer := g.ask(http.MethodGet, "/v1/async/"+queued.JobID, "").Body.String()
+		if strings.Contains(answer, `"status":"failed"`) {
+			if !strings.Contains(answer, "model_expired") || !strings.Contains(answer, "use gpt-5.6-sol instead") {
+				t.Errorf("the job: %s", answer)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the job has not failed: %s", answer)
+		}
+	}
+}
+
+// The client is told about the model of the attempt whose error it gets: the first one's.
+func TestTheEndedModelIsTheOneThatFailed(t *testing.T) {
+	unknown := openAIRefusal{http.StatusNotFound, `{"error":{"message":"The model ` + "`gpt-6-luna`" + ` does not exist or you do not have access to it.","type":"invalid_request_error","param":null,"code":"model_not_found"}}`}
+	down := openAIRefusal{http.StatusInternalServerError, `{"error":{"message":"The server had an error","type":"server_error","param":null,"code":null}}`}
+	gone := openAIRefusal{http.StatusNotFound, goneAtOpenAI}
+	for _, tc := range []struct {
+		name, asked, next string
+		refusals          map[string]openAIRefusal
+		status            int
+		says, saysNot     string
+	}{
+		{"a model that is not there, then an ended one", "gpt-6-luna", "gpt-4-turbo", map[string]openAIRefusal{"gpt-6-luna": unknown, "gpt-4-turbo": gone}, http.StatusNotFound, "gpt-6-luna", "shut down"},
+		{"the same, and the ended one is down", "gpt-6-luna", "gpt-4-turbo", map[string]openAIRefusal{"gpt-6-luna": unknown, "gpt-4-turbo": down}, http.StatusNotFound, "gpt-6-luna", "shut down"},
+		{"an ended model, then one that is down", "gpt-4-turbo", "gpt-6-luna", map[string]openAIRefusal{"gpt-6-luna": down, "gpt-4-turbo": gone}, http.StatusGone, "model gpt-4-turbo was shut down", "gpt-6-luna"},
+	} {
+		g := newOwnOpenAI(t, &tenant.RoutingConfig{
+			FallbackEnabled: true, Failover: &tenant.FailoverConfig{Enabled: true},
+			ModelFallbacks: map[string][]string{tc.asked: {tc.next}},
+		})
+		g.refusals = tc.refusals
+		chat := strings.Replace(chatFor, "MODEL", tc.asked, 1)
+		for form, ask := range map[string][2]string{
+			"chat":               {"/v1/chat/completions", chat},
+			"chat, streamed":     {"/v1/chat/completions", strings.Replace(chat, "{", `{"stream":true,`, 1)},
+			"messages":           {"/v1/messages", strings.Replace(chat, "{", `{"max_tokens":50,`, 1)},
+			"messages, streamed": {"/v1/messages", strings.Replace(chat, "{", `{"max_tokens":50,"stream":true,`, 1)},
+		} {
+			t.Run(tc.name+", "+form, func(t *testing.T) {
+				g.took()
+				w := g.ask(http.MethodPost, ask[0], ask[1])
+				if asked := g.took(); asked != tc.asked+" "+tc.next {
+					t.Fatalf("OpenAI was asked for %q; answer %d: %s", asked, w.Code, w.Body)
+				}
+				if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.says) || strings.Contains(w.Body.String(), tc.saysNot) {
+					t.Errorf("answer %d: %s, want %d with %q and without %q", w.Code, w.Body, tc.status, tc.says, tc.saysNot)
+				}
+			})
+		}
+	}
+}
+
+// A fallback takes over from a model that is gone as from any that is not there. Auto asks
+// for a model past its day when no other can do the request, and after every other one.
 func TestAModelPastItsDayInRouting(t *testing.T) {
 	chat := func(model string) string { return strings.Replace(chatFor, "MODEL", model, 1) }
 	g := newOwnOpenAI(t, &tenant.RoutingConfig{
@@ -177,15 +271,33 @@ func TestAModelPastItsDayInRouting(t *testing.T) {
 		t.Errorf("the fallback: %d: %s", w.Code, w.Body)
 	}
 
-	for _, tc := range []struct{ candidates, asked string }{
-		{"gpt-4-turbo gpt-6-luna", "gpt-6-luna"},
-		{"gpt-4-turbo", "gpt-4-turbo"},
+	down := map[string]openAIRefusal{"gpt-6-luna": {http.StatusInternalServerError, `{"error":{"message":"The server had an error","type":"server_error"}}`}}
+	for _, tc := range []struct {
+		name, listed, candidates, preference string
+		refusals                             map[string]openAIRefusal
+		asked                                string
+	}{
+		{"another one can do it", "gpt-4-turbo gpt-6-luna", "", "", nil, "gpt-6-luna"},
+		{"and the ended one would suit better", "gpt-4-turbo gpt-6-luna", "", "quality", nil, "gpt-6-luna"},
+		{"the only one", "gpt-4-turbo", "", "", nil, "gpt-4-turbo"},
+		{"the other is for embeddings", "gpt-4-turbo text-embedding-3-small", "", "", nil, "gpt-4-turbo"},
+		{"the other is fine-tuned, without a price", "gpt-4-turbo ft:gpt-6-luna:acme::A1", "", "", nil, "gpt-4-turbo"},
+		{"the other is of the Realtime API", "gpt-4-turbo gpt-realtime-2.1", "", "", nil, "gpt-4-turbo"},
+		{"the same with candidates", "gpt-4-turbo gpt-6-luna text-embedding-3-small", "gpt-4-turbo text-embedding-3-small", "", nil, "gpt-4-turbo"},
+		{"the other is down", "gpt-4-turbo gpt-6-luna", "", "", down, "gpt-6-luna gpt-4-turbo"},
 	} {
-		g := newOwnOpenAI(t, &tenant.RoutingConfig{Auto: &tenant.AutoRoutingConfig{Candidates: strings.Fields(tc.candidates)}})
-		for range 3 {
-			if w := g.ask(http.MethodPost, "/v1/chat/completions", chat("auto")); w.Code != http.StatusOK || g.took() != tc.asked {
-				t.Errorf("auto among %s: %d: %s", tc.candidates, w.Code, w.Body)
+		t.Run("auto, "+tc.name, func(t *testing.T) {
+			g := newOwnOpenAI(t, &tenant.RoutingConfig{
+				FallbackEnabled: true, Failover: &tenant.FailoverConfig{Enabled: true},
+				Auto: &tenant.AutoRoutingConfig{Candidates: strings.Fields(tc.candidates), Preference: tc.preference},
+			}, strings.Fields(tc.listed)...)
+			g.refusals = tc.refusals
+			if w := g.ask(http.MethodPost, "/v1/chat/completions", chat("auto")); w.Code != http.StatusOK {
+				t.Errorf("%d: %s", w.Code, w.Body)
 			}
-		}
+			if asked := g.took(); asked != tc.asked {
+				t.Errorf("OpenAI was asked for %q, want %q", asked, tc.asked)
+			}
+		})
 	}
 }
