@@ -620,7 +620,8 @@ following process-wide series have no labels:
 | `fi_collector_auth_grpc_refused_expired_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key has expired |
 | `fi_collector_auth_grpc_refused_missing_credentials_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key or the secret is missing, whether the call was refused before it was accepted or by the auth interceptor |
 | `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
-| `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
+| `fi_collector_usage_events_failed_total` | counter | usage events enabled: lost after a Redis write that failed (given up at shutdown, or a write that is not tried again) |
+| `fi_collector_usage_events_kept` | gauge | usage events enabled: not taken by Redis, waiting in memory to be sent again. At most 10,000; beyond that new ones are dropped, and a collector that is killed loses them |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
 | `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
 
