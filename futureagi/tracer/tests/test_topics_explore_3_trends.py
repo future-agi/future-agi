@@ -80,16 +80,23 @@ def test_the_buckets_are_24_hours_back_from_the_window_end():
     assert labels[-1] == date(2026, 12, 9)
 
 
-def test_trend_kind_uses_five_percent_and_the_poisson_floor():
+def test_trend_kind_is_the_topics_lists_rule():
     assert trend_kind(10, 0) == "new"
-    # +40% and +400 ≥ max(20, 2·√1000 ≈ 63): growing.
-    assert trend_kind(1400, 1000) == "grow"
-    # +5% but only +50 < 63: steady.
-    assert trend_kind(1050, 1000) == "steady"
-    # Below 20 sessions either way stays steady even at +50%.
-    assert trend_kind(15, 10) == "steady"
+    # 30% either way, on 30 sessions or more last week.
+    assert trend_kind(1300, 1000) == "grow"
+    assert trend_kind(1290, 1000) == "steady"
     assert trend_kind(700, 1000) == "fade"
-    assert trend_kind(980, 1000) == "steady"
+    assert trend_kind(710, 1000) == "steady"
+    assert trend_kind(60, 29) == "few"
+    assert trend_kind(18, 0, False) == "few"
+    # Against the other sessions of the two weeks.
+    assert trend_kind(1900, 1000, units=(9900, 6000)) == "steady"
+    assert trend_kind(900, 1000, units=(9900, 6000)) == "fade"
+    # And its own count went that way: the tile shows it beside the word.
+    assert trend_kind(1060, 1000, units=(9900, 6000)) == "steady"
+    assert trend_kind(450, 1000, units=(2700, 10000)) == "steady"
+    # More than in the part of last week that is held is no growth.
+    assert trend_kind(1300, 1000, whole=False) == "steady"
 
 
 def test_shape_orders_new_grow_fade_steady_then_size_of_change():
@@ -117,7 +124,13 @@ def test_shape_orders_new_grow_fade_steady_then_size_of_change():
     grow = out["items"][1]
     assert grow["this_week"] == 1400 and grow["last_week"] == 1000
     assert grow["pct_change"] == pytest.approx(0.4)
-    assert out["extra"]["counts"] == {"new": 1, "growing": 1, "fading": 1, "steady": 2}
+    assert out["extra"]["counts"] == {
+        "new": 1,
+        "growing": 1,
+        "fading": 1,
+        "steady": 2,
+        "too_few": 0,
+    }
     assert out["extra"]["row_lens"] == "want"
     assert len(out["extra"]["days"]) == 14
     assert out["scope_tag"] == (
@@ -162,6 +175,41 @@ def test_no_movement_says_every_topic_is_about_as_busy():
     )
     assert out["answer"]["text"] == "Every topic about as busy as last week"
     assert out["state"] == "weak"
+
+
+def test_topics_with_too_few_sessions_are_not_called_steady():
+    """With a filter: 0 to 18 sessions, and 14 to 20, say nothing."""
+
+    def shown(*weeks, **extra):
+        return shape_trends(
+            {f"t{i}": _daily(last, this) for i, (last, this) in enumerate(weeks)},
+            _topics(*(f"Topic {i}" for i in range(len(weeks)))),
+            DAYS,
+            "want",
+            "What users want",
+            # Seen before the week, so none is new.
+            new_since=None,
+            **extra,
+        )
+
+    out = shown((1, 18), (14, 20))
+    assert [i["kind"] for i in out["items"]] == ["few", "few"]
+    assert out["answer"]["text"] == (
+        "Too few sessions to judge: every topic had under 30 last week"
+    )
+    assert out["extra"]["counts"]["too_few"] == 2
+    assert out["scope_tag"].endswith("0 steady · 2 too few to judge")
+    assert out["state"] == "weak"
+
+    held = shown((14, 20), (40, 45), many="runs")
+    assert held["answer"]["text"] == (
+        "1 topic about as busy as last week · 1 with too few runs to judge"
+    )
+    together = shown((14, 20), (40, 66), units=(660, 400))
+    assert together["answer"]["text"] == (
+        "No topic moved more than the rest · 1 with too few sessions to judge"
+        " · all sessions +65%"
+    )
 
 
 def test_no_volume_cannot_draw():
@@ -464,6 +512,73 @@ def test_live_counts_active_topics_folds_merges_and_narrows(observe_project):
 
 
 @pytest.mark.django_db
+def test_a_filter_is_read_over_the_week_before_too(observe_project, monkeypatch):
+    """The hub filters come with the window's own units. This view counts two
+    weeks, so it reads the filters over both, and says so when it can't."""
+    from tracer.models.topics import Topic, TopicConfig
+    from tracer.services.topics import scope
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    window = (END - timedelta(days=7), END)
+    kept = {"before": [], "now": []}
+    # Read since before the week before, which is then held whole.
+    oldest = _fact(project, uuid.uuid4(), END - timedelta(days=20))
+    _assign(project, "want", oldest, refund)
+    for name, days_ago, n in (("before", 10, 30), ("now", 2, 60)):
+        for i in range(n + 5):
+            f = _fact(project, uuid.uuid4(), END - timedelta(days=days_ago))
+            _assign(project, "want", f, refund)
+            if i < n:
+                kept[name].append(f.unit_id)
+        # The filters' other sessions, as many in both weeks: Refund status
+        # grew against those, not against the ones the filters leave out.
+        for i in range(90):
+            f = _fact(project, uuid.uuid4(), END - timedelta(days=days_ago))
+            _assign(project, "want", f, None)
+            if i < 60:
+                kept[name].append(f.unit_id)
+    filters = [{"column_id": "country", "filter_config": {"filter_value": "China"}}]
+    asked = []
+
+    def matching(project_id, unit, asked_filters, span):
+        asked.append((project_id, unit, asked_filters, span))
+        return {*kept["before"], *kept["now"]}
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching)
+
+    def read():
+        return compute(
+            project,
+            lens="want",
+            window=window,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=set(kept["now"]),
+            topic_id=None,
+            params={"filters": filters},
+            source="live",
+        )
+
+    out = read()
+    assert asked == [
+        (str(project.id), "sessions", filters, (END - timedelta(days=14), END))
+    ]
+    item = out["items"][0]
+    assert (item["last_week"], item["this_week"], item["kind"]) == (30, 60, "grow")
+    assert out["extra"]["counts"]["growing"] == 1
+
+    def refuse(*_):
+        raise scope.ScopeUnavailable("took too long")
+
+    monkeypatch.setattr(scope, "matching_unit_ids", refuse)
+    unread = read()
+    assert (unread["state"], unread["items"][0]["this_week"]) == ("weak", 60)
+    assert unread["note"] == "These filters could not be read for the week before."
+
+
+@pytest.mark.django_db
 def test_this_week_is_the_windows_week_when_it_ends_after_midnight(observe_project):
     """A window ending at 01:00 counts its own 7 days as this week, as the
     topic table does: the first hour of the window is this week, not last,
@@ -501,3 +616,5 @@ def test_this_week_is_the_windows_week_when_it_ends_after_midnight(observe_proje
     assert item["daily"][6] == 1 and item["daily"][0] == 1
     assert out["extra"]["days"][-1] == "2026-12-08"
     assert len(out["extra"]["days"]) == 14
+    # A day's 24 hours start at 01:00 here, which its date alone can't say.
+    assert out["extra"]["starts_at"] == (end - timedelta(days=14)).isoformat()

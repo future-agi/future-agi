@@ -94,6 +94,9 @@ class OrgProjectRowSerializer(serializers.Serializer):
     sessions = serializers.IntegerField(allow_null=True)
     sessions_all = serializers.IntegerField(allow_null=True)
     previous_sessions = serializers.IntegerField(allow_null=True)
+    # The share of the project's units Topics reads, by its setting: the counts
+    # are of those.
+    coverage_rate = serializers.FloatField(allow_null=True)
     # Units per UTC day, the last 7 days of the window.
     daily = serializers.ListField(child=serializers.IntegerField(), allow_null=True)
     outcomes = OrgOutcomesSerializer(allow_null=True)
@@ -141,6 +144,8 @@ class OrgMoverSerializer(serializers.Serializer):
     to = serializers.FloatField()
     delta = serializers.FloatField()
     improved = serializers.BooleanField()
+    # Whether the change can be told from the usual ups and downs. Additive.
+    significant = serializers.BooleanField(required=False)
     # The measure per day over the 14 days ending at the window's end.
     sparkline = serializers.ListField(
         child=serializers.FloatField(allow_null=True), allow_empty=True
@@ -158,6 +163,9 @@ class TopicsOrgOverviewResultSerializer(serializers.Serializer):
     total = OrgTotalSerializer()
     shared_topics = OrgSharedTopicSerializer(many=True)
     movers = OrgMoverSerializer(many=True)
+    # Additive: the last build, answered while a newer one is being built:
+    # read again in a few seconds, the newer one answers.
+    refreshing = serializers.BooleanField(required=False)
 
 
 class TopicsOrgOverviewResponseSerializer(serializers.Serializer):

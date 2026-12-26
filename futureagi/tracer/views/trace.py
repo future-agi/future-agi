@@ -255,6 +255,8 @@ from tracer.services.topics.observe_filter import (
     TRACE_LIST_MAX_IDS,
     apply_topic_filter,
     attach_topic_meta,
+    chart_topic_filters,
+    holds_topic,
     project_of_query,
     project_of_version,
 )
@@ -1766,13 +1768,27 @@ def _trace_session_queryset_for_request(request):
 
 
 @primary_required
-def _soft_delete_trace_tree(traces):
-    from tracer.services.analysis_retention import retire_analysis_sources
+def _soft_delete_trace_tree(traces, *, session_aliases=None):
+    """Delete these traces and what hangs off them. ``session_aliases`` is
+    ``read_session_aliases`` of their sessions, for a caller that holds the
+    project already; without it they are read here, before the project is
+    locked."""
+    from tracer.services.analysis_retention import (
+        merged_ids,
+        read_session_aliases,
+        retire_analysis_sources,
+        retire_session_copies,
+    )
+    from tracer.services.trace_delete import retire_merged_copies_later
 
     traces = [trace for trace in traces if trace]
     trace_ids = [trace.id for trace in traces]
     if not trace_ids:
         return []
+    if session_aliases is None:
+        session_aliases = read_session_aliases(
+            {trace.session_id for trace in traces if trace.session_id}
+        )
 
     with transaction.atomic(using="default"):
         project_ids = sorted({trace.project_id for trace in traces})
@@ -1792,12 +1808,16 @@ def _soft_delete_trace_tree(traces):
             # buffered reconcile can no longer lock a live task. The project
             # generation alone does not fence that final task-locked write.
             retire_analysis_sources(
-                project_id=project_id,
-                trace_ids=[trace.id for trace in selected],
-                session_ids=[
-                    trace.session_id for trace in selected if trace.session_id
-                ],
+                project_id=project_id, trace_ids=[trace.id for trace in selected]
             )
+            # The sessions they were in may live on: only what was read of a
+            # session as a whole goes, never what was read of its other traces.
+            session_ids, unchecked = merged_ids(
+                {trace.session_id for trace in selected if trace.session_id},
+                session_aliases,
+            )
+            retire_session_copies(project_id=project_id, session_ids=session_ids)
+            retire_merged_copies_later(project_id, unchecked)
 
         now = timezone.now()
         project_orgs = dict(
@@ -1824,9 +1844,11 @@ def _soft_delete_trace_tree(traces):
             ).update(deleted=True, deleted_at=now)
             span_writer.retire_trace_spans_on_commit(project_id, project_trace_ids)
 
+            # Deleted ones too: an Ask run that read these traces has just been
+            # ended (retire_analysis_sources), and its results go with them.
             task_ids = [
                 str(task_id)
-                for task_id in EvalTask.no_workspace_objects.filter(
+                for task_id in EvalTask._base_manager.filter(
                     project_id=project_id
                 ).values_list("id", flat=True)
             ]
@@ -3861,6 +3883,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 body["filters"],
             )
             filters = graph_execution_filters(filters)
+            # A list opened from a topic holds the topic's traces: so does the
+            # chart over it. Only ``topic`` names one, never a filter.
+            if holds_topic(filters):
+                return finish(self._gm.bad_request("Filter column is not valid"))
+            if body.get("topic"):
+                with graph_action_postgres_budget(deadline):
+                    filters += chart_topic_filters(request, project_id, body["topic"])
             observe_type = body.get("observe_type", "trace")
             evidence_filters = filters
             if observe_type == "voice":
@@ -7341,6 +7370,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     (str(row.get("project_id") or project_id or ""), trace_id)
                 ),
             }
+            if not bounded_export:
+                # The session's id, as the root span stores it: what Topics
+                # keeps a session under. The customer's own name for it is the
+                # ``session.id`` attribute below. The CSV keeps its columns.
+                session = str(row.get("trace_session_id") or "")
+                entry["trace_session_id"] = (
+                    session if session and session != NIL_UUID else None
+                )
 
             # Add eval metrics
             trace_evals = eval_map.get(trace_id, {})
@@ -9625,6 +9662,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 request,
                 list(query.get("filters") or []),
             )
+            # The graph over a list opened from a topic is of its traces, as
+            # the chart in its place is.
+            if holds_topic(filters):
+                return self._gm.bad_request("Filter column is not valid")
+            filters = [
+                *filters,
+                *chart_topic_filters(request, project_id, query.get("topic")),
+            ]
             refresh = bool(query.get("refresh", False))
             tenant_scope = {}
             if getattr(project, "organization_id", None):

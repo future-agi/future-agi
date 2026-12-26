@@ -157,7 +157,7 @@ async function settle(answer) {
   });
 }
 
-// Named by what it compares now: "Compare When it started: Nov 25".
+// Named by what it compares now: "Compare When it started: Nov 24".
 const compareButton = () => screen.getByRole("button", { name: /^Compare / });
 // The state the page a start opened was given.
 const openedState = () =>
@@ -242,8 +242,8 @@ describe("Compare, before a release", () => {
   it("names what it compares now, with the days either side on hover", async () => {
     renderMenu();
     const button = compareButton();
-    expect(button).toHaveAccessibleName("Compare When it started: Nov 25");
-    expect(button).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    expect(button).toHaveAccessibleName("Compare When it started: Nov 24");
+    expect(button).toHaveTextContent(/^Compare When it started: Nov 24$/);
     fireEvent.mouseOver(button);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
@@ -461,7 +461,7 @@ describe("Previous 7 days", () => {
     expect(axios.post).not.toHaveBeenCalled();
     expect(compareButton()).toHaveTextContent(/^Compare Previous 7 days$/);
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Comparing the last 7 days with the 7 before: Before Nov 23–24 · After Nov 25–26. The explanation still uses the day it started, Nov 25.",
+      "Comparing the last 7 days with the 7 before: Before Nov 23–24 · After Nov 25–26. The explanation still uses the day it started, Nov 24.",
       { variant: "info" },
     );
     fireEvent.click(compareButton());
@@ -473,10 +473,10 @@ describe("Previous 7 days", () => {
     await settle(() => {});
     expect(axios.post).not.toHaveBeenCalled();
     expect(compareButton()).toHaveTextContent(
-      /^Compare When it started: Nov 25$/,
+      /^Compare When it started: Nov 24$/,
     );
     expect(enqueueSnackbar).toHaveBeenLastCalledWith(
-      "Comparing from the day it started, Nov 25.",
+      "Comparing from the day it started, Nov 24.",
       { variant: "info" },
     );
   });
@@ -487,9 +487,9 @@ describe("Previous 7 days", () => {
     expect(shown).toMatchObject({ before: 91.5, after: 62.5, delta: -29 });
     expect(shown.windows).toEqual({ before: "Nov 23–24", after: "Nov 25–26" });
     expect(compareValue(saved, "previous")).toBe("Previous 7 days");
-    expect(compareValue(saved)).toBe("When it started: Nov 25");
+    expect(compareValue(saved)).toBe("When it started: Nov 24");
     expect(compareTip(saved, "previous")).toBe(
-      "Before Nov 23–24 · After Nov 25–26 · Explained from when it started, Nov 25",
+      "Before Nov 23–24 · After Nov 25–26 · Explained from when it started, Nov 24",
     );
     // Not a change found in the series: nothing to read in place.
     expect(shownPreviousDays(noiseExplanation(), "previous")).toBeNull();
@@ -576,6 +576,38 @@ describe("Compare, for a topic", () => {
       compare: "before_marker",
       marker_id: "m1",
     });
+  });
+
+  it("asks a month against the one before when it started, over days the server reads", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e7", status: "pending" } },
+    });
+    const saved = topicExplanation();
+    Object.assign(saved.request, {
+      window: {
+        start: "2026-10-03T10:00:00.000Z",
+        end: "2026-12-02T10:00:00.000Z",
+        bucket: "day",
+      },
+      split_at: "2026-11-02T10:00:00.000Z",
+    });
+    renderMenu("Member", saved);
+    expect(compareButton()).toHaveTextContent(/^Compare Previous 30 days$/);
+    fireEvent.click(compareButton());
+    const auto = await screen.findByTestId("why-compare-auto");
+    expect(auto).not.toHaveClass("Mui-selected");
+    fireEvent.click(auto);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    const [, body] = vi.mocked(axios.post).mock.calls[0];
+    // 42 days, the longest it looks for a change in, and no split.
+    expect(body).toMatchObject({
+      start: "2026-10-21T10:00:00.000Z",
+      end: "2026-12-02T10:00:00.000Z",
+    });
+    expect(body).not.toHaveProperty("split_at");
   });
 
   it("asks the same topic as two groups of its sessions", async () => {
@@ -738,16 +770,13 @@ describe("A saved comparison", () => {
 });
 
 describe("What Compare names", () => {
-  it("names the first day after a change found in the series", () => {
-    expect(compareValue(explanation())).toBe("When it started: Nov 25");
+  it("names the onset's own day for an hourly change, late in it or early", () => {
+    // The tooltip, the chart and the timeline all say Nov 24, 22:00 UTC: the
+    // chip names that day, not the first whole one after it.
+    expect(compareValue(explanation())).toBe("When it started: Nov 24");
     expect(compareTip(explanation())).toBe(
       "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
     );
-  });
-
-  it("names the onset's own day for an hourly change early in a day", () => {
-    // The tooltip says Changed Nov 24, 04:00 UTC: the chip says Nov 24,
-    // not the first whole day after it.
     const early = explanation();
     early.result.change.onset = {
       ...early.result.change.onset,
@@ -820,6 +849,45 @@ describe("Custom", () => {
       request: { ...base.request, split_at: "2026-11-22T00:00:00.000Z" },
     });
     expect(compareValue(custom)).toBe("Custom: Nov 22");
+  });
+
+  it("names the days a topic's range was set against", () => {
+    const base = explanation();
+    const across = (start, split_at, end, before_end) =>
+      compareValue(
+        explanation({
+          request: {
+            ...base.request,
+            metric: { type: "topic_measure", id: "resolution_rate" },
+            window: { ...base.request.window, start, end },
+            split_at,
+            before_end,
+          },
+        }),
+      );
+    // Today against the same day last week, though it starts at a midnight.
+    expect(
+      across(
+        "2026-11-25T00:00:00Z",
+        "2026-12-02T00:00:00Z",
+        "2026-12-02T15:00:00Z",
+        "2026-11-25T15:00:00Z",
+      ),
+    ).toBe("Same day last week");
+    expect(
+      across(
+        "2026-10-03T10:00:00Z",
+        "2026-11-02T10:00:00Z",
+        "2026-12-02T10:00:00Z",
+      ),
+    ).toBe("Previous 30 days");
+    expect(
+      across(
+        "2026-11-24T10:00:00Z",
+        "2026-12-01T10:00:00Z",
+        "2026-12-02T10:00:00Z",
+      ),
+    ).toBe("The 7 days before");
   });
 });
 

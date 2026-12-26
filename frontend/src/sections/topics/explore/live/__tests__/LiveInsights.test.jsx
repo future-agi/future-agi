@@ -45,6 +45,7 @@ vi.mock("../liveApi", () => ({
       data,
       isLoading: false,
       isError: Boolean(reads.error),
+      error: reads.error || null,
       refetch: reads.refetch,
     };
   },
@@ -155,6 +156,32 @@ describe("Explore view states", () => {
     expect(screen.queryByText(EMPTY)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(reads.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  // The page's views do not read the Topics list, whose error says why. The
+  // server's envelope as axios hands it on (src/utils/axios.js).
+  it.each([
+    [
+      "These filters keep too many units to count. Narrow them or the dates.",
+      false,
+    ],
+    ["These filters took too long to read. Narrow them and try again.", true],
+  ])("says why the server can't read the filters: %s", (reason, again) => {
+    reads.error = {
+      status: false,
+      type: "client_error",
+      code: "filters_unreadable",
+      detail: reason,
+      message: reason,
+      statusCode: 400,
+    };
+    setup("moved");
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(screen.queryByText("Could not load this view.")).toBeNull();
+    // The same filters are refused again, unless they ran out of time.
+    expect(Boolean(screen.queryByRole("button", { name: "Retry" }))).toBe(
+      again,
+    );
   });
 
   it("says a failed view could not be drawn for the grouping, by its name, and offers Retry", () => {
@@ -353,6 +380,23 @@ describe("What moved", () => {
     expect(tip).toHaveTextContent("Click to open Refund status");
   });
 
+  it("says a topic's share of the votes moved, not how many asked", async () => {
+    // Only some sessions have a value of the measure.
+    reads.views.moved = {
+      ...moved,
+      extra: { ...moved.extra, sessions: 5000, measured: 357 },
+    };
+    setup("moved");
+    fireEvent.mouseOver(
+      screen.getByRole("button", { name: "Refund status: −2.1, worse" }),
+    );
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(
+      "Smaller share of the sessions with a value: −0.1",
+    );
+    expect(tip).not.toHaveTextContent("people asked");
+  });
+
   it("lets the anchors pick what to compare with", () => {
     reads.views.moved = moved;
     const onPick = vi.fn();
@@ -396,6 +440,24 @@ describe("What moved", () => {
       within(menu).getByRole("menuitem", { name: /^Before v2.4/ }),
     );
     expect(onPick).toHaveBeenCalledWith("release:abc");
+  });
+
+  // One that was there earlier, or that there is too little before to tell of.
+  it("calls a step new only when its topic is", async () => {
+    const [, cancel] = items;
+    const back = { ...cancel, why: null, is_new: false, before: null };
+    reads.views.moved = { ...moved, items: [items[0], back, items.at(-1)] };
+    setup("moved");
+    const step = screen.getByRole("button", {
+      name: "Cancel subscription: −2.5, more or fewer asked",
+    });
+    expect(screen.queryByText("New")).toBeNull();
+    fireEvent.mouseOver(step);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(
+      "Nothing to compare with in the period before",
+    );
+    expect(tip).not.toHaveTextContent(/new kind of request|Got worse/);
   });
 
   it("diverges from the project average with no compare, as Down and Up", () => {
@@ -476,6 +538,54 @@ describe("What moved", () => {
     ).toBeVisible();
   });
 
+  // A dearer topic is as grey as a busier one, and was said to be "more or
+  // fewer asking".
+  it.each([
+    ["compare", "Each bar is one topic's share of the change"],
+    ["pull", "Each bar is how far one topic pulls the number from the average"],
+  ])(
+    "says that the grey steps of a cost are not tested (%s)",
+    async (mode, how) => {
+      reads.views.moved = envelope("moved", {
+        title: "What moved",
+        items: [
+          { kind: "start", topic_id: null, name: "Before", value: 0.02 },
+          { kind: "topic", topic_id: "a", name: "Refund status", value: 0.004 },
+        ],
+        extra: {
+          mode,
+          step_unit: "usd",
+          higher_is_better: false,
+          start: { label: "Before", value: 0.02 },
+        },
+      });
+      setup("moved");
+      expect(screen.getByText("Not tested").parentElement).toHaveAttribute(
+        "title",
+        "Not tested, so it may be chance",
+      );
+      for (const side of ["Worse", "Better", "Up", "Down", "Volume"])
+        expect(screen.queryByText(side)).toBeNull();
+      fireEvent.mouseOver(screen.getByRole("heading", { name: "What moved" }));
+      const tip = await screen.findByRole("tooltip");
+      expect(tip).toHaveTextContent(how);
+      expect(tip).toHaveTextContent("Grey: not tested, so it may be chance.");
+      expect(tip).not.toHaveTextContent(/Red was served worse|fewer asking/);
+    },
+  );
+
+  it("keeps the colours' meaning in the hint of a rate", async () => {
+    reads.views.moved = moved;
+    setup("moved");
+    expect(screen.queryByText("Not tested")).toBeNull();
+    fireEvent.mouseOver(
+      screen.getByRole("heading", { name: "What moved this week" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Red was served worse, green better, grey is more or fewer asking.",
+    );
+  });
+
   it("fades a topic where handing over is expected and says so", () => {
     reads.views.moved = envelope("moved", {
       ...moved,
@@ -554,23 +664,29 @@ describe("Trends", () => {
           kind: "steady",
         },
       ],
-      extra: { row_lens: "want", days },
+      extra: { row_lens: "want", days, starts_at: "2026-11-30T12:00:00Z" },
     });
     setup("trends");
+    const growing = screen.getByRole("button", {
+      name: "Return an item: 20,265 this week, ↑ 7%, Growing",
+    });
+    expect(growing).toBeVisible();
+    // A bar is 24 hours from noon here, not the date's own.
     expect(
-      screen.getByRole("button", {
-        name: "Return an item: 20,265 this week, ↑ 7%, Growing",
-      }),
-    ).toBeVisible();
+      within(growing)
+        .getAllByTitle(/: 2,800$/)[0]
+        .getAttribute("title"),
+    ).toBe("Nov 30, 12:00 – Dec 1, 12:00 UTC: 2,800");
     // Steady topics fold away until Show all.
     expect(
       screen.queryByRole("button", { name: /^Other: 6,216 this week/ }),
     ).toBeNull();
     expect(screen.getByText("+1 more · steady")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    // Steady is no change: its 3% takes a sign, not an arrow.
     expect(
       screen.getByRole("button", {
-        name: "Other: 6,216 this week, ↓ 3%, Steady",
+        name: "Other: 6,216 this week, −3%, Steady",
       }),
     ).toBeVisible();
     expect(
@@ -580,6 +696,66 @@ describe("Trends", () => {
     ).toBeVisible();
     for (const label of ["Growing", "Steady", "Before"])
       expect(screen.getByText(label)).toBeVisible();
+  });
+
+  it("says which topics have too few sessions to judge", () => {
+    const item = (id, name, last_week, this_week, kind) => ({
+      topic_id: id,
+      name,
+      daily: [...Array(13).fill(0), this_week],
+      this_week,
+      last_week,
+      pct_change: last_week ? this_week / last_week - 1 : null,
+      is_new: false,
+      kind,
+    });
+    reads.views.trends = envelope("trends", {
+      items: [
+        item("return", "Return an item", 60, 100, "grow"),
+        item("promo", "Promo code", 40, 41, "steady"),
+        item("prompts", "Prompts", 0, 18, "few"),
+        item("code", "Code", 1, 4, "few"),
+      ],
+      extra: { row_lens: "want", days },
+    });
+    setup("trends");
+    expect(
+      screen.getByText("+3 more · steady or too few to judge"),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    // The count before, not +300% of one session.
+    for (const name of [
+      "Prompts: 18 this week, 0 last week, Too few to judge",
+      "Code: 4 this week, 1 last week, Too few to judge",
+    ])
+      expect(screen.getByRole("button", { name })).toBeVisible();
+  });
+
+  it("calls no topic steady beside a change of its own", () => {
+    const item = (id, name, last_week, this_week) => ({
+      topic_id: id,
+      name,
+      daily: [...Array(13).fill(0), this_week],
+      this_week,
+      last_week,
+      pct_change: this_week / last_week - 1,
+      is_new: false,
+      kind: "steady",
+    });
+    // All sessions fell by 73%: none of these grew or is fading against them.
+    reads.views.trends = envelope("trends", {
+      items: [
+        item("login", "Login and password", 12652, 5747),
+        item("promo", "Promo code", 100, 97),
+      ],
+      extra: { row_lens: "want", days },
+    });
+    setup("trends");
+    for (const name of [
+      "Login and password: 5,747 this week, −55%",
+      "Promo code: 97 this week, −3%, Steady",
+    ])
+      expect(screen.getByRole("button", { name })).toBeVisible();
   });
 });
 
@@ -920,7 +1096,7 @@ describe("What to fix first", () => {
         total_lost: 25344,
         top3_share: 0.49,
         not_ranked: [{ topic_id: "human", name: "Talk to a human" }],
-        hidden_lost: 0,
+        other_lost: 0,
       },
     });
     const { onOpen } = setup("fixfirst");
@@ -1044,7 +1220,7 @@ describe("What to fix first", () => {
         not_ranked: [{ topic_id: "human", name: "Talk to a human" }],
         not_ranked_note: "Not ranked: Talk to a human (hand-off expected)",
         lost_note: lostNote,
-        hidden_lost: 0,
+        other_lost: 0,
       },
     });
     setup("fixfirst");
@@ -1881,6 +2057,21 @@ describe("Who is hit hardest, row by row", () => {
       "About 1,368 more not resolved than if it matched the rest",
     );
     expect(tip).toHaveTextContent("Click to open Refund status");
+    // Every one of them has a value of the measure.
+    expect(tip).not.toHaveTextContent("with a value");
+  });
+
+  it("says on hover how many the rate is over where few have a value", async () => {
+    reads.views.hurt = { ...hurt, items: [{ ...item, measured: 120 }] };
+    setup("hurt");
+    fireEvent.mouseOver(
+      screen.getByRole("button", {
+        name: "Refund status, Prompt v2.4: 55% vs 91% for the rest",
+      }),
+    );
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("3,800 sessions · 30% of the topic");
+    expect(tip).toHaveTextContent("120 with a value");
   });
 
   it("opens the group's sessions in its topic when the list can", () => {
@@ -2137,7 +2328,7 @@ describe("What to fix first, by the kind of fix", () => {
           action: { id: "open_topic", label: "Open topic" },
         }),
       ],
-      extra: { top3_share: 0.7, hidden_lost: 250, hidden_count: 4 },
+      extra: { top3_share: 0.7, other_lost: 250 },
     });
     const { onOpen } = setup("fixfirst");
     fireEvent.click(
@@ -2167,10 +2358,10 @@ describe("What to fix first, by the kind of fix", () => {
       name: /^Track an order: 100 unresolved/,
     });
     expect(within(track).getByText("Always low")).toBeVisible();
-    // Hidden topics add up in one Others row.
+    // Those in none of these topics add up in one Other row.
     expect(
       screen.getByRole("button", {
-        name: "Others (4): 250 unresolved in hidden topics",
+        name: "Other: 250 unresolved in none of the topics",
       }),
     ).toBeVisible();
   });
@@ -2224,17 +2415,17 @@ describe("What to fix first, by the kind of fix", () => {
     );
   });
 
-  it("draws the Others row when every lost unit is in hidden topics", () => {
+  it("draws the Other row when every lost unit is in no topic", () => {
     reads.views.fixfirst = envelope("fixfirst", {
-      answer: { text: "Others (3) · 18 runs unresolved" },
+      answer: { text: "Other · 18 runs unresolved" },
       items: [],
-      extra: { total_lost: 18, hidden_lost: 18, hidden_count: 3 },
+      extra: { total_lost: 18, other_lost: 18 },
     });
     setup("fixfirst");
-    expect(screen.getByText("Others (3) · 18 runs unresolved")).toBeVisible();
+    expect(screen.getByText("Other · 18 runs unresolved")).toBeVisible();
     expect(
       screen.getByRole("button", {
-        name: "Others (3): 18 unresolved in hidden topics",
+        name: "Other: 18 unresolved in none of the topics",
       }),
     ).toBeVisible();
     expect(
@@ -2247,7 +2438,7 @@ describe("What to fix first, by the kind of fix", () => {
       items: ["a", "b", "c", "d"].map((id) =>
         row({ topic_id: id, name: `Topic ${id}`, chips: ["always_low"] }),
       ),
-      extra: { total_lost: 400, rule_k: 2, rule_share: 0.5, hidden_lost: 0 },
+      extra: { total_lost: 400, rule_k: 2, rule_share: 0.5, other_lost: 0 },
     });
     setup("fixfirst");
     expect(
@@ -2287,9 +2478,14 @@ describe("Where the money goes, row by row", () => {
       extra: {
         spend_usd: 7840,
         voice: false,
+        other: { sessions: 649, session_share: 0.72, spend_share: 0.69 },
       },
     });
     const { onOpen } = setup("spend");
+    // What the rows leave out, so their shares add up.
+    expect(screen.getByTestId("spend-other")).toHaveTextContent(
+      /^Other: 69% of spend for 72% of sessions$/,
+    );
     const address = screen.getByRole("button", {
       name: /^Change delivery address/,
     });

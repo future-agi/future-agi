@@ -15,11 +15,13 @@ from datetime import timedelta
 
 import numpy as np
 import pytest
+from django.db import connection
 from django.utils import timezone
 
+from ee.agenthub.insights import units as insights_units
 from ee.agenthub.insights.llm import InsightModelError
 from ee.agenthub.insights.units import UnitText
-from ee.agenthub.topics import drain, read, summarise
+from ee.agenthub.topics import choose, discover, drain, read, summarise
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.topics import (
@@ -29,7 +31,9 @@ from tracer.models.topics import (
     TopicConfigStatus,
     TopicSessionFact,
 )
-from tracer.services.topics import store
+from tracer.services.topics import erasure, store, unread
+from tracer.services.topics.same import MARK
+from tracer.tests._topics import project_is_free
 
 E1 = [1.0, 0.0, 0.0]
 TEXT = (
@@ -38,6 +42,8 @@ TEXT = (
     "[Turn 2] User: Thanks, that helps."
 )
 WANT_ANSWER = "Know where their refund is"
+# As it is: ``World`` puts a fake in its place.
+UNIT_DATA = drain._unit_data
 
 
 def model_reading(lenses) -> dict:
@@ -81,9 +87,12 @@ class Billing:
     def cap_reached(self, organization, project, *, n_units=50):
         return self.cap
 
-    def charge_units(self, organization, project, n_units, spend, source_id):
-        self.charged.append((n_units, source_id))
-        return 0.25 * n_units
+    def owe_units(self, organization, project, n_units, spend, source_id):
+        def send():
+            self.charged.append((n_units, source_id))
+            return 0.25 * n_units
+
+        return send
 
     def pause_for_credits(self, config):
         self.paused.append(str(config.pk))
@@ -99,10 +108,13 @@ class World:
         self.unavailable: set[str] = set()
         self.empty: set[str] = set()
         self.missing: set[str] = set()
+        # What a unit says; each says something of its own unless set here.
+        self.says: dict[str, str] = {}
         self.numbers: dict[str, dict] = {}
         self.loaded = []
         self.data_calls = []
         self.read_calls = []
+        self.told = []
         self.embedded = []
         monkeypatch.setattr(drain, "WORKERS", 1)
         monkeypatch.setattr(drain, "_map_on", lambda organization: False)
@@ -114,6 +126,11 @@ class World:
         monkeypatch.setattr(drain, "_unit_data", self.unit_data)
         monkeypatch.setattr(read, "read_unit", self.read_unit)
         monkeypatch.setattr(drain.embed, "embed_texts", self.embed_texts)
+        monkeypatch.setattr(choose, "chat_json", self.pick)
+
+    def pick(self, system, prompt, **kwargs):
+        """The model that sorts answers can't be reached: vectors do it."""
+        raise InsightModelError("The model could not be used")
 
     def load(self, project_id, unit, unit_ids, redact_pii):
         self.loaded.append((unit, list(unit_ids)))
@@ -126,9 +143,12 @@ class World:
                 # could not be read: no text and no arrival at all.
                 loaded[unit_id] = UnitText(unit_id=unit_id, content_unavailable=True)
                 continue
+            said = self.says.get(
+                unit_id, f"{TEXT}\n\n[Turn 3] User: Bye from {unit_id}"
+            )
             loaded[unit_id] = UnitText(
                 unit_id=unit_id,
-                content="" if unit_id in self.empty else TEXT,
+                content="" if unit_id in self.empty else said,
                 user_id=f"user-{unit_id}",
                 time=self.now - timedelta(hours=2),
                 source_created_at=self.now - timedelta(hours=2),
@@ -160,6 +180,7 @@ class World:
 
     def read_unit(self, unit_text, lenses, **kwargs):
         self.read_calls.append(unit_text.unit_id)
+        self.told.append(kwargs["agent_description"])
         if unit_text.unit_id in self.fail:
             raise InsightModelError("The model returned nothing")
         return model_reading(lenses), "model"
@@ -235,6 +256,7 @@ def test_units_are_read_stored_sorted_and_billed(project, config, refund, world)
     fact = _fact(project, "s1")
     assert fact.unit == "sessions"
     assert fact.summary == "The user asked about a refund."
+    assert fact.lens_readings.pop(MARK)
     assert fact.lens_readings == {
         "want": {"answer": WANT_ANSWER, "label": "Refund status"},
         "c1": {"answer": "On the pro plan", "label": "Pro"},
@@ -272,6 +294,44 @@ def test_units_are_read_stored_sorted_and_billed(project, config, refund, world)
     assert units == 2 and source_id.startswith(f"topics:{project.id}:live:")
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_batch_is_metered_once_the_project_is_free_again(
+    project, config, refund, world, monkeypatch
+):
+    """The usage meter is on the network, and may be slow or down: a delete, an
+    edit or a trace's arrival must not wait for it. What is owed is recorded
+    with the batch."""
+    recorded, free = [], []
+
+    class Meter(Billing):
+        def owe_units(self, *args):
+            recorded.append(connection.in_atomic_block)
+            send = super().owe_units(*args)
+
+            def sending():
+                free.append(project_is_free(project))
+                return send()
+
+            return sending
+
+    world.billing = Meter()
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+
+    assert result["billed_credits"] == 0.25
+    assert (recorded, free) == ([True], [True])
+
+
+@pytest.mark.django_db
+def test_the_reader_is_told_what_the_project_says_its_agent_does(
+    project, config, refund, world
+):
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    config.agent_description = "Answers questions about parcels."
+    config.save(update_fields=["backfill_progress"])
+    drain.drain_units(str(project.id), ["s2"], reason="live")
+    assert world.told == ["", "Answers questions about parcels."]
+
+
 @pytest.mark.django_db
 def test_the_projects_embedding_model_is_kept(project, config, world):
     TopicConfig.objects.filter(pk=config.pk).update(embed_model="serving:minilm")
@@ -286,6 +346,23 @@ def test_without_billing_nothing_is_charged(project, config, world):
     result = drain.drain_units(str(project.id), ["s1"], reason="live")
     assert result["read"] == 1 and result["billed_credits"] == 0.0
     assert world.billing.charged == []
+
+
+@pytest.mark.django_db
+def test_a_batch_read_from_the_start_again_is_charged_again(project, config, world):
+    """Erased and turned on again, a project has the same sessions in its
+    batches. A retry within one start keeps its id."""
+    world.billing = Billing()
+    began = ["2026-12-20T09:00:00+00:00", "2026-12-20T15:00:00+00:00"]
+    for started_at in (*began, began[1]):
+        store.erase_units(str(project.id), ["s1", "s2"])
+        progress = {"started_at": started_at}
+        TopicConfig.objects.filter(pk=config.pk).update(backfill_progress=progress)
+        drain.drain_units(str(project.id), ["s1", "s2"], reason="backfill")
+
+    first, again, retried = (source_id for _, source_id in world.billing.charged)
+    assert first != again
+    assert again == retried
 
 
 @pytest.mark.django_db
@@ -344,8 +421,6 @@ def test_an_unknown_project_reads_nothing(db, world):
 def test_a_unit_with_no_text_is_skipped_with_its_reason_and_never_read(
     project, config, world, monkeypatch, gate_denied
 ):
-    from ee.agenthub.topics import discover
-
     world.gate_denied = gate_denied
     world.billing = Billing()
     world.unavailable = {"s2"}
@@ -384,6 +459,32 @@ def test_a_batch_with_only_unreadable_units_reads_nothing(project, config, world
     assert _stored(project) == []
 
 
+@pytest.mark.django_db
+def test_a_batch_waits_while_what_was_deleted_cannot_be_told(
+    project, config, world, monkeypatch
+):
+    """The units' numbers can't be read without knowing which of their traces
+    were deleted. The batch fails and is tried again: no unit is stored with
+    its numbers missing, and no model is asked before that."""
+    from tracer.services.analysis_retention import AnalysisSourceExpired
+    from tracer.services.topics import unit_data
+
+    def unknown(*args):
+        raise AnalysisSourceExpired("Please retry.")
+
+    world.billing = Billing()
+    monkeypatch.setattr(drain, "_unit_data", UNIT_DATA)
+    monkeypatch.setattr(unit_data, "metrics_for_units", unknown)
+    with pytest.raises(AnalysisSourceExpired):
+        drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert _stored(project) == []
+    assert world.read_calls == [] and world.billing.charged == []
+
+    monkeypatch.setattr(drain, "_unit_data", world.unit_data)
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert _fact(project, "s1").metrics["tokens"] == 1200
+
+
 # ─── When a live unit is read ────────────────────────────────────────────────
 @pytest.mark.django_db
 def test_live_units_are_read_when_finished_with_new_activity(project, config, world):
@@ -405,6 +506,22 @@ def test_live_units_are_read_when_finished_with_new_activity(project, config, wo
     assert world.read_calls == ["s4", "s5"]
     assert result["read"] == 2
     assert _fact(project, "s4").reads == 2
+
+
+@pytest.mark.django_db
+def test_a_live_unit_whose_times_name_no_zone_is_read(project, config, world):
+    """The spans' reader gives UTC times without a zone; compared as they
+    are with the clock, every live batch of real spans failed."""
+    ended = world.now - timedelta(hours=1)
+    still_going = world.now - timedelta(minutes=1)
+    for unit_id, last_seen in (("s1", ended), ("s2", still_going)):
+        world.numbers[unit_id] = {
+            "started_at": ended.replace(tzinfo=None).isoformat(),
+            "last_seen_at": last_seen.replace(tzinfo=None).isoformat(),
+        }
+    drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    assert world.read_calls == ["s1"]
+    assert _fact(project, "s1").last_seen_at == ended
 
 
 @pytest.mark.django_db
@@ -450,6 +567,133 @@ def test_a_success_resets_the_count_and_failed_units_wait(project, config, world
     assert world.read_calls == ["s1", "s2", "s3", "s4", "s5"]
     assert result["failed"] == 4 and result["summarised"] == 1 and result["basic"] == 0
     assert _stored(project) == ["s3"]
+    # Not lost: each is noted, to be tried again in a while.
+    assert result["noted"] == 4
+    config.refresh_from_db()
+    assert set(unread.noted(config.backfill_progress)) == {"s1", "s2", "s4", "s5"}
+
+
+@pytest.mark.django_db
+def test_a_unit_that_repeats_one_that_failed_is_tried_again_with_it(
+    project, config, world
+):
+    """The same conversation is read once a batch, for all who had it."""
+    world.says = {"s1": TEXT, "s2": TEXT}
+    world.fail = {"s1"}
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    assert world.read_calls == ["s1"] and _stored(project) == []
+    assert result["failed"] == result["noted"] == 2
+    config.refresh_from_db()
+    assert set(unread.noted(config.backfill_progress)) == {"s1", "s2"}
+
+    world.fail = set()
+    drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    config.refresh_from_db()
+    assert _stored(project) == ["s1", "s2"]
+    assert unread.noted(config.backfill_progress) == {}
+
+
+@pytest.mark.django_db
+def test_a_unit_that_failed_is_tried_again_further_apart_until_it_is_read(
+    project, config, world
+):
+    world.fail = {"s1"}
+    progress = {"done": 7, "total": 9, "started_at": "2026-12-01T00:00:00+00:00"}
+    TopicConfig.objects.filter(pk=config.pk).update(backfill_progress=progress)
+    touched = TopicConfig.objects.get(pk=config.pk).updated_at
+    now = timezone.now()
+
+    drain.drain_units(str(project.id), ["s1", "s2"], reason="backfill")
+    config.refresh_from_db()
+    assert _stored(project) == ["s2"]
+    # The rest of the progress is kept, and the settings were not changed.
+    assert {k: config.backfill_progress[k] for k in progress} == progress
+    assert config.updated_at == touched
+    soon = now + timedelta(minutes=6)
+    assert unread.due(config, now, 50) == [] and unread.waiting(config, now) == {"s1"}
+    assert unread.due(config, soon, 50) == ["s1"]
+
+    # Tried again in vain: the next try is further off.
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    config.refresh_from_db()
+    assert unread.noted(config.backfill_progress)["s1"]["tries"] == 2
+    assert unread.due(config, soon, 50) == []
+    assert unread.due(config, now + timedelta(minutes=70), 50) == ["s1"]
+
+    # Read at last: it leaves the note.
+    world.fail = set()
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert result["read"] == 1 and "noted" not in result
+    config.refresh_from_db()
+    assert _stored(project) == ["s1", "s2"]
+    assert config.backfill_progress == progress
+
+
+@pytest.mark.django_db
+def test_a_unit_no_model_can_read_is_not_paid_for_without_end(project, config, world):
+    world.fail = {"s1"}
+    for _ in range(unread.TRIES):
+        drain.drain_units(str(project.id), ["s1"], reason="live")
+    config.refresh_from_db()
+    later = timezone.now() + timedelta(days=365)
+    assert unread.due(config, later, 50) == []
+    # Still said to be unread.
+    assert set(unread.noted(config.backfill_progress)) == {"s1"}
+
+    # The user writing again is not held back by it, and starts it over.
+    now = timezone.now()
+    assert unread.waiting(config, now) == set()
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    config.refresh_from_db()
+    assert unread.noted(config.backfill_progress)["s1"]["tries"] == 1
+    assert unread.waiting(config, now) == {"s1"}
+
+
+@pytest.mark.django_db
+def test_a_noted_unit_with_nothing_to_read_leaves_the_note(project, config, world):
+    world.fail = {"s1"}
+    drain.drain_units(str(project.id), ["s1"], reason="backfill")
+    world.fail, world.empty = set(), {"s1"}
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert result["skipped"] == 1
+    config.refresh_from_db()
+    assert unread.noted(config.backfill_progress) == {}
+
+
+@pytest.mark.django_db
+def test_what_stops_every_unit_alike_holds_the_sweep_instead(
+    project, config, world, monkeypatch
+):
+    def no_scanner(*_args, **_kwargs):
+        raise RuntimeError("Personal data can't be redacted here")
+
+    monkeypatch.setattr(read, "read_unit", no_scanner)
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    assert result["failed"] == 2 and "noted" not in result
+    # The first sort does not come back by itself, so there it is noted.
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="backfill")
+    assert result["noted"] == 2
+
+
+@pytest.mark.django_db
+def test_a_full_note_says_which_units_it_could_not_take(project, config, world):
+    now = timezone.now()
+    first = [f"u{n}" for n in range(unread.MAX_UNITS)]
+    assert unread.settle(config, failed=first, through=[], now=now) == []
+    assert unread.settle(config, failed=["u0", "x"], through=[], now=now) == ["x"]
+    world.fail = {"s1"}
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert result["failed"] == 1 and "noted" not in result
+    # The one that has waited longest with no try left makes room for it.
+    config.refresh_from_db()
+    for minutes, spent in ((1, "u7"), (2, "u5")):
+        for _ in range(unread.TRIES - 1):
+            at = now + timedelta(minutes=minutes)
+            unread.settle(config, failed=[spent], through=[], now=at)
+    assert unread.settle(config, failed=["x"], through=[], now=now) == []
+    held = unread.noted(config.backfill_progress)
+    assert len(held) == unread.MAX_UNITS
+    assert {"x", "u5"} <= set(held) and "u7" not in held
 
 
 # ─── A new grouping on a live project ────────────────────────────────────────
@@ -526,6 +770,81 @@ def test_a_new_attribute_grouping_sorts_stored_units_with_no_reading(
     assert placed == {"s1": pro.pk, "s2": None}
 
 
+# ─── A unit removed while it is read ─────────────────────────────────────────
+def _removed_while_read(monkeypatch, world, remove):
+    """``remove`` lands after the batch was read with the model and before
+    anything of it is stored."""
+
+    def embed_texts(texts, **kwargs):
+        remove()
+        return world.embed_texts(texts, **kwargs)
+
+    monkeypatch.setattr(drain.embed, "embed_texts", embed_texts)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("lenses", [None, ["c1"]], ids=["whole", "new-grouping"])
+@pytest.mark.parametrize(
+    "remove",
+    [store.tombstone_units, erasure.erase_for_request],
+    ids=["expired", "erased"],
+)
+def test_a_unit_removed_while_it_is_read_is_not_written_back(
+    project, config, refund, world, monkeypatch, remove, lenses
+):
+    """Retention and an erasure remove a reading without stopping the reads
+    under way: the batch leaves that unit out, neither charged nor sorted,
+    and keeps the rest."""
+    world.billing = Billing()
+    earlier = world.now - timedelta(hours=3)
+    for unit_id in ("s1", "s2"):
+        store.upsert_fact(
+            project,
+            "sessions",
+            unit_id,
+            last_seen_at=earlier,
+            lens_readings={"want": {"answer": "Private words", "label": ""}},
+        )
+    _removed_while_read(monkeypatch, world, lambda: remove(str(project.id), ["s1"]))
+
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="live", lenses=lenses
+    )
+
+    assert world.read_calls == ["s1", "s2"]
+    assert result["read"] == result["summarised"] == 1
+    ((charged, _),) = world.billing.charged
+    assert charged == 1
+    assert _stored(project) == ["s2"]
+    placed = store.assignments(project, "want").values_list("unit_id", flat=True)
+    assert "s1" not in set(placed)
+
+
+@pytest.mark.django_db
+def test_an_attribute_grouping_leaves_out_a_unit_removed_since_it_was_loaded(
+    project, config, world, monkeypatch
+):
+    TopicConfig.objects.filter(pk=config.pk).update(lenses=["want", PLAN_LENS])
+    for unit_id in ("s1", "s2"):
+        store.upsert_fact(project, "sessions", unit_id, attrs={"plan": "Pro"})
+    only = drain.attribute_lens.only
+
+    def removed_meanwhile(lenses):
+        store.tombstone_units(str(project.id), ["s1"])
+        return only(lenses)
+
+    monkeypatch.setattr(drain.attribute_lens, "only", removed_meanwhile)
+
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="backfill", lenses=["plan"]
+    )
+
+    assert result["read"] == 1
+    assert _stored(project) == ["s2"]
+    placed = store.assignments(project, "plan").values_list("unit_id", flat=True)
+    assert list(placed) == ["s2"]
+
+
 @pytest.mark.django_db
 def test_a_grouping_switched_off_is_not_sorted_any_further(project, config, world):
     TopicConfig.objects.filter(pk=config.pk).update(
@@ -598,6 +917,21 @@ def test_a_quote_is_placed_in_its_turn():
     ]
 
 
+@pytest.mark.parametrize("load", [drain._load_units, discover.load_units])
+@pytest.mark.parametrize("unit", ["sessions", "traces"])
+def test_text_to_be_redacted_is_cut_clear_of_values(monkeypatch, load, unit):
+    asked = []
+
+    def loader(_project_id, _unit_ids, **options):
+        asked.append(options)
+        return {}
+
+    monkeypatch.setattr(insights_units, f"load_{unit}", loader)
+    for redact_pii in (True, False):
+        load("p1", unit, ["u1"], redact_pii=redact_pii)
+    assert asked == [{"clear_cuts": True}, {"clear_cuts": False}]
+
+
 def test_fact_fields_for_a_trace_and_a_session():
     lenses = summarise.resolve_lenses(["want"])
     unit_text = UnitText(unit_id="t1", content="User: hi")
@@ -626,6 +960,12 @@ def test_fact_fields_for_a_trace_and_a_session():
     # A trace is one exchange: when it broke, it broke there.
     assert trace["broke_turn"] == 1 and session["broke_turn"] == 3
     assert session["failure_mode"] == "said done while pending"
+    for nothing in ("none", "None.", "ninguno", "нет", None):
+        said = {**reading, "failure_present": False, "failure_mode": nothing}
+        fine = drain.fact_fields(
+            said, "model", unit_text, lenses, unit="sessions", **common
+        )
+        assert fine["failure_mode"] == ""
     assert session["sentiment"] is None
     assert len(session["quotes"]) == 3
     assert {len(q["quote"]) for q in session["quotes"]} == {drain.QUOTE_CHARS}

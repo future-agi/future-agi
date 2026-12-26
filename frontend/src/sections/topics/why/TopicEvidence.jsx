@@ -6,7 +6,13 @@ import { enqueueSnackbar } from "notistack";
 import { useLiveCohort } from "../explore/live/liveCohort";
 import { paths } from "src/routes/paths";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import { changeOf, changeWindows, formatValue, unitOf } from "./whyApi";
+import {
+  changeOf,
+  changeWindows,
+  daysLeftOut,
+  formatValue,
+  unitOf,
+} from "./whyApi";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { saveCsv } from "../explore/topicsCsv";
 import { topicEvidenceCsv } from "./topicEvidenceCsv";
@@ -28,13 +34,16 @@ export default function TopicEvidence({ explanation }) {
   const cohort =
     scoped && state?.scopeId === explanation.id ? state?.cohort : null;
   const selection = useLiveCohort(explanation.project_id, cohort);
+  // An erased or removed topic has no page: nothing here opens it.
+  const gone = explanation.topic_gone === true;
   const mayOpen =
-    !scoped ||
-    Boolean(
-      cohort &&
-        !selection.missing &&
-        selection.filters.length === explanation.request.scope.filter_count,
-    );
+    !gone &&
+    (!scoped ||
+      Boolean(
+        cohort &&
+          !selection.missing &&
+          selection.filters.length === explanation.request.scope.filter_count,
+      ));
   const metric = explanation.request?.metric;
   // A number over every topic has no one fix plan: the button says to pick
   // a topic first (whypage.js:848-852). This page's Scope is fixed for a
@@ -84,6 +93,10 @@ export default function TopicEvidence({ explanation }) {
   );
   const { start, end } = explanation.request.window;
   const groups = explanation.result?.topic_evidence ?? [];
+  // The groups and the split are read over the same days: an explanation
+  // whose split left one out left it out here too.
+  const missing = daysLeftOut(result, result?.decompose?.split);
+  const without = missing ? `, without ${missing}` : "";
   const exportable =
     changed &&
     (groups.length > 0 || explanation.result?.series?.points?.length > 0);
@@ -145,8 +158,9 @@ export default function TopicEvidence({ explanation }) {
           </Button>
         ) : (
           <Typography variant="s1" color="text.secondary">
-            Reapply the original filters in Topics to open the selected
-            conversations.
+            {gone
+              ? "This topic is no longer in the project."
+              : "Reapply the original filters in Topics to open the selected conversations."}
           </Typography>
         )}
         {exportable && (
@@ -183,7 +197,7 @@ export default function TopicEvidence({ explanation }) {
       </Stack>
       <Typography variant="s1" color="text.secondary">
         {groups.length
-          ? "Highest-volume groups with at least five observations. Comparisons are descriptive."
+          ? `Highest-volume groups with at least five observations${without}. Comparisons are descriptive.`
           : "No comparable versions with five observations each."}
       </Typography>
       <Box

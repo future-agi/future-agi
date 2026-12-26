@@ -52,6 +52,10 @@ FINISH_RETRY = RetryPolicy(
     maximum_attempts=5,
     backoff_coefficient=2.0,
 )
+# How often one step plans a lens whose topics change while it plans. Another
+# lens refitted tonight can move the project to a new embedding model, and
+# until this one has centroids in it too, no new unit is placed in it.
+REFIT_TRIES = 3
 PLAN_RETRY = RetryPolicy(maximum_attempts=3)
 LENS_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=30),
@@ -64,6 +68,7 @@ _EE_MODULES = frozenset(
         "ee.agenthub",
         "ee.agenthub.topics",
         "ee.agenthub.topics.refit",
+        "ee.agenthub.topics.grow",
         "ee.agenthub.topics.emerging",
     }
 )
@@ -169,12 +174,15 @@ def plan(project_id, organization_id) -> dict:
 
 
 def _ee(module: str):
-    """``ee.agenthub.topics.<module>``. A missing optional package on an
-    OSS build is a refusal; any other import failure is a fault."""
+    """``ee.agenthub.topics.<module>`` (refit, grow or emerging). A missing
+    optional package on an OSS build is a refusal; any other import failure is
+    a fault."""
     loaded: ModuleType
     try:
         if module == "refit":
             from ee.agenthub.topics import refit as loaded
+        elif module == "grow":
+            from ee.agenthub.topics import grow as loaded
         else:
             from ee.agenthub.topics import emerging as loaded
     except ModuleNotFoundError as exc:
@@ -223,11 +231,26 @@ def recheck(project_id) -> tuple[str | None, str | None]:
 
 
 def run_refit_lens(project_id, lens: str) -> dict:
-    _, skip = recheck(project_id)
-    if skip:
-        return {"skipped": skip}
-    refitted: dict = _ee("refit").refit(project_id, lens)
-    return refitted
+    """The refit, then the topics the lens lacks (``grow``), so what is left
+    unsorted is all the suggestions that follow look at. Both share the
+    LENS_TIMEOUT that began with this step. The lens is refitted again from
+    its topics as they are now when a person's change to them left the refit
+    out, at most ``REFIT_TRIES`` times in all. After the last, the next night
+    refits it."""
+    from time import monotonic
+
+    began = monotonic()
+    refitted: dict = {}
+    for _ in range(REFIT_TRIES):
+        organization_id, skip = recheck(project_id)
+        if skip:
+            return {"skipped": skip}
+        refitted = _ee("refit").refit(project_id, lens)
+        if not refitted.get("skipped"):
+            break
+    allowed = _model_allowed(organization_id)
+    grown = _ee("grow").grow(project_id, lens, model_allowed=allowed, began=began)
+    return {**refitted, "grown": grown}
 
 
 def run_emerging_lens(project_id, lens: str) -> dict:

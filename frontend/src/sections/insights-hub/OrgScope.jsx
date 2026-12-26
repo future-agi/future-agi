@@ -13,7 +13,7 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import TopicsActionSlot from "src/sections/topics/TopicsActionSlot";
 import { InertDatePill } from "./HubFrame";
 import {
-  orgFieldsError,
+  orgFieldsNote,
   orgFilterProperties,
   useOrgFilterFields,
 } from "./orgFilterApi";
@@ -59,7 +59,7 @@ export default function OrgScope({
   useEffect(() => {
     if (anchor) setOpened(true);
   }, [anchor]);
-  const fields = useOrgFilterFields(range);
+  const [fields, readAgain] = useOrgFilterFields(range);
   const properties = useMemo(
     () => orgFilterProperties(fields.data?.fields),
     [fields.data],
@@ -111,9 +111,9 @@ export default function OrgScope({
             // A read with no fields yet, the first or a Retry: the panel
             // says it is loading, not "No properties found".
             catalogLoading={fields.isLoading}
-            catalogError={fields.isError}
-            catalogErrorText={orgFieldsError(fields)}
-            onCatalogRetry={() => fields.refetch()}
+            // Fields kept from an earlier read are listed, with a line that
+            // says so and Retry, or that they are being read again.
+            {...orgFieldsNote(fields, readAgain)}
             skillFields={false}
             aiGrounding="schema"
             aiPlaceholder="Ask AI — e.g. 'show sessions with errors'"

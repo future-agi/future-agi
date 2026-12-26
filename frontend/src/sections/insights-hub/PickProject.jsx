@@ -31,6 +31,7 @@ import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { headlineWindow, useOrgHeadlines } from "./orgHeadlines";
 import OrgOverview from "./OrgOverview";
 import OrgScope from "./OrgScope";
+import { orgMatchCount } from "./orgOverviewModel";
 import { useOrgPage } from "./useOrgPage";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import { ScopeChips } from "src/sections/topics/explore/TopicsScope";
@@ -197,7 +198,7 @@ function ProjectCard({ project, tab, workspaceId, headline, measuring }) {
           component="span"
           sx={{ color: "text.tertiary" }}
         >
-          {lastActiveText(project)}
+          {[total?.read, lastActiveText(project)].filter(Boolean).join(" · ")}
         </Typography>
       </Box>
     </ButtonBase>
@@ -217,13 +218,14 @@ ProjectCard.propTypes = {
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   workspaceId: PropTypes.string,
   // {label, text, total}: "Resolution rate", "71%", and what Topics counted
-  // this week ({count, label}) or null.
+  // this week ({count, label, read}) or null.
   headline: PropTypes.shape({
     label: PropTypes.string.isRequired,
     text: PropTypes.string.isRequired,
     total: PropTypes.shape({
       count: PropTypes.number.isRequired,
       label: PropTypes.string.isRequired,
+      read: PropTypes.string,
     }),
   }),
   // The headline read is still out: the numbers wait for it.
@@ -408,21 +410,6 @@ Content.propTypes = {
   headlines: PropTypes.instanceOf(Map),
   measuring: PropTypes.bool,
 };
-
-// The Filter panel's count over every project: what the filters keep of the
-// week's sessions, runs and calls, once the counts (or the full read) are in.
-function orgMatchCount(filters, org, page) {
-  if (!filters.length || org.isError) return null;
-  if (page.counting || (!page.partial && org.isFetching)) {
-    return { pending: true };
-  }
-  const total = page.data?.total;
-  return {
-    matched: total?.matched_sessions,
-    total: total?.sessions,
-    many: "sessions",
-  };
-}
 
 // Ask's Recent questions, read beside the project list rather than after
 // it: the card under the project cards finds the read already under way.

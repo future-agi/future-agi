@@ -19,15 +19,16 @@ export function valueName(value) {
   return String(value?.label ?? value?.v ?? "");
 }
 
-// The sessions-weighted reading of the other values in a topic, as the
-// server compares each value with; null when no other value has one.
+// The reading of the other values in a topic, each weighing as many sessions
+// as have one (a vote, an eval's result), as the server compares each value
+// with; null when no other value has one.
 function restOf(cells, cell) {
   let count = 0;
   let total = 0;
   for (const other of cells) {
     if (other === cell || !Number.isFinite(other.value)) continue;
-    count += other.sessions;
-    total += other.value * other.sessions;
+    count += other.measured;
+    total += other.value * other.measured;
   }
   return count ? total / count : null;
 }
@@ -54,49 +55,73 @@ function oriented(cell, measure) {
  * gap.
  */
 export function splitRows(breakdown, topics, measure) {
-  const values = new Map((breakdown?.values ?? []).map((v) => [v.v, v]));
+  const values = valuesOf(breakdown);
   const shown = new Map((topics ?? []).map((t) => [String(t.id), t]));
-  const rows = [];
-  for (const row of breakdown?.rows ?? []) {
-    const topic = shown.get(String(row.topic_id));
-    if (!topic) continue;
-    const cells = (row.cells ?? []).map((cell) => {
-      const value = values.get(cell.v) ?? { v: cell.v, label: cell.v };
-      return {
-        v: cell.v,
-        name: valueName(value),
-        sessions: Number(cell.sessions) || 0,
-        value: Number.isFinite(cell.value) ? cell.value : null,
-        worse: Boolean(cell.worse),
-        better: Boolean(cell.better),
-        tooFew: Boolean(cell.too_few),
-        other: Boolean(value.is_other),
-        unset: Boolean(value.is_unset),
-      };
-    });
-    for (const cell of cells) {
-      cell.rest = restOf(cells, cell);
-      cell.gap = oriented(cell, measure);
-    }
-    const worse = cells.filter((cell) => cell.worse);
-    const worst = row.quiet
-      ? null
-      : worse.reduce(
-          (low, cell) =>
-            low === null || (cell.gap ?? 0) < (low.gap ?? 0) ? cell : low,
-          null,
-        );
-    rows.push({
-      topic,
-      sessions: Number(row.sessions) || 0,
-      value: Number.isFinite(row.value) ? row.value : null,
-      gapLabel: row.gap_label || "",
-      quiet: Boolean(row.quiet) || !worst,
-      cells,
-      worst,
-    });
+  return (breakdown?.rows ?? [])
+    .filter((row) => shown.has(String(row.topic_id)))
+    .map((row) =>
+      entryOf(row, shown.get(String(row.topic_id)), values, measure),
+    );
+}
+
+/**
+ * The split's sessions in none of the topics, as one more entry, or null when
+ * it has none. It is no topic: it opens nothing and no value of it is called
+ * out. On Where AI falls short most of them had no problem, and on How users
+ * feel most showed no feeling.
+ */
+export function restRow(breakdown, lensId, measure) {
+  const row = breakdown?.other;
+  if (!(row?.sessions > 0)) return null;
+  let name = "Other";
+  if (lensId === "short") name = "No problem, or in no topic";
+  if (lensId === "feel") name = "Showed no feeling, or in no topic";
+  const topic = { id: "other", name, is_other: true };
+  return entryOf(row, topic, valuesOf(breakdown), measure);
+}
+
+const valuesOf = (breakdown) =>
+  new Map((breakdown?.values ?? []).map((v) => [v.v, v]));
+
+// One row of the split joined to its topic.
+function entryOf(row, topic, values, measure) {
+  const cells = (row.cells ?? []).map((cell) => {
+    const value = values.get(cell.v) ?? { v: cell.v, label: cell.v };
+    return {
+      v: cell.v,
+      name: valueName(value),
+      sessions: Number(cell.sessions) || 0,
+      // Those with a value of the measure, which `value` is over.
+      measured: Number(cell.measured ?? cell.sessions) || 0,
+      value: Number.isFinite(cell.value) ? cell.value : null,
+      worse: Boolean(cell.worse),
+      better: Boolean(cell.better),
+      tooFew: Boolean(cell.too_few),
+      other: Boolean(value.is_other),
+      unset: Boolean(value.is_unset),
+    };
+  });
+  for (const cell of cells) {
+    cell.rest = restOf(cells, cell);
+    cell.gap = oriented(cell, measure);
   }
-  return rows;
+  const worse = cells.filter((cell) => cell.worse);
+  const worst = row.quiet
+    ? null
+    : worse.reduce(
+        (low, cell) =>
+          low === null || (cell.gap ?? 0) < (low.gap ?? 0) ? cell : low,
+        null,
+      );
+  return {
+    topic,
+    sessions: Number(row.sessions) || 0,
+    value: Number.isFinite(row.value) ? row.value : null,
+    gapLabel: row.gap_label || "",
+    quiet: Boolean(row.quiet) || !worst,
+    cells,
+    worst,
+  };
 }
 
 // 1, 2 or 5 times a power of ten: a step that reads well on an axis.

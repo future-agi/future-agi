@@ -7,10 +7,13 @@ import { topicsOverview } from "../topicsFromInsights";
 import {
   anchorText,
   compactUsd,
+  daySpan,
   deltaText,
   exploreData,
+  greyTip,
   highlights,
   metric,
+  signedChange,
   splitGroups,
   stepText,
   waterfall,
@@ -107,7 +110,7 @@ describe("Topics report exploration", () => {
   });
   it("ranks by affected sessions, accounts for metric direction and never repeats cards", () => {
     const rows = [-0.3, 0.6, -0.1].map((delta, i) => ({
-      sessions: [10, 12, 90][i],
+      sessions: [100, 120, 900][i],
       measure: { delta },
       chips: i === 1 ? ["new"] : [],
     }));
@@ -120,6 +123,15 @@ describe("Topics report exploration", () => {
     expect(
       highlights(rows.slice(0, 1), { higher_is_better: true }),
     ).toHaveLength(1);
+  });
+  it("never leads with a handful of sessions while a topic has enough", () => {
+    const few = { sessions: 5, measure: { delta: -0.8 }, chips: [] };
+    const enough = { sessions: 30, measure: { delta: -0.01 }, chips: [] };
+    const measure = { higher_is_better: true };
+    expect(highlights([few, enough], measure)[0]).toBe(enough);
+    // With none that has enough, the ranking is as before.
+    const fewer = { sessions: 4, measure: { delta: -0.1 }, chips: [] };
+    expect(highlights([fewer, few], measure)[0]).toBe(few);
   });
   it("bounds simultaneous detail reads and skips cancelled work", async () => {
     let active = 0,
@@ -168,6 +180,43 @@ describe("change and amount formats", () => {
     expect(deltaText(0.078, "pct")).toBe("↑ 8 pp");
     expect(deltaText(-0.31, "pct")).toBe("↓ 31 pp");
     expect(deltaText(-0.001, "pct")).toBe("↓ <1 pp");
+  });
+
+  it("writes a change nobody can vouch for with a sign, not an arrow", () => {
+    expect(signedChange(deltaText(-0.02, "pct"))).toBe("−2 pp");
+    expect(signedChange(deltaText(0.0062, "usd"))).toBe("+$0.0062");
+  });
+
+  it("says of a grey change why it is one", () => {
+    const grey = { delta: 0.039, significant: false };
+    // 54.2% to 58.1% on 2,201 sessions: real, and under the 5 points from
+    // which a topic's change is called one.
+    expect(greyTip({ ...grey, q: 0.007 }, "pct")).toBe("A small change");
+    const noise = "Within the usual ups and downs";
+    expect(greyTip({ ...grey, q: 0.4 }, "pct")).toBe(noise);
+    expect(greyTip({ ...grey, delta: -0.11, q: 0.75 }, "pct")).toBe(noise);
+    // Large and told from chance, on fewer than 30 sessions a side.
+    const few = { ...grey, delta: 0.4, q: 0.02 };
+    expect(greyTip(few, "pct")).toBe("Too few to judge");
+    // Without the test's answer: small under the least, and from there either
+    // noise or too few. 10% to 60% on 20 sessions is not the usual ups and downs.
+    expect(greyTip(grey, "pct", 0.03)).toBe("Not clearly a change");
+    expect(greyTip({ ...grey, delta: 0.02 }, "pct", 0.03)).toBe(
+      "A small change",
+    );
+    expect(greyTip({ delta: 0.2, q: null }, "usd")).toBe(
+      "Not tested, so it may be chance",
+    );
+    expect(greyTip({ delta: 0.2 }, "pct")).toBeUndefined();
+  });
+
+  it("names a day by its date, or by its hours when they are not its own", () => {
+    const days = ["2026-12-21", "2026-12-22"];
+    expect(daySpan(days, null, 1)).toBe("Dec 22");
+    expect(daySpan(days, "2026-12-21T00:00:00+00:00", 1)).toBe("Dec 22");
+    expect(daySpan(days, "2026-12-21T12:00:00+00:00", 1)).toBe(
+      "Dec 22, 12:00 – Dec 23, 12:00 UTC",
+    );
   });
 
   it("prints money and score changes to two significant figures", () => {
@@ -287,6 +336,19 @@ describe("What moved waterfall", () => {
     const others = model.columns[4];
     expect(others.from).toBeCloseTo(69.9);
     expect(others.to).toBeCloseTo(70.7);
+  });
+
+  it("calls no step of a cost better or worse, as nothing tests one", () => {
+    const cost = { ...extra, step_unit: "usd", higher_is_better: false };
+    const { columns } = waterfall(items, cost);
+    expect(columns.map((c) => c.tone)).toEqual([
+      "anchor",
+      "volume",
+      "neutral",
+      "volume",
+      "neutral",
+      "anchor",
+    ]);
   });
 
   it("stands the anchors on one floor and keeps every bar in the chart", () => {

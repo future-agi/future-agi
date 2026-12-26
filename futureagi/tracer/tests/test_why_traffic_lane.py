@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tracer.models.project import Project
+from tracer.models.topics import TopicConfig
 from tracer.services.why import events, lanes
 from tracer.services.why.collectors import traffic
 from tracer.tests._topics import live, topic
@@ -151,12 +152,14 @@ def test_a_repeat_read_keeps_the_day_counts_and_reads_names_fresh(
     sessions(observe_project, per_day)
     first = collect(observe_project)
     # A rename shows at once; the sessions' day counts, the lane's slowest
-    # read, come from the first read.
+    # read, come from the first read. (When each stored topic was first seen is
+    # one probe of its sessions' index, read with the names.)
     refund.name = "Refund timing"
     refund.save(update_fields=["name"])
     with CaptureQueriesContext(connection) as seen:
         again = collect(observe_project)
-    assert not [q for q in seen.captured_queries if "topic_assignment" in q["sql"]]
+    read = [q["sql"] for q in seen.captured_queries if "topic_assignment" in q["sql"]]
+    assert not [sql for sql in read if "COUNT(" in sql]
     assert [event["label"] for event in first[1]] == ["Refund status share 13% → 40%"]
     assert [event["label"] for event in again[1]] == ["Refund timing share 13% → 40%"]
     # Another window reads its own counts.
@@ -244,6 +247,20 @@ def test_a_window_inside_the_first_sort_has_no_new_requests(observe_project):
     live(observe_project, enabled_at=START)
     topic(observe_project, "Cancel subscription", first_seen_at=START)
     assert collect(observe_project) == (traffic.FROM_TOPICS, [])
+
+
+@pytest.mark.django_db
+def test_a_first_sort_that_has_not_ended_counts_from_when_it_began(observe_project):
+    """The settings may be much older: Topics turned on again after what it
+    made was erased."""
+    config = live(observe_project, backfill_progress={"started_at": START.isoformat()})
+    TopicConfig.objects.filter(pk=config.pk).update(created_at=ENABLED)
+    topic(observe_project, "Refund status", first_seen_at=START + timedelta(hours=1))
+    topic(observe_project, "Cancel subscription", first_seen_at=NEW_DAY)
+
+    _, found = collect(observe_project)
+
+    assert [event["label"] for event in found] == ["Cancel subscription"]
 
 
 @pytest.mark.django_db

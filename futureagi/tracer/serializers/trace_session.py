@@ -172,3 +172,13 @@ class TraceSessionDetailResponseSerializer(serializers.Serializer):
 
 class TraceSessionGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
     filters = session_bounded_filter_list_field(required=False, default=list)
+    # The session list's own ``topic`` (serializers/topics_assignments.py).
+    topic = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "A topic from Insights › Topics as <lens>:<topic id>: the chart is of "
+            "the sessions the session list shows for that topic."
+        ),
+    )

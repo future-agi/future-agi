@@ -34,6 +34,7 @@ from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.exact_graph_reads import (
     ExactGraphReadError,
     _annotation_label_ids_for_filters,
+    _with_topic_units,
     read_exact_all_system_metrics,
     read_exact_annotation_graph,
     read_exact_eval_graph,
@@ -1852,6 +1853,10 @@ def _fetch_direct_raw_system_metric_graph(
     """
 
     started = monotonic()
+    if observe_type == "trace":
+        # Both lanes and the snapshot's identity name the topic a Trace list is
+        # opened on; the statement is of its traces.
+        filters = _with_topic_units(project_id, filters, started, timeout_ms)
     filters = _trace_traffic_filters(
         filters,
         metric_id=metric_id,

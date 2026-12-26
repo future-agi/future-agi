@@ -45,7 +45,7 @@ from tracer.models.topics import (
     TopicSessionFact,
     TopicStatus,
 )
-from tracer.services.topics import alerts, topic_detail
+from tracer.services.topics import alerts, stats, topic_detail
 
 pytestmark = pytest.mark.django_db
 
@@ -217,6 +217,27 @@ def test_pct_deltas_are_points_and_counts_and_money_are_relative(
     assert cost["label"] == "Cost per session"
 
 
+def test_the_built_in_reading_counts_the_facts_it_is_over(observe_project, config):
+    """As the measures module's own: a feeling, a cost or a sentiment only some
+    sessions have is over those, an outcome over every one."""
+    facts = TopicSessionFact.objects.filter(project=observe_project)
+    add_facts(observe_project, None, 12)
+    add_facts(observe_project, None, 3, metrics={"cost_usd": 0.2, "latency_ms": 900})
+    rows = list(facts.order_by("id"))
+    for index, fact in enumerate(rows[:5]):
+        fact.feeling = "frustrated" if index < 2 else "neutral"
+        fact.sentiment = 4
+        fact.save(update_fields=["feeling", "sentiment"])
+    for measure_id, expected in {
+        "resolution_rate": (1.0, 15),
+        "frustrated_share": (0.4, 5),
+        "sentiment_avg": (4.0, 5),
+        "cost_per_session": (pytest.approx(0.2), 3),
+        "latency_p50": (900.0, 3),
+    }.items():
+        assert topic_detail.measure_reading(measure_id, facts) == expected, measure_id
+
+
 def test_no_compare_sends_no_previous_or_delta(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
     add_facts(observe_project, refunds, 5)
@@ -352,16 +373,23 @@ def test_small_samples_never_move(observe_project, config):
     assert measure["significant"] is False
 
 
-def test_money_moves_at_eight_percent_on_thirty_units(observe_project, config):
+def test_no_change_of_money_is_called_one(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
-    add_facts(observe_project, refunds, 30, metrics={"cost_usd": 0.107})
-    add_facts(observe_project, refunds, 30, days_ago=9, metrics={"cost_usd": 0.1})
+    add_facts(observe_project, refunds, 60, metrics={"cost_usd": 0.2})
+    add_facts(observe_project, refunds, 60, days_ago=9, metrics={"cost_usd": 0.1})
 
-    cost = metric(read(observe_project, refunds), "cost_per_session")
+    result = read(observe_project, refunds)
+    cost = metric(result, "cost_per_session")
 
-    # 7% is not a move.
-    assert cost["delta"] == pytest.approx(0.07, abs=1e-3)
+    # Twice as much, and nothing tests it against chance.
+    assert cost["delta"] == pytest.approx(1.0)
     assert cost["significant"] is False
+    # Nor as the page's own measure, on its row and its cell.
+    result = read(observe_project, refunds, measure_id="cost_per_session")
+    measure = metric(result, "measure")
+    assert measure["delta"] == pytest.approx(1.0)
+    assert measure["significant"] is False
+    assert result["topic"]["measure"]["q"] is None
 
 
 # ─── Compare window, goal and words ──────────────────────────────────────────
@@ -671,6 +699,67 @@ def test_a_sub_topic_is_worse_at_ten_points_on_thirty_units(observe_project, con
     )
 
 
+def test_a_sub_topic_is_worse_only_where_that_was_tested(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    late = make_topic(observe_project, "Late refund", parent=refunds)
+    # 15 of 30 against 40 of 60 on the rest: 11 points under the topic, which
+    # one split of thirty sessions in six gives by chance. Each costs twice.
+    for sub, n, resolved, cost in ((late, 30, 15, 0.2), (None, 60, 40, 0.1)):
+        add_facts(
+            observe_project,
+            refunds,
+            n,
+            sub_topic=sub,
+            outcome=lambda i, k=resolved: "resolved" if i < k else "unresolved",
+            metrics={"cost_usd": cost},
+        )
+
+    (sub,) = read(observe_project, refunds)["subtopics"]
+    assert sub["measure"]["value"] == pytest.approx(0.5)
+    assert sub["worse"] is False
+    # Nothing tests a cost.
+    page = read(observe_project, refunds, measure_id="cost_per_session")
+    (sub,) = page["subtopics"]
+    assert sub["measure"]["value"] == pytest.approx(0.2)
+    assert sub["worse"] is False
+
+
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_a_sub_topics_own_page_counts_its_sessions(
+    observe_project, config, monkeypatch, with_analytics
+):
+    """With the list's reads installed, as the app runs, and without them."""
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    refunds = make_topic(observe_project, "Refund status")
+    late = make_topic(observe_project, "Late refund", parent=refunds)
+    add_facts(observe_project, refunds, 6, user_id="u-1")
+    add_facts(
+        observe_project,
+        refunds,
+        4,
+        sub_topic=late,
+        outcome="unresolved",
+        user_id="u-2",
+    )
+
+    page = read(observe_project, late)
+
+    assert page["topic"]["sessions"] == 4
+    assert page["topic"]["share"] == pytest.approx(0.4)
+    assert page["topic"]["users"] == 1
+    assert page["topic"]["outcomes"]["unresolved"] == 4
+    assert page["topic"]["parent_id"] == str(refunds.id)
+    whole = read(observe_project, refunds)
+    # The topic's own page still counts them with the rest of it.
+    assert whole["topic"]["sessions"] == 10
+    if with_analytics:
+        # Each page's trend holds the units it counts, a day at a time.
+        for shown, units, bad in ((page, 4, 4), (whole, 10, 4)):
+            days = [day for day in shown["series"] if day["sessions"]]
+            assert [(d["sessions"], d["ended_badly"]) for d in days] == [(units, bad)]
+
+
 def test_cross_lens_is_high_at_twice_its_usual_share(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
     tool_failed = make_topic(observe_project, "Tool failed", lens="short")
@@ -970,17 +1059,174 @@ def test_numbers_split_into_quartile_buckets(observe_project, config):
     assert buckets[-1]["cut"]["hi"] is None
     assert buckets[-1]["label"].startswith("≥ ")
     assert sum(b["all"] for b in buckets) == 100
+    # Whole seconds: each range starts after the one before it ends.
+    ends = [b["label"].split("–") for b in buckets[1:-1]]
+    assert all(int(b[0]) == int(a[1]) + 1 for a, b in zip(ends, ends[1:], strict=False))
+    assert buckets[-1]["label"] == f"≥ {int(ends[-1][1]) + 1}"
 
 
-def test_more_than_fifty_values_fold(observe_project, config):
+def test_many_values_draw_the_topics_own_top_ones(observe_project, config):
+    """A picked attribute with 60 values in the project and 12 in the topic:
+    the topic's own ten biggest are drawn, the rest are Other, and the note
+    says so. None of them is left as an empty card."""
     failed = make_topic(observe_project, "Said done but tool failed", lens="short")
-    add_facts(observe_project, failed, 1, attrs={"prompt_version": "x0"})
-    add_facts(observe_project, None, 60, attrs=lambda i: {"prompt_version": f"y{i}"})
+    for n in range(12):
+        attrs = {"country": f"c{n:02}"}
+        add_facts(observe_project, failed, 14 - n, attrs=attrs)
+    add_facts(observe_project, None, 60, attrs=lambda i: {"country": f"c{i:02}"})
 
-    card = incidence(observe_project, failed)
+    prop = {"key": "country", "type": "attribute", "value_type": "string"}
+    card = incidence(observe_project, failed, prop={**prop, "label": "Country"})
 
-    assert card["folded"] is True
+    assert card["folded"] is False
+    assert card["note"] == "Top 10 of 60 values · rest in Other"
+    named = [v for v in card["values"] if not v["is_other"]]
+    assert [v["label"] for v in named] == [f"c{n:02}" for n in range(10)]
+    assert [v["sessions"] for v in named] == [14 - n for n in range(10)]
+    other = card["values"][-1]
+    assert (other["label"], other["sessions"], other["all"]) == ("Other", 7, 57)
+
+
+@pytest.mark.parametrize("in_topic", [40, 8])
+def test_an_attribute_of_nearly_unique_values_draws_no_bars(
+    observe_project, config, in_topic
+):
+    """An order id has one session per value: each bar would read 100% of it,
+    whether the topic holds more of them than the card draws or fewer. Only
+    four of the 80 orders came back once more."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(
+        observe_project, failed, in_topic, attrs=lambda i: {"order_id": f"o{i:02}"}
+    )
+    add_facts(
+        observe_project,
+        None,
+        84 - in_topic,
+        attrs=lambda i: {"order_id": f"o{i + in_topic - 4:02}"},
+    )
+    prop = {"key": "order_id", "type": "attribute", "value_type": "string"}
+
+    card = incidence(observe_project, failed, prop={**prop, "label": "Order id"})
+
     assert card["values"] == []
+    few = "fewer than 3 sessions each, too few to compare"
+    assert card["note"] == f"This topic's top values have {few}"
+    # Once ten sessions more came back on one order, some do group: bars.
+    add_facts(observe_project, None, 10, attrs={"order_id": "o00"})
+    card = incidence(observe_project, failed, prop={**prop, "label": "Order id"})
+    assert card["values"][0]["label"] == "o00"
+    top = "Top 10 of 80 values · rest in Other"
+    assert card["note"] == (top if in_topic > 10 else None)
+
+
+def test_a_big_value_among_single_ones_is_drawn(observe_project, config):
+    """Of 331 customers in 364 sessions, one has 34, and 30 of those failed."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(observe_project, failed, 30, attrs={"customer": "acme"})
+    add_facts(observe_project, None, 4, attrs={"customer": "acme"})
+    add_facts(observe_project, failed, 12, attrs=lambda i: {"customer": f"c{i:03}"})
+    add_facts(observe_project, None, 318, attrs=lambda i: {"customer": f"c{i + 12:03}"})
+    prop = {"key": "customer", "type": "attribute", "value_type": "string"}
+
+    card = incidence(observe_project, failed, prop={**prop, "label": "Customer"})
+
+    acme = card["values"][0]
+    assert (acme["label"], acme["sessions"], acme["all"]) == ("acme", 30, 34)
+    assert acme["worse"] is True
+    assert card["note"] == "Top 10 of 331 values · rest in Other"
+
+
+def test_a_measure_card_draws_the_topics_own_top_values(
+    observe_project, config, monkeypatch
+):
+    """Country has 14 values in this topic and others elsewhere: the card
+    draws the ten this topic holds most, with their rates, and Other."""
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    refunds = make_topic(observe_project, "Refund status")
+    billing = make_topic(observe_project, "Billing")
+    for n in range(14):
+        add_facts(observe_project, refunds, 20 - n, attrs={"country": f"r{n:02}"})
+        add_facts(observe_project, billing, 40, attrs={"country": f"b{n:02}"})
+
+    prop = {"key": "country", "type": "attribute", "value_type": "string"}
+    card = topic_detail.concentration_card(
+        observe_project,
+        refunds,
+        prop={**prop, "label": "Country"},
+        kind="measure",
+        window=window(),
+        measure_id="resolution_rate",
+        unit_ids=None,
+        filters=[],
+    )
+
+    assert card["folded"] is False
+    assert card["note"] == "Top 10 of 14 values · rest in Other"
+    named = [v for v in card["values"] if not v["is_other"]]
+    assert [v["label"] for v in named] == [f"r{n:02}" for n in range(10)]
+    assert all(v["value"] == 1.0 for v in named)
+    assert card["values"][-1]["label"] == "Other"
+
+
+def test_a_group_is_worse_only_beyond_what_chance_gives(
+    observe_project, config, monkeypatch
+):
+    """English 10 of 70 against 6 of 22 for the rest: 13 points apart, which
+    chance gives one time in five, stood in red. A cost is not tested."""
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    refunds = make_topic(observe_project, "Refund status")
+
+    def held(language, n, resolved, cost):
+        add_facts(
+            observe_project,
+            refunds,
+            n,
+            attrs={"language": language},
+            outcome=lambda i: "resolved" if i < resolved else "unresolved",
+            metrics={"cost_usd": cost},
+        )
+
+    def card(measure_id="resolution_rate"):
+        found = topic_detail.concentration_card(
+            observe_project,
+            refunds,
+            prop={"key": "language", "type": "attribute", "value_type": "string"},
+            kind="measure",
+            window=window(),
+            measure_id=measure_id,
+            unit_ids=None,
+            filters=[],
+        )
+        return found, {v["label"]: v for v in found["values"]}
+
+    held("English", 70, 10, 0.2)
+    held("Russian", 22, 6, 0.1)
+    found, values = card()
+    assert (values["English"]["value"], values["English"]["rest"]) == pytest.approx(
+        (10 / 70, 6 / 22), abs=1e-3
+    )
+    assert values["English"]["worse"] is False
+    assert (found["worst"], found["answer"]) == (None, "No clear gap")
+    found, values = card("cost_per_session")
+    assert values["English"]["value"] == pytest.approx(0.2)
+    assert (values["English"]["worse"], found["worst"]) == (False, None)
+    # As wide a gap on more of them is one.
+    held("Russian", 100, 40, 0.1)
+    found, values = card()
+    assert values["English"]["worse"] is True
+    assert found["worst"]["label"] == "English"
+
+
+def test_a_card_picked_for_its_gap_counts_the_attributes_looked_at():
+    """Of forty attributes one or more shows a gap that would pass alone."""
+    read = SimpleNamespace(by_read=dict.fromkeys(range(40)))
+    picked = topic_detail._attributes_seen(SimpleNamespace(split_found=[read]))
+    alone = topic_detail._attributes_seen(SimpleNamespace(split_found=[]))
+    assert (picked, alone) == (40, 1)
+    gap = [(10, 40, 40, 80)]
+    assert stats.apart(gap, alone) == [True]
+    assert stats.apart(gap, picked) == [False]
+    assert stats.apart([(5, 100, 60, 100)], picked) == [True]
 
 
 # ─── Auto-picked cards ───────────────────────────────────────────────────────
@@ -1051,13 +1297,27 @@ def fake_split(topic_id):
                 {
                     "topic_id": topic_id,
                     "cells": [
-                        {"v": "v2.4", "sessions": 40, "value": 0.61, "worse": True},
-                        {"v": "v2.3", "sessions": 60, "value": 0.88, "worse": False},
+                        {
+                            "v": "v2.4",
+                            "sessions": 40,
+                            "measured": 40,
+                            "value": 0.61,
+                            "worse": True,
+                        },
+                        {
+                            "v": "v2.3",
+                            "sessions": 60,
+                            "measured": 60,
+                            "value": 0.88,
+                            "worse": False,
+                        },
                         # Marked worse by the split, but Other is never called
-                        # out; it still counts in the rest (sessions-weighted).
+                        # out; it still counts in the rest (by its sessions
+                        # with a reading).
                         {
                             "v": "__other__",
                             "sessions": 30,
+                            "measured": 30,
                             "value": 0.88,
                             "worse": True,
                         },
@@ -1289,12 +1549,22 @@ def test_auto_picks_skip_model_and_provider(observe_project, config, monkeypatch
         ),
         (
             {
-                "topic": {"chips": []},
+                "topic": {"chips": ["grew"]},
                 "lens": {"id": "want"},
                 "metrics": [{"id": "sessions", "delta": 0.4}],
                 "concentration": [{"values": [{"worse": True}]}],
             },
             "default",
+        ),
+        (
+            # Up with all sessions, which is not growth.
+            {
+                "topic": {"chips": []},
+                "lens": {"id": "want"},
+                "metrics": [{"id": "sessions", "delta": 0.4}],
+                "concentration": [{"values": [{"worse": True}]}],
+            },
+            "concentrated",
         ),
         ({"topic": {}, "lens": {"id": "want"}}, "default"),
     ],
@@ -1870,6 +2140,225 @@ def test_unit_label(source, unit, words):
 def test_a_skill_file_read_attribute_is_no_measure(observe_project, key):
     assert topic_detail.known_measure(observe_project, "want", f"attr:{key}") is False
     assert topic_detail.known_measure(observe_project, "want", "attr:plan") is True
+
+
+# ─── A filtered page's own units ─────────────────────────────────────────────
+def _filtered_page(project, monkeypatch, name="Refund status"):
+    """A page of ``name`` read under a filter keeping some of its units and
+    some of another topic's, with every module: ``(page, the topic, the
+    filter's units, its own of them)``. ``page(pick)`` reads it with its own
+    units picked out first, or not."""
+    from django.core.cache import cache
+
+    from tracer.services.topics import scope
+
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    refunds = make_topic(project, name)
+    others = make_topic(project, "Delivery")
+    failed = make_topic(project, "Tool failed", lens="short")
+    plans = {"prompt_version": "v2.4", "plan": "free"}
+    mine = add_facts(project, refunds, 36, attrs=plans)
+    mine += add_facts(
+        project,
+        refunds,
+        34,
+        outcome="unresolved",
+        attrs={"prompt_version": "v2.3", "plan": "team"},
+    )
+    mine += add_facts(project, refunds, 40, days_ago=9, attrs=plans)
+    rest = add_facts(project, others, 45, attrs=plans)
+    assign(project, mine[:20], failed)
+    assign(project, rest[:5], failed)
+    own = {fact.unit_id for fact in mine[3:]}
+    ids = own | {fact.unit_id for fact in rest[4:]}
+    span = window()
+
+    def page(pick: bool) -> dict:
+        cache.clear()
+        monkeypatch.setattr(topic_detail, "OWN_IDS_MIN", 0 if pick else 10**9)
+        return topic_detail.detail(
+            project,
+            refunds,
+            window=span,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=scope.UnitIds(ids),
+        )
+
+    return page, refunds, ids, own
+
+
+# Each of the page's reads of the topic looked for the filter's units of every
+# topic among every unit of the lens.
+def test_a_filtered_page_reads_its_own_units_and_says_the_same(
+    observe_project, config, monkeypatch
+):
+    from tracer.services.topics import store
+
+    page, refunds, ids, own = _filtered_page(observe_project, monkeypatch)
+    whole = page(pick=False)
+    assert whole["topic"]["sessions"] == 67
+    assert whole["cross_lens"][0]["sessions"] == 17
+    assert whole["concentration"]
+
+    asked = []
+    real = store.assignments
+
+    def assignments(*args, **kwargs):
+        if kwargs.get("topic_ids") and kwargs.get("unit_ids") is not None:
+            asked.append(set(kwargs["unit_ids"]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "assignments", assignments)
+    assert page(pick=True) == whole
+    # Picked once from the filter's units, then every read is of them.
+    assert asked[0] == ids
+    assert len(asked) > 5 and all(kept == own for kept in asked[1:])
+
+
+# The row of a filtered page set no week before against its units: its
+# measure had no change, and Got worse, Grew and Fewer never showed.
+@pytest.mark.parametrize("pick", [True, False])
+def test_a_filtered_pages_row_is_set_against_the_week_before(
+    observe_project, config, monkeypatch, pick
+):
+    page, _, _, _ = _filtered_page(observe_project, monkeypatch)
+    found = page(pick=pick)
+    row = found["topic"]
+    # The filter keeps 33 completed of the week's 67, and all 40 of the week
+    # before's, every one completed.
+    assert row["measure"]["value"] == pytest.approx(33 / 67, abs=1e-3)
+    assert row["measure"]["previous"] == pytest.approx(1.0)
+    assert row["measure"]["delta"] == pytest.approx(33 / 67 - 1, abs=1e-3)
+    assert row["measure"]["significant"] is True
+    assert "got_worse" in row["chips"]
+    # The number strip, read from the same units, says the same change.
+    strip = {cell["id"]: cell for cell in found["metrics"]}
+    assert strip["measure"]["previous"] == pytest.approx(
+        row["measure"]["previous"], abs=1e-3
+    )
+    assert strip["sessions"]["previous"] == 40
+
+
+def test_the_lens_own_other_topic_keeps_the_filters_units(
+    observe_project, config, monkeypatch
+):
+    # Its page also counts the units of hidden topics and unsorted ones.
+    page, other, ids, _ = _filtered_page(observe_project, monkeypatch, "Other")
+    hidden = make_topic(observe_project, "Hidden", status=TopicStatus.HIDDEN)
+    extra = add_facts(observe_project, hidden, 5)
+    ids |= {fact.unit_id for fact in extra}
+    whole = page(pick=False)
+    assert whole["topic"]["sessions"] == 72
+    assert page(pick=True) == whole
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_a_change_is_as_real_on_its_page_as_in_the_list(
+    observe_project, config, monkeypatch, filtered
+):
+    """The list tests its topics' changes together. A fall that alone would
+    pass (Fisher p 0.09) is there one of many that chance gives, so the
+    topic's own page does not call it real either."""
+    from tracer.services.topics import analytics
+
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    code = make_topic(observe_project, "Code Writing")
+    kept = []
+
+    def week(topic, resolved, n, days_ago):
+        facts = add_facts(
+            observe_project,
+            topic,
+            n,
+            days_ago=days_ago,
+            outcome=lambda i: "resolved" if i < resolved else "unresolved",
+        )
+        kept.extend(fact.unit_id for fact in facts)
+
+    week(code, 21, 79, 9)
+    week(code, 14, 90, 1)
+
+    def page():
+        return read(observe_project, code, unit_ids=set(kept) if filtered else None)
+
+    def listed():
+        rows = analytics.topic_rows(
+            observe_project,
+            "want",
+            window=window(),
+            compare="prev7",
+            measure_id=topic_detail.default_measure("want"),
+            unit_ids=set(kept) if filtered else None,
+            prev_unit_ids=set(kept) if filtered else None,
+        )
+        return next(row["measure"] for row in rows if row["id"] == str(code.id))
+
+    # The only topic: judged alone, in the list too.
+    alone = page()
+    assert metric(alone, "measure")["significant"] is True
+    assert alone["topic"]["measure"]["significant"] is listed()["significant"] is True
+
+    # With nine more that held, it is one of ten.
+    for i in range(9):
+        steady = make_topic(observe_project, f"Topic {i}")
+        week(steady, 5, 10, 9)
+        week(steady, 5, 10, 1)
+    among = page()
+    row = among["topic"]["measure"]
+    assert row["delta"] == pytest.approx(14 / 90 - 21 / 79, abs=1e-3)
+    assert row["q"] == pytest.approx(listed()["q"], abs=1e-3)
+    assert row["q"] > 0.5
+    assert row["significant"] is listed()["significant"] is False
+    assert metric(among, "measure")["significant"] is False
+    assert "got_worse" not in among["topic"]["chips"]
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_a_sub_topics_change_is_judged_with_the_topics_others(
+    observe_project, config, monkeypatch, filtered
+):
+    """As a topic's among the topics: a fall that passes by itself is one of
+    ten sub-topics' changes, nine of which held."""
+    from django.core.cache import cache
+
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    writing = make_topic(observe_project, "Writing")
+    essays = make_topic(observe_project, "Essays", parent=writing)
+    kept = []
+
+    def week(sub, resolved, n, days_ago):
+        facts = add_facts(
+            observe_project,
+            writing,
+            n,
+            days_ago=days_ago,
+            sub_topic=sub,
+            outcome=lambda i: "resolved" if i < resolved else "unresolved",
+        )
+        kept.extend(fact.unit_id for fact in facts)
+
+    def page():
+        cache.clear()
+        return read(observe_project, essays, unit_ids=set(kept) if filtered else None)
+
+    week(essays, 21, 79, 9)
+    week(essays, 14, 90, 1)
+    # Another topic's many are none of its others.
+    for i in range(3):
+        add_facts(observe_project, make_topic(observe_project, f"Topic {i}"), 5)
+    assert metric(page(), "measure")["significant"] is True
+
+    for i in range(9):
+        steady = make_topic(observe_project, f"Letters {i}", parent=writing)
+        week(steady, 5, 10, 9)
+        week(steady, 5, 10, 1)
+    among = page()
+    row = among["topic"]["measure"]
+    assert row["delta"] == pytest.approx(14 / 90 - 21 / 79, abs=1e-3)
+    assert row["q"] > 0.5 and row["significant"] is False
+    assert metric(among, "measure")["significant"] is False
+    assert "got_worse" not in among["topic"]["chips"]
 
 
 def test_units_newest_first_and_truncated(observe_project, config):

@@ -26,6 +26,7 @@ import { placeLabels } from "./live/mapLabels";
 import { GroupCard, MapDots, MapLabel, PointCard } from "./live/MapMarks";
 import {
   clickGate,
+  flightTarget,
   floorFade,
   groupCount,
   labelCandidates,
@@ -334,7 +335,8 @@ export default function ConversationPlot({
     });
   }, [spatial, extras, world, visible, project]);
   const { drawn: projected, motion } = useRegrouping(target, grouping);
-  view.current = { camera, width, height, projected };
+  // Where the dots belong, not where a change of grouping has them on the way.
+  view.current = { camera, width, height, projected: target };
   // A group merged into another while the merge is pending: drawn in its
   // target's colour, its own labels left to the "Moving into" ring.
   const mergedAway = useMemo(() => {
@@ -500,19 +502,16 @@ export default function ConversationPlot({
     return () => node.removeEventListener("wheel", wheel);
   }, [spatial, setCamera]);
 
-  // "Show me", the group list and Tab fly to a group (or its failing part).
+  // "Show me", the group list and Tab fly to a group (or its failing part),
+  // again once the panel that opens beside the map has narrowed it.
   useEffect(() => {
     const now = view.current;
     if (!focus?.id || !now) return;
     const group = now.projected.find((g) => g.topic.id === focus.id);
-    if (!group) return;
-    const found = group.rings?.find((r) => r.lobe.id === focus.lobeId);
-    // A part spread through its group is seen with the whole group.
-    const ring = found?.scattered ? null : found;
-    const spot = ring ? { x: ring.x, y: ring.y, radius: ring.r } : group;
-    const share = ring ? 0.3 : 0.42;
-    flight.current(focusCamera(now.camera, spot, now.width, now.height, share));
-  }, [focus]);
+    if (!group?.points.length) return;
+    const to = flightTarget(group, focus.lobeId, now.camera.zoom);
+    flight.current(focusCamera(now.camera, to, width, height, to.share));
+  }, [focus, width, height]);
 
   const move = (event) => {
     const start = gesture.current;
@@ -564,6 +563,15 @@ export default function ConversationPlot({
   // Opening a group flies to it, except on a topic page's map, which keeps
   // its view (Fit still frames everything).
   const flies = size !== "topic";
+  const openGroup = (group) => {
+    if (onOpenGroup) {
+      onOpenGroup(group.topic.id, null);
+      return;
+    }
+    onPick(group.topic.id);
+    const to = flightTarget(group, null, camera.zoom);
+    if (flies) fly(focusCamera(camera, to, width, height));
+  };
   // Tab and Shift-Tab step through the groups by size and open each one;
   // past the last (or the first) the focus moves on out of the map.
   const stepGroup = (back) => {
@@ -571,9 +579,7 @@ export default function ConversationPlot({
     const at = order.findIndex((g) => g.topic.id === selected);
     const next = back ? (at < 0 ? order.length - 1 : at - 1) : at + 1;
     if (next < 0 || next >= order.length) return false;
-    onPick(order[next].topic.id);
-    const group = order[next];
-    if (flies) fly(focusCamera(camera, group, width, height));
+    openGroup(order[next]);
     return true;
   };
 
@@ -615,12 +621,7 @@ export default function ConversationPlot({
       return;
     }
     // A double-click opens the group and flies in to it, as its label does.
-    if (onOpenGroup) {
-      onOpenGroup(hit.group.topic.id, null);
-      return;
-    }
-    onPick(hit.group.topic.id);
-    if (flies) fly(focusCamera(camera, hit.group, width, height));
+    openGroup(hit.group);
   };
 
   const hoverLabel = (label) => {

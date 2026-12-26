@@ -2296,6 +2296,28 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "from Project.no_workspace_objects"
             ),
         ),
+        "session_ids_of_traces": filed(
+            PROJECT_SET,
+            why=(
+                "session ids, and nothing else, of deleted collector traces in the "
+                "one project the delete took from Project.no_workspace_objects"
+            ),
+        ),
+        "deleted_traces_of_sessions": filed(
+            PROJECT_SET,
+            why=(
+                "trace ids, and nothing else, of deleted sessions in the one project "
+                "the session delete took from Project.no_workspace_objects"
+            ),
+        ),
+        "every_span_deleted": filed(
+            PROJECT_SET,
+            why=(
+                "counts live and deleted spans of one Topics unit in the project "
+                "the transcript view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.project_live_spans": {
         "project_has_live_span": filed(
@@ -2539,6 +2561,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
         "CHSpanReader.source_arrivals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.usage_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.usage_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.activity_by_trace_ids": filed(
             BY_ID_ALONE,
             why=(
@@ -2646,6 +2670,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "dedup wrapper of the span reads that name their trace or span ids; "
                 "the caller supplies the where clause"
+            ),
+        ),
+        "_span_usage_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of usage_by_session_ids and usage_by_trace_ids: what "
+                "the sessions or traces they are given cost; the caller supplies "
+                "the spans it reads, and the project only narrows them"
             ),
         ),
         "_export_select_sql": filed(
@@ -3510,6 +3542,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "lsh_bucket_sql": _GROUPING_STORE,
     },
     "tracer.services.instant_eval_rows": {
+        "_NEWEST_SPANS_SQL": filed(
+            BY_ID_ALONE,
+            why=(
+                "which version of each span _FACET_SQL reads: ids and versions "
+                "only, of the same trace, session or span ids in the run's project"
+            ),
+        ),
         "_FACET_SQL": filed(
             BY_ID_ALONE,
             why=(
@@ -3638,6 +3677,22 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Project.no_workspace_objects)"
             ),
         ),
+        "_org_hours_spans": filed(
+            PROJECT_SET,
+            why=(
+                "_ORG_VALUES_SQL's values for the same projects, read over some "
+                "of the window's hours when a project sends more rows than one "
+                "read takes"
+            ),
+        ),
+        "_ORG_ROWS_SQL": filed(
+            PROJECT_SET,
+            why=(
+                "span rows per project in the window, counted to size the All "
+                "projects filter panel's read of the same projects "
+                "(_ORG_VALUES_SQL); counts only, never a value"
+            ),
+        ),
     },
     "tracer.services.topics.session_source": {
         "_canonical_roots": filed(
@@ -3648,6 +3703,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "the project through Project.no_workspace_objects and reads "
                 "nothing for one it does not return; the sweep's TopicConfig "
                 "rows only say which projects to resolve"
+            ),
+        ),
+        "_earlier_sessions": filed(
+            PROJECT_SET,
+            why=(
+                "the sessions of one project that began before a time, which "
+                "count_started leaves out of Topics' coverage. The settings and "
+                "enable views resolve the project from the caller's "
+                "project_queryset_for_request before anything is counted"
             ),
         ),
     },
@@ -3960,6 +4024,9 @@ SCOPE_IDS = {
 BY_ID_WITHOUT_AN_ID = {
     "tracer.services.clickhouse.v2.span_reader:_dedup_sql": (
         "wraps reads that name their ids in the where clause the caller passes"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_span_usage_sql": (
+        "sums the spans of the session or trace ids its two callers name"
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"

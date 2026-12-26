@@ -176,6 +176,8 @@ class TopicTranscriptTurnSerializer(serializers.Serializer):
     turn = serializers.IntegerField(required=False)
     # Turns left out of a long conversation just before this message.
     omitted_before = serializers.IntegerField(required=False)
+    # Tool calls the message's turn may have made are not all listed.
+    steps_unlisted = serializers.BooleanField(required=False)
 
 
 class TopicTranscriptTimelineSerializer(serializers.Serializer):

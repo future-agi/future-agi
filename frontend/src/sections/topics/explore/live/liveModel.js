@@ -4,7 +4,7 @@ import {
   requestSnippets,
 } from "src/sections/common/commands/requestSnippets";
 import { csvCell } from "../topicsCsv";
-import { defaultMeasureId } from "../measures";
+import { defaultMeasureId, isTested } from "../measures";
 import { SIMULATE_CAP } from "../topic/loop/loopModel";
 
 // The time range's presets, as the hub's other tabs offer them. Today and
@@ -393,7 +393,8 @@ const MAP_DETAIL = {
   want: (one) => `Groups every ${one} by what the user came to do`,
   short: (one, many) =>
     `Groups ${many} by the way the AI fell short; ${many} with no problem are left out`,
-  feel: (one) => `Groups every ${one} by how the user felt at the end`,
+  feel: (one, many) =>
+    `Groups ${many} by the feeling the user showed; ${many} with none are left out`,
 };
 
 /**
@@ -569,6 +570,13 @@ export function filterRefusal(error) {
   return said ? said.trim() : null;
 }
 
+// Whether the same read may be answered when it is made again: not one whose
+// filters the server refused (`filterRefusal`) until they change, unless it
+// says to try again (they ran out of time).
+export function mayRetry(refusal) {
+  return !refusal || /\btry again\b/i.test(refusal);
+}
+
 // Join by server identifiers, never by rank. A filtered table can be
 // reordered independently of its highlights, breakdown and daily series.
 export function liveRows(overview, changes, split, basic = false, days = 14) {
@@ -607,9 +615,6 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       card.value?.unit === overview.measure.unit &&
       (["regression", "mix_changed"].includes(card.kind) || hero);
     const day = card?.marker?.at?.slice(0, 10);
-    const cells = new Map(
-      (splitRows.get(topic.id)?.cells ?? []).map((c) => [c.v, c]),
-    );
     // A story that counts (falls short's "2× as often", or a peak the
     // server made the hero, framed in units a day): its number is units a
     // day against a count goal, not the measure.
@@ -668,19 +673,86 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       headline: (aligned || countStory) && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
       facts: { cost: { per_session: topic.cost?.per_session_usd } },
-      cells: (split?.values ?? []).map(({ v }) => {
-        const cell = cells.get(v);
-        return cell
-          ? {
-              n: cell.sessions,
-              value: cell.too_few ? null : cell.value,
-              tooFew: cell.too_few,
-            }
-          : null;
-      }),
+      cells: splitCells(split, splitRows.get(topic.id)),
     };
   });
 }
+
+// A split row's cells in the order of the split's values, null where it has
+// none of a value.
+function splitCells(split, row) {
+  const cells = new Map((row?.cells ?? []).map((c) => [c.v, c]));
+  return (split?.values ?? []).map(({ v }) => {
+    const cell = cells.get(v);
+    return cell
+      ? {
+          n: cell.sessions,
+          value: cell.too_few ? null : cell.value,
+          tooFew: cell.too_few,
+        }
+      : null;
+  });
+}
+
+/**
+ * The sessions in none of the listed topics, as a row beside them, so the
+ * rows add up to every session: the read's `other` with a topic row's fields,
+ * empty where nothing is known. It is no topic: it opens nothing, is never
+ * ranked and never called out. Null when there are none, as on a grouping
+ * whose own topic named Other counts them. `split` gives its reading of each
+ * value; Basic reading (`basic`) has no outcomes.
+ */
+export function otherRow(source, { split = null, basic = false } = {}) {
+  const other = source?.other;
+  if (!(other?.sessions > 0)) return null;
+  return {
+    ...other,
+    id: "other",
+    is_other: true,
+    live: true,
+    name: other.label || "Other",
+    outcomes: basic ? null : other.outcomes ?? null,
+    feelings: other.feelings ?? null,
+    measure: other.measure ?? { value: null, previous: null, delta: null },
+    cost: other.cost ?? null,
+    units: source.unit_label?.many ? source.unit_label : null,
+    chips: [],
+    cells: splitCells(split, split?.other),
+    sparkline: [],
+    daily: [],
+  };
+}
+
+/**
+ * On How users feel, the sessions in no topic because the user showed no
+ * feeling, as a row of their own after Other. Null on any other grouping, and
+ * when there are none.
+ */
+export function noFeelingRow(source, lensId) {
+  const none = lensId === "feel" ? source?.no_feeling : null;
+  if (!(none?.sessions > 0)) return null;
+  const units = source.unit_label?.many || "sessions";
+  return {
+    id: "no-feeling",
+    name: "Showed no feeling",
+    sessions: none.sessions,
+    share: none.share,
+    tip: `In these ${units} nothing the user wrote showed a feeling, so there is nothing to sort`,
+    outcomes: null,
+    measure: { value: null, previous: null, delta: null },
+    cells: [],
+  };
+}
+
+/** What the Other row holds, for its tooltip. */
+export function otherTip(lensId, units = "sessions") {
+  if (lensId === "short")
+    return `In these ${units} the AI fell short in a way none of the topics is`;
+  if (lensId === "feel")
+    return `In these ${units} the user showed a feeling that fits none of the topics`;
+  return `These ${units} are in none of the topics: not like enough to any of them, or in a hidden one`;
+}
+
 /**
  * The cards the server ranked, each with what Simulate found when it tried
  * its topic's fix (`simulation`: the newest run with a winning change), from
@@ -728,9 +800,9 @@ export function rankedHighlights(rows, payload, measureId) {
   return shown;
 }
 
-// A change big enough to show as a chip: 5 points or more on a rate, or a
-// tenth or more of the value before on any other measure.
-export function strongChange(reading, unit) {
+// 5 points or more on a rate, or a tenth or more of the value before on any
+// other measure.
+function bigChange(reading, unit) {
   const delta = reading?.delta;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return false;
   if (unit === "pct") return Math.abs(delta) >= 0.05 - 1e-9;
@@ -738,6 +810,21 @@ export function strongChange(reading, unit) {
   if (!Number.isFinite(previous)) return false;
   return Math.abs(delta) >= 0.1 * Math.abs(previous || 1) - 1e-12;
 }
+
+// A big change that was tested, as only a rate's is: it takes a colour. One
+// the server can't tell from the usual ups and downs (`significant` false:
+// too few sessions, or too small a move for as many) is never one, however
+// big.
+export const strongChange = (reading, unit) =>
+  isTested(reading, unit) &&
+  reading?.significant !== false &&
+  bigChange(reading, unit);
+
+// A change drawn as a chip: a strong one, or, in grey, one as big that
+// nothing tested (money, time, a score).
+export const shownChange = (reading, unit) =>
+  strongChange(reading, unit) ||
+  (!isTested(reading, unit) && bigChange(reading, unit));
 
 // A topic that got worse by a change big enough to show. Only these rows keep
 // full-strength colours; every other row is drawn calm.
@@ -787,8 +874,9 @@ export const CHIP_TIPS = {
   expected_handoff: "Handing these to a person is expected",
   costs_most: "The biggest spend of any topic this period",
   concentrated: "Most of the problem sits in one group, such as one version",
-  grew: "Came up more often than in the period before",
-  fewer: "Came up less often than in the period before",
+  grew: "More than in the period before, by 30% or more compared with the other sessions",
+  fewer:
+    "Fewer than in the period before, by 30% or more compared with the other sessions",
   always_low: "Below the project average every week: not a new drop",
   high_volume: "Served about as well as average; it is here because it is big",
   expected_here: "Handing over to a person is expected here",
@@ -802,6 +890,10 @@ const UNIT_TIPS = {
   sorting: (many) => `Still sorting past ${many} into this topic`,
   unsorted: (many) =>
     `Topics couldn't match this topic to your ${many} here, so it holds none: its words alone can't be compared with them. Add it again from example ${many}, or remove it.`,
+  grew: (many) =>
+    `More than in the period before, by 30% or more compared with the other ${many}`,
+  fewer: (many) =>
+    `Fewer than in the period before, by 30% or more compared with the other ${many}`,
 };
 
 /** A chip's tip, naming the project's units (`many`: "runs", "calls"). */
@@ -839,6 +931,14 @@ export function settledDays(series, today = utcToday()) {
   const empty = last && String(last.date ?? "").slice(0, 10) === today;
   return empty && !(last.sessions > 0) ? days.slice(0, -1) : days;
 }
+
+/**
+ * How many of a day's `sessions` its measure was read from (the point's
+ * `readings`): an eval may have scored two of forty. All of them when the
+ * point does not say.
+ */
+export const readingsOf = (point, sessions) =>
+  Number.isFinite(point?.readings) ? point.readings : sessions;
 
 /**
  * Simulate fix's hover: as many cases as the topic's simulate step replays
@@ -1040,7 +1140,10 @@ const CSV_OUTCOMES = [
   ["unresolved", "Unresolved"],
 ];
 
-export function liveCsv(model, rows) {
+/** The list as a CSV: its rows, then Other and those who showed no feeling
+ * where the page shows them. */
+export function liveCsv(model, topics, other = null, noFeeling = null) {
+  const rows = [...topics, other, noFeeling].filter(Boolean);
   const { measure, splits = [] } = model;
   const suffix = { pct: " %", usd: " USD", ms: " ms" }[measure.unit] ?? "";
   // Rates in whole percents, as the page shows them (61, not 60.99).

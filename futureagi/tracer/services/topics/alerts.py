@@ -8,7 +8,8 @@ existing senders. One monitor holds one condition:
     measure_below        topic_measure   a fraction (0.85 = 85%)
     measure_above        topic_measure   a fraction; fires on below → above
     measure_drop_points  topic_measure   fraction points (0.10 = 10 points)
-    volume_jump          topic_volume    a percent (50 = +50% in a day)
+    volume_jump          topic_volume    a percent (50 = +50% in a day; a
+                                         topic's against the others as well)
     new_topic            topic_new       0 (any new topic in the lens)
 
 ``monitor.metric`` holds the topic id ("" for a project-wide alert), and
@@ -38,6 +39,7 @@ from tracer.models.topics import (
     TopicReviewState,
     TopicStatus,
 )
+from tracer.services.topics import growth
 
 logger = structlog.get_logger(__name__)
 
@@ -279,19 +281,55 @@ def unit_count(project, topic_id: str | None, lens: str, window) -> int:
     return count
 
 
-def current_value(
+def day_growth(
+    project, topic_id: str | None, today: int, daily: float, windows
+) -> tuple[float, str]:
+    """``(percent, what all units did)``: how much a day's units are over the
+    ``daily`` average of the week before. A topic's counts only as far as it
+    also grew against the other units (``growth.times``): a rise every topic
+    shares is not the topic's. The second is "all sessions +65%", or "".
+    ``windows`` are the day and that week."""
+    own = (today - daily) / daily * 100
+    if topic_id is None:
+        return own, ""
+    config = TopicConfig.objects.filter(project_id=project.pk).first()
+    day, week = (all_units(project, config, window) for window in windows)
+    # The week's own count and not its average, so none outside it reads as 0.
+    times = growth.times(today, round(daily * 7), day, week, scale=1 / 7)
+    _, many = unit_words(project, config)
+    meanwhile = growth.all_words(growth.all_change(day, week / 7), many)
+    return own if times is None else min(own, (times - 1) * 100), meanwhile
+
+
+def all_units(project, config, window) -> int:
+    """Every unit in ``window``, in a topic or not."""
+    from tracer.services.topics import store
+
+    unit = getattr(config, "unit", None) or "sessions"
+    count: int = store.facts(project, unit=unit, window=window).count()
+    return count
+
+
+def current_reading(
     project, topic_id: str | None, lens: str, measure_id: str, window
-) -> float | None:
+) -> tuple[float | None, int]:
     """The measure over the topic's units in ``window`` (every unit of the
-    lens when ``topic_id`` is None), from the store's facts."""
+    lens when ``topic_id`` is None), from the store's facts, and how many of
+    them have a reading of it."""
     try:
         from tracer.services.topics import measures, store
     except ImportError:
-        return None
+        return None, 0
     fact_ids = _rows(project, topic_id, lens, window).values_list("fact_id", flat=True)
     facts_qs = store.facts(project).filter(id__in=fact_ids)
-    value = measures.value(measure_id or DEFAULT_MEASURE, facts_qs)
-    return None if value is None else float(value)
+    value, measured = measures.reading(measure_id or DEFAULT_MEASURE, facts_qs)
+    return None if value is None else float(value), measured
+
+
+def current_value(
+    project, topic_id: str | None, lens: str, measure_id: str, window
+) -> float | None:
+    return current_reading(project, topic_id, lens, measure_id, window)[0]
 
 
 # ─── Rows (E39) ──────────────────────────────────────────────────────────────
@@ -348,7 +386,7 @@ def _live_value(monitor, kind, now) -> float | None:
         daily = unit_count(project, topic_id, lens, base) / 7
         if not daily:
             return None
-        return (today - daily) / daily * 100
+        return day_growth(project, topic_id, today, daily, (window, base))[0]
     if kind == "volume_below":
         return float(unit_count(project, topic_id, lens, window))
     return None
@@ -853,8 +891,9 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         n = unit_count(project, topic_id, lens, window)
         if n < MIN_UNITS:
             return None
-        value = current_value(project, topic_id, lens, measure_id, window)
-        if value is None:
+        value, measured = current_reading(project, topic_id, lens, measure_id, window)
+        # As many with a reading of the measure: one vote is no level.
+        if value is None or measured < MIN_UNITS:
             return None
         # A level against a fixed line, not a step against the days before:
         # a change marked as expected does not mute it (the drop alert and
@@ -901,9 +940,9 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         # not a drop to send: it skips that step until it leaves them.
         if expected_step(project, topic_id, measure_id, base[0], now):
             return None
-        value = current_value(project, topic_id, lens, measure_id, window)
-        before = current_value(project, topic_id, lens, measure_id, base)
-        if value is None or before is None:
+        value, measured = current_reading(project, topic_id, lens, measure_id, window)
+        before, had = current_reading(project, topic_id, lens, measure_id, base)
+        if value is None or before is None or min(measured, had) < MIN_UNITS:
             return None
         drop = before - value
         if drop < threshold:
@@ -949,12 +988,17 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         daily = unit_count(project, topic_id, lens, base) / 7
         if daily < VOLUME_MIN_BASE:
             return None
-        growth = (today - daily) / daily * 100
-        if not growth > threshold:
+        own = (today - daily) / daily * 100
+        if not own > threshold:
             return None
+        # And against the others: a day busier for every topic sends nothing.
+        up, meanwhile = day_growth(project, topic_id, today, daily, (window, base))
+        if not up > threshold:
+            return None
+        beside = f", {meanwhile}" if meanwhile else ""
         message = (
-            f"{where}: {today:,} {many} in the last 24 hours, up {round(growth)}% "
-            f"on the daily average of the week before (alert above "
+            f"{where}: {today:,} {many} in the last 24 hours, up {round(own)}% "
+            f"on the daily average of the week before{beside} (alert above "
             f"{whole(threshold)}%).\n{link}"
         )
         return _fire(
@@ -962,12 +1006,16 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
             message,
             now=now,
             window_start=window_start,
-            value=growth,
+            value=up,
             threshold=threshold,
         )
 
     # new_topic: topics and suggestions that appeared since the last look.
+    # What the first sort found was asked before: it is not named, also where
+    # the project was erased and sorted again since the last look.
     cursor = _cursor(monitor)
+    if config.enabled_at and (cursor is None or cursor < config.enabled_at):
+        cursor = config.enabled_at
     topics = Topic.objects.filter(
         project_id=monitor.project_id,
         lens=lens,

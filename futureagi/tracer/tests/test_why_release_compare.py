@@ -92,7 +92,7 @@ def test_the_compare_stage_compares_a_release_by_its_span_name(
 ):
     calls = []
 
-    def compared(project, metric, start, end, candidate, balance_on, run=None):
+    def compared(project, metric, start, end, candidate, balance_on, after=None):
         calls.append((candidate, balance_on))
         return {"with": {"n": 1}, "without": {"n": 1}}
 
@@ -118,3 +118,43 @@ def test_the_compare_stage_compares_a_release_by_its_span_name(
     assert calls == [(expected, [why_compare.DAY, why_compare.MODEL])]
     saved = WhyExplanation.no_workspace_objects.get(pk=explanation.pk)
     assert release["id"] in saved.result["comparisons"]
+
+
+@pytest.mark.django_db
+def test_a_marker_no_span_comes_up_for_ends_nothing_a_release_held(
+    observe_project, monkeypatch
+):
+    """The marker of a rollback names a release the spans knew already, so
+    what the release before it held is counted over the whole level after; a
+    release that comes up on the spans later is in neither group, and what the
+    first held before it came counts too."""
+    calls = []
+
+    def compared(project, metric, start, end, candidate, balance_on, after=None):
+        calls.append((candidate.get("later"), after))
+        return {"with": {"n": 1}, "without": {"n": 1}}
+
+    module = SimpleNamespace(
+        why_compare=why_compare,
+        SessionsOnly=type("SessionsOnly", (Exception,), {}),
+        default_balance=compare.default_balance,
+        compare=compared,
+    )
+    monkeypatch.setattr(explanations, "_compare", lambda: module)
+    metric = {"type": "system_metric", "id": "error_rate"}
+    release, back_at = from_spans(), ONSET + timedelta(hours=12)
+    back = {**marked("agent-1.8", ramp=None), "at": back_at}
+    newer = {**from_spans("agent-2.0"), "at": back_at}
+    for later in (back, newer):
+        explanation = WhyExplanation.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            request=explanations.request_for(metric, "Error rate", T0, END, "hour"),
+            result=explanations.plain(
+                {"change": _change(), "events": [release, later]}
+            ),
+        )
+        explanations.compare_candidates(str(explanation.pk))
+    whole, before_it = (ONSET, END), (ONSET, back_at)
+    assert calls == [(None, [whole]), (["agent-2.0"], [whole, before_it])]

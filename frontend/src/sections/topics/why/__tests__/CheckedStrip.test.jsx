@@ -52,6 +52,41 @@ describe("The Checked strip's not-connected chips", () => {
     expect(labels).toEqual(["Cause", "Not it"]);
   });
 
+  it("puts a change it found under Possible, a source it could not read under Not checked", () => {
+    const id = "model:openai/gpt-5:20261216T0100";
+    const sources = stripSources({
+      sources: [
+        { source: "traffic", state: "no_change", word: "No change" },
+        {
+          source: "tool",
+          state: "not_tested",
+          word: "Could not be read for this window",
+        },
+        {
+          source: "model",
+          state: "not_tested",
+          word: "gpt-4 → gpt-5, Dec 16, not checked",
+          event_id: id,
+        },
+      ],
+    });
+    // Its own words say no more that it was not looked at.
+    expect(sources[0]).toMatchObject({
+      lane: "model",
+      word: "gpt-4 → gpt-5, Dec 16",
+    });
+    renderStrip({ sources: sources.slice(0, 3) });
+    const labels = screen
+      .getAllByTestId("why-group-label")
+      .map((label) => label.textContent);
+    expect(labels).toEqual(["Possible", "Not checked"]);
+    expect(chipOf("model")).toHaveAccessibleName("Model & provider, Possible");
+    expect(chipOf("tool")).toHaveAccessibleName(/, Not checked$/);
+    // The next group has no word of its own, and starts after a rule.
+    const group = chipOf("traffic").closest("[role='listitem']").parentElement;
+    expect(group).toHaveStyle({ borderLeftWidth: "1px" });
+  });
+
   it("opens the lane's popover from the chip", () => {
     const onOpen = vi.fn();
     renderStrip({ onOpen });

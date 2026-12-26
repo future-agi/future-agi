@@ -402,6 +402,8 @@ def _backfill(config: TopicConfig) -> dict | None:
     return {
         "done": int(progress.get("done") or 0),
         "total": int(total) if total is not None else None,
+        # The scope holds more than the first sort reads.
+        "capped": int(total or 0) >= setup_preview.BACKFILL_MAX_UNITS,
         "started_at": progress.get("started_at"),
     }
 
@@ -446,6 +448,7 @@ def _config_item(
         "naming_language": config.naming_language,
         "reading_model": getattr(config, "reading_model", "") or "fast",
         "reading_mode": getattr(config, "reading_mode", "") or "model",
+        "agent_description": config.agent_description,
         "coverage": _coverage(project),
         "backfill": _backfill(config),
         "taxonomy_versions": _taxonomy_versions(config.project_id),
@@ -531,6 +534,10 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
             and str(getattr(scoped, "source", "") or "") == "simulator"
         ):
             return self._gm.bad_request("A voice project's Topics reads its calls.")
+        # The first save takes the project's unit (CONTRACT C2). It may be
+        # counted in ClickHouse, so it is read before the project is locked.
+        saved = TopicConfig._base_manager.filter(project_id=scoped.id, deleted=False)
+        unit = None if saved.exists() else setup_preview.default_unit(scoped)
         with transaction.atomic():
             # The project first, then its settings, as deleting a project
             # takes them; a project deleted meanwhile gets no settings.
@@ -579,9 +586,8 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                     "The unit can only change while Topics is off.",
                     code=UNIT_LOCKED,
                 )
-            if fresh and has_unit:
-                # The first save takes the project's unit (CONTRACT C2).
-                config.unit = setup_preview.default_unit(project)
+            if fresh and has_unit and unit:
+                config.unit = unit
             if "unit" in data and has_unit:
                 config.unit = data["unit"]
                 fields.add("unit")
@@ -603,6 +609,9 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                     resumed = _resumed_sorts(config, stored)
                 if resumed:
                     fields.add("backfill_progress")
+            if "agent_description" in data:
+                config.agent_description = data["agent_description"]
+                fields.add("backfill_progress")
             for key in SETTINGS:
                 if key in data and (key in SETTINGS[:5] or _has_field(key)):
                     setattr(config, key, data[key])

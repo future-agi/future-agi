@@ -83,10 +83,12 @@ def test_real_clickhouse_matches_observe_membership_cursor_and_resumption(monkey
             [(canonical, alias)],
         )
 
-        def insert(key, sid, when, *, project=pid, parent="", version=1, gone=0):
+        def insert(
+            key, sid, when, *, project=pid, parent="", version=1, gone=0, model=""
+        ):
             ch.execute(
                 "INSERT INTO spans (project_id,observation_type,service_name,start_time,end_time,"
-                "trace_id,id,parent_span_id,trace_session_id,_version,is_deleted) VALUES",
+                "trace_id,id,parent_span_id,trace_session_id,_version,is_deleted,model) VALUES",
                 [
                     (
                         project,
@@ -100,6 +102,7 @@ def test_real_clickhouse_matches_observe_membership_cursor_and_resumption(monkey
                         sid,
                         version,
                         gone,
+                        model,
                     )
                 ],
             )
@@ -142,3 +145,42 @@ def test_real_clickhouse_matches_observe_membership_cursor_and_resumption(monkey
         compare({first, canonical, latest})
         insert("resumed", resumed, END - timedelta(microseconds=1))
         compare({first, canonical, latest, resumed})
+
+        # Active in the window is not begun in it: the resumed session had a
+        # turn before, and so has the canonical one under its other id.
+        def execute_capped(sql, params, *, cap_ms=None):
+            assert cap_ms == picker.COUNT_MS
+            return execute(sql, params)
+
+        monkeypatch.setattr(rows, "_ch", execute_capped)
+
+        def started(*more):
+            return picker.count_started(str(pid), "sessions", [WINDOW, *more], START)
+
+        assert started() == 3
+        insert("older alias", alias, START - timedelta(days=40))
+        assert started() == 2
+        # So it is under filters, which take the list's own query: two sessions
+        # match, and one of them began in the window.
+        insert("matches", first, START, model="gpt-x")
+        insert("matches too", resumed, START, model="gpt-x")
+        model = {
+            "column_id": "model",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "gpt-x",
+            },
+        }
+        assert started(model) == 1
+        assert started() == 2
+
+
+def test_a_count_of_traces_is_the_lists_own(monkeypatch):
+    monkeypatch.setattr(
+        rows,
+        "count_population",
+        lambda *args: rows.Population(7, False, None, None, []),
+    )
+    assert picker.count_started("p", "traces", [WINDOW], START) == 7

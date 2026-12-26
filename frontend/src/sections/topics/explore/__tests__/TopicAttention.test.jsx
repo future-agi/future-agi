@@ -776,10 +776,53 @@ describe("Worth your attention on live Topics", () => {
       marker: null,
       measure: { value: 0.05, previous: 0.038, delta: 0.012 },
     };
-    renderCards({ measure: cost, ranked: [pricier, cancel, address] });
-    fireEvent.mouseOver(screen.getByText("↑ $0.012"));
+    const { container } = renderCards({
+      measure: cost,
+      ranked: [pricier, cancel, address],
+    });
+    const chip = screen.getByText("↑ $0.012");
+    // Grey, as is the line: nothing tests a cost.
+    expect(chip).toHaveStyle({ color: theme.palette.text.secondary });
+    const strokes = [...container.querySelectorAll("svg path")].map((path) =>
+      path.getAttribute("stroke"),
+    );
+    expect(strokes).not.toContain(theme.palette.error.main);
+    fireEvent.mouseOver(chip);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /^Up \$0\.012 from /,
+      /^Up \$0\.012 from .*\. Not tested, so it may be chance$/,
+    );
+  });
+
+  it("draws a card's rise of a cost in grey", () => {
+    const pricier = {
+      ...refund,
+      id: "code",
+      name: "Code writing",
+      hero: false,
+      chip: "worth_a_look",
+      action: { id: "open_topic", label: "Open topic" },
+      measure: { value: 0.15, previous: 0.1, delta: 0.05, q: null },
+      cardValue: { now: 0.15, before: 0.1, unit: "usd", delta: 0.05 },
+      daily: days([0.1, 0.1, 0.11, 0.1, 0.12, 0.15, 0.16]),
+      goal: null,
+      marker: null,
+    };
+    renderCards({
+      measure: {
+        id: "cost_per_session",
+        label: "Cost per session",
+        unit: "usd",
+        higher_is_better: false,
+      },
+      ranked: [refund, pricier],
+    });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Code writing",
+    });
+    const line = within(card).getByTestId("card-drop-line");
+    expect(line.querySelector("path")).toHaveAttribute(
+      "stroke",
+      theme.palette.text.secondary,
     );
   });
 
@@ -946,6 +989,19 @@ describe("Worth your attention on live Topics", () => {
     expect(vi.mocked(copyToClipboard).mock.calls[0][0]).toContain(
       "900 runs asked for “Change delivery address”",
     );
+  });
+
+  it("counts a new topic over the page's period where that is a long one", () => {
+    const month = { ...cancel, sessions: 7400, periodDays: 30 };
+    renderCards({ ranked: [refund, month, address] });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Cancel subscription",
+    });
+    expect(within(card).getByText("7,400")).toBeInTheDocument();
+    expect(
+      within(card).getByText("sessions in this period"),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText(/sessions on |so far today/)).toBeNull();
   });
 
   it("leads a new topic's card with its last whole day, not today", () => {

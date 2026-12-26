@@ -36,9 +36,17 @@ import {
 } from "../../api/configApi";
 import OutcomeBar, { OutcomeLegend } from "../../OutcomeBars";
 import { compactCount } from "../liveModel";
-import { CountBars, DailyBars, InfoTip, StepHeading } from "./customizeParts";
+import {
+  AgentDescription,
+  CountBars,
+  DailyBars,
+  InfoTip,
+  StepHeading,
+} from "./customizeParts";
+import { describedBody } from "./settingsModel";
 import {
   PREVIEW_PATIENCE_MS,
+  previewJudged,
   setupFound,
   setupWeek,
   topicCount,
@@ -81,12 +89,26 @@ const HOW_EXAMPLE = {
 const NOT_BILLED =
   "This deployment does not bill credits. Your model provider bills the reads.";
 
+// What the free preview leaves out: it groups by shared words, without a
+// model, so nothing in it says how a session ended.
+function NotJudged({ units }) {
+  return (
+    <Typography variant="s1" color="text.secondary">
+      {`A free preview: it groups ${units.many} by the words they share. How each one ended is not judged here. AI-assisted reading names the topics and judges that.`}
+    </Typography>
+  );
+}
+NotJudged.propTypes = { units: PropTypes.object.isRequired };
+
 // The preview of the first screen: the sample's topics as outcome bars,
-// with the first thing Topics would flag called out.
+// with the first thing Topics would flag called out. One read without a
+// model has no outcomes to colour or flag: plain bars with their counts.
 function FirstScreen({ preview, units }) {
   const found = setupFound(preview);
   const max = Math.max(1, ...found.map((t) => t.sessions));
-  const finding = preview?.first_finding;
+  const judged = previewJudged(preview);
+  const finding = judged ? preview?.first_finding : null;
+  const colour = judged ? ", colour is how they ended" : "";
   return (
     <Box sx={{ ...panelSx, p: 2 }}>
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 1.5 }}>
@@ -94,7 +116,7 @@ function FirstScreen({ preview, units }) {
           Preview: What users want
         </Typography>
         <InfoTip
-          title={`From a sample of ${formatCount(preview?.sampled ?? SAMPLE)} ${units.many}. Length is ${units.many}, colour is how they ended. Turned on, Topics counts every ${units.one}, not a sample.`}
+          title={`From a sample of ${formatCount(preview?.sampled ?? SAMPLE)} ${units.many}. Length is ${units.many}${colour}. Turned on, Topics counts every ${units.one}, not a sample.`}
         />
         <Box sx={{ flex: 1 }} />
         <OutcomeLegend topics={found} soft live />
@@ -111,6 +133,11 @@ function FirstScreen({ preview, units }) {
             {finding.text}
           </Typography>
         </Stack>
+      )}
+      {!judged && (
+        <Box sx={{ mb: 1.5 }}>
+          <NotJudged units={units} />
+        </Box>
       )}
       <Stack gap={1}>
         {found.map((topic) => (
@@ -133,7 +160,9 @@ function FirstScreen({ preview, units }) {
               sx={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}
             >
               {topic.outcomes
-                ? formatPercent(topic.outcomes.resolved / (topic.sessions || 1))
+                ? formatPercent(
+                    (topic.outcomes.resolved ?? 0) / (topic.sessions || 1),
+                  )
                 : formatCount(topic.sessions)}
             </Typography>
           </Box>
@@ -155,7 +184,10 @@ function HowCards({ preview, units }) {
   const example = sampled.length === 0;
   const found = example ? HOW_EXAMPLE.topics : sampled;
   const top = found[0]?.name;
-  const max = Math.max(1, ...found.slice(0, 3).map((t) => t.sessions));
+  // How a session ends is drawn from the sample only when it was judged.
+  const endings = example || !previewJudged(preview);
+  const ended = (endings ? HOW_EXAMPLE.topics : found).slice(0, 3);
+  const max = Math.max(1, ...ended.map((t) => t.sessions));
   const cards = [
     {
       title: `Reads every ${units.one}`,
@@ -174,7 +206,7 @@ function HowCards({ preview, units }) {
     },
     {
       title: "Groups them into topics",
-      help: `Lines that mean the same thing become one topic. New ${units.many} are sorted in within about 10 minutes.`,
+      help: `Lines that mean the same thing become one topic. New ${units.many} are sorted in within about 15 minutes.`,
       body: (
         <Stack direction="row" flexWrap="wrap" gap={0.75}>
           {found.slice(0, 5).map((t) => (
@@ -191,14 +223,15 @@ function HowCards({ preview, units }) {
     {
       title: "Shows how each ends",
       help: "One bar per topic: length is how many, colour is how it ended.",
+      example: endings,
       // An example's bars carry no counts to point at.
       body: (
         <Stack
           gap={0.75}
-          aria-hidden={example || undefined}
-          sx={example ? { pointerEvents: "none" } : undefined}
+          aria-hidden={endings || undefined}
+          sx={endings ? { pointerEvents: "none" } : undefined}
         >
-          {found.slice(0, 3).map((t) => (
+          {ended.map((t) => (
             <OutcomeBar key={t.name} topic={t} max={max} soft units={units} />
           ))}
         </Stack>
@@ -220,7 +253,7 @@ function HowCards({ preview, units }) {
             <Typography variant="m3" sx={{ fontWeight: 600 }}>
               {c.title}
             </Typography>
-            {example && (
+            {(c.example ?? example) && (
               <Typography variant="s3" color="text.secondary">
                 Example
               </Typography>
@@ -280,6 +313,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   // turned off and on again was AI-assisted); a new one starts on Basic.
   const savedMode = config.reading_mode;
   const [mode, setMode] = useState(savedMode === "model" ? "model" : "basic");
+  const [about, setAbout] = useState(config.agent_description ?? "");
   const [consent, setConsent] = useState(false);
   // Consent is asked once, when AI-assisted is newly picked.
   const needsConsent = mode === "model" && savedMode !== "model";
@@ -389,6 +423,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
       const saved = await save.mutateAsync({
         project_id: projectId,
         reading_mode: readingMode,
+        ...describedBody(config, about, readingMode === "basic"),
       });
       if (saved?.reading_mode && saved.reading_mode !== readingMode)
         throw new Error("Reading mode was not confirmed. Refresh and retry.");
@@ -473,7 +508,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             {notBilled && (
               <Stack direction="row" alignItems="center" gap={0.5}>
                 <Typography variant="s1" color="text.secondary">
-                  No credits on this deployment
+                  Not billed on this deployment
                 </Typography>
                 <InfoTip title={NOT_BILLED} />
               </Stack>
@@ -651,6 +686,11 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 <Box sx={{ flex: 1 }} />
                 <OutcomeLegend topics={found} soft live />
               </Stack>
+              {!previewJudged(data) && (
+                <Box sx={{ mb: 1 }}>
+                  <NotJudged units={units} />
+                </Box>
+              )}
               <Stack gap={0.75}>
                 {found.map((topic) => (
                   <Box
@@ -729,6 +769,13 @@ export default function SetupTopics({ projectId, config, canWrite }) {
               label="AI-assisted"
             />
           </RadioGroup>
+          {mode === "model" && (
+            <AgentDescription
+              value={about}
+              onChange={setAbout}
+              one={units.one}
+            />
+          )}
           {needsConsent && (
             <FormControlLabel
               control={
@@ -742,7 +789,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             />
           )}
           <Typography variant="s1" color="text.secondary">
-            {`Sorts the last 30 days of ${unit}, then each new one about 10 minutes after it ends.`}
+            {`Sorts the last 30 days of ${unit}, then each new one within about 15 minutes after it ends.`}
           </Typography>
           {found.length > 0 && (
             <CountBars

@@ -1175,23 +1175,30 @@ export default function NewReport({
       </Section>
 
       <Section variant="panel">
+        {/* On a phone the button goes under the text, not out of the card. */}
         <Stack
           direction="row"
           alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
           spacing={1.5}
+          data-testid="report-preview-row"
           sx={{ mb: previewState.status === "idle" ? 0 : 2 }}
         >
           <Typography variant="subtitle2" sx={{ pl: 0.5 }}>
             Preview
           </Typography>
-          <Typography variant="caption" color="text.secondary">
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ flex: "1 1 180px", minWidth: 0 }}
+          >
             Optional · see what the report reads from {PREVIEW_EXAMPLES} real{" "}
             {UNITS[draft.unit].plural} before spending a full run
             <Box component="span" sx={{ display: "block" }}>
               <ActionCreditNote query={previewCredits} label="Preview" />
             </Box>
           </Typography>
-          <Box sx={{ flex: 1 }} />
           {previewState.status === "busy" ? (
             <BusyLine
               label={`Reading ${PREVIEW_EXAMPLES} examples…`}
@@ -1218,6 +1225,7 @@ export default function NewReport({
                 attributeProblem ||
                 actionCreditsBlocked(previewCredits)
               }
+              sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
               {previewState.status === "done" && !previewStale
                 ? `Try ${PREVIEW_EXAMPLES} others`
@@ -1279,8 +1287,16 @@ export default function NewReport({
           mb: 2,
         }}
       >
-        <Stack direction="row" alignItems="center" spacing={2}>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+          columnGap={2}
+          rowGap={1}
+          data-testid="report-run-row"
+        >
+          <Box sx={{ flex: "1 1 200px", minWidth: 0 }}>
             {starting.state.status === "busy" ? (
               <BusyLine
                 label={startPhase || "Starting…"}

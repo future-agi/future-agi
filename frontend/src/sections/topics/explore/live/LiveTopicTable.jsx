@@ -10,6 +10,7 @@ import {
   TableHead,
   TableRow,
   TableSortLabel,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
@@ -25,9 +26,9 @@ import {
 import OutcomeBar from "../OutcomeBars";
 import TopicRowMenu, { ROW_MENU_CLASS } from "../TopicRowMenu";
 import TopicTrend from "../TopicTrend";
-import { Delta, TopicChip } from "../TopicAttention";
-import { deltaText, metric } from "../exploreModel";
-import { chipTip, shownChips, strongChange, worsened } from "./liveModel";
+import { Delta, QuietChange, TopicChip } from "../TopicAttention";
+import { metric } from "../exploreModel";
+import { chipTip, shownChange, shownChips, worsened } from "./liveModel";
 import { silentChipTip } from "../topic/topicPageModel";
 
 // Live Topics' Table view, as the design draws it: Topic (with its chips),
@@ -86,6 +87,99 @@ function tableSortLabel(label, key, direction) {
   return `${label}, ${direction === "asc" ? "lowest" : "highest"} first`;
 }
 
+/**
+ * The sessions in none of the listed topics (`otherRow`), after them: the
+ * same numbers, with nothing to open and nothing called out.
+ */
+function OtherTableRow({ row, max, model, tip, feel }) {
+  const { measure } = model;
+  const delta = row.measure?.delta;
+  const quiet = { ...right, color: "text.secondary" };
+  return (
+    <TableRow data-testid="other-table-row" sx={{ height: ROW_HEIGHT.default }}>
+      <TableCell>
+        <Tooltip title={tip} arrow describeChild placement="top-start">
+          <Typography component="span" variant="s1" color="text.secondary">
+            {row.name}
+          </Typography>
+        </Tooltip>
+      </TableCell>
+      <TableCell sx={quiet}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="flex-end"
+          gap={1}
+        >
+          <Box sx={{ width: 120, display: "flex" }}>
+            {(row.outcomes || (feel && row.feelings)) && (
+              <OutcomeBar
+                topic={row}
+                max={max}
+                soft
+                muted
+                dense
+                labels={model.outcome_labels}
+                feel={feel}
+              />
+            )}
+          </Box>
+          <span>{formatCount(row.sessions)}</span>
+        </Stack>
+      </TableCell>
+      <TableCell sx={quiet}>{formatPercent(row.share)}</TableCell>
+      <TableCell sx={quiet}>
+        {metric(row.measure?.value, measure.unit)}
+      </TableCell>
+      <TableCell sx={quiet}>
+        {Number.isFinite(delta) && Math.abs(delta) > 1e-8 ? (
+          <QuietChange reading={row.measure} unit={measure.unit} />
+        ) : (
+          "–"
+        )}
+      </TableCell>
+      <TableCell sx={quiet}>
+        {Number.isFinite(row.users) ? formatCount(row.users) : "–"}
+      </TableCell>
+      <TableCell sx={quiet}>{metric(cell(row, "cost"), "usd")}</TableCell>
+      <TableCell />
+      <TableCell sx={{ width: 40, p: 0 }} />
+    </TableRow>
+  );
+}
+OtherTableRow.propTypes = {
+  row: PropTypes.object.isRequired,
+  max: PropTypes.number.isRequired,
+  model: PropTypes.object.isRequired,
+  tip: PropTypes.string.isRequired,
+  feel: PropTypes.bool,
+};
+
+/** The sessions that have nothing to sort ({sessions, share}), counted. */
+function NothingToSortTableRow({ name, tip, counted, testId }) {
+  const quiet = { ...right, color: "text.secondary" };
+  return (
+    <TableRow data-testid={testId} sx={{ height: ROW_HEIGHT.default }}>
+      <TableCell>
+        <Tooltip title={tip ?? ""} arrow describeChild placement="top-start">
+          <Typography component="span" variant="s1" color="text.secondary">
+            {name}
+          </Typography>
+        </Tooltip>
+      </TableCell>
+      <TableCell sx={quiet}>{formatCount(counted.sessions)}</TableCell>
+      <TableCell sx={quiet}>{formatPercent(counted.share)}</TableCell>
+      <TableCell colSpan={6} />
+    </TableRow>
+  );
+}
+NothingToSortTableRow.propTypes = {
+  name: PropTypes.string.isRequired,
+  tip: PropTypes.string,
+  counted: PropTypes.object.isRequired,
+  testId: PropTypes.string.isRequired,
+};
+
 export default function LiveTopicTable({
   model,
   topics,
@@ -94,7 +188,10 @@ export default function LiveTopicTable({
   handoffs,
   askDenied,
   limit,
+  other = null,
+  otherNote = "",
   noProblem = null,
+  noFeeling = null,
   sort: heldSort,
   onSort,
   feel = false,
@@ -106,7 +203,11 @@ export default function LiveTopicTable({
   const sort = onSort ? heldSort ?? UNSORTED : ownSort;
   const { measure } = model;
   const units = model.unit_label?.many || "sessions";
-  const max = Math.max(1, ...topics.map((t) => t.sessions || 0));
+  const max = Math.max(
+    1,
+    other?.sessions || 0,
+    ...topics.map((t) => t.sessions || 0),
+  );
   const rows = sortRows(topics, sort.key, sort.direction).slice(0, limit);
   const columns = [
     { key: "name", label: "Topic" },
@@ -189,8 +290,8 @@ export default function LiveTopicTable({
         </TableHead>
         <TableBody>
           {rows.map((topic) => {
-            const strong = strongChange(topic.measure, measure.unit);
-            const chips = shownChips(topic.chips, strong ? ["got_worse"] : []);
+            const changed = shownChange(topic.measure, measure.unit);
+            const chips = shownChips(topic.chips, changed ? ["got_worse"] : []);
             const delta = topic.measure?.delta;
             const open = () => navigate(topicPath(topic));
             return (
@@ -271,7 +372,7 @@ export default function LiveTopicTable({
                   {metric(topic.measure?.value, measure.unit)}
                 </TableCell>
                 <TableCell sx={right}>
-                  {strong ? (
+                  {changed ? (
                     <Delta
                       reading={topic.measure}
                       measure={measure}
@@ -280,13 +381,7 @@ export default function LiveTopicTable({
                       {...whyOf(topic)}
                     />
                   ) : Number.isFinite(delta) && Math.abs(delta) > 1e-8 ? (
-                    <Typography
-                      component="span"
-                      variant="s1"
-                      color="text.secondary"
-                    >
-                      {deltaText(delta, measure.unit)}
-                    </Typography>
+                    <QuietChange reading={topic.measure} unit={measure.unit} />
                   ) : (topic.chips ?? []).includes("new") &&
                     topic.measure?.previous == null ? (
                     // Nothing before it to compare with.
@@ -345,26 +440,32 @@ export default function LiveTopicTable({
               </TableRow>
             );
           })}
-          {/* Where it falls short: the sessions with no problem, so the
-              rows add up to every session, as the bars' last row does. */}
+          {/* The sessions in none of the topics, then those with no problem
+              (where it falls short) or no feeling shown (how users feel), so
+              the rows add up to every session, as the bars' last rows do. */}
+          {other && (
+            <OtherTableRow
+              row={other}
+              max={max}
+              model={model}
+              tip={otherNote}
+              feel={feel}
+            />
+          )}
           {noProblem?.sessions > 0 && (
-            <TableRow
-              data-testid="no-problem-table-row"
-              sx={{ height: ROW_HEIGHT.default }}
-            >
-              <TableCell>
-                <Typography variant="s1" color="text.secondary">
-                  No problem found
-                </Typography>
-              </TableCell>
-              <TableCell sx={{ ...right, color: "text.secondary" }}>
-                {formatCount(noProblem.sessions)}
-              </TableCell>
-              <TableCell sx={{ ...right, color: "text.secondary" }}>
-                {formatPercent(noProblem.share)}
-              </TableCell>
-              <TableCell colSpan={6} />
-            </TableRow>
+            <NothingToSortTableRow
+              testId="no-problem-table-row"
+              name="No problem found"
+              counted={noProblem}
+            />
+          )}
+          {noFeeling && (
+            <NothingToSortTableRow
+              testId="no-feeling-table-row"
+              name={noFeeling.name}
+              tip={noFeeling.tip}
+              counted={noFeeling}
+            />
           )}
         </TableBody>
       </Table>
@@ -379,8 +480,13 @@ LiveTopicTable.propTypes = {
   handoffs: PropTypes.object.isRequired,
   askDenied: PropTypes.bool,
   limit: PropTypes.number.isRequired,
+  // The sessions in none of the topics (otherRow), and what they are.
+  other: PropTypes.object,
+  otherNote: PropTypes.string,
   // Where it falls short: {sessions, share} that went fine.
   noProblem: PropTypes.object,
+  // How users feel: those whose user showed no feeling (noFeelingRow).
+  noFeeling: PropTypes.object,
   // The header sort {key, direction, label} when the page holds it, and
   // where a header click sends the next one.
   sort: PropTypes.object,

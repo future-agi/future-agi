@@ -16,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 
+from tracer.services.topics import freshness
+from tracer.services.topics.explore import data_stamp
 from tracer.services.topics.explore.trends import (
     BRIDGE,
     DAYS,
@@ -39,6 +41,7 @@ from tracer.services.topics.explore.trends import (
     topic_config,
     topic_index,
     unit_of,
+    units_from,
 )
 
 logger = structlog.get_logger(__name__)
@@ -488,6 +491,7 @@ def _kept_for_topics(topic_id, body: dict, read: Callable[[], dict]) -> dict:
     except Exception:  # noqa: BLE001 - without the cache the figures are read
         kept = None
     if isinstance(kept, dict):
+        freshness.note_within(PROJECT_KEPT_S)
         return kept
     found = read()
     try:
@@ -513,13 +517,16 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
     options = eval_options(project)
     end = as_utc(window[1])
     days = series_days(window)
-    # The project's scope, as the kept figures are named.
+    # The project's scope, as the kept figures are named (``_kept_for_topics``:
+    # a topic page's alone are): with what they rest on, or a topic would be
+    # set against the project as it was before its last batch.
     scope = {
         "project": str(project.id),
         "unit": unit,
         "window": [str(window[0]), str(window[1])],
         "units": _units_digest(unit_ids),
         "options": [[o["id"], o["output"]] for o in options],
+        "stamp": data_stamp(project, rl) if topic_id else None,
     }
     scored = _kept_for_topics(
         topic_id,
@@ -580,8 +587,11 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
         per_topic = {
             tid: row for tid, row in per_topic.items() if tid == (only or str(topic_id))
         }
+    # The days before the window are drawn too: the filters' units of those.
+    first = day_start(days[0])
+    drawn, _ = units_from(project, unit, params, unit_ids, window, first)
     series = _live_series(
-        store, project, rl, days, end, unit_ids, index, option, topic_ids=narrowed
+        store, project, rl, days, end, drawn, index, option, topic_ids=narrowed
     )
     changed = eval_changed_for(project, day_start(days[0]), end, eval_id)
     return shape_evals(

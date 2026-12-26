@@ -364,6 +364,35 @@ def test_an_undo_landing_mid_pass_puts_every_session_back(
     _nothing_sorting(project)
 
 
+def test_a_session_removed_during_a_pass_is_not_sorted_again(
+    auth_client, coding, resorts, monkeypatch
+):
+    """The pass sorts the sessions it loaded when it began: one deleted since
+    gets no place, and no topic counts it."""
+    from tracer.services.topics import store
+
+    project = coding.project
+    lens_facts = resort._lens_facts
+
+    def removed_meanwhile(*args):
+        loaded = lens_facts(*args)
+        store.tombstone_units(str(project.id), ["flaky-1", "snap-0"])
+        return loaded
+
+    monkeypatch.setattr(resort, "_lens_facts", removed_meanwhile)
+
+    _add(auth_client, project, resorts, "Said tests pass", ["flaky-0"])
+
+    placed = _where(project)
+    assert "flaky-0" in placed
+    assert not {"flaky-1", "snap-0"} & set(placed)
+    held = Counter(topic_id for topic_id, *_ in placed.values() if topic_id)
+    counted = TopicCentroid.objects.filter(project=project, member_count__gt=0)
+    assert counted.exists()
+    for row in counted:
+        assert row.member_count == held[str(row.topic_id)]
+
+
 def test_the_note_names_at_most_max_noted_sessions(monkeypatch):
     """Topic rows are read whole, so the note stays small."""
     from tracer.services.topics import store

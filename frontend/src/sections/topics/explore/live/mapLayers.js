@@ -20,11 +20,27 @@ export const WEEK = 7;
 const MOVE_CORE = 0.8;
 const MOVE_HALO = 1.5;
 
-/** The days a window covers, as people read them: "Nov 25 – Dec 1". */
-export function windowLabel(days, start, length) {
-  const last = days[Math.min(days.length - 1, start + length - 1)];
-  return `${formatDay(days[start])} – ${formatDay(last)}`;
+const DAY_MS = 86400000;
+/**
+ * The first and last date a run of the map's days touches ("Nov 25", "Dec
+ * 1"). Its days are 24 hours from `startsAt`, so a week that ends today at
+ * noon starts a week ago at noon and touches eight dates, today with them.
+ * Without `startsAt` each day is its own date.
+ */
+export function windowDates(days, start, length, startsAt = null) {
+  const last = Math.min(days.length - 1, start + length - 1);
+  const first = Date.parse(startsAt);
+  if (!Number.isFinite(first))
+    return [formatDay(days[start]), formatDay(days[last])];
+  return [
+    formatDay(first + start * DAY_MS),
+    formatDay(first + (last + 1) * DAY_MS - 1),
+  ];
 }
+
+/** The days a window covers, as people read them: "Nov 25 – Dec 1". */
+export const windowLabel = (days, start, length, startsAt = null) =>
+  windowDates(days, start, length, startsAt).join(" – ");
 
 /** Where Play goes next: the week one day on, or null at the end. */
 export function nextWindow(start, dayCount) {
@@ -32,15 +48,16 @@ export function nextWindow(start, dayCount) {
 }
 
 /**
- * With Compare on, a group that grew by half or more says so, and Other
- * how much it shrank as suggestions were split out of it.
+ * With Compare on, a group that grew says so, and Other how much it shrank
+ * as suggestions were split out of it. The server says which grew
+ * (`flags.grew`), by the rule of the Topics list's Grew chip: against the
+ * others, and its own count up. The badge writes that own change.
  */
 export function compareBadge(topic) {
-  const { size, prevSize } = topic;
-  if (topic.flags?.new || !Number.isFinite(size) || !(prevSize > 0))
-    return null;
+  const { size, prevSize, flags } = topic;
+  if (flags?.new || !Number.isFinite(size) || !(prevSize > 0)) return null;
   const change = (size - prevSize) / prevSize;
-  if (topic.kind !== "other" && change >= 0.5)
+  if (topic.kind !== "other" && flags?.grew && change > 0)
     return { text: `Grew +${Math.round(change * 100)}%`, up: true };
   if (topic.kind === "other" && change <= -0.1)
     return { text: `−${Math.round(-change * 100)}%`, up: false };
@@ -110,6 +127,43 @@ export function lobeRings(group) {
     else rings.push({ lobe, x, y, r, dots: dots.length });
   }
   return rings;
+}
+
+// A flight to a group holds this share of its dots, and this much round them
+// at zoom 1.
+const FLIGHT_HOLDS = 0.75;
+const FLIGHT_PAD = 8;
+
+/**
+ * Where Show me, a label, the list and Tab fly to: the middle of the group's
+ * dots on screen (of its failing part's, for one), and the radius that holds
+ * three in four of them, with the `share` of the view to give it. Not the
+ * halo: it is drawn between 11 and 74 pixels at any zoom, so a flight that
+ * framed it left a wide group's dots off the screen, and went closer with
+ * every click. A part spread through its group is seen with the whole group.
+ */
+export function flightTarget(group, lobeId, zoom = 1) {
+  const ring = group.rings?.find((r) => r.lobe.id === lobeId);
+  const part = ring && group.points.filter((p) => p.lobeId === lobeId);
+  const [dots, more] =
+    ring && !ring.scattered ? [part] : [part || group.points, group.points];
+  const middle = (axis) => {
+    const at = dots.map((p) => p[axis]).sort((a, b) => a - b);
+    return at[Math.floor(at.length / 2)];
+  };
+  const x = middle("x");
+  const y = middle("y");
+  const reach = (points) => {
+    const gaps = points.map((p) => Math.hypot(p.x - x, p.y - y));
+    gaps.sort((a, b) => a - b);
+    return gaps[Math.ceil(FLIGHT_HOLDS * gaps.length) - 1];
+  };
+  return {
+    x,
+    y,
+    radius: Math.max(reach(dots), reach(more ?? dots)) + FLIGHT_PAD * zoom,
+    share: more ? 0.42 : 0.3,
+  };
 }
 
 /**

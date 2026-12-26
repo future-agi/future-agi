@@ -16,7 +16,7 @@ lane) is compared the same way by the release a session ran
 group is the topic's sessions on that release, its without group those on
 any other release, balanced on the model.
 
-One grouped read returns a cell per UTC day, value of the change's lane and
+One grouped read returns a cell per UTC hour, value of the change's lane and
 value of the other lane, holding the sessions and their measure's sum and
 sum of squares. Every session is one item, so the cells have the shape
 ``compare`` reads traces into, and the gap, its range, the p-value, the
@@ -30,8 +30,9 @@ a percentile is not a mean of its sessions, so it is not.
 
 from __future__ import annotations
 
-from datetime import UTC
-from typing import Any
+import math
+from datetime import UTC, datetime
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from django.db.models import (
@@ -46,13 +47,14 @@ from django.db.models import (
     When,
 )
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, TruncDay
+from django.db.models.functions import Cast, TruncDay, TruncHour
 
 from model_hub.models.run_prompt import PromptVersion
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.v2.query_builders import why_compare
 from tracer.services.topics import measures
-from tracer.services.why import compare, topic_series
+from tracer.services.why import compare, explain, topic_series
+from tracer.services.why.collectors import model as model_lane
 from tracer.services.why.lanes import utc
 from tracer.utils.skill_files_read import reserved_value_key, stored_attribute_value
 
@@ -158,27 +160,62 @@ def release_values(event: dict) -> set[str]:
     return {name} if name else set()
 
 
-def side_of(level, got: set, other: set | None) -> bool | None:
+def values_of(event: dict) -> set[str]:
+    """What names a change of the prompt, model or agent lane: a prompt
+    version's id, a model with and without its provider, a release's name."""
+    if event["kind"] == AGENT:
+        return release_values(event)
+    ref = str(event.get("ref") or "")
+    return model_values(ref) if event["kind"] == MODEL else {ref}
+
+
+def ran_before(project, metric, event: dict, start) -> set[str]:
+    """The values of a model or a release change's lane that the topic's
+    sessions held from ``start`` until the change landed."""
+    rows = (
+        topic_series._facts(project, metric, start, utc(event["at"]))
+        .annotate(level=KeyTextTransform(KEYS[event["kind"]], "attrs"))
+        .values_list("level", flat=True)
+        .order_by()
+        .distinct()
+    )
+    return {str(level) for level in rows if level}
+
+
+def later_values(project, kind: str, changes: list[dict]) -> set[str]:
+    """The values a session holds when it ran one of ``changes``, changes of
+    the lane ``kind`` that came after the one compared."""
+    if kind == PROMPT and changes:
+        first, *rest = (str(event["ref"]) for event in changes)
+        named = prompt_values(project, first, rest)
+        return named[0] | named[1] if named else set()
+    return {value for event in changes for value in values_of(event)}
+
+
+def side_of(level, got: set, other: set | None, later=frozenset()) -> bool | None:
     """True for the with group, False for the without group, None for
-    neither: no value recorded, or (for a prompt) a version of another
-    template. With ``other`` None every other value is the without group."""
+    neither: no value recorded, one first seen after the change (``later``),
+    or (for a prompt) a version of another template. With ``other`` None
+    every other value is the without group."""
     if level is None or str(level) == "":
         return None
     if str(level) in got:
         return True
+    if str(level) in later:
+        return None
     if other is None or str(level) in other:
         return False
     return None
 
 
-def side_case(got: set, other: set | None):
+def side_case(got: set, other: set | None, later=frozenset()):
     """An expression over an annotated ``level``: 1 for a session that ran
-    the change, 0 for one that ran another value of its lane (any other,
-    when ``other`` is None), NULL for neither."""
+    the change, 0 for one that ran another value of its lane (any other but
+    ``later``, when ``other`` is None), NULL for neither."""
     without = (
         Q(level__in=sorted(other))
         if other is not None
-        else Q(level__isnull=False) & ~Q(level="")
+        else Q(level__isnull=False) & ~Q(level__in=["", *sorted(later)])
     )
     return Case(
         When(level__in=sorted(got), then=Value(1)),
@@ -194,7 +231,9 @@ MAX_ELSEWHERE = 3
 MIN_ELSEWHERE = 20
 
 
-def elsewhere(project, metric, start, end, kind, got, other) -> list[dict]:
+def elsewhere(
+    project, metric, start, end, kind, got, other, later=frozenset()
+) -> list[dict]:
     """The other topics of the lens whose sessions in ``[start, end)`` ran
     the change, each ``{topic_id, name, with, without, n_with, n, gap,
     change}``: the measure in points with the change and without it, the
@@ -223,7 +262,7 @@ def elsewhere(project, metric, start, end, kind, got, other) -> list[dict]:
         )
         .exclude(topic_id__in=own)
         .annotate(level=KeyTextTransform(KEYS[kind], "fact__attrs"))
-        .annotate(side=side_case(got, other))
+        .annotate(side=side_case(got, other, later))
         .filter(side__isnull=False)
         .values("topic_id", "topic__name", "side")
         .annotate(**measures.aggregates(metric["id"], "fact__"))
@@ -264,19 +303,25 @@ def elsewhere(project, metric, start, end, kind, got, other) -> list[dict]:
     return found[:MAX_ELSEWHERE]
 
 
-def _cells(project, metric, start, end, kind, got, other) -> list[dict]:
-    """The topic's sessions with a reading, by UTC day, value of the change's
-    lane and value of the other lane, as ``compare.summarise`` reads cells."""
+def _cells(
+    project, metric, start, end, kind, got, other, later=frozenset(), ran=None
+) -> list[dict]:
+    """The topic's sessions with a reading, by UTC hour, value of the change's
+    lane and value of the other lane, as ``compare.summarise`` reads cells.
+    ``ran`` holds the models that tell the change's own lane ran, for a model
+    that took another's place: the two and what came after them, as any other
+    may be another agent's. Without it every value compared and every
+    ``later`` one tells."""
     peer_column = why_compare.dimension_column(other_lane(kind))
     rows = (
         topic_series._facts(project, metric, start, end)
         .annotate(
-            day=TruncDay("started_at", tzinfo=UTC),
+            hour=TruncHour("started_at", tzinfo=UTC),
             level=KeyTextTransform(KEYS[kind], "attrs"),
             peer=KeyTextTransform(KEYS[other_lane(kind)], "attrs"),
             reading=_reading(metric),
         )
-        .values("day", "level", "peer")
+        .values("hour", "level", "peer")
         .annotate(
             sessions=Count("reading"),
             total=Sum("reading"),
@@ -291,12 +336,18 @@ def _cells(project, metric, start, end, kind, got, other) -> list[dict]:
         n = int(row["sessions"] or 0)
         if not n:
             continue
-        had = side_of(row["level"], got, other)
+        level = str(row["level"] or "")
+        had = side_of(level, got, other, later)
         total = float(row["total"] or 0.0) * scale
+        hour = utc(row["hour"])
+        by_hour = ([int(hour.timestamp())], [n])
+        own = level in ran if ran else had is not None or level in later
         cells.append(
             {
                 **dict.fromkeys(compare.SUMS, 0.0),
-                "day": utc(row["day"]),
+                "day": hour.replace(hour=0),
+                "item_hours": by_hour,
+                "own_hours": by_hour if own else None,
                 "had": bool(had),
                 "member": had is not None,
                 peer_column: row["peer"] or NOT_SET,
@@ -311,7 +362,9 @@ def _cells(project, metric, start, end, kind, got, other) -> list[dict]:
     return cells
 
 
-def also_moved(project, metric, start, end, kind, got, other, days) -> list[dict]:
+def also_moved(
+    project, metric, start, end, kind, got, other, days, later=frozenset()
+) -> list[dict]:
     """The other numbers of the same two groups on the UTC ``days`` (their
     midnights), each side's value: three rates in points and the cost per
     session. The measure compared is left out."""
@@ -334,7 +387,7 @@ def also_moved(project, metric, start, end, kind, got, other, days) -> list[dict
     )
     sums: dict[bool, dict[str, float]] = {True: {}, False: {}}
     for row in rows:
-        had = side_of(row["level"], got, other)
+        had = side_of(row["level"], got, other, later)
         if had is None:
             continue
         for name, value in row.items():
@@ -447,7 +500,7 @@ def split_by(project, metric, before, after, key) -> dict | None:
         return None
     at = before[1]
     rows = (
-        topic_series._facts(project, metric, before[0], after[1])
+        topic_series._two_sides(project, metric, before, after)
         .annotate(
             level=KeyTextTransform(key, "attrs"),
             side=Case(
@@ -516,7 +569,7 @@ def cost_factors(project, metric, before, after) -> dict | None:
 
     at = before[1]
     rows = (
-        topic_series._facts(project, metric, before[0], after[1])
+        topic_series._two_sides(project, metric, before, after)
         .annotate(
             cost=measures._json_number("cost_usd", "metrics"),
             tokens=measures._json_number("tokens", "metrics"),
@@ -592,18 +645,291 @@ def auto_split(project, metric, before, after, skip=frozenset()) -> dict:
     }
 
 
-def compare_change(project, metric, start, end, event, peers=None) -> dict | None:
+class Ran(NamedTuple):
+    """A change to a prompt, a model or a release, as a topic's sessions keep
+    it: ``got``, the values of its lane a session holds when it ran it, and
+    ``line``, what it is one version of (a prompt's template), whose other
+    versions are the ``peers`` (None: every other value of its lane).
+    ``took`` holds the values of the model it took the place of, and ``back``
+    says it went back to a model used before."""
+
+    id: str
+    kind: str
+    at: datetime
+    got: set[str]
+    line: str = ""
+    peers: set[str] | None = None
+    took: frozenset[str] = frozenset()
+    back: bool = False
+
+
+def shares(project, metric, sides, changes) -> dict[str, dict]:
+    """``{event id: {before, after}}``: the share of the topic's sessions
+    that ran each of ``changes`` in the two stretches of days ``sides``
+    compares (``(start, end)`` each), out of every session the measure
+    counts there. A change explains of the gap between the two only what it
+    ran more in the second than in the first.
+
+    What a change did can outlast it: the next version is built on it. So one
+    that later changes of its line followed (``_lasting``) also has the same
+    two shares ``lasted``, with the sessions of those that kept what it did,
+    and ``at_most``, with those of the ones too few to tell as well; ``kept``
+    are the ids of those that read the same as the ones before them.
+
+    One read for all of them, a row for each day and mix of values the
+    sessions ran, however many changes there are; {} when a stretch counts no
+    session."""
+    ran = _ran_values(project, changes)
+    if not ran:
+        return {}
+    kinds = {change.kind for change in ran}
+    kinds |= {other_lane(kind) for kind in kinds}
+    levels = {
+        f"ran_{kind}": KeyTextTransform(KEYS[kind], "attrs") for kind in sorted(kinds)
+    }
+    before, after = (
+        Count("reading", filter=Q(started_at__gte=start, started_at__lt=end))
+        for start, end in sides
+    )
+    rows = list(
+        topic_series._facts(project, metric, sides[0][0], sides[1][1])
+        .annotate(
+            day=TruncDay("started_at", tzinfo=UTC), reading=_reading(metric), **levels
+        )
+        .values("day", *levels)
+        .annotate(
+            before=before,
+            after=after,
+            sessions=Count("reading"),
+            total=Sum("reading"),
+            squares=Sum(F("reading") * F("reading")),
+        )
+        .order_by()
+    )
+    whole = {name: sum(row[name] for row in rows) for name in ("before", "after")}
+    if not all(whole.values()):
+        return {}
+
+    def held(kind: str, values: set[str]) -> dict[str, float]:
+        mine = [row for row in rows if row[f"ran_{kind}"] in values]
+        return {name: sum(row[name] for row in mine) / whole[name] for name in whole}
+
+    cells = {
+        kind: _day_cells(metric, kind, rows) for kind in {change.kind for change in ran}
+    }
+    found: dict[str, dict] = {}
+    for change in ran:
+        found[change.id] = held(change.kind, change.got)
+        line = [
+            other
+            for other in ran
+            if (other.kind, other.line) == (change.kind, change.line)
+        ]
+        same, further, unsure = _lasting(metric, cells[change.kind], change, line)
+        if same or further or unsure:
+            lasted = change.got.union(*(one.got for one in same + further))
+            at_most = lasted.union(*(one.got for one in unsure))
+            found[change.id].update(
+                lasted=held(change.kind, lasted),
+                at_most=held(change.kind, at_most),
+                kept=[one.id for one in same],
+            )
+    return found
+
+
+def _day_cells(metric, kind, rows) -> list[dict]:
+    """``shares``' rows as the cells ``compare.summarise`` reads, by UTC day,
+    the ``level`` of the lane ``kind`` and the value of its other lane."""
+    peer_column = why_compare.dimension_column(other_lane(kind))
+    scale = 100.0 if topic_series.unit_of(metric) == "%" else 1.0
+    cells = []
+    for row in rows:
+        n, level = int(row["sessions"] or 0), row[f"ran_{kind}"]
+        if not n or not level:
+            continue
+        total = float(row["total"] or 0.0) * scale
+        cells.append(
+            {
+                **dict.fromkeys(compare.SUMS, 0.0),
+                "day": utc(row["day"]),
+                "level": str(level),
+                "member": True,
+                peer_column: row[f"ran_{other_lane(kind)}"] or NOT_SET,
+                "traces": n,
+                "m_sum": n,
+                "m_sq": n,
+                "y_sum": total,
+                "ym_sum": total,
+                "y_sq": float(row["squares"] or 0.0) * scale * scale,
+            }
+        )
+    return cells
+
+
+def _apart(metric, cells, kind, got, other) -> tuple[float, float, float] | None:
+    """``(gap, half its 95% range, p)`` between the sessions that ran one of
+    ``got`` and those that ran one of ``other`` on the same days, balanced on
+    the other lane; None when too few ran side by side."""
+    days = {cell["day"] for cell in cells if cell["level"] in got}
+    mine = [
+        {**cell, "had": cell["level"] in got}
+        for cell in cells
+        if cell["day"] in days and (cell["level"] in got or cell["level"] in other)
+    ]
+    read = compare.summarise(metric, mine, kind, [compare.DAY, other_lane(kind)])
+    gap = explain._gap(read)
+    if gap is None:
+        return None
+    return gap, math.hypot(read["with"]["ci"], read["without"]["ci"]), read["p"]
+
+
+def _lasting(
+    metric, cells, change: Ran, line: list[Ran]
+) -> tuple[list[Ran], list[Ran], list[Ran]]:
+    """What became of what a change did once later ones of its ``line`` took
+    its place: ``(same, further, unsure)``, the ones after it, oldest first,
+    up to the first that undid it. ``same`` read as the sessions before them
+    that still had it, ``further`` moved the number more the same way, and
+    ``unsure`` ran beside too few sessions to tell, as they all did when the
+    change itself shows no clear gap.
+
+    Each is set against the sessions that still had the change, and against
+    those that ran what was there before it, on the same days, whichever says
+    it more narrowly. It undid the change when at least half the gap went
+    back. A version or release that ran before the change undoes it: it was
+    gone back to. An agent runs several models side by side, so one follows
+    another only when it took its place; one that did not say so may still
+    have taken its sessions little by little, and is unsure."""
+    later = [one for one in line if one.at > change.at and not one.got & change.got]
+    later.sort(key=lambda one: one.at)
+    if not later:
+        return [], [], []
+    others = {cell["level"] for cell in cells}
+    earlier = change.took.union(*(one.got for one in line if one.at < change.at))
+    if change.peers is not None:
+        # Versions of other templates go by the same names ("v3"), so what
+        # sessions ran says less of a prompt than its own changes do.
+        others &= change.peers
+    else:
+        midnight = change.at.replace(hour=0, minute=0, second=0, microsecond=0)
+        earlier |= {cell["level"] for cell in cells if cell["day"] < midnight}
+    earlier -= change.got
+    under = others - change.got
+    under -= {value for one in later for value in one.got} - earlier
+
+    # The later versions' sessions make much of a gap read from the few of its
+    # own, and of many versions one shows a gap by chance: the chance a
+    # comparison allows is shared out over the changes of the line.
+    first = _apart(metric, cells, change.kind, change.got, under)
+    told = first is not None and first[2] < explain.SAME_DAYS_ALPHA / len(line)
+    same: list[Ran] = []
+    further: list[Ran] = []
+    unsure: list[Ran] = []
+    chain, holding = set(change.got), set(change.got)
+    for one in later:
+        follows = change.kind != MODEL or bool(one.took & chain)
+        if one.back or one.got & earlier:
+            if follows:
+                break
+            continue
+        if follows:
+            chain |= one.got
+        if first is None or not told:
+            unsure.append(one)
+            continue
+        gap, half, _ = first
+        # How much of the gap went back, and half the range of that.
+        reads = []
+        if beside := _apart(metric, cells, change.kind, one.got, holding):
+            reads.append((beside[1], -math.copysign(1.0, gap) * beside[0]))
+        if above := _apart(metric, cells, change.kind, one.got, under):
+            went = math.copysign(1.0, gap) * (gap - above[0])
+            reads.append((math.hypot(above[1], half), went))
+        wide, went = min(reads, default=(math.inf, 0.0))
+        if went >= abs(gap) / 2 and went > wide:
+            if follows:
+                break
+            continue
+        if not follows or went >= abs(gap) / 2 or went + wide >= abs(gap):
+            unsure.append(one)
+            continue
+        holding |= one.got
+        (further if went <= -abs(gap) / 2 else same).append(one)
+    return same, further, unsure
+
+
+def _ran_values(project, changes) -> list[Ran]:
+    """Each change as a topic's sessions keep it, as ``compare_change`` reads
+    its with group, the versions of the prompts in two reads. A change that is
+    neither a prompt version, a model nor a named release is left out."""
+    refs = [str(event["ref"]) for event in changes if event["kind"] == PROMPT]
+    names: dict[str, tuple[str, str]] = {}
+    peers: dict[str, set[str]] = {}
+    if refs:
+        versions = PromptVersion.no_workspace_objects
+        names = {
+            str(pk): (str(name), str(template))
+            for pk, name, template in versions.filter(id__in=refs).values_list(
+                "id", "template_version", "original_template_id"
+            )
+        }
+        templates = {template for _, template in names.values()}
+        for pk, number, prompt in versions.filter(
+            original_template_id__in=templates
+        ).values_list("id", "template_version", "original_template_id"):
+            peers.setdefault(str(prompt), set()).update((str(pk), str(number)))
+    ran = []
+    for event in changes:
+        kind, ref = event["kind"], str(event.get("ref") or "")
+        change = Ran(str(event["id"]), kind, utc(event["at"]), set())
+        if kind == PROMPT and ref in names:
+            name, template = names[ref]
+            change = change._replace(
+                got={ref, name}, line=template, peers=peers[template]
+            )
+        elif kind == MODEL:
+            replaced = model_lane.replaced(event)
+            change = change._replace(
+                got=model_values(ref),
+                took=frozenset(model_values(replaced) if replaced else ()),
+                back=model_lane.is_return(event),
+            )
+        elif kind == AGENT:
+            change = change._replace(got=release_values(event))
+        if change.got:
+            ran.append(change)
+    return ran
+
+
+def compare_change(
+    project,
+    metric,
+    start,
+    end,
+    event,
+    peers=None,
+    after=None,
+    followers=(),
+    successors=(),
+) -> dict | None:
     """``compare.compare``'s result for one change inside the topic over
-    ``[start, end)``: ``{with, without, effect, p, share, balance,
-    reweighted_effect, also_moved, interaction_grid, sides, days, unit}``,
-    each session one item. The without side also carries ``series``, its
-    value on each of the same days, which is what a tool change is read
+    ``[start, end)``: ``{with, without, effect, p, share, later_share,
+    balance, reweighted_effect, also_moved, interaction_grid, sides, days,
+    unit}``, each session one item. The without side also carries ``series``,
+    its value on each of the same days, which is what a tool change is read
     against. ``peers`` are the other versions of a prompt version's
-    template. None when the change is neither a prompt version (by id), a
-    model nor a named release."""
+    template, and ``after`` the stretches of time ``later_share`` is counted
+    over. ``successors`` are the changes of its lane that came after it, new
+    or gone back to: where only their sessions ran, the change held none.
+    ``followers`` are those of them first seen after it: a session on one of
+    theirs is in neither group. None when the change is neither a prompt
+    version (by id), a model nor a named release."""
     kind = event["kind"]
+    later = later_values(project, kind, followers)
     if kind == PROMPT:
-        values = prompt_values(project, str(event["ref"]), peers or [])
+        gone = {str(follower["ref"]) for follower in followers}
+        before = [peer for peer in peers or [] if peer not in gone]
+        values = prompt_values(project, str(event["ref"]), before)
         if values is None:
             return None
         got, other = values
@@ -615,8 +941,12 @@ def compare_change(project, metric, start, end, event, peers=None) -> dict | Non
             return None
     else:
         return None
-    cells = _cells(project, metric, start, end, kind, got, other)
-    found = compare.summarise(metric, cells, kind, [compare.DAY, other_lane(kind)])
+    ran: set[str] = set()
+    if kind == MODEL and (replaced := model_lane.replaced(event)):
+        ran = got | model_values(replaced) | later_values(project, kind, successors)
+    cells = _cells(project, metric, start, end, kind, got, other, later, ran)
+    dims = [compare.DAY, other_lane(kind)]
+    found = compare.summarise(metric, cells, kind, dims, after)
     found["unit"] = topic_series.unit_of(metric)
     without = found["without"]
     if without["daily"] and "series" not in without:
@@ -629,8 +959,7 @@ def compare_change(project, metric, start, end, event, peers=None) -> dict | Non
     if found["days"]:
         same = compare._same_days([cell for cell in cells if cell["member"]])
         days = {cell["day"] for cell in cells if compare._day(cell) in same}
-        found["also_moved"] = also_moved(
-            project, metric, start, end, kind, got, other, days
-        )
-        found["elsewhere"] = elsewhere(project, metric, start, end, kind, got, other)
+        sides = (project, metric, start, end, kind, got, other)
+        found["also_moved"] = also_moved(*sides, days, later)
+        found["elsewhere"] = elsewhere(*sides, later)
     return found

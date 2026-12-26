@@ -18,9 +18,10 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
 from django.utils import timezone
 
-import tracer.services.topics  # noqa: F401 - the store fixture patches it
+import tracer.services.topics.same  # noqa: F401 - the store fixture patches its store
 from tfc.temporal.topics import enable
 from tracer.models import topics as topic_models
 from tracer.models.topics import (
@@ -31,7 +32,8 @@ from tracer.models.topics import (
     TopicTaxonomyVersion,
 )
 from tracer.services import instant_eval_rows as rows
-from tracer.services.topics import session_source
+from tracer.services.topics import session_source, unread
+from tracer.tests._topics import project_is_free
 
 pytestmark = pytest.mark.django_db
 
@@ -64,8 +66,13 @@ class FakeFacts(list):
 
 
 class FakeStore:
+    canonical_unit_id = staticmethod(str)
+
     def lock_for_write(self, project, config):
         return config
+
+    def lock_project(self, project):
+        """No other writer here to wait for."""
 
     def __init__(self):
         self.rows: dict[str, SimpleNamespace] = {}
@@ -73,6 +80,7 @@ class FakeStore:
 
     def upsert_fact(self, project, unit, unit_id, **fields):
         fact = self.rows.get(unit_id) or SimpleNamespace(
+            pk=unit_id,
             unit_id=unit_id,
             unit=unit,
             lens_readings={},
@@ -104,7 +112,7 @@ def _reading(unit_id, want):
         "outcome": "resolved",
         "sentiment": 4,
         "failure_present": False,
-        "failure_mode": "none",
+        "failure_mode": "None.",
         "language": "English",
         "evidence": [{"quote": "where is it", "supports": "want"}],
         "signals": {"reasked": True},
@@ -204,6 +212,8 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
 
     found = FakeDiscover()
     monkeypatch.setattr(enable, "_discover", lambda: found)
+    config.agent_description = "Answers questions about parcels."
+    config.save(update_fields=["backfill_progress"])
 
     result = enable.run_enable_discover(
         {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
@@ -211,6 +221,7 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
 
     assert result == {"topics": 2, "sampled": 2}
     assert found.calls[0]["keep"] is True
+    assert found.calls[0]["agent_description"] == "Answers questions about parcels."
     assert found.calls[0]["unit"] == "sessions"
     version = TopicTaxonomyVersion.objects.get(project=observe_project, lens="want")
     assert version.version == 1
@@ -236,6 +247,8 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
     assert fact.embeddings == {"want": [1.0, 0.0]}
     assert fact.reading_mode == "basic"
     assert fact.signals["reasked"] == 1
+    # No failure, however the reading says so.
+    assert fact.failure_mode == ""
     assert fact.quotes == [{"quote": "where is it", "turn": 0}]
     # Assigned by centroid in version 1: u1 into Tracking, u2 into Orders.
     by_unit = {unit_id: (topic_id, kw) for _, unit_id, topic_id, kw in store.assigned}
@@ -246,6 +259,82 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
     assert by_unit["u2"][1]["sub_topic_id"] is None
     assert all(kw["assigned_by"] == "centroid" for _, _, _, kw in store.assigned)
     assert all(kw["taxonomy_version"] == 1 for _, _, _, kw in store.assigned)
+
+
+@needs_buildout
+def test_only_the_units_read_count_as_done(observe_project, config, store, monkeypatch):
+    """Three were drawn and one could not be read: the sort starts from two,
+    and its pages bring the third back."""
+    found = FakeDiscover()
+    found.discover = lambda _project_id, **_kwargs: {**FOUND, "sampled": 3}
+    monkeypatch.setattr(enable, "_discover", lambda: found)
+
+    result = enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
+    )
+
+    assert result == {"topics": 2, "sampled": 2}
+    config.refresh_from_db()
+    assert unread.noted(config.backfill_progress) == {}
+
+
+@needs_buildout
+def test_the_first_sample_is_charged_once_for_each_start(
+    observe_project, config, store, monkeypatch
+):
+    """Erased and turned on again, a project may be sampled alike. A retry
+    within one start keeps its id."""
+    from ee.agenthub.topics import drain
+    from tracer.services.topics import erasure
+
+    charged = []
+    module = type(sys)("ee.agenthub.topics.billing")
+    module.cap_reached = lambda organization, project, n_units: False
+    module.owe_units = lambda *args: lambda: charged.append(args[-1])
+    monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", module)
+    monkeypatch.setattr(drain, "_gate_denied", lambda organization_id: False)
+    read = {
+        unit_id: {**reading, "reading_mode": "model"}
+        for unit_id, reading in FOUND["readings"].items()
+    }
+    found = FakeDiscover()
+    found.discover = lambda _project_id, **_kwargs: {**FOUND, "readings": read}
+    monkeypatch.setattr(enable, "_discover", lambda: found)
+    saved = TopicConfig.objects.filter(pk=config.pk)
+
+    began = ["2026-12-20T09:00:00+00:00", "2026-12-20T15:00:00+00:00"]
+    for started_at in (*began, began[1]):
+        saved.update(enabled=False, status=TopicConfigStatus.OFF)
+        erasure.erase_project(observe_project.id, accept_loss=True)
+        saved.update(
+            enabled=True,
+            status=TopicConfigStatus.BACKFILLING,
+            backfill_progress={"started_at": started_at},
+        )
+        enable.run_enable_discover({"project_id": str(observe_project.id)})
+
+    first, again, retried = charged
+    assert first != again
+    assert again == retried
+
+
+@needs_buildout
+def test_a_sweeps_first_units_that_were_not_read_are_noted(
+    observe_project, config, store, monkeypatch
+):
+    """The sweep goes on after the units it handed over, so the one that
+    could not be read is tried again from the note."""
+    found = FakeDiscover()
+    monkeypatch.setattr(enable, "_discover", lambda: found)
+    monkeypatch.setattr(enable, "_launch_layouts", lambda *_args: None)
+
+    result = enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "initial_ids": ["u1", "u2", "u3"]}
+    )
+
+    assert result["sampled"] == FOUND["sampled"]
+    config.refresh_from_db()
+    assert set(unread.noted(config.backfill_progress)) == {"u3"}
 
 
 @needs_buildout
@@ -263,6 +352,157 @@ def test_a_lens_with_topics_already_is_skipped(
     assert result == {"topics": 0, "sampled": 0}
     assert found.calls == []
     assert not Topic.objects.filter(project=observe_project).exists()
+
+
+@needs_buildout
+@pytest.mark.parametrize("removal", ["tombstone_units", "erase_units"])
+@pytest.mark.parametrize("lenses", [None, ["want"]], ids=["turned-on", "grouping"])
+@pytest.mark.parametrize("read_again", [False, True], ids=["gone", "read-again"])
+def test_a_unit_removed_while_discovery_reads_it_is_not_written_back(
+    observe_project, config, monkeypatch, removal, lenses, read_again
+):
+    """Topics is turned on again with a grouping it had not sorted yet, or
+    gains one: two units already have a fact, and one is removed (retention,
+    an erasure) after discovery loaded its text. Neither a new fact nor one
+    read since from what is left of it takes the words discovery read."""
+    from tracer.services.topics import store as facts_store
+
+    for unit_id in ("u1", "u2"):
+        facts_store.upsert_fact(
+            observe_project, "sessions", unit_id, summary=f"Before {unit_id}"
+        )
+
+    class Removing(FakeDiscover):
+        def discover(self, project_id, **kwargs):
+            found = super().discover(project_id, **kwargs)
+            assert getattr(facts_store, removal)(project_id, ["u1"]) == 1
+            if read_again:
+                facts_store.upsert_fact(
+                    observe_project, "sessions", "u1", summary="What is left"
+                )
+            return found
+
+    monkeypatch.setattr(enable, "_discover", Removing)
+
+    enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": lenses}
+    )
+
+    live = facts_store.facts(observe_project).order_by("unit_id")
+    left = {fact.unit_id: fact for fact in live}
+    assert list(left) == (["u1", "u2"] if read_again else ["u2"])
+    assert left["u2"].lens_readings["want"]["answer"] == "cancel"
+    if read_again:
+        assert left["u1"].summary == "What is left"
+        assert left["u1"].lens_readings == {}
+    placed = facts_store.assignments(observe_project, "want")
+    assert list(placed.values_list("unit_id", flat=True)) == ["u2"]
+
+
+@needs_buildout
+def test_units_that_had_no_fact_before_they_were_read_are_stored_without_naming_any(
+    observe_project,
+):
+    """``held`` names the facts the units had before they were read. Left out,
+    no unit had one: every reading is stored. A unit whose held fact is gone
+    stays out."""
+    from tracer.services.topics import store as facts_store
+
+    def write(**held):
+        return enable._write_facts(
+            observe_project,
+            "sessions",
+            FOUND["readings"],
+            FOUND["vectors"],
+            ["want"],
+            {},
+            None,
+            "hash-v1",
+            merge_only=False,
+            source_data=({}, {}, {}),
+            **held,
+        )
+
+    assert write() == 2
+    facts = facts_store.facts(observe_project)
+    held = dict(facts.values_list("unit_id", "pk"))
+    assert set(held) == {"u1", "u2"}
+
+    facts_store.tombstone_units(str(observe_project.id), ["u1"])
+    assert write(held=held) == 1
+    assert list(facts.values_list("unit_id", flat=True)) == ["u2"]
+
+
+@needs_buildout
+@pytest.mark.parametrize("again", ["new", "whole", "set-up"])
+def test_a_setup_that_keeps_an_older_answer_does_not_make_a_reading_new(
+    observe_project, config, monkeypatch, again
+):
+    """A source delete finished late keeps what was read since it. Turned on
+    again with a grouping it had not sorted yet, Topics reads a stored unit
+    again and keeps its older answer to another grouping, which may quote what
+    was deleted: such a reading does not count, unless its row is new."""
+    from tracer.services.topics import store as facts_store
+
+    older = {"short": {"answer": "Asked for a refund", "label": ""}}
+
+    def read(**fields):
+        facts_store.upsert_fact(observe_project, "sessions", "u1", **fields)
+
+    read(lens_readings=older)
+    deleted_at = timezone.now()
+    if again == "new":
+        facts_store.tombstone_units(str(observe_project.id), ["u1"])
+        read(summary="What is left")
+    if again == "whole":
+        read(summary="What is left", lens_readings={})
+    else:
+        monkeypatch.setattr(enable, "_discover", FakeDiscover)
+        enable.run_enable_discover(
+            {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
+        )
+        kept = facts_store.facts(observe_project, unit_ids={"u1"}).get()
+        assert kept.lens_readings["want"]["answer"] == "track"
+        assert ("short" in kept.lens_readings) is (again == "set-up")
+
+    counted = facts_store.read_since(observe_project, ["u1", "u2"], deleted_at)
+    first_read = set() if again == "whole" else {"u2"}
+    assert counted == (first_read if again == "set-up" else {"u1", *first_read})
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_first_topics_are_metered_once_the_project_is_free_again(
+    observe_project, config, monkeypatch
+):
+    """The usage meter is on the network: what the setup read is recorded with
+    the topics, and sent after their transaction."""
+    recorded, free = [], []
+
+    class Read(FakeDiscover):
+        def discover(self, project_id, **kwargs):
+            readings = {
+                unit_id: {**reading, "reading_mode": "model"}
+                for unit_id, reading in FOUND["readings"].items()
+            }
+            return {**FOUND, "readings": readings}
+
+    def owe_units(organization, project, n_units, spend, source_id):
+        recorded.append((connection.in_atomic_block, n_units))
+        return lambda: free.append(project_is_free(observe_project))
+
+    billing = type(sys)("ee.agenthub.topics.billing")
+    billing.owe_units = owe_units
+    billing.cap_reached = lambda *args, **kwargs: False
+    monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", billing)
+    monkeypatch.setattr("ee.agenthub.topics.billing", billing, raising=False)
+    monkeypatch.setattr("ee.agenthub.topics.drain._gate_denied", lambda org_id: False)
+    monkeypatch.setattr(enable, "_discover", Read)
+
+    enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
+    )
+
+    assert (recorded, free) == ([(True, 2)], [True])
 
 
 @needs_buildout
@@ -563,6 +803,182 @@ def test_progress_and_finish_wait_out_a_busy_database(monkeypatch):
         assert kw["start_to_close_timeout"] >= timedelta(minutes=5)
         assert kw["heartbeat_timeout"] == enable.HEARTBEAT_TIMEOUT
         assert kw["retry_policy"].maximum_attempts >= 5
+
+
+def _first_sort(monkeypatch, pages, *, sampled=0, stop_after=None):
+    """Runs a first sort over ``pages`` (the page step's answers, in order);
+    returns its result, the steps it took and the progress it recorded.
+    ``stop_after`` progress steps in, Topics reads as turned off."""
+    from asgiref.sync import async_to_sync
+
+    steps, seen, left = [], [], list(pages)
+
+    async def execute(name, arg, **kwargs):
+        steps.append(name.removeprefix("topics_").removeprefix("enable_"))
+        if name == "topics_enable_discover":
+            return {"sampled": sampled}
+        if name == "topics_enable_backfill_ids":
+            return left.pop(0)
+        if name == "topics_enable_progress":
+            seen.append((arg["done"], arg["total"]))
+            return {"stopped": len(seen) == stop_after}
+        return {}
+
+    monkeypatch.setattr(enable.workflow, "execute_activity", execute)
+    result = async_to_sync(enable._sort)({"project_id": "p"}, None)
+    return result, steps, seen
+
+
+def _ids(name, count, **page):
+    found = {"unit_ids": [f"{name}{i}" for i in range(count)], "next_after": None}
+    return {**found, "total": count, **page}
+
+
+def test_the_progress_is_recorded_from_the_first_topics_and_after_each_batch(
+    monkeypatch,
+):
+    """The page shows the first topics as soon as they are found and follows
+    the sort 50 units at a time, not a page of up to 1,000: this week's 120
+    units, then 60 older ones, 30 units of the sample among them."""
+    result, steps, seen = _first_sort(
+        monkeypatch,
+        [_ids("new", 120, whole=210, kept=20), _ids("old", 60, kept=10)],
+        sampled=30,
+    )
+
+    assert steps == (
+        ["discover", "progress", "backfill_ids"]
+        + ["drain_batch", "progress"] * 3
+        + ["backfill_ids"]
+        + ["drain_batch", "progress"] * 2
+        + ["finish"]
+    )
+    # Against the whole sort from the first page on, so it only ever rises
+    # and is full when the last unit is.
+    assert seen == [
+        (30, None),
+        (80, 210),
+        (130, 210),
+        (150, 210),
+        (200, 210),
+        (210, 210),
+    ]
+    assert result == {"status": "live", "done": 210}
+
+
+def test_a_project_turned_on_again_starts_from_what_it_kept(monkeypatch):
+    _, _, seen = _first_sort(
+        monkeypatch,
+        [_ids("new", 10, whole=3440, kept=1000), _ids("old", 30, kept=2400)],
+    )
+
+    assert seen == [(1010, 3440), (3440, 3440)]
+
+
+def test_a_sort_turned_off_stops_within_a_batch(monkeypatch):
+    result, steps, _ = _first_sort(
+        monkeypatch, [_ids("new", 1000, whole=1000)], stop_after=2
+    )
+
+    assert result == {"status": "stopped", "done": 100}
+    assert steps.count("drain_batch") == 2
+    assert "finish" not in steps
+
+
+def test_a_sort_running_from_before_keeps_its_steps(monkeypatch):
+    """A history recorded with one progress step a page replays on the same
+    steps: the marker is not in it."""
+    monkeypatch.setattr(enable.workflow, "in_workflow", lambda: True)
+    monkeypatch.setattr(enable.workflow, "patched", lambda name: False)
+
+    result, steps, seen = _first_sort(
+        monkeypatch, [_ids("new", 120), _ids("old", 60)], sampled=30
+    )
+
+    assert steps == (
+        ["discover", "backfill_ids"]
+        + ["drain_batch"] * 3
+        + ["progress", "backfill_ids"]
+        + ["drain_batch"] * 2
+        + ["progress", "finish"]
+    )
+    assert seen == [(150, 150), (210, 210)]
+    assert result["status"] == "live"
+
+
+def test_the_first_page_counts_the_whole_sort(
+    observe_project, config, store, monkeypatch
+):
+    config.coverage_rate = 0.5
+    config.save(update_fields=["coverage_rate"])
+    found = Rows(monkeypatch, [("u1", 1), ("u2", 2)], population=300)
+    store.upsert_fact(observe_project, "sessions", "u2")
+    ask = {"project_id": str(observe_project.id), "lens": None}
+
+    first = enable.run_backfill_ids({**ask, "window": "recent"})
+    later = enable.run_backfill_ids({**ask, "window": "recent", "after": 2})
+    older = enable.run_backfill_ids({**ask, "window": "older"})
+
+    assert (first["whole"], first["kept"]) == (150, 1)
+    assert later["whole"] is None
+    assert older["whole"] is None
+    # This week, the 30 days, then each later page its own window.
+    started = datetime.fromisoformat(config.backfill_progress["started_at"])
+    starts = [
+        filters[-1]["filter_config"]["filter_value"][0] for filters in found.counted
+    ]
+    assert starts == [
+        (started - timedelta(days=days)).isoformat() for days in (7, 30, 7, 30)
+    ]
+
+
+def test_a_sort_goes_on_when_the_whole_of_it_cannot_be_counted(
+    observe_project, config, store, monkeypatch
+):
+    found = Rows(monkeypatch, [("u1", 1)], population=1)
+    count = found.count_population
+
+    def once(*args, **kwargs):
+        if found.counted:
+            raise rows.PopulationUnavailable("too slow")
+        return count(*args, **kwargs)
+
+    monkeypatch.setattr(rows, "count_population", once)
+
+    page = enable.run_backfill_ids(
+        {"project_id": str(observe_project.id), "window": "recent", "lens": None}
+    )
+
+    assert page["unit_ids"] == ["u1"]
+    assert page["whole"] is None
+
+
+def test_the_counted_sort_replaces_what_the_preview_expected(observe_project, config):
+    step = {"project_id": str(observe_project.id), "lens": None}
+
+    enable.run_progress({**step, "done": 20, "total": None})
+    config.refresh_from_db()
+    assert config.backfill_progress["done"] == 20
+    assert config.backfill_progress["total"] == 100
+
+    enable.run_progress({**step, "done": 40, "total": 60, "whole": True})
+    config.refresh_from_db()
+    assert config.backfill_progress["total"] == 60
+
+
+def test_the_settings_say_when_the_first_sort_stops_at_its_most(
+    observe_project, config
+):
+    from tracer.views.topics.config import _backfill
+
+    step = {"project_id": str(observe_project.id), "lens": None, "whole": True}
+    enable.run_progress({**step, "done": 40, "total": 60})
+    config.refresh_from_db()
+    assert _backfill(config)["capped"] is False
+
+    enable.run_progress({**step, "done": 40, "total": enable.BACKFILL_MAX_UNITS})
+    config.refresh_from_db()
+    assert _backfill(config)["capped"] is True
 
 
 def test_the_older_window_is_days_8_to_30(observe_project, config, store, monkeypatch):
@@ -879,6 +1295,22 @@ def test_progress_pauses_when_credits_run_out(observe_project, config, monkeypat
     assert config.backfill_progress["total"] == 100
     if hasattr(config, "paused_reason"):
         assert config.paused_reason == "credits"
+
+
+def test_a_unit_whose_reading_failed_is_not_counted_as_done(observe_project, config):
+    step = {"project_id": str(observe_project.id), "total": 80, "lens": None}
+    now = timezone.now()
+    unread.settle(config, failed=["a", "b"], through=[], now=now)
+
+    enable.run_progress({**step, "done": 50})
+    config.refresh_from_db()
+    assert config.backfill_progress["done"] == 48
+
+    # Read after all: done.
+    unread.settle(config, failed=[], through=["a", "b"], now=now)
+    enable.run_progress({**step, "done": 50})
+    config.refresh_from_db()
+    assert config.backfill_progress["done"] == 50
 
 
 def test_progress_of_a_new_lens(observe_project, config):

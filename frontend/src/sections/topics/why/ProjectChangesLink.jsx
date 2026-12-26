@@ -6,6 +6,7 @@ import { useGetProjectDetails } from "src/api/project/project-detail";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import { LAST_DAYS } from "./whatChanged";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import Iconify from "src/components/iconify";
 
@@ -28,8 +29,8 @@ function ProjectLink({ projectId, origin, children }) {
 
   const scope =
     origin === "error-feed"
-      ? "All project changes this week, beyond this issue."
-      : "All project changes this week. View filters do not apply.";
+      ? `All project changes of the ${LAST_DAYS}, beyond this issue.`
+      : `All project changes of the ${LAST_DAYS}. View filters do not apply.`;
   return (
     <Tooltip title={scope} describeChild>
       <Button

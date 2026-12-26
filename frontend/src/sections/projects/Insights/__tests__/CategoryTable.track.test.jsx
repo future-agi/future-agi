@@ -83,27 +83,27 @@ const RUN = {
   },
 };
 
-function Report({ openCategory }) {
-  const model = useReportModel(CONFIG, RUN);
+function Report({ openCategory, run, reportLens }) {
+  const model = useReportModel(CONFIG, run);
   const context = useMemo(
     () => ({
       ...model,
       projectId: "p1",
-      runId: RUN.id,
-      unit: RUN.unit,
+      runId: run.id,
+      unit: run.unit,
       openCategory,
       openExample: () => {},
     }),
-    [model, openCategory],
+    [model, run, openCategory],
   );
   return (
     <ReportProvider value={context}>
-      <CategoryTable reportId="cfg-1" run={RUN} reportLens="failures" />
+      <CategoryTable reportId="cfg-1" run={run} reportLens={reportLens} />
     </ReportProvider>
   );
 }
 
-function renderTable({ hub = true } = {}) {
+function renderTable({ hub = true, run = RUN, reportLens = "failures" } = {}) {
   const openCategory = vi.fn();
   render(
     <InsightsHubContext.Provider
@@ -112,7 +112,11 @@ function renderTable({ hub = true } = {}) {
       <QueryClientProvider client={new QueryClient()}>
         <ThemeProvider theme={theme}>
           <MemoryRouter>
-            <Report openCategory={openCategory} />
+            <Report
+              openCategory={openCategory}
+              run={run}
+              reportLens={reportLens}
+            />
           </MemoryRouter>
         </ThemeProvider>
       </QueryClientProvider>
@@ -195,6 +199,57 @@ describe("a report's category rows in the hub, with Topics live", () => {
     expect(
       screen.getByRole("row", { name: /^Order status:/ }),
     ).toContainElement(chips[0]);
+  });
+});
+
+describe("whose categories a report's are, beside Topics", () => {
+  const HOUR_MS = 3600 * 1000;
+  const note = () => screen.queryByTestId("own-categories");
+  const link = () => screen.queryByRole("link", { name: /in Topics$/ });
+  // A report of the past 7 days that read 300 sessions, 30 with a failure.
+  const ran = ({ hoursAgo = 2, ...over } = {}) => ({
+    ...RUN,
+    taxonomy_mode: "discover",
+    started_at: new Date(Date.now() - hoursAgo * HOUR_MS).toISOString(),
+    scope: { preset: "7D", label: "Past 7D", filters: [] },
+    result: { ...RUN.result, excluded: 270 },
+    ...over,
+  });
+
+  it("says how many it read, and links to the same days in Topics", () => {
+    renderTable({ run: ran() });
+    expect(note()).toHaveTextContent(
+      "The report made these categories itself, from the 300 sessions it read, so they can differ from Topics. Open Where AI falls short in Topics",
+    );
+    expect(link()).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/topics?lens=short&days=7",
+    );
+  });
+
+  it("says that a run again sorts into the categories of an earlier one", () => {
+    renderTable({ run: ran({ taxonomy_mode: "classify" }) });
+    expect(note()).toHaveTextContent(
+      "The report made these categories itself, in an earlier run, so they can differ from Topics.",
+    );
+  });
+
+  it("links to no other days or sessions than the report read", () => {
+    renderTable({ run: ran({ hoursAgo: 30 }) });
+    expect(note()).toBeInTheDocument();
+    expect(link()).toBeNull();
+  });
+
+  it("is said only where Topics groups the same thing", () => {
+    renderTable({ run: ran(), reportLens: "custom" });
+    expect(note()).toBeNull();
+  });
+
+  it("is not said while the project has no Topics", () => {
+    state.mode = "off";
+    renderTable({ run: ran() });
+    expect(screen.getByText("Refunds")).toBeInTheDocument();
+    expect(note()).toBeNull();
   });
 });
 

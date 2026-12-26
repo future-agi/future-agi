@@ -46,7 +46,9 @@ from tracer.serializers.topics_review_extra import (
     TopicReviewDecisionV2ResponseSerializer,
     TopicReviewListV2ResponseSerializer,
 )
+from tracer.services.topics.erasure import example_text
 from tracer.services.topics.gate import topics_gated
+from tracer.services.topics.store import lock_project
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
@@ -75,7 +77,6 @@ DAILY_DAYS = 14
 # Accepted topics carry up to three of the suggestion's quotes as examples,
 # the seed text the resort sorts the last 30 days with.
 EXAMPLES_KEPT = 3
-EXAMPLE_CHARS = 120
 # Following merges stops here, so a cycle can't loop.
 MAX_MERGE_HOPS = 10
 RESORT_NONE = "none"
@@ -223,7 +224,7 @@ def _examples(item: TopicReviewItem) -> list[str]:
     topic's examples."""
     kept = []
     for quote in item.quotes or []:
-        text = " ".join(_quote(quote)["quote"].split())[:EXAMPLE_CHARS]
+        text = example_text(quote)
         if text:
             kept.append(text)
         if len(kept) == EXAMPLES_KEPT:
@@ -253,8 +254,8 @@ class TopicReviewListView(TopicsLicenseRequired, APIView):
         responses={200: TopicReviewListV2ResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        """The possible new topics still waiting for a decision, largest
-        first: of one lens, or of every lens when none is named."""
+        """The possible new topics still waiting for a decision, the largest
+        first, of one lens, or of every lens when none is named."""
         data = request.validated_query_data
         project = scoped_project(request, data["project_id"])
         if project is None:
@@ -516,9 +517,16 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         topic_id = None
         try:
             with transaction.atomic():
+                asked = TopicReviewItem.objects.filter(
+                    id=item_id, project__in=scoped_projects(request)
+                )
+                # The item's project before the item: a removal holds the
+                # project while it drops quotes from the item, and saving the
+                # decision takes the project again.
+                for project_id in asked.values_list("project_id", flat=True):
+                    lock_project(project_id)
                 item = (
-                    TopicReviewItem.objects.select_for_update(of=("self",))
-                    .filter(id=item_id, project__in=scoped_projects(request))
+                    asked.select_for_update(of=("self",))
                     .select_related("project")
                     .first()
                 )

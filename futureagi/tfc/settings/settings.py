@@ -951,22 +951,36 @@ TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() 
 TOPICS_FAULT_SWITCH = False
 
 
+# Topics' reader connections (_topics_reader_connections): what one web process
+# has when it is alone, the least one of several keeps, and the most they hold
+# together, a third of the 300 connections the Distributed Compose file and the
+# Helm chart's bundled Postgres allow (Standalone allows 200).
+_TOPICS_READERS_ALONE = 32
+_TOPICS_READERS_EACH = 12
+_TOPICS_READERS_TOGETHER = 96
+
+
 def _topics_reader_connections(environ) -> int:
     """How many extra database connections one process's Topics reads may
     hold together to read their parts at once
     (tracer.services.topics.analytics.prefetch); past it a read reads its
-    parts one after another, and 0 always does. Unset, the web workers
-    (GRANIAN_WORKERS, one by default) share 32 between them, far inside
-    Postgres's connections."""
+    parts one after another, and 0 always does.
+
+    Unset, it follows the web processes of this container (GRANIAN_WORKERS,
+    one by default): 32 for one, 16 each for two, 12 each up to eight, then
+    their share of 96, never under 2. A filtered topic page and All projects
+    read about as fast with 12 as with 32, and about a third slower with 4.
+    Every replica holds as many again: see deploy/env-reference.toml."""
     try:
         workers = max(1, int(str(environ.get("GRANIAN_WORKERS") or "1").strip()))
     except ValueError:
         workers = 1
     from tfc.utils.env import env_int
 
+    each = max(_TOPICS_READERS_EACH, _TOPICS_READERS_ALONE // workers)
     return env_int(
         "TOPICS_READER_CONNECTIONS",
-        max(2, 32 // workers),
+        max(2, min(each, _TOPICS_READERS_TOGETHER // workers)),
         env=environ,
         minimum=0,
         maximum=256,
@@ -974,6 +988,16 @@ def _topics_reader_connections(environ) -> int:
 
 
 TOPICS_READER_CONNECTIONS = _topics_reader_connections(os.environ)
+
+# The memory a Topics grouped read (a window's units by topic, their
+# distinct users) may use for its hashes and sorts, set for that read's
+# transaction only (tracer.services.topics.pg_memory.roomy), e.g. "64MB";
+# "0" (the default) leaves Postgres's own (4MB by default, where these
+# reads spill to disk). A parallel hash join takes it from the database's
+# shared memory (/dev/shm): raise it only where Postgres has room there
+# (Docker's default 64 MB is too little; a read that finds too little is
+# read again without parallel workers, pg_memory.parallel_fallback).
+TOPICS_READ_WORK_MEM = os.environ.get("TOPICS_READ_WORK_MEM", "0").strip()
 
 # The Insights hub on a self-hosted install: the reads only the hub makes
 # (recent Instant eval questions across projects) answer 404 unless this is

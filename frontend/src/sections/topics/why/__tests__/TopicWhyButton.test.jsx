@@ -56,7 +56,10 @@ describe("Topic explain button", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Explain this change" }),
     );
-    expect(screen.getByRole("dialog")).toHaveTextContent("Explain this topic");
+    // The window is named as the button that opens it.
+    expect(
+      screen.getByRole("dialog", { name: "Explain this change" }),
+    ).toBeVisible();
   });
 
   it("hands the explanation its filters in words, which the server never returns", async () => {
@@ -100,6 +103,12 @@ describe("Topic explain button", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Explain this change" }),
     );
+    // What it reads, by the names the topic's page gives them.
+    expect(
+      screen.getByText(
+        "Resolution rate · this topic's sessions · 1 active filter",
+      ),
+    ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Start analysis" }));
     const landed = await screen.findByTestId("landed");
     const body = vi.mocked(startExplanation).mock.calls[0][0];

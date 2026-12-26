@@ -114,6 +114,16 @@ describe("LLMTracingView compare Agent Graph project scope", () => {
     );
   });
 
+  it("asks for the topic its list is narrowed to", () => {
+    const topic = "want:0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
+    renderCompareAgentGraph({ projectId: "p", filters: [], topic });
+
+    expect(mockUseAgentGraph).toHaveBeenCalledWith("p", [], {
+      enabled: true,
+      topic,
+    });
+  });
+
   it("keeps pending and error states distinct while Agent Graph remains the active view mode", () => {
     expect(
       canonicalObserveViewMode({

@@ -29,7 +29,10 @@ import { useObserveHeader } from "src/sections/project/context/ObserveHeaderCont
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
 import TopicFilterBar from "src/sections/topics/explore/TopicFilterBar";
-import { useTopicFilterPending } from "src/sections/topics/explore/topicFilterStore";
+import {
+  topicParamOf,
+  useTopicFilterPending,
+} from "src/sections/topics/explore/topicFilterStore";
 import { useObserveTopicColumn } from "src/sections/topics/explore/observe/useObserveTopicColumn";
 import {
   TOPIC_COLUMN_ID,
@@ -1511,6 +1514,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
               compareDateFilter={compareDateFilter}
               onCompareDateFilterChange={setCompareDateFilter}
               onCompareFilterToggle={handleCompareFilterToggle}
+              // Opened from a topic, the list holds its sessions: so does
+              // the chart.
+              topic={topicParamOf(globalThis.location?.search) ?? undefined}
             />
           </Suspense>
         </Box>

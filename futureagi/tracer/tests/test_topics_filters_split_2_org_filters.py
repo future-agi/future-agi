@@ -3,8 +3,9 @@
 The view reads the System fields the caller's Observe projects share, in
 the caller's organization and workspace only, over the past week by default
 and at most 30 days. It needs the topics entitlement, answers 404 while
-Topics is off, 503 when the read runs out of time, and keeps an answer for
-the hour; the sweep reads it ahead under the same key.
+Topics is off, the last fields read (or 503) when the read runs out of
+time, and keeps an answer for the hour; the sweep reads it ahead under the
+same key.
 """
 
 from __future__ import annotations
@@ -148,6 +149,56 @@ def test_a_read_that_runs_out_of_time_is_a_503(
     response = auth_client.get(URL)
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert response.json()["code"] == "org_filter_fields_unavailable"
+
+
+def test_a_read_that_fails_answers_the_last_fields_read(
+    auth_client, observe_project, monkeypatch, read
+):
+    end = datetime(2026, 12, 8, 10, tzinfo=UTC)
+    week = {"start": iso(end - timedelta(days=7)), "end": iso(end)}
+    before = datetime.now(UTC)
+    assert auth_client.get(URL, week).status_code == status.HTTP_200_OK
+    after = datetime.now(UTC)
+    asked = []
+
+    def slow(project_ids, window):
+        asked.append(window)
+        raise scope.ScopeUnavailable("Filter fields took too long to read.")
+
+    monkeypatch.setattr(scope, "org_filter_fields", slow)
+    later = end + timedelta(hours=3)
+    moved = {"start": iso(later - timedelta(days=7)), "end": iso(later)}
+    response = auth_client.get(URL, moved)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # Marked as an earlier read's, with when it was.
+    body = response.json()
+    as_of = body["result"].pop("as_of")
+    assert body["result"] == {"fields": FIELDS, "stale": True}
+    assert before <= datetime.fromisoformat(as_of) <= after
+    body["result"]["as_of"] = as_of
+    assert TopicsOrgFilterFieldsResponseSerializer(data=body).is_valid()
+    # Asked again, it answers the same without reading; Retry reads.
+    assert auth_client.get(URL, moved).json() == body
+    assert len(asked) == 1
+    assert auth_client.get(URL, {**moved, "retry": "true"}).json() == body
+    assert len(asked) == 2
+    # Another range over the same projects has no last fields.
+    response = auth_client.get(
+        URL, {"start": iso(later - timedelta(days=1)), "end": iso(later)}
+    )
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+
+def test_estimated_counts_say_so(auth_client, observe_project, monkeypatch):
+    values = [
+        {"v": "gpt-5.1-mini", "count": 150_000, "approximate": True},
+        {"v": "claude", "count": 41},
+    ]
+    sampled = [{**FIELDS[0], "values": values}, FIELDS[1]]
+    monkeypatch.setattr(scope, "org_filter_fields", lambda ids, window: sampled)
+    body = auth_client.get(URL).json()
+    assert body["result"] == {"fields": sampled}
+    assert TopicsOrgFilterFieldsResponseSerializer(data=body).is_valid()
 
 
 def test_a_second_request_is_served_from_the_cache(auth_client, observe_project, read):

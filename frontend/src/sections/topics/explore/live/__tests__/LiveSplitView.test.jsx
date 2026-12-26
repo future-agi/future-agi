@@ -114,6 +114,29 @@ describe("Split view", () => {
     expect(within(row).getByText("↓30")).toBeVisible();
   });
 
+  it("says how many of a value's sessions have a value of the measure", () => {
+    const cells = [
+      { v: "v2.4", sessions: 250, measured: 35, value: 0.55, worse: true },
+      { v: "v2.3", sessions: 250, measured: 250, value: 0.85 },
+    ];
+    view({
+      breakdown: {
+        ...BREAKDOWN,
+        rows: [{ ...BREAKDOWN.rows[0], cells }, ...BREAKDOWN.rows.slice(1)],
+      },
+    });
+    const row = screen.getByRole("link", {
+      name: "Refunds, v2.4 30 points worse",
+    });
+    const titles = [...row.querySelectorAll("[title]")].map((dot) =>
+      dot.getAttribute("title"),
+    );
+    expect(titles.join("\n")).toContain("250 sessions, 35 with a value");
+    expect(
+      titles.filter((title) => title.includes("with a value")),
+    ).toHaveLength(1);
+  });
+
   it("folds the topics with no big difference until asked", () => {
     view();
     const fold = screen.getByRole("button", {
@@ -129,6 +152,84 @@ describe("Split view", () => {
     expect(
       screen.getByRole("link", { name: "Login, one value only" }),
     ).toBeVisible();
+  });
+
+  // A week with one model said "No clear gap" and "no big difference", as
+  // though something had been compared.
+  it("says when the split has only one value", () => {
+    const rows = BREAKDOWN.rows.map((row) => ({
+      ...row,
+      quiet: true,
+      cells: [{ v: "v2.4", sessions: row.sessions, value: row.value }],
+    }));
+    const values = [
+      { v: "v2.4", label: "v2.4", sessions: 1100 },
+      { v: "__unset__", label: "Not set", sessions: 100, is_unset: true },
+    ];
+    view({ breakdown: { ...BREAKDOWN, values, rows } });
+    expect(
+      screen.getByText(
+        "Only one Prompt Version in this period (v2.4), so there is nothing to compare",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("No clear gap")).toBeNull();
+    expect(screen.queryByText(/no big difference/)).toBeNull();
+    expect(screen.getByRole("button", { name: /3 topics/ })).toBeVisible();
+  });
+
+  // Two thirds of the first real run were in no topic: a split that left them
+  // out ranked its values by the rest.
+  describe("the sessions in none of the topics", () => {
+    const withRest = {
+      ...BREAKDOWN,
+      other: {
+        topic_id: "__other__",
+        sessions: 649,
+        value: 0.72,
+        gap_label: "",
+        quiet: true,
+        cells: [
+          { v: "v2.4", sessions: 350, value: 0.6 },
+          { v: "v2.3", sessions: 299, value: 0.86 },
+        ],
+      },
+    };
+    const rest = () => document.querySelector('[data-split-row="other"]');
+
+    it("are the last row, with nothing to open or called out", () => {
+      view({ breakdown: withRest });
+      expect(rest()).toHaveTextContent(/^Other72%/);
+      expect(rest()).not.toHaveAttribute("href");
+      expect(rest().querySelector("[data-tone]")).toBeNull();
+      expect(
+        rest().querySelector('[title*="v2.4 · 60%"][title*="350 sessions"]'),
+      ).not.toBeNull();
+      expect(within(rest()).getByText("Other")).toHaveAttribute(
+        "title",
+        "649 sessions in none of the topics",
+      );
+    });
+
+    it("say they may have had no problem where the AI falls short", () => {
+      view({
+        breakdown: withRest,
+        lens: { id: "short", name: "Where AI falls short" },
+      });
+      expect(rest()).toHaveTextContent(/^No problem, or in no topic/);
+    });
+
+    it("say they may have shown no feeling on How users feel", () => {
+      view({
+        breakdown: withRest,
+        lens: { id: "feel", name: "How users feel" },
+      });
+      expect(rest()).toHaveTextContent(/^Showed no feeling, or in no topic/);
+    });
+
+    it("are left out while a search is for topics, and when there are none", () => {
+      view({ breakdown: withRest, withOther: false });
+      expect(rest()).toBeNull();
+    });
   });
 
   it("keys each value's mark and rings the fold of small values", () => {

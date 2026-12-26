@@ -150,6 +150,7 @@ def test_a_preview_starts_with_the_projects_scope_and_reads_as_running(
     assert running.json()["result"] == {
         "status": "running",
         "kind": "setup",
+        "judged": False,
         "daily": [],
         "first_finding": None,
         "population": None,
@@ -236,8 +237,11 @@ def test_a_done_preview_shows_its_topics_and_keeps_no_session_text(
     assert response.json()["result"] == {
         "status": "done",
         "kind": "setup",
+        # A project with no settings yet is read without a model: nothing in
+        # the preview says how a session ended.
+        "judged": False,
         "daily": [],
-        "first_finding": setup_preview.first_finding(setup_preview.get(preview_id)),
+        "first_finding": None,
         "population": 52_000,
         "sampled": 500,
         "topics": [

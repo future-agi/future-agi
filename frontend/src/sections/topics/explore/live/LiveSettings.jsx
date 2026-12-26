@@ -29,6 +29,8 @@ import {
   useSetupPreview,
   useStartSetupPreview,
 } from "../api/configApi";
+import { AgentDescription } from "./customize/customizeParts";
+import { describedBody } from "./customize/settingsModel";
 import { useLiveRead } from "./liveApi";
 import { panel, titleStyle } from "../TopicAttention";
 
@@ -108,6 +110,7 @@ export default function LiveSettings({ projectId, config, onClose }) {
     String(Math.max(1, Math.ceil((config.readiness_s ?? 600) / 60))),
   );
   const [model, setModel] = useState(config.reading_model || "fast");
+  const [about, setAbout] = useState(config.agent_description ?? "");
   const [limit, setLimit] = useState(String(config.credits?.cap ?? ""));
   const [redact, setRedact] = useState(config.redact_pii !== false);
   const [stop, setStop] = useState(false);
@@ -169,6 +172,7 @@ export default function LiveSettings({ projectId, config, onClose }) {
           readiness_s: Number(quiet) * 60,
           redact_pii: redact,
           ...(!basic ? { reading_model: model } : {}),
+          ...describedBody(config, about, basic),
           ...(billed
             ? { credit_cap: limit === "" ? null : Number(limit) }
             : {}),
@@ -282,6 +286,13 @@ export default function LiveSettings({ projectId, config, onClose }) {
                   </MenuItem>
                 ))}
               </TextField>
+            )}
+            {!basic && (
+              <AgentDescription
+                value={about}
+                onChange={setAbout}
+                one={unit.one}
+              />
             )}
             <Stack direction={{ xs: "column", sm: "row" }} gap={1.5}>
               <TextField

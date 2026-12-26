@@ -1,6 +1,7 @@
 import React from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SessionsView from "../Sessions-view";
 
@@ -169,6 +170,34 @@ beforeEach(() => {
   harness.observeHeader.activeViewConfig = null;
   harness.toast.mockReset();
   localStorage.clear();
+});
+
+describe("the chart over the Sessions list", () => {
+  const TOPIC = "want:0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
+
+  it("is of the topic the list is opened on", async () => {
+    window.history.replaceState({}, "", `/?topic=${TOPIC}`);
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter initialEntries={[`/?topic=${TOPIC}`]}>
+            <React.Suspense fallback={null}>
+              <SessionsView />
+            </React.Suspense>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(lastCompareGraph()?.topic).toBe(TOPIC));
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+  it("is of every session without one", async () => {
+    renderView();
+    await waitFor(() => expect(lastCompareGraph()).toBeDefined());
+    expect(lastCompareGraph().topic).toBeUndefined();
+  });
 });
 
 describe("Sessions filter chips", () => {

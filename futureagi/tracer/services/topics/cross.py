@@ -25,6 +25,7 @@ from django.db.models import Case, Count, IntegerField, OuterRef, Subquery, Valu
 
 from tracer.models.topics import Topic, TopicStatus
 from tracer.services.topics import store
+from tracer.services.topics.map_read import short_summary
 
 logger = structlog.get_logger(__name__)
 
@@ -385,7 +386,7 @@ def example_cards(project, unit: str, picks) -> list[dict]:
             "ask": asks.get(_key(fact.unit_id), ""),
             "broke_reply": _broke_reply(fact),
             "broke_turn": fact.broke_turn,
-            "summary": (fact.summary or "")[:SUMMARY_CHARS],
+            "summary": short_summary(fact.summary, SUMMARY_CHARS),
             "moved_out": False,
         }
         for fact in facts

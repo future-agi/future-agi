@@ -242,14 +242,17 @@ def _example_cards(project, unit: str, facts: list) -> list[dict]:
             cards.append(example_card(fact))
             continue
         turns = transcript.parse_turns(
-            text["content"], unit=unit, broke_turn=fact.broke_turn
+            text["content"], unit=unit, broke_turn=fact.broke_turn, quotes=fact.quotes
         )
-        ask, reply, _ = transcript.ask_and_reply(turns)
+        call = transcript.holds_call(text["content"])
+        ask, reply, _ = transcript.ask_and_reply(turns, call=call)
         cards.append(
             example_card(
                 fact,
                 ask=ask or None,
-                reply=reply or None,
+                # A call whose quotes hold no reply shows none, never one of
+                # them, such as the caller's words, in its place.
+                reply=reply if call else reply or None,
                 tool_failed=transcript.tool_failed(turns),
             )
         )
@@ -438,8 +441,18 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         unit_id = transcript.canonical_unit_id(unit, data["unit_id"])
         lens = data["lens"]
         fact = store.facts(project, unit=unit, unit_ids={unit_id}).first()
+        # The fact is found by any spelling of its id; its spans have only one.
+        stored_id = fact.unit_id if fact else unit_id
         try:
-            loaded = transcript.load_turns(project.id, unit, [unit_id])
+            loaded = transcript.load_turns(project.id, unit, [stored_id], whole=True)
+            text = loaded.get(stored_id)
+            if (
+                not text
+                and fact
+                and transcript.was_deleted(project.id, unit, stored_id)
+            ):
+                # Its reading is on its way out too: nothing of it is shown.
+                fact = None
         except Exception:  # noqa: BLE001 - any read failure is a retryable 503
             logger.warning("topic_transcript_unread", project_id=str(project.id))
             return self._gm.custom_error_response(
@@ -447,7 +460,6 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                 f"This {label['one']} couldn't be read right now. Try again.",
                 code="transcript_unavailable",
             )
-        text = loaded.get(unit_id)
         if not text and fact is None:
             return self._gm.not_found(f"This {label['one']} is no longer available")
         entries = store.topics_for_units(project, [unit_id], [lens]).get(unit_id) or []
@@ -470,8 +482,21 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         unavailable = bool(text.get("content_unavailable"))
         turns: list[dict] = []
         if not missing:
+            broke_turn = fact.broke_turn if fact else None
             turns = transcript.parse_turns(
-                text["content"], unit=unit, broke_turn=fact.broke_turn if fact else None
+                text["content"],
+                unit=unit,
+                broke_turn=broke_turn,
+                quotes=fact.quotes if fact else None,
+            )
+            # Nothing marked in a recorded call means that no quote holds the
+            # agent's words: its last reply is not where it broke either.
+            if transcript.holds_call(text["content"]):
+                broke_turn = None
+            # A person reads what was written, every turn of it, not the
+            # one-line, cut text the model reads.
+            turns = transcript.whole_messages(
+                turns, text.get("said"), broke_turn=broke_turn
             )
         reading = _reading(fact) if fact and missing else None
         started_at = fact.started_at if fact else text.get("time")
@@ -521,6 +546,7 @@ def failing_summaries(project, topic, now) -> list[dict]:
         out.append(
             {
                 "unit_id": fact.unit_id,
+                "fact_id": str(fact.pk),
                 "outcome": transcript.bucket(fact.outcome),
                 "summary": fact.summary or "",
                 "failure_mode": fact.failure_mode or "",

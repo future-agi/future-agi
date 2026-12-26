@@ -65,7 +65,7 @@ import { checksText } from "./insightsFindings";
 import { formatCount, runOutcome, runReadAny } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { isRunActive, lensFor, unitTitle } from "./insightsLenses";
-import { reportMetaParts, summaryIncomplete } from "./insightsReport";
+import { readOnce, reportMetaParts, summaryIncomplete } from "./insightsReport";
 import { shownScopeLabel } from "./insightsScope";
 import { ReportProvider, useReportModel } from "./reportContext";
 import { ErrorState, ToneChip } from "./parts";
@@ -217,11 +217,15 @@ export function ReportHeader({
   return (
     <Stack
       direction="row"
-      spacing={2}
+      flexWrap="wrap"
+      columnGap={2}
+      rowGap={1}
       alignItems="flex-start"
       justifyContent="space-between"
     >
-      <Box sx={{ minWidth: 0, flex: 1 }}>
+      {/* Where the name would have less than 240px beside the actions, they
+          go under it. */}
+      <Box sx={{ minWidth: 0, flex: "1 1 240px" }}>
         {/* In the hub the report's question is its name's tooltip, not a
             second heading over the findings. */}
         <InlineName
@@ -716,6 +720,7 @@ export default function ReportPage({
       projectId,
       runId: run?.id,
       unit: run?.unit || config?.unit,
+      readOnce: readOnce(run?.result?.engine),
       openCategory,
       // In the hub a category named on the page (a finding's chip, the
       // share card) is focused in the table below, as the design does.
@@ -727,6 +732,7 @@ export default function ReportPage({
       projectId,
       run?.id,
       run?.unit,
+      run?.result?.engine,
       config?.unit,
       openCategory,
       pickCategory,

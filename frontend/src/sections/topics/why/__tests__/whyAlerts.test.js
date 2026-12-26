@@ -752,6 +752,10 @@ describe("topic alerts", () => {
     expect(topicMonitorFor(exp)).toBeNull();
   });
 
+  it("watches no topic that is no longer in the project", () => {
+    expect(topicMonitorFor({ ...topic(), topic_gone: true })).toBeNull();
+  });
+
   it("watches a repeat of a drop as a drop of half as many points, at most 10", () => {
     expect(repeatPoints(-31)).toBe(REPEAT_POINTS_MAX);
     expect(repeatPoints(-6)).toBe(3);

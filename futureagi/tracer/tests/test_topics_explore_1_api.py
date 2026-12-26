@@ -29,6 +29,7 @@ from rest_framework import status
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.topics import TopicConfig, TopicConfigStatus
 from tracer.services.topics import faults
+from tracer.services.topics.scope import ScopeUnavailable
 from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -89,6 +90,7 @@ def fake_scope(monkeypatch, found=None, *, raises=None):
         return found
 
     module.matching_unit_ids = matching_unit_ids
+    module.ScopeUnavailable = ScopeUnavailable
     monkeypatch.setitem(sys.modules, module.__name__, module)
     return module
 
@@ -417,6 +419,61 @@ def test_filters_that_take_too_long_are_refused(
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert response.json()["code"] == "explore_too_slow"
     assert trends.calls == []
+
+
+def test_filters_the_server_cannot_read_say_why(
+    auth_client, observe_project, monkeypatch
+):
+    """As on the other Topics pages: 400 with the reader's own reason."""
+    live(observe_project)
+    trends = fake_view(monkeypatch, "trends")
+    reason = "These filters keep too many sessions."
+    fake_scope(monkeypatch, raises=ScopeUnavailable(reason))
+
+    response = read(auth_client, observe_project, filters=json.dumps([ERRORED]))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["code"] == "filters_unreadable"
+    assert reason in json.dumps(response.json())
+    assert trends.calls == []
+
+
+def test_my_annotations_are_the_callers_own(
+    auth_client, observe_project, organization, workspace, user, monkeypatch
+):
+    """The filter is bound to whoever asks, and the answer kept for one
+    person is never served to another."""
+    live(observe_project)
+    trends = fake_view(monkeypatch, "trends")
+    scope = fake_scope(monkeypatch, found=["u1"])
+    other = viewer(organization, workspace)
+    query = {
+        "filters": json.dumps(
+            [
+                {
+                    "column_id": "my_annotations",
+                    "filter_config": {
+                        "col_type": "ANNOTATION",
+                        "filter_type": "boolean",
+                        "filter_op": "equals",
+                        "filter_value": True,
+                    },
+                }
+            ]
+        ),
+        "start": "2026-12-13T05:00:00Z",
+        "end": "2026-12-20T05:00:00Z",
+    }
+
+    for client in (auth_client, other, auth_client):
+        response = read(client, observe_project, **query)
+        assert response.status_code == status.HTTP_200_OK, response.content
+
+    # One read each; the first person's second visit is their kept answer.
+    assert len(scope.calls) == len(trends.calls) == 2
+    asked_as = [call[2][0]["filter_config"]["user_id"] for call in scope.calls]
+    assert asked_as[0] == str(user.id)
+    assert asked_as[1] not in ("", None, str(user.id))
 
 
 # ─── The E2E fault switch ────────────────────────────────────────────────────

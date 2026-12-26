@@ -536,7 +536,7 @@ describe("InsightsView", () => {
         () =>
           expect(
             screen.getAllByText(
-              "11 analysed (4 had no failure) · 1 couldn't be read · 0 skipped",
+              "15 analysed (4 had no failure) · 1 couldn't be read · 0 skipped",
             ),
           ).toHaveLength(2),
         { timeout: 5000 },
@@ -649,6 +649,22 @@ describe("InsightsView", () => {
     expect(
       screen.getByText(/No credits left for a preview\./),
     ).toBeInTheDocument();
+  });
+
+  it("lets the form's buttons go under their text where both don't fit", async () => {
+    renderAt("?new=1&lens=usage");
+    const preview = await screen.findByRole("button", {
+      name: "Preview on 3 examples",
+    });
+    expect(screen.getByTestId("report-preview-row")).toContainElement(preview);
+    // Never narrower than its words, which would run out of the card.
+    expect(preview).toHaveStyle({ flexShrink: "0", whiteSpace: "nowrap" });
+    expect(screen.getByTestId("report-run-row")).toContainElement(
+      screen.getByRole("button", { name: "Run report" }),
+    );
+    ["report-preview-row", "report-run-row"].forEach((row) =>
+      expect(screen.getByTestId(row)).toHaveStyle({ flexWrap: "wrap" }),
+    );
   });
 
   it("prices suggested, typed, follow-up and retry questions before they can be asked", async () => {
@@ -843,6 +859,140 @@ describe("InsightsView", () => {
       await screen.findByText("sessions/failures test"),
     ).toBeInTheDocument();
   });
+
+  describe("on a phone, one column", () => {
+    const list = () =>
+      within(screen.getByRole("navigation", { name: "Reports" }));
+    const pane = () => document.getElementById("insights-pane");
+
+    it("opens the reports in the report's place, until one is picked", async () => {
+      setViewport(390);
+      // Left open on a wide screen: beside a phone's report it left it no room.
+      globalThis.localStorage.setItem("hub-insights-rail-collapsed", "0");
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      expect(
+        await screen.findByRole("table", undefined, { timeout: 5000 }),
+      ).toBeVisible();
+      expect(list().queryByText("users/personas test")).toBeNull();
+
+      fireEvent.click(list().getByRole("button", { name: "Show reports" }));
+      expect(await list().findByText("users/personas test")).toBeVisible();
+      expect(pane()).not.toBeVisible();
+
+      fireEvent.click(
+        list().getByRole("link", {
+          name: "Open report sessions/failures test",
+        }),
+      );
+      expect(pane()).toBeVisible();
+      expect(list().queryByText("users/personas test")).toBeNull();
+      // Nor does a phone change what a wide screen opens with.
+      expect(
+        globalThis.localStorage.getItem("hub-insights-rail-collapsed"),
+      ).toBe("0");
+    });
+
+    it("lists a category's statements in words, with its tree on demand", async () => {
+      setViewport(390);
+      mocks.enriched = true;
+      renderAt(`?report=${CONFIG_ID}&category=3ffe0720fc9b`, { hub: true });
+      const said = await screen.findByText(/Coastline Rain Shell's material/);
+      const table = screen.getByRole("table");
+      expect(
+        within(table)
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent),
+      ).toEqual(["Summary"]);
+      // What the other columns say stands under the words, in the same cell.
+      const row = within(said.closest("tr"));
+      expect(row.getAllByRole("cell")).toHaveLength(1);
+      expect(row.getByText("Sentiment 2/5")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+      expect(
+        within(screen.getByRole("table"))
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent),
+      ).toEqual(["First message", ""]);
+
+      expect(screen.queryByRole("tree")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "All categories" }));
+      const other = within(screen.getByRole("tree"))
+        .getAllByRole("treeitem")
+        .find((item) => item.getAttribute("aria-selected") === "false");
+      fireEvent.click(other);
+      // The next category opens at its own top.
+      await waitFor(() => expect(screen.queryByRole("tree")).toBeNull());
+      expect(screen.getByTestId("location").textContent).not.toContain(
+        "category=3ffe0720fc9b",
+      );
+    });
+  });
+
+  // The run as one of a report that asks for no attributes.
+  const askForNoAttributes = () => {
+    const base = mocks.readQuery.getMockImplementation();
+    mocks.readQuery.mockImplementation((url, options) => {
+      if (url !== `/tracer/insights/runs/${RUN_ID}/`) return base(url, options);
+      const { result } = enrichedRunFixture;
+      return ok({
+        ...result,
+        settings: { ...result.settings, attributes: [] },
+      });
+    });
+  };
+
+  // On 1,024 px, beside the app's menu, the words had 56 px.
+  it.each([
+    [1024, false, false],
+    [1199, false, false],
+    [1200, false, true],
+    [1280, true, false],
+    [1399, true, false],
+    [1400, true, true],
+  ])(
+    "on %i px (attributes: %s) sets a category's tree and columns side by side: %s",
+    async (width, attributes, wide) => {
+      setViewport(width);
+      mocks.enriched = true;
+      if (!attributes) askForNoAttributes();
+      renderAt(`?report=${CONFIG_ID}&category=3ffe0720fc9b`, { hub: true });
+      await screen.findByText(/Coastline Rain Shell's material/);
+      const heads = within(screen.getByRole("table"))
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent);
+      expect(heads[0]).toBe("Summary");
+      expect(heads.includes("Outcome")).toBe(wide);
+      expect(Boolean(screen.queryByRole("tree"))).toBe(wide);
+      expect(
+        Boolean(screen.queryByRole("button", { name: "All categories" })),
+      ).toBe(!wide);
+    },
+  );
+
+  // On 1,200 px, beside the tree, the first message of a session had 50 px.
+  it.each([
+    [1200, "First message|"],
+    [1399, "First message|"],
+    [1400, "Time|User|First message|Turns|Latency|Cost|Errors|"],
+  ])(
+    "on %i px lists a category's sessions beside its tree with the columns %s",
+    async (width, heads) => {
+      setViewport(width);
+      mocks.enriched = true;
+      askForNoAttributes();
+      renderAt(`?report=${CONFIG_ID}&category=3ffe0720fc9b`, { hub: true });
+      await screen.findByText(/Coastline Rain Shell's material/);
+      fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+      expect(screen.getByRole("tree")).toBeInTheDocument();
+      expect(
+        within(screen.getByRole("table"))
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent)
+          .join("|"),
+      ).toBe(heads);
+    },
+  );
 
   it("reads the report's latest run beside the report, not after it", async () => {
     const base = mocks.readQuery.getMockImplementation();
@@ -1052,7 +1202,7 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "108 sessions sampled of 108 · 72 analysed (34 had no failure) · 39 users · Oct 9–15",
+        "108 sessions sampled of 108 · 106 analysed · 72 with a failure, from 39 users · Oct 9–15",
       ),
     ).toBeInTheDocument();
     // The first sentence of a key point is its headline.
@@ -1077,7 +1227,7 @@ describe("InsightsView", () => {
       within(table).getAllByText("Sentiment 4.0 vs 2.0").length,
     ).toBeGreaterThan(0);
     expect(
-      within(table).getByText("All sessions analysed: 72"),
+      within(table).getByText("All sessions with a failure: 72"),
     ).toBeInTheDocument();
     // No previous run: no Change column and no change cards.
     expect(within(table).queryByText("Change")).toBeNull();
@@ -1360,6 +1510,31 @@ describe("InsightsView", () => {
       window.map((value) => new Date(value).getTime()),
     );
   });
+
+  // The Insights agent can verify its own readings; the built-in engine's
+  // are read once.
+  it.each([
+    ["builtin", /^Each is one AI reading, not checked again\. Click a row/],
+    ["omega", /^Click a row to read it with its evidence$/],
+  ])(
+    "says what a category's list by the %s engine rests on",
+    async (kind, said) => {
+      mocks.enriched = true;
+      const run = enrichedRunFixture.result;
+      const base = mocks.readQuery.getMockImplementation();
+      mocks.readQuery.mockImplementation((url, options) =>
+        url === `/tracer/insights/runs/${RUN_ID}/`
+          ? ok({ ...run, result: { ...run.result, engine: { kind } } })
+          : base(url, options),
+      );
+      renderAt(`?report=${CONFIG_ID}&category=a55e9078defc`);
+      expect(await screen.findByText(said)).toBeInTheDocument();
+      // The other list shows the raw rows, which no model wrote.
+      const lists = screen.getByRole("group", { name: "Show" });
+      fireEvent.click(within(lists).getAllByRole("button")[1]);
+      expect(screen.queryByText(said)).toBeNull();
+    },
+  );
 
   it("marks the evidence inside the example's content", async () => {
     mocks.enriched = true;

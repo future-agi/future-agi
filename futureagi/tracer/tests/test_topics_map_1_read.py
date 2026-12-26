@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from django.core.cache import cache
 
-from tracer.services.topics import map_read
+from tracer.services.topics import map_explain, map_read
 from tracer.services.topics.map_read import (
     MIN_DOTS,
     MIN_DOTS_LAST,
@@ -23,7 +23,6 @@ from tracer.services.topics.map_read import (
     plan_dots,
     quota,
     sessions_per_point,
-    short_name,
 )
 
 NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
@@ -78,14 +77,6 @@ def test_a_small_read_caps_its_dots_past_the_last_step():
     assert _cap_quotas({"a": 5}, {"a": 2}, 100) == ({"a": 5}, {"a": 2})
 
 
-def test_short_names_cut_at_a_word():
-    assert short_name("Refund status") == "Refund status"
-    cut = short_name("Asked about the refund status of an order placed abroad")
-    assert cut.endswith("…")
-    assert len(cut) <= 29
-    assert not cut[:-1].endswith(" ")
-
-
 def _c(
     cid, size, *, kind="topic", neighbors=(), merged=False, merged_into=None, **extra
 ):
@@ -116,6 +107,19 @@ def _c(
         "region": extra.pop("region", None),
         **extra,
     }
+
+
+def test_a_long_summary_ends_at_a_word_and_says_it_was_cut():
+    short = "Asked for a refund on a late parcel."
+    assert map_read.short_summary(short) == short
+    assert map_read.short_summary(None) == ""
+    told = "The user asked the agent to finish a story, and the answer " * 4
+    cut = map_read.short_summary(told)
+    assert cut.endswith("…") and len(cut) <= map_read.SUMMARY_CHARS + 1
+    assert told.startswith(cut[:-1]) and told[len(cut) - 1] in " ,"
+    # No space to end at: the whole room is used.
+    written = "请帮我把这个故事写完" * 30
+    assert map_read.short_summary(written) == f"{written[: map_read.SUMMARY_CHARS]}…"
 
 
 def test_neighbours_get_different_colours():
@@ -164,6 +168,16 @@ def test_the_want_answer_names_the_worst_topic():
         "bad": "34% unresolved",
         "cluster_id": "refund",
     }
+    # 7 of 23 are too few to call bad: the worst of those with enough is
+    # named, and with none of them only the biggest.
+    few = _c("access", 23, share=0.03)
+    few["outcome_mix"].update(resolved=16, unresolved=7)
+    assert answer("want", [*clusters, few], UNITS) == result
+    assert answer("want", [few], UNITS) == {
+        "text": "Access · 23 sessions",
+        "bad": None,
+        "cluster_id": "access",
+    }
 
 
 def test_the_short_answer_prefers_a_failing_part_and_growth():
@@ -181,8 +195,14 @@ def test_the_short_answer_prefers_a_failing_part_and_growth():
             links=[refund],
         ),
     ]
+    # Twice last week says so only where that is growth (``_flag_growth``).
+    result = answer("short", clusters, UNITS)
+    assert result["text"] == "Lobed · 40% Refund status"
+    clusters[1]["flags"]["grew"] = True
     result = answer("short", clusters, UNITS)
     assert result["text"] == "Lobed · 40% Refund status · 2.0x last week"
+    result = answer("short", clusters, UNITS, all_change="all sessions +20%")
+    assert result["text"].endswith(" · 2.0x last week · all sessions +20%")
     assert result["bad"] == "40% Refund status"
     assert result["cluster_id"] == "lobed"
 
@@ -196,8 +216,22 @@ def test_the_short_answer_names_the_value_nearly_all_of_it_carries():
     }
     clusters = [_c("misheard", 100, share=0.2, lobes=[whole])]
     result = answer("short", clusters, UNITS)
-    assert result["text"] == "Misheard · 95% Spanish"
-    assert result["bad"] == "95% Spanish"
+    assert result["text"] == "Misheard · 95% in Spanish"
+    assert result["bad"] == "95% in Spanish"
+    # A part named after a request is that request's name.
+    whole["top_attrs"] = [{"key": "want", "v": "x", "v_label": "Refund status"}]
+    assert answer("short", clusters, UNITS)["bad"] == "95% Refund status"
+    # A value no plain words fit is left out: the line counts the group.
+    whole["top_attrs"] = [{"key": "channel", "v": "unknown", "v_label": "unknown"}]
+    assert answer("short", clusters, UNITS)["bad"] == "100 sessions"
+
+
+def test_the_answer_writes_a_long_name_in_full():
+    name = "Ignored Explicit Instructions and Constraints"
+    group = _c("ignored", 139, share=0.36)
+    group.update(name=name, short_name="Ignored instructions")
+    assert answer("short", [group], UNITS)["text"] == f"{name} · 139 sessions"
+    assert answer("did", [group], UNITS)["text"] == f"{name} · 139 sessions"
 
 
 def test_the_short_answer_leads_with_the_groups_stand_out_value():
@@ -233,6 +267,55 @@ def test_a_stand_out_value_is_one_clearly_more_common_in_the_group():
     assert set(found) == {"loop"}
     assert found["loop"]["v"] == "v2.4"
     assert found["loop"]["share"] == 0.9
+
+
+@pytest.mark.parametrize(
+    "key, value, other, sessions, words",
+    [
+        ("turn_number", 1, 4, True, "ended after one turn"),
+        ("turn_number", 3.0, 1, True, "ended after 3 turns"),
+        # Turns numbered from 0, and a run's own place in its conversation.
+        ("turn_number", 1, 0, True, "with turn number: 1"),
+        ("turn_number", 1, 4, False, "with turn number: 1"),
+        ("shop.returning_customer", True, False, True, "with returning customer: yes"),
+        ("shop.returning_customer", False, True, True, "with returning customer: no"),
+        ("language", "English", "Spanish", True, "in English"),
+        ("prompt_version", "v2.4", "v2.3", True, "Prompt v2.4"),
+    ],
+)
+def test_a_stand_out_value_is_said_with_its_property(
+    key, value, other, sessions, words
+):
+    def dot(cid, held, i):
+        return {"id": f"{cid}{i}", "cluster_id": cid, "attrs": {key: held}}
+
+    dots = [dot("loop", value if i < 18 else other, i) for i in range(20)]
+    dots += [dot("even", value if i < 54 else other, i) for i in range(180)]
+    found = map_read._standouts(dots, [key], sessions=sessions)
+    assert found["loop"]["v_label"] == words
+    result = answer("short", [_c("loop", 20)], UNITS, found)
+    assert result["text"] == f"Loop · 90% {words}"
+
+
+def test_a_value_with_no_plain_words_never_leads():
+    """A blank stands out most in the group; the language, with less of a
+    lead, is said instead, and with nothing else to say no value is."""
+
+    def dot(cid, blank, language, i):
+        attrs = {"channel": blank, "language": language}
+        return {"id": f"{cid}{i}", "cluster_id": cid, "attrs": attrs}
+
+    dots = [
+        dot("loop", "" if i < 19 else "web", "Spanish" if i < 15 else "English", i)
+        for i in range(20)
+    ]
+    dots += [
+        dot("even", "" if i < 9 else "web", "Spanish" if i < 45 else "English", i)
+        for i in range(180)
+    ]
+    found = map_read._standouts(dots, ["channel", "language"])
+    assert found["loop"]["v_label"] == "in Spanish"
+    assert "loop" not in map_read._standouts(dots, ["channel"])
 
 
 def test_the_feel_answer_names_the_largest_feeling_and_its_top_request():
@@ -283,10 +366,19 @@ def test_the_did_answer_leads_with_failed_quietly():
         _c("retry", 30, kind="behaviour", region="failed_quietly"),
         _c("lookup", 900, kind="behaviour", region="worked"),
     ]
-    result = answer("did", clusters, {"one": "call", "many": "calls"})
-    assert result["text"] == "Failed quietly · 150 calls · 71% Refund status"
-    assert result["bad"] == "150"
-    without = answer("did", clusters[2:], {"one": "call", "many": "calls"})
+    calls = {"one": "call", "many": "calls"}
+    # The calls that failed so, not every call of the two groups.
+    quiet = {"n": 90, "name": "Refund status", "share": 0.62}
+    result = answer("did", clusters, calls, quiet=quiet)
+    assert result["text"] == "Failed quietly · 90 calls · 62% Refund status"
+    assert result["bad"] == "90"
+    assert result["cluster_id"] == "said-done"
+    untold = answer("did", clusters, calls, quiet={"n": 9, "name": None, "share": 0.5})
+    assert untold["text"] == "Failed quietly · 9 calls"
+    # Groups named so from their words alone, with no call that did.
+    none = answer("did", clusters, calls, quiet={"n": 0, "name": None, "share": 0.0})
+    assert none["text"] == "Lookup · 900 calls"
+    without = answer("did", clusters[2:], calls)
     assert without["text"] == "Lookup · 900 calls"
 
 
@@ -555,6 +647,71 @@ def test_no_did_topics_is_sorting(live_project, monkeypatch):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("first, grew", [(10, False), (20, True)])
+def test_a_group_grew_only_against_a_last_week_that_is_held(
+    live_project, no_map_lobes, first, grew
+):
+    """60 sessions a week after 30 is growth, unless the project's sessions
+    begin partway through the week before: then it says that only a part of
+    that week is there, for the map's badge and its panel."""
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Said done", lens="short")
+    layout(live_project, "short")
+    group(live_project, "short", refunds, 60, prefix="r")
+    group(live_project, "short", refunds, 30, prefix="r-last", days_ago=10)
+    for i in range(170):
+        # The sessions that fell short in no topic: as many in both weeks.
+        fact(live_project, f"other-{i}", NOW - timedelta(days=1))
+        fact(live_project, f"other-last-{i}", NOW - timedelta(days=10))
+    if first > 14:
+        group(live_project, "short", refunds, 1, prefix="r-old", days_ago=first)
+
+    result = model_for(live_project, "short")
+
+    (cluster,) = result["clusters"]
+    assert (cluster["prev_size"], cluster["size"]) == (30, 60)
+    assert cluster["flags"]["grew"] is grew
+    assert cluster["flags"]["part_before"] is not grew
+    assert ("last week" in result["meta"]["answer"]["text"]) is grew
+    # The panel's words for its change.
+    change = map_explain._change(cluster)
+    assert change == ({"label": "+100%", "dir": "up"} if grew else None)
+    fewer = map_explain._change({**cluster, "size": 15})
+    assert fewer == {"label": "−50%", "dir": "down"}
+    # All sessions rose 15% (200 to 230), which a part of a week can't say.
+    said = result["meta"]["all_change"]
+    assert said == ("all sessions +15%" if grew else None)
+
+
+@pytest.mark.django_db
+def test_a_group_that_rose_with_all_sessions_did_not_grow(live_project, no_map_lobes):
+    """As the Topics list's Grew chip: twice as many sessions, while there are
+    twice as many of every kind."""
+    from tracer.tests._topics import topic
+
+    broke = topic(live_project, "Said done", lens="short")
+    slow = topic(live_project, "Too slow", lens="short")
+    layout(live_project, "short")
+    for owner, prefix, before, now in ((broke, "b", 40, 80), (slow, "s", 40, 160)):
+        group(live_project, "short", owner, now, prefix=prefix)
+        group(live_project, "short", owner, before, prefix=f"{prefix}-l", days_ago=10)
+        group(live_project, "short", owner, 1, prefix=f"{prefix}-old", days_ago=20)
+    for i in range(80):
+        fact(live_project, f"other-{i}", NOW - timedelta(days=1))
+        fact(live_project, f"other-last-{i}", NOW - timedelta(days=10))
+
+    result = model_for(live_project, "short")
+
+    grew = {c["name"]: c["flags"]["grew"] for c in result["clusters"]}
+    assert grew == {"Said done": False, "Too slow": True}
+    assert result["meta"]["all_change"] == "all sessions +100%"
+    assert result["meta"]["answer"]["text"] == (
+        "Too slow · 100% Other · 4.0x last week · all sessions +100%"
+    )
+
+
+@pytest.mark.django_db
 def test_sizes_and_outcome_mix_are_exact(live_project, no_map_lobes):
     from tracer.tests._topics import topic
 
@@ -579,6 +736,11 @@ def test_sizes_and_outcome_mix_are_exact(live_project, no_map_lobes):
     assert meta["total"] == 24
     assert meta["total_all"] == 24
     assert len(meta["days"]) == 14
+    # When the first of them begins, so a range of days can be worded by the
+    # dates it touches: the 14 days end where the read's window does.
+    begins = datetime.fromisoformat(meta["starts_at"])
+    assert map_read.day_names(begins) == meta["days"]
+    assert begins.utcoffset() == timedelta(0)
     assert meta["window"] == {"this": [7, 13], "last": [0, 6]}
     clusters = {c["id"]: c for c in result["clusters"]}
     cluster = clusters[str(refunds.id)]
@@ -618,7 +780,7 @@ def test_short_drops_other_and_builds_the_caption(live_project, no_map_lobes):
     wrong = topic(live_project, "Said done while pending", lens="short")
     layout(live_project, "short")
     group(live_project, "short", wrong, 5, prefix="s", outcomes=("unresolved",))
-    group(live_project, "short", None, 10, prefix="fine")
+    said_fine(group(live_project, "short", None, 10, prefix="fine"))
 
     result = model_for(live_project, "short")
 
@@ -631,6 +793,58 @@ def test_short_drops_other_and_builds_the_caption(live_project, no_map_lobes):
         result["meta"]["caption"]
         == "Only sessions where something went wrong · 5 of 15"
     )
+
+
+def said_fine(facts, answers=("", "none", "None")):
+    """The reading found nothing wrong in these, in each of the words a stored
+    one says it."""
+    for i, f in enumerate(facts):
+        f.lens_readings = {"short": {"answer": answers[i % len(answers)]}}
+        f.save(update_fields=["lens_readings"])
+
+
+@pytest.mark.django_db
+def test_short_counts_the_shortfalls_in_no_topic(live_project, no_map_lobes):
+    """On real sessions the line said 157 went wrong where 384 had: those like
+    none of the topics were left out without a word, and a report on the same
+    week showed twice the failures."""
+    from tracer.services.topics import analytics
+    from tracer.tests._topics import topic
+
+    wrong = topic(live_project, "Said done while pending", lens="short")
+    layout(live_project, "short")
+    group(live_project, "short", wrong, 5, prefix="s", outcomes=("unresolved",))
+    said_fine(
+        group(live_project, "short", None, 3, prefix="odd"), ("Gave a wrong date",)
+    )
+    said_fine(group(live_project, "short", None, 7, prefix="fine"))
+    # The week before is no part of the week's line.
+    said_fine(
+        group(live_project, "short", None, 4, prefix="old", days_ago=9),
+        ("Gave a wrong date",),
+    )
+
+    result = model_for(live_project, "short")
+
+    assert result["meta"]["total"] == 5
+    assert (
+        result["meta"]["caption"]
+        == "Only sessions where something went wrong · 8 of 15 · 3 in no topic, not drawn"
+    )
+    # As the Topics list counts them: its topics' sessions and its Other's.
+    listed = analytics.overview(
+        live_project,
+        "short",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="ended_badly",
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+    )
+    rows = sum(row["sessions"] for row in listed["topics"])
+    assert (rows, listed["other"]["sessions"]) == (5, 3)
+    assert listed["no_problem"]["sessions"] == 7
 
 
 @pytest.mark.django_db
@@ -658,6 +872,89 @@ def test_feel_parts_are_the_top_three_want_topics(live_project, no_map_lobes):
     assert cluster["links"][0]["name"] == "Refunds"
     point = next(p for p in result["points"] if p["id"] == "f-000")
     assert point["links"]["want"] == str(wants[0].id)
+
+
+@pytest.mark.django_db
+def test_a_user_who_showed_no_feeling_is_not_drawn_as_other(live_project):
+    """Most users show no feeling in their words and are in no topic because
+    of it. The map draws those who did, and says how many it leaves out; a
+    feeling's share stays of every session."""
+    from tracer.services.topics import analytics
+    from tracer.tests._topics import topic
+
+    frustrated = topic(live_project, "Ignored what I said", lens="feel")
+    layout(live_project, "feel")
+
+    def sessions(held, n, prefix, feeling, **where):
+        group(live_project, "feel", held, n, prefix=prefix, feeling=feeling, **where)
+
+    sessions(frustrated, 4, "f", "frustrated")
+    # In no topic though the words showed a feeling: Other.
+    sessions(None, 2, "s", "satisfied", centre=(5.0, 5.0))
+    sessions(None, 13, "n", "neutral", centre=(9.0, 0.0))
+    sessions(None, 1, "b", "", centre=(9.0, 0.0))
+    sessions(None, 5, "l", "neutral", centre=(9.0, 0.0), days_ago=9)
+
+    result = model_for(live_project, "feel")
+
+    meta = result["meta"]
+    sizes = {c["name"]: (c["size"], c["prev_size"]) for c in result["clusters"]}
+    assert sizes == {"Ignored what I said": (4, 0), "Other": (2, 0)}
+    assert {p["feeling"] for p in result["points"]} == {"frustrated", "satisfied"}
+    assert (meta["total"], meta["total_all"]) == (6, 20)
+    assert meta["caption"] == "14 of 20 sessions showed no feeling, not drawn"
+    held = next(c for c in result["clusters"] if c["id"] == str(frustrated.id))
+    assert held["share"] == 0.2
+    # As the Topics list counts them.
+    listed = analytics.overview(
+        live_project,
+        "feel",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        sort=None,
+        with_why=False,
+    )
+    assert (listed["no_feeling"]["sessions"], listed["other"]["sessions"]) == (14, 2)
+    # A filter matches among what is drawn.
+    matched = model_for(live_project, "feel", unit_ids={"f-000", "s-000", "n-000"})
+    assert matched["meta"]["matched"] == 2
+
+
+@pytest.mark.django_db
+def test_what_the_ai_did_writes_its_names_in_full(live_project):
+    """On the map and in its Show me links, as What users want does, unless a
+    group was given a short name of its own."""
+    from tracer.tests._topics import topic
+
+    long = "Declined or Redirected the Request"
+    declined = topic(live_project, long, lens="did")
+    said_done = topic(
+        live_project,
+        "Said done while the tool said pending",
+        lens="did",
+        origin_ref={"short_name": "Said done, was pending"},
+    )
+    layout(live_project, "did")
+    group(
+        live_project,
+        "did",
+        declined,
+        12,
+        prefix="d",
+        outcomes=("unresolved",),
+        no_tool=True,
+    )
+    group(live_project, "did", said_done, 8, prefix="s", centre=(5.0, 5.0))
+
+    result = model_for(live_project, "did")
+
+    names = {c["name"]: c["short_name"] for c in result["clusters"]}
+    assert names[long] == long
+    given = "Said done, was pending"
+    assert names["Said done while the tool said pending"] == given
+    assert [link["label"] for link in result["meta"]["highlights"]] == [long]
 
 
 @pytest.mark.django_db
@@ -737,6 +1034,90 @@ def test_did_clusters_are_behaviours_with_regions_lobes_and_highlights(
     assert len(result["meta"]["highlights"]) == 3
     assert result["meta"]["caption"] == map_read.DID_CAPTION
     assert result["meta"]["answer"]["text"].startswith("Failed quietly · 8 sessions")
+
+
+@pytest.mark.django_db
+def test_failed_quietly_counts_the_sessions_that_did(live_project):
+    """A group is painted Failed quietly from a part of its sessions. The line
+    counts those of every such group, and says which request most of them
+    came with, whatever the largest group mostly holds."""
+    from tracer.tests._topics import topic
+
+    wrote = topic(live_project, "Wrote code", lens="did")
+    listed = topic(live_project, "Made lists", lens="did")
+    lookup = topic(live_project, "Looked up and answered", lens="did")
+    code = topic(live_project, "Fix my code")
+    plans = topic(live_project, "Plan my week")
+    layout(live_project, "did")
+
+    def sessions(did, prefix, n, asked, *, silent, centre=(0.0, 0.0)):
+        for f in group(
+            live_project,
+            "did",
+            did,
+            n,
+            prefix=prefix,
+            centre=centre,
+            silent_failure=silent,
+        ):
+            assign(live_project, "want", f, asked)
+
+    # 20 sessions, 8 of them quiet, all but one of the 20 about code.
+    sessions(wrote, "w-quiet", 7, code, silent=True)
+    sessions(wrote, "w-plan", 1, plans, silent=True)
+    sessions(wrote, "w-fine", 12, code, silent=False)
+    # 14 sessions, 12 of them quiet, about plans.
+    sessions(listed, "p-quiet", 12, plans, silent=True, centre=(5.0, 5.0))
+    sessions(listed, "p-fine", 2, plans, silent=False, centre=(5.0, 5.0))
+    # One quiet failure in a group that mostly works is not counted with them.
+    sessions(lookup, "l-quiet", 1, code, silent=True, centre=(9.0, 0.0))
+    sessions(lookup, "l-fine", 20, code, silent=False, centre=(9.0, 0.0))
+
+    result = model_for(live_project, "did")
+
+    regions = {c["name"]: c["region"] for c in result["clusters"]}
+    assert regions["Wrote code"] == regions["Made lists"] == "failed_quietly"
+    assert regions["Looked up and answered"] == "worked"
+    told = result["meta"]["answer"]
+    assert told["text"] == "Failed quietly · 20 sessions · 65% Plan my week"
+    assert told["bad"] == "20"
+    assert told["cluster_id"] == str(wrote.id)
+
+
+@pytest.mark.django_db
+def test_a_group_named_for_failing_quietly_counts_all_that_fell_short(live_project):
+    """Its name says how its sessions failed, so each that did counts, also
+    one merged into it; the ones that went well do not."""
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    said = topic(
+        live_project,
+        "Said done while it said pending",
+        lens="did",
+        origin_ref={"region": "failed_quietly"},
+    )
+    merged = topic(
+        live_project,
+        "Said refunded",
+        lens="did",
+        status="merged",
+        merged_into=said,
+    )
+    layout(live_project, "did")
+    for held, n, prefix, outcome in (
+        (said, 9, "s-short", "unresolved"),
+        (merged, 2, "m-short", "unresolved"),
+        (said, 4, "s-fine", "resolved"),
+    ):
+        for f in group(
+            live_project, "did", held, n, prefix=prefix, outcomes=(outcome,)
+        ):
+            assign(live_project, "want", f, refunds)
+
+    told = model_for(live_project, "did")["meta"]["answer"]
+
+    assert told["text"] == "Failed quietly · 11 sessions · 100% Refund status"
 
 
 @pytest.mark.django_db

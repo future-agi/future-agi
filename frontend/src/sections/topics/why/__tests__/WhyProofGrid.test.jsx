@@ -267,7 +267,7 @@ describe("The grid by prompt version and model", () => {
     );
     renderPage();
     fireEvent.click(
-      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+      screen.getByRole("button", { name: "Model & provider, Possible" }),
     );
     const popover = screen.getByTestId("why-chip-popover");
     expect(within(popover).getByTestId("why-grid")).toBeInTheDocument();

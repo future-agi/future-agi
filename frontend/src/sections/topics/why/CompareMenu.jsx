@@ -34,6 +34,7 @@ import {
   canCompareGroups,
   changeDayWindows,
   compareGroups,
+  comparedDaysLabel,
   comparedMarkerId,
   comparesPreviousDays,
   customDayRange,
@@ -67,7 +68,7 @@ import { subjectHint } from "./whyList";
 // stretches move (the page's address keeps `?compare=previous`). Any other
 // choice starts that explanation, says what it compares, and opens it. The
 // releases are read only while the menu is open. The button names what the
-// page compares now, "Compare When it started: Nov 25", and its tooltip
+// page compares now, "Compare When it started: Nov 24", and its tooltip
 // the days on either side.
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -133,10 +134,10 @@ function windowDays(explanation) {
 
 /**
  * What the explanation compares, as the Compare button names it: "Before
- * v1.4.2" for a comparison around a release, "When it started: Nov 25" for
- * a change found in the series (the first of the after days), or the
- * window's days when nothing moved. `view` is the page address's compare
- * value: "previous" reads a found change over the last 7 days in place.
+ * v1.4.2" for a comparison around a release, "When it started: Nov 24" for
+ * a change found in the series (startedDay), or the window's days when
+ * nothing moved. `view` is the page address's compare value: "previous"
+ * reads a found change over the last 7 days in place.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function compareValue(explanation, view = null) {
@@ -150,31 +151,24 @@ export function compareValue(explanation, view = null) {
   if (comparesPreviousDays(explanation)) return PREVIOUS_LABEL;
   const custom = customSplitDay(explanation);
   if (custom) return `${CUSTOM_LABEL}: ${custom}`;
+  const days = comparedDaysLabel(explanation);
+  if (days) return days;
   const windows = changeDayWindows(explanation);
   if (windows) return `${WHEN_IT_STARTED}: ${startedDay(explanation, windows)}`;
   if (readNormalRange(explanation)) return NORMAL_RANGE;
   return windowDays(explanation) || "The whole window";
 }
 
-// From this UTC hour on, a change counts from the next day, as the design
-// names it.
-const LATE_HOUR = 18;
-const DAY_MS = 24 * 3600 * 1000;
-
 /**
  * The day the change started, as "When it started" names it. A daily chart
- * steps on the first of the after days, so that day is named. An hourly
- * one names the onset's own day ("Dec 16" for a change at Dec 16, 04:00
- * UTC, as the tooltip says), or the next day for one late in the evening
- * ("Nov 25" for Nov 24, 22:00), as the design's onsetDay does.
+ * steps on the first of the after days, so that day is named. An hourly one
+ * names the onset's own day, the one its tooltip, its chart and its timeline
+ * give: "Nov 24" for a change at Nov 24, 22:00 UTC.
  */
 function startedDay(explanation, windows) {
   const afterFirst = windows.after.split("–")[0];
   if (explanation?.request?.window?.bucket === "day") return afterFirst;
-  const onset = timeOf(explanation?.result?.change?.onset?.t);
-  if (onset === null) return afterFirst;
-  const late = new Date(onset).getUTCHours() >= LATE_HOUR;
-  const day = formatWhen(new Date(onset + (late ? DAY_MS : 0)).toISOString());
+  const day = formatWhen(explanation?.result?.change?.onset?.t);
   return day ? day.split(",")[0] : afterFirst;
 }
 
@@ -250,6 +244,7 @@ function ReleaseList({
   current,
   previous,
   found,
+  across = "",
   previousDays,
   custom = "",
   onCustom = null,
@@ -281,7 +276,7 @@ function ReleaseList({
       {/* The change found in the series: what every explanation compares
           unless it was asked around a release or over the last 7 days. */}
       <MenuItem
-        selected={!current && !previous && !grouped}
+        selected={!current && !previous && !grouped && !across}
         data-testid="why-compare-auto"
         onClick={() => onPick(null)}
       >
@@ -374,6 +369,8 @@ ReleaseList.propTypes = {
   previous: PropTypes.bool,
   /** changeDayWindows(): the days either side of the change found. */
   found: PropTypes.object,
+  /** comparedDaysLabel(): the days a topic's page compared, or "". */
+  across: PropTypes.string,
   /** previousDaysWindows(), or null when the window has no end. */
   previousDays: PropTypes.object,
   /** customSplitDay(): the day a custom comparison splits at, or "". */
@@ -480,6 +477,8 @@ export default function CompareMenu({
 
   const previous = comparesPreviousDays(explanation);
   const custom = customSplitDay(explanation);
+  // The days a topic's page set its range against ("Previous 30 days").
+  const across = comparedDaysLabel(explanation);
   const days = customDayRange(explanation);
   // The day picker for Custom, open or not, and the day in it.
   const [picking, setPicking] = useState(false);
@@ -525,13 +524,14 @@ export default function CompareMenu({
       return;
     }
     // What it compares already starts nothing: "When it started" unless it
-    // was asked around a release, over the last 7 days or across a custom
-    // day, and "Previous 7 days" once it was.
+    // was asked around a release, over the last 7 days, across a custom day
+    // or across a topic's own days, and "Previous 7 days" once it was.
     if (
       !choice &&
       !releaseCompare(explanation) &&
       !previous &&
       !custom &&
+      !across &&
       !groups
     ) {
       return;
@@ -610,10 +610,11 @@ export default function CompareMenu({
           current={comparedMarkerId(explanation)}
           previous={previous || lastWeek}
           found={
-            !comparedMarkerId(explanation) && !previous && !groups
+            !comparedMarkerId(explanation) && !previous && !groups && !across
               ? changeDayWindows(explanation)
               : null
           }
+          across={across}
           previousDays={previousDaysWindows(explanation)}
           custom={custom}
           onCustom={

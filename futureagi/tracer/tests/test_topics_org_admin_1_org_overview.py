@@ -328,6 +328,15 @@ def test_outcomes_use_the_api_buckets(auth_client, observe_project, fake):
     }
 
 
+def test_a_row_says_the_share_its_counts_are_of(auth_client, observe_project, fake):
+    live(observe_project)
+    TopicConfig.objects.filter(project=observe_project).update(coverage_rate=0.7)
+
+    [row] = _result(auth_client.get(URL, query()))["projects"]
+
+    assert row["coverage_rate"] == 0.7
+
+
 def test_the_last_seven_days_are_zero_filled(auth_client, observe_project, fake):
     live(observe_project)
     _fact(observe_project, "today-1", END - timedelta(hours=1))
@@ -588,6 +597,8 @@ def test_movers_rank_moves_of_a_point_on_300_units_without_hand_offs(
     assert names[:4] == ["Worse 5", "Worse 4", "Worse 3", "Worse 2"]
     assert movers[4]["name"] == "Better"
     assert movers[4]["improved"] is True
+    # The page draws an arrow and a colour on the first four only.
+    assert [mover["significant"] for mover in movers] == [True] * 4 + [False]
     assert movers[0]["from"] == pytest.approx(0.95)
     assert movers[0]["to"] == pytest.approx(0.4)
     assert movers[0]["lens_name"] == "What users want"

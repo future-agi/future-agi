@@ -89,7 +89,7 @@ import {
   WEEK,
   lateDouble,
   nextWindow,
-  windowLabel,
+  windowDates,
   withAdded,
   withoutIslands,
 } from "./live/mapLayers";
@@ -852,6 +852,8 @@ export function MapView({
   const userCam = useRef(false);
   const steer = (next) => {
     userCam.current = true;
+    // The group flown to is let go: the map no longer frames it again.
+    setFocus(null);
     setCamera(next);
   };
   // The live map's lasso selection (ids), the failing part being read in
@@ -993,6 +995,7 @@ export function MapView({
     setPanelLobe(null);
     setPin(null);
     setIsolated(null);
+    setFocus(null);
     setFocusLobe(null);
     setReading(null);
     setMode((m) => (m === "sentiment" && lens !== "feel" ? "topic" : m));
@@ -1020,7 +1023,15 @@ export function MapView({
     if (!focusId) return all;
     const near = all.find((g) => g.topic.id === focusId)?.topic.neighbors;
     const keep = new Set([focusId, ...(near ?? []).slice(0, 3)]);
-    return all.filter((g) => keep.has(g.topic.id));
+    // A nearby topic is only there for where it sits: its failing part's red
+    // rings would read as this topic's failures.
+    return all
+      .filter((g) => keep.has(g.topic.id))
+      .map((g) =>
+        g.topic.id === focusId || !g.topic.lobes?.length
+          ? g
+          : { ...g, topic: { ...g.topic, lobes: [] } },
+      );
   }, [model.groups, shown, focusId, names]);
   const fields = useMemo(() => mapFields(sources), [sources]);
   const versions = useMemo(
@@ -1186,11 +1197,13 @@ export function MapView({
   const pick = (id, pinned) => {
     setSelection({ id, pinned });
     setPanelLobe(null);
+    setFocus(null);
     if (id) setPicked(null);
   };
   const clear = () => {
     setSelection({});
     setPanelLobe(null);
+    setFocus(null);
   };
   const finishSelection = (ids) => {
     setChosen(ids);
@@ -1315,6 +1328,8 @@ export function MapView({
         theme,
         unit: meta.unit_label?.many,
         compare: Boolean(ghostDays),
+        // Said of this week against last, so not beside other rings.
+        allChange: thisWeek && !release ? meta.all_change : null,
       })
     : [];
   // A topic page's legend keeps the one word its map needs.
@@ -1328,6 +1343,7 @@ export function MapView({
   const home = is3d ? HOME : FLAT;
   const fit = () => {
     userCam.current = false;
+    setFocus(null);
     setFocusLobe(null);
     fly(home);
   };
@@ -1624,10 +1640,14 @@ export function MapView({
   // The day the window ends on, while Play runs or the week is moved.
   const moved =
     playing || win.start + win.len !== days.length || win.len !== firstLen;
+  const [windowFrom, windowTo] = windowDates(
+    days,
+    win.start,
+    win.len,
+    meta.starts_at,
+  );
   const dayText =
-    win.len >= days.length
-      ? windowLabel(days, 0, days.length)
-      : formatDay(days[Math.min(days.length - 1, win.start + win.len - 1)]);
+    win.len >= days.length ? `${windowFrom} – ${windowTo}` : windowTo;
   const end = spatial && (
     <>
       {moved && !playing && days.length > 0 && (
@@ -2118,6 +2138,7 @@ export function MapView({
       {spatial ? (
         <MapScrubber
           days={days}
+          startsAt={meta.starts_at}
           start={win.start}
           length={win.len}
           onWindow={moveWindow}

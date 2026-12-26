@@ -6,6 +6,7 @@ import {
   Button,
   Chip,
   IconButton,
+  Link,
   Skeleton,
   Stack,
   Tooltip,
@@ -44,6 +45,13 @@ const ROLES = { user: "User", agent: "Agent", tool: "Tool" };
 const UNAVAILABLE_TEXT = "This conversation's text can't be shown.";
 const DAYS_SHOWN = 14;
 const WEEK = 7;
+const DAY_MS = 86400000;
+// A message longer than this opens folded, so the next one is in reach.
+const LONG_CHARS = 1200;
+const LONG_LINES = 20;
+const FOLDED_LINES = 14;
+// With more marks than this, the timeline draws them with no gap.
+const TOUCHING = 60;
 
 const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -67,7 +75,8 @@ function Timeline({ timeline }) {
     <Tooltip title={tip} arrow describeChild>
       <Stack
         direction="row"
-        gap={0.5}
+        // A long conversation's marks touch, so they all fit the drawer.
+        gap={timeline.length > TOUCHING ? 0 : 0.5}
         data-testid="transcript-timeline"
         aria-label={tip}
         role="img"
@@ -90,20 +99,105 @@ function Timeline({ timeline }) {
 }
 Timeline.propTypes = { timeline: PropTypes.array.isRequired };
 
+// What the drawer does not show of a long conversation, with the way to all
+// of it in Observe.
+function NotShown({ children, observe }) {
+  return (
+    <Typography variant="s1" color="text.secondary">
+      {children}
+      {observe && (
+        <>
+          {" "}
+          <Link component={RouterLink} to={observe} color="inherit">
+            Open in Observe
+          </Link>
+        </>
+      )}
+    </Typography>
+  );
+}
+NotShown.propTypes = { children: PropTypes.node, observe: PropTypes.string };
+
+// How many turns' tool calls the drawer does not list, or not all of them.
+const turnsUnlisted = (turns) =>
+  new Set(turns.filter((turn) => turn.steps_unlisted).map((turn) => turn.turn))
+    .size;
+
+// A message as it was written, a long one folded with Show more.
+function TurnText({ text }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > LONG_CHARS || text.split("\n").length > LONG_LINES;
+  return (
+    <>
+      <Typography
+        component="div"
+        variant="m3"
+        sx={{
+          whiteSpace: "pre-wrap",
+          overflowWrap: "anywhere",
+          ...(long &&
+            !open && {
+              display: "-webkit-box",
+              WebkitLineClamp: FOLDED_LINES,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+            }),
+        }}
+      >
+        {text}
+      </Typography>
+      {long && (
+        <Button
+          size="small"
+          color="inherit"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          sx={{ mt: 0.5, ml: -1 }}
+        >
+          {open ? "Show less" : "Show more"}
+        </Button>
+      )}
+    </>
+  );
+}
+TurnText.propTypes = { text: PropTypes.string.isRequired };
+
 /**
- * "Ended badly · N this week": the topic's sessions that ended badly, per
- * day for the last 14 days (this week darker, a release dashed), with Fix
- * plan → (the suggested fix in its tooltip) and Open all →.
+ * "Ended badly · N this week": the topic's sessions that ended badly in the
+ * page's time range (`start` to `end`), as the page counts them (`count`),
+ * with a bar for each of the last 14 days (the range's darker, a release
+ * dashed), Fix plan → (the suggested fix in its tooltip) and Open all →. A
+ * range of 7 days that starts partway through a day touches 8 dates, so the
+ * bars alone do not add up to its count.
  */
-export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
+export function EndedBadly({
+  days,
+  count = null,
+  start = null,
+  end = null,
+  release,
+  fix,
+  onFixPlan,
+  openAll,
+  units,
+}) {
   const shown = (days ?? []).slice(-DAYS_SHOWN);
   if (!shown.length) return null;
   const counts = shown.map((day) => Number(day.count) || 0);
-  const week = counts.slice(-WEEK).reduce((sum, n) => sum + n, 0);
   const max = Math.max(1, ...counts);
-  const from = shown.length - WEEK;
+  const first = Date.parse(start);
+  const since = Number.isFinite(first)
+    ? new Date(first).toISOString().slice(0, 10)
+    : shown[Math.max(0, shown.length - WEEK)].date;
+  const inRange = shown.map((day) => day.date >= since);
+  const total = Number.isFinite(count)
+    ? count
+    : counts.reduce((sum, n, i) => sum + (inRange[i] ? n : 0), 0);
+  const span = Math.round((Date.parse(end) - first) / DAY_MS);
+  const when =
+    Number.isFinite(span) && span !== WEEK ? "in this time range" : "this week";
   const at = release ? shown.findIndex((day) => day.date === release.date) : -1;
-  const tip = `Similar ${units} in this topic that ended badly, per day for the last ${shown.length} days. Darker bars = this week${at >= 0 ? `; dashed line = ${release.label}` : ""}.`;
+  const tip = `Similar ${units} in this topic that ended badly, per day for the last ${shown.length} days. Darker bars = ${when.replace(/^in /, "")}${at >= 0 ? `; dashed line = ${release.label}` : ""}.`;
   return (
     <Stack
       gap={1}
@@ -120,9 +214,9 @@ export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
         <Box sx={{ flex: 1 }} />
         <Typography variant="s1" color="text.secondary">
           <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>
-            {formatCount(week)}
+            {formatCount(total)}
           </Box>{" "}
-          this week
+          {when}
         </Typography>
       </Stack>
       <Box
@@ -143,8 +237,8 @@ export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
               flex: "1 1 0",
               height: `${Math.max(2, ((Number(day.count) || 0) / max) * 100)}%`,
               borderRadius: "2px 2px 0 0",
-              bgcolor: i >= from ? "error.main" : "status.neutral.border",
-              opacity: i >= from ? 0.85 : 0.6,
+              bgcolor: inRange[i] ? "error.main" : "status.neutral.border",
+              opacity: inRange[i] ? 0.85 : 0.6,
             }}
           />
         ))}
@@ -201,6 +295,11 @@ export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
 EndedBadly.propTypes = {
   // [{date, count}], oldest first.
   days: PropTypes.array,
+  // How many ended badly in the time range, as the page counts them.
+  count: PropTypes.number,
+  // The page's time range, ISO.
+  start: PropTypes.string,
+  end: PropTypes.string,
   // {date, label}: a release on one of the days.
   release: PropTypes.object,
   fix: PropTypes.string,
@@ -243,6 +342,7 @@ export default function TopicTranscript({
   const removable = loaded && canEdit && Boolean(onRemove) && inTopic;
   const observe = data?.links?.session_url || data?.links?.trace_url || null;
   const turns = data?.turns ?? [];
+  const unlisted = turnsUnlisted(turns);
   const broke = turns.findIndex((turn) => turn.broke);
   const outcome = OUTCOMES[data?.outcome];
   const chips = (data?.chips ?? []).filter((chip) => chip?.value);
@@ -343,52 +443,57 @@ export default function TopicTranscript({
           )}
           {turns.length ? (
             <Stack gap={1.5}>
+              {unlisted > 0 && (
+                <NotShown observe={observe}>
+                  {`Any tool calls in ${formatCount(unlisted)} ${unlisted === 1 ? "turn" : "turns"} of this conversation are not all listed here.`}
+                </NotShown>
+              )}
               {turns.map((turn) => (
-                <Box
-                  key={turn.index}
-                  sx={{
-                    p: 1.5,
-                    borderRadius: 1,
-                    bgcolor: turn.broke ? "status.danger.bg" : "action.hover",
-                    ...(turn.broke && {
-                      borderLeft: "2px solid",
-                      borderColor: "error.main",
-                    }),
-                  }}
-                >
-                  <Stack direction="row" alignItems="center" gap={1}>
-                    <Typography variant="s1" fontWeight={600}>
-                      {turn.tool?.name || ROLES[turn.role] || turn.role}
-                    </Typography>
-                    {turn.broke && (
-                      <Tooltip
-                        arrow
-                        describeChild
-                        title={cap(brokeReason(turn, turns, shortName))}
-                      >
-                        <Chip
-                          size="small"
-                          color="error"
-                          variant="outlined"
-                          icon={
-                            <Iconify
-                              icon="solar:danger-circle-linear"
-                              width={13}
-                            />
-                          }
-                          label="Broke here"
-                        />
-                      </Tooltip>
-                    )}
-                  </Stack>
-                  <Typography
-                    component="div"
-                    variant="m3"
-                    sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+                <React.Fragment key={turn.index}>
+                  {turn.omitted_before > 0 && (
+                    <NotShown observe={observe}>
+                      {`${formatCount(turn.omitted_before)} ${turn.omitted_before === 1 ? "turn" : "turns"} not shown.`}
+                    </NotShown>
+                  )}
+                  <Box
+                    sx={{
+                      p: 1.5,
+                      borderRadius: 1,
+                      bgcolor: turn.broke ? "status.danger.bg" : "action.hover",
+                      ...(turn.broke && {
+                        borderLeft: "2px solid",
+                        borderColor: "error.main",
+                      }),
+                    }}
                   >
-                    {turn.text}
-                  </Typography>
-                </Box>
+                    <Stack direction="row" alignItems="center" gap={1}>
+                      <Typography variant="s1" fontWeight={600}>
+                        {turn.tool?.name || ROLES[turn.role] || turn.role}
+                      </Typography>
+                      {turn.broke && (
+                        <Tooltip
+                          arrow
+                          describeChild
+                          title={cap(brokeReason(turn, turns, shortName))}
+                        >
+                          <Chip
+                            size="small"
+                            color="error"
+                            variant="outlined"
+                            icon={
+                              <Iconify
+                                icon="solar:danger-circle-linear"
+                                width={13}
+                              />
+                            }
+                            label="Broke here"
+                          />
+                        </Tooltip>
+                      )}
+                    </Stack>
+                    <TurnText text={turn.text ?? ""} />
+                  </Box>
+                </React.Fragment>
               ))}
             </Stack>
           ) : data?.content_unavailable ? (

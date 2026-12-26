@@ -17,9 +17,14 @@ from django.urls import path
 from django.utils import timezone
 from rest_framework import status
 
+from tracer.models.project import Project
 from tracer.models.topics import TopicConfigStatus
+from tracer.services.clickhouse.v2.deterministic_id import (
+    deterministic_trace_session_id,
+)
 from tracer.services.topics import store
 from tracer.tests import _topics
+from tracer.tests._ch_seed import seed_ch_spans
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
@@ -27,6 +32,7 @@ from tracer.tests.test_instant_eval_insights_licensing import enterprise
 from tracer.views.topics.assignments import TopicAssignmentsLookupView
 
 LOOKUP = "/tracer/topics/assignments/lookup/"
+TRACES = "/tracer/trace/list_traces_of_session/"
 
 urlpatterns = [
     path(LOOKUP.lstrip("/"), TopicAssignmentsLookupView.as_view()),
@@ -96,6 +102,134 @@ def test_each_unit_gets_its_topics_as_asked(auth_client, observe_project):
         }
     ]
     assert topics["s-unread"] == []
+
+
+def _turn(project, session, started, attributes):
+    """One trace's root span as ClickHouse stores it."""
+    return {
+        "id": uuid.uuid4().hex[:16],
+        "trace_id": str(uuid.uuid4()),
+        "project_id": str(project.id),
+        "org_id": str(project.organization_id),
+        "parent_span_id": None,
+        "name": "turn",
+        "observation_type": "chain",
+        "status": "OK",
+        "start_time": started,
+        "end_time": started + timedelta(seconds=1),
+        "latency_ms": 1000,
+        "cost": 0.01,
+        "span_attributes": attributes,
+        "trace_session_id": session,
+        "created_at": started,
+        "updated_at": started,
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "paging",
+    [
+        {"cursor_mode": True},  # as the page asks
+        {"page_number": 0},
+        {"sort_params": [{"column_id": "cost", "direction": "desc"}]},
+    ],
+    ids=["cursor", "numbered", "by cost"],
+)
+def test_a_trace_row_carries_the_id_its_sessions_topic_is_read_by(
+    auth_client, observe_project, organization, workspace, paging
+):
+    """Observe's Trace list, then the lookup by its rows' session ids, as the
+    Topic column asks. Topics keeps a session under its id; the customer's
+    name for it may read like an id, be longer than the lookup takes, or not
+    be on the root span at all."""
+    _topics.live(observe_project)
+    here = observe_project.id
+    chat = deterministic_trace_session_id(here, "wc-90351b85c597")
+    uuid_name = str(uuid.uuid4())
+    long_name = "conversation-" * 60
+    earlier, seeded = str(uuid.uuid4()), str(uuid.uuid4())
+    sessions = {
+        "by name": (chat, {"session.id": "wc-90351b85c597"}),
+        "own attributes": (
+            deterministic_trace_session_id(here, "crm"),
+            {"session.id": "crm", "session_id": "crm-1", "trace_session_id": "mine"},
+        ),
+        "a uuid for a name": (
+            deterministic_trace_session_id(here, uuid_name),
+            {"session.id": uuid_name},
+        ),
+        "a long name": (
+            deterministic_trace_session_id(here, long_name),
+            {"session.id": long_name},
+        ),
+        "no name on the root": (deterministic_trace_session_id(here, "imported"), {}),
+        # An id from before ids were derived from the name, and a session
+        # whose id is its name.
+        "an earlier id": (earlier, {"session.id": "from the spring"}),
+        "the id itself": (seeded, {"session.id": seeded}),
+    }
+    hour = timezone.now().replace(minute=0, second=0, microsecond=0)
+    spans, expected = [], {}
+    for index, (name, (session, attributes)) in enumerate(sessions.items()):
+        started = hour - timedelta(hours=2, minutes=index)
+        span = _turn(observe_project, str(session), started, attributes)
+        spans.append(span)
+        expected[span["trace_id"]] = (str(session), name)
+        _read(observe_project, str(session), _topics.topic(observe_project, name))
+    alone = _turn(observe_project, None, hour - timedelta(hours=3), {})
+    seed_ch_spans([*spans, alone])
+    # The same name in another project is another session.
+    elsewhere = Project.objects.create(
+        name="Second",
+        organization=organization,
+        workspace=workspace,
+        model_type=observe_project.model_type,
+        trace_type="observe",
+    )
+    theirs = str(deterministic_trace_session_id(elsewhere.id, "wc-90351b85c597"))
+    _read(elsewhere, theirs, _topics.topic(elsewhere, "Not this project's"))
+
+    response = auth_client.post(
+        TRACES,
+        {
+            "project_id": str(here),
+            "page_size": 25,
+            **paging,
+            "filters": [
+                {
+                    "column_id": "created_at",
+                    "filter_config": {
+                        "col_type": "SYSTEM_METRIC",
+                        "filter_type": "datetime",
+                        "filter_op": "between",
+                        "filter_value": [
+                            (hour - timedelta(days=1)).isoformat(),
+                            hour.isoformat(),
+                        ],
+                    },
+                }
+            ],
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    rows = {row["trace_id"]: row for row in response.json()["result"]["table"]}
+    assert set(rows) == {*expected, alone["trace_id"]}
+    assert rows.pop(alone["trace_id"])["trace_session_id"] is None
+    ids = {trace: row["trace_session_id"] for trace, row in rows.items()}
+    assert ids == {trace: session for trace, (session, _) in expected.items()}
+    # The customer's name for the session stays in its own cell.
+    assert rows[spans[0]["trace_id"]]["session.id"] == "wc-90351b85c597"
+
+    response = post(auth_client, observe_project, [*ids.values(), theirs])
+    assert response.status_code == status.HTTP_200_OK, response.content
+    topics = response.json()["result"]["topics"]
+    assert topics.pop(theirs) == []
+    assert {session: entries[0]["name"] for session, entries in topics.items()} == dict(
+        expected.values()
+    )
 
 
 def test_a_lens_list_narrows_the_answer(auth_client, observe_project):

@@ -3376,6 +3376,18 @@ container start (or when its image is built).
     text = "Daily live processing limit per project. Set from 0 to 1000000 on API and workers. The initial backfill has its own limit."
 
     [[part.section.row]]
+    keys = ["TOPICS_READER_CONNECTIONS"]
+    default = "by `GRANIAN_WORKERS`: `32` for one web process, `16` each for two, `12` each for three to eight, then a share of 96"
+    setups = ["S", "D", "H"]
+    text = "Extra PostgreSQL connections one API or worker process may open to read the parts of a Topics page at the same time. They are opened for a read and closed after it. One page takes at most 16, and the next build of a page or map, read behind the one shown, takes one of its own. A page that finds none free reads its parts one after another: with `4`, a filtered topic page over a large project takes about a third longer. `0` never opens any. Count them in `max_connections`: replicas x web processes x this value, on top of the connections of requests and activities. A Temporal worker, which reads Topics pages ahead, counts as one more process with `32`. The default keeps one container's web processes within 96, a third of the 300 connections that Distributed's and the chart's bundled PostgreSQL allow (Standalone's allows 200). Lower it, or put a pooler in front, when replicas times that is more than PostgreSQL can spare. From 0 to 256. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["TOPICS_READ_WORK_MEM"]
+    default = "`0`: Postgres's own `work_mem`"
+    setups = ["S", "D", "H"]
+    text = "The memory each sort and hash of a Topics read over a period's sessions may use, for example `64MB`, set for that read's transaction only. More lets a project with millions of sessions a week count its distinct users without temporary files. A parallel read takes it from the database's shared memory: raise it only where Postgres has room there (a container's `/dev/shm` is 64 MB unless its `shm_size` says otherwise). A read that finds too little runs again without parallel workers, which is slower than leaving this at `0`. Any value that is not a Postgres memory size counts as `0`."
+
+    [[part.section.row]]
     keys = ["TOPICS_LOCAL_MODEL_DIR", "TOPICS_EMBED_MODEL"]
     default = "unset"
     setups = ["S", "D", "H"]
@@ -3422,6 +3434,12 @@ container start (or when its image is built).
     default = "`off`"
     setups = ["S", "D", "H"]
     text = "`on` (or `true`, `1`) turns on the API reads only the Insights hub makes, such as the recent Instant eval questions across projects. Off, they answer 404. Self-hosted installs that turn on `VITE_INSIGHTS_HUB` for the web app must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["ASK_VERSION_SPLIT"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on` (or `true`, `1`) lets an Instant eval question split its answers by prompt version: each run stores the prompt version of every row it reads. Runs made while it is off have no version to split by. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["WHY_EXPLAINER"]

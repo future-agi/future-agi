@@ -112,15 +112,37 @@ const quotesChecked = (summary) =>
         (f) => toEvidence(f?.evidence).length > 0,
       );
 
-// What the checks on a summary left out: findings dropped, and those that
-// could not be investigated.
+const counted = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/**
+ * What the built-in engine could not check on a report's front because the
+ * model did not answer or an example's text is gone (`checks.unchecked`):
+ * "2 findings and 1 highlight", or "" when everything was checked.
+ */
+export function uncheckedParts(summary) {
+  const { findings, highlights } = summary?.checks?.unchecked || {};
+  return [
+    findings > 0 && counted(findings, "finding"),
+    highlights > 0 && counted(highlights, "highlight"),
+  ]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+// What the checks on a summary left out: findings dropped, and in words those
+// that could not be investigated and what could not be checked in full.
 const checkCounts = (summary) => {
   const verification = summary?.verification || {};
+  const failed = Number(verification.investigations_failed) || 0;
+  const unchecked = uncheckedParts(summary);
   return {
     dropped:
       (Number(summary?.dropped_points) || 0) +
       (Number(verification.request_evidence_discarded) || 0),
-    unchecked: Number(verification.investigations_failed) || 0,
+    open: [
+      failed > 0 && `${failed} could not be investigated`,
+      unchecked && `${unchecked} could not be checked in full`,
+    ].filter(Boolean),
   };
 };
 
@@ -150,11 +172,8 @@ const verifierVerdict = (verification, engine) => {
  */
 export function verificationNote(summary, count, engine) {
   const verification = summary?.verification || {};
-  const { dropped, unchecked } = checkCounts(summary);
-  const tail = [
-    dropped > 0 && `${dropped} dropped`,
-    unchecked > 0 && `${unchecked} could not be investigated`,
-  ]
+  const { dropped, open } = checkCounts(summary);
+  const tail = [dropped > 0 && `${dropped} dropped`, ...open]
     .filter(Boolean)
     .map((part) => ` · ${part}`)
     .join("");
@@ -188,17 +207,18 @@ export function verificationNote(summary, count, engine) {
  * verifier passed them, read as `verificationNote` reads it. When the checks
  * left no finding, what they dropped: "0 findings retained · 2 dropped", and
  * when the verifier did not pass them, the findings it kept apart:
- * "0 findings retained · 2 not confirmed · 0 dropped". Null when there is no
- * summary, or no finding, no verdict against them and nothing left out.
+ * "0 findings retained · 2 not confirmed · 0 dropped". What could not be
+ * checked follows, never counted as dropped. Null when there is no summary, or
+ * no finding, no verdict against them and nothing left out.
  */
 export function checksText(summary, engine) {
   if (!summary || summary.error) return null;
   const count = normalizeFindings(summary).length;
-  const { dropped, unchecked } = checkCounts(summary);
+  const { dropped, open } = checkCounts(summary);
   const verdict = verifierVerdict(summary.verification, engine);
   const failed =
     summary.verified === false || Boolean(verdict && verdict !== "passed");
-  if (!count && !dropped && !unchecked && !failed) return null;
+  if (!count && !dropped && !open.length && !failed) return null;
   const verb = !count
     ? "retained"
     : failed
@@ -212,7 +232,7 @@ export function checksText(summary, engine) {
     `${count} ${count === 1 ? "finding" : "findings"} ${verb}`,
     !count && failed && (apart ? `${apart} not confirmed` : "not confirmed"),
     `${dropped} dropped`,
-    unchecked > 0 && `${unchecked} could not be investigated`,
+    ...open,
   ]
     .filter(Boolean)
     .join(" · ");

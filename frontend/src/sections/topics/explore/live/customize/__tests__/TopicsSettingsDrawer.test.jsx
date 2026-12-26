@@ -139,7 +139,7 @@ describe("Topics settings", () => {
     h.pricing = { data: { billed: false } };
     setup();
     expect(screen.getByTestId("week-credits")).toHaveTextContent(
-      "No credits on this deployment",
+      "Not billed on this deployment",
     );
     expect(screen.queryByText("credits a week")).toBeNull();
     expect(
@@ -190,6 +190,26 @@ describe("Topics settings", () => {
     expect(h.snack.mock.calls[0][0]).toBe(
       "Settings saved. New sessions use them within about 15 minutes: 20% of sessions, about 4 credits a week.",
     );
+  });
+
+  it("shows what the agent does, and sends it only when it was changed", async () => {
+    const config = { ...CONFIG, agent_description: "Helps people write code." };
+    setup(config);
+    const said = screen.getByLabelText(/What your agent does/);
+    expect(said).toHaveValue("Helps people write code.");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0]).not.toHaveProperty("agent_description");
+    fireEvent.change(said, { target: { value: "" } });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(2));
+    expect(h.save.mock.calls[1][0].agent_description).toBe("");
+    // Basic reads with no model: nothing to tell, so no field.
+    fireEvent.click(screen.getByRole("radio", { name: "Basic" }));
+    expect(screen.queryByLabelText(/What your agent does/)).toBeNull();
   });
 
   it("keeps at least one grouping on", () => {

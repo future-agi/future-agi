@@ -162,6 +162,25 @@ def test_the_history_names_the_first_topic_list(auth_client, observe_project):
     assert body["current_at"][:10] == edited_at.date().isoformat()
 
 
+def test_a_topic_added_at_night_is_not_of_the_first_list(auth_client, observe_project):
+    """It is first seen when the earliest of its sessions began, which is
+    before Topics was turned on for sessions of those 30 days."""
+    setup_at = timezone.now() - timedelta(days=1)
+    sources = (TopicTaxonomySource.SETUP, TopicTaxonomySource.REFIT)
+    for version, source in enumerate(sources, start=1):
+        TopicTaxonomyVersion.objects.create(
+            project=observe_project, lens="want", version=version, source=source
+        )
+    topic(observe_project, "Refunds", created_version=1, first_seen_at=setup_at)
+    earlier = setup_at - timedelta(days=19)
+    topic(observe_project, "Invoices", created_version=2, first_seen_at=earlier)
+
+    body = read(auth_client, observe_project).json()["result"]
+
+    assert body["version"] == 2
+    assert (body["first"]["version"], body["first"]["topics"]) == (1, 1)
+
+
 def test_the_history_keeps_to_the_current_list(auth_client, observe_project):
     """A list made again (a reseed) starts over: changes to the list before
     it are left out, so they never fill the newest EDITS_SHOWN."""

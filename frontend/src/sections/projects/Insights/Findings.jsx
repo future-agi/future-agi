@@ -11,6 +11,7 @@ import {
   citationBudget,
   normalizeFindings,
   splitFirstSentence,
+  uncheckedParts,
   verificationNote,
 } from "./insightsFindings";
 import { useReport } from "./reportContext";
@@ -58,6 +59,10 @@ function SeverityDot({ severity }) {
 SeverityDot.propTypes = { severity: PropTypes.string };
 
 const MAX_CHIPS = 2;
+// The hub's findings lay out by their own list's width, not the window's:
+// in a narrow one the chip goes under the headline, which then has the
+// line's whole width.
+const WIDE = "@container (min-width: 640px)";
 
 // A finding with no headline leads with its detail's first sentence.
 const withLead = (finding) => {
@@ -275,11 +280,13 @@ function HubFinding({ finding: given, index }) {
         }}
         sx={{
           display: "grid",
-          gridTemplateColumns: "20px minmax(0, 1fr) auto 28px",
+          gridTemplateColumns: "20px minmax(0, 1fr) 28px",
           columnGap: 1,
+          rowGap: 1,
           alignItems: "start",
           py: 2,
           cursor: canOpen ? "pointer" : "default",
+          [WIDE]: { gridTemplateColumns: "20px minmax(0, 1fr) auto 28px" },
           ...(canOpen && {
             "&:hover [data-finding-headline]": {
               textDecoration: "underline",
@@ -303,9 +310,10 @@ function HubFinding({ finding: given, index }) {
           {index + 1}
         </Typography>
         <Box sx={{ minWidth: 0, pt: "2px" }}>
-          {/* Collapsed, the headline keeps to one line; its full text is
-              the tooltip, and opening the row shows all of it. A row with
-              nothing to open shows its whole headline. */}
+          {/* Collapsed, the headline keeps to one line (three in a narrow
+              list); its full text is the tooltip, and opening the row shows
+              all of it. A row with nothing to open shows its whole
+              headline. */}
           <Box
             data-finding-headline=""
             title={canOpen && !open ? finding.headline : undefined}
@@ -323,9 +331,12 @@ function HubFinding({ finding: given, index }) {
                 fontVariantNumeric: "tabular-nums",
                 ...(canOpen &&
                   !open && {
-                    whiteSpace: "nowrap",
+                    display: "-webkit-box",
+                    WebkitLineClamp: 3,
+                    WebkitBoxOrient: "vertical",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
+                    [WIDE]: { display: "block", whiteSpace: "nowrap" },
                   }),
               }}
             />
@@ -366,11 +377,18 @@ function HubFinding({ finding: given, index }) {
           )}
         </Box>
         <Box
+          data-finding-category=""
           sx={{
             display: "flex",
-            justifyContent: "flex-end",
-            maxWidth: 220,
             minWidth: 0,
+            gridColumn: 2,
+            gridRow: 2,
+            [WIDE]: {
+              justifyContent: "flex-end",
+              maxWidth: 220,
+              gridColumn: 3,
+              gridRow: 1,
+            },
           }}
         >
           {category && (
@@ -390,6 +408,9 @@ function HubFinding({ finding: given, index }) {
             justifyContent: "flex-end",
             pt: "4px",
             color: "text.tertiary",
+            gridColumn: 3,
+            gridRow: 1,
+            [WIDE]: { gridColumn: 4 },
           }}
         >
           {canOpen && (
@@ -446,16 +467,26 @@ export default function Findings({ summary, engine, renderActions }) {
     inHub ? engine : undefined,
   );
   // In the hub what the findings were checked against sits in the method
-  // popover on the meta line. A failed check still shows here, as a warning.
+  // popover on the meta line. A failed check still shows here, as a warning,
+  // and so does what could not be checked: what it said is not on the page.
+  const unchecked = uncheckedParts(summary);
+  const warning = note.checked
+    ? unchecked &&
+      `${unchecked} could not be checked in full against the cited examples. What was not checked is left out.`
+    : note.text;
   if (inHub)
     return (
-      <Box component="section" aria-label="Findings">
+      <Box
+        component="section"
+        aria-label="Findings"
+        sx={{ containerType: "inline-size" }}
+      >
         <Box component="ol" sx={{ m: 0, p: 0, listStyle: "none" }}>
           {findings.map((finding, index) => (
             <HubFinding key={index} finding={finding} index={index} />
           ))}
         </Box>
-        {!note.checked && (
+        {warning && (
           <Stack
             direction="row"
             spacing={0.75}
@@ -464,7 +495,7 @@ export default function Findings({ summary, engine, renderActions }) {
           >
             <Iconify icon="solar:danger-triangle-linear" width={13} />
             <Typography variant="caption" color="inherit">
-              {note.text}
+              {warning}
             </Typography>
           </Stack>
         )}

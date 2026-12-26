@@ -41,36 +41,33 @@ describe("Explore tiles", () => {
     expect(screen.queryByTestId("tile-map-preview")).toBeNull();
   });
 
-  it("previews the map once a layout exists", () => {
-    setup({ mapReady: true });
-    expect(screen.getByTestId("tile-map-preview")).toBeInTheDocument();
+  it("previews the map from the groups its read places", () => {
+    setup({
+      mapClusters: [
+        { id: "refund", kind: "topic", size: 900, centroid: [0, 0] },
+        { id: "track", kind: "topic", size: 700, centroid: [4, 2] },
+      ],
+    });
+    expect(
+      screen.getByTestId("tile-map-preview").querySelectorAll("circle"),
+    ).toHaveLength(2);
     expect(screen.queryByTestId("tile-icon-map")).toBeNull();
   });
 
-  it("sketches Evals vs users and Silent failures instead of an icon", () => {
-    setup();
-    expect(screen.getByTestId("tile-sketch-evals")).toBeInTheDocument();
-    expect(screen.getByTestId("tile-sketch-silent")).toBeInTheDocument();
-    expect(screen.queryByTestId("tile-icon-evals")).toBeNull();
-    expect(screen.queryByTestId("tile-icon-silent")).toBeNull();
+  it("keeps the Map tile's icon when the read places no topic", () => {
+    setup({
+      mapClusters: [{ id: "other", kind: "other", size: 9, centroid: [0, 0] }],
+    });
+    expect(screen.getByTestId("tile-icon-map")).toBeInTheDocument();
   });
 
-  // QA: where nothing fails quietly (coding, voice) the Silent tile fell
-  // back to a sketch with a red mark, and Evals drew the same red sketch in
-  // every project: a sketch is drawn from no data, so it marks nothing red.
-  it("draws its sketches with no red mark", () => {
-    setup();
-    const danger = theme.palette.status.danger.solid;
-    for (const id of ["evals", "silent"]) {
-      const sketch = screen.getByTestId(`tile-sketch-${id}`);
-      expect(sketch).toHaveAttribute("data-tone", "neutral");
-      const red = [...sketch.querySelectorAll("*")].filter(
-        (el) =>
-          el.getAttribute("fill") === danger ||
-          el.getAttribute("stroke") === danger,
-      );
-      expect(red).toHaveLength(0);
-    }
+  // The overview holds nothing for Evals, and nothing for Silent failures
+  // where no topic fails quietly: a chart there would be nobody's numbers.
+  it("draws no chart where the project has nothing for it", () => {
+    const { container } = setup({ topics: [topic("refund", 0, null)] });
+    for (const id of ["moved", "evals", "silent", "map"])
+      expect(screen.getByTestId(`tile-icon-${id}`)).toBeInTheDocument();
+    expect(container.querySelectorAll("svg")).toHaveLength(0);
   });
 
   // The Silent failures tile looked the same in every project: it now draws
@@ -89,7 +86,7 @@ describe("Explore tiles", () => {
     ];
     const { container } = setup({ topics: quiet });
     expect(screen.getByTestId("tile-chart-silent")).toBeInTheDocument();
-    expect(screen.queryByTestId("tile-sketch-silent")).toBeNull();
+    expect(screen.queryByTestId("tile-icon-silent")).toBeNull();
     const rows = container.querySelectorAll(
       '[data-testid="tile-chart-silent"] g[data-tone]',
     );
@@ -97,20 +94,28 @@ describe("Explore tiles", () => {
       "worse",
       "muted",
     ]);
-    // Evals has nothing in the overview: still its sketch.
-    expect(screen.getByTestId("tile-sketch-evals")).toBeInTheDocument();
+    // Evals has nothing in the overview: its icon.
+    expect(screen.getByTestId("tile-icon-evals")).toBeInTheDocument();
   });
 
   // What moved: one column per topic's share of the change, around a line;
   // only the biggest change the wrong way is red.
+  const measured = (higher, unit = "pct") => ({
+    measure: { unit, higher_is_better: higher },
+  });
   it("marks the biggest change the wrong way red, and only it", () => {
-    const { container } = setup({ measure: { higher_is_better: true } });
+    const { container } = setup(measured(true));
     expect(tones(container)).toEqual(["worse", "muted"]);
   });
 
   it("reads a rise as the wrong way when lower is better", () => {
-    const { container } = setup({ measure: { higher_is_better: false } });
+    const { container } = setup(measured(false));
     expect(tones(container)).toEqual(["muted", "worse"]);
+  });
+
+  it("marks no change of a cost red, as nothing tests one", () => {
+    const { container } = setup(measured(false, "usd"));
+    expect(tones(container)).toEqual(["muted", "muted"]);
   });
 
   it("marks nothing red when the direction is unknown", () => {
@@ -179,7 +184,7 @@ describe("Explore tiles", () => {
           options={all}
           topics={rich}
           onView={vi.fn()}
-          measure={{ higher_is_better: true }}
+          measure={{ unit: "pct", higher_is_better: true }}
         />
       </ThemeProvider>,
     );

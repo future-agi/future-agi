@@ -296,10 +296,11 @@ describe("Split by", () => {
       },
       expect.objectContaining({ signal: expect.anything() }),
     );
-    expect(rowTexts()).toEqual(["free−42", "plus−27", "pro−24"]);
+    expect(rowTexts()).toEqual(["free−42", "plus−27", "pro−24", "Other−22"]);
     const rows = within(where()).getAllByTestId("why-where-row");
     expect(rows.map((row) => row.dataset.worst ?? null)).toEqual([
       "true",
+      null,
       null,
       null,
     ]);
@@ -354,7 +355,7 @@ describe("Split by", () => {
       expect.anything(),
     );
     expect(post).not.toHaveBeenCalled();
-    expect(rowTexts()).toHaveLength(4);
+    expect(rowTexts()).toHaveLength(5);
   });
 
   it("titles a picked split by its own change, and the saved title comes back on Auto", async () => {
@@ -410,6 +411,7 @@ describe("Split by", () => {
       "refunds−28",
       "orders−27",
       "Not set−20",
+      "Other−22",
     ]);
     expect(picker()).toHaveAccessibleName("Split by: Auto");
     expect(post).toHaveBeenCalledTimes(1);
@@ -630,7 +632,7 @@ describe("Split by", () => {
       expect(within(where()).queryByRole("button")).toBeNull();
       expect(where()).toHaveTextContent("By service");
       expect(answer()).toHaveTextContent(SAVED_ANSWER);
-      expect(rowTexts()).toHaveLength(4);
+      expect(rowTexts()).toHaveLength(5);
       expect(state.catalogReads).toHaveLength(0);
       expect(post).not.toHaveBeenCalled();
     },
@@ -645,7 +647,7 @@ describe("Split by", () => {
     renderPage();
     expect(within(where()).queryByRole("button")).toBeNull();
     expect(where()).toHaveTextContent("By service");
-    expect(rowTexts()).toHaveLength(4);
+    expect(rowTexts()).toHaveLength(5);
   });
 });
 

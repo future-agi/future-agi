@@ -96,6 +96,39 @@ describe("Findings in the Insights hub", () => {
     expect(screen.queryByText("High detail.")).toBeNull();
   });
 
+  it("gives the headline the line in a narrow list, its category under it", () => {
+    renderFindings({ inHub: true });
+    const [row] = expanders(false);
+    const list = screen.getByRole("region", { name: "Findings" });
+    const headline = screen.getByText("High one");
+    const category = row.querySelector("[data-finding-category]");
+    // jsdom lays nothing out, so this reads the rules the list is given.
+    const css = Array.from(document.querySelectorAll("style[data-emotion]"))
+      .map((style) => style.textContent)
+      .join("\n");
+    const own = (el) =>
+      [...el.classList]
+        .filter((name) => name.startsWith("css-"))
+        .map((name) => name.replace(/[^\w-]/g, "\\$&"))
+        .join("|");
+    const base = (el) =>
+      css.match(new RegExp(`(^|[}\\s])\\.(${own(el)})\\{[^}]*\\}`))?.[0];
+    const wide = (el, rule) =>
+      new RegExp(
+        `@container \\(min-width: ?640px\\)\\{\\.(${own(el)})\\{([^}]*;)?${rule}`,
+      );
+    expect(base(list)).toMatch(/container-type:inline-size/);
+    expect(base(row)).toMatch(
+      /grid-template-columns:20px minmax\(0, ?1fr\) 28px/,
+    );
+    expect(base(category)).toMatch(/grid-row:2/);
+    expect(base(headline)).toMatch(/-webkit-line-clamp:3/);
+    // Beside it, on one line, once the list has room for both.
+    expect(css).toMatch(wide(row, "grid-template-columns:20px minmax"));
+    expect(css).toMatch(wide(category, "([^}]*;)?grid-row:1"));
+    expect(css).toMatch(wide(headline, "([^}]*;)?white-space:nowrap"));
+  });
+
   it("shows a detail-only finding's first sentence while collapsed", () => {
     renderFindings({
       inHub: true,

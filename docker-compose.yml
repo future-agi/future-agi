@@ -179,6 +179,11 @@ services:
       PG_DB: ${PG_DB:-futureagi}
       PGBOUNCER_HOST: postgres
       PGBOUNCER_PORT: "5432"
+      # The connections and memory Topics pages may take of it
+      # (deploy/env-reference.toml). Omitted when unset, so settings derive the
+      # connections from GRANIAN_WORKERS.
+      TOPICS_READER_CONNECTIONS:
+      TOPICS_READ_WORK_MEM:
       CH_HOST: clickhouse
       CH_PORT: "9000"
       CH_HTTP_PORT: "8123"
@@ -308,6 +313,17 @@ services:
       # `localizer` extra (claude-agent-sdk, ~100 MB), which the slim image the
       # app is built on leaves out; the original localizer needs nothing more.
       ERROR_LOCALIZER_BACKEND: ${ERROR_LOCALIZER_BACKEND:-legacy}
+      # Insights hub switches and live Topics limits, as the distributed topology
+      # passes them. The web app's VITE_* switches are separate;
+      # deploy/env-reference.toml says what each one does. An empty TOPICS_MAP is
+      # passed as it is: the backend reads it as off.
+      TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      TOPICS_MAX_UNITS_PER_DAY: ${TOPICS_MAX_UNITS_PER_DAY:-20000}
+      TOPICS_MAP: ${TOPICS_MAP-on}
+      TOPICS_EXPLORE: ${TOPICS_EXPLORE:-off}
+      INSIGHTS_HUB: ${INSIGHTS_HUB:-off}
+      WHY_EXPLAINER: ${WHY_EXPLAINER:-off}
+      ASK_VERSION_SPLIT: ${ASK_VERSION_SPLIT:-off}
 
       # --- hosted agent harness (same defaults as the distributed topology) --------
       ALK_HARNESS_SANDBOX_URL: ${ALK_HARNESS_SANDBOX_URL:-}

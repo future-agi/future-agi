@@ -461,7 +461,7 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     expect(screen.getByTestId("topics-status")).toHaveTextContent(
-      /^508 sessions$/,
+      /^508 sessions · 692 not read$/,
     );
     expect(screen.getByTestId("topics-status")).toHaveAccessibleDescription(
       /^Live: 508 of 1,200 sessions this week counted\. Counts update about every 10 minutes; new topics are proposed once a night and wait for your review\. · .*Basic/,
@@ -470,6 +470,18 @@ describe("Live Topics workspace", () => {
     gone("Refresh topics");
     gone("Topics settings");
     gone("Review suggestions");
+  });
+  it("says that a model adds topics at night by itself", async () => {
+    serveLive({
+      reading_mode: "model",
+      lenses: [{ id: "want", name: "What users want" }],
+    });
+    setup();
+    expect(
+      await screen.findByTestId("topics-status", {}, { timeout: 8000 }),
+    ).toHaveAccessibleDescription(
+      /every 10 minutes; at night topics are added while many sessions are in none, and a single group that grows waits for your review\. · /,
+    );
   });
   it("shortens a large session count", async () => {
     serveLive({
@@ -634,7 +646,7 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     expect(screen.getByTestId("topics-status")).toHaveTextContent(
-      /^Paused · 508 sessions$/,
+      /^Paused · 508 sessions · 692 not read$/,
     );
     expect(screen.getByText(/Sorting paused/)).toBeVisible();
     openMenu();

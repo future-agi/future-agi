@@ -51,6 +51,7 @@ from ee.agenthub.insights.llm import (
     model_for,
 )
 from ee.agenthub.insights.stats import compare_runs, measure
+from ee.agenthub.insights.summary import UNMATCHED
 from ee.agenthub.insights.units import load_units
 from tracer.services.analysis_retention import (
     EXPIRED_MESSAGE,
@@ -935,7 +936,15 @@ def organise(run_id: str) -> dict:
 def _organise(run, items, context, spend, audit):
     """(tops, subs, parent of each sub, sub of each item, info)."""
     info: dict = {}
-    taxonomy = (run.settings or {}).get("taxonomy") or {}
+    s = run.settings or {}
+    taxonomy = s.get("taxonomy") or {}
+    lens, question = _asks(s.get("lens", "usage"), s.get("question"))
+    found_by = {
+        "namer": _namer(run, spend, audit),
+        "question": question,
+        # Only units that show a failure are grouped by it (``included``).
+        "silence": lens != "failures",
+    }
     if run.taxonomy_mode == "classify" and taxonomy.get("subs"):
         assigned = clustering.classify(
             items, taxonomy["subs"], context=context, spend=spend
@@ -946,11 +955,8 @@ def _organise(run, items, context, spend, audit):
         leftovers = [i for i in items if assigned.get(i.key) == clustering.NONE]
         sub_of = {k: v for k, v in assigned.items() if v != clustering.NONE}
         if len(leftovers) >= max(5, 0.08 * len(items)):
-            new_tops, new_subs, info = clustering.discover(
-                leftovers,
-                context=context,
-                spend=spend,
-                namer=_namer(run, spend, audit),
+            _, new_subs, info = clustering.discover(
+                leftovers, context=context, spend=spend, **found_by
             )
             emerging = {
                 "id": clustering._new_id(),
@@ -968,30 +974,6 @@ def _organise(run, items, context, spend, audit):
                 parent_of[node.id] = emerging["id"]
                 for key in node.members:
                     sub_of[key] = node.id
-        else:
-            unmatched = {
-                "id": "unmatched",
-                "name": "Didn't fit a category",
-                "description": "Items that matched none of the saved categories.",
-                "level": 2,
-                "parent_id": None,
-                "status": "unmatched",
-            }
-            if leftovers:
-                other_top = {
-                    "id": "unmatched-top",
-                    "name": "Other",
-                    "description": "Items outside the saved categories.",
-                    "level": 1,
-                    "parent_id": None,
-                    "status": "unmatched",
-                }
-                unmatched["parent_id"] = other_top["id"]
-                tops.append(other_top)
-                subs.append(unmatched)
-                parent_of["unmatched"] = other_top["id"]
-                for item in leftovers:
-                    sub_of[item.key] = "unmatched"
         info.update({"mode": "classify", "leftovers": len(leftovers)})
     else:
         # A run with no categories to sort into (one from before runs kept
@@ -999,13 +981,37 @@ def _organise(run, items, context, spend, audit):
         # classified with the last one.
         run.taxonomy_mode = "discover"
         top_nodes, sub_nodes, info = clustering.discover(
-            items, context=context, spend=spend, namer=_namer(run, spend, audit)
+            items, context=context, spend=spend, **found_by
         )
         tops = [t.as_dict() for t in top_nodes]
         subs = [s.as_dict() for s in sub_nodes]
         parent_of = {s.id: s.parent_id for s in sub_nodes}
         sub_of = {key: s.id for s in sub_nodes for key in s.members}
         info["mode"] = "discover"
+    unmatched = [item.key for item in items if item.key not in sub_of]
+    if unmatched:
+        tops.append(
+            {
+                "id": "unmatched-top",
+                "name": "Other",
+                "description": "Items outside the categories.",
+                "level": 1,
+                "parent_id": None,
+                "status": UNMATCHED,
+            }
+        )
+        subs.append(
+            {
+                "id": "unmatched",
+                "name": "Didn't fit a category",
+                "description": "Items that matched none of the categories.",
+                "level": 2,
+                "parent_id": "unmatched-top",
+                "status": UNMATCHED,
+            }
+        )
+        parent_of["unmatched"] = "unmatched-top"
+        sub_of.update(dict.fromkeys(unmatched, "unmatched"))
     return tops, subs, parent_of, sub_of, info
 
 
@@ -1052,7 +1058,7 @@ def _previous_result(run) -> dict | None:
     }
 
 
-def _asks(lens: str, question: str) -> tuple[str, str]:
+def _asks(lens: str, question: str | None) -> tuple[str, str]:
     """What a report asks: its lens, and its question or the lens's own."""
     return lens, question or lens_for(lens).title
 
@@ -1105,9 +1111,12 @@ def _settle_written(run, taxonomy) -> None:
             and _asks(config.lens, config.question)
             == _asks(s.get("lens", "usage"), s.get("question"))
         ):
+            found = {
+                level: [n for n in taxonomy[level] if n.get("status") != UNMATCHED]
+                for level in ("tops", "subs")
+            }
             config.taxonomy = {
-                "tops": taxonomy["tops"],
-                "subs": taxonomy["subs"],
+                **found,
                 "source_run_id": str(current.id),
                 "frozen_at": timezone.now().isoformat(),
             }
@@ -1231,6 +1240,10 @@ def finish(run_id: str) -> dict:
             # A verifier may complete after rejecting every claim. A title
             # and empty lists are not a successfully written summary.
             summary.update(status="failed", error="empty")
+        elif (summary.get("checks") or {}).get("status") == "failed":
+            # Nothing the writer said of an example could be checked: what is
+            # left of it is what the categories count.
+            summary["status"] = "unverified"
         else:
             summary["status"] = "complete"
         result["summary"] = summary

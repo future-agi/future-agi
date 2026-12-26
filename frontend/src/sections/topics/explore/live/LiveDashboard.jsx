@@ -68,6 +68,7 @@ import {
   BASELINES,
   DIAGNOSTICS,
   LIVE_SORTS,
+  DEFAULT_PERIOD,
   DEFAULT_SORT,
   reportWindow,
   liveLenses,
@@ -77,8 +78,11 @@ import {
   liveTopicPath,
   liveRows,
   rankedHighlights,
-  strongChange,
+  shownChange,
   liveCsv,
+  noFeelingRow,
+  otherRow,
+  otherTip,
   mapGroupings,
   opensSavedWhy,
   opensUnfilteredWhy,
@@ -95,6 +99,7 @@ import {
   rememberWindow,
 } from "./liveModel";
 import ReviewDrawer from "./customize/ReviewDrawer";
+import FirstSortTopics, { findingTopics, hasFirstTopics } from "./FirstSort";
 import LiveTiles from "./LiveTiles";
 import LiveFeelView from "./LiveFeelView";
 import {
@@ -293,32 +298,62 @@ function panelCount(filtered, pending, totals, words) {
   };
 }
 
+// Whether the project reads a share of its sessions by choice.
+const sampled = (config) => config.coverage_rate < 1;
+
+// How many of the sessions that began in the last 7 days Topics has not read
+// (the newest wait for the next pass; one it could not read stays out): 0 when
+// it has read them all or the project reads a share by choice (those left out
+// are not waiting to be read), null when the total is not known.
+function unreadCount(config) {
+  const { sessions_sorted: sorted, sessions_total: total } =
+    config.coverage ?? {};
+  if (sampled(config)) return 0;
+  return Number.isFinite(sorted) && Number.isFinite(total)
+    ? Math.max(0, total - sorted)
+    : null;
+}
+
 // What the status counts: the sessions of the period the page read, the
 // same total its table counts ("182k sessions"; before that read, the
-// sessions sorted in the last 7 days). Filters count how many of them match
-// ("Filtered · 0 of 184k sessions") once the page has read them, and say
-// they are being counted until then. Another period still unread says the
-// 7-day count is one.
+// sessions sorted in the last 7 days), and beside it how many of that week
+// are not read, which no count on the page holds ("· 2 not read"). A project
+// that reads a share of its sessions says the share there ("· 70% read"): its
+// counts and costs are of those. Filters count how many of them match
+// ("Filtered · 0 of 184k sessions") once the page has read them, and say they
+// are being counted until then. Another period still unread says the 7-day
+// count is one.
 function countText(config, view) {
   const words = unitWords(config);
   const units = (n) => `${compactCount(n)} ${n === 1 ? words.one : words.many}`;
   const { sessions_sorted: sorted } = config.coverage ?? {};
   const week = Number.isFinite(sorted) ? units(sorted) : null;
   const { all, matched } = view ?? {};
-  if (defaultScope(view)) return Number.isFinite(all) ? units(all) : week;
+  const share = sampled(config)
+    ? ` · ${formatPercent(config.coverage_rate)} read`
+    : "";
+  if (defaultScope(view)) {
+    const read = Number.isFinite(all) ? units(all) : week;
+    const unread = resortProgress(config) == null ? unreadCount(config) : 0;
+    if (read && unread) return `${read} · ${compactCount(unread)} not read`;
+    return read && `${read}${share}`;
+  }
   // Both counts compact ("Filtered · 1.3k of 184k sessions"), as the
   // design's count line reads; the filters in words sit in the tooltip.
   if (view.filtered && Number.isFinite(matched) && Number.isFinite(all))
-    return `Filtered · ${compactCount(matched)} of ${units(all)}`;
+    return `Filtered · ${compactCount(matched)} of ${units(all)}${share}`;
   if (view.filtered && view.pending) return "Filtered · Counting…";
-  if (!view.filtered && Number.isFinite(all)) return units(all);
-  return week && `${week} · last 7 days`;
+  if (!view.filtered && Number.isFinite(all)) return `${units(all)}${share}`;
+  return week && `${week} · last 7 days${share}`;
 }
 
 // The first sort's line: "Sorting the last 30 days · 23% · 8 of 50
-// sessions".
+// sessions". Before that it reads a sample to find the first topics, which
+// has no share to show.
 function backfillLine(config) {
   const words = unitWords(config);
+  if (findingTopics(config))
+    return `Reading a sample of your ${words.many} for topics first. This can take several minutes.`;
   const { done = 0, total } = config.backfill ?? {};
   if (!total) return "Sorting the last 30 days";
   // Rounded down, as the status and the progress bar round it, so the
@@ -327,13 +362,14 @@ function backfillLine(config) {
   return `Sorting the last 30 days · ${pct}% · ${asNumber(done)} of ${asNumber(total)} ${words.many}`;
 }
 
-// The message when the first sort finishes.
-function finishedLine(config) {
-  const words = unitWords(config);
-  const sorted = config.coverage?.sessions_sorted ?? config.backfill?.done;
-  return Number.isFinite(sorted)
-    ? `Sorting finished. All ${asNumber(sorted)} ${words.many} are in topics.`
-    : `Sorting finished. All ${words.many} are in topics.`;
+// The message when the first sort finishes. The status beside it counts the
+// week the page reads, to the hour: a second count here, to the minute, would
+// not agree with it. A sort that stopped at the most it reads says so:
+// `config` is the last one read while it ran.
+function finishedText(config) {
+  const { capped, total } = config.backfill ?? {};
+  if (!capped) return "Sorting finished. Topics now count the last 30 days.";
+  return `Sorting finished with ${asNumber(total)} ${unitWords(config).many}, the most a first sort reads. Topics count part of the last 30 days, this week first.`;
 }
 
 // The one line of status on the toolbar: a coloured dot and the count
@@ -354,6 +390,7 @@ function resortProgress(config) {
 function statusText(config, view) {
   const words = unitWords(config);
   const { done = 0, total: scheduled } = config.backfill ?? {};
+  if (findingTopics(config)) return "Finding topics";
   if (config.status === "backfilling")
     return scheduled
       ? `Sorting ${Math.min(100, Math.floor((100 * done) / scheduled))}%`
@@ -399,20 +436,26 @@ function statusDetail(config, view) {
       : config.status === "backfilling" || resorting
         ? "Sorting"
         : "Live";
-  // Every one is counted only when the sorting reads every unit it found,
-  // and none is being sorted again.
+  // Every one is counted only when the sorting reads every unit it found, how
+  // many there are is known, and none is being sorted again.
   const everyOne =
     !resorting &&
     Number.isFinite(sorted) &&
     !(config.coverage_rate < 1) &&
-    (!Number.isFinite(total) || sorted >= total);
+    Number.isFinite(total) &&
+    sorted >= total;
   const counted = !Number.isFinite(sorted)
     ? "Coverage pending."
     : everyOne
       ? `all ${asNumber(sorted)} ${words.many} this week, every one counted.`
       : `${asNumber(sorted)}${Number.isFinite(total) ? ` of ${asNumber(total)}` : ""} ${words.many} this week counted.`;
+  // Only a model adds topics by itself (the nightly run).
+  const nightly =
+    config.reading_mode === "basic"
+      ? "new topics are proposed once a night and wait for your review."
+      : `at night topics are added while many ${words.many} are in none, and a single group that grows waits for your review.`;
   return [
-    `${state}: ${counted} Counts update about every 10 minutes; new topics are proposed once a night and wait for your review.`,
+    `${state}: ${counted} Counts update about every 10 minutes; ${nightly}`,
     scopeDetail(config, view),
     at ? `Last sorted ${formatWhen(at)}` : "No completed batch yet",
     config.coverage_rate < 1 &&
@@ -550,7 +593,9 @@ ChangesUnread.propTypes = { onRetry: PropTypes.func.isRequired };
 function StatusNotices({ config, canWrite, onSettings }) {
   const backfill = config.status === "backfilling";
   const paused = config.status === "paused_credits";
-  const { done = 0, total: scheduled } = config.backfill ?? {};
+  const { done = 0, total } = config.backfill ?? {};
+  // No share to show while the first topics are looked for.
+  const scheduled = findingTopics(config) ? null : total;
   return (
     <>
       {backfill && (
@@ -668,20 +713,21 @@ PageMenu.propTypes = {
   onCopyApi: PropTypes.func,
 };
 
-// A backfill has no readable overview yet. The config query polls while
-// sorting, so only mount the data queries after the worker has committed.
+// While the first 30 days are sorted the page shows how far that is (the
+// settings read polls), then the topics found and what they hold so far
+// (`FirstSortTopics`). Everything else is read once the sort has ended.
 export default function LiveDashboard(props) {
   const { config, canWrite, onSettings } = props;
   const [params, setParams] = useSearchParams();
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
-  // When the first sort finishes: "Sorting finished. All N sessions are in
-  // topics."
-  const wasSorting = useRef(config.status === "backfilling");
+  // Said once, when the first sort finishes.
+  // The settings as last read while the first sort ran; null once it ended.
+  const sorting = useRef(null);
   useEffect(() => {
-    if (wasSorting.current && config.status === "live")
-      enqueueSnackbar(finishedLine(config), { variant: "success" });
-    wasSorting.current = config.status === "backfilling";
+    if (sorting.current && config.status === "live")
+      enqueueSnackbar(finishedText(sorting.current), { variant: "success" });
+    sorting.current = config.status === "backfilling" ? config : null;
   }, [config]);
   if (selection.missing)
     return (
@@ -707,8 +753,14 @@ export default function LiveDashboard(props) {
   if (config.status !== "backfilling")
     return <ReadyDashboard {...props} cohort={cohort} selection={selection} />;
   // Group by stays reachable while the first sort runs, as in the design.
-  const firstLenses = liveLenses(config);
+  // Basic reading tells nothing of feelings, so that grouping stays out.
+  const firstLenses = liveLenses(config).filter(
+    (l) => config.reading_mode !== "basic" || l.id !== "feel",
+  );
   const firstLens = selected(firstLenses, params.get("lens"));
+  const found = Boolean(firstLens) && hasFirstTopics(config, firstLens.id);
+  // Another grouping has topics: this one found none in the sample.
+  const none = !found && firstLenses.some((l) => hasFirstTopics(config, l.id));
   return (
     <Stack gap={2} sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}>
       <Stack {...row}>
@@ -733,22 +785,54 @@ export default function LiveDashboard(props) {
         canWrite={canWrite}
         onSettings={onSettings}
       />
-      <Stack alignItems="center" spacing={1} sx={{ py: 5 }} role="status">
-        <Iconify icon="solar:widget-4-linear" width={25} />
-        <Typography component="h2" sx={{ fontSize: 14, fontWeight: 600 }}>
-          Finding your first topics
-        </Typography>
-        <Typography variant="s1" color="text.secondary">
-          Topics is on. Sorting the last 30 days; this page fills in as it goes.
-        </Typography>
-        <Typography variant="s1" data-testid="backfill-progress">
-          {backfillLine(config)}
-        </Typography>
-        <Typography variant="s1" color="text.secondary">
-          You can leave this page while sorting continues.
-        </Typography>
-      </Stack>
-      <Box aria-hidden="true">{loading}</Box>
+      {found ? (
+        <>
+          <Typography
+            variant="s1"
+            role="status"
+            data-testid="backfill-progress"
+            sx={{ fontWeight: 500, fontVariantNumeric: "tabular-nums" }}
+          >
+            {backfillLine(config)}
+          </Typography>
+          <FirstSortTopics
+            key={firstLens.id}
+            projectId={props.projectId}
+            config={config}
+            lens={firstLens}
+          />
+        </>
+      ) : (
+        <>
+          <Stack alignItems="center" spacing={1} sx={{ py: 5 }} role="status">
+            <Iconify icon="solar:widget-4-linear" width={25} />
+            <Typography component="h2" sx={{ fontSize: 14, fontWeight: 600 }}>
+              {none
+                ? `No topics in ${firstLens?.name ?? "this grouping"} yet`
+                : "Finding your first topics"}
+            </Typography>
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              sx={{ textAlign: "center" }}
+            >
+              Topics is on. Sorting the last 30 days; this page fills in as it
+              goes.
+            </Typography>
+            <Typography
+              variant="s1"
+              data-testid="backfill-progress"
+              sx={{ textAlign: "center" }}
+            >
+              {backfillLine(config)}
+            </Typography>
+            <Typography variant="s1" color="text.secondary">
+              You can leave this page while sorting continues.
+            </Typography>
+          </Stack>
+          {!none && <Box aria-hidden="true">{loading}</Box>}
+        </>
+      )}
     </Stack>
   );
 }
@@ -1171,7 +1255,7 @@ function ReadyDashboard({
     ? attentionLead(shown, goalCards, source?.measure)
     : null;
   const leadMoved =
-    Boolean(lead) && strongChange(lead.measure, source?.measure?.unit);
+    Boolean(lead) && shownChange(lead.measure, source?.measure?.unit);
   const reading = measures.find((m) => m.id === measure) ?? source?.measure;
   // The Compare choice names the window the server compared with ("Same day
   // last week" on a 24-hour period), not only the kind of compare.
@@ -1179,11 +1263,27 @@ function ReadyDashboard({
   const baselines = compareChoices.map((b) =>
     b.id === compare.id && comparedWith ? { ...b, label: comparedWith } : b,
   );
+  // The sessions in none of the topics, as the list's last row; a search is
+  // for topics, so it leaves them out. On Where AI falls short a split's own
+  // row holds those with no problem too, and on How users feel those who
+  // showed no feeling, so its values are not Other's.
+  const other = topicQuery(query)
+    ? null
+    : otherRow(source, {
+        split: ["short", "feel"].includes(lensId) ? null : breakdown,
+        basic,
+      });
+  const noFeeling = topicQuery(query) ? null : noFeelingRow(source, lensId);
   // Topics in scope, none with a session: the page says so rather than
-  // list every topic at 0. Filters that match no session say so too, with
-  // or without topic rows.
+  // list every topic at 0, unless the sessions are all in no topic, had no
+  // problem or showed no feeling. Filters that match no session say so too,
+  // with or without topic rows.
+  const uncounted =
+    (source?.other?.sessions ?? 0) +
+    (source?.no_problem?.sessions ?? 0) +
+    (source?.no_feeling?.sessions ?? 0);
   const noSessions =
-    (topics.length > 0 && !topics.some((t) => t.sessions > 0)) ||
+    (topics.length > 0 && !topics.some((t) => t.sessions > 0) && !uncounted) ||
     (filters.length > 0 && source?.totals?.matched_sessions === 0);
   const counted = unitWords(config);
   // The toolbar's menus in the page's words: what each grouping holds, the
@@ -1303,6 +1403,16 @@ function ReadyDashboard({
     setFinding(false);
     setEditing(false);
     top.current?.scrollIntoView?.({ block: "start" });
+  };
+  // The map card's Open full view: the grouping its Map of draws, as Group by
+  // opens it on the map (chooseGrouping), or the page's own.
+  const openFullMap = (picked) => {
+    if (!picked || picked === "did") {
+      chooseView("map", { map: picked });
+      return;
+    }
+    setTableSort(null);
+    chooseView("map", { lens: picked, measure: null, map: null });
   };
   const crossScope = {
     project_id: projectId,
@@ -1534,7 +1644,7 @@ function ReadyDashboard({
       lensId,
       lens?.name,
     );
-    saveCsv(liveCsv(model, shown), fileName);
+    saveCsv(liveCsv(model, shown, other, noFeeling), fileName);
     enqueueSnackbar(
       `Exported ${formatCount(shown.length)} topics to ${fileName} in your downloads.`,
       { variant: "success" },
@@ -1596,8 +1706,10 @@ function ReadyDashboard({
             projectId={projectId}
             lens={lensId}
             end={new Date(tileEnd).toISOString()}
+            filters={filters}
+            otherDays={periods.id !== DEFAULT_PERIOD}
             canWrite={canWrite}
-            onOpenFull={() => chooseView("map")}
+            onOpenFull={openFullMap}
             onOpenTopic={(t) => open(t)}
             onNavigate={navigate}
           />
@@ -1617,6 +1729,7 @@ function ReadyDashboard({
       <LiveSplitView
         breakdown={breakdown}
         topics={shown}
+        withOther={!topicQuery(query)}
         measure={model.measure}
         lens={lens}
         units={counted}
@@ -1652,6 +1765,7 @@ function ReadyDashboard({
           measure={model.measure}
           units={counted}
           labels={source.outcome_labels}
+          basic={basic}
           // An order needs every topic: none while a search or filters
           // narrow the list.
           canReorder={!topicQuery(query) && !filters.length}
@@ -1838,6 +1952,7 @@ function ReadyDashboard({
               simulateReady={simulateReady}
               onMore={jump}
               filtered={narrowed}
+              elsewhere={uncounted > 0}
               onHover={setHovered}
             />
           ))}
@@ -1856,6 +1971,7 @@ function ReadyDashboard({
             share={feelShare}
             sort={feelSortId(sort?.id)}
             units={counted}
+            matched={source?.totals?.matched_sessions}
             topicPath={topicPath}
           />
         ) : (
@@ -1875,9 +1991,12 @@ function ReadyDashboard({
               handoffs={handoffs}
               releases={releases}
               highlight={hovered}
+              other={other}
+              otherNote={otherTip(lensId, counted.many)}
               noProblem={
                 !query && lensId === "short" ? source?.no_problem : null
               }
+              noFeeling={noFeeling}
               crossScope={crossable ? crossScope : null}
               projectId={projectId}
               tableSort={tableSort}

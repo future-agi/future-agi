@@ -4,6 +4,8 @@ The Observe picker allows cost, message and attribute filters. For a plain
 event-time window none of these can affect membership. Reuse the same
 canonical session mapping and root-span predicates, without reconstructing
 every trace's usage just to throw it away. Rich scopes keep the normal path.
+``count_started`` counts either kind of scope by when its sessions began, as
+Topics counts them.
 """
 
 from datetime import timedelta
@@ -22,6 +24,8 @@ from tracer.services.clickhouse.v2.id_remap_sql import remap_left_join, resolved
 HASH_MAX = (1 << 64) - 1
 PREFIX = 1 << 55
 SHORT_WINDOW = timedelta(minutes=5)
+# A count made while a page waits for it: past this it is not known.
+COUNT_MS = 10_000
 
 
 def date_window(unit, filters):
@@ -77,6 +81,53 @@ def _params(project_id, start, end):
         "start_date_us": _unix_microseconds(start),
         "end_date_us": _unix_microseconds(end),
     }
+
+
+def _earlier_sessions():
+    """The sessions with a root before ``%(began_us)s``, whichever version of
+    the root says so: one deleted or moved since only leaves its session out."""
+    resolved = resolved_id_expr("e.trace_session_id", "em")
+    remap = remap_left_join("e.trace_session_id", "trace_session_id_remap", "em")
+    return f"""
+        SELECT {resolved} AS sid
+        FROM (
+            SELECT trace_session_id
+            FROM spans
+            WHERE project_id = %(began_project_id)s
+              AND trace_session_id IS NOT NULL
+              AND (parent_span_id IS NULL OR parent_span_id = '')
+              AND start_time < fromUnixTimestamp64Micro(%(began_us)s, 'UTC')
+        ) AS e
+        {remap}
+    """
+
+
+def count_started(project_id, unit, filters, start):
+    """How many units of the view began at ``start`` or later, for a view of the
+    time from ``start`` on. Observe counts a session in every window it is
+    active in; a count of the sessions that began in this one leaves out those
+    with a turn before it. Raises when it takes longer than COUNT_MS."""
+    if unit != "sessions":
+        # A trace has the one root, and is in the view of the time it began in.
+        return int(rows.count_population(project_id, unit, filters).count)
+    window = date_window(unit, filters)
+    if window:
+        active, params = _canonical_roots(), _params(project_id, *window)
+    else:
+        builder, id_col = rows._builder(project_id, unit, filters)
+        inner, params = builder.build_id_query()
+        active = f"SELECT {id_col} AS sid FROM ({inner})"
+    sql = f"""
+        SELECT count() AS total
+        FROM (SELECT DISTINCT sid FROM ({active}))
+        WHERE sid NOT IN (
+            SELECT sid FROM ({_earlier_sessions()})
+            WHERE sid IN (SELECT sid FROM ({active}))
+        )
+    """
+    began = {"began_project_id": str(project_id), "began_us": _unix_microseconds(start)}
+    found = rows._ch(sql, {**params, **began}, cap_ms=COUNT_MS)
+    return int(found[0]["total"]) if found else 0
 
 
 def _pick(project_id, start, end, n, after, ceiling):

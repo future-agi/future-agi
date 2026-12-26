@@ -308,7 +308,7 @@ describe("Split by, read for real", () => {
     expect(picker()).toHaveAccessibleName("Split by: region");
     await pick(/^Auto/);
     expect(answerText()).toHaveTextContent(SAVED_ANSWER);
-    expect(rowTexts()).toHaveLength(4);
+    expect(rowTexts()).toHaveLength(5);
     // The split read before stays read: picked again, it is not read again.
     await pick("plan");
     expect(await screen.findByText(PLAN_ANSWER)).toBeInTheDocument();

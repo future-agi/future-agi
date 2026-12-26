@@ -86,7 +86,14 @@ METRIC_NAMES = {
 # Changes compared with the sessions on the same days that did not have them,
 # nearest the onset first. Each comparison is one bounded read.
 MAX_COMPARED = 3
+# A question that sets two stretches of days apart has every change in them to
+# choose from: beside those that landed where the number broke, it compares
+# some that the two ran most unequally.
+MAX_ACROSS = 5
 COMPARED_KINDS = ("prompt", "model")
+# The one lane an events read can answer without a part of
+# (``model_lane.SPEECH_PART``).
+MODEL_LANE = "model"
 # A comparison reads from the change's own fit window to this long after the
 # onset, inside the explanation's window.
 COMPARE_AFTER = timedelta(days=7)
@@ -101,6 +108,8 @@ NO_CHANGE = "no_change"
 METRIC_NOT_SUPPORTED = "metric_not_supported"
 NOT_FOUND = "not_found"
 SESSIONS_ONLY = "sessions_only"
+# More changes than MAX_COMPARED, and others said more about the two stretches.
+LEFT_OUT = "left_out"
 UNAVAILABLE = "unavailable"
 TOO_MANY_SEGMENTS = "too_many_segments"
 # A topic's behaviour part reads every topic's runs, and says so; its
@@ -115,8 +124,8 @@ NO_LEAD = "no_lead"
 # question asked inside scope filters leaves them out rather than set
 # whole-project numbers beside the scoped series.
 SCOPE_NOT_SUPPORTED = "scope_not_supported"
-# The truth check reads at most this long before now, and the metric has
-# recovered once this many closed buckets in a row are back past halfway.
+# The truth check reads at most this long before now, and a metric whose level
+# is back past halfway has recovered once it was so for this many buckets.
 TRUTH_WINDOW = timedelta(days=14)
 RECOVERED_RUN = 3
 # A saved explanation whose change is on record is rechecked once its truth is
@@ -149,6 +158,10 @@ MARKER_SIDE = timedelta(days=21)
 SAME_WEEKDAY = "same_weekday_4w"
 BEFORE_AFTER = "before_after"
 BASELINE = "baseline"
+# Where a change between two stretches of a topic's days keeps what it is
+# among the topics' changes (``topic_series.judged``): there from the first
+# time it is judged so, None when it is judged by itself.
+AMONG = "among"
 
 logger = structlog.get_logger(__name__)
 
@@ -276,6 +289,7 @@ def request_for(
     filters: list[dict] | None = None,
     split_at: datetime | None = None,
     split: dict | None = None,
+    before_end: datetime | None = None,
 ) -> dict:
     """What an explanation is asked about. The scope is the whole project
     (``{}``), or with ``filters`` (``[{key, op, value}]``, keys checked by
@@ -286,7 +300,8 @@ def request_for(
     (``{key, a, b}``, checked by the caller) names those groups. ``split_at``
     is a time the change is read across instead of searched for: when an Ask
     page saw its share step, or the start of the last days compared with
-    the days before them."""
+    the days before them; ``before_end`` is where those days end when that
+    is before ``split_at`` (the same day last week)."""
     scope: dict[str, Any] = {}
     if metric.get("type") == topic_series.TYPE:
         scope = {
@@ -312,6 +327,8 @@ def request_for(
         asked["compare"] = compare
     if split_at is not None:
         asked["split_at"] = split_at
+    if before_end is not None and before_end != split_at:
+        asked["before_end"] = before_end
     if split is not None:
         asked["split"] = {key: split[key] for key in ("key", "a", "b")}
     kept: dict = plain(asked)
@@ -426,12 +443,16 @@ def metric_label(metric: dict, name: str = "") -> str:
     return name or "the eval"
 
 
-def metric_phrase(metric: dict, label: str) -> str:
+def metric_phrase(metric: dict, label: str, bucket: str) -> str:
     """How the number reads inside the verdict's sentence. A topic's measure
     is one noun phrase, "the Refund status resolution rate" (an eval, "the
     Tone pass rate in Refund status"), never the page's "Refund status ·
-    Resolution rate" label with its dot; any other number reads as its
-    label, "the number" when it has none."""
+    Resolution rate" label with its dot; a total of each bucket says so
+    ("cost per hour"); any other number reads as its label, "the number" when
+    it has none."""
+    if metric.get("type") == series.SYSTEM_METRIC:
+        if metric.get("id") in series.ZERO_WHEN_EMPTY and label:
+            return f"{label} per {bucket}"
     if metric.get("type") != topic_series.TYPE:
         return label or "the number"
     name = str(metric.get("name") or "").strip()
@@ -592,7 +613,10 @@ def _across_release(
         key=lambda point: point["t"],
     )
     same_weekday = compare.get("baseline") == SAME_WEEKDAY
-    change = change_points.split_at(closed, at, same_weekday=same_weekday)
+    change = change_points.split_at(
+        closed, at, same_weekday=same_weekday, **_few_rule(metric, unit)
+    )
+    change = _with_range(change, unit)
     change["sides"] = {
         name: {
             "start": lo,
@@ -653,6 +677,92 @@ def _group_series(explanation, metric, start, end, bucket, now):
     return kept, change
 
 
+def _compared_stretch(explanation) -> tuple[datetime, datetime] | None:
+    """The window of a question that compares two stretches of a live topic's
+    days, as its page does ("vs the previous 7 days"); None for any other.
+    Whatever changed anywhere in it can set the two apart, so it is where
+    changes are looked for, not only the days before the second stretch."""
+    asked = explanation.request
+    metric = asked.get("metric") or {}
+    if metric.get("type") != topic_series.TYPE or metric.get("run_id"):
+        return None
+    if not asked.get("split_at") or asked.get("compare"):
+        return None
+    start, end, _ = _window(explanation)
+    return start, end
+
+
+def _compared_sides(explanation):
+    """The two stretches of days ``_compared_stretch`` holds, ``(start, end)``
+    each, the earlier first; None for any other question. The earlier one can
+    end before the later one starts (``before_end``): today against the same
+    day last week. The days between are in neither."""
+    stretch = _compared_stretch(explanation)
+    if stretch is None:
+        return None
+    asked = explanation.request
+    split = _at(asked["split_at"])
+    until = _at(asked["before_end"]) if asked.get("before_end") else split
+    return (stretch[0], until), (split, stretch[1])
+
+
+def _topic_change(explanation, metric, sides, closed) -> dict:
+    """The change between the two stretches ``sides`` over a topic's
+    sessions: each one's level over all of them, the change the topic's page
+    shows, and whether that page and the Topics list call it one
+    (``topic_series.judged``). ``among`` is what the change is among those of
+    the topics tested with it, None for one judged by itself."""
+    topic = _topic_metric(explanation, metric)
+    before, after = (
+        topic_series.level(explanation.project, topic, *side) for side in sides
+    )
+    found = topic_series.judged(explanation.project, topic, before, after)
+    timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
+    change: dict = change_points.level_split(
+        timed,
+        before,
+        after,
+        moved=found["moved"],
+        p=found["p"],
+        fewest=_fewest(topic_series.unit_of(topic)),
+    )
+    return {**change, AMONG: found["among"]}
+
+
+def _by_chance(change: dict) -> bool:
+    """Whether the gap would pass by itself and is only within what chance
+    gives among the topics' changes. Its split still reads, in grey."""
+    return bool(change.get("is_noise") and change.get(AMONG))
+
+
+def _fewest(unit: str) -> int:
+    """The rows a point holds at least to count as one, for the normal range
+    and for whether the number moved or came back: a rate of a few rows reads
+    0% or 100%."""
+    return change_points.FEW_ROWS if unit == "%" else 0
+
+
+def _few_rule(metric: dict, unit: str) -> dict[str, Any]:
+    """How ``change_points`` reads a number's points of fewer than ``_fewest``
+    rows. A project's own rate can change in them by the order they came in
+    (``by_order``). A topic's and an Ask answer's go only by the rows they hold
+    together: the Topics list and the Ask page call nothing a change from fewer
+    than 30 rows a side."""
+    rule: dict[str, Any] = {"fewest": _fewest(unit)}
+    if rule["fewest"] and metric["type"] in (series.SYSTEM_METRIC, series.EVAL_METRIC):
+        rule["by_order"] = True
+    return rule
+
+
+def _with_range(change: dict, unit: str) -> dict:
+    """``change`` without a normal range that says nothing
+    (``explain.says_nothing``), and ``wide`` when it had one, so the answer
+    says why it shows none."""
+    if not explain.says_nothing(change.get("normal_band"), unit):
+        return change
+    return {**change, "normal_band": change_points.NO_BAND, "wide": True}
+
+
 def read_series(explanation_id: str, now: datetime | None = None) -> None:
     """The metric's closed points over the window, and where it changed. The
     bucket still filling at ``now`` is left out, as the truth check leaves it
@@ -687,20 +797,31 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     )
     compare = explanation.request.get("compare") or {}
     same_weekday = compare.get("baseline", SAME_WEEKDAY) == SAME_WEEKDAY
+    few_rule = _few_rule(metric, found["unit"])
     split_at = explanation.request.get("split_at")
+    sides = _compared_sides(explanation)
     if split_at and metric["type"] == series.ASK_ANSWER:
         # Across the time the Ask page saw the share step, by the rule the
         # page used, on the rows' counts rather than the hours' shares.
         change = change_points.share_split(
             closed, _at(split_at), same_weekday=same_weekday
         )
+    elif sides is not None:
+        # The two stretches a topic's page compares, by its own numbers and
+        # its own rule for what counts as a change.
+        change = _topic_change(explanation, metric, sides, closed)
     elif split_at:
         # Across the time asked for (Compare's "Previous 7 days"): the days
         # after it against the days before it, with no break searched for.
         timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
-        change = change_points.split_at(timed, _at(split_at), same_weekday=same_weekday)
+        change = change_points.split_at(
+            timed, _at(split_at), same_weekday=same_weekday, **few_rule
+        )
     else:
-        change = change_points.detect(closed, same_weekday=same_weekday)
+        # What moved the number most, not the first small move of the window.
+        change = change_points.detect(
+            closed, same_weekday=same_weekday, largest=True, **few_rule
+        )
         onset = change.get("onset")
         if (
             onset
@@ -720,7 +841,7 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     kept = {**found, "points": closed, "as_of": _bucket_start(now, bucket)}
     if pending:
         kept["pending_n"] = pending
-    _keep(explanation, SERIES, series=kept, change=change)
+    _keep(explanation, SERIES, series=kept, change=_with_range(change, found["unit"]))
 
 
 def _chart_breaks(project, config_id, points, since, until, found, settings_since):
@@ -786,14 +907,30 @@ def _chart_breaks(project, config_id, points, since, until, found, settings_sinc
     return {"config_id": config_id, "points": breaks}
 
 
+def _changes(project, since, until) -> dict:
+    """The changes in ``[since, until)``, every one of them: days longer than
+    one read covers (EVENTS_SPAN) are read in parts of it."""
+    longer = {"longest": EVENTS_SPAN} if until - since > EVENTS_SPAN else {}
+    found: dict = events.collect(project, since, until, **longer)
+    return found
+
+
 def collect_events(explanation_id: str) -> None:
-    """The changes from the fit window before the onset (or before the last
-    point when nothing moved) to the window's end, and every lane's state."""
+    """The changes from the fit window before the onset to the window's end,
+    or of the whole window when nothing moved, and every lane's state."""
     explanation = _begin(explanation_id, EVENTS)
     start, end, _ = _window(explanation)
-    anchor = _anchor(_change_back(explanation.result.get("change") or {})) or end
-    since = max(start, anchor - explain.FIT_BEFORE)
+    change = _change_back(explanation.result.get("change") or {})
+    since = max(start, (_anchor(change) or end) - explain.FIT_BEFORE)
+    if _onset(change) is None:
+        # Nothing moved, so there is no day to look just before: a change
+        # anywhere in the days read is named, never "No change", as far back
+        # as one read covers.
+        since = max(start, end - EVENTS_SPAN)
     until = min(end, since + EVENTS_SPAN)
+    if _compared_stretch(explanation) is not None:
+        # Every day compared, however many: read in parts of EVENTS_SPAN.
+        since, until = start, end
     metric = explanation.request.get("metric") or {}
     chart = {}
     points = (explanation.result.get("series") or {}).get("points")
@@ -812,18 +949,35 @@ def collect_events(explanation_id: str) -> None:
             settings_since,
         )
     else:
-        found = events.collect(explanation.project, since, until)
+        found = _changes(explanation.project, since, until)
     if since > start:
         earlier = events.recorded(explanation.project, start, since)
         found = _with_recorded(found, earlier)
     _keep(
         explanation,
         EVENTS,
-        lanes=found["sources"],
+        lanes=_lane_rows(found),
         events=found["events"],
         events_window={"start": since, "end": until},
         **chart,
     )
+
+
+def _lane_rows(found: dict) -> list[dict]:
+    """The lanes' states an events read found, as a snapshot keeps them: the
+    lane it read without one of its parts says which (``unchecked``). With
+    nothing seen in the rest of it, whether the project has the lane is not
+    known: it could not be read, rather than not connected."""
+    parts = found.get("unchecked") or []
+
+    def kept(row: dict) -> dict:
+        if not parts or row["source"] != MODEL_LANE:
+            return row
+        if row["state"] == lanes.NOT_CONNECTED:
+            return {**row, "state": lanes.UNAVAILABLE}
+        return {**row, "unchecked": parts}
+
+    return [kept(row) for row in found["sources"]]
 
 
 def _with_recorded(found: dict, earlier: dict) -> dict:
@@ -847,10 +1001,14 @@ def _with_recorded(found: dict, earlier: dict) -> dict:
     return {**found, "sources": sources, "events": merged}
 
 
-def _fits(event: dict, onset: datetime, bucket: str) -> bool:
+def _fits(event: dict, onset: datetime, bucket: str, stretch=None) -> bool:
     # A change folded with the release that shipped it fits from when the
     # release landed (around that release, it is the change at the split).
     at: datetime = explain.shipped_at(event)
+    if stretch is not None:
+        # Two stretches compared: any change in them (``_compared_stretch``).
+        inside: bool = stretch[0] <= at < stretch[1]
+        return inside
     return onset - explain.FIT_BEFORE <= at < explain.bucket_end(onset, bucket)
 
 
@@ -910,16 +1068,28 @@ def candidates(found: list[dict], onset: datetime, bucket: str) -> list[dict]:
     return picked[:MAX_COMPARED]
 
 
-def topic_candidates(found: list[dict], onset: datetime, bucket: str) -> list[dict]:
+def topic_candidates(
+    found: list[dict], onset: datetime, bucket: str, stretch=None
+) -> list[dict]:
+    """The changes to compare over a topic's own sessions, nearest the onset
+    first: at most MAX_COMPARED of ``_topic_changes``."""
+    return _topic_changes(found, onset, bucket, stretch)[:MAX_COMPARED]
+
+
+def _topic_changes(
+    found: list[dict], onset: datetime, bucket: str, stretch=None
+) -> list[dict]:
     """The changes a topic's sessions can be split by: as ``candidates``,
     but a prompt version or a model needs no ramp on the spans. A topic's
     sessions keep what they ran themselves, so a version the sampled spans
     never named can still be compared over them; a version no session ran
     leaves the with group empty, and so stays unchecked. A label moved onto
     a version is not a new version, so it is never compared. A named release
-    is compared too: a topic's sessions keep the release they ran."""
+    is compared too: a topic's sessions keep the release they ran. A question
+    that compares two stretches of days (``stretch``) takes any change in
+    them."""
     near = sorted(
-        (event for event in found if _fits(event, onset, bucket)),
+        (event for event in found if _fits(event, onset, bucket, stretch)),
         key=lambda event: (abs(lanes.utc(event["at"]) - onset), event["id"]),
     )
     picked: list[dict] = []
@@ -930,7 +1100,72 @@ def topic_candidates(found: list[dict], onset: datetime, bucket: str) -> list[di
             continue
         seen.add(key)
         picked.append(event)
-    return picked[:MAX_COMPARED]
+    return picked
+
+
+def _broke_at(explanation) -> datetime | None:
+    """Where the number shifted most inside the days a question reads,
+    whatever it sets against each other. With no shift that stands out, as one
+    of the last days does not yet, it is where they part best
+    (``change_points.parted_at``); None when they read the same throughout."""
+    kept = explanation.result.get("series") or {}
+    points = [{**point, "t": _at(point["t"])} for point in kept.get("points") or []]
+    fewest = _fewest(str(kept.get("unit") or ""))
+    onset = _onset(change_points.detect(points, largest=True, fewest=fewest))
+    at = onset["t"] if onset else change_points.parted_at(points)
+    return lanes.utc(at) if at else None
+
+
+def _topic_picks(explanation, metric, found, at, bucket):
+    """``(picked, left, shares)``: the changes to compare over a topic's own
+    sessions, those left out of it, and how much of each compared stretch of
+    days ran each of them. Any question but one across two stretches takes
+    those nearest its onset, and says nothing of the others.
+
+    Two stretches meet where the range asked about starts, which says nothing
+    of where the number broke. So the changes that fit the day it shifted most
+    by timing, as they would fit an onset, come first, at most MAX_COMPARED:
+    one that came late holds a small share of the second stretch, however much
+    it broke, while any that landed early and stayed holds nearly all of it.
+    The rest go by how much more, or less, of the sessions had what they did
+    in the second (``explain.differs``), which one read tells for all of them,
+    so a version whose place an equal one took comes last."""
+    stretch = _compared_stretch(explanation)
+    if stretch is None:
+        return topic_candidates(found, at, bucket), [], {}
+    named = _topic_changes(found, at, bucket, stretch)
+    # What became of a change is told by the later ones of its line, which the
+    # snapshot may hold when ``found`` are only those read since.
+    saved = _read_events(explanation, explanation.result.get("events") or [])
+    held = {event["id"] for event in named}
+    others = _topic_changes(saved, at, bucket, stretch)
+    others = [event for event in others if event["id"] not in held]
+    shares = _stretch_shares(explanation, metric, [*named, *others])
+    broke = _broke_at(explanation) if len(named) > MAX_ACROSS else None
+
+    def away(event) -> float:
+        gap: timedelta = lanes.utc(event["at"]) - (broke or at)
+        return abs(gap.total_seconds())
+
+    def ran(event) -> bool:
+        # A release of another service than the topic's sessions ran is none
+        # of its changes, whenever it landed.
+        found = shares.get(event["id"]) or {}
+        own = found.get("before") or found.get("after")
+        return not shares or bool(own or explain.differs(found))
+
+    near: list[dict] = []
+    if broke is not None:
+        near = [event for event in named if ran(event) and _fits(event, broke, "day")]
+    first = {event["id"] for event in sorted(near, key=away)[:MAX_COMPARED]}
+    named.sort(
+        key=lambda event: (
+            event["id"] not in first,
+            -explain.differs(shares.get(event["id"])),
+            away(event),
+        )
+    )
+    return named[:MAX_ACROSS], named[MAX_ACROSS:], shares
 
 
 def _named_release(event: dict) -> bool:
@@ -962,43 +1197,156 @@ def _named_version(event: dict) -> bool:
 
 
 def _compare_window(event, onset, start, end) -> tuple[datetime, datetime]:
-    return (
-        max(start, lanes.utc(event["at"]) - explain.FIT_BEFORE),
-        min(end, onset + COMPARE_AFTER),
-    )
+    """The days a change is compared over: from before it landed to some days
+    after the onset, or after itself when it landed later still (in the second
+    of two stretches compared)."""
+    at = lanes.utc(event["at"])
+    until = onset + COMPARE_AFTER
+    if at >= until:
+        until = at + COMPARE_AFTER
+    return max(start, at - explain.FIT_BEFORE), min(end, until)
+
+
+def _own_lane(explanation, event: dict, added: list[dict], peers) -> list[dict]:
+    """The other changes of this one's lane, oldest first: each model, version
+    of its template (``peers``) or named release, new or gone back to.
+    ``added`` are changes read since the snapshot's own."""
+    kind = event["kind"]
+
+    def shares(other: dict) -> bool:
+        if other["kind"] != kind:
+            return False
+        if kind == "agent":
+            return _named_release(other) and other["label"] != event["label"]
+        if not _named_version(other) or other["ref"] == event["ref"]:
+            return False
+        return kind != "prompt" or str(other["ref"]) in peers
+
+    found = [*_events_back(explanation.result.get("events") or []), *added]
+    return [other for other in _by_time(found) if shares(other)]
+
+
+def _successors(event: dict, lane: list[dict]) -> list[dict]:
+    """The changes of its ``lane`` that came after this one, oldest first."""
+    at = lanes.utc(event["at"])
+    return [other for other in lane if lanes.utc(other["at"]) > at]
+
+
+def _first_seen(event: dict, lane: list[dict]) -> list[dict]:
+    """The successors of this change that were not there before it, so what ran
+    them says nothing of what it changed. Going back to a model or a release
+    that ran before is not one, however the return was recorded: that is what
+    this change is held against. It ran before when the return says so (a
+    model used again, a release sent as a rollback), or when what this change
+    replaced or an earlier change of the lane goes by its name (a model's
+    without its provider, as another one can serve it)."""
+    from tracer.services.why.topic_compare import model_values, values_of
+
+    at = lanes.utc(event["at"])
+    earlier = [other for other in lane if lanes.utc(other["at"]) < at]
+    before = {name for other in earlier for name in values_of(other)}
+    for other in (event, *earlier):
+        if replaced := model_lane.replaced(other):
+            before |= model_values(replaced)
+    return [
+        other
+        for other in _successors(event, lane)
+        if not (
+            model_lane.is_return(other)
+            or agent_lane.is_rollback(other)
+            or values_of(other) & before
+        )
+    ]
+
+
+def _held_over(explanation, event: dict, followers: list[dict]) -> list[tuple]:
+    """The stretches of time a change's share of the metric is counted over,
+    for its part of the move (``compare._later_share``). First the days the
+    level after the move is read from, the ones the headline's change is
+    measured over: no later one, on which the change may be rolled back and
+    the number back where it was. Then the part of them before the next change
+    of its lane came (``followers``), when one did: a version, a model or a
+    release that went out on top of it takes nothing from what it did, and a
+    part larger than the move is held to the move (``explain._decide``). A
+    question that sets two stretches of days apart (``split_at``) is measured
+    over the whole of the second, whatever happened in it, so there the first
+    alone counts."""
+    start, end, bucket = _window(explanation)
+    change = _change_back(explanation.result.get("change") or {})
+    onset = _onset(change)
+    if onset is None:
+        return []
+    _, (since, until) = split_windows(change, onset, start, end, bucket)
+    if followers and not explanation.request.get("split_at"):
+        landed = max(since, lanes.utc(event["at"]))
+        followed = min(until, lanes.utc(followers[0]["at"]))
+        return [(since, until), (landed, followed)]
+    return [(since, until)]
 
 
 def _topic_comparisons(
     explanation: WhyExplanation, metric: dict, onset: dict | None, window, bucket
-) -> tuple[dict[str, dict], dict[str, str], str | None]:
-    """``(comparisons, skipped, reason)`` for a topic's measure: each
+) -> tuple[dict[str, dict], dict[str, str], str | None, dict[str, dict | None]]:
+    """``(comparisons, skipped, reason, left out)`` for a topic's measure: each
     candidate change's same-days comparison over the topic's own sessions
-    (``topic_compare``), read up to the window's last closed bucket. A saved
-    report's sample is not compared: its units are a sample, not the topic's
-    sessions on each day. A percentile is not a mean of its sessions, so it
-    is not compared either."""
+    (``topic_compare``), read up to the window's last closed bucket, and the
+    shares of the changes two compared stretches left out (``_topic_picks``).
+    A saved report's sample is not compared: its units are a sample, not the
+    topic's sessions on each day. A percentile is not a mean of its sessions,
+    so it is not compared either."""
     from tracer.services.why import topic_compare
 
     comparisons: dict[str, dict] = {}
     skipped: dict[str, str] = {}
     if metric.get("run_id"):
-        return comparisons, skipped, SCOPE_NOT_SUPPORTED
+        return comparisons, skipped, SCOPE_NOT_SUPPORTED, {}
     if onset is None:
-        return comparisons, skipped, NO_CHANGE
+        return comparisons, skipped, NO_CHANGE, {}
     if not topic_compare.supported(metric):
-        return comparisons, skipped, METRIC_NOT_SUPPORTED
+        return comparisons, skipped, METRIC_NOT_SUPPORTED, {}
     at = lanes.utc(onset["t"])
     found = _read_events(explanation, explanation.result.get("events") or [])
-    picked = topic_candidates(found, at, bucket)
-    comparisons, skipped = _topic_reads(explanation, metric, picked, at, window)
-    return comparisons, skipped, None
+    picked, left, shares = _topic_picks(explanation, metric, found, at, bucket)
+    comparisons, skipped = _topic_reads(explanation, metric, picked, at, window, shares)
+    skipped.update({event["id"]: LEFT_OUT for event in left})
+    left_out = {event["id"]: shares.get(event["id"]) for event in left}
+    return comparisons, skipped, None, left_out
 
 
-def _topic_reads(explanation, metric, picked, at, window):
-    """``(comparisons, skipped)``: each picked change's same-days comparison
-    over the topic's own sessions, or why it has none."""
+def _topic_read(explanation, metric, event, added, peers, window) -> dict | None:
+    """One change's same-days comparison over the topic's own sessions in
+    ``window`` (``topic_compare.compare_change``). A later model or release
+    that some of them ran before the change is one gone back to, also when
+    nothing recorded says so (a deploy sends its marker whatever it ships)."""
     from tracer.services.why import topic_compare
 
+    since, until = window
+    lane = _own_lane(explanation, event, added, peers)
+    followers = _first_seen(event, lane)
+    if followers and event["kind"] != "prompt":
+        ran = topic_compare.ran_before(explanation.project, metric, event, since)
+        followers = [
+            other for other in followers if not topic_compare.values_of(other) & ran
+        ]
+    read: dict | None = topic_compare.compare_change(
+        explanation.project,
+        metric,
+        since,
+        until,
+        event,
+        peers,
+        after=_held_over(explanation, event, followers),
+        followers=followers,
+        successors=_successors(event, lane),
+    )
+    return read
+
+
+def _topic_reads(explanation, metric, picked, at, window, shares, added=()):
+    """``(comparisons, skipped)``: each picked change's same-days comparison
+    over the topic's own sessions, with its ``shares`` of two compared
+    stretches of days, or why it has none. ``added`` are changes the snapshot
+    does not hold yet."""
     comparisons: dict[str, dict] = {}
     skipped: dict[str, str] = {}
     start, end = window
@@ -1009,11 +1357,9 @@ def _topic_reads(explanation, metric, picked, at, window):
             if peers is None:
                 skipped[event["id"]] = NOT_FOUND
                 continue
-        since, until = _compare_window(event, at, start, end)
+        days = _compare_window(event, at, start, end)
         try:
-            read = topic_compare.compare_change(
-                explanation.project, metric, since, until, event, peers
-            )
+            read = _topic_read(explanation, metric, event, added, peers, days)
         except ValueError:
             # A filtered topic whose sessions could not all be resolved.
             skipped[event["id"]] = UNAVAILABLE
@@ -1026,13 +1372,36 @@ def _topic_reads(explanation, metric, picked, at, window):
         if read is None:
             skipped[event["id"]] = NOT_FOUND
         else:
+            if event["id"] in shares:
+                read["shares"] = shares[event["id"]]
             comparisons[event["id"]] = read
     return comparisons, skipped
 
 
-def _project_reads(explanation, metric, module, picked, at, window):
+def _stretch_shares(explanation, metric, changes) -> dict[str, dict]:
+    """How much of each compared stretch of days ran each change
+    (``topic_compare.shares``), which says what it explains of the gap
+    between them; {} for any other question, or when it can't be read."""
+    from tracer.services.why import topic_compare
+
+    sides = _compared_sides(explanation)
+    if sides is None or not changes:
+        return {}
+    try:
+        return topic_compare.shares(explanation.project, metric, sides, changes)
+    except ValueError:
+        # A filtered topic whose sessions could not all be resolved.
+        return {}
+    except Exception as exc:
+        if not _unavailable(exc):
+            raise
+        return {}
+
+
+def _project_reads(explanation, metric, module, picked, at, window, added=()):
     """``(comparisons, skipped)``: each picked change's same-days comparison
-    over the project's traces, or why it has none."""
+    over the project's traces, or why it has none. ``added`` are changes the
+    snapshot does not hold yet."""
     comparisons: dict[str, dict] = {}
     skipped: dict[str, str] = {}
     start, end = window
@@ -1043,12 +1412,27 @@ def _project_reads(explanation, metric, module, picked, at, window):
             # A release splits traces by the name their spans carry.
             kind, value = module.why_compare.RELEASE, released
         candidate: dict = {"kind": kind, "value": value}
+        peers: list[str] | None = []
         if kind == "prompt":
             peers = module.prompt_peers(explanation.project, value)
-            if peers is None:
-                skipped[event["id"]] = NOT_FOUND
-                continue
-            candidate["peers"] = peers
+        if peers is None:
+            skipped[event["id"]] = NOT_FOUND
+            continue
+        lane = _own_lane(explanation, event, added, peers)
+        if released is not None:
+            # Traces are split by the names the spans give: a marked release
+            # that no span shows coming up is not a new one to them.
+            lane = [other for other in lane if span_release(other)]
+        followers = _first_seen(event, lane)
+        later = [span_release(other) or str(other["ref"]) for other in followers]
+        if kind == "prompt":
+            candidate["peers"] = [peer for peer in peers if peer not in later]
+        if later:
+            candidate["later"] = later
+        if replaced := model_lane.replaced(event):
+            candidate["replaces"] = replaced
+            if after_it := [str(other["ref"]) for other in _successors(event, lane)]:
+                candidate["successors"] = after_it
         since, until = _compare_window(event, at, start, end)
         try:
             comparisons[event["id"]] = module.compare(
@@ -1058,6 +1442,7 @@ def _project_reads(explanation, metric, module, picked, at, window):
                 until,
                 candidate,
                 module.default_balance(kind),
+                after=_held_over(explanation, event, followers),
             )
         except module.SessionsOnly:
             skipped[event["id"]] = SESSIONS_ONLY
@@ -1093,17 +1478,27 @@ def compare_candidates(explanation_id: str) -> None:
     if metric["type"] == topic_series.TYPE:
         as_of = _at(explanation.result["series"]["as_of"])
         topic = _topic_metric(explanation, metric)
-        comparisons, skipped, reason = _topic_comparisons(
+        comparisons, skipped, reason, left_out = _topic_comparisons(
             explanation, topic, onset, (start, min(end, as_of)), bucket
         )
+        sides = _compared_sides(explanation)
+        between = None
+        if sides is not None and sides[0][1] < sides[1][0]:
+            between = (sides[0][1], sides[1][0])
         _keep(
             explanation,
             COMPARE,
             comparisons=comparisons,
             compare_skipped=skipped,
             compare_reason=reason,
+            not_compared=left_out,
+            # Of two stretches of days, over all of both, as the headline.
             topic_evidence=topic_series.evidence(
-                explanation.project, topic, start, min(end, as_of)
+                explanation.project,
+                topic,
+                start,
+                end if sides is not None else min(end, as_of),
+                between,
             ),
         )
         return
@@ -1259,7 +1654,7 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
     empty = {"segment_key": None, "split": None}
     if metric.get("run_id"):
         return {**empty, "reason": SCOPE_NOT_SUPPORTED}
-    if onset is None:
+    if onset is None and not _by_chance(change):
         return {**empty, "reason": NO_CHANGE}
     if not topic_compare.supported(metric):
         return {**empty, "reason": METRIC_NOT_SUPPORTED}
@@ -1267,7 +1662,11 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
     as_of = (explanation.result.get("series") or {}).get("as_of")
     if as_of:
         end = min(end, _at(as_of))
-    before, after = split_windows(change, onset, start, end, bucket)
+    # Two stretches of days are split whole, the day still filling included, as
+    # the headline reads them (``_topic_change``): one period, one total.
+    before, after = _compared_sides(explanation) or split_windows(
+        change, onset, start, end, bucket
+    )
     found = _events_back(explanation.result.get("events") or [])
     compared = explanation.result.get("comparisons") or {}
     skip: set[str] = set()
@@ -1343,6 +1742,39 @@ def _link_topic_steps(explanation: WhyExplanation, waterfall: list[dict]) -> Non
             step["explanation_id"] = linked.get(str(step["topic_id"]))
 
 
+def _scored_shares(found, points, sides, bucket, eval_config_id) -> dict[str, dict]:
+    """``{event id: {"shares": {before, after}}}`` for each change to the eval
+    the number is: how much of the readings of each compared stretch of days
+    (``sides``) are of sessions from it on, which it scored. A day that one of
+    those times cuts counts on each side by the part of it there."""
+    step = explain.STEP[bucket]
+
+    def read(since, until) -> float:
+        rows = 0.0
+        for point in points:
+            at = _at(point["t"])
+            inside = min(until, at + step) - max(since, at)
+            if inside > timedelta(0):
+                rows += int(point.get("n") or 0) * (inside / step)
+        return rows
+
+    whole = [read(*side) for side in sides]
+    if not all(whole):
+        return {}
+    scored: dict[str, dict] = {}
+    for event in found:
+        config_id = str((event.get("diff") or {}).get("config_id"))
+        if event["kind"] != explain.EVAL or config_id != eval_config_id:
+            continue
+        at = lanes.utc(event["at"])
+        before, after = (
+            read(max(since, at), until) / rows
+            for (since, until), rows in zip(sides, whole, strict=True)
+        )
+        scored[event["id"]] = {"shares": {"before": before, "after": after}}
+    return scored
+
+
 def _explained(explanation: WhyExplanation, result: dict) -> dict:
     """``explain.explain`` over what ``result`` kept: its change, lanes,
     events and comparisons, read as the question asked."""
@@ -1370,21 +1802,43 @@ def _explained(explanation: WhyExplanation, result: dict) -> dict:
     mix = None
     if is_topic and topic_series.is_all_topics(metric):
         mix = (result.get("decompose") or {}).get("mix")
+    change = _change_back(result.get("change") or {})
+    # Two stretches of days, unless the snapshot is from before their levels
+    # were read over every session.
+    stretch = _compared_stretch(explanation)
+    if not all("n" in segment for segment in change["segments"]):
+        stretch = None
+    unit = str(kept.get("unit") or "")
+    # The last point set against the normal range is one the range could be
+    # read from: a rate's last day of two sessions is no reading of it.
+    last = (change_points.settled(points, _fewest(unit)) or points or [None])[-1]
+    events_read = _read_events(explanation, result.get("events") or [])
+    comparisons = dict(result.get("comparisons") or {})
+    for key, ran in (result.get("not_compared") or {}).items():
+        comparisons.setdefault(key, {"left_out": True, "shares": ran})
+    if stretch is not None and eval_config_id:
+        sides = _compared_sides(explanation)
+        comparisons.update(
+            _scored_shares(events_read, points, sides, bucket, eval_config_id)
+        )
     found: dict = explain.explain(
-        _change_back(result.get("change") or {}),
+        change,
         result.get("lanes") or [],
-        _read_events(explanation, result.get("events") or []),
-        result.get("comparisons") or {},
+        events_read,
+        comparisons,
         bucket=bucket,
-        metric=metric_phrase(metric, explanation.request.get("label") or ""),
-        latest=points[-1]["value"] if points else None,
+        metric=metric_phrase(metric, explanation.request.get("label") or "", bucket),
+        latest=last["value"] if last else None,
+        latest_at=_at(last["t"]) if last else None,
         eval_config_id=eval_config_id,
         # Any other scoped question reads no same-days comparison.
         compared=not scoped or topic_compared,
         # The groups' levels read in the series' unit ("56%"), as the page
         # writes them.
-        unit=str(kept.get("unit") or ""),
+        unit=unit,
         mix=mix,
+        stretch=stretch,
+        units=str(metric.get("unit") or "sessions"),
     )
     return found
 
@@ -1393,6 +1847,7 @@ def _group_verdict(explanation: WhyExplanation, result: dict) -> dict:
     """``groups.decide`` over what ``result`` kept: the gap, its split by
     what the groups ran, and the lanes with their changes."""
     metric = explanation.request.get("metric") or {}
+    _, _, bucket = _window(explanation)
     kept = result.get("series") or {}
     topic = metric.get("type") == topic_series.TYPE
     found: dict = groups.decide(
@@ -1400,7 +1855,7 @@ def _group_verdict(explanation: WhyExplanation, result: dict) -> dict:
         result.get("decompose"),
         result.get("lanes") or [],
         _read_events(explanation, result.get("events") or []),
-        metric=metric_phrase(metric, explanation.request.get("label") or ""),
+        metric=metric_phrase(metric, explanation.request.get("label") or "", bucket),
         unit=str(kept.get("unit") or ""),
         units="sessions" if topic else "spans",
     )
@@ -1833,7 +2288,12 @@ def save(explanation_id: str, now: datetime | None = None) -> None:
     points = [{**point, "t": _at(point["t"])} for point in kept]
     if not groups.is_groups(explanation.request):
         truth, recovered_at = judge(
-            explanation.result, bucket, points, now, min_rows=_back_rows(explanation)
+            explanation.result,
+            bucket,
+            points,
+            now,
+            min_rows=_back_rows(explanation),
+            fewest=_back_fewest(explanation),
         )
         journey = change_journey.build(explanation, points, recovered_at)
     else:
@@ -1885,11 +2345,69 @@ def _back_rows(explanation: WhyExplanation) -> int:
     """The answered rows the run of back buckets must hold together for an
     Ask answer to have recovered: an hour of one or two rows reads 0% or
     100%, so quiet hours alone are no evidence the share came back. Other
-    metrics need none."""
+    metrics need none: a rate's buckets of a few rows count by
+    ``_back_fewest``."""
     metric = explanation.request.get("metric") or {}
     if metric.get("type") == series.ASK_ANSWER:
         return change_points.SHARE_MIN_SIDE
     return 0
+
+
+def _back_fewest(explanation: WhyExplanation) -> int:
+    """The rows a bucket holds at least to say by itself that a rate is back
+    (``_fewest``). An Ask answer goes by all of its rows (``_back_rows``)."""
+    metric = explanation.request.get("metric") or {}
+    if metric.get("type") == series.ASK_ANSWER:
+        return 0
+    kept = (explanation.result or {}).get("series") or {}
+    return _fewest(str(kept.get("unit") or ""))
+
+
+def _back_since(closed: list[dict], halfway: float, delta: float) -> int | None:
+    """Where the metric came back: the index of the first reading back at the
+    level it now holds, or None while that level is not back.
+
+    The level is the mean since the series last shifted (``levels``), and the
+    ones before it for as long as they are back too. A quiet hour of a noisy
+    stretch is then no recovery, and a busy one does not undo it. With too few
+    readings to find a shift in, it is back once the last RECOVERED_RUN are."""
+
+    def is_back(value: float) -> bool:
+        return (value - halfway) * delta < 0
+
+    back = [is_back(float(point["value"])) for point in closed]
+    first = len(back)
+    if len(closed) < 2 * change_points.MIN_SEGMENT:
+        while first > 0 and back[first - 1]:
+            first -= 1
+    else:
+        for start, level in reversed(change_points.levels(closed)):
+            if not is_back(level):
+                break
+            first = start
+        while first < len(back) and not back[first]:
+            first += 1
+    return first if len(back) - first >= RECOVERED_RUN else None
+
+
+def _back_by_rows(closed: list[dict], halfway: float, delta: float) -> int | None:
+    """``_back_since`` over every reading, the ones of a few rows too, when
+    those since then hold SHARE_MIN_SIDE rows together and their level over
+    all of those rows is back: three days of one session each are three
+    sessions, whatever they read. None otherwise."""
+    first = _back_since(closed, halfway, delta)
+    if first is None:
+        return None
+    since = closed[first:]
+    rows = _rows_of(since)
+    if rows < change_points.SHARE_MIN_SIDE:
+        return None
+    held = sum(float(point["value"]) * int(point["n"]) for point in since) / rows
+    return first if (held - halfway) * delta < 0 else None
+
+
+def _rows_of(points: list[dict]) -> int:
+    return sum(int(point.get("n") or 0) for point in points)
 
 
 def judge(
@@ -1900,16 +2418,19 @@ def judge(
     known: datetime | None = None,
     cut: bool = False,
     min_rows: int = 0,
+    fewest: int = 0,
 ) -> tuple[str, datetime | None]:
     """``(truth status, recovered at)`` from points of the metric.
 
     With no change in the snapshot there is nothing to recover from
     (``unknown``). Only points from the onset on count, and the bucket still
-    open at ``now`` is left out. A point is back when it sits on the before
+    open at ``now`` is left out. A value is back when it sits on the before
     side of halfway between the levels before and after the onset; the
-    metric has recovered once the last RECOVERED_RUN closed buckets are
-    back, and the run of back buckets holds at least ``min_rows`` rows
-    (each point's ``n``) together, from the first bucket of that run.
+    metric has recovered once the level it now holds is back
+    (``_back_since``), and the buckets since hold at least ``min_rows`` rows
+    (each point's ``n``) together, from the first bucket back. For a rate,
+    only buckets of ``fewest`` rows or more say so by themselves; the others
+    do by the rows they hold together (``_back_by_rows``).
     ``known`` is a recovery already on record: when every point read is
     back, the run may have begun before them, so the earlier time stands.
     ``cut`` says the points start after the onset: when every one is back
@@ -1922,20 +2443,81 @@ def judge(
         return UNKNOWN, None
     delta = float(onset["delta"])
     halfway = float(change["segments"][0]["mean"]) + delta / 2
-    closed = _readings(_closed(points, onset["t"], now, bucket))
-    back = [(float(point["value"]) - halfway) * delta < 0 for point in closed]
-    if len(back) < RECOVERED_RUN or not all(back[-RECOVERED_RUN:]):
+    every = _readings(_closed(points, onset["t"], now, bucket))
+    closed = change_points.settled(every, fewest)
+    first = _back_since(closed, halfway, delta)
+    if first is None and len(closed) < len(every):
+        closed, first = every, _back_by_rows(every, halfway, delta)
+    if first is None:
         return STILL_TRUE, None
-    first = len(back)
-    while first > 0 and back[first - 1]:
-        first -= 1
-    if sum(int(point.get("n") or 0) for point in closed[first:]) < min_rows:
+    if _rows_of(closed[first:]) < min_rows:
         return STILL_TRUE, None
     if first == 0 and known is not None:
         return RECOVERED, min(lanes.utc(known), lanes.utc(closed[0]["t"]))
     if first == 0 and cut:
         return RECOVERED, None
     return RECOVERED, lanes.utc(closed[first]["t"])
+
+
+def judge_again(explanation: WhyExplanation, now: datetime) -> bool:
+    """Judges a saved change between two stretches of a topic's days as the
+    Topics list and the topic's page judge it (``topic_series.judged``), once:
+    an explanation saved before runs did so judged it by itself. Its levels,
+    split and comparisons stay as saved. Where the list calls the change none,
+    the answer is decided again from them, as a run decides it now. Returns
+    whether that is so. Written through the base manager, as ``relane`` writes
+    a lane read again."""
+    result = dict(explanation.result or {})
+    change = result.get("change") or {}
+    kept = _change_back(change)
+    segments = kept["segments"]
+    if AMONG in change or _onset(kept) is None or _compared_sides(explanation) is None:
+        return False
+    if len(segments) != 2 or not all("n" in segment for segment in segments):
+        return False
+    before, after = (
+        {
+            "start": segment["start"],
+            # A segment ends a second before the next one starts.
+            "end": segment["end"] + timedelta(seconds=1),
+            "value": segment["mean"],
+            "n": segment["n"],
+        }
+        for segment in segments
+    )
+    topic = _topic_metric(explanation, explanation.request["metric"])
+    try:
+        found = topic_series.judged(explanation.project, topic, before, after)
+    except ValueError:
+        # A filtered topic whose sessions could not all be resolved.
+        return False
+    fresh = {**result, "change": {**change, AMONG: found["among"]}}
+    fields: dict[str, Any] = {}
+    if not found["moved"]:
+        fresh["change"].update(
+            onset=None, is_noise=True, normal_band=change_points.NO_BAND, p=found["p"]
+        )
+        fresh.pop("change_journey", None)
+        fresh.update(_explained(explanation, fresh))
+        fields = {
+            "truth_status": UNKNOWN,
+            "truth_checked_at": now,
+            "recovered_at": None,
+            "recovery_evidence": None,
+            "updated_at": now,
+        }
+    fresh = plain(fresh)
+    WhyExplanation._base_manager.filter(pk=explanation.pk, status=COMPLETED).update(
+        result=fresh, **fields
+    )
+    explanation.result = fresh
+    for name, value in fields.items():
+        setattr(explanation, name, value)
+    if not found["moved"]:
+        from tracer.services.why import lookup
+
+        transaction.on_commit(lambda: lookup.saved_changed(explanation.project_id))
+    return not found["moved"]
 
 
 def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
@@ -1947,7 +2529,8 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     buckets before the read were never seen.
 
     A read with fewer than RECOVERED_RUN closed points (a quiet project or
-    eval has no point for an empty bucket) is no evidence either way, and
+    eval has no point for an empty bucket) is no evidence either way, nor is
+    a rate's with so few of enough rows and too few rows in all, and
     an eval that is no longer the project's own is not read: in both cases
     the truth, its check time and any recovery on record stay as they were,
     and the status on record is returned. Raises ``events.NotConnected``
@@ -1962,6 +2545,9 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     if groups.is_groups(explanation.request):
         # A gap between two groups has no onset to recover from.
         return str(explanation.truth_status)
+    if judge_again(explanation, now):
+        # No longer called a change: there is nothing to recover from.
+        return UNKNOWN
     _, _, bucket = _window(explanation)
     onset = _onset(_change_back(explanation.result.get("change") or {}))
     points: list[dict] = []
@@ -1976,7 +2562,12 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
             metric = explanation.request["metric"]
             read = _series(explanation, metric, since, now, bucket, now)
             points = read["points"]
-        if len(_readings(_closed(points, onset_at, now, bucket))) < RECOVERED_RUN:
+        readings = _readings(_closed(points, onset_at, now, bucket))
+        if len(readings) < RECOVERED_RUN:
+            return str(explanation.truth_status)
+        enough = change_points.settled(readings, _back_fewest(explanation))
+        few = _rows_of(readings) < change_points.SHARE_MIN_SIDE
+        if len(enough) < min(RECOVERED_RUN, len(readings)) and few:
             return str(explanation.truth_status)
     known = explanation.recovered_at if explanation.truth_status == RECOVERED else None
     status, recovered_at = judge(
@@ -1987,6 +2578,7 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
         known,
         cut=cut,
         min_rows=_back_rows(explanation),
+        fewest=_back_fewest(explanation),
     )
     evidence = None
     if status == RECOVERED and recovered_at and onset is not None:
@@ -2152,7 +2744,7 @@ def _gained_lanes(rows, saved, live) -> tuple[list[dict], list[dict], list[dict]
     """``(rows, events, added)``: each lane the snapshot read as not connected
     or unavailable that the live read connects takes the read's row and its
     changes; every other lane keeps the snapshot's."""
-    fresh = {row["source"]: row for row in live["sources"]}
+    fresh = {row["source"]: row for row in _lane_rows(live)}
     gained, kept = set(), []
     for row in rows:
         now = fresh.get(row.get("source"))
@@ -2218,8 +2810,9 @@ def _compare_added(explanation, change: dict, added: list[dict]) -> dict:
         topic = _topic_metric(explanation, metric)
         if metric.get("run_id") or not topic_compare.supported(topic):
             return {}
-        picked = topic_candidates(added, at, bucket)
-        found, _ = _topic_reads(explanation, topic, picked, at, (start, end))
+        picked, _, shares = _topic_picks(explanation, topic, added, at, bucket)
+        window = (start, end)
+        found, _ = _topic_reads(explanation, topic, picked, at, window, shares, added)
         return cast(dict, found)
     if scope_filters(explanation.request) or metric.get("type") == series.ASK_ANSWER:
         return {}
@@ -2227,7 +2820,8 @@ def _compare_added(explanation, change: dict, added: list[dict]) -> dict:
     if not _per_item(metric, module.why_compare.SYSTEM_METRICS):
         return {}
     picked = candidates(added, at, bucket)
-    found, _ = _project_reads(explanation, metric, module, picked, at, (start, end))
+    window = (start, end)
+    found, _ = _project_reads(explanation, metric, module, picked, at, window, added)
     return cast(dict, found)
 
 
@@ -2286,7 +2880,7 @@ def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
     saved = _events_back(result.get("events") or [])
     rows = list(result.get("lanes") or [])
     if spans:
-        live = events.collect(found.project, since, until)
+        live = _changes(found.project, since, until)
         if since > start:
             live = _with_recorded(live, events.recorded(found.project, start, since))
         rows, merged, added = _gained_lanes(rows, saved, live)

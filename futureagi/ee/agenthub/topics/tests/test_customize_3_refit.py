@@ -26,7 +26,7 @@ from tracer.models.topics import (
     TopicTaxonomySource,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import store
+from tracer.services.topics import analytics, store
 
 pytestmark = pytest.mark.django_db
 
@@ -265,6 +265,45 @@ def test_absorb_merged_moves_close_unsorted_units_into_the_target(project):
     assert _row(project, near_stale).topic_id is None
 
 
+def test_absorbing_moves_the_stamp_the_kept_reads_rest_on(project):
+    """The merge itself drops the reads' copies as it is clicked; its
+    sessions move later, with no topic or edit touched, so moving them drops
+    the copies made in between. Moving none drops nothing."""
+    target = Topic.objects.create(project=project, lens=LENS, name="Discounts")
+    _merged(project, target, E1, version=3)
+    unit(project, E2)
+    before = analytics.lens_stamp(project, LENS)
+    assert refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1") == 0
+    assert analytics.lens_stamp(project, LENS) == before
+
+    unit(project, [0.95, 0.05, 0.0])
+    before = analytics.lens_stamp(project, LENS)
+    assert refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1") == 1
+    assert analytics.lens_stamp(project, LENS) != before
+
+
+def test_absorb_merged_leaves_out_a_unit_removed_since_it_was_loaded(
+    project, monkeypatch
+):
+    target = Topic.objects.create(project=project, lens=LENS, name="Discounts")
+    _merged(project, target, E1, version=3)
+    gone, kept = unit(project, E1), unit(project, E1)
+    lens_vector = refit_module._lens_vector
+
+    def removed_meanwhile(fact, lens, model):
+        if fact.pk == gone.pk:
+            store.tombstone_units(str(project.id), [gone.unit_id])
+        return lens_vector(fact, lens, model)
+
+    monkeypatch.setattr(refit_module, "_lens_vector", removed_meanwhile)
+
+    moved = refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1")
+
+    assert moved == 1
+    live = store.assignments(project, LENS)
+    assert list(live.values_list("fact_id", flat=True)) == [kept.pk]
+
+
 def test_a_merged_suggestion_brings_every_unit_it_was_found_in(project):
     """The units the nightly run grouped into a suggestion are marked on
     their reading: a merge moves all of them, with or without a vector,
@@ -282,7 +321,8 @@ def test_a_merged_suggestion_brings_every_unit_it_was_found_in(project):
     not_marked = unit(project, E2)
     members = [far, no_vector, in_catch_all, person, sorted_already]
 
-    assert store.mark_suggestion(LENS, [f.id for f in members], item.id) == 5
+    member_ids = [f.id for f in members]
+    assert store.mark_suggestion(project, LENS, member_ids, item.id) == 5
     far.refresh_from_db()
     assert far.lens_readings[LENS]["suggestion"] == str(item.id)
     assert far.lens_readings[LENS]["answer"] == "first thing"
@@ -324,7 +364,7 @@ def test_an_added_suggestion_takes_every_unit_it_was_found_in(project):
     )
     marked = [unit(project, E2), unit(project, [], model=""), unit(project, E3)]
     left = unit(project, E2)
-    store.mark_suggestion(LENS, [f.id for f in marked], item.id)
+    store.mark_suggestion(project, LENS, [f.id for f in marked], item.id)
     now = timezone.now()
     window = (now - timedelta(days=30), now)
 

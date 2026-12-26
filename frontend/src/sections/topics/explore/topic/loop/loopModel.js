@@ -3,6 +3,7 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
+import { FURTHER } from "../trackModel";
 
 // What Close the loop says and creates on a live topic page: its steps, the
 // goal line, the eval's question, the dataset's name and columns. Every
@@ -375,6 +376,17 @@ export function watchKind({ basic, now, threshold }) {
   return Number.isFinite(now) && now * 100 < threshold
     ? "measure_above"
     : "measure_below";
+}
+
+/**
+ * The share a new alert starts at: the goal, which the topic is to come back
+ * above; for one doing well (`behind` false), a little under today, so that
+ * a release that breaks it is told.
+ */
+export function watchStart({ now, goal, behind }) {
+  if (behind === false && Number.isFinite(now))
+    return Math.max(0.01, now - FURTHER / 100);
+  return goal ?? 0.9;
 }
 
 // The alert a count goal saves: back under N units a day.

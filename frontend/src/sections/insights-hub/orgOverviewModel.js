@@ -23,6 +23,16 @@ export function changeText(now, before, { filtered = false } = {}) {
 }
 
 /**
+ * "70% of sessions read": a project whose Topics reads a share of its
+ * sessions by its setting, so its counts are of those. Null when it reads all.
+ */
+export function readShare(row) {
+  const rate = row.coverage_rate;
+  if (row.sessions == null || !Number.isFinite(rate) || rate >= 1) return null;
+  return `${formatPercent(rate)} of ${row.unit_label?.many ?? "sessions"} read`;
+}
+
+/**
  * What All projects shows under its filters, from the full read (`full`)
  * and the counts read sent beside it (`counts`), each a query's state:
  * - the full read, once it is in (it always wins);
@@ -44,6 +54,24 @@ export function orgPage(filtered, full, counts) {
     return { data: counts.data, counting: false, partial: true, held };
   }
   return { data: full?.data, counting: true, partial: false, held };
+}
+
+/**
+ * The Filter panel's count over every project: what the filters keep of the
+ * week's sessions, runs and calls, once the counts (or the full read) are in
+ * (`page`, from `orgPage`). It is pending only until then: a page asked for
+ * again, for a newer build of it, keeps its count, which a screen reader
+ * would else hear go and come back every few seconds.
+ */
+export function orgMatchCount(filters, org, page) {
+  if (!filters.length || org.isError) return null;
+  if (page.counting) return { pending: true };
+  const total = page.data?.total;
+  return {
+    matched: total?.matched_sessions,
+    total: total?.sessions,
+    many: "sessions",
+  };
 }
 
 /**
@@ -83,11 +111,14 @@ export function measureText(value) {
   return Number(value.toFixed(1)).toLocaleString("en-US");
 }
 
-/** A change in a rate as "▲ 3 pts" or "▼ 12 pts". */
-export function pointsText(delta) {
+/** A change in a rate as "▲ 3 pts" or "▼ 12 pts"; one that can't be told from
+ * the usual ups and downs (`proven` false) with a sign for its arrow
+ * ("+3 pts"). */
+export function pointsText(delta, proven = true) {
   if (!Number.isFinite(delta)) return "";
   const points = Math.round(Math.abs(delta) * 100);
-  return `${delta > 0 ? "▲" : "▼"} ${points} ${points === 1 ? "pt" : "pts"}`;
+  const [up, down] = proven ? ["▲ ", "▼ "] : ["+", "−"];
+  return `${delta > 0 ? up : down}${points} ${points === 1 ? "pt" : "pts"}`;
 }
 
 /** An outcome mix as the topic an outcome bar draws, or null with none. */
@@ -97,6 +128,18 @@ export function outcomeTopic(name, outcomes) {
   const sessions = keys.reduce((sum, key) => sum + (outcomes[key] ?? 0), 0);
   if (!sessions) return null;
   return { id: name, name, sessions, outcomes };
+}
+
+/**
+ * A mover with the change between its two rates as the row writes them:
+ * "69% → 73%" is 4 pts, not the 3 that 69.4 to 72.6 rounds to.
+ */
+export function moverAsShown(mover) {
+  const { from, to } = mover;
+  const rates = [from, to].every((rate) => rate >= 0 && rate <= 1);
+  if (!rates) return mover;
+  const points = Math.round(to * 100) - Math.round(from * 100);
+  return { ...mover, delta: points / 100 };
 }
 
 /**

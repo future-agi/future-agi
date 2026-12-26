@@ -251,7 +251,8 @@ def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, dict]:
 
     A trace is compared when it ran the candidate or, for a prompt, another
     version of the candidate's template (``peers``); for a model, any model;
-    for a release, any release.
+    for a release, any release. A trace that ran a model or a release first
+    seen after the candidate (``later``), and not the candidate, is not.
     """
     params = bounded_params(project_id, start, end)
     params["value"] = candidate["value"]
@@ -275,18 +276,41 @@ def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, dict]:
             "(has(prompts, %(value)s)"
             " OR hasAny(prompts, CAST(%(peers)s, 'Array(String)')))"
         )
-    elif candidate["kind"] == RELEASE:
-        member = "notEmpty(releases)"
     else:
-        member = "notEmpty(models)"
+        ran = _ARRAYS[candidate["kind"]]
+        member = f"notEmpty({ran})"
+        if candidate.get("later"):
+            params["later"] = list(candidate["later"])
+            member = (
+                f"({member} AND (has({ran}, %(value)s)"
+                f" OR NOT hasAny({ran}, CAST(%(later)s, 'Array(String)'))))"
+            )
     return traces, member, params
 
 
 def compare_query(project_id, metric, start, end, candidate, dims) -> tuple[str, dict]:
     """One row per balance cell. Each selected own-lane set contributes its
-    shared-day counts to one existing cell per side, not another result row."""
+    shared-day counts to one existing cell per side, not another result row.
+
+    ``item_hours`` holds the cell's items by UTC hour, so a caller can count
+    them over any part of the window, and ``own_hours`` those of the traces
+    that tell the candidate's own lane ran: for a model that names the one it
+    took the place of (``replaces``), a trace on either or on one that came
+    after them (``successors``), as any other model may be another agent's;
+    else one of either group or on a ``later`` one."""
     traces, member, params = _traces(project_id, metric, start, end, candidate)
     kind = candidate["kind"]
+    own = "member"
+    if kind == MODEL and candidate.get("replaces"):
+        params["replaces"] = candidate["replaces"]
+        params["successors"] = list(candidate.get("successors", ()))
+        own = (
+            "(has(models, %(value)s) OR has(models, %(replaces)s)"
+            " OR hasAny(models, CAST(%(successors)s, 'Array(String)')))"
+        )
+    elif candidate.get("later"):
+        params["later"] = list(candidate["later"])
+        own = f"(member OR hasAny({_ARRAYS[kind]}, CAST(%(later)s, 'Array(String)')))"
     sets = [dim for dim in dims if dim != DAY]
     columns = "".join(
         f"if(member, {_SETS[dim]}, '') AS {dimension_column(dim)}, " for dim in sets
@@ -296,7 +320,7 @@ def compare_query(project_id, metric, start, end, candidate, dims) -> tuple[str,
     sql = f"""
     WITH labelled AS (
         SELECT *, {member} AS member, has({_ARRAYS[kind]}, %(value)s) AS had,
-            {_SETS[kind]} AS own_level
+            {own} AS own, {_SETS[kind]} AS own_level
         FROM ({traces}) AS per_trace
     ), dated AS (
         SELECT *, uniqExactIf(had, member AND NOT session_row AND items > 0)
@@ -316,6 +340,8 @@ def compare_query(project_id, metric, start, end, candidate, dims) -> tuple[str,
     SELECT day, member, had, session_row, {columns}
         sumMapIf(observations.1, observations.2, observations.3,
             shared_day AND member AND NOT had AND NOT session_row) AS control_hours,
+        sumMap(observations.1, observations.3) AS item_hours,
+        sumMapIf(observations.1, observations.3, own) AS own_hours,
         groupArrayIf(tuple(own_level, with_n, without_n), shared_day AND member
             AND representative = 1 AND side_rank <= %(side_levels)s) AS side_levels,
         count() AS traces, sum(items) AS m_sum, sum(total) AS y_sum,

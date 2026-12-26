@@ -27,6 +27,8 @@ const CompareGraphPair = ({
   onCompareDateFilterChange,
   onCompareFilterToggle,
   hasEvalFilter = false,
+  // The topic the list is narrowed to: both graphs are of its rows.
+  topic,
 }) => {
   const theme = useTheme();
 
@@ -44,6 +46,7 @@ const CompareGraphPair = ({
         graphLabel={primaryGraphLabel}
         trafficLabel={trafficLabel}
         hasEvalFilter={hasEvalFilter}
+        topic={topic}
         onFilterToggle={
           showCompare ? (e) => onCompareFilterToggle?.(e, "primary") : undefined
         }
@@ -62,6 +65,7 @@ const CompareGraphPair = ({
           graphLabel={compareGraphLabel}
           trafficLabel={trafficLabel}
           hasEvalFilter={hasEvalFilter}
+          topic={topic}
           onFilterToggle={(e) => onCompareFilterToggle?.(e, "compare")}
           hasActiveFilter={(compareExtraFilters?.length ?? 0) > 0}
           lineColorOverride={
@@ -98,6 +102,7 @@ CompareGraphPair.propTypes = {
   onCompareDateFilterChange: PropTypes.func,
   onCompareFilterToggle: PropTypes.func,
   hasEvalFilter: PropTypes.bool,
+  topic: PropTypes.string,
 };
 
 export default CompareGraphPair;

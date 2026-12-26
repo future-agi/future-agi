@@ -25,6 +25,7 @@ import {
 import OutcomeBar, {
   OutcomeLegend,
 } from "src/sections/topics/explore/OutcomeBars";
+import { SMALL_CHANGE } from "src/sections/topics/explore/exploreModel";
 import { compactCount } from "src/sections/topics/explore/live/liveModel";
 import { DailyBars } from "src/sections/topics/explore/live/customize/customizeParts";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
@@ -34,9 +35,11 @@ import { HUB_TABS, hubPath, projectKindLabel } from "./insightsHubLinks";
 import {
   changeText,
   measureText,
+  moverAsShown,
   orgTopicPath,
   outcomeTopic,
   pointsText,
+  readShare,
   topicsPending,
 } from "./orgOverviewModel";
 
@@ -46,6 +49,9 @@ import {
 // opens its Topics; clicking a topic opens it in its project.
 
 const title = { typography: "m3", fontWeight: 600 };
+// A mover's six columns need this much of the list's own width. In a
+// narrower one its project and numbers go under its name, without the line.
+const MOVERS_WIDE = "@container (min-width: 760px)";
 
 // "183,123 sessions this week · 171,557 last week", in the project's unit.
 function weekTip(row) {
@@ -56,22 +62,31 @@ function weekTip(row) {
   return `${now} · ${formatCount(row.previous_sessions)} last week`;
 }
 
+// A topic's change is called one from this many points, a whole project's from
+// one: a muted change of fewer may be real, and is only small.
+const TOPIC_POINTS = 0.05;
+const PROJECT_POINTS = 0.01;
+
 // A change of a point or more; one the data can't tell from noise is drawn
-// muted rather than hidden.
-function DeltaChip({ delta, good, label, muted = false }) {
+// muted and with no arrow rather than hidden.
+function DeltaChip({ delta, good, muted = false, least = PROJECT_POINTS }) {
   if (!Number.isFinite(delta) || Math.round(delta * 100) === 0) return null;
   let color = good ? "status.success.solid" : "status.danger.solid";
   if (muted) color = "text.secondary";
   const chip = (
     <Chip
       size="small"
-      label={label ?? pointsText(delta)}
+      label={pointsText(delta, !muted)}
       sx={{ color, bgcolor: "action.hover" }}
     />
   );
   if (!muted) return chip;
+  const why =
+    Math.abs(delta) < least - 1e-9
+      ? SMALL_CHANGE
+      : "Within this project's normal ups and downs";
   return (
-    <Tooltip arrow title="Within this project's normal ups and downs">
+    <Tooltip arrow title={why}>
       {chip}
     </Tooltip>
   );
@@ -79,9 +94,13 @@ function DeltaChip({ delta, good, label, muted = false }) {
 DeltaChip.propTypes = {
   delta: PropTypes.number,
   good: PropTypes.bool,
-  label: PropTypes.string,
   muted: PropTypes.bool,
+  least: PropTypes.number,
 };
+
+// A mover's colour: none for one that can't be told from noise.
+const moverTone = ({ significant, improved }) =>
+  significant === false ? "quiet" : improved ? "good" : "bad";
 
 // The measure a day, as a line in the colour of the change.
 function Spark({ values, tone }) {
@@ -98,10 +117,8 @@ function Spark({ values, tone }) {
     coords.push(`${i * step},${28 - ((v - low) / span) * 24}`);
   });
   const path = coords.join(" ");
-  const color =
-    tone === "good"
-      ? theme.palette.status.success.solid
-      : theme.palette.status.danger.solid;
+  const { success, danger, neutral } = theme.palette.status;
+  const color = { good: success, bad: danger }[tone]?.solid ?? neutral.solid;
   return (
     <Box component="svg" width={120} height={30} aria-hidden="true">
       <polyline points={path} fill="none" stroke={color} strokeWidth={1.5} />
@@ -346,6 +363,11 @@ function RowNumbers({ row, filtered }) {
             <Typography variant="s3" component="div" color="text.tertiary">
               {changeText(row.sessions, row.previous_sessions, { filtered })}
             </Typography>
+            {readShare(row) && (
+              <Typography variant="s3" component="div" color="text.tertiary">
+                {readShare(row)}
+              </Typography>
+            )}
           </Box>
           {(row.daily ?? []).length > 0 && (
             <Box sx={{ width: 70 }}>
@@ -449,7 +471,7 @@ export default function OrgOverview({
   // last read's (or none, in the counts): their places are held instead.
   const holding = waiting || partial;
   const sharedTopics = holding ? [] : data?.shared_topics ?? [];
-  const movers = holding ? [] : data?.movers ?? [];
+  const movers = holding ? [] : (data?.movers ?? []).map(moverAsShown);
   // Every shared topic's part, for the outcome key beside the section.
   const sharedParts = sharedTopics
     .flatMap((shared) => shared.per_project ?? [])
@@ -670,7 +692,11 @@ export default function OrgOverview({
 
       {holding && held?.movers > 0 && <HeldMovers rows={held.movers} />}
       {movers.length > 0 && (
-        <Box component="section" aria-labelledby="org-movers">
+        <Box
+          component="section"
+          aria-labelledby="org-movers"
+          sx={{ containerType: "inline-size" }}
+        >
           {/* describeChild: the heading keeps its own name, Biggest
               movers; the sentence describes it. */}
           <Tooltip
@@ -687,6 +713,15 @@ export default function OrgOverview({
               Biggest movers
             </Typography>
           </Tooltip>
+          {/* The server's floor (org_overview.py MOVER_MIN_UNITS). */}
+          <Typography
+            variant="s2"
+            component="p"
+            color="text.secondary"
+            sx={{ mt: -1, mb: 1.5 }}
+          >
+            Topics with 300 or more sessions, runs or calls this week
+          </Typography>
           <Stack
             sx={{ border: 1, borderColor: "divider", borderRadius: "8px" }}
           >
@@ -697,10 +732,15 @@ export default function OrgOverview({
                 onClick={() => openTopic(mover)}
                 sx={{
                   display: "grid",
-                  gridTemplateColumns:
-                    "28px minmax(160px,1.4fr) 130px 130px 120px 90px",
+                  gridTemplateColumns: "28px minmax(0, 1fr) auto",
                   alignItems: "center",
-                  gap: 2,
+                  columnGap: 1.5,
+                  rowGap: 0.75,
+                  [MOVERS_WIDE]: {
+                    gridTemplateColumns:
+                      "28px minmax(160px, 1.4fr) 130px 130px 120px 90px",
+                    gap: 2,
+                  },
                   px: 2,
                   py: 1.25,
                   textAlign: "left",
@@ -729,34 +769,71 @@ export default function OrgOverview({
                   arrow
                   title={`${mover.lens_name} · ${formatCount(mover.sessions)} ${mover.unit_label?.many ?? "sessions"}`}
                 >
-                  <Typography variant="s1" noWrap sx={{ fontWeight: 500 }}>
+                  <Typography
+                    variant="s1"
+                    sx={{
+                      fontWeight: 500,
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      [MOVERS_WIDE]: { whiteSpace: "nowrap" },
+                    }}
+                  >
                     {mover.name}
                   </Typography>
                 </Tooltip>
-                <Box>
+                <Box
+                  sx={{
+                    minWidth: 0,
+                    gridRow: 2,
+                    gridColumn: 2,
+                    [MOVERS_WIDE]: { gridRow: "auto", gridColumn: "auto" },
+                  }}
+                >
                   <Chip
                     size="small"
                     variant="outlined"
                     label={mover.project_name}
+                    sx={{ maxWidth: "100%" }}
                   />
                 </Box>
                 <Typography
                   variant="s1"
                   color="text.secondary"
-                  sx={{ textAlign: "right" }}
+                  sx={{
+                    textAlign: "right",
+                    gridRow: 2,
+                    gridColumn: 3,
+                    [MOVERS_WIDE]: { gridRow: "auto", gridColumn: "auto" },
+                  }}
                   title={mover.measure_label}
                 >
                   {`${measureText(mover.from)} → ${measureText(mover.to)}`}
                 </Typography>
-                <Spark
-                  values={mover.sparkline ?? []}
-                  tone={mover.improved ? "good" : "bad"}
-                />
-                <Box sx={{ textAlign: "right" }}>
+                <Box
+                  sx={{
+                    display: "none",
+                    [MOVERS_WIDE]: { display: "block" },
+                  }}
+                >
+                  <Spark
+                    values={mover.sparkline ?? []}
+                    tone={moverTone(mover)}
+                  />
+                </Box>
+                <Box
+                  sx={{
+                    textAlign: "right",
+                    gridRow: 1,
+                    gridColumn: 3,
+                    [MOVERS_WIDE]: { gridRow: "auto", gridColumn: "auto" },
+                  }}
+                >
                   <DeltaChip
                     delta={mover.delta}
                     good={mover.improved}
-                    label={pointsText(mover.delta)}
+                    muted={mover.significant === false}
+                    least={TOPIC_POINTS}
                   />
                 </Box>
               </ButtonBase>

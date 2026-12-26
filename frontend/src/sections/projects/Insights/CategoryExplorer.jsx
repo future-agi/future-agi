@@ -53,7 +53,7 @@ import {
   humanizeKey,
   humanizeValue,
 } from "./insightsFormat";
-import { useCancellable } from "./insightsHooks";
+import { useCancellable, useOneColumn } from "./insightsHooks";
 import { unitLink, unitsGridLink } from "./insightsLinks";
 import { askSeed } from "./insightsScope";
 import {
@@ -73,6 +73,11 @@ import {
 } from "./parts";
 
 const TREE_WIDTH = 280;
+// How wide a screen has room for a statement's words beside the app's menu, the
+// tree and the other columns of its row; and for a row with more columns: one
+// of attributes, or the time, user and numbers of each session.
+const TWO_COLUMNS_FROM = 1200;
+const MORE_COLUMNS_FROM = 1400;
 
 // ─── Tree ───────────────────────────────────────────────────────────────────
 
@@ -520,7 +525,10 @@ function RootCause({ insight }) {
         borderColor: "divider",
         bgcolor: "background.neutral",
         display: "grid",
-        gridTemplateColumns: "88px minmax(0, 1fr)",
+        gridTemplateColumns: {
+          xs: "minmax(0, 1fr)",
+          md: "88px minmax(0, 1fr)",
+        },
         rowGap: 1,
         columnGap: 1.5,
       }}
@@ -659,7 +667,45 @@ const clamp = (lines) => ({
   overflow: "hidden",
 });
 
-function SummariesTable({ units, onOpen }) {
+// What a row's other columns say, on one line under its words where the screen
+// has room for one column.
+function RowDetails({ children }) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      flexWrap="wrap"
+      useFlexGap
+      sx={{
+        mt: 0.5,
+        columnGap: 1,
+        rowGap: 0.5,
+        typography: "s1",
+        color: "text.secondary",
+        fontVariantNumeric: "tabular-nums",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {children}
+    </Stack>
+  );
+}
+
+RowDetails.propTypes = { children: PropTypes.node };
+
+function OutcomeChip({ outcome }) {
+  return (
+    <ToneChip
+      label={humanizeValue(outcome)}
+      tone={OUTCOME_TONE[outcome] || "neutral"}
+      sx={{ height: 20, typography: "s2" }}
+    />
+  );
+}
+
+OutcomeChip.propTypes = { outcome: PropTypes.string.isRequired };
+
+function SummariesTable({ units, onOpen, oneColumn }) {
   const hasAttributes = units.some(
     (u) => Object.keys(u.facets?.attributes || {}).length > 0,
   );
@@ -668,19 +714,26 @@ function SummariesTable({ units, onOpen }) {
       <TableHead>
         <TableRow>
           <TableCell>Summary</TableCell>
-          <TableCell sx={{ width: 124 }}>Outcome</TableCell>
-          <TableCell align="right" sx={{ width: 84 }}>
-            Sentiment
-          </TableCell>
-          <TableCell sx={{ width: 190 }}>Failure</TableCell>
-          {hasAttributes && (
-            <TableCell sx={{ width: 180 }}>Attributes</TableCell>
+          {!oneColumn && (
+            <>
+              <TableCell sx={{ width: 124 }}>Outcome</TableCell>
+              <TableCell align="right" sx={{ width: 84 }}>
+                Sentiment
+              </TableCell>
+              <TableCell sx={{ width: 190 }}>Failure</TableCell>
+              {hasAttributes && (
+                <TableCell sx={{ width: 180 }}>Attributes</TableCell>
+              )}
+            </>
           )}
         </TableRow>
       </TableHead>
       <TableBody>
         {units.map((unit) => {
           const facets = unit.facets || {};
+          const sentiment = Number.isFinite(facets.sentiment)
+            ? `${facets.sentiment}/5`
+            : "";
           const answer =
             unit.lens_answer && unit.lens_answer !== unit.summary
               ? unit.lens_answer
@@ -713,7 +766,7 @@ function SummariesTable({ units, onOpen }) {
                   <Box>
                     <Typography
                       variant="body2"
-                      sx={{ typography: "m3", ...clamp(2) }}
+                      sx={{ typography: "m3", ...clamp(oneColumn ? 5 : 2) }}
                     >
                       {unit.summary || unit.label || unit.excerpt}
                     </Typography>
@@ -721,48 +774,62 @@ function SummariesTable({ units, onOpen }) {
                       <Typography
                         variant="caption"
                         color="text.secondary"
-                        sx={{ display: "block", ...clamp(1) }}
+                        sx={{ display: "block", ...clamp(oneColumn ? 4 : 1) }}
                       >
                         {answer}
                       </Typography>
                     )}
+                    {oneColumn && (
+                      <RowDetails>
+                        {facets.outcome && (
+                          <OutcomeChip outcome={facets.outcome} />
+                        )}
+                        {sentiment && <span>Sentiment {sentiment}</span>}
+                        {facets.failure_mode && (
+                          <span>{humanizeValue(facets.failure_mode)}</span>
+                        )}
+                        {hasAttributes && (
+                          <AttributePills attributes={facets.attributes} />
+                        )}
+                      </RowDetails>
+                    )}
                   </Box>
                 </Tooltip>
               </TableCell>
-              <TableCell>
-                {facets.outcome ? (
-                  <ToneChip
-                    label={humanizeValue(facets.outcome)}
-                    tone={OUTCOME_TONE[facets.outcome] || "neutral"}
-                    sx={{ height: 20, typography: "s2" }}
-                  />
-                ) : (
-                  "–"
-                )}
-              </TableCell>
-              <TableCell
-                align="right"
-                sx={{ fontVariantNumeric: "tabular-nums" }}
-              >
-                {Number.isFinite(facets.sentiment)
-                  ? `${facets.sentiment}/5`
-                  : "–"}
-              </TableCell>
-              <TableCell>
-                <Typography
-                  variant="body2"
-                  color={facets.failure_mode ? "text.primary" : "text.disabled"}
-                  sx={{ typography: "s1", ...clamp(2) }}
-                >
-                  {facets.failure_mode
-                    ? humanizeValue(facets.failure_mode)
-                    : "None"}
-                </Typography>
-              </TableCell>
-              {hasAttributes && (
-                <TableCell>
-                  <AttributePills attributes={facets.attributes} />
-                </TableCell>
+              {!oneColumn && (
+                <>
+                  <TableCell>
+                    {facets.outcome ? (
+                      <OutcomeChip outcome={facets.outcome} />
+                    ) : (
+                      "–"
+                    )}
+                  </TableCell>
+                  <TableCell
+                    align="right"
+                    sx={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {sentiment || "–"}
+                  </TableCell>
+                  <TableCell>
+                    <Typography
+                      variant="body2"
+                      color={
+                        facets.failure_mode ? "text.primary" : "text.disabled"
+                      }
+                      sx={{ typography: "s1", ...clamp(2) }}
+                    >
+                      {facets.failure_mode
+                        ? humanizeValue(facets.failure_mode)
+                        : "None"}
+                    </Typography>
+                  </TableCell>
+                  {hasAttributes && (
+                    <TableCell>
+                      <AttributePills attributes={facets.attributes} />
+                    </TableCell>
+                  )}
+                </>
               )}
             </TableRow>
           );
@@ -775,28 +842,37 @@ function SummariesTable({ units, onOpen }) {
 SummariesTable.propTypes = {
   units: PropTypes.array.isRequired,
   onOpen: PropTypes.func.isRequired,
+  oneColumn: PropTypes.bool,
 };
 
-function ItemsTable({ units, unit, onOpen }) {
+function ItemsTable({ units, unit, onOpen, oneColumn }) {
   return (
     <Table size="small" sx={tableSx}>
       <TableHead>
         <TableRow>
-          <TableCell sx={{ width: 128 }}>Time</TableCell>
-          <TableCell sx={{ width: 140 }}>User</TableCell>
+          {!oneColumn && (
+            <>
+              <TableCell sx={{ width: 128 }}>Time</TableCell>
+              <TableCell sx={{ width: 140 }}>User</TableCell>
+            </>
+          )}
           <TableCell>{unit === "traces" ? "Input" : "First message"}</TableCell>
-          <TableCell align="right" sx={{ width: 60 }}>
-            Turns
-          </TableCell>
-          <TableCell align="right" sx={{ width: 80 }}>
-            Latency
-          </TableCell>
-          <TableCell align="right" sx={{ width: 72 }}>
-            Cost
-          </TableCell>
-          <TableCell align="right" sx={{ width: 64 }}>
-            Errors
-          </TableCell>
+          {!oneColumn && (
+            <>
+              <TableCell align="right" sx={{ width: 60 }}>
+                Turns
+              </TableCell>
+              <TableCell align="right" sx={{ width: 80 }}>
+                Latency
+              </TableCell>
+              <TableCell align="right" sx={{ width: 72 }}>
+                Cost
+              </TableCell>
+              <TableCell align="right" sx={{ width: 64 }}>
+                Errors
+              </TableCell>
+            </>
+          )}
           <TableCell sx={{ width: 36 }} />
         </TableRow>
       </TableHead>
@@ -822,42 +898,79 @@ function ItemsTable({ units, unit, onOpen }) {
                 "& td": { fontVariantNumeric: "tabular-nums" },
               }}
             >
-              <TableCell sx={{ whiteSpace: "nowrap", color: "text.secondary" }}>
-                {formatWhen(row.time)}
-              </TableCell>
+              {!oneColumn && (
+                <>
+                  <TableCell
+                    sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
+                  >
+                    {formatWhen(row.time)}
+                  </TableCell>
+                  <TableCell>
+                    <Typography
+                      variant="body2"
+                      noWrap
+                      sx={{ typography: "m3", maxWidth: 140 }}
+                      title={row.user_id}
+                    >
+                      {row.user_id || "–"}
+                    </Typography>
+                  </TableCell>
+                </>
+              )}
               <TableCell>
                 <Typography
                   variant="body2"
-                  noWrap
-                  sx={{ typography: "m3", maxWidth: 140 }}
-                  title={row.user_id}
-                >
-                  {row.user_id || "–"}
-                </Typography>
-              </TableCell>
-              <TableCell>
-                <Typography
-                  variant="body2"
-                  sx={{ typography: "m3", ...clamp(1) }}
+                  sx={{ typography: "m3", ...clamp(oneColumn ? 3 : 1) }}
                 >
                   {row.excerpt || row.label || "–"}
                 </Typography>
+                {oneColumn && (
+                  <RowDetails>
+                    <span>{formatWhen(row.time)}</span>
+                    {row.user_id && <span>{row.user_id}</span>}
+                    {Number.isFinite(metrics.turns) && (
+                      <span>
+                        {formatCount(metrics.turns)}{" "}
+                        {metrics.turns === 1 ? "turn" : "turns"}
+                      </span>
+                    )}
+                    {Number.isFinite(metrics.latency_ms) && (
+                      <span>{formatLatency(metrics.latency_ms)}</span>
+                    )}
+                    {metrics.cost > 0 && (
+                      <span>{formatCost(metrics.cost)}</span>
+                    )}
+                    {metrics.errors > 0 && (
+                      <Box component="span" sx={{ color: "status.danger.fg" }}>
+                        {formatCount(metrics.errors)}{" "}
+                        {metrics.errors === 1 ? "error" : "errors"}
+                      </Box>
+                    )}
+                  </RowDetails>
+                )}
               </TableCell>
-              <TableCell align="right">{formatCount(metrics.turns)}</TableCell>
-              <TableCell align="right">
-                {formatLatency(metrics.latency_ms)}
-              </TableCell>
-              <TableCell align="right">
-                {metrics.cost > 0 ? formatCost(metrics.cost) : "–"}
-              </TableCell>
-              <TableCell
-                align="right"
-                sx={{
-                  color: metrics.errors > 0 ? "status.danger.fg" : undefined,
-                }}
-              >
-                {formatCount(metrics.errors)}
-              </TableCell>
+              {!oneColumn && (
+                <>
+                  <TableCell align="right">
+                    {formatCount(metrics.turns)}
+                  </TableCell>
+                  <TableCell align="right">
+                    {formatLatency(metrics.latency_ms)}
+                  </TableCell>
+                  <TableCell align="right">
+                    {metrics.cost > 0 ? formatCost(metrics.cost) : "–"}
+                  </TableCell>
+                  <TableCell
+                    align="right"
+                    sx={{
+                      color:
+                        metrics.errors > 0 ? "status.danger.fg" : undefined,
+                    }}
+                  >
+                    {formatCount(metrics.errors)}
+                  </TableCell>
+                </>
+              )}
               <TableCell padding="none">
                 <Iconify
                   className="go"
@@ -878,6 +991,7 @@ ItemsTable.propTypes = {
   units: PropTypes.array.isRequired,
   unit: PropTypes.string,
   onOpen: PropTypes.func.isRequired,
+  oneColumn: PropTypes.bool,
 };
 
 // ─── Explorer ───────────────────────────────────────────────────────────────
@@ -981,7 +1095,7 @@ MoreMenu.propTypes = {
 /**
  * A category up close, LangSmith-style: the category tree on the left; on
  * the right its numbers, what sets it apart, its root cause and every item
- * in it as summaries or raw rows.
+ * in it as summaries or raw rows. On a phone or a small screen, one column.
  */
 export default function CategoryExplorer({
   categoryId,
@@ -1003,6 +1117,11 @@ export default function CategoryExplorer({
     : null;
   const [view, setView] = useState("summaries");
   const [offset, setOffset] = useState(0);
+  const oneColumn = useOneColumn(
+    run.settings?.attributes?.length ? MORE_COLUMNS_FROM : TWO_COLUMNS_FROM,
+  );
+  const itemsInWords = useOneColumn(MORE_COLUMNS_FROM);
+  const [treeOpen, setTreeOpen] = useState(false);
   const unit = run.unit;
   const plural = (UNITS[unit] || UNITS.traces).plural;
   const totals = run.result?.totals || {};
@@ -1106,33 +1225,77 @@ export default function CategoryExplorer({
   };
 
   return (
-    <Box sx={{ display: "flex", minHeight: "100%" }}>
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: oneColumn ? "column" : "row",
+        minHeight: "100%",
+      }}
+    >
       <Box
         sx={{
-          width: TREE_WIDTH,
-          flexShrink: 0,
-          borderRight: "1px solid",
-          borderColor: "divider",
           px: 1.5,
           pt: 1.5,
-          pb: 3,
+          ...(!oneColumn && {
+            width: TREE_WIDTH,
+            flexShrink: 0,
+            borderRight: "1px solid",
+            borderColor: "divider",
+            pb: 3,
+          }),
         }}
       >
-        <Button
-          size="small"
-          color="inherit"
-          onClick={onBack}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
-          sx={{ mb: 1.5, color: "text.secondary" }}
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          sx={{ mb: oneColumn ? 0 : 1.5 }}
         >
-          Back to report
-        </Button>
-        <Box sx={{ position: "sticky", top: 12 }}>
-          <CategoryTree key={categoryId} categoryId={categoryId} />
-        </Box>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={onBack}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+            sx={{ color: "text.secondary" }}
+          >
+            Back to report
+          </Button>
+          {/* In one column the tree would push the category itself off the
+              screen, so it opens on demand. */}
+          {oneColumn && (
+            <Button
+              size="small"
+              color="inherit"
+              aria-expanded={treeOpen}
+              onClick={() => setTreeOpen(!treeOpen)}
+              endIcon={
+                <Iconify
+                  icon={
+                    treeOpen
+                      ? "solar:alt-arrow-up-linear"
+                      : "solar:alt-arrow-down-linear"
+                  }
+                  width={14}
+                />
+              }
+            >
+              All categories
+            </Button>
+          )}
+        </Stack>
+        {(!oneColumn || treeOpen) && (
+          <Box
+            sx={
+              oneColumn
+                ? { mt: 1, pb: 1.5, borderBottom: 1, borderColor: "divider" }
+                : { position: "sticky", top: 12 }
+            }
+          >
+            <CategoryTree key={categoryId} categoryId={categoryId} />
+          </Box>
+        )}
       </Box>
 
-      <Box sx={{ flex: 1, minWidth: 0, px: 3, pt: 2, pb: 4 }}>
+      <Box sx={{ flex: 1, minWidth: 0, px: oneColumn ? 2 : 3, pt: 2, pb: 4 }}>
         <Typography
           variant="caption"
           color="text.secondary"
@@ -1143,13 +1306,21 @@ export default function CategoryExplorer({
           {reportName}
           {parent ? ` / ${parent.name}` : ""}
         </Typography>
-        <Stack direction="row" alignItems="center" spacing={1.5}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          useFlexGap
+          flexWrap={oneColumn ? "wrap" : undefined}
+          rowGap={1}
+        >
           <Swatch color={color} size={12} />
           <Typography
             variant="m2"
             component="h2"
             fontWeight={600}
-            sx={{ minWidth: 0, flex: 1 }}
+            // In one column the share goes under the name, never beside it.
+            sx={{ minWidth: oneColumn ? "calc(100% - 32px)" : 0, flex: 1 }}
           >
             {category.name}{" "}
             <Box
@@ -1219,7 +1390,8 @@ export default function CategoryExplorer({
             mt: 2,
             display: "grid",
             gridTemplateColumns: {
-              xs: "repeat(3, minmax(0, 1fr))",
+              xs: "repeat(2, minmax(0, 1fr))",
+              sm: "repeat(3, minmax(0, 1fr))",
               md: "repeat(4, minmax(0, 1fr))",
               lg: "repeat(6, minmax(0, 1fr))",
             },
@@ -1239,8 +1411,8 @@ export default function CategoryExplorer({
 
         {(notes.length > 0 || stats.daily) && (
           <Stack
-            direction="row"
-            spacing={3}
+            direction={oneColumn ? "column" : "row"}
+            spacing={oneColumn ? 2 : 3}
             alignItems="flex-start"
             sx={{ mt: 2 }}
           >
@@ -1286,6 +1458,8 @@ export default function CategoryExplorer({
           direction="row"
           alignItems="center"
           spacing={1}
+          useFlexGap
+          flexWrap={oneColumn ? "wrap" : undefined}
           sx={{ mt: 3, mb: 1.25 }}
         >
           <ToggleButtonGroup
@@ -1298,7 +1472,15 @@ export default function CategoryExplorer({
             <ToggleButton value="summaries">Summaries</ToggleButton>
             <ToggleButton value="items">{humanizeKey(plural)}</ToggleButton>
           </ToggleButtonGroup>
-          <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            // Its own line in one column, above the list it is about.
+            sx={oneColumn ? { flexBasis: "100%", order: 1 } : { flex: 1 }}
+          >
+            {view === "summaries" &&
+              report.readOnce &&
+              "Each is one AI reading, not checked again. "}
             {view === "summaries"
               ? "Click a row to read it with its evidence"
               : "Click a row to open it in Observe"}
@@ -1388,9 +1570,18 @@ export default function CategoryExplorer({
               }}
             >
               {view === "summaries" ? (
-                <SummariesTable units={rows} onOpen={report.openExample} />
+                <SummariesTable
+                  units={rows}
+                  onOpen={report.openExample}
+                  oneColumn={oneColumn}
+                />
               ) : (
-                <ItemsTable units={rows} unit={unit} onOpen={openItem} />
+                <ItemsTable
+                  units={rows}
+                  unit={unit}
+                  onOpen={openItem}
+                  oneColumn={itemsInWords}
+                />
               )}
               <Pager
                 offset={offset}

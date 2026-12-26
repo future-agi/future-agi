@@ -10,14 +10,17 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from tracer.models.insights import InsightConfig, InsightRun
+from tracer.models.topics import TopicSessionFact, TopicStatus
+from tracer.services.topics import measures as topic_measures
 from tracer.services.topics import split as split_service
 from tracer.services.topics import store
-from tracer.tests._topics import topic
+from tracer.tests._topics import live, topic
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 pytestmark = pytest.mark.django_db
@@ -409,6 +412,42 @@ def test_numbers_without_a_point_mass_start_below_the_first_quartile(
     assert result["values"][0]["cut"]["lo"] is None
 
 
+def test_whole_number_ranges_never_name_the_same_number_twice(
+    observe_project, monkeypatch
+):
+    # Turn number: 1 for most sessions, then 2 to 9. The range that ends
+    # before 5 reads "2–4" beside "≥ 5", not "2–5".
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    for turns, n in ((1, 70), (2, 8), (3, 8), (4, 3), (5, 15), (9, 16)):
+        bridge.add(REFUND, n, n, {"turns": turns})
+
+    result = bridge_split(observe_project, run, "turns")
+
+    assert [(v["label"], v["sessions"]) for v in result["values"]] == [
+        ("1", 70),
+        ("2–4", 19),
+        ("≥ 5", 31),
+    ]
+
+
+@pytest.mark.parametrize(
+    "lo, hi, whole, label",
+    [
+        (2, 5, True, "2–4"),
+        (2, 3, True, "2"),
+        (None, 2.75, True, "< 3"),
+        (2.75, 4.5, True, "3–4"),
+        (6.25, None, True, "≥ 7"),
+        (2, 5, False, "2–5"),
+        (None, 0.5, False, "< 0.5"),
+        (0.5, None, False, "≥ 0.5"),
+    ],
+)
+def test_a_range_is_named_by_what_it_holds(lo, hi, whole, label):
+    assert split_service.range_label(lo, hi, split_service._fmt_num, whole) == label
+
+
 def test_quartile_labels_shorten_big_numbers():
     assert split_service._fmt_num(1_250_000) == "1.2M"
     assert split_service._fmt_num(12_340) == "12.3k"
@@ -731,6 +770,7 @@ def test_the_result_has_exactly_the_contract_keys(observe_project, monkeypatch):
         "note",
         "values",
         "rows",
+        "other",
         "quiet_count",
         "sessions_total",
         "floor",
@@ -756,6 +796,7 @@ def test_the_result_has_exactly_the_contract_keys(observe_project, monkeypatch):
     assert set(result["rows"][0]["cells"][0]) == {
         "v",
         "sessions",
+        "measured",
         "value",
         "worse",
         "better",
@@ -936,7 +977,7 @@ def test_a_split_row_matches_measures_value(observe_project, measure_id):
         )
 
     result = live_split(observe_project, "env", measure=measure_id)
-    expected = measures.value(
+    expected, measured = measures.reading(
         measure_id,
         TopicSessionFact.objects.filter(project=observe_project, deleted=False),
     )
@@ -944,6 +985,13 @@ def test_a_split_row_matches_measures_value(observe_project, measure_id):
     row = row_of(result, str(refunds.id))
     assert expected is not None
     assert row["value"] == pytest.approx(round(float(expected), 4), abs=1e-9)
+    # And over as many sessions: not those with no sentiment, or no feeling.
+    [cell] = row["cells"]
+    assert (cell["sessions"], cell["measured"]) == (23, measured)
+    assert (measured < 23) == (
+        measure_id == "sentiment_avg"
+        or measure_id in ("frustrated_share", "satisfied_share", "confused_share")
+    )
 
 
 # ── Many properties over one read ───────────────────────────────────────────
@@ -1209,6 +1257,239 @@ def test_a_grouped_read_equals_the_units_read_one_by_one(
     monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
     one_by_one = [parity_reads(observe_project, measure_id, t, f) for t, f in scopes]
     assert grouped == one_by_one
+
+
+@pytest.mark.parametrize("one_by_one", [False, True], ids=["grouped", "one-by-one"])
+def test_a_split_of_the_whole_lens_counts_the_sessions_in_no_topic(
+    observe_project, monkeypatch, one_by_one
+):
+    """The unsorted sessions and a hidden topic's are in the values' counts and
+    in a row of their own, whichever read counts them; none of its values is
+    called out, and a page that splits one topic has no such row."""
+    project = observe_project
+    live(project)
+    if one_by_one:
+        monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
+    refunds = topic(project, "Refunds")
+    hidden = topic(project, "Old topic", status=TopicStatus.HIDDEN)
+    for owner, country, resolved, unresolved in (
+        (refunds, "US", 30, 10),
+        (refunds, "DE", 5, 35),
+        (hidden, "RU", 2, 0),
+        (None, "RU", 0, 90),
+        (None, "US", 40, 0),
+        (None, "DE", 40, 0),
+    ):
+        for outcome, n in (("resolved", resolved), ("unresolved", unresolved)):
+            for _ in range(n):
+                fact = live_fact(
+                    project, refunds, attrs={"country": country}, outcome=outcome
+                )
+                store.assign(
+                    project,
+                    "want",
+                    fact,
+                    str(owner.id) if owner else None,
+                    assigned_by="human",
+                    taxonomy_version=1,
+                )
+
+    def split(**kwargs):
+        return split_service.split(
+            project,
+            lens="want",
+            prop={"key": "country", "type": "attribute", "value_type": "string"},
+            measure_id="resolution_rate",
+            window=WINDOW,
+            unit_ids=None,
+            source="live",
+            run_id=None,
+            filters=[],
+            **kwargs,
+        )
+
+    result = split(topic_ids=None, with_other=True)
+    assert [(v["v"], v["sessions"]) for v in result["values"]] == [
+        ("RU", 92),
+        ("DE", 80),
+        ("US", 80),
+    ]
+    assert result["sessions_total"] == 252
+    (row,) = result["rows"]
+    assert row["topic_id"] == str(refunds.id) and row["sessions"] == 80
+    assert cell_of(row, "DE")["worse"]
+    other = result["other"]
+    assert other["sessions"] == 172 and other["quiet"] and other["gap"] is None
+    assert cell_of(other, "RU")["value"] == pytest.approx(2 / 92, abs=1e-4)
+    assert not any(cell["worse"] or cell["better"] for cell in other["cells"])
+
+    one = split(topic_ids=[str(refunds.id)], with_other=True)
+    assert one["other"] is None and one["sessions_total"] == 80
+    # Who is hit hardest and the suggestions read the topics alone.
+    assert split(topic_ids=None)["other"] is None
+
+    # A lens with an Other topic of its own counts them there.
+    own = topic(project, "other")
+    result = split(topic_ids=None, with_other=True)
+    assert result["other"] is None
+    assert row_of(result, str(own.id))["sessions"] == 172
+
+
+@pytest.mark.parametrize("one_by_one", [False, True], ids=["grouped", "one-by-one"])
+def test_sessions_in_no_topic_take_no_place_from_the_topics(
+    observe_project, monkeypatch, one_by_one
+):
+    """Each has the limit to itself: a topic's row is the same with and without
+    the sessions in no topic beside it, however many and however new they are,
+    and the note says which of the two was cut."""
+    project = observe_project
+    live(project)
+    if one_by_one:
+        monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
+    refunds = topic(project, "Refunds")
+
+    def add(n, hours, placed):
+        for i in range(n):
+            fact = live_fact(
+                project,
+                refunds,
+                attrs={"country": "US" if i % 2 else "DE"},
+                outcome="resolved" if i % 4 else "unresolved",
+                started_at=NOW - timedelta(hours=hours, minutes=i),
+            )
+            if not placed:
+                store.assign(
+                    project,
+                    "want",
+                    fact,
+                    None,
+                    assigned_by="human",
+                    taxonomy_version=1,
+                )
+
+    add(40, 48, placed=True)
+    add(60, 1, placed=False)
+
+    def split(**kwargs):
+        return split_service.split(
+            project,
+            lens="want",
+            prop={"key": "country", "type": "attribute", "value_type": "string"},
+            measure_id="resolution_rate",
+            window=WINDOW,
+            unit_ids=None,
+            topic_ids=None,
+            source="live",
+            run_id=None,
+            filters=[],
+            **kwargs,
+        )
+
+    def seen(limit):
+        monkeypatch.setattr(split_service, "SPLIT_MAX_UNITS", limit)
+        alone, both = split(), split(with_other=True)
+        assert row_of(both, str(refunds.id)) == row_of(alone, str(refunds.id))
+        return (
+            row_of(both, str(refunds.id))["sessions"],
+            both["other"]["sessions"],
+            both["sessions_total"],
+            both["note"],
+        )
+
+    assert seen(60) == (40, 60, 100, None)
+    assert seen(50) == (40, 50, 90, "Other: newest 50 sessions only")
+    assert seen(30) == (
+        30,
+        30,
+        60,
+        "Topics and Other: newest 30 sessions of each only",
+    )
+    add(30, 72, placed=True)
+    assert seen(60) == (60, 60, 120, "Topics: newest 60 sessions only")
+
+
+def thumbs_facts(project):
+    """Units of two topics and three plans, four in five holding a vote:
+    ``{(topic id, plan): their fact ids}``."""
+    owners = [topic(project, "Refund status"), topic(project, "Login")]
+    cells = defaultdict(list)
+    for i in range(72):
+        owner, plan = owners[i % 2], ["free", "business", "team"][i // 2 % 3]
+        attrs = {"plan_tier": plan}
+        if i % 5:
+            attrs["thumbs_down"] = i % 7 < 3
+        fact = live_fact(project, owner, attrs=attrs)
+        cells[(str(owner.id), plan)].append(fact.id)
+    return cells
+
+
+def units_read_one_by_one(*args, **kwargs):
+    raise AssertionError("the units were read one by one")
+
+
+def test_the_thumbs_down_rate_is_counted_in_the_database(observe_project, monkeypatch):
+    """It reads the project's thumbs-down attribute: every value is what
+    measures.value() gives over that value's own facts, in one grouped read."""
+    cells = thumbs_facts(observe_project)
+    monkeypatch.setattr(split_service, "_load_live", units_read_one_by_one)
+    monkeypatch.setattr(split_service, "_joined_rows", units_read_one_by_one)
+
+    result = live_split(observe_project, "plan_tier", measure="thumbs_down_rate")
+
+    assert result["sessions_total"] == 72
+    for (topic_id, plan), ids in cells.items():
+        cell = cell_of(row_of(result, topic_id), plan)
+        facts = TopicSessionFact.objects.filter(id__in=ids)
+        expected = topic_measures.value("thumbs_down_rate", facts)
+        assert expected is not None
+        assert cell["value"] == pytest.approx(expected, abs=5e-5)
+        assert cell["sessions"] == len(ids)
+    # Many properties over one read (Who is hit hardest) read the same.
+    batch = split_service.read_batch(
+        observe_project,
+        lens="want",
+        props=[prop_of("plan_tier")],
+        measure_id="thumbs_down_rate",
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=None,
+    )
+    together = split_service.split_batch(batch, prop=prop_of("plan_tier"), filters=[])
+    assert together["rows"] == result["rows"]
+
+
+def test_a_higher_thumbs_down_rate_is_worse_whatever_its_key(observe_project):
+    """The measure keeps its own direction: an annotation named only
+    "thumbs" would read as higher is better on its own."""
+    refunds = topic(observe_project, "Refund status")
+    for i in range(80):
+        down = i % 2 == 0
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={"plan_tier": "free" if down else "team", "annotation.thumbs": down},
+        )
+    result = live_split(observe_project, "plan_tier", measure="thumbs_down_rate")
+    row = row_of(result, str(refunds.id))
+    assert cell_of(row, "free")["worse"] and not cell_of(row, "team")["worse"]
+
+
+@pytest.mark.parametrize("measure", ["thumbs_down_rate", "custom:measure", "attr:fi"])
+def test_a_measure_no_unit_has_a_reading_of_still_counts_the_units(
+    observe_project, monkeypatch, measure
+):
+    """No thumbs-down attribute, an id measures.py refuses, a key never read
+    back: the units are counted by value in the database, each value null."""
+    refunds = topic(observe_project, "Refund status")
+    for i in range(6):
+        live_fact(
+            observe_project, refunds, attrs={"plan_tier": ["free", "team"][i % 2]}
+        )
+    monkeypatch.setattr(split_service, "_load_live", units_read_one_by_one)
+    result = live_split(observe_project, "plan_tier", measure=measure)
+    row = row_of(result, str(refunds.id))
+    assert (row["sessions"], row["value"], row["quiet"]) == (6, None, True)
+    assert [(c["sessions"], c["value"]) for c in row["cells"]] == [(3, None)] * 2
 
 
 def test_a_grouped_scope_over_the_limit_reads_the_same_newest_units(

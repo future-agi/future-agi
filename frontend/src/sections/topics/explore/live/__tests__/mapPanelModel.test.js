@@ -17,6 +17,7 @@ import {
   standingRows,
   summarizeDots,
   topicAskSeed,
+  worseGrowth,
 } from "../mapPanelModel";
 
 // mapdata.js summarizeRaw: "mostly <group>" at half or more, Other too,
@@ -161,6 +162,19 @@ describe("the group panel's words", () => {
     );
     const fresh = sizeChange({ size: 9, prevSize: 0, flags: { new: true } });
     expect(fresh).toEqual({ label: "New", dir: "new" });
+    // Only a part of last week is there: more says nothing, fewer does.
+    const part = { prevSize: 36, flags: { part_before: true } };
+    expect(sizeChange({ ...part, size: 84 })).toBeNull();
+    expect(sizeChange({ ...part, size: 9 }).label).toBe("−75%");
+  });
+
+  it("worries about more of a group only where it grew against all", () => {
+    const grew = { size: 165, prevSize: 100, flags: { grew: true } };
+    expect(worseGrowth(grew, 0.5)).toBe(true);
+    expect(worseGrowth(grew, 0.4)).toBe(false);
+    // As many more of it as of everything else.
+    expect(worseGrowth({ ...grew, flags: { grew: false } }, 0.9)).toBe(false);
+    expect(worseGrowth({ size: 165, prevSize: 100 }, 0.9)).toBe(false);
   });
 });
 

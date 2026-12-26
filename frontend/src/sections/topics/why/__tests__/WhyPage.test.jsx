@@ -32,6 +32,7 @@ const state = vi.hoisted(() => ({
   promptVersionIds: [],
   releases: [],
   releaseCalls: [],
+  recent: { events: null, range: null },
   // A flag answer to use instead of the real one, e.g. still pending.
   flag: null,
   // Topics' reads: the project's settings, and a lens's measures and topics.
@@ -94,12 +95,12 @@ vi.mock("../releaseMarkers", async (importOriginal) => ({
   },
 }));
 // The project's two weeks of changes for "All changes (N)", which the
-// chart reads once an answer shows: none here, so no request leaves the
-// test and the chart lists the run's own changes (ChangeMarkers' tests
-// cover the two weeks).
+// chart reads once an answer shows: none unless a test gives some, so no
+// request leaves the test and the chart lists the run's own changes
+// (ChangeMarkers' tests cover the two weeks).
 vi.mock("../whatChanged", async (importOriginal) => ({
   ...(await importOriginal()),
-  useRecentChanges: () => ({ events: null, range: null }),
+  useRecentChanges: () => state.recent,
 }));
 vi.mock(
   "src/sections/topics/explore/api/configApi",
@@ -108,6 +109,12 @@ vi.mock(
     useTopicsConfig: (projectId) => (projectId ? state.topicsConfig : {}),
   }),
 );
+// The changes summary the hub's badge reads, whose model switches the chart
+// marks: none here, so no request leaves the test.
+vi.mock("../whyEntry", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useChangesSummary: () => ({ summary: null }),
+}));
 vi.mock("src/sections/topics/explore/live/liveApi", () => ({
   readLiveTopics: vi.fn(),
   useLiveRead: (kind, params, enabled) => {
@@ -142,6 +149,7 @@ import {
   AGENT_AFTER_SOURCE,
   ALL_STATES_SOURCES,
   BASELINE_SOURCE,
+  EVEN_SPLIT,
   PROMPT_EVENT,
   breakdownExplanation,
   comparedExplanation,
@@ -276,6 +284,7 @@ beforeEach(() => {
   state.promptVersionIds = [];
   state.releases = [];
   state.releaseCalls = [];
+  state.recent = { events: null, range: null };
   state.flag = null;
   state.topicsConfig = { data: undefined, isLoading: false };
   state.liveReads = [];
@@ -712,9 +721,10 @@ describe("The verdict", () => {
     ).toBeInTheDocument();
     // The chip is the points alone, as the design writes it: "61% ↓31".
     expect(screen.getByTestId("why-delta")).toHaveTextContent(/^61%↓31$/);
-    expect(
-      screen.getByRole("link", { name: "What changed this week" }),
-    ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
+    expect(screen.getByRole("link", { name: "What changed" })).toHaveAttribute(
+      "href",
+      paths.dashboard.insightsHub.whyList("p1"),
+    );
   });
 
   it("reads the title's numbers over the last 7 days when Compare asks", () => {
@@ -752,7 +762,7 @@ describe("The verdict", () => {
     renderPage();
     // From the first full day after the change.
     const compare = screen.getByRole("button", {
-      name: "Compare When it started: Nov 25",
+      name: "Compare When it started: Nov 24",
     });
     expect(compare).toHaveAttribute("data-testid", "why-scope-compare");
     // The days are no longer chips of their own.
@@ -813,7 +823,7 @@ describe("The verdict", () => {
     const compare = screen.getByTestId("why-scope-compare");
     expect(measure).toHaveTextContent(/^Measure Task completion$/);
     expect(scope).toHaveTextContent(/^Scope Whole project$/);
-    expect(compare).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    expect(compare).toHaveTextContent(/^Compare When it started: Nov 24$/);
     expect(
       measure.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -869,7 +879,8 @@ describe("The verdict", () => {
       );
       renderPage();
       // Never "rise from $0 to $0": the title and its hover write one pair.
-      const title = `Why did cost rise from ${was} to ${is}?`;
+      // The hourly series adds up each hour, and the title says so.
+      const title = `Why did cost per hour rise from ${was} to ${is}?`;
       expect(
         screen.getByRole("heading", { level: 2, name: title }),
       ).toBeInTheDocument();
@@ -1127,6 +1138,27 @@ describe("The fork chart", () => {
     });
   });
 
+  it("marks the day a model took another's place, also when nothing moved", () => {
+    const base = noiseExplanation();
+    const first = Date.parse(base.result.series.points[0].t);
+    const at = new Date(first + 60 * 60 * 1000).toISOString();
+    const events = [
+      {
+        id: "model:openai/gpt-5.1:1",
+        kind: "model",
+        label: "gpt-4o → gpt-5.1",
+        at,
+        ref: "openai/gpt-5.1",
+        diff: { replaces: "openai/gpt-4o", model: "openai/gpt-5.1" },
+      },
+    ];
+    state.query = loaded({ ...base, result: { ...base.result, events } });
+    renderPage();
+    const { options } = state.apex.at(-1);
+    const labels = options.annotations.xaxis.map((a) => a.label?.text);
+    expect(labels).toEqual([expect.stringMatching(/^gpt-4o → gpt-5\.1 · /)]);
+  });
+
   it("draws no release lines when the list gives none", () => {
     renderPage();
     const { options } = state.apex.at(-1);
@@ -1145,6 +1177,46 @@ describe("The fork chart", () => {
     expect(markers).toHaveLength(1);
     expect(markers[0]).toHaveAttribute("data-fill", "filled");
     expect(within(row).getByText("Prompt v2.4")).toBeInTheDocument();
+  });
+
+  it("says under All changes (N) what the count leaves out", () => {
+    const events = [
+      {
+        id: "kb:9:20261120T0000",
+        kind: "kb",
+        at: "2026-11-20T00:00:00+00:00",
+        label: "Shipping FAQ",
+      },
+    ];
+    state.recent = { events, partial: ["Speech"], range: null };
+    const { unmount } = renderPage();
+    expect(
+      screen.getByRole("button", { name: /^All changes \(\d+\)$/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("why-hero-partial")).toHaveTextContent(
+      /^Speech changes not checked: too much data$/,
+    );
+    unmount();
+    // Nothing to say when the two weeks were read whole.
+    state.recent = { events, partial: [], range: null };
+    const whole = renderPage();
+    expect(screen.queryByTestId("why-hero-partial")).toBeNull();
+    whole.unmount();
+    // The two weeks could not all be read: no count, and why.
+    state.recent = {
+      events: null,
+      partial: [],
+      short: true,
+      unread: ["Prompt"],
+      range: null,
+    };
+    renderPage();
+    expect(
+      screen.getByRole("button", { name: "All changes" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("why-hero-partial")).toHaveTextContent(
+      /^Prompt changes of the last 14 days could not be read$/,
+    );
   });
 
   it("lines the markers up with the plot once the chart reports it", () => {
@@ -1450,7 +1522,7 @@ describe("Release markers", () => {
   it("offers Compare after the scope", () => {
     renderPage();
     expect(
-      screen.getByRole("button", { name: "Compare When it started: Nov 25" }),
+      screen.getByRole("button", { name: "Compare When it started: Nov 24" }),
     ).toBeEnabled();
   });
 
@@ -1716,7 +1788,7 @@ describe("A topic's filters and groups", () => {
   it("splits a topic's change by another attribute the run kept, with no read", () => {
     const base = topicExplanation();
     const channel = serviceSplit({}, { segment_key: "attr:channel" });
-    const plan = serviceSplit({ even: true, worst: null });
+    const plan = serviceSplit(EVEN_SPLIT);
     state.query = loaded({
       ...base,
       result: {
@@ -1777,6 +1849,220 @@ describe("A topic's filters and groups", () => {
   });
 });
 
+describe("A topic's change within what chance gives", () => {
+  const SENTENCE =
+    "Refund status was 27% (79 sessions) before and 16% (90) after. Set " +
+    "beside the changes of the 13 other topics tested with it, a gap this " +
+    "size is within what chance gives.";
+  // As the run saves one: both levels with their sessions, and no onset.
+  const withinChance = () => {
+    const base = topicExplanation({ higher_is_better: true });
+    const day = (d) => `2026-11-${d}T00:00:00+00:00`;
+    return {
+      ...base,
+      result: {
+        ...base.result,
+        family: "noise",
+        cause_event_id: null,
+        confidence: null,
+        odds: null,
+        waterfall: [],
+        verdict: {
+          kind: "noise",
+          headline: "Not a real change",
+          sentence: SENTENCE,
+        },
+        checks: [
+          {
+            id: "timing",
+            label: "More than chance",
+            state: "fail",
+            text: SENTENCE,
+          },
+        ],
+        change: {
+          onset: null,
+          is_noise: true,
+          p: 0.04,
+          among: { q: 0.75, topics: 14 },
+          normal_band: { lo: null, hi: null, method: "none" },
+          segments: [
+            { start: day(18), end: day(24), mean: 26.6, n: 79 },
+            { start: day(25), end: day(30), mean: 15.6, n: 90 },
+          ],
+        },
+        decompose: serviceSplit({
+          before: 26.6,
+          after: 15.6,
+          delta: -11,
+          delta_display: -11,
+        }),
+      },
+    };
+  };
+
+  it("keeps its numbers in grey, and says so on the page", async () => {
+    state.query = loaded(withinChance());
+    renderPage();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Did Refund status change?",
+      }),
+    ).toBeInTheDocument();
+    const badge = screen.getByTestId("why-delta");
+    expect(badge).toHaveTextContent(/^16%↓11$/);
+    const grey = { color: theme.palette.text.secondary };
+    expect(within(badge).getByText("16%")).toHaveStyle(grey);
+    expect(within(badge).getByText("↓11")).toHaveStyle(grey);
+    expect(screen.getByTestId("why-not-real")).toHaveTextContent(SENTENCE);
+    fireEvent.mouseOver(badge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "27% → 16% · Before Nov 18–24 · After Nov 25–30",
+    );
+  });
+
+  // Under "Not a real change" stood "Where it changed" and "Possible: Model".
+  it("names a change of these days, and no possible cause", () => {
+    const quiet = withinChance();
+    quiet.result.sources = [
+      {
+        source: "model",
+        state: "not_tested",
+        word: "gpt-4 → gpt-5, Nov 26, not checked",
+        event_id: "model:gpt-5",
+      },
+    ];
+    state.query = loaded(quiet);
+    renderPage();
+    const labels = () =>
+      screen
+        .getAllByTestId("why-group-label")
+        .map((label) => label.textContent);
+    expect(labels()).toEqual(["In these days"]);
+    expect(
+      screen.getByRole("button", { name: "Model & provider, In these days" }),
+    ).toBeInTheDocument();
+    cleanup();
+    // One that is real could be its cause.
+    quiet.result.verdict = { kind: "timing", headline: "Not sure yet" };
+    state.query = loaded(quiet);
+    renderPage();
+    expect(labels()).toEqual(["Possible"]);
+  });
+
+  // The page counts 169 sessions; its chart drew 159 and did not say so.
+  it("says which day the chart and the groups leave out", () => {
+    const partly = withinChance();
+    const points = [
+      { t: "2026-11-18T00:00:00+00:00", value: 26.6, n: 79 },
+      { t: "2026-11-25T00:00:00+00:00", value: 17.5, n: 80 },
+    ];
+    const read = { ...partly.result.series, unit: "%", points };
+    partly.result.series = { ...read, as_of: "2026-11-30T00:00:00+00:00" };
+    partly.result.change.segments[1].end = "2026-11-30T21:59:59+00:00";
+    partly.result.topic_evidence = [
+      { key: "model", groups: [{ label: "gpt-4", value: 18, n: 111 }] },
+    ];
+    const row = { kind: "value", r0: 26, r1: 18, change: -8 };
+    partly.result.decompose = serviceSplit({
+      even: true,
+      worst: null,
+      segments: [
+        { ...row, key: "checkout", n0: 40, n1: 50 },
+        { ...row, key: "refunds", n0: 39, n1: 30 },
+      ],
+    });
+    state.query = loaded(partly);
+    renderPage();
+    expect(screen.getByTestId("why-undrawn")).toHaveTextContent(
+      "Nov 30 is not on the chart, as the day was not over. The numbers above count it: 10 sessions.",
+    );
+    const inside = screen.getByRole("region", { name: "Topic evidence" });
+    expect(inside).toHaveTextContent(
+      "with at least five observations, without Nov 30. Comparisons",
+    );
+    cleanup();
+    // With every day read whole, neither says anything.
+    points[1].n = 90;
+    partly.result.decompose.split.segments[1].n1 = 40;
+    state.query = loaded(partly);
+    renderPage();
+    expect(screen.queryByTestId("why-undrawn")).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Topic evidence" }),
+    ).not.toHaveTextContent("without");
+  });
+
+  it("still shows how it splits, with no row in red", () => {
+    state.query = loaded(withinChance());
+    renderPage();
+    expect(
+      screen.queryByRole("region", { name: "Where it changed" }),
+    ).toBeNull();
+    const where = screen.getByRole("region", { name: "How it splits" });
+    expect(within(where).getByTestId("why-where-answer")).toHaveTextContent(
+      "checkout −37 · overall −11",
+    );
+    const worst = within(where).getByText("−37");
+    expect(worst).toHaveStyle({ color: theme.palette.text.secondary });
+    // A real change of the same size keeps its colour.
+    cleanup();
+    const real = withinChance();
+    real.result.change = {
+      ...real.result.change,
+      is_noise: false,
+      onset: { t: "2026-11-25T00:00:00+00:00", delta: -11 },
+    };
+    state.query = loaded(real);
+    renderPage();
+    expect(screen.getByText("−37")).toHaveStyle({
+      color: theme.palette.status.danger.solid,
+    });
+    expect(screen.queryByTestId("why-not-real")).toBeNull();
+  });
+
+  // Of a cost nothing tells either: it is explained for its size, in grey.
+  it("gives a change that nothing tested no colour, and says so", async () => {
+    const cost = withinChance();
+    cost.request.metric = {
+      ...cost.request.metric,
+      id: "cost_per_session",
+      higher_is_better: false,
+    };
+    cost.result = {
+      ...cost.result,
+      family: "agent",
+      verdict: { kind: "timing", headline: "Not sure yet" },
+      series: { ...cost.result.series, unit: "USD" },
+      change: {
+        ...cost.result.change,
+        is_noise: false,
+        p: null,
+        among: null,
+        onset: { t: "2026-11-25T00:00:00+00:00", delta: 0.05, p: null },
+        segments: [
+          { ...cost.result.change.segments[0], mean: 0.1 },
+          { ...cost.result.change.segments[1], mean: 0.15 },
+        ],
+      },
+    };
+    state.query = loaded(cost);
+    renderPage();
+    const badge = screen.getByTestId("why-delta");
+    expect(within(badge).getByText("↑$0.05")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+    expect(screen.getByText("−37")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+    fireEvent.mouseOver(badge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Not tested, so it may be chance",
+    );
+  });
+});
+
 const crumbs = () => {
   const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
   return within(nav)
@@ -1797,14 +2083,14 @@ describe("The breadcrumb", () => {
   it("starts at Reports and names the project's changes, with the question under it", () => {
     renderPage();
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(crumbs()).toEqual(["Reports", "What changed this week"]);
+    expect(crumbs()).toEqual(["Reports", "What changed"]);
     // The tab the page sits under, as the design's first crumb.
     expect(within(nav).getByRole("link", { name: "Reports" })).toHaveAttribute(
       "href",
       paths.dashboard.insightsHub.tab("p1", "reports"),
     );
     const changes = within(nav).getByRole("link", {
-      name: "What changed this week",
+      name: "What changed",
     });
     expect(changes).toHaveAttribute(
       "href",
@@ -1848,9 +2134,28 @@ describe("The breadcrumb", () => {
       start: "2026-11-18T00:00:00+00:00",
       end: "2026-12-02T00:00:00+00:00",
     });
+    expect(screen.queryByRole("link", { name: "What changed" })).toBeNull();
+  });
+
+  it("links nowhere to a topic that is no longer in the project", () => {
+    const topicLinks = () =>
+      screen
+        .queryAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+        .filter((href) => href.includes("refund-status"));
+    state.query = loaded(topicExplanation());
+    renderPage();
+    expect(topicLinks()).not.toEqual([]);
+    cleanup();
+    state.query = loaded({ ...topicExplanation(), topic_gone: true });
+    renderPage();
+    expect(topicLinks()).toEqual([]);
+    // It is still named, and its explanation still read.
+    expect(crumbs()).toEqual(["Reports", "Refund status"]);
     expect(
-      screen.queryByRole("link", { name: "What changed this week" }),
-    ).toBeNull();
+      screen.getByRole("region", { name: "Topic evidence" }),
+    ).toHaveTextContent("This topic is no longer in the project.");
+    expect(screen.queryByRole("link", { name: "Open topic" })).toBeNull();
   });
 
   it("keeps a report sample's topic crumb on its saved run", () => {
@@ -1865,12 +2170,13 @@ describe("The breadcrumb", () => {
   it("returns a weekly card to its project list and shows a compact question", () => {
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
     // The list first, then the number it explains, as its card names it.
-    expect(crumbs()).toEqual(["What changed this week", "Task completion"]);
+    expect(crumbs()).toEqual(["What changed", "Task completion"]);
     expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Task completion" })).toBeNull();
-    expect(
-      screen.getByRole("link", { name: "What changed this week" }),
-    ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
+    expect(screen.getByRole("link", { name: "What changed" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/reports/why",
+    );
     // The page's sections title themselves at level 2 too, so the question
     // is found by its name.
     const question = screen.getByRole("heading", {
@@ -1886,22 +2192,23 @@ describe("The breadcrumb", () => {
   it("returns a topic's weekly card to the project's changes, then names the topic", () => {
     state.query = loaded(topicExplanation());
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
-    expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    expect(crumbs()).toEqual(["What changed", "Refund status"]);
     // The card's own question, its levels in the heading's name.
     const question = screen.getByRole("heading", {
       level: 2,
       name: "Why did Refund status drop from 92% to 61%?",
     });
     expect(question).toHaveTextContent(/^Why did Refund status drop\?$/);
-    expect(
-      screen.getByRole("link", { name: "What changed this week" }),
-    ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
+    expect(screen.getByRole("link", { name: "What changed" })).toHaveAttribute(
+      "href",
+      paths.dashboard.insightsHub.whyList("p1"),
+    );
     expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
   });
 
   it("starts at the screen that opened it (ask)", () => {
     renderPage({ pathname: URL, state: { from: "ask" } });
-    expect(crumbs()).toEqual(["Ask", "What changed this week"]);
+    expect(crumbs()).toEqual(["Ask", "What changed"]);
     const back = screen.getByRole("link", { name: "Ask" });
     expect(back).toHaveAttribute("href", "/dashboard/insights/p1/ask");
     expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
@@ -1947,9 +2254,9 @@ describe("The breadcrumb", () => {
     "starts at Reports from a screen it has no crumb for (%s)",
     (from) => {
       renderPage({ pathname: URL, state: { from } });
-      expect(crumbs()).toEqual(["Reports", "What changed this week"]);
+      expect(crumbs()).toEqual(["Reports", "What changed"]);
       const changes = screen.getByRole("link", {
-        name: "What changed this week",
+        name: "What changed",
       });
       expect(changes).toHaveAttribute(
         "href",
@@ -2009,7 +2316,7 @@ describe("The breadcrumb", () => {
     state.topicsConfig = LIVE_TOPICS;
     state.query = loaded(topicExplanation());
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
-    expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    expect(crumbs()).toEqual(["What changed", "Refund status"]);
     expect(screen.queryByText("What users want")).toBeNull();
   });
 
@@ -2049,7 +2356,7 @@ describe("The breadcrumb", () => {
       pathname: URL,
       state: { from: "observe-graph", sourceProjectId: "p1" },
     });
-    expect(crumbs()).toEqual(["Observe", "What changed this week"]);
+    expect(crumbs()).toEqual(["Observe", "What changed"]);
     const back = screen.getByRole("link", { name: "Back to Observe" });
     expect(back).toHaveTextContent(/^Observe$/);
     expect(back).toHaveAttribute("href", paths.dashboard.observe);
@@ -2060,7 +2367,7 @@ describe("The breadcrumb", () => {
       pathname: URL,
       state: { from: "observe-graph", sourceProjectId: "p9" },
     });
-    expect(crumbs()).toEqual(["Reports", "What changed this week"]);
+    expect(crumbs()).toEqual(["Reports", "What changed"]);
     expect(screen.queryByRole("link", { name: "Back to Observe" })).toBeNull();
   });
 
@@ -2087,7 +2394,7 @@ describe("A topic's toolbar", () => {
       /^Scope Refund status$/,
     );
     const compare = screen.getByTestId("why-scope-compare");
-    expect(compare).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    expect(compare).toHaveTextContent(/^Compare When it started: Nov 24$/);
     // Each is a button that opens its menu, with the menu's chevron.
     for (const id of [
       "why-scope-measure",
@@ -2275,7 +2582,9 @@ describe("The verdict's action", () => {
     // No version is named, so none is offered as the one to restore.
     expect(screen.queryByText(/restore/i)).toBeNull();
     fireEvent.mouseOver(link);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    // One look for a role over the whole page can take a second.
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 3000 });
+    expect(tip).toHaveTextContent(
       "Opens the prompt in Prompts · without this change: 91%",
     );
     fireEvent.click(link);
@@ -2997,7 +3306,7 @@ describe("States", () => {
       },
     });
     // The first crumb is where it was opened from, so it never changes.
-    expect(crumbs()).toEqual(["What changed this week", "Refund status"]);
+    expect(crumbs()).toEqual(["What changed", "Refund status"]);
     expect(screen.queryByText("Reports")).toBeNull();
     expect(screen.queryByTestId("why-crumb-loading")).toBeNull();
     // The page never guesses whether the number dropped or rose.
@@ -3010,11 +3319,11 @@ describe("States", () => {
     const opened = { pathname: URL, state: { from: "weekly-changes" } };
     state.query = reading();
     const { rerender } = renderPage(opened);
-    expect(crumbs()[0]).toBe("What changed this week");
+    expect(crumbs()[0]).toBe("What changed");
     expect(screen.getByTestId("why-crumb-loading")).toBeInTheDocument();
     state.query = loaded(explanation());
     rerender(pageTree(opened));
-    expect(crumbs()).toEqual(["What changed this week", "Task completion"]);
+    expect(crumbs()).toEqual(["What changed", "Task completion"]);
   });
 
   it("shows the crumbs and the loader, reads nothing and stays off the 404, while the flag is pending", () => {
@@ -3141,7 +3450,7 @@ describe("States", () => {
         within(panel).getByText("This explanation is not in Acme support"),
       ).toBeInTheDocument();
       expect(
-        within(panel).getByRole("link", { name: "See what changed this week" }),
+        within(panel).getByRole("link", { name: "See what changed" }),
       ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
       // The design's title, its one line, and its button (whypage.js
@@ -3230,9 +3539,10 @@ describe("States", () => {
 
   it("moves a link with another project to the explanation's own project", () => {
     renderPage("/dashboard/insights/p2/reports/why/e1");
-    expect(
-      screen.getByRole("link", { name: "What changed this week" }),
-    ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
+    expect(screen.getByRole("link", { name: "What changed" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/reports/why",
+    );
     const views = vi
       .mocked(trackEvent)
       .mock.calls.filter(([name]) => name === Events.whyExplainerViewed);

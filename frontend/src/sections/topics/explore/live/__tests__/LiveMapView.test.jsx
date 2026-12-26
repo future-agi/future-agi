@@ -1,5 +1,5 @@
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -271,6 +271,41 @@ describe("live conversation map", () => {
     ).toBeNull();
   });
 
+  it("lists each group's change as its panel words it", () => {
+    const groupOf = (id, extra) => ({
+      ...payload.clusters.find((c) => c.id === id),
+      ...extra,
+    });
+    const weeks = semanticCloud(
+      {
+        ...payload,
+        clusters: [
+          groupOf("Refunds", { size: 150, prev_size: 100 }),
+          // Only a part of last week is there: no growth, and nothing new.
+          groupOf("Promo code", {
+            size: 84,
+            prev_size: 36,
+            flags: { part_before: true },
+          }),
+          groupOf("other", { size: 9, prev_size: 0 }),
+        ],
+        points: payload.points.filter((p) => p.cluster_id !== "sug:1"),
+      },
+      7,
+    );
+    view({ model: weeks, shown: weeks.groups.map((g) => g.topic) });
+    fireEvent.click(screen.getByRole("button", { name: "More map options" }));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: /List groups/ }),
+    );
+    const list = screen.getByRole("listbox", { name: "Groups" });
+    expect(
+      within(list)
+        .getAllByRole("option")
+        .map((option) => option.title.split(" · ").at(-1)),
+    ).toEqual(["+50%", "–", "–"]);
+  });
+
   it("gives a group's panel its exact size, change and outcomes", () => {
     view();
     fireEvent.click(
@@ -291,6 +326,23 @@ describe("live conversation map", () => {
       within(panel).getByRole("img", { name: /Resolved 60%/ }),
     ).toBeInTheDocument();
     expect(within(panel).queryByText("Map only")).toBeNull();
+  });
+
+  // Where AI falls short draws only sessions a topic holds: the server's share
+  // is of those, and the panel called it a share of all sessions.
+  it("takes a shortfall's share of every session, as its table does", () => {
+    const meta = { ...payload.meta, lens: "short", total_all: 100000 };
+    const clusters = payload.clusters.map((c) => ({ ...c, share: 0.72 }));
+    const short = semanticCloud({ ...payload, meta, clusters }, 7);
+    view({ model: short, shown: short.groups.map((g) => g.topic) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+    );
+    expect(
+      within(
+        screen.getByRole("complementary", { name: "Cluster details" }),
+      ).getByText("sessions", { exact: false }),
+    ).toHaveAttribute("title", "9% of all sessions this week");
   });
 
   it("offers no topic page for a group of What the AI did", () => {
@@ -327,6 +379,10 @@ describe("live conversation map", () => {
     const how = screen.getByRole("dialog", { name: "How this map is made" });
     expect(within(how).getAllByRole("listitem")).toHaveLength(7);
     expect(how).toHaveTextContent("Each dot ≈ 90 sessions");
+    // As long as a new session may take to be sorted.
+    expect(how).toHaveTextContent(
+      /next to their group within about 15 minutes/,
+    );
     fireEvent.click(
       within(how).getByRole("button", { name: "Group settings" }),
     );
@@ -355,6 +411,19 @@ describe("live conversation map", () => {
     expect(
       screen.getByRole("button", { name: "Late refund, 7,000 sessions" }),
     ).toBeInTheDocument();
+  });
+
+  it("rings a topic page's own failing part, never a nearby topic's", () => {
+    view({ size: "topic", topicId: "Refunds" });
+    expect(screen.getByText("Failing")).toBeInTheDocument();
+    cleanup();
+    const clusters = payload.clusters.map((c) =>
+      c.id === "Promo code" ? { ...c, neighbors: ["Refunds"] } : c,
+    );
+    const nearby = semanticCloud({ ...payload, clusters }, 7);
+    view({ size: "topic", topicId: "Promo code", model: nearby });
+    expect(screen.getByText("Nearby")).toBeInTheDocument();
+    expect(screen.queryByText("Failing")).toBeNull();
   });
 
   it("says when a topic still sorting has no map yet", () => {
@@ -682,6 +751,131 @@ describe("live conversation map", () => {
       within(panel).getByRole("heading", { name: "Prompt v2.4 part" }),
     ).toBeInTheDocument();
   });
+
+  // On the first real sessions the only Show me link, clicked after another
+  // group, left 16 of the part's 42 dots on the screen round an empty circle.
+  it.each(["3D", "2D"])(
+    "keeps most of a wide group on the map in %s, click after click",
+    (dim) => {
+      const frame = { width: 1198, height: 457 };
+      const observers = new Set();
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(callback) {
+            this.callback = callback;
+          }
+
+          observe() {
+            observers.add(this.callback);
+          }
+
+          disconnect() {
+            observers.delete(this.callback);
+          }
+        },
+      );
+      // Flights are cuts, so the camera is where it ends at once.
+      vi.stubGlobal("matchMedia", (query) => ({
+        matches: query.includes("reduce"),
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+      const box = (key, value) =>
+        vi.spyOn(HTMLElement.prototype, key, "get").mockImplementation(value);
+      const spies = [
+        box("clientWidth", () => frame.width),
+        box("clientHeight", () => frame.height),
+      ];
+      onTestFinished(() => {
+        spies.forEach((spy) => spy.mockRestore());
+        vi.unstubAllGlobals();
+      });
+      // Forty dots from end to end of the map, and as deep as it is wide.
+      const wide = Array.from({ length: 40 }, (_, i) => ({
+        ...dots("Wide", 1, 0)[0],
+        id: `wide-${i}`,
+        x: 9 * Math.cos(i * 2.4) * Math.sqrt(i / 40),
+        y: 5 * Math.sin(i * 2.4) * Math.sqrt(i / 40),
+        z: 8 * Math.cos(i * 1.7),
+        lobe_id: i % 2 ? "Wide:fail" : null,
+      }));
+      const lobe = { id: "Wide:fail", name: "Broken code", size: 20 };
+      const spread = semanticCloud(
+        {
+          ...payload,
+          meta: {
+            ...payload.meta,
+            highlights: [
+              {
+                id: "h1",
+                kind: "lobe",
+                label: "Wide: failing part",
+                cluster_id: "Wide",
+                lobe_id: "Wide:fail",
+              },
+            ],
+          },
+          clusters: [
+            ...payload.clusters,
+            cluster("Wide", {
+              size: 40,
+              radius: 4,
+              lobes: [{ ...lobe, radius: 4, scattered: true }],
+            }),
+          ],
+          points: [...payload.points, ...wide],
+        },
+        7,
+      );
+      view({ model: spread, shown: spread.groups.map((g) => g.topic) });
+      const narrow = (width) => {
+        frame.width = width;
+        act(() => observers.forEach((resized) => resized()));
+      };
+      const onMap = () => {
+        const all = [...document.querySelectorAll('g[data-kind="topic"]')].map(
+          (group) =>
+            [...group.querySelectorAll("path")].flatMap((path) => [
+              ...(path.getAttribute("d") ?? "").matchAll(
+                /M(-?[\d.]+),(-?[\d.]+)h0\.01/g,
+              ),
+            ]),
+        );
+        const own = all.find((found) => found.length === 40);
+        const inside = own.filter(
+          ([, x, y]) =>
+            Number(x) >= 0 &&
+            Number(x) <= frame.width &&
+            Number(y) >= 0 &&
+            Number(y) <= frame.height,
+        );
+        return inside.length / own.length;
+      };
+      fireEvent.click(screen.getByRole("button", { name: dim }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+      );
+      // Its panel opens beside the map and narrows it.
+      narrow(886);
+      const showMe = { name: "Wide: failing part" };
+      for (let i = 0; i < 3; i += 1) {
+        fireEvent.click(screen.getByRole("button", showMe));
+        expect(onMap()).toBeGreaterThanOrEqual(0.75);
+      }
+      // A map narrowed after the flight frames the group again, until the
+      // person moves it.
+      narrow(560);
+      expect(onMap()).toBeGreaterThanOrEqual(0.75);
+      const map = screen.getByRole("group", { name: "Conversation map" });
+      for (let i = 0; i < 6; i += 1) fireEvent.keyDown(map, { key: "+" });
+      expect(onMap()).toBeLessThan(0.75);
+      narrow(886);
+      expect(onMap()).toBeLessThan(0.75);
+    },
+  );
 
   it("hides Other from ⋯ and keeps 2D after a remount", () => {
     const keep = () =>
@@ -1131,6 +1325,90 @@ describe("a group's panel and a selection", () => {
     ).toBeNull();
   });
 
+  // The Topics table draws such a change grey, and its Why page says that it is
+  // not a real one.
+  it("leaves a change within the usual ups and downs grey", () => {
+    const readingOf = (reading) =>
+      new Map([
+        [
+          "Refunds",
+          {
+            reading,
+            measure: {
+              id: "resolution_rate",
+              label: "Resolution rate",
+              unit: "pct",
+              higher_is_better: true,
+            },
+            comparison: "Previous 7 days",
+          },
+        ],
+      ]);
+    const fell = { value: 0.14, previous: 0.28, delta: -0.14 };
+    const { panel, shown } = openRefunds({
+      readings: readingOf({ ...fell, q: 0.4, significant: false }),
+    });
+    expect(within(panel).queryByText("↓ 14")).toBeNull();
+    const quiet = within(panel).getByText("−14 pp");
+    expect(quiet).toHaveStyle({ color: theme.palette.text.secondary });
+    expect(quiet).toHaveAttribute("title", "Within the usual ups and downs");
+    shown.unmount();
+    // One that is real, but too small to call out.
+    const small = openRefunds({
+      readings: readingOf({
+        value: 0.61,
+        previous: 0.64,
+        delta: -0.03,
+        significant: true,
+      }),
+    });
+    expect(within(small.panel).getByText("−3 pp")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
+    small.shown.unmount();
+    const real = openRefunds({
+      readings: readingOf({ ...fell, significant: true }),
+    });
+    expect(within(real.panel).getByText("↓ 14")).toHaveStyle({
+      color: theme.palette.error.main,
+    });
+  });
+
+  it("colours a group's own growth only where it grew against all", () => {
+    const failing = (flags) => {
+      const model = semanticCloud(
+        {
+          ...payload,
+          meta: { ...payload.meta, all_change: "all sessions +62%" },
+          clusters: payload.clusters.map((c) =>
+            c.id === "Refunds"
+              ? {
+                  ...c,
+                  size: 165,
+                  prev_size: 100,
+                  outcome_mix: { resolved: 40, unresolved: 125 },
+                  flags,
+                }
+              : c,
+          ),
+        },
+        7,
+      );
+      const shown = view({ model, shown: model.groups.map((g) => g.topic) });
+      fireEvent.click(
+        screen.getByRole("button", { name: /^Refunds, 165 sessions/ }),
+      );
+      const said = screen.getByText(/\+65% vs last week, all sessions \+62%/);
+      return { said, shown };
+    };
+    const along = failing({ grew: false });
+    expect(along.said).toHaveStyle({ color: theme.palette.text.secondary });
+    along.shown.unmount();
+    expect(failing({ grew: true }).said).toHaveStyle({
+      color: theme.palette.error.main,
+    });
+  });
+
   it("hides Why different? on a topic the list sent no answer for", () => {
     // A topic that did not move: the Topics list looks up no explanation.
     const { panel } = openRefunds({ onWhy: vi.fn() });
@@ -1455,10 +1733,14 @@ describe("the map's days", () => {
   });
 
   it("compares with last week: rings, a Before row and what grew", () => {
-    view();
+    const [refunds, ...rest] = payload.clusters;
+    const grown = { ...refunds, flags: { grew: true } };
+    view({
+      model: semanticCloud({ ...payload, clusters: [grown, ...rest] }, 7),
+    });
     fireEvent.click(screen.getByLabelText("Compare"));
     expect(screen.getByText("Before")).toBeInTheDocument();
-    // Refunds: 12,480 this week against 50 last week.
+    // Refunds: 12,480 this week against 50 last week, more than the rest.
     expect(
       screen.getByRole("button", {
         name: "Refunds, 12,480 sessions, Grew +24860%",
@@ -1634,6 +1916,33 @@ describe("a map label", () => {
         name: "Medical records request 2, 2 calls",
       }),
     ).toBeInTheDocument();
+  });
+
+  // More people asking is no fault, whatever way the group moved.
+  it("writes a group's growth in grey", () => {
+    const label = (text, up) => ({
+      key: text,
+      kind: "group",
+      name: "Refunds",
+      count: 79,
+      badge: { text, up },
+      group: { topic: { id: text, flags: {} } },
+      left: 0,
+      top: 0,
+    });
+    render(
+      <ThemeProvider theme={theme}>
+        <MapLabel
+          label={label("Grew +119%", true)}
+          unit="sessions"
+          onClick={vi.fn()}
+          onHover={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("Grew +119%")).toHaveStyle({
+      color: theme.palette.text.secondary,
+    });
   });
 });
 

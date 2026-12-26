@@ -50,11 +50,19 @@ const stripes = (theme) =>
 function Cell({ cell, unit, frequency, units, label }) {
   const few = cell?.too_few || !Number.isFinite(cell?.value);
   const text = few ? "–" : metric(cell.value, frequency ? "pct" : unit);
+  // Where only some of them have a value of the measure, those are counted.
+  const counted = !cell
+    ? ""
+    : `${formatCount(cell.sessions)} ${units}${
+        cell.measured < cell.sessions
+          ? `, ${formatCount(cell.measured)} with a value`
+          : ""
+      }`;
   const tip = !cell
     ? `${label} · no ${units}`
     : few
-      ? `${label} · ${formatCount(cell.sessions)} ${units}: too few to compare`
-      : `${label} · ${text} · ${formatCount(cell.sessions)} ${units}`;
+      ? `${label} · ${counted}: too few to compare`
+      : `${label} · ${text} · ${counted}`;
   return (
     <Tooltip title={tip} arrow describeChild>
       <Box

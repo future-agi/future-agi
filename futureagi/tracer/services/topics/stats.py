@@ -2,6 +2,7 @@
 
 - ``fisher_p``: two-sided Fisher exact test of two rates.
 - ``bh``: Benjamini–Hochberg q-values, in the order the p-values came in.
+- ``apart``: which groups of a whole have another rate than its rest.
 - ``wilson``: the Wilson score interval of a rate.
 - ``significant_rate_change``: whether a rate moved by enough, on enough
   units, with a small enough p (or q) to show it as a change.
@@ -105,6 +106,16 @@ def bh(pvalues: list[float]) -> list[float]:
         running = min(running, values[i] * m / rank)
         q[i] = min(1.0, running)
     return q
+
+
+def apart(tables: list[tuple[int, int, int, int]], among: int = 1) -> list[bool]:
+    """Whether each ``(k, n, k of the rest, n of the rest)``, the rate of one
+    group of a whole against that of all the others, is apart by more than
+    chance gives among all of the groups looked at (its BH q under
+    SIGNIFICANCE). ``among``: of how many ways to group the whole this one was
+    picked for its gaps, each of which had as much chance to show one."""
+    found = bh([fisher_p(*table) for table in tables])
+    return [q * max(1, among) < SIGNIFICANCE for q in found]
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
