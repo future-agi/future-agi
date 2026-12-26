@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from typing import NamedTuple
 
 import structlog
 from django.conf import settings
@@ -59,6 +60,8 @@ KINDS = (
     "volume_below",
 )
 MEASURE_KINDS = ("measure_below", "measure_above", "measure_drop_points")
+# The kinds that set a measure's level against a fixed line.
+LEVEL_KINDS = ("measure_below", "measure_above")
 # Kinds that need a topic; drop and jump may also watch the whole project.
 TOPIC_ONLY_KINDS = ("measure_below", "measure_above", "volume_below")
 KIND_TO_METRIC = {
@@ -84,6 +87,15 @@ DEFAULT_MEASURE = "resolution_rate"
 WINDOW = timedelta(hours=24)
 BASE_WINDOW = (timedelta(days=8), timedelta(days=1))
 MIN_UNITS = 30
+# A level (measure_below, measure_above) is read on the first of these that
+# holds MIN_UNITS units with a reading: a topic of a few sessions a day is
+# judged on more days, never on fewer sessions.
+LEVEL_WINDOWS = (
+    WINDOW,
+    timedelta(days=3),
+    timedelta(days=7),
+    timedelta(days=14),
+)
 DEDUPE = timedelta(hours=24)
 VOLUME_MIN_BASE = 20
 LOG_KEEP = 50
@@ -332,6 +344,44 @@ def current_value(
     return current_reading(project, topic_id, lens, measure_id, window)[0]
 
 
+class LevelReading(NamedTuple):
+    """What a level alert judges: the measure over the topic's ``units`` in
+    the last ``span``; None when even the longest span holds too few of them,
+    with how many it holds."""
+
+    value: float | None
+    units: int
+    span: timedelta
+
+    @property
+    def judged(self) -> bool:
+        return self.value is not None
+
+
+def level_reading(
+    project, topic_id: str | None, lens: str, measure_id: str, now
+) -> LevelReading:
+    """The measure on the first of LEVEL_WINDOWS that holds MIN_UNITS units,
+    and as many with a reading of the measure: one vote is no level. The sweep
+    judges this and the alert's row shows it, so the two can't disagree."""
+    units, span = 0, LEVEL_WINDOWS[-1]
+    for span in LEVEL_WINDOWS:
+        window = (now - span, now)
+        units = unit_count(project, topic_id, lens, window)
+        if units < MIN_UNITS:
+            continue
+        value, measured = current_reading(project, topic_id, lens, measure_id, window)
+        if value is not None and measured >= MIN_UNITS:
+            return LevelReading(value, units, span)
+        units = min(units, measured)
+    return LevelReading(None, units, span)
+
+
+def span_words(span: timedelta) -> str:
+    """"24 hours", "3 days"."""
+    return "24 hours" if span <= WINDOW else f"{span.days} days"
+
+
 # ─── Rows (E39) ──────────────────────────────────────────────────────────────
 def _topics_by_id(project, monitors) -> dict[str, Topic]:
     ids = {_uuid(m.metric) for m in monitors if m.metric}
@@ -363,9 +413,21 @@ def _last_state(logs) -> dict | None:
     return None
 
 
+def _live_level(monitor, now) -> LevelReading:
+    """What a level alert judges now (``level_reading``)."""
+    filters = monitor.filters or {}
+    return level_reading(
+        monitor.project,
+        _uuid(monitor.metric) if monitor.metric else None,
+        filters.get("lens") or "want",
+        filters.get("measure") or DEFAULT_MEASURE,
+        now,
+    )
+
+
 def _live_value(monitor, kind, now) -> float | None:
-    """The value the condition reads now: the measure (drop: the points it
-    fell), or the day's growth in percent."""
+    """The value any other condition reads now: the points a measure fell,
+    the day's growth in percent or its count."""
     filters = monitor.filters or {}
     lens = filters.get("lens") or "want"
     measure_id = filters.get("measure") or DEFAULT_MEASURE
@@ -373,8 +435,6 @@ def _live_value(monitor, kind, now) -> float | None:
     project = monitor.project
     window = (now - WINDOW, now)
     base = (now - BASE_WINDOW[0], now - BASE_WINDOW[1])
-    if kind in ("measure_below", "measure_above"):
-        return current_value(project, topic_id, lens, measure_id, window)
     if kind == "measure_drop_points":
         now_value = current_value(project, topic_id, lens, measure_id, window)
         before = current_value(project, topic_id, lens, measure_id, base)
@@ -418,12 +478,17 @@ def alert_row(
     status, reason = status_of(monitor, topic)
     threshold = monitor.critical_threshold_value
     live = None
+    level = None
     if with_value and kind != "new_topic" and status != "disabled":
         try:
-            live = _live_value(monitor, kind, now)
+            if kind in LEVEL_KINDS:
+                level = _live_level(monitor, now)
+                live = level.value
+            else:
+                live = _live_value(monitor, kind, now)
         except Exception:  # noqa: BLE001 - a failed read leaves the value out, not the row
             logger.warning("topic_alert_value_unread", monitor_id=str(monitor.id))
-            live = None
+            live = level = None
     state = _last_state(monitor.logs)
     last_value = state.get("value") if state else None
     return {
@@ -443,6 +508,16 @@ def alert_row(
         },
         "last_value": last_value if last_value is not None else live,
         "fires_now": fires_now(kind, live, threshold),
+        # Whether the topic holds enough units to judge its level, and on how
+        # many days; null for a condition that needs none, or left unread.
+        "level": None
+        if level is None
+        else {
+            "judged": level.judged,
+            "units": level.units,
+            "needed": MIN_UNITS,
+            "days": level.span.days,
+        },
         "created_at": monitor.created_at.isoformat() if monitor.created_at else None,
     }
 
@@ -897,23 +972,26 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     base = (now - BASE_WINDOW[0], now - BASE_WINDOW[1])
     link = _topic_url(monitor.project_id, lens, topic_id)
 
-    if kind in ("measure_below", "measure_above"):
-        n = unit_count(project, topic_id, lens, window)
-        if n < MIN_UNITS:
+    if kind in LEVEL_KINDS:
+        value, n, span = level_reading(project, topic_id, lens, measure_id, now)
+        if value is None:
             return None
-        value, measured = current_reading(project, topic_id, lens, measure_id, window)
-        # As many with a reading of the measure: one vote is no level.
-        if value is None or measured < MIN_UNITS:
-            return None
+        window_start = now - span
+        over = span_words(span)
         # A level against a fixed line, not a step against the days before:
         # a change marked as expected does not mute it (the drop alert and
         # Observe's percentage-change eval monitors skip the step).
         if kind == "measure_below":
             if not value < threshold:
                 return None
+            # A drop already sent about these same days is not sent again.
+            if UserAlertMonitorLog.no_workspace_objects.filter(
+                alert=monitor, time_window_end__gt=window_start
+            ).exists():
+                return None
             message = (
                 f"{where}: {label} is {fmt_value(measure_id, value)} over the last "
-                f"24 hours (alert below {fmt_value(measure_id, threshold)}). "
+                f"{over} (alert below {fmt_value(measure_id, threshold)}). "
                 f"{n:,} {many}.\n{link}"
             )
         else:
@@ -929,7 +1007,7 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
             )
             message = (
                 f"{where}: {label} {crossed} {fmt_value(measure_id, threshold)} "
-                f"at {fmt_value(measure_id, value)} over the last 24 hours. "
+                f"at {fmt_value(measure_id, value)} over the last {over}. "
                 f"{n:,} {many}.\n{link}"
             )
         return _fire(
@@ -975,6 +1053,10 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     if kind == "volume_below":
         # Fires once, when the day's count comes back under the goal.
         today = unit_count(project, topic_id, lens, window)
+        # None because nothing arrived or was read is not fewer: a project
+        # that stopped sending would else be told it got better.
+        if today < threshold and not all_units(project, config, window):
+            return None
         state = "under" if today < threshold else "over"
         previous = _last_state(monitor.logs)
         _append(monitor, {"state": state, "value": today, "at": now.isoformat()})

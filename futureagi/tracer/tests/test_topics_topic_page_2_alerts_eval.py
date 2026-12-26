@@ -33,13 +33,25 @@ NOW = timezone.now().replace(microsecond=0)
 
 
 class Store:
-    """Counts and values by window: the last day ("day") or the week before
-    ("base")."""
+    """Counts and values by window: the last day ("day"), the week before
+    ("base"), or the last 3, 7 or 14 days ("3d", "7d", "14d"; as the last day
+    where a test names none)."""
+
+    # When the sweep looks: a window that ends then is of the last days.
+    now = NOW
 
     def __init__(
-        self, monkeypatch, *, day=100, base=700, value=0.61, before=0.9, measured=None
+        self,
+        monkeypatch,
+        *,
+        day=100,
+        base=700,
+        value=0.61,
+        before=0.9,
+        measured=None,
+        **wider,
     ):
-        self.counts = {"day": day, "base": base}
+        self.counts = {"day": day, "base": base, **wider}
         self.values = {"day": value, "base": before}
         # The units with a reading of the measure, where not all have one.
         self.measured = measured or {}
@@ -48,14 +60,22 @@ class Store:
 
     @staticmethod
     def which(window):
-        return "day" if window[1] - window[0] <= timedelta(hours=24) else "base"
+        span = window[1] - window[0]
+        if span <= timedelta(hours=24):
+            return "day"
+        if window[1] < Store.now:
+            return "base"
+        return f"{span.days}d"
 
     def count(self, project, topic_id, lens, window):
-        return self.counts[self.which(window)]
+        return self.counts.get(self.which(window), self.counts["day"])
 
     def reading(self, project, topic_id, lens, measure_id, window):
         span = self.which(window)
-        return self.values[span], self.measured.get(span, self.counts[span])
+        span = "day" if span not in self.counts else span
+        return self.values.get(span, self.values["day"]), self.measured.get(
+            span, self.counts[span]
+        )
 
 
 class Senders:
@@ -106,6 +126,7 @@ def monitor_for(project, topic_obj, kind, threshold, *, logs=None, lens="want"):
 
 
 def run(monitor, now=NOW):
+    Store.now = now
     monitor = UserAlertMonitor.objects.get(id=monitor.id)
     alerts.process_topic_monitor(monitor, now)
     return UserAlertMonitor.objects.get(id=monitor.id)
@@ -163,6 +184,52 @@ def test_too_few_units_are_skipped(observe_project, monkeypatch, senders):
     run(watch)
 
     assert fired(watch) == 0
+    # The alert's own row says why it stays quiet.
+    row = alerts.alert_row(UserAlertMonitor.objects.get(id=watch.id), now=NOW)
+    assert row["level"] == {"judged": False, "units": 29, "needed": 30, "days": 14}
+    assert (row["last_value"], row["fires_now"]) == (None, False)
+
+
+@pytest.mark.parametrize(
+    "counts, days, over",
+    [
+        ({"day": 30}, 1, "24 hours"),
+        ({"day": 12, "3d": 34}, 3, "3 days"),
+        ({"day": 5, "3d": 15, "7d": 31}, 7, "7 days"),
+        ({"day": 2, "3d": 8, "7d": 16, "14d": 33}, 14, "14 days"),
+    ],
+)
+def test_a_small_topic_is_judged_on_more_days(
+    observe_project, monkeypatch, senders, counts, days, over
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.5, **counts)
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+
+    # What the alert's row shows is what the sweep judges.
+    row = alerts.alert_row(watch, now=NOW)
+    assert row["level"]["judged"] is True
+    assert (row["level"]["days"], row["fires_now"]) == (days, True)
+
+    run(watch)
+
+    assert fired(watch) == 1
+    assert f"is 50% over the last {over} (" in senders.messages[0]
+
+
+def test_the_same_days_are_not_sent_about_twice(observe_project, monkeypatch, senders):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.5, **{"day": 12, "3d": 34})
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+
+    run(watch)
+    run(watch, NOW + timedelta(days=2))
+    assert fired(watch) == 1
+
+    run(watch, NOW + timedelta(days=3, hours=1))
+    assert fired(watch) == 2
 
 
 @pytest.mark.parametrize(
@@ -221,6 +288,7 @@ def test_volume_below_fires_only_when_the_count_comes_back_under(
     live(observe_project)
     tool = topic(observe_project, "Said it was done but the tool failed")
     store = Store(monkeypatch, day=1268)
+    monkeypatch.setattr(alerts, "all_units", lambda *_: 5000)
     watch = monitor_for(observe_project, tool, "volume_below", 640, lens="short")
 
     # First look: over, and nothing to compare with. Only recorded.
@@ -239,6 +307,29 @@ def test_volume_below_fires_only_when_the_count_comes_back_under(
 
     # Still under the next hour: it already said so.
     store.counts["day"] = 590
+    run(watch, NOW + timedelta(hours=2))
+    assert fired(watch) == 1
+
+
+def test_volume_below_waits_while_the_project_reads_nothing(
+    observe_project, monkeypatch, senders
+):
+    """A project that stopped sending has no failure, and nothing to report."""
+    live(observe_project)
+    tool = topic(observe_project, "Said it was done but the tool failed")
+    store = Store(monkeypatch, day=900)
+    everyone = {"n": 5000}
+    monkeypatch.setattr(alerts, "all_units", lambda *_: everyone["n"])
+    watch = monitor_for(observe_project, tool, "volume_below", 640, lens="short")
+    run(watch)
+
+    store.counts["day"] = everyone["n"] = 0
+    watch = run(watch, NOW + timedelta(hours=1))
+    assert fired(watch) == 0
+    assert watch.logs[-1]["state"] == "over"
+
+    # Traffic is back and the failure is not: that is what it waits for.
+    store.counts["day"], everyone["n"] = 3, 800
     run(watch, NOW + timedelta(hours=2))
     assert fired(watch) == 1
 

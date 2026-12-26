@@ -44,7 +44,7 @@ def topics_on(_keep_service_state, settings, monkeypatch):
 @pytest.fixture(autouse=True)
 def values(monkeypatch):
     """Resolution 61% over the last day, from 100 units a day."""
-    monkeypatch.setattr(alerts, "current_value", lambda *args, **kwargs: 0.61)
+    monkeypatch.setattr(alerts, "current_reading", lambda *args, **kwargs: (0.61, 100))
     monkeypatch.setattr(alerts, "unit_count", lambda *args, **kwargs: 100)
 
 

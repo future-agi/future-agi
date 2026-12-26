@@ -118,6 +118,16 @@ class TopicAlertSendToSerializer(serializers.Serializer):
     emails = serializers.ListField(child=serializers.CharField())
 
 
+class TopicAlertLevelSerializer(serializers.Serializer):
+    """Whether the topic holds enough units to judge a measure's level: its
+    ``units`` of the last ``days`` against the ``needed``."""
+
+    judged = serializers.BooleanField()
+    units = serializers.IntegerField()
+    needed = serializers.IntegerField()
+    days = serializers.IntegerField()
+
+
 class TopicAlertRowSerializer(serializers.Serializer):
     id = serializers.CharField()
     name = serializers.CharField()
@@ -133,6 +143,8 @@ class TopicAlertRowSerializer(serializers.Serializer):
     send_to = TopicAlertSendToSerializer()
     last_value = serializers.FloatField(allow_null=True)
     fires_now = serializers.BooleanField()
+    # Null for a condition that sets no level, or when it was not read.
+    level = TopicAlertLevelSerializer(allow_null=True)
     created_at = serializers.CharField(allow_null=True)
 
 
