@@ -7,6 +7,26 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The results of a large batch are read in small steps
+
+- The results of a finished batch came from Redis in one call. With large results that
+  call could take long or fail. Now the gateway reads the results in small steps, with
+  and without an `Idempotency-Key`.
+- A gateway that already reads many large batches can answer 503
+  `batch_state_unavailable` with `Retry-After`. The batch and its results stay as they
+  are.
+- A cancel of a batch that still runs does not wait for such reads.
+
+**Who notices:** callers that read finished batches with large results, on a gateway
+with Redis.
+
+**What to do:** after the `503`, wait for the time in `Retry-After` and ask again.
+
+Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps`,
+`TestABatchReadWithoutAPlaceTellsWhenToAskAgain`,
+`TestACancelNeedsNoPlaceAmongTheLargeReads`,
+`TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
+
 ### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
 - A key can have a guardrail policy that is enforced and has a check that blocks.
@@ -74,8 +94,7 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
   before.
 - An Owner or Admin changes the limit through the key's `metadata`
   (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
-  does not name it keeps it. A member cannot change it. The number is a whole one
-  up to 1000000000. More than that in a request that makes a key is taken as 1000000000.
+  does not name it keeps it. A member cannot change it. The number is a whole one up to 1000000000. More than that in a request that makes a key is taken as 1000000000.
 - A key made with one of the two limits can get the other one by an edit. A key made
   with none cannot: the number is saved as a note, as before. Replace the key and give
   the limit.
@@ -301,9 +320,19 @@ Proof: `TestTriggerRefusedEventCanBeSentAgain`,
 - When an access rule refuses a read in the console, the answer names the setting.
   Before, it said "Resource not found" or "Unknown prompt". An organization that
   never set its MCP access default can read them, as it can already try its tools.
+- An item of a server from the connector catalog is read through the connector's own
+  virtual server, as Try a tool does, so its access rules apply. For this the two calls
+  on the gateway, `POST /-/mcp/resources/read` and `POST /-/mcp/prompts/get`, take an
+  optional `vs`, as `POST /-/mcp/test` does.
+- An item opens also when the organization's default virtual server has flat names, or
+  has the server as an account, such as `docs@work`.
+- What the default virtual server leaves out is not served: an item of a server that it
+  does not have, and a prompt whose flat name is already in use. The page says which
+  setting it is.
 - What agents and other MCP clients list and read has not changed.
 
-Proof: `TestMCPAdminListsAndReadsEachItem`, `TestGatewayMCPResourcesAndPrompts`.
+Proof: `TestMCPAdminOpensEachListedItem`, `TestMCPAdminOpensNothingElse`,
+`TestGatewayMCPResourcesAndPrompts`.
 
 **Who notices:** people who open Gateway > MCP > Resources and prompts, or a
 server's details. **What to do:** nothing.

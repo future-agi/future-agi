@@ -957,11 +957,10 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
     return out
 
 
-# group_by token → (stored CH trace-level column, its grouping expression)
-# for trace_count aggregation.
-_TRACE_AGG_FIELDS: dict[str, tuple[str, str]] = {
-    "version": ("project_version_id", "toString(project_version_id)"),
-    "session_id": ("trace_session_id", "toString(trace_session_id)"),
+# group_by token -> stored CH trace-level column for trace_count aggregation.
+_TRACE_AGG_FIELDS: dict[str, str] = {
+    "version": "project_version_id",
+    "session_id": "trace_session_id",
 }
 
 
@@ -969,23 +968,33 @@ def aggregate_trace_field(
     project_id: str, trace_ids: Iterable[str], group_by: str
 ) -> tuple[list[dict[str, Any]], int] | None:
     """trace_count grouped by a CH trace-level field (version / session_id).
-    Counts distinct traces per value. Returns (buckets, total) or None if
-    group_by isn't a CH trace field (caller falls back to PG/relational)."""
-    agg_field = _TRACE_AGG_FIELDS.get(group_by)
-    if agg_field is None:
+    Resolves one value per trace (earliest non-null span) so each trace is
+    counted once. Returns (buckets, total) or None if group_by isn't a CH
+    trace field (caller falls back to PG/relational)."""
+    column = _TRACE_AGG_FIELDS.get(group_by)
+    if column is None:
         return None
     ids = _ids_list(trace_ids)
     if not ids:
         return [], 0
-    column, field = agg_field
     latest = _latest_spans(_RCA_SET_WHERE, (column,))
     query = f"""
-        SELECT k, uniqExact(trace_id) AS c
+        SELECT k, count() AS c
         FROM (
-            SELECT trace_id, {field} AS k, id
-            FROM {latest}
-            WHERE is_deleted = 0
-            LIMIT 1 BY id
+            SELECT
+                trace_id,
+                if(
+                    countIf({column} IS NOT NULL) = 0,
+                    NULL,
+                    toString(argMinIf({column}, (start_time, id), {column} IS NOT NULL))
+                ) AS k
+            FROM (
+                SELECT trace_id, {column}, start_time, id
+                FROM {latest}
+                WHERE is_deleted = 0
+                LIMIT 1 BY id
+            )
+            GROUP BY trace_id
         )
         GROUP BY k ORDER BY c DESC
     """

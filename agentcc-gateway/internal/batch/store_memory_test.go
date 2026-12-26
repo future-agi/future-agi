@@ -113,19 +113,19 @@ func (s *repMemStore) Meta(_ context.Context, id string) (*Meta, error) {
 	return &m, nil
 }
 
-func (s *repMemStore) Results(_ context.Context, id string) (map[int]*Result, error) {
+func (s *repMemStore) Results(_ context.Context, id string, _, total int) (map[int]*Result, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.get(id)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := make(map[int]*Result, len(b.results))
 	for k, v := range b.results {
 		c := *v
 		out[k] = &c
 	}
-	return out, nil
+	return out, total, nil
 }
 
 func (s *repMemStore) Started(_ context.Context, id string) (map[int]bool, error) {
