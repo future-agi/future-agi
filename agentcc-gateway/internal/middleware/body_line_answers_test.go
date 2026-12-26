@@ -88,6 +88,56 @@ func TestASmallOneGoesBeforeOlderLargeOnes(t *testing.T) {
 	})
 }
 
+// What the large ones did before gives the small ones no more than the last of them did.
+func TestSmallOnesSaveNoTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newMixedCaller(t, 1, 1, 1000)
+		for range 12 {
+			c.answer(t.Context(), "a")("a", 9<<20)
+		}
+		c.done("a")
+		c.send(t.Context(), "asmall", 100<<10)
+		c.done("a", "asmall")
+		for range 8 {
+			c.done("a")
+		}
+		for range 100 {
+			c.send(t.Context(), "asmall", 100<<10)
+		}
+		c.done("a")
+		n := 0
+		for ; c.order()[len(c.order())-1] == "asmall"; n++ {
+			c.done("asmall")
+		}
+		if n != 31 {
+			t.Errorf("%d small ones went before the next large one, want a third of its size", n)
+		}
+	})
+}
+
+// A small body that has no place, or that waits until its own deadline, does not go
+// before the others of its tenant.
+func TestWhichSmallBodiesDoNotGoFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newMixedCaller(t, 2, 1, 100)
+		c.line.Hold = time.Hour
+		c.send(t.Context(), "abody", 1<<20)
+		for i := range 3 {
+			c.answer(t.Context(), "a")(fmt.Sprint("a", i), 9<<20)
+		}
+		c.send(t.Context(), "asmall", largeBody)
+		c.done("a0")
+		c.check("abody a0 a1", "")
+		c.done("a1", "a2")
+		c.check("abody a0 a1 a2", "")
+		c.send(t.Context(), "alarge", 9<<20)
+		c.send(context.WithValue(t.Context(), bodyWaitKey{}, bodyWaitsUntilDeadline), "apatient", largeBody)
+		c.done("abody", "asmall", "alarge", "apatient")
+		c.check("abody a0 a1 a2 asmall alarge apatient", "")
+		c.empty()
+	})
+}
+
 // However many small ones come, and however slow they are, the large ones of the tenant
 // get three quarters of the time.
 func TestSmallOnesLeaveTheMostToTheLargeOnes(t *testing.T) {
