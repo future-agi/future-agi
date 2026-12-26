@@ -1,0 +1,292 @@
+"""Every score of an Observe project at once, for the Annotation scores page.
+
+One Postgres statement answers it, however many scores the project has: it
+reads the latest ``OVERVIEW_MAX_ROWS`` scores of the range and of the equally
+long period before it (an index range on the project and the time), and groups
+those. A project with more than that is not refused: the answer says from when
+on it counts.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter, defaultdict
+from datetime import datetime
+from typing import Any
+
+from django.db import connections
+
+from model_hub.models.choices import ScoreSource
+from tracer.services import score_analytics as base
+from tracer.services.score_details import (
+    ITEM_KINDS,
+    compare_periods,
+    headline,
+    label_scale,
+    last_scored_at,
+    parse_value,
+    period_before,
+)
+
+OVERVIEW_MAX_ROWS = 100_000
+OVERVIEW_BINS = 10
+# Categories drawn in a row; the rest are one "other" bar.
+OVERVIEW_CATEGORIES = 6
+MAX_LATEST_TEXT = 200
+
+# ``scores`` is read once and grouped four ways. The value of a text score is
+# left out of the grouping: each is its own, and only the latest is shown.
+_SQL = """
+WITH scores AS MATERIALIZED ({scores}),
+marked AS (SELECT *, created_at >= %s AS in_range FROM scores)
+SELECT 'read' AS part, NULL::uuid AS label_id, NULL::text AS a, NULL::text AS b,
+       count(*) AS n, min(created_at) AS at
+FROM marked
+UNION ALL
+SELECT 'value', label_id, CASE WHEN in_range THEN 'now' ELSE 'before' END,
+       CASE WHEN label_id = ANY(%s::uuid[]) THEN NULL ELSE value::text END,
+       count(*), NULL::timestamptz
+FROM marked GROUP BY 2, 3, 4
+UNION ALL
+SELECT 'giver', label_id, score_source,
+       CASE WHEN score_source = %s THEN annotator_id::text END,
+       count(*), max(created_at)
+FROM marked WHERE in_range GROUP BY 2, 3, 4
+UNION ALL
+SELECT 'item', NULL::uuid, source_type, NULL::text,
+       count(DISTINCT CASE source_type
+           WHEN 'observation_span' THEN concat(trace_id::text, '/', observation_span_id)
+           WHEN 'trace_session' THEN trace_session_id::text
+           ELSE trace_id::text END),
+       NULL::timestamptz
+FROM marked WHERE in_range GROUP BY 3
+UNION ALL
+(SELECT DISTINCT ON (label_id) 'text', label_id, NULL::text, value::text, 1, created_at
+ FROM marked WHERE in_range AND label_id = ANY(%s::uuid[])
+ ORDER BY label_id, created_at DESC)
+"""
+
+
+def _read(queryset: Any, text_label_ids: list[str], start: datetime) -> list[tuple]:
+    limited = queryset.order_by("-created_at").values(
+        "label_id",
+        "value",
+        "score_source",
+        "annotator_id",
+        "created_at",
+        "source_type",
+        "trace_id",
+        "observation_span_id",
+        "trace_session_id",
+    )[:OVERVIEW_MAX_ROWS]
+    sql, params = limited.query.sql_with_params()
+    with connections[queryset.db].cursor() as cursor:
+        cursor.execute(
+            _SQL.replace("{scores}", sql),
+            [
+                *params,
+                start,
+                text_label_ids,
+                ScoreSource.HUMAN.value,
+                text_label_ids,
+            ],
+        )
+        return cursor.fetchall()
+
+
+def _spread(label: Any, now: Counter[Any]) -> list[dict[str, Any]]:
+    """A small drawing of the answers: a bar per star, range or category."""
+    kind = base.kind_of(label.type)
+    if kind == "numeric":
+        try:
+            buckets = base.label_buckets(label, list(now.elements()), OVERVIEW_BINS)
+        except base.ScoreAnalyticsInvalidData:
+            return []
+        return [
+            {
+                "value": None,
+                "lower": bucket["lower"],
+                "upper": bucket["upper"],
+                "count": bucket["count"],
+            }
+            for bucket in buckets
+        ]
+    if kind == "categorical":
+        observed: Counter[str] = Counter()
+        for chosen, count in now.items():
+            for value in chosen:
+                observed[value] += count
+        order = base.label_categories(label, observed)
+        bars = [
+            {
+                "value": value,
+                "lower": None,
+                "upper": None,
+                "count": observed.get(value, 0),
+            }
+            for value in order[:OVERVIEW_CATEGORIES]
+        ]
+        rest = sum(observed.get(value, 0) for value in order[OVERVIEW_CATEGORIES:])
+        if rest:
+            bars.append({"value": None, "lower": None, "upper": None, "count": rest})
+        return bars
+    return []
+
+
+def _row(
+    label: Any,
+    now: Counter[Any],
+    before: Counter[Any],
+    givers: list[tuple[str, str | None, int, datetime]],
+    latest: str | None,
+    before_complete: bool,
+) -> dict[str, Any]:
+    kind = base.kind_of(label.type)
+    n = sum(now.values())
+    distribution: dict[str, Any] = {
+        "kind": kind,
+        "n": n,
+        "mean": None,
+        "categories": [],
+    }
+    if kind == "numeric":
+        distribution["mean"] = base.stats.numeric_mean(list(now.elements()))
+    elif kind == "categorical":
+        observed: Counter[str] = Counter()
+        for chosen, count in now.items():
+            for value in chosen:
+                observed[value] += count
+        distribution["categories"] = [
+            {"value": value, "count": observed.get(value, 0)}
+            for value in base.label_categories(label, observed)
+        ]
+    top = headline(label, distribution)
+    earlier, change = (
+        compare_periods(label, top["category"], now, before)
+        if before_complete
+        else (None, None)
+    )
+    sources: Counter[str] = Counter()
+    for source, _, count, _ in givers:
+        sources[source] += count
+    return {
+        "label": base.label_summary(label),
+        "kind": kind,
+        "n": n,
+        "headline": top,
+        "latest": latest,
+        "scale": label_scale(label),
+        "spread": _spread(label, now),
+        "before": earlier,
+        "change": change,
+        "people": len({person for source, person, *_ in givers if person}),
+        "sources": [
+            {"score_source": source, "n": count}
+            for source, count in sources.most_common()
+        ],
+        "last_at": max(at for *_, at in givers),
+    }
+
+
+def score_overview(
+    project: Any,
+    organization: Any,
+    *,
+    start: datetime,
+    end: datetime,
+    filters: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    filters = filters or {}
+    labels, labels_truncated = base.project_labels(project, organization)
+    before_start, _ = period_before(start, end)
+    report: dict[str, Any] = {
+        "window": {"start": start, "end": end},
+        "before_window": {"start": before_start, "end": start},
+        "labels_truncated": labels_truncated,
+        "n": 0,
+        "items": dict.fromkeys(ITEM_KINDS.values(), 0),
+        "people": 0,
+        "sources": [],
+        "counted_from": None,
+        "before_counted": True,
+        "scores": [],
+        "unscored": [],
+        "last_at": None,
+    }
+    if not labels:
+        return report
+
+    by_id = {str(label.id): label for label in labels}
+    text_ids = [key for key, label in by_id.items() if base.kind_of(label.type) == "text"]
+    rows = _read(
+        base.project_scores(
+            project, organization, start=before_start, end=end, filters=filters
+        ).filter(label_id__in=list(by_id)),
+        text_ids,
+        start,
+    )
+
+    counts: dict[tuple[str, str], Counter[Any]] = defaultdict(Counter)
+    given: dict[str, list[tuple[str, str | None, int, datetime]]] = defaultdict(list)
+    latest: dict[str, str] = {}
+    before_complete = True
+    for part, label_id, a, b, n, at in rows:
+        key = str(label_id) if label_id else ""
+        if part == "read":
+            if n >= OVERVIEW_MAX_ROWS:
+                # Older ones were left out: of the period before, or of both.
+                before_complete = False
+                report["before_counted"] = False
+                if at > start:
+                    report["counted_from"] = at
+        elif part == "value":
+            label = by_id[key]
+            if b is None:
+                counts[key, a][None] += n
+                continue
+            value = parse_value(label, json.loads(b))
+            if value is not None:
+                counts[key, a][value] += n
+        elif part == "giver":
+            given[key].append((a, b, n, at))
+        elif part == "item":
+            report["items"][ITEM_KINDS[a]] = n
+        elif part == "text":
+            text = parse_value(by_id[key], json.loads(b))
+            if text is not None:
+                latest[key] = " ".join(text.split())[:MAX_LATEST_TEXT]
+
+    sources: Counter[str] = Counter()
+    people: set[str] = set()
+    for key, label in by_id.items():
+        now = counts[key, "now"]
+        if not sum(now.values()):
+            report["unscored"].append(base.label_summary(label))
+            continue
+        report["scores"].append(
+            _row(
+                label,
+                now,
+                counts[key, "before"],
+                given[key],
+                latest.get(key),
+                before_complete,
+            )
+        )
+        for source, person, n, _ in given[key]:
+            sources[source] += n
+            if person:
+                people.add(person)
+    report["scores"].sort(key=lambda row: (-row["n"], row["label"]["name"].lower()))
+    report["n"] = sum(row["n"] for row in report["scores"])
+    report["people"] = len(people)
+    report["sources"] = [
+        {"score_source": source, "n": n} for source, n in sources.most_common()
+    ]
+    if not report["scores"]:
+        report["last_at"] = last_scored_at(
+            base.project_scores(
+                project, organization, start=None, end=None, filters=filters
+            )
+        )
+    return report

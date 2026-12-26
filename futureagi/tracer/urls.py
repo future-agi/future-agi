@@ -161,7 +161,7 @@ from tracer.views.run_summary import (
     ProjectRunSummaryView,
 )
 from tracer.views.saved_view import SavedViewViewSet
-from tracer.views.score_analytics import ScoreAnalyticsView
+from tracer.views.score_analytics import ScoreAnalyticsView, ScoreOverviewView
 from tracer.views.shared_link import (
     SharedIssueSidebarView,
     SharedLinkViewSet,
@@ -284,6 +284,11 @@ urlpatterns = [
         name="omega-deployment-run-events",
     ),
     path("score-analytics/", ScoreAnalyticsView.as_view(), name="score-analytics"),
+    path(
+        "score-analytics/overview/",
+        ScoreOverviewView.as_view(),
+        name="score-analytics-overview",
+    ),
     path(
         "observe-comments/",
         ObserveCommentListView.as_view(),

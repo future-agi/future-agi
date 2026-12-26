@@ -1,4 +1,6 @@
-"""Score analytics tab of an Observe project (distribution, trend, agreement)."""
+"""The Annotation scores tab of an Observe project: all its scores, and one."""
+
+from zoneinfo import ZoneInfo
 
 import structlog
 from rest_framework.permissions import IsAuthenticated
@@ -10,13 +12,16 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.serializers.score_analytics import (
     ScoreAnalyticsQuerySerializer,
     ScoreAnalyticsResponseSerializer,
+    ScoreOverviewQuerySerializer,
+    ScoreOverviewResponseSerializer,
 )
 from tracer.services.score_analytics import (
     ScoreAnalyticsInvalidData,
     ScoreAnalyticsReadBoundExceeded,
     project_label,
-    score_analytics,
 )
+from tracer.services.score_details import score_report
+from tracer.services.score_overview import score_overview
 from tracer.utils.workspace_scope import (
     get_request_organization,
     project_queryset_for_request,
@@ -27,6 +32,20 @@ logger = structlog.get_logger(__name__)
 ERROR_RESPONSES = dict.fromkeys((400, 401, 403, 404), ApiErrorResponseSerializer)
 PROJECT_NOT_FOUND = "Project not found."
 SCORE_NOT_FOUND = "Score not found."
+SCORE_FILTERS = ("score_source", "source_type", "annotator_id")
+
+
+def _project_for(request, project_id):
+    """The caller's organization and the project, when it is in a workspace
+    the caller can read. Either may be None."""
+    return (
+        get_request_organization(request),
+        project_queryset_for_request(request).filter(pk=project_id).first(),
+    )
+
+
+def _score_filters(query):
+    return {key: query[key] for key in SCORE_FILTERS if query.get(key)}
 
 
 class ScoreAnalyticsView(APIView):
@@ -40,10 +59,7 @@ class ScoreAnalyticsView(APIView):
     def get(self, request):
         gm = GeneralMethods(request=request)
         query = request.validated_query_data
-        organization = get_request_organization(request)
-        project = (
-            project_queryset_for_request(request).filter(pk=query["project_id"]).first()
-        )
+        organization, project = _project_for(request, query["project_id"])
         if organization is None or project is None:
             return gm.not_found(PROJECT_NOT_FOUND)
 
@@ -57,19 +73,16 @@ class ScoreAnalyticsView(APIView):
             labels[key] = label
 
         try:
-            report = score_analytics(
+            report = score_report(
                 project,
                 organization,
                 start=query["start_date"],
                 end=query["end_date"],
                 label=labels.get("label_id"),
                 compare_label=labels.get("compare_label_id"),
-                filters={
-                    key: query[key]
-                    for key in ("score_source", "source_type", "annotator_id")
-                    if query.get(key)
-                },
+                filters=_score_filters(query),
                 bins=query["bins"],
+                tz=ZoneInfo(query["timezone"]),
             )
         except ScoreAnalyticsReadBoundExceeded as exc:
             logger.info(
@@ -80,3 +93,29 @@ class ScoreAnalyticsView(APIView):
             logger.info("score_analytics_invalid_data", project_id=str(project.id))
             return gm.bad_request(str(exc))
         return gm.success_response(ScoreAnalyticsResponseSerializer(report).data)
+
+
+class ScoreOverviewView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        query_serializer=ScoreOverviewQuerySerializer,
+        responses={200: ScoreOverviewResponseSerializer, **ERROR_RESPONSES},
+        operation_id="score_analytics_overview",
+    )
+    def get(self, request):
+        """Every score of the project in one answer: what was said, how it
+        spreads, the change against the period before and who gave it."""
+        gm = GeneralMethods(request=request)
+        query = request.validated_query_data
+        organization, project = _project_for(request, query["project_id"])
+        if organization is None or project is None:
+            return gm.not_found(PROJECT_NOT_FOUND)
+        report = score_overview(
+            project,
+            organization,
+            start=query["start_date"],
+            end=query["end_date"],
+            filters=_score_filters(query),
+        )
+        return gm.success_response(ScoreOverviewResponseSerializer(report).data)
