@@ -462,8 +462,6 @@ class InitKeysTests(unittest.TestCase):
             (made, uuid4, "as long as a secret"),
             (typed, uuid4, "as long as a secret"),
             ("a-short-one", name, "in each other's place"),
-            # A long name is given back only to somebody who knows it.
-            (uuid4, made, "as long as a secret"),
         ):
             for indent, turned in ((None, False), (2, False), (2, True)):
                 with self.subTest(said=said, indent=indent, turned=turned):
@@ -476,9 +474,15 @@ class InitKeysTests(unittest.TestCase):
                     for value in (key_id, secret):
                         if value != name:
                             self.assertNotIn(value, result.stdout + result.stderr)
-        result = self.run_script(str(self.folder), uuid4)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"OMEGA_GATEWAY_HOST_EVENTS_KEY_ID={uuid4}\n", result.stdout)
+        # A long name next to a secret that is one.
+        for args in ((), (str(self.folder), uuid4)):
+            file.write_text(json.dumps({"keys": [{"keyId": uuid4, "secret": made}]}))
+            result = self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"OMEGA_GATEWAY_HOST_EVENTS_KEY_ID={uuid4}\n", result.stdout)
+            self.assertNotIn(made, result.stdout + result.stderr)
+        file.write_text(json.dumps({"keys": [{"keyId": made}]}))
+        self.assertIn("as long as a secret", self.run_script().stderr)
         # Right ones with signs of their own in the secret, and a second key.
         for secret in (made, 'a "quoted" \\ secret, 32 signs or more', "with } in it " + made):
             with self.subTest(length=len(secret)):

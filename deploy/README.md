@@ -1154,7 +1154,8 @@ files ([Required settings](#required-settings-env)), generates
 its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
 `docker compose` commands include Omega from then on. Before anything starts,
 Compose reads the whole stack, your own Compose files included. If it cannot,
-the installer says why, puts `.env` back and stops. It ends once the gateway answers `{"ready":true}` on `/omega/api/readyz`, or
+the installer says why, puts `.env` back and stops. With `--no-up` nothing
+starts, so a value that you still have to fill in is only named. It ends once the gateway answers `{"ready":true}` on `/omega/api/readyz`, or
 names the service that does not run and exits with 1; Future AGI keeps running.
 
 - **Your own Omega EE on another machine:** first do steps 1 to 4 of

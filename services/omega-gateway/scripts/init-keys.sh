@@ -108,6 +108,7 @@ rm -f "$ISSUER_KEY".new* "$ISSUER_JWKS".new*
 name_in() { # file, field, [the length from which it may be no name]
   local LC_ALL=C key name="" secret="" part
   local field="\"$2\" *: *\"([^\"]*)\"" value='"secret" *: *"(([^"\]|\\.)*)"'
+  local uuid='^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'
   while IFS= read -r key; do
     if [[ ! "$key" =~ $field ]]; then continue; fi
     part="${BASH_REMATCH[1]}"
@@ -121,7 +122,9 @@ name_in() { # file, field, [the length from which it may be no name]
   if [[ -n "$secret" ]] && (( ${#secret} < 32 )); then
     fail "the \"secret\" in $1 has fewer than 32 characters. If it is the name of the key, it and the \"$2\" are in each other's place"
   fi
-  if (( ${#name} >= ${3:-65} )) && [[ "$name" != "$KEY_ID" ]]; then
+  # A long name is one when its key has a secret, unless that one looks like the name.
+  if (( ${#name} >= ${3:-65} )) && [[ "$name" != "$KEY_ID" ]] \
+     && [[ -z "$secret" || "$secret" == "$name" || ( "$secret" =~ $uuid && ! "$name" =~ $uuid ) ]]; then
     fail "the \"$2\" in $1 is as long as a secret, so it is not shown. If it is a name, run this script again with it as the key-id, and put the lines it prints in .env"
   fi
   printf '%s' "$name"

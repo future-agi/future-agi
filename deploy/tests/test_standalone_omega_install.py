@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -44,7 +45,7 @@ CHECKOUT = (
 )
 
 FAKE_DOCKER = """\
-import json, os, re, sys
+import json, os, re, signal, sys
 
 args = sys.argv[1:]
 with open(os.environ["FAKE_DOCKER_CALLS"], "a", encoding="utf-8") as log:
@@ -70,10 +71,13 @@ elif args[:2] == ["volume", "inspect"]:
 elif args[:2] == ["compose", "config"]:
     # What Compose reads: the shell before .env, and no stack when a file or a
     # setting the overlay asks for is missing.
-    said = dict(l.split("=", 1) for l in open(".env") if "=" in l and l[0] != "#")
+    entry = re.compile(r"(?:export )?(\\w+)(?:=|: )(.*)")
+    said = dict(m.groups() for m in map(entry.match, open(".env")) if m)
     def setting(name, default=""):
-        value = said.get(name, "").strip()
+        value = said.get(name, "").split(" #")[0].strip()
         # It fills in variables of .env, not those of a value from the shell.
+        if value[:1] == '"':
+            value = value[1:-1].replace("\\\\\\\\", "\\\\")
         value = value[1:-1] if value[:1] == "'" else os.path.expandvars(value)
         return os.environ.get(name, value) or default
     def refuse(text):
@@ -92,8 +96,18 @@ elif args[:2] == ["compose", "config"]:
         for name in re.findall(r"\\$\\{(\\w+):\\?", text):
             if not setting(name):
                 refuse(f"required variable {name} is missing a value: is missing")
-        for name in re.findall(r"port \\$\\{(\\w+)\\}", text):
-            refuse(f"invalid hostPort: {setting(name)}")
+        if name := re.search(r"port \\$\\{(\\w+)\\}", text):
+            refuse(f"invalid hostPort: {setting(name[1])}")
+        # Compose names only a piece of a value with colons in it.
+        if name := re.search(r"address \\$\\{(\\w+)\\}", text):
+            refuse(f"invalid IP address: {setting(name[1]).split(':')[1]}")
+        if name := re.search(r"env_file: (\\S+)", text):
+            if not os.path.exists(name[1]):
+                refuse(f"env file {os.path.abspath(name[1])} not found: stat")
+    if os.environ.get("FAKE_STOP") and "--quiet" in args:
+        # Ctrl-C reaches every process of the terminal.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        os.killpg(os.getpgrp(), signal.SIGINT)
     if omega and not all(map(setting, needed)):
         refuse("required variable of the overlay is missing a value")
     services = {"app": {"image": "futureagi/standalone:local"}}
@@ -190,6 +204,7 @@ class WithOmegaTests(unittest.TestCase):
             text=True,
             check=False,
             timeout=300,
+            start_new_session=True,
         )
         self.output = result.stdout + result.stderr
         return result
@@ -420,11 +435,62 @@ class WithOmegaTests(unittest.TestCase):
                 result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
                 self.assertEqual(result.returncode, 0, self.output)
                 self.assertTrue(self.settings()[name])
-        override.write_text("# KEY: ${MINE:?is missing}\n")
-        self.assertNotEqual(
-            self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE)).returncode, 0
+        # With --no-up the customer may still fill in what only they know.
+        for text, said in (
+            ("# KEY: ${MINE:?is missing}\n", "required variable MINE is missing a value"),
+            ("env_file: mine.env\n", "env file {}/mine.env not found".format(self.checkout)),
+        ):
+            with self.subTest(text=text):
+                override.write_text(text)
+                self.env_file.write_text("")
+                result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+                self.assertEqual(result.returncode, 0, self.output)
+                self.assertIn(f"Before you start the stack: {said}", self.output)
+                self.assertTrue(self.settings()["COMPOSE_FILE"])
+                # A start would fail, so there it stops.
+                before = "CODE_EXECUTOR_APPARMOR_PROFILE=unconfined\n"
+                self.env_file.write_text(before)
+                result = self.install(
+                    "--skip-sandbox-profile", images=(EE_IMAGE, CONSOLE_IMAGE)
+                )
+                self.assertNotEqual(result.returncode, 0, self.output)
+                self.assertIn(f"It says: {said}", self.output)
+                self.assertEqual(self.env_file.read_text(), before)
+
+    def test_a_file_of_your_own_may_ask_for_the_tags_of_a_source_build(self) -> None:
+        override = self.checkout / "docker-compose.override.yml"
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        for stack, names in (
+            ((), ("FUTURE_AGI_VERSION", "CODE_EXECUTOR_VERSION")),
+            (("--distributed",), ("FRONTEND_VERSION", "FI_COLLECTOR_VERSION")),
+        ):
+            for name in names:
+                for flags in (("--no-up",), ("--skip-sandbox-profile",)):
+                    with self.subTest(name=name, flags=flags):
+                        override.write_text(f"# image: a:${{{name}:?which version}}\n")
+                        self.env_file.write_text(
+                            "CODE_EXECUTOR_APPARMOR_PROFILE=unconfined\n"
+                        )
+                        result = self.install(
+                            "--from-source", *stack, *flags, images=images
+                        )
+                        self.assertNotIn("cannot read the stack", self.output)
+                        self.assertNotIn("Before you start the stack", self.output)
+                        self.assertIn("docker-compose.omega.", self.settings()["COMPOSE_FILE"])
+                        # The stand-in builds nothing, so the build is the next stop.
+                        self.assertEqual(
+                            result.returncode == 0, flags == ("--no-up",), self.output
+                        )
+
+    def test_a_run_that_is_stopped_while_compose_reads_goes_back(self) -> None:
+        text = "# mine\nFRONTEND_PORT=3100\n"
+        self.env_file.write_text(text)
+        result = self.install(
+            "--no-up", images=(EE_IMAGE, CONSOLE_IMAGE), shell={"FAKE_STOP": "1"}
         )
-        self.assertIn("required variable MINE is missing a value", self.output)
+        self.assertEqual(result.returncode, -signal.SIGINT, self.output)
+        self.assertEqual(self.env_file.read_text(), text)
+        self.assertFalse((self.checkout / ".futureagi-omega").exists())
 
     def test_a_variable_in_the_list_of_files_is_read_as_compose_does(self) -> None:
         images = (EE_IMAGE, CONSOLE_IMAGE)
@@ -451,11 +517,18 @@ class WithOmegaTests(unittest.TestCase):
             ("DB_PASSWORD=hunter-22", "invalid hostPort: (the value of DB_PASSWORD)"),
             ("export DB_PASSWORD='hunter-22' # old", "(the value of DB_PASSWORD)"),
             ("MINE=hunter-22-hunter-22", "invalid hostPort: (the value of MINE)"),
-            ("WEB_PORT=http", "invalid hostPort: http"),
+            ("WEB_PORT=http", "invalid hostPort (its value is not shown here)"),
+            ('DB_PASSWORD="hunter  two"', "(the value of DB_PASSWORD)"),
+            ('DB_PASSWORD="hunter\\\\two"', "(the value of DB_PASSWORD)"),
+            ("DB_PASSWORD: hunter-22", "(the value of DB_PASSWORD)"),
+            # Only a piece of it, and one that only the shell has.
+            ("DB_PASSWORD=aa:hunter:bb", "IP address (its value is not shown here)"),
+            ("export SHELL_TOKEN=", "(the value of SHELL_TOKEN)"),
         ):
             with self.subTest(line=line):
-                name = line.removeprefix("export ").split("=")[0]
-                override.write_text(f"# port ${{{name}}}\n")
+                name = re.split("[=:]", line.removeprefix("export "))[0]
+                kind = "address" if "aa:" in line else "port"
+                override.write_text(f"# {kind} ${{{name}}}\n")
                 self.env_file.write_text(f"{line}\n")
                 before = set(self.checkout.glob("install-*.log"))
                 shell = {} if not line.startswith("export") else {name: "hunter-22"}
@@ -533,6 +606,40 @@ class WithOmegaTests(unittest.TestCase):
         self.assertIn("holds a private key", self.output)
         self.assertNotIn("made-up", self.output)
         self.assertEqual(self.env_file.read_text(), text)
+
+    def test_a_key_file_openssl_cannot_read_is_named(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        script = "services/omega-gateway/scripts/init-keys.sh"
+        made = self.run_script(script, str(self.checkout / "mine"))
+        self.assertEqual(made.returncode, 0, self.output)
+        self.env_file.write_text(made.stdout)
+        private = self.checkout / "mine/issuer.pem"
+        for kind in (
+            ("-algorithm", "ed25519"),
+            ("-algorithm", "RSA", "-aes256", "-pass", "pass:made-up"),
+        ):
+            with self.subTest(kind=kind):
+                private.unlink()
+                subprocess.run(
+                    ["openssl", "genpkey", *kind, "-out", str(private)],
+                    check=True,
+                    capture_output=True,
+                )
+                result = self.install("--no-up", images=images)
+                self.assertNotEqual(result.returncode, 0, self.output)
+                self.assertIn("not an RSA private key without a password", self.output)
+                self.assertEqual(self.env_file.read_text(), made.stdout)
+
+    def test_a_key_file_with_escaped_signs_goes_on(self) -> None:
+        script = "services/omega-gateway/scripts/init-keys.sh"
+        made = self.run_script(script, str(self.checkout / "mine"), "team-a")
+        self.assertEqual(made.returncode, 0, self.output)
+        self.env_file.write_text(made.stdout)
+        public = self.checkout / "mine/issuer.jwks.json"
+        public.write_text(public.read_text().replace("team-a", "team\\u002da"))
+        result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertIn('the installer cannot check the "kid"', self.output)
 
     def test_an_update_goes_on_with_keys_that_do_not_fit(self) -> None:
         # Future AGI works without Omega.

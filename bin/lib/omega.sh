@@ -296,7 +296,8 @@ omega_key_file() { # VAR
 }
 
 # Whether the key file VAR names has a key with FIELD (its name, or a public
-# half) equal to one of the VALUEs. A file nobody can read here passes.
+# half) equal to one of the VALUEs. A file nobody can read here passes, and so
+# does one that writes signs as \uXXXX: the text in it cannot be compared.
 omega_file_has_key() { # VAR FIELD VALUE...
   local field=$2 value wanted=""
   if ! omega_key_file "$1"; then return 0; fi
@@ -307,7 +308,9 @@ omega_file_has_key() { # VAR FIELD VALUE...
     wanted+="\"$field\":\"$value\""$'\n'"\"$field\":\"$value="
     wanted+=$'\n'
   done
-  omega_squeeze <"$OMEGA_PATH" | grep -cF -e "${wanted%$'\n'}" >/dev/null
+  if omega_squeeze <"$OMEGA_PATH" | grep -cF -e "${wanted%$'\n'}" >/dev/null; then return 0; fi
+  grep -c '\\u[0-9A-Fa-f]' "$OMEGA_PATH" >/dev/null || return 1
+  warn "  A key file writes signs as \\uXXXX, so the installer cannot check the \"$field\" in it"
 }
 
 # The public half of the private key in FILE, as a JWKS writes it, in
@@ -342,7 +345,9 @@ omega_check_keys() {
   # Without a private key here, Future AGI has none or gets it another way.
   if ! omega_read_again OMEGA_ISSUER_PRIVATE_KEY_PATH || ! omega_path "$OMEGA_VALUE"; then return 0; fi
   private=$OMEGA_PATH
-  if omega_public_half "$private" && ! omega_file_has_key OMEGA_ASSERTION_JWKS_FILE n "${OMEGA_PUBLIC_HALF[@]}"; then
+  if ! omega_public_half "$private" && omega_key_file OMEGA_ISSUER_PRIVATE_KEY_PATH && command -v openssl >/dev/null 2>&1; then
+    OMEGA_KEY_FAULTS+=("the file of OMEGA_ISSUER_PRIVATE_KEY_PATH is not an RSA private key without a password")
+  elif (( ${#OMEGA_PUBLIC_HALF[@]} > 0 )) && ! omega_file_has_key OMEGA_ASSERTION_JWKS_FILE n "${OMEGA_PUBLIC_HALF[@]}"; then
     OMEGA_KEY_FAULTS+=("the files of OMEGA_ISSUER_PRIVATE_KEY_PATH and OMEGA_ASSERTION_JWKS_FILE are not the two halves of one key")
   elif omega_read_again OMEGA_SQUAD_DELEGATION_KEY_ID selfhost-1 \
      && ! omega_file_has_key OMEGA_ASSERTION_JWKS_FILE kid "$OMEGA_VALUE"; then
@@ -583,45 +588,83 @@ omega_refuse() { # REASON [WHAT IS LEFT]
   die "$1 ${2:-.env and what runs are as they were.} Then re-run $(install_retry_command)"
 }
 
-# What Compose said, in one line, without the values of .env in it: one can be
-# a password in the wrong place.
+# Between the first write of Omega's settings and the end of the check a run
+# that is stopped goes back too. omega_check_stack ends this.
+omega_catch_signals() {
+  local signal
+  if (( WITH_OMEGA == 0 )); then return 0; fi
+  for signal in INT TERM HUP; do
+    # shellcheck disable=SC2064
+    trap "omega_put_back; trap - INT TERM HUP; kill -s $signal \$\$" "$signal"
+  done
+}
+
+# Puts the name of a setting where TEXT has its VALUE. Between two signs no
+# message holds, so omega_said can tell the name from what Compose wrote.
+omega_hide_value() { # TEXT NAME VALUE
+  local value=$3
+  while [[ "$value" == *[[:space:]][[:space:]]* ]]; do value=${value/[[:space:]][[:space:]]/ }; done
+  if (( ${#value} < 6 )); then printf '%s' "$1"; return 0; fi
+  printf '%s' "${1//"$value"/$'\001'$2$'\002'}"
+}
+
+# What Compose said, in one line, without the values of .env and of the shell in
+# it: one can be a password in the wrong place.
 omega_said() { # TEXT
-  local text line name value
+  local text line name value rest
+  local entry='^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*[=:][[:space:]]*(.*)$'
+  local secret='KEY|SECRET|PASS|TOKEN|CREDENTIAL|AUTH|DSN' named='^(COMPOSE_.*|.*_(FILE|PATH|DIR))$'
   text=$(grep -v 'level=warning' <<<"$1" | tr -s '[:space:]' ' ' || true)
+  text=${text# }
+  text=${text% }
   # Of a line it cannot read, Compose repeats a part.
   if [[ "$text" =~ ^(.*\.env:\ line\ [0-9]+): ]]; then text="${BASH_REMATCH[1]} cannot be read"; fi
   while IFS= read -r line; do
-    if [[ "$line" != *=* ]]; then continue; fi
-    line=${line#"${line%%[![:space:]]*}"}
-    line=${line#export }
-    name=${line%%=*}
-    value=${line#*=}
-    value=${value%% #*}
-    value=${value#[\"\']}
-    value=${value%[\"\']}
+    if [[ ! "$line" =~ $entry ]]; then continue; fi
+    name=${BASH_REMATCH[2]} value=${BASH_REMATCH[3]}
     # Names of files are what the message is about.
-    case "$name" in
-      *[!A-Za-z0-9_]* | COMPOSE_* | *_FILE | *_PATH | *_DIR) continue ;;
-      *KEY* | *SECRET* | *PASS* | *TOKEN* | *CREDENTIAL* | *AUTH* | *DSN*) ;;
-      *) if (( ${#value} < 16 )); then continue; fi ;;
-    esac
-    if (( ${#value} >= 6 )); then text=${text//"$value"/(the value of $name)}; fi
+    if [[ "$name" =~ $named ]]; then continue; fi
+    if [[ ! "$name" =~ $secret ]] && (( ${#value} < 16 )); then continue; fi
+    if [[ "$value" == *\\* ]]; then
+      value=$(env_value "$name")
+    else
+      value=${value%% #*}
+      value=${value#[\"\']}
+      value=${value%[\"\']}
+    fi
+    text=$(omega_hide_value "$text" "$name" "$value")
   done < .env
-  text=${text# }
-  text=${text% }
+  while IFS= read -r name; do
+    if [[ "$name" =~ $secret && ! "$name" =~ $named ]]; then text=$(omega_hide_value "$text" "$name" "${!name}"); fi
+  done < <(compgen -e)
+  # After these words Compose repeats the value itself, or only a part of it.
+  if [[ "$text" =~ (invalid\ [^\":]+):\ (.*)$ ]]; then
+    rest=${BASH_REMATCH[0]} name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+    # A whole value has its name there by now.
+    if [[ "$value" != $'\001'*$'\002' || "$value" == *$'\002'?* ]]; then text="${text%"$rest"}$name (its value is not shown here)"; fi
+  fi
+  text=$(sed -E '/invalid project name/!s/(parsing|invalid [a-z ]+) "([^"\\]|\\.)*"/\1 (a value that is not shown here)/g' <<<"$text")
+  text=${text//$'\001'/(the value of }
+  text=${text//$'\002'/)}
   printf '%s' "${text:0:600}"
 }
 
 # Compose reads the whole stack with .env as this run leaves it, before anything
 # starts. When it cannot, every later command of the customer would fail too, so
-# --force does not help then.
+# --force does not help then. With --no-up the customer may still fill in .env:
+# a value or an env_file that is missing is only named then.
 omega_check_stack() {
-  local said shell="" left=""
+  local said shell="" left="" open='(required variable [A-Za-z0-9_]+ is missing a value|env file .* not found)'
   if (( WITH_OMEGA == 0 )); then return 0; fi
   if (( WIPE_VOLS == 1 )); then left=".env is as it was. The old volumes are wiped, as you asked."; fi
   if [[ -n "${COMPOSE_FILE+set}" ]]; then shell=" COMPOSE_FILE is set in your shell and wins over the one in .env."; fi
   if ! said=$($DC config --quiet 2>&1 >/dev/null); then
     said=$(omega_said "$said")
+    if (( NO_UP == 1 )) && [[ "$said" =~ $open ]]; then
+      warn "Before you start the stack: ${said}."
+      omega_keep
+      return 0
+    fi
     # With Omega in the list the setting is written as plain text.
     if [[ -z "$shell" ]] && omega_read_again COMPOSE_FILE && [[ "$OMEGA_VALUE" == *\$* ]]; then
       shell=" COMPOSE_FILE in .env has a variable: write the full path instead, then Omega can be added to it."
@@ -632,9 +675,14 @@ omega_check_stack() {
   if compose_state_render && [[ "$COMPOSE_RENDER" != *$'\n'"S omega-gateway "* ]]; then
     omega_stop "The stack Docker Compose reads has no omega-gateway service, although Omega's overlay and profile are on. Look for omega-gateway in your own Compose files.$shell" "$left"
   fi
-  # From here on what this run wrote stays.
+  omega_keep
+}
+
+# From here on what this run wrote stays.
+omega_keep() {
   OMEGA_CAN_GO_BACK=0
   OMEGA_ENV_BEFORE=""
+  trap - INT TERM HUP
 }
 
 omega_record_settings() {
