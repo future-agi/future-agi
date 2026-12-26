@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
 // runGatewayEnv makes this test binary run the gateway's main instead of the
@@ -35,13 +37,63 @@ const testAdminToken = "5d1f8b3e7a9c2e4f6b8d0a2c4e6f8a1b3d5f7a9c1e3b5d7f9a2c4e6b
 const testConnectorCatalogDir = "../../internal/connectorcatalog/manifest/testdata/valid"
 
 func withTestConnectorCatalog(cfg string) string {
-	if strings.Contains(cfg, "\nconnectors:") || strings.HasPrefix(cfg, "connectors:") {
-		return cfg
-	}
 	if !strings.HasSuffix(cfg, "\n") {
 		cfg += "\n"
 	}
-	return cfg + fmt.Sprintf("connectors:\n  catalog_dir: %q\n", testConnectorCatalogDir)
+	if !strings.Contains(cfg, "\nconnectors:") && !strings.HasPrefix(cfg, "connectors:") {
+		cfg += fmt.Sprintf("connectors:\n  catalog_dir: %q\n", testConnectorCatalogDir)
+	}
+	if !strings.Contains(cfg, "\nmodel_database:") && !strings.HasPrefix(cfg, "model_database:") {
+		cfg += "model_database:\n  catalogue_url: \"\"\n"
+	}
+	return cfg
+}
+
+func offlineTestLookupIP(host string) ([]net.IP, error) {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if ip := net.ParseIP(h); ip != nil {
+		return []net.IP{ip}, nil
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}
+	if strings.HasSuffix(h, "-aiplatform.googleapis.com") {
+		return []net.IP{net.ParseIP("203.0.113.10")}, nil
+	}
+	switch h {
+	case "api.openai.com",
+		"generativelanguage.googleapis.com",
+		"openrouter.ai",
+		"cli-chat-proxy.grok.com",
+		"router.huggingface.co",
+		"api.anthropic.com",
+		"aiplatform.googleapis.com",
+		"api.kimi.com",
+		"api.groq.com",
+		"api.mistral.ai",
+		"api.deepseek.com",
+		"api.x.ai",
+		"api.cohere.com",
+		"api.perplexity.ai",
+		"api.together.xyz",
+		"api.fireworks.ai":
+		return []net.IP{net.ParseIP("203.0.113.10")}, nil
+	default:
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+}
+
+type loopbackOnlyTransport struct {
+	base http.RoundTripper
+}
+
+func (t loopbackOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	host := req.URL.Hostname()
+	ip := net.ParseIP(host)
+	if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return nil, fmt.Errorf("offline test guard: refusing non-loopback host %q", host)
+	}
+	return t.base.RoundTrip(req)
 }
 
 func TestMain(m *testing.M) {
@@ -49,7 +101,12 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	restoreLookup := providers.SetLookupIPForTest(offlineTestLookupIP)
+	restoreDiscover := providers.SetAutoDiscoverTransport(loopbackOnlyTransport{base: http.DefaultTransport})
+	code := m.Run()
+	restoreDiscover()
+	restoreLookup()
+	os.Exit(code)
 }
 
 // gatewayUnderTest is a gateway running in a child process, with a fake

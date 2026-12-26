@@ -648,6 +648,21 @@ var (
 	}
 )
 
+// SetLookupIPForTest overrides the DNS lookup function used by base_url
+// validation during tests and returns a cleanup function restoring the prior
+// function.
+func SetLookupIPForTest(fn func(string) ([]net.IP, error)) func() {
+	prev := lookupIP
+	if fn == nil {
+		lookupIP = net.LookupIP
+	} else {
+		lookupIP = fn
+	}
+	return func() {
+		lookupIP = prev
+	}
+}
+
 // validateBaseURL checks an org-supplied base URL before the org's key is
 // sent there, to refuse it early with the reason. Every address the host
 // resolves to must pass netguard: private and LAN addresses only when
