@@ -391,6 +391,7 @@ const ObservePage = React.memo(() => {
       tracing.initUrlState_traceDetailDrawerOpen();
       tracing.initUrlState_spanDetailDrawerOpen();
       resetTabStore();
+      setActiveViewConfig(null);
       withLiveGridApi(headerConfig?.gridApi, (api) => api.deselectAll?.());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
