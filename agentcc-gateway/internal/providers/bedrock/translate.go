@@ -14,6 +14,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
+	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -767,22 +768,16 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 	}
 }
 
+// mapStopReason knows Bedrock's own reasons. The others are those of the Messages API.
 func mapStopReason(reason string) string {
 	switch reason {
-	case "end_turn":
-		return "stop"
-	case "max_tokens":
-		return "length"
-	case "stop_sequence":
-		return "stop"
-	case "tool_use":
-		return "tool_calls"
-	case "model_context_window_exceeded":
-		return "length"
-	case "refusal", "content_filtered", "guardrail_intervened":
+	case "content_filtered", "guardrail_intervened":
 		return "content_filter"
+	case "malformed_model_output", "malformed_tool_use":
+		// The answer is not whole, and there is no finish reason that says why.
+		return "length"
 	default:
-		return "stop"
+		return anthropic.FinishReason(reason)
 	}
 }
 
