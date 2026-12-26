@@ -313,8 +313,12 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     const said = page.getByTestId('score-said');
     const saved = page.waitForResponse((response) =>
       response.request().method() === 'POST' && new URL(response.url()).pathname === SCORES);
-    await said.getByRole('button', { name: 'Thumbs down' }).click();
+    await expect(said).toBeFocused();
+    // The tabs above have the same keys: here one is an answer and none leaves.
+    await page.keyboard.press('3');
+    await page.keyboard.press('2');
     expect((await saved).status()).toBeLessThan(300);
+    expect(new URL(page.url()).pathname).toMatch(/\/score-analytics$/);
     await expect(said.getByRole('button', { name: 'Thumbs down' })).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
     await expect(page.getByText('They agree on all 6 traces.')).toBeVisible();

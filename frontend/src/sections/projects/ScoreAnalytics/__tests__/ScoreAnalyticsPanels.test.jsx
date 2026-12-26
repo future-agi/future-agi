@@ -635,7 +635,32 @@ describe("one score", () => {
     fireEvent.keyDown(why, { key: "1" });
     fireEvent.keyDown(document.body, { key: "1", metaKey: true });
     fireEvent.keyDown(document.body, { key: "3" });
+    // One that was held down on the thing before is no answer to this one.
+    fireEvent.keyDown(document.body, { key: "1", repeat: true });
     expect(createScore).not.toHaveBeenCalled();
+  });
+
+  it("keeps the digits from the tabs of the project while one answers", async () => {
+    // As the tabs listen: on the document, and from before.
+    const leave = vi.fn();
+    document.addEventListener("keydown", leave);
+    one(
+      thumbsReport({
+        details: {
+          form: { choices: [], allow_notes: true },
+          reviewers: reviewers(),
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go through the 7" }));
+    await screen.findByTestId("score-said");
+    fireEvent.keyDown(document.body, { key: "3" });
+    fireEvent.keyDown(document.body, { key: "2" });
+    expect(createScore).toHaveBeenCalledTimes(1);
+    expect(leave).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(leave).toHaveBeenCalledTimes(1);
+    document.removeEventListener("keydown", leave);
   });
 
   it("says beside the answers why they were given", async () => {

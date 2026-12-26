@@ -9,6 +9,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { KeyCap } from "src/sections/common/ux/KeyCap";
 import { dsRadius } from "src/theme/ds-tokens";
 import { isSameAnswer, onePressChoices } from "./ownAnswer";
 import { FOCUS_SX } from "./scoreParts";
@@ -39,19 +40,21 @@ export const isTyping = (event) =>
     ),
   );
 
-/** The keys 1 to 9 press the choices, wherever the focus is but in a field. */
+/** The keys 1 to 9 press the choices, wherever the focus is but in a field.
+ * The project's tabs listen for them too: whoever answers does not leave, by
+ * a key that is no choice either. */
 function useChoiceKeys(choices, onAnswer) {
   useEffect(() => {
-    if (!choices) return undefined;
     const onKeyDown = (event) => {
-      if (isTyping(event)) return;
-      const choice = /^[1-9]$/.test(event.key) && choices[event.key - 1];
-      if (!choice) return;
+      if (isTyping(event) || !/^[1-9]$/.test(event.key)) return;
       event.preventDefault();
-      onAnswer(choice);
+      event.stopPropagation();
+      const choice = choices?.[event.key - 1];
+      // One held down is one answer.
+      if (choice && !event.repeat) onAnswer(choice);
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [choices, onAnswer]);
 }
 
@@ -85,18 +88,28 @@ function Choice({ name, digit, isOn, isPressed, icons, disabled, onClick }) {
     >
       {icons ? <Iconify icon={icons[isOn ? 1 : 0]} width={16} /> : name}
       {digit && (
+        // A key to press, and by its frame no count of answers.
         <Box
           component="span"
           aria-hidden
           sx={{
-            fontSize: 10,
-            color: "text.tertiary",
-            fontWeight: 400,
+            display: "inline-flex",
             // The keys are for those who have some.
             "@media (hover: none)": { display: "none" },
           }}
         >
-          {digit}
+          <KeyCap
+            sx={{
+              minWidth: 16,
+              height: 16,
+              px: 0.25,
+              fontSize: 10,
+              lineHeight: 1,
+              color: "text.secondary",
+            }}
+          >
+            {digit}
+          </KeyCap>
         </Box>
       )}
     </ButtonBase>
