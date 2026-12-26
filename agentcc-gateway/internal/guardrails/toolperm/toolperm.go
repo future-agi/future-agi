@@ -137,28 +137,35 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 			}
 		}
 		if g.mode != "audit" && slices.ContainsFunc(offered, func(t models.Tool) bool {
-			return t.Type == models.ToolTypeCustom && t.ContradictsItsType()
+			return t.RepeatsAMember() || slices.ContainsFunc(t.Readings(), func(t models.Tool) bool {
+				return t.Type == models.ToolTypeCustom && t.ContradictsItsType()
+			})
 		}) {
 			return &guardrails.CheckResult{
 				Pass:    false,
 				Score:   1.0,
-				Message: "tool permission cannot tell which tool an entry in tools means: it has two types or two names",
+				Message: "tool permission cannot tell which tool an entry in tools means: it has two types or two names, or a member twice",
 			}
 		}
+		// Each way in which a provider can read an entry: a list of allowed tools has to
+		// allow all of them, and a list of denied ones denies any.
 		for _, tool := range offered {
-			// The capability the provider will forward, not the function name
-			// beside it. An entry naming one capability in its type and another
-			// in its function passed a denylist for the first and was sent
-			// anyway, and a bare {"google_search":{}} names no function at all.
-			ref := toolRef{
-				name:    tool.Capability(),
-				builtin: tool.NamesBuiltinCapability(),
-				custom:  tool.Type == models.ToolTypeCustom,
+			readings := tool.Readings()
+			for _, tool := range readings {
+				// The capability the provider will forward, not the function name
+				// beside it. An entry naming one capability in its type and another
+				// in its function passed a denylist for the first and was sent
+				// anyway, and a bare {"google_search":{}} names no function at all.
+				ref := toolRef{
+					name:    tool.Capability(),
+					builtin: tool.NamesBuiltinCapability(),
+					custom:  tool.Type == models.ToolTypeCustom,
+				}
+				if !tool.IsFunction() {
+					ref.beside, ref.own = tool.Function.Name, tool.Type == "builtin_function" && len(readings) == 1
+				}
+				tools = append(tools, ref)
 			}
-			if !tool.IsFunction() {
-				ref.beside, ref.own = tool.Function.Name, tool.Type == "builtin_function"
-			}
-			tools = append(tools, ref)
 		}
 	}
 

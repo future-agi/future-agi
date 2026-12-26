@@ -1,9 +1,11 @@
 package common
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -48,6 +50,44 @@ func RefuseCustomCalls(provider string, req *models.ChatCompletionRequest) error
 		return ErrNoCustomTools(provider)
 	}
 	return nil
+}
+
+// RefuseCustomChoice refuses a request whose tool_choice needs a custom tool, for a provider
+// that has none: it names one, or it requires a call and only custom tools are offered.
+func RefuseCustomChoice(provider string, req *models.ChatCompletionRequest) error {
+	var choice struct {
+		Type     string `json:"type"`
+		Name     string `json:"name"`
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	if len(req.ToolChoice) == 0 || json.Unmarshal(req.ToolChoice, &choice.Type) != nil && json.Unmarshal(req.ToolChoice, &choice) != nil {
+		return nil // the adapter's to refuse
+	}
+	needs := false
+	switch name := cmp.Or(choice.Function.Name, choice.Name); {
+	case choice.Type == models.ToolTypeCustom:
+		needs = true
+	case choice.Type == "required" || choice.Type == "any":
+		needs = OnlyCustomTools(req.Tools)
+	case name != "":
+		needs = slices.ContainsFunc(req.Tools, func(t models.Tool) bool { _, custom := t.Custom(); return custom && t.OwnName() == name }) &&
+			!slices.ContainsFunc(req.Tools, func(t models.Tool) bool { return t.IsFunction() && t.Function.Name == name })
+	}
+	if needs {
+		return ErrNoCustomTools(provider)
+	}
+	return nil
+}
+
+// EntryName is the name of a provider entry: an organization's own instance of one has the
+// organization's id behind it (providers.orgInstanceID), which no message needs.
+func EntryName(id string) string {
+	if end := strings.LastIndex(id, "_org_"); end > 0 {
+		return id[:end]
+	}
+	return id
 }
 
 // LackedTool is err when it is ErrNoCustomTools, else nil: any other refusal is the

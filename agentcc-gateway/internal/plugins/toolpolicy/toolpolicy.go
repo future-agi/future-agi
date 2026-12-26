@@ -198,58 +198,68 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// Filter tools: global deny → org deny → per-key deny → global allow → org allow → per-key allow.
 	filtered := make([]models.Tool, 0, len(rc.Request.Tools))
 	removedNames := 0 // of tools on servers
+nextTool:
 	for _, tool := range rc.Request.Tools {
-		// An entry that declares a non-function type and a function name asks
-		// for two things at once. Enforcing either one would leave the other
-		// unchecked, so it is refused rather than resolved.
-		if tool.ContradictsItsType() {
-			if tool.Function.Name == "" {
-				return pipeline.ResultError(models.ErrBadRequest(
-					"contradictory_tool", "a custom tool has one name in \"custom\" and another one beside it; it may have only one"))
-			}
+		if tool.RepeatsAMember() {
 			return pipeline.ResultError(models.ErrBadRequest(
-				"contradictory_tool",
-				fmt.Sprintf("tool declares type %q and function %q; a tools entry may name only one capability",
-					tool.Type, tool.Function.Name),
-			))
+				"contradictory_tool", "a tools entry has a member twice; it may name only one tool"))
+		}
+		kept := tool
+		// Each way in which a provider can read the entry has to pass.
+		for _, tool := range tool.Readings() {
+			// An entry that declares a non-function type and a function name asks
+			// for two things at once. Enforcing either one would leave the other
+			// unchecked, so it is refused rather than resolved.
+			if tool.ContradictsItsType() {
+				if tool.Function.Name == "" {
+					return pipeline.ResultError(models.ErrBadRequest(
+						"contradictory_tool", "a custom tool has one name in \"custom\" and another one beside it; it may have only one"))
+				}
+				return pipeline.ResultError(models.ErrBadRequest(
+					"contradictory_tool",
+					fmt.Sprintf("tool declares type %q and function %q; a tools entry may name only one capability",
+						tool.Type, tool.Function.Name),
+				))
+			}
+
+			// The capability the provider will actually forward, and whether alias
+			// equivalence applies to it. Reading Function.Name here instead let a
+			// policy approve one capability while the provider sent another.
+			ref := toolRef{name: tool.Capability(), builtin: tool.NamesBuiltinCapability()}
+			entry, named, readable := toolview.ReadChatTool(ctx, tool)
+			if readable {
+				ref = toolRef{name: entry.Name, builtin: entry.Group == "mcp", group: entry.Group}
+			}
+			reason, denied := p.denyReason(ref, effective)
+			if !denied && named {
+				// A list of denied tools can name it, or a tool on the server, which the
+				// provider calls on its own.
+				if err := nativeContextError(ctx, rc); err != nil {
+					return pipeline.ResultError(err)
+				}
+				if !readable && p.namedDenied(effective, "") {
+					return pipeline.ResultError(models.ErrBadRequest("invalid_tools", fmt.Sprintf(
+						"the name of the tool of type %q cannot be read, so the tool policy cannot be applied", tool.Type)))
+				}
+				raw, offers := entry.Without(ctx, func(name string) bool { return p.namedDenied(effective, name) })
+				if offers > 0 && raw != nil && effectiveAction != "reject" {
+					tool.Raw = raw
+					kept = tool
+					removedNames += offers
+				} else if offers > 0 {
+					reason, denied = "a tool of "+strconv.Quote(entry.Name)+" is not allowed by policy", true
+				}
+			}
+			if denied {
+				if effectiveAction == "reject" {
+					return pipeline.ResultError(models.ErrForbidden(reason))
+				}
+				removedNames += entry.Names()
+				continue nextTool // strip
+			}
 		}
 
-		// The capability the provider will actually forward, and whether alias
-		// equivalence applies to it. Reading Function.Name here instead let a
-		// policy approve one capability while the provider sent another.
-		ref := toolRef{name: tool.Capability(), builtin: tool.NamesBuiltinCapability()}
-		entry, named, readable := toolview.ReadChatTool(ctx, tool)
-		if readable {
-			ref = toolRef{name: entry.Name, builtin: entry.Group == "mcp", group: entry.Group}
-		}
-		reason, denied := p.denyReason(ref, effective)
-		if !denied && named {
-			// A list of denied tools can name it, or a tool on the server, which the
-			// provider calls on its own.
-			if err := nativeContextError(ctx, rc); err != nil {
-				return pipeline.ResultError(err)
-			}
-			if !readable && p.namedDenied(effective, "") {
-				return pipeline.ResultError(models.ErrBadRequest("invalid_tools", fmt.Sprintf(
-					"the name of the tool of type %q cannot be read, so the tool policy cannot be applied", tool.Type)))
-			}
-			raw, offers := entry.Without(ctx, func(name string) bool { return p.namedDenied(effective, name) })
-			if offers > 0 && raw != nil && effectiveAction != "reject" {
-				tool.Raw = raw
-				removedNames += offers
-			} else if offers > 0 {
-				reason, denied = "a tool of "+strconv.Quote(entry.Name)+" is not allowed by policy", true
-			}
-		}
-		if denied {
-			if effectiveAction == "reject" {
-				return pipeline.ResultError(models.ErrForbidden(reason))
-			}
-			removedNames += entry.Names()
-			continue // strip
-		}
-
-		filtered = append(filtered, tool)
+		filtered = append(filtered, kept)
 	}
 
 	removedCount := len(rc.Request.Tools) - len(filtered)

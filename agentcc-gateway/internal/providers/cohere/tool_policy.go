@@ -36,8 +36,8 @@ var toolPolicySupport = common.ToolPolicySupport{
 	NoCustomTools:  true,
 }
 
-// LackedTool is the refusal of a request whose choice allows custom tools only, which
-// Cohere does not have.
+// LackedTool is the refusal of a request whose choice needs a custom tool, which Cohere
+// does not have.
 func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
 	_, err := prepareToolPolicy(req)
 	return common.LackedTool(err)
@@ -49,6 +49,9 @@ func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
 // the functions the model may call. Any shape that
 // cannot be honoured is refused with a 400 before any upstream work.
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := common.RefuseCustomChoice("cohere", req); err != nil {
+		return nil, err
+	}
 	for _, t := range req.Tools {
 		if t.Type == "function" && strings.TrimSpace(t.Function.Name) == "" {
 			return nil, models.ErrToolRefusal("invalid_tool_policy", msgToolFunctionUnnamed)

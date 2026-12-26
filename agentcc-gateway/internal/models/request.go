@@ -710,7 +710,9 @@ func (t *Tool) UnmarshalJSON(data []byte) error {
 	// its own bytes an entry like that reaches the provider as an empty
 	// function and is dropped.
 	if (t.Type != "" && t.Type != "function") || t.Function.Name == "" {
-		t.Raw = append(json.RawMessage(nil), data...)
+		// The provider gets these bytes, so they say what the entry is.
+		read := readTool(append(json.RawMessage(nil), data...))
+		t.Type, t.Function, t.Raw = read.Type, read.Function, read.Raw
 	}
 	return nil
 }

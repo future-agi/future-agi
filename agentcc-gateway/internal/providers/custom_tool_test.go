@@ -55,6 +55,9 @@ func TestCustomToolsAreSentLeftOutOrRefused(t *testing.T) {
 			"a call in the history":        {history, tool, ""},
 			"a call, and only a function":  {history, function, ""},
 			"only the function is allowed": {"", tool + "," + function, `,"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"lookup"}}]}}`},
+			"a tool is required":           {"", tool, `,"tool_choice":"required"`},
+			"the choice names the tool":    {"", function + "," + tool, `,"tool_choice":{"type":"custom","custom":{"name":"run_code"}}`},
+			"it names it as Anthropic":     {"", tool + "," + function, `,"tool_choice":{"type":"tool","name":"run_code"}`},
 			"only the tool is allowed":     {"", function + "," + tool, `,"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"custom","custom":{"name":"run_code"}}]}}`},
 		} {
 			for _, stream := range []bool{false, true} {
@@ -120,8 +123,13 @@ func TestCustomToolsAreSentLeftOutOrRefused(t *testing.T) {
 						}
 						return
 					}
+					if lacks, ok := provider.(interface {
+						LackedTool(*models.ChatCompletionRequest) error
+					}); ok && (lacks.LackedTool(req) != nil) != (way == "refused") {
+						t.Errorf("a chain hears %v", lacks.LackedTool(req))
+					}
 					if way == "sent" {
-						if request.choice != "" { // these two get only what is allowed
+						if strings.Contains(request.choice, "allowed_tools") { // these two get only what is allowed
 							request.tools = tool
 						}
 						if err != nil || len(sent) != 1 || !strings.Contains(sent[0], `"tools":[`+request.tools+`]`) || request.messages != "" && !strings.Contains(sent[0], call) {

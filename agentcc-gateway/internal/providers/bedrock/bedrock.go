@@ -2,6 +2,7 @@ package bedrock
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -106,14 +107,14 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
 // LackedTool is the refusal of a request for its custom tools, which Bedrock does not have:
-// a call of one in the history, or a choice that allows only them.
+// a call of one in the history, or a choice that needs one.
 func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
 	_, err := prepareToolPolicy(req)
 	return common.LackedTool(err)
 }
 
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
-	if err := common.RefuseCustomCalls("bedrock", req); err != nil {
+	if err := cmp.Or(common.RefuseCustomCalls("bedrock", req), common.RefuseCustomChoice("bedrock", req)); err != nil {
 		return nil, err
 	}
 	normalized, err := normalizeToolChoice(req)

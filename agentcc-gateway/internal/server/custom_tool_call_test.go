@@ -293,7 +293,7 @@ func TestAProviderWithoutCustomToolsEndsNoChain(t *testing.T) {
 	)
 	for name, tc := range map[string]struct {
 		chain       []string
-		history     string
+		history     string // or the choice, behind the tools
 		status      int
 		says        string
 		down, serve int // calls of the model that is down, and of the one that serves
@@ -307,6 +307,9 @@ func TestAProviderWithoutCustomToolsEndsNoChain(t *testing.T) {
 		"neither has them":                        {[]string{"claude", "gemini"}, "", http.StatusBadRequest, "claude has no custom tools", 0, 0},
 		"a call in the history, for Gemini":       {[]string{"down", "gemini", "serves"}, call, http.StatusOK, "ok", 1, 1},
 		"two without them, and another is left":   {[]string{"gemini", "claude", "serves"}, call, http.StatusOK, "ok", 0, 1},
+		"a tool is required":                      {[]string{"cohere", "gemini", "claude", "serves"}, `,"tool_choice":"required"`, http.StatusOK, "ok", 0, 1},
+		"the choice names the tool":               {[]string{"cohere", "serves"}, `,"tool_choice":{"type":"custom","custom":{"name":"run_code"}}`, http.StatusOK, "ok", 0, 1},
+		"a tool is required, and it is alone":     {[]string{"cohere"}, `,"tool_choice":"required"`, http.StatusBadRequest, "cohere has no custom tools", 0, 0},
 	} {
 		for _, stream := range []bool{false, true} {
 			for _, targets := range []bool{false, true} { // the chain is of targets of one model
@@ -345,6 +348,7 @@ func TestAProviderWithoutCustomToolsEndsNoChain(t *testing.T) {
 						"serves": {BaseURL: serves, APIFormat: "openai"},
 						"claude": {BaseURL: without, APIFormat: "anthropic"},
 						"gemini": {BaseURL: without, APIFormat: "gemini"},
+						"cohere": {BaseURL: without, APIFormat: "cohere"},
 					}
 					cfg.Providers = map[string]config.ProviderConfig{}
 					if !strings.Contains(name, "no failover") {
@@ -369,9 +373,13 @@ func TestAProviderWithoutCustomToolsEndsNoChain(t *testing.T) {
 						model = chain[0]
 						cfg.Routing.ModelFallbacks = map[string][]string{model: chain[1:]}
 					}
+					history, choice := tc.history, ""
+					if strings.HasPrefix(history, ",") {
+						history, choice = "", tc.history
+					}
 					_, gateway := adaptiveServer(t, cfg)
 					resp, err := gateway.Client().Post(gateway.URL+"/v1/chat/completions", "application/json",
-						strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[%s{"role":"user","content":"go"}]%s}`, model, stream, tc.history, tool)))
+						strings.NewReader(fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[%s{"role":"user","content":"go"}]%s%s}`, model, stream, history, tool, choice)))
 					if err != nil {
 						t.Fatal(err)
 					}

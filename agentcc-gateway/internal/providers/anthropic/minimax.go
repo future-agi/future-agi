@@ -16,7 +16,7 @@ func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
 	if p.minimax || common.VendorAt(p.baseURL, "minimax", "api.minimax.io", "api.minimaxi.com", "api.minimax.chat") != "" {
 		return nil
 	}
-	return common.RefuseCustomTools(p.id, req)
+	return common.RefuseCustomTools(common.EntryName(p.id), req)
 }
 
 // translateRequest preserves MiniMax's thinking options and client-side history

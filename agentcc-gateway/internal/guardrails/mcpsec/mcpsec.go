@@ -143,7 +143,18 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 			violations = append(violations, "the functions this request offers cannot be read: each needs a name")
 		}
 		for _, tool := range offered {
-			for _, name := range slices.Compact([]string{tool.OwnName(), tool.Function.Name}) {
+			if len(g.blockedTools) > 0 && tool.RepeatsAMember() {
+				violations = append(violations, "a tool that this request offers cannot be read: it has a member twice")
+			}
+			var names []string
+			for _, read := range tool.Readings() {
+				for _, name := range []string{read.OwnName(), read.Function.Name} {
+					if !slices.Contains(names, name) {
+						names = append(names, name)
+					}
+				}
+			}
+			for _, name := range names {
 				if g.isBlockedTool(name) {
 					violations = append(violations, fmt.Sprintf("blocked tool: %s", name))
 				}

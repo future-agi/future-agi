@@ -146,7 +146,7 @@ func TestMiniMaxGetsACustomTool(t *testing.T) {
 			cfg.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return new(net.Dialer).DialContext(ctx, network, upstream.Listener.Addr().String())
 			}
-			provider, err := New("my-entry", cfg)
+			provider, err := New("my-entry_org_7", cfg) // an organization's own instance
 			if err != nil {
 				t.Fatal(err)
 			}

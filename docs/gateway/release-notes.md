@@ -4319,7 +4319,7 @@ and the limits of keys that make such calls; they are used up faster than before
   Two providers of one model without a failover are no chain: the one whose turn it is
   answers.
 - `/v1/messages` has no custom tools of this form. When a model calls one there all the
-  same, the answer is a 502 that says so.
+  same, the answer is a 502 that says so, and a stream ends with an error event.
 
 Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustomTools`,
 `TestAnswerCheck_ACustomCallIsRead`, `TestCustomToolsAreSentLeftOutOrRefused`,
@@ -4329,12 +4329,13 @@ Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustom
 `TestAProviderWithoutCustomToolsEndsNoChain`,
 `TestClaudeGetsTheFunctionThatIsAllowedBesideACustomTool`,
 `TestATargetWithoutCustomToolsIsNoAttempt`, `TestMiniMaxGetsACustomTool`,
-`TestAMessagesClientGetsNoCustomCall`.
+`TestAMessagesClientGetsNoCustomCall`, `TestAListHoldsForEachFormOfAnEntry`.
 
 **Who notices:** callers with custom tools; and owners of a tool permission: a list that
 forbids a custom tool by its name now holds, and a list that allows only some tools can
 name one. Before, such a list let custom tools through only with the entry `custom`, which
-still means all of them. **What to do:** nothing.
+still means all of them. An entry of type `builtin_function` goes by the name of its function
+in such a list too. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 
