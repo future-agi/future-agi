@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 pytest.importorskip("ee.agenthub.insights")
@@ -19,6 +21,7 @@ from ee.agenthub.insights import agent, billing, llm, pipeline  # noqa: E402
 from ee.usage.schemas.events import CheckResult  # noqa: E402
 from simulate.models.test_execution import CallExecution  # noqa: E402
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit  # noqa: E402
+from tracer.services.run_insights import PREVIEW_CANDIDATES  # noqa: E402
 from tracer.tests.run_insight_support import (  # noqa: E402, F401
     chat_call,
     execution,
@@ -215,6 +218,102 @@ class TestBuiltInEngine:
         assert preview.status_code == status.HTTP_200_OK, preview.content
         assert len(preview.json()["result"]["units"]) == 2
         assert agent_is_set == []
+
+    def test_a_preview_without_call_ids_skips_calls_with_no_transcript(
+        self, auth_client, execution, agent_is_set, provider
+    ):
+        empty = [
+            chat_call(execution, status=CallExecution.CallStatus.FAILED)
+            for _ in range(3)
+        ]
+        themed = themed_calls(execution, order=3)
+        base = timezone.now()
+        for idx, call in enumerate(empty + themed):
+            CallExecution.objects.filter(id=call.id).update(
+                created_at=base + timedelta(seconds=idx)
+            )
+        preview = auth_client.post(
+            at(execution, "preview/"),
+            {"config": SPEC},
+            format="json",
+        )
+        assert preview.status_code == status.HTTP_200_OK, preview.content
+        units = preview.json()["result"]["units"]
+        assert [u["unit_id"] for u in units] == ids_of(themed)
+        assert agent_is_set == []
+
+    def test_a_preview_candidate_scan_stops_at_three_and_respects_cap(
+        self,
+        auth_client,
+        execution,
+        agent_is_set,
+        provider,
+        organization,
+        workspace,
+        user,
+        monkeypatch,
+    ):
+        from simulate.services import call_evidence
+
+        real_read = call_evidence.read_call_evidence
+        seen: list[tuple[str, int | None]] = []
+
+        def recording_read(call, kinds, **kwargs):
+            shared = kwargs.get("shared")
+            seen.append((str(call.id), id(shared) if shared is not None else None))
+            return real_read(call, kinds, **kwargs)
+
+        monkeypatch.setattr(call_evidence, "read_call_evidence", recording_read)
+
+        # Case A: PREVIEW_CANDIDATES empty calls before one themed call.
+        empty = [
+            chat_call(execution, status=CallExecution.CallStatus.FAILED)
+            for _ in range(PREVIEW_CANDIDATES)
+        ]
+        after_cap = themed_calls(execution, order=1)
+        base = timezone.now()
+        for idx, call in enumerate(empty + after_cap):
+            CallExecution.objects.filter(id=call.id).update(
+                created_at=base + timedelta(seconds=idx)
+            )
+        capped = auth_client.post(
+            at(execution, "preview/"),
+            {"config": SPEC},
+            format="json",
+        )
+        assert capped.status_code == status.HTTP_200_OK, capped.content
+        assert capped.json()["result"]["units"] == []
+        assert [cid for cid, _ in seen] == ids_of(empty)
+        assert len({sid for _, sid in seen}) == 1
+
+        # Case B: two empty calls, four themed calls, then trailing empty calls.
+        seen.clear()
+        other = make_execution(organization, workspace, user, name="Stop")
+        lead_empty = [
+            chat_call(other, status=CallExecution.CallStatus.FAILED) for _ in range(2)
+        ]
+        themed = themed_calls(other, order=4)
+        tail_empty = [
+            chat_call(other, status=CallExecution.CallStatus.FAILED) for _ in range(2)
+        ]
+        for idx, call in enumerate(lead_empty + themed + tail_empty):
+            CallExecution.objects.filter(id=call.id).update(
+                created_at=base + timedelta(seconds=idx)
+            )
+        stopped = auth_client.post(
+            at(other, "preview/"),
+            {"config": SPEC},
+            format="json",
+        )
+        assert stopped.status_code == status.HTTP_200_OK, stopped.content
+        units = stopped.json()["result"]["units"]
+        assert [u["unit_id"] for u in units] == ids_of(themed[:3])
+        scanned_ids = [cid for cid, _ in seen]
+        assert str(themed[3].id) not in scanned_ids
+        assert all(str(c.id) not in scanned_ids for c in tail_empty)
+        # First 5 reads are preview_call_ids (2 empty + 3 themed) sharing one memo.
+        assert scanned_ids[:5] == ids_of(lead_empty + themed[:3])
+        assert len({sid for _, sid in seen[:5]}) == 1
 
     def test_a_call_that_cannot_be_read_is_counted_apart_from_one_with_no_transcript(
         self, auth_client, execution, provider, monkeypatch
