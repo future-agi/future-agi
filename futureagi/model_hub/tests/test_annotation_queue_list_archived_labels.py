@@ -76,7 +76,12 @@ def test_queue_list_omits_archived_labels_and_allows_duplicate():
         format="json",
     )
     assert create_resp.status_code == status.HTTP_201_CREATED
-    source_id = create_resp.data["result"]["id"]
+    created_body = (
+        create_resp.data["result"]
+        if isinstance(create_resp.data, dict) and "result" in create_resp.data
+        else create_resp.data
+    )
+    source_id = created_body["id"]
 
     archive_resp = client.delete(f"{LABELS_URL}{archived_label.id}/")
     assert archive_resp.status_code in (
@@ -86,9 +91,14 @@ def test_queue_list_omits_archived_labels_and_allows_duplicate():
 
     list_resp = client.get(f"{QUEUES_URL}?include_counts=true")
     assert list_resp.status_code == status.HTTP_200_OK
-    rows = list_resp.data["result"]
-    if isinstance(rows, dict):
-        rows = rows.get("data") or rows.get("results") or []
+    list_body = list_resp.data
+    if isinstance(list_body, dict) and "result" in list_body:
+        list_body = list_body["result"]
+    rows = (
+        list_body.get("results") or list_body.get("data") or []
+        if isinstance(list_body, dict)
+        else list_body
+    )
     source_row = next(row for row in rows if str(row["id"]) == str(source_id))
     returned_label_ids = [str(lbl["label_id"]) for lbl in source_row["labels"]]
     assert returned_label_ids == [str(live_label.id)]
@@ -103,5 +113,10 @@ def test_queue_list_omits_archived_labels_and_allows_duplicate():
         format="json",
     )
     assert dup_resp.status_code == status.HTTP_201_CREATED
-    dup_labels = [str(lbl["label_id"]) for lbl in dup_resp.data["result"]["labels"]]
+    dup_body = (
+        dup_resp.data["result"]
+        if isinstance(dup_resp.data, dict) and "result" in dup_resp.data
+        else dup_resp.data
+    )
+    dup_labels = [str(lbl["label_id"]) for lbl in dup_body["labels"]]
     assert dup_labels == [str(live_label.id)]
