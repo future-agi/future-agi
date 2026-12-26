@@ -345,7 +345,15 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 			}
 		}
 	}
+	c.listsRead()
 	return nil
+}
+
+// listsRead tells whoever keeps a copy of the lists (SetOnListsRead).
+func (c *Client) listsRead() {
+	if fn := c.onListsRead.Load(); fn != nil {
+		(*fn)()
+	}
 }
 
 // transportErr is why t stopped on its own, for a transport that can tell.
@@ -1129,6 +1137,7 @@ func (c *Client) relistTools(ctx context.Context, t Transport) {
 	if err := c.discoverTools(ctx, t); err != nil {
 		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
+	c.listsRead()
 }
 
 // --- Lists ---------------------------------------------------------------------
@@ -1181,6 +1190,7 @@ func (c *Client) refreshLists(ctx context.Context, t Transport) {
 	if err := c.discoverPrompts(ctx, t); err != nil {
 		slog.Debug("prompt discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
+	c.listsRead()
 }
 
 // discoverTools lists every tool page and caches the list; a list that
@@ -1264,14 +1274,13 @@ func (c *Client) refreshLoop(ctx context.Context, t Transport) {
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		c.refreshLists(rctx, t)
 		cancel()
-		if fn := c.onListsRead.Load(); fn != nil {
-			(*fn)()
-		}
 	}
 }
 
 // SetOnListsRead sets a callback for each time that the lists were read again, whether
-// they changed or not. A pool takes them over then, and needs no clock of its own.
+// they changed or not: after the interval, on request, with a new connection, and when a
+// fault is over. A pool takes them over then, and needs no clock of its own. It is called
+// while no other reading goes on, so it only takes note.
 func (c *Client) SetOnListsRead(fn func()) { c.onListsRead.Store(&fn) }
 
 // SetToolsCacheTTL makes d the time between two readings of the lists, from now on. 0 is

@@ -1114,6 +1114,30 @@ func TestANewIntervalAndEachReadingAreTold(t *testing.T) {
 	}
 }
 
+// A connection can be renewed more often than the interval is long, and the lists that
+// come with a new one, or when a fault is over, are readings too.
+func TestTheListsOfANewConnectionAreTold(t *testing.T) {
+	f := newFakeUpstream(t, "/mcp", nil)
+	c := connectFake(t, f, ClientConfig{ToolsCacheTTL: time.Hour})
+	var read atomic.Int32
+	c.SetOnListsRead(func() { read.Add(1) })
+	for want := int32(1); want <= 3; want++ {
+		renewed, err := c.dial(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		c.install(renewed)
+		c.mu.Unlock()
+		if got := read.Load(); got != want {
+			t.Fatalf("told %d times after %d new connections", got, want)
+		}
+	}
+	if c.relistTools(t.Context(), c.currentTransport()); read.Load() != 4 {
+		t.Errorf("told %d times, want once more after a fault", read.Load())
+	}
+}
+
 // TestPerCallAuthOverride: CallOptions.Auth replaces the server's configured
 // credential for that call only; the next call is sent with the configured
 // one again.
