@@ -84,6 +84,7 @@ def _cloud_invoice_loop(monkeypatch, do_work):
             # Billing V2 reads this before it invoices (no Stripe subscription
             # here, so no V2 meter close either).
             is_marketplace_billed=False,
+            stripe_subscription_id=None,
         )
         for org_id in ORG_IDS
     )
@@ -105,6 +106,8 @@ def _cloud_invoice_loop(monkeypatch, do_work):
     invoices.values_list.return_value = []
     monkeypatch.setattr(Invoice.objects, "filter", Mock(return_value=invoices))
 
+    # The month has just ended, whenever this test runs.
+    monkeypatch.setattr(module, "_days_since_month", lambda *_month: 1)
     engine_call = inspect.signature(BillingEngine.generate_invoice)
 
     def calculate(*args, **kwargs):
