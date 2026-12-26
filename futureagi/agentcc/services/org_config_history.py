@@ -1,8 +1,9 @@
-"""Who saved a version of the gateway settings, and who put one back into use.
+"""Who saved a version of the gateway settings, and who changed one afterwards.
 
 Every save is a version of its own and holds its person and its time. Going back
-to an older version only moves ``is_active``: that is kept as an audit entry, and
-the history reads the last one of each version from there.
+to an older version only moves ``is_active``, and a guardrail policy changes the
+version in use without a new one: both are kept as audit entries, and the history
+reads the last one of each version from there.
 """
 
 from collections.abc import Sequence
@@ -39,13 +40,31 @@ def record_activation(
     )
 
 
+def record_guardrail_change(
+    organization: Organization, user: User, config: AgentccOrgConfig
+) -> None:
+    """Note that ``user`` changed the checks of ``config``, the version in use,
+    through a guardrail policy. Belongs in its transaction, as record_activation.
+    """
+    AuditLog.objects.create(
+        organization=organization,
+        actor=user,
+        action=AuditAction.GATEWAY_SETTINGS_GUARDRAILS_CHANGED,
+        scope=AuditScope.ORGANIZATION,
+        target_id=config.id,
+        changes={},
+        metadata={"config_version": config.version},
+    )
+
+
 def with_history(
     versions: Sequence[AgentccOrgConfig], *, with_names: bool
 ) -> Sequence[AgentccOrgConfig]:
-    """``versions`` with the two fields OrgConfigVersionSerializer adds.
+    """``versions`` with the three fields OrgConfigVersionSerializer adds.
 
     ``last_activation`` is None for a version that was never put back into use
-    since these entries are kept. People are named only ``with_names``: for those
+    since these entries are kept, and so is ``last_guardrail_change`` for one that
+    no guardrail policy changed. People are named only ``with_names``: for those
     who may read the member list. A person without a name is given by email.
     """
 
@@ -57,15 +76,18 @@ def with_history(
     entries = (
         AuditLog.objects.filter(
             organization_id__in={version.organization_id for version in versions},
-            action=AuditAction.GATEWAY_SETTINGS_ACTIVATED,
+            action__in=(
+                AuditAction.GATEWAY_SETTINGS_ACTIVATED,
+                AuditAction.GATEWAY_SETTINGS_GUARDRAILS_CHANGED,
+            ),
             target_id__in=[version.id for version in versions],
         )
         .select_related("actor")
-        .order_by("target_id", "-created_at")
-        .distinct("target_id")
+        .order_by("target_id", "action", "-created_at")
+        .distinct("target_id", "action")
     )
     last = {
-        entry.target_id: {
+        (entry.target_id, entry.action): {
             "at": entry.created_at,
             "by": person(entry.actor),
             "from_version": (entry.changes.get("version") or {}).get("old"),
@@ -73,8 +95,13 @@ def with_history(
         for entry in entries
     }
     for version in versions:
-        # Any: the two are fields of the serializer, not of the model.
+        # Any: the three are fields of the serializer, not of the model.
         row: Any = version
         row.created_by_name = person(version.created_by)
-        row.last_activation = last.get(version.id)
+        row.last_activation = last.get(
+            (version.id, AuditAction.GATEWAY_SETTINGS_ACTIVATED)
+        )
+        row.last_guardrail_change = last.get(
+            (version.id, AuditAction.GATEWAY_SETTINGS_GUARDRAILS_CHANGED)
+        )
     return versions

@@ -511,6 +511,14 @@ type PassThroughRequest interface {
 	ApplyChecks() error
 }
 
+// SentFields is what only a check that rewrites requests reads of a request that
+// is passed through, beside its chat shape: it records what it finds there.
+type SentFields struct {
+	ResponseSchemas []json.RawMessage // each as chat's json_schema: name, description, schema
+	Stop            json.RawMessage   // the stop sequences
+	Others          []json.RawMessage // any JSON
+}
+
 // NoChatAnswer is a PassThroughRequest of an API whose answer is not model
 // text the checks on the answer read (embeddings, images, speech, rerank,
 // search, a transcription, OCR, embedContent, a decision, and the token count
@@ -903,6 +911,20 @@ func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Lock()
 	rc.Timings[name] = d
 	rc.mu.Unlock()
+}
+
+// SetOutputLimits puts the output limits that the gateway sends for the caller
+// into rc.Request. A guardrail policy that has checked the request keeps its
+// decision (InspectionState.Amend).
+func (rc *RequestContext) SetOutputLimits(maxTokens, maxCompletionTokens *int) {
+	same := func(a, b *int) bool { return a == b || a != nil && b != nil && *a == *b }
+	req := rc.Request
+	if req == nil || same(req.MaxTokens, maxTokens) && same(req.MaxCompletionTokens, maxCompletionTokens) {
+		return
+	}
+	rc.Inspection.Amend(InspectionInput, func() {
+		req.MaxTokens, req.MaxCompletionTokens = maxTokens, maxCompletionTokens
+	})
 }
 
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.

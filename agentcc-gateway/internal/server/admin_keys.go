@@ -498,8 +498,28 @@ func syncVersion(r *http.Request) (int64, bool) {
 	return v, true
 }
 
+// updatedExpiry reads the key's expiry from an update's expires_at query parameter, for
+// the reason that syncVersion gives: an RFC 3339 time, or empty for none. nil without
+// the parameter. A time that has passed is taken: the key has expired.
+func updatedExpiry(r *http.Request) (*auth.KeyExpiry, *models.APIError) {
+	values, ok := r.URL.Query()["expires_at"]
+	if !ok {
+		return nil, nil
+	}
+	if len(values) == 1 && values[0] == "" {
+		return &auth.KeyExpiry{}, nil
+	}
+	at, err := time.Parse(time.RFC3339, values[0])
+	if err != nil || len(values) != 1 {
+		return nil, models.ErrBadRequest("invalid_expires_at",
+			"expires_at must be an RFC 3339 timestamp, such as 2030-01-02T15:04:05Z, or empty")
+	}
+	at = at.UTC()
+	return &auth.KeyExpiry{At: &at}, nil
+}
+
 // UpdateKey handles PUT /-/keys/{key_id}, with sync_version, the control
-// plane's version of the key, as an optional query parameter. A versioned
+// plane's version of the key, and expires_at as optional query parameters. A versioned
 // update applies only when it is newer than the version this gateway holds
 // for the key, and answers with the key as kept either way (see
 // auth.KeyStore.UpdateVersioned).
@@ -551,7 +571,12 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 			allowedIPsUpdate = validatedAllowedIPs
 		}
 	}
-	key, err := h.keyStore.UpdateVersionedWithAllowedIPs(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, allowedIPsUpdate, mode)
+	expiry, apiErr := updatedExpiry(r)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
+	key, err := h.keyStore.UpdateVersionedWithExpiry(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, allowedIPsUpdate, expiry, mode)
 	var reserved *auth.ReservedMetadataError
 	switch {
 	case errors.As(err, &reserved):

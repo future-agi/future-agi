@@ -1,7 +1,6 @@
 package requestview
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -88,7 +87,7 @@ func (p *CompletionPrompt) ApplyChecks() error {
 	}
 	var suffix *string
 	if p.messages == 2 {
-		if content := p.chat.Messages[1].Content; !bytes.Equal(content, p.suffix) {
+		if content := p.chat.Messages[1].Content; !sameContent(content, p.suffix) {
 			rewritten, ok := contentText(content)
 			if !ok {
 				return errors.New("a check rewrote the suffix into content that is not text")
@@ -110,7 +109,7 @@ func (p *CompletionPrompt) ApplyChecks() error {
 // prompt (ApplyChecks).
 func (p *CompletionPrompt) applyPrompt() error {
 	content := p.chat.Messages[0].Content
-	if bytes.Equal(content, p.read) {
+	if sameContent(content, p.read) {
 		return nil
 	}
 	rewritten, ok := contentText(content)

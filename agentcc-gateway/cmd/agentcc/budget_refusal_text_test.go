@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
+	"github.com/futureagi/agentcc-gateway/internal/billing/mediabound"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -72,7 +75,12 @@ func TestBudgetRefusalsOnTheEstimateSayWhy(t *testing.T) {
 			t.Fatalf("%s: estimate %+v against a limit of $%g", tc.name, e, tc.limit)
 		}
 		usd, limit := fmt.Sprintf("$%.2f", e.USD), fmt.Sprintf("$%.2f", tc.limit)
-		exactly, exactLimit := fmt.Sprintf("$%.6f", e.USD), fmt.Sprintf("$%.6f", tc.limit)
+		// The limit of a call and of a run counts the most that the call can cost.
+		sent, facts := call(), ownKeyFacts(nil, "", "")
+		priced := cost.AdmissionPrice(sent, models.AttemptPrimary, "openrouter", tc.model)
+		most, _, _ := admission.SureBound(sent.Request, admission.Hop{Cards: []models.PriceCard{priced.Card}, Tiered: priced.Tiered,
+			Row: mediabound.ModelRow{ID: facts.ID, ContextLength: facts.Context}, Context: facts.Context})
+		exactly, exactLimit := fmt.Sprintf("$%.6f", billing.MicrosToUSD(most(1000))), fmt.Sprintf("$%.6f", tc.limit)
 		advice, budgetAdvice := "Choose a cheaper model or raise the cap.", "Raise the budget or choose a cheaper model."
 		if tc.lowerTokens {
 			advice, budgetAdvice = "Lower max_tokens, choose a cheaper model or raise the cap.", "Raise the budget, lower max_tokens or choose a cheaper model."
@@ -123,7 +131,9 @@ func TestBudgetRefusalsOnTheEstimateSayWhy(t *testing.T) {
 				}
 				rc := call()
 				rc.Agent.RunID, rc.Agent.BudgetUSD = strings.ReplaceAll(tc.name, " ", "-"), &tc.limit
-				return run(d.plugins[len(d.plugins)-1].(*agentbudget.Plugin), rc)
+				rerun := d.plugins[len(d.plugins)-1].(*agentbudget.Plugin)
+				rerun.UseModelFacts(ownKeyFacts)
+				return run(rerun, rc)
 			}, 402, "agent_budget_exhausted", "",
 				"The run budget for " + strings.ReplaceAll(tc.name, " ", "-") + " has " + exactLimit + " left, which does not cover this call's worst-case cost (" + exactly + "). " +
 					"Raise the run's budget or start a new run." + tc.reason},

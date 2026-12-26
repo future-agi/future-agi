@@ -32,7 +32,9 @@ async function refuseRestore(error) {
     api,
   });
   fireEvent.click(await screen.findByTestId("snapshot-restore"));
-  fireEvent.click(screen.getByTestId("restore-confirm"));
+  const confirm = await screen.findByTestId("restore-confirm");
+  await waitFor(() => expect(confirm).not.toBeDisabled());
+  fireEvent.click(confirm);
   const message = await screen.findByTestId("restore-error");
   await waitFor(() => expect(api.restore).toHaveBeenCalledTimes(1));
   expect(api.restore).toHaveBeenCalledWith(

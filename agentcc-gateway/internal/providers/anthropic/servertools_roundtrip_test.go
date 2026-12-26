@@ -73,7 +73,7 @@ func TestEncryptedContentRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body, status, err := p.CreateAnthropicMessage(context.Background(), []byte(searchTurn), nil)
+	body, status, _, err := p.CreateAnthropicMessage(context.Background(), []byte(searchTurn), nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("CreateAnthropicMessage = %d, %v", status, err)
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -30,7 +31,94 @@ import (
 // A body read only in part (a value nested more than MaxDepth deep) takes
 // no rewrite: the plugin refuses such a request under a check that rewrites
 // it before any check runs, and a rewrite of part of it is refused here.
+//
+// The descriptions of tools and of their parameters that a check rewrote are
+// written after that, on their own. When they cannot be, the request is not
+// refused: the body holds what the messages' rewrite left, and
+// UnwrittenDescriptions names the tools.
 func (v *View) ApplyChecks() error {
+	if err := v.applyMessages(); err != nil {
+		return err
+	}
+	v.applyDescriptions()
+	return nil
+}
+
+// UnwrittenDescriptions is the places, in ChatRequest's tools, of the tools
+// whose rewritten descriptions the last ApplyChecks could not write into the
+// body, which then holds them as they were.
+func (v *View) UnwrittenDescriptions() []int { return v.unwritten }
+
+// WrittenDescriptions is the description and the parameters of each tool that
+// ApplyChecks changed in the body, as the client sent them and as they are now.
+func (v *View) WrittenDescriptions() (before, after []models.ToolFunction) {
+	if v.chat == nil {
+		return nil, nil
+	}
+	for _, site := range v.chat.tools {
+		now := models.ToolFunction{Description: site.description, Parameters: site.parameters}
+		if site.first.Description != now.Description || !bytes.Equal(site.first.Parameters, now.Parameters) {
+			before, after = append(before, site.first), append(after, now)
+		}
+	}
+	return before, after
+}
+
+// applyDescriptions writes the rewritten descriptions into the body, all of
+// them or none. What it cannot write it takes back in the chat request, which
+// then says what is sent.
+func (v *View) applyDescriptions() {
+	v.unwritten = nil
+	c := v.chat
+	if c == nil || len(c.req.Tools) != len(c.tools) {
+		return
+	}
+	var edits []edit
+	var rewritten []int
+	for i, site := range c.tools {
+		fn, before := c.req.Tools[i].Function, len(edits)
+		if fn.Description != site.description {
+			edits = append(edits, edit{at: site.at.to("description"), value: fn.Description})
+		}
+		if !bytes.Equal(fn.Parameters, site.parameters) {
+			edits = append(edits, edit{at: site.at.to(site.schema), value: string(fn.Parameters), json: true})
+		}
+		if len(edits) > before {
+			rewritten = append(rewritten, i)
+		}
+	}
+	if len(edits) == 0 {
+		return
+	}
+	if body, err := applyEdits(v.body, edits); err == nil {
+		if again, why := v.readBody(context.Background(), body); again != nil && why == "" && sameRequest(again, c) {
+			v.body = body
+			for i := range c.tools {
+				fn := c.req.Tools[i].Function
+				c.tools[i].description, c.tools[i].parameters = fn.Description, fn.Parameters
+			}
+			return
+		}
+	}
+	tools := slices.Clone(c.req.Tools) // a late check can still read the list
+	for _, i := range rewritten {
+		tools[i].Function.Description, tools[i].Function.Parameters = c.tools[i].description, c.tools[i].parameters
+	}
+	c.req.Tools, v.unwritten = tools, rewritten
+}
+
+// sameRequest says whether again, the body read again, reads as the chat
+// request the checks left in c: its messages, their calls and its tools.
+func sameRequest(again, c *chat) bool {
+	return sameText(again.req.Messages, c.req.Messages) == nil && sameCalls(again, c.req.Messages) == nil &&
+		slices.EqualFunc(again.req.Tools, c.req.Tools, func(a, b models.Tool) bool {
+			return a.Function.Name == b.Function.Name && a.Function.Description == b.Function.Description &&
+				bytes.Equal(a.Function.Parameters, b.Function.Parameters)
+		})
+}
+
+// applyMessages is ApplyChecks for the messages and their tool calls.
+func (v *View) applyMessages() error {
 	c := v.chat
 	if c == nil {
 		return nil
@@ -46,7 +134,7 @@ func (v *View) ApplyChecks() error {
 			return err
 		}
 		edits = append(edits, callEdits...)
-		if bytes.Equal(msgs[i].Content, c.read[i]) {
+		if sameContent(msgs[i].Content, c.read[i]) {
 			continue
 		}
 		rewritten, ok := contentText(msgs[i].Content)
@@ -108,6 +196,9 @@ func (v *View) ApplyChecks() error {
 	// The rewrite is applied: the body now holds it, as the checks' request
 	// does, and a later call has nothing more to write.
 	again.req = c.req
+	// The edits are to messages, so the tools are those of the body before. Their
+	// sites know the descriptions as the client sent them.
+	again.tools = c.tools
 	for i := range msgs {
 		again.read[i] = msgs[i].Content
 		for k := range again.calls[i] {
@@ -179,6 +270,19 @@ func sameText(got, want []models.Message) error {
 		}
 	}
 	return nil
+}
+
+// sameContent says whether content is read, the content a message was built
+// with. The copy that an organization's check reads went through JSON, which
+// writes <, >, &, U+2028 and U+2029 as escapes: the same content in other
+// bytes, and no rewrite.
+func sameContent(content, read json.RawMessage) bool {
+	if bytes.Equal(content, read) {
+		return true
+	}
+	a, errA := json.Marshal(content)
+	b, errB := json.Marshal(read)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
 
 // contentText is the text a check reads in a message's content

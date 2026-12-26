@@ -35,6 +35,11 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
         "admin_staff_without_authenticator",
         "omega_hub_maintainer",
+        # Lists Hub publishers whose handle is reserved today; writes nothing.
+        "omega_hub_reserved_handles",
+        # Lists Hub versions with scripts or settings files that an upload may
+        # not have today; reads the versions and their files, writes nothing.
+        "omega_hub_other_scripts",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
@@ -138,6 +143,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "omega_hub_outbox",
         "omega_hub_retention",
         "omega_hub_rules_notify",
+        "omega_hub_start_lines",
         "omega_hub_storage",
         # Delivers (or with --status reports) the Omega host-events outbox.
         "drain_omega_host_events",

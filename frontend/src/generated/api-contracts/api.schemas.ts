@@ -3216,6 +3216,7 @@ export interface AccountPoolsAnalyticsSummaryApi {
   avg_latency_ms: number;
   unique_users: number;
   unique_api_keys: number;
+  active_accounts: number;
 }
 
 export interface AccountPoolsAnalyticsByAccountApi {
@@ -3226,8 +3227,12 @@ export interface AccountPoolsAnalyticsByAccountApi {
   scope: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   top_model: string;
 }
 
@@ -3238,8 +3243,12 @@ export interface AccountPoolsAnalyticsByUserApi {
   name: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   account_count: number;
 }
 
@@ -3250,8 +3259,12 @@ export interface AccountPoolsAnalyticsByApiKeyApi {
   key_prefix: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   account_count: number;
 }
 
@@ -6014,6 +6027,8 @@ export interface GatewayMCPServerUpdateRequestApi {
   /** @minLength 1 */
   server_id: string;
   config: GatewayMCPServerUpdateRequestApiConfig;
+  /** True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced. */
+  add_only?: boolean;
 }
 
 export type GatewayMCPServerUpdateResultApiConnectionState =
@@ -8871,6 +8886,14 @@ export interface OrgConfigActivationApi {
   from_version: number | null;
 }
 
+/**
+ * The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.
+ */
+export interface OrgConfigGuardrailChangeApi {
+  at: string;
+  by: string | null;
+}
+
 export type OrgConfigVersionApiGuardrails = { [key: string]: unknown };
 
 export type OrgConfigVersionApiRouting = { [key: string]: unknown };
@@ -8936,6 +8959,7 @@ export interface OrgConfigVersionApi {
   readonly updated_at?: string;
   readonly created_by_name?: string | null;
   last_activation?: OrgConfigActivationApi | null;
+  last_guardrail_change?: OrgConfigGuardrailChangeApi | null;
 }
 
 export interface OrgConfigListResponseApi {
@@ -9967,6 +9991,10 @@ export type SpendSummaryResultApiOrgs = { [key: string]: SpendSummaryOrgApi };
 export interface SpendSummaryResultApi {
   period: SpendSummaryResultApiPeriod;
   period_start: string;
+  /** As in the query, when it was sent. */
+  since?: string;
+  /** As in the query, when it was sent. */
+  until?: string;
   orgs: SpendSummaryResultApiOrgs;
   /** Sent when page_size is set. Empty on the last page. */
   next_cursor?: string;
@@ -63057,6 +63085,15 @@ export interface RlAccessResponseApi {
   /** Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this. */
   rl_available: boolean;
   reason: string | null;
+  unavailable_reason:
+    | "voice"
+    | "live_site"
+    | "cua_uncertified"
+    | "not_locked"
+    | "not_built"
+    | "compose_unsupported"
+    | "other"
+    | null;
   sessions: RlAccessSessionApi[];
 }
 
@@ -63206,27 +63243,21 @@ export interface RlUiCompareRunApi {
   name: string;
   held_out: RlUiCompareHeldOutApi | null;
   training_pass_rate: number | null;
+  /** The reward definitions its scored held-out and training attempts name; empty when none names one. */
+  reward_versions: string[];
 }
-
-/**
- * A change of 10 points or more with 3 or more scored on each side is a call.
- */
-export type RlUiCompareTrainingApiVerdict =
-  (typeof RlUiCompareTrainingApiVerdict)[keyof typeof RlUiCompareTrainingApiVerdict];
-
-export const RlUiCompareTrainingApiVerdict = {
-  improved: "improved",
-  worse: "worse",
-  not_enough_to_tell: "not enough to tell",
-} as const;
 
 /**
  * The training change and its own call, whichever basis the headline takes.
  */
 export interface RlUiCompareTrainingApi {
   delta: number | null;
-  /** A change of 10 points or more with 3 or more scored on each side is a call. */
-  verdict: RlUiCompareTrainingApiVerdict;
+  verdict: "improved" | "worse" | "not enough to tell" | null;
+  verdict_reason:
+    | "too_few_scored"
+    | "change_too_small"
+    | "reward_versions_differ"
+    | null;
 }
 
 export interface RlUiCompareHeadlineApi {
@@ -63235,11 +63266,13 @@ export interface RlUiCompareHeadlineApi {
   /** @minLength 1 */
   baseline: string;
   delta: number | null;
-  /**
-   * The call on ``delta``: "no_held_out" when the basis is training.
-   * @minLength 1
-   */
-  verdict: string;
+  verdict: string | null;
+  verdict_reason:
+    | "too_few_scored"
+    | "change_too_small"
+    | "no_held_out"
+    | "reward_versions_differ"
+    | null;
   training: RlUiCompareTrainingApi;
 }
 
@@ -63267,6 +63300,8 @@ export interface RlUiCompareScenarioApi {
 
 export interface RlUiCompareApi {
   runs: RlUiCompareRunApi[];
+  /** Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training. */
+  reward_versions_differ: boolean;
   headline: RlUiCompareHeadlineApi;
   counts: RlUiCompareCountsApi;
   scenarios: RlUiCompareScenarioApi[];
@@ -63457,6 +63492,8 @@ export interface RlUiRunRowApi {
   credits: string | null;
   credits_partial: boolean;
   held_out: RlUiHeldOutSummaryApi | null;
+  /** The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one. */
+  reward_versions: string[];
   started_at: string;
   ended_at: string | null;
 }
@@ -63690,6 +63727,11 @@ export interface RlEvaluationRequestApi {
   /** @maxLength 8000 */
   agent_prompt?: string;
   harness?: RlHarnessApi;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  training_run?: string;
 }
 
 export type RlEvaluationApiUngradedBy = { [key: string]: number };
@@ -64172,11 +64214,22 @@ export interface SimulationRunGroupDetailResponseApi {
   members: SimulationRunGroupMemberApi[];
 }
 
+export type SimulationRunPolicyApiLimitedRunsItem =
+  (typeof SimulationRunPolicyApiLimitedRunsItem)[keyof typeof SimulationRunPolicyApiLimitedRunsItem];
+
+export const SimulationRunPolicyApiLimitedRunsItem = {
+  environment: "environment",
+  voice: "voice",
+  text: "text",
+} as const;
+
 export interface SimulationRunPolicyApi {
   max_run_credits: number | null;
   updated_at: string | null;
   can_edit: boolean;
   billing_active: boolean;
+  /** The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit. */
+  limited_runs: SimulationRunPolicyApiLimitedRunsItem[];
 }
 
 export interface SimulationRunPolicyWriteApi {
@@ -98416,6 +98469,14 @@ export type AgentccSpendSummaryListParams = {
    */
   org_id?: string;
   /**
+   * Count only the requests of the period that started at this time or later.
+   */
+  since?: string;
+  /**
+   * Count only the requests of the period that started before this time.
+   */
+  until?: string;
+  /**
    * The most organizations in one answer. Without it, one answer has all of them.
    * @minimum 1
    * @maximum 1000
@@ -103022,6 +103083,8 @@ export type OmegaHubV1ReviewEntriesRestoreCreateBody = {
   note: string;
   /** The time in the tombstone the maintainer read; 409 when the entry has changed since */
   removedAt?: string;
+  /** The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others */
+  blockedVersions?: string[];
 };
 
 export type OmegaHubV1ReviewEntriesUnrankCreateBodyReason =
@@ -103211,11 +103274,9 @@ export type OmegaHubV1SubmissionsCreateBody = {
   githubCommit?: string;
 };
 
-/**
- * No body: send nothing, or {}.
- */
 export type OmegaHubV1SubmissionsWithdrawCreateBody = {
-  [key: string]: unknown;
+  /** The state the person saw; 409 when checks failed or changes were asked for since then */
+  seenStatus?: string;
 };
 
 export type OmegaRolloutAdminAuditListParams = {

@@ -61,14 +61,14 @@ const ZONES = [
     axisEnd: READ_MINUTE_END,
   },
   {
-    // The read comes late in the evening here. The preset range ends at the
-    // local end of the day, which the server reads as UTC, before these
-    // buckets; the axis still runs to the newest one.
+    // The read comes late in the evening here (23:23 local). Today's local end
+    // of day (07:59:59 UTC next morning) is after the read, so the axis runs to
+    // the end of the read minute.
     zone: "America/Los_Angeles",
     offsetMinutes: 480,
     firstLabel: "21:25",
     newestLabel: "23:15",
-    axisEnd: NEWEST_BUCKET,
+    axisEnd: READ_MINUTE_END,
   },
 ];
 

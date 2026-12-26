@@ -1206,7 +1206,11 @@ func TestMaxInFlightBodyBytesWaitsForItsOwnOrg(t *testing.T) {
 	one, other := bodyTenant{key: "one", hasKey: true}, bodyTenant{key: "other", hasKey: true}
 	now := func(org bodyTenant, n, own int64, want bool) {
 		t.Helper()
-		if waited, ok := b.add(t.Context(), org, n, own); waited || ok != want {
+		ctx := t.Context()
+		if own > 0 {
+			ctx = WithBodyAlreadyRead(ctx) // as inFlightBodyReader does
+		}
+		if waited, ok := b.add(ctx, org, n, own); waited || ok != want {
 			t.Fatalf("%d bytes of %s: waited %v, room %v, want room %v at once", n, org.key, waited, ok, want)
 		}
 	}

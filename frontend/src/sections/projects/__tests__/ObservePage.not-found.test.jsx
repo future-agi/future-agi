@@ -37,7 +37,16 @@ vi.mock("../LLMTracing/tabStore", () => ({
   resetTabStore: vi.fn(),
 }));
 
-vi.mock("../LLMTracing/states", () => ({ resetTraceGridStore: vi.fn() }));
+vi.mock("../LLMTracing/states", () => ({
+  resetTraceGridStore: vi.fn(),
+  useLLMTracingStore: {
+    getState: () => ({
+      resetStates: vi.fn(),
+      initUrlState_traceDetailDrawerOpen: vi.fn(),
+      initUrlState_spanDetailDrawerOpen: vi.fn(),
+    }),
+  },
+}));
 
 vi.mock("../SessionsView/ReplaySessions/store", () => ({
   resetReplaySessionsStore: vi.fn(),

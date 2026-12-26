@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -196,6 +197,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		input := &CheckInput{
 			Request:            requestForChecks(ctx, rc),
 			InspectionRequest:  rc.SelectedGuardrailRequest,
+			SentFields:         sentFields(rc),
 			Metadata:           checkMetadata(rc),
 			CallerMetadataKeys: rc.CustomMetadataKeys,
 		}
@@ -228,6 +230,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		if err := rc.PassThrough.ApplyChecks(); err != nil {
 			return pipeline.ResultError(p.refuseUnwrittenRewrite(rc, err))
 		}
+		recordUnwrittenDescriptions(rc)
 	}
 
 	// 3. Say which output checks will read the answer, so the handler gives
@@ -342,6 +345,46 @@ func (p *GuardrailPlugin) refuseUnwrittenRewrite(rc *models.RequestContext, err 
 	return refuseUnchecked(rc, p.rewritingCheck(rc), "remediation_unavailable",
 		"it rewrites the request, and the gateway cannot write the rewrite into the request it passes through to the provider: "+err.Error())
 }
+
+// recordUnwrittenDescriptions records the tools whose rewritten descriptions
+// could not be written into the body the handler sends: they are sent as they
+// were, and the request goes on. It names their places alone.
+func recordUnwrittenDescriptions(rc *models.RequestContext) {
+	var places []string
+	for _, i := range unwrittenDescriptions(rc) {
+		places = append(places, fmt.Sprintf("tool %d, description", i+1))
+	}
+	if len(places) == 0 {
+		return
+	}
+	if more := len(places) - maxUnwrittenNamed; more > 0 {
+		places = append(places[:maxUnwrittenNamed], fmt.Sprintf("and %d more places", more))
+	}
+	record := models.GuardrailResult{
+		Name:    "request-remediation",
+		Action:  actionString(ActionLog),
+		Message: "sent unchanged: " + strings.Join(places, "; "),
+		Mode:    "enforce",
+		Outcome: "logged",
+	}
+	if slices.Contains(rc.GuardrailResults, record) {
+		return // a key policy's rewrite did not get there either
+	}
+	rc.Flags.GuardrailTriggered = true
+	rc.GuardrailResults = append(rc.GuardrailResults, record)
+}
+
+// unwrittenDescriptions is the places of the tools whose rewritten descriptions
+// the last ApplyChecks could not write (requestview.View.UnwrittenDescriptions).
+func unwrittenDescriptions(rc *models.RequestContext) []int {
+	if view, ok := rc.PassThrough.(interface{ UnwrittenDescriptions() []int }); ok {
+		return view.UnwrittenDescriptions()
+	}
+	return nil
+}
+
+// maxUnwrittenNamed is how many tools recordUnwrittenDescriptions names.
+const maxUnwrittenNamed = 10
 
 // refuseUnappliedRewrite is the refusal of a request whose check that
 // rewrites it (pii-detection's mask, redact or hash) did not finish (reason
@@ -571,8 +614,31 @@ func (p *GuardrailPlugin) eachOrgCheck(rc *models.RequestContext, stage Stage, f
 	}
 }
 
+// answerContext is the context of the checks on an answer: ctx with its values
+// and its deadline, but not ended by the client. As on a held stream, the
+// checks run to their end whether or not the client waits for them. The
+// gateway's own stop ends them (models.ServerStop).
+func answerContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	own, expire := context.WithoutCancel(ctx), context.CancelFunc(func() {})
+	if deadline, ok := ctx.Deadline(); ok {
+		own, expire = context.WithDeadline(own, deadline)
+	}
+	own, end := context.WithCancelCause(own)
+	release := func() bool { return true }
+	if stop := models.ServerStop(ctx); stop != nil {
+		release = context.AfterFunc(stop, func() { end(context.Cause(stop)) })
+	}
+	return own, func() {
+		release()
+		end(nil)
+		expire()
+	}
+}
+
 // ProcessResponse runs post-stage guardrails.
 func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) (out pipeline.PluginResult) {
+	ctx, cancel := answerContext(ctx)
+	defer cancel()
 	postStart := len(rc.GuardrailResults)
 	preWarnings, hadPreWarnings := rc.Metadata["guardrail_warnings"]
 	diagnostics := &postDiagnostics{}
@@ -929,6 +995,15 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	return pipeline.ResultContinue()
 }
 
+// sentFields is CheckInput.SentFields for rc: none unless the client's own body
+// goes to the provider.
+func sentFields(rc *models.RequestContext) (sent models.SentFields) {
+	if view, ok := rc.PassThrough.(interface{ SentFields() models.SentFields }); ok && rc.Request == nil {
+		sent = view.SentFields()
+	}
+	return sent
+}
+
 // orgCheckInput is what an organization's check g reads at stage: the
 // request (requestForChecks), and at the post stage the answer as the checks
 // read it (answerForChecks), shaped for g (answerInputFor: a check that
@@ -942,6 +1017,7 @@ func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, 
 	}
 	if stage == StagePre {
 		input.InspectionRequest = rc.SelectedGuardrailRequest
+		input.SentFields = sentFields(rc)
 	}
 	if stage == StagePost {
 		input.Request = requestForAnswerChecks(ctx, rc)
@@ -1094,6 +1170,7 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 	threshold := c.check.ConfidenceThreshold
 	action := c.effectiveAction()
 	failureBlocks := remediatorFailureBlocks(c.g, action, cr)
+	cr, action = recordedResult(c.name, cr, action, threshold)
 	if !failureBlocks && !shouldTrigger(cr, threshold) {
 		return
 	}
@@ -1293,6 +1370,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 		err error
 	}
 	ch := make(chan result, 1)
+	own, inTime := settling(input)
 
 	go func() {
 		defer func() {
@@ -1304,7 +1382,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 				ch <- result{err: fmt.Errorf("guardrail panicked: %v", r)}
 			}
 		}()
-		cr := g.Check(checkCtx, input)
+		cr := g.Check(checkCtx, own)
 		ch <- result{cr: cr}
 	}()
 
@@ -1313,10 +1391,13 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	case res = <-ch:
 	case <-checkCtx.Done():
 	}
+	ended := checkCtx.Err() // read once: the time limit can end between two reads
 	// A context-aware check can return a cancellation result at the same
 	// instant the deadline fires. Apply the same org policy in either case.
-	if checkCtx.Err() != nil {
-		if errors.Is(checkCtx.Err(), context.Canceled) && ctx.Err() != nil {
+	if cr := inTime(ended); cr != nil {
+		res = result{cr: cr}
+	} else if ended != nil {
+		if errors.Is(ended, context.Canceled) && ctx.Err() != nil && !errors.Is(context.Cause(ctx), models.ErrServerShutdown) {
 			logDiagnostic(input, slog.LevelInfo, "dynamic guardrail cancelled after short-circuit",
 				"guardrail", g.Name(),
 			)
@@ -1332,7 +1413,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 			Pass:            false,
 			Score:           1.0,
 			Message:         fmt.Sprintf("guardrail_unavailable: %q", g.Name()),
-			Err:             checkCtx.Err(),
+			Err:             ended,
 		}
 	}
 	if res.err == nil {

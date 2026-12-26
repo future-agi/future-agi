@@ -66,7 +66,7 @@ export default function TracingCard({ deployment }) {
   let blocked = null;
   if (!canManage)
     blocked =
-      "Only workspace owners and admins can change this. Ask one of them.";
+      "Only owners and admins of the organization can change this. Ask one of them.";
   else if (revision === null)
     blocked = "Tracing can be changed once a revision is live.";
   else if (isBusy(deployment.status))

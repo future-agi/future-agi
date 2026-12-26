@@ -1502,11 +1502,23 @@ def get_model_comparison(
 # ---------------------------------------------------------------------------
 
 
-def get_guardrail_overview(queryset, start, end):
-    """Aggregate guardrail KPIs for the time range."""
+def get_guardrail_overview(queryset, start, end, tool_calls=None):
+    """Aggregate guardrail KPIs for the time range.
+
+    Denied MCP tool calls are projected into ``AgentccRequestLog`` while
+    non-denied tool calls stay in ``AgentccToolCall`` only. Passing
+    ``tool_calls`` includes those non-denied tool calls in ``total_requests``
+    so the match rate reflects all evaluated traffic rather than denials alone.
+    """
     qs = queryset.filter(started_at__gte=start, started_at__lte=end)
 
     total = qs.count()
+    if tool_calls is not None:
+        total += (
+            tool_calls.filter(started_at__gte=start, started_at__lte=end)
+            .exclude(outcome="denied")
+            .count()
+        )
     triggered = qs.filter(guardrail_triggered=True).count()
     trigger_rate = (triggered / total * 100) if total > 0 else 0.0
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -859,6 +860,10 @@ func mapStopReason(reason string) string {
 		// be handed back. It is not finished, so do not report "stop" — the
 		// nearest honest OpenAI reason is a truncated generation.
 		return "length"
+	case "model_context_window_exceeded":
+		return "length"
+	case "refusal":
+		return "content_filter"
 	default:
 		return "stop"
 	}
@@ -879,6 +884,7 @@ func parseAnthropicError(status int, body []byte, secrets ...string) *models.API
 			Code:           code,
 			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
+			DetailCode:     anthropicfmt.DetailCode(body),
 		}
 	}
 

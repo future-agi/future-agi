@@ -38,7 +38,7 @@ func (c *fairUseCounts) AllowN(checks []redisstate.LimitCheck) redisstate.LimitD
 	return redisstate.LimitDecision{Allowed: true, Refused: -1}
 }
 
-func (c *fairUseCounts) Settle(keys []string, _, delta int64, _ bool) {
+func (c *fairUseCounts) Settle(keys []string, _ redisstate.LimitDecision, delta int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, key := range keys {
@@ -395,7 +395,7 @@ func TestFairUseRefusedPlaceIsRecordedAsRateLimit(t *testing.T) {
 // A request that is sent to a tool server outside MCP takes from the same limits.
 func TestFairUseCountsARequestOutsideMCP(t *testing.T) {
 	ask := func(f *FairUse, org, key string) (func(bool), *Denial) {
-		return f.AdmitRequest(context.Background(), fairUseCall(org, key).Principal)
+		return f.AdmitRequest(context.Background(), fairUseCall(org, key).Principal, func() *Denial { return nil })
 	}
 	t.Run("one minute with the tool calls", func(t *testing.T) {
 		f := newFairUse(t, FairUseLimits{OrgRPM: 2}, noRateLimit{})
@@ -441,6 +441,27 @@ func TestFairUseCountsARequestOutsideMCP(t *testing.T) {
 		// The refused ones gave their minute back: this is the third of three.
 		if _, d := ask(f, "a", "k1"); d != nil {
 			t.Fatal(d)
+		}
+	})
+	t.Run("the credential is read after the minute and before the place", func(t *testing.T) {
+		counts := &fairUseCounts{calls: map[string]int64{}, running: map[string]int64{}}
+		f, minute := NewFairUse(FairUseLimits{OrgRPM: 1, MaxConcurrent: 1}, counts, noRateLimit{}), redisstate.OrgScopeKey("a", "rpm")
+		none := &Denial{HTTPStatus: 409, Code: "connector_not_connected"}
+		done, d := f.AdmitRequest(context.Background(), fairUseCall("a", "k1").Principal, func() *Denial {
+			if counts.calls[minute] != 1 || counts.asked != 0 {
+				t.Errorf("read with %d in the minute after %d places were asked for, want 1 and 0", counts.calls[minute], counts.asked)
+			}
+			return none
+		})
+		if d != none || done != nil || counts.calls[minute] != 0 || counts.asked != 0 {
+			t.Fatalf("without a credential: %v, %d left in the minute, %d places asked for", d, counts.calls[minute], counts.asked)
+		}
+		counts.calls[minute] = 1
+		if _, d := f.AdmitRequest(context.Background(), fairUseCall("a", "k1").Principal, func() *Denial {
+			t.Error("a request over the limit read the credential")
+			return nil
+		}); d == nil || d.Code != "tool_rate_limited" {
+			t.Fatalf("over the limit: %v, want tool_rate_limited", d)
 		}
 	})
 }

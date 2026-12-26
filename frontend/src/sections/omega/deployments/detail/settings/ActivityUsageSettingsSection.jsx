@@ -121,6 +121,14 @@ ActivityEventsCard.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
+/** The app's own counts. Runs that reported none did not use 0 tokens. */
+function tokensText({ totalTokens, runsReporting, runsReportingNone }) {
+  const sum = totalTokens.toLocaleString();
+  if (!(runsReportingNone > 0)) return sum;
+  if (!(runsReporting > 0)) return "not reported";
+  return `${sum} (not reported by ${runsReportingNone.toLocaleString()} of ${(runsReporting + runsReportingNone).toLocaleString()} runs)`;
+}
+
 function UsageAndMetricsCard({ deployment }) {
   const api = useDeploymentsApi();
   const [days, setDays] = useState("30");
@@ -206,7 +214,7 @@ function UsageAndMetricsCard({ deployment }) {
             <Chip
               size="small"
               variant="outlined"
-              label={`Tokens: ${usage.reported.totalTokens.toLocaleString()}`}
+              label={`Tokens: ${tokensText(usage.reported)}`}
             />
           ) : null}
           {usage?.modelSpend?.state === "ok" &&

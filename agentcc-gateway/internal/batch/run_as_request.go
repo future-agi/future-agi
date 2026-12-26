@@ -67,11 +67,19 @@ func RunAsChatRequest(handler func() http.Handler) BatchHandler {
 			meta["cost"] = w.header.Get("x-agentcc-charge")
 		}
 		if w.status() < 200 || w.status() > 299 {
-			return nil, meta, itemError(w)
+			err := itemError(w)
+			if creditHeld(err) && w.header.Get(models.HeaderDispatched) == "false" {
+				meta[metaCreditHeld] = "true"
+			}
+			return nil, meta, err
 		}
 		var resp models.ChatCompletionResponse
 		if err := json.Unmarshal(w.body.Bytes(), &resp); err != nil {
 			return nil, meta, fmt.Errorf("the chat completion answered %d with a body that is not a chat completion: %w", w.status(), err)
+		}
+		// A cached answer has no cost header.
+		if w.header.Get("x-agentcc-billing-mode") == models.BillingModeManaged && w.header.Get("x-agentcc-cost") != "" {
+			meta[metaCreditPaid] = "true"
 		}
 		return &resp, meta, nil
 	}

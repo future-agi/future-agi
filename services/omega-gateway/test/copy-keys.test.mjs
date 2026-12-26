@@ -180,6 +180,15 @@ test("a wrong key name of Future AGI alone leaves Omega its keys", (t) => {
   }
 });
 
+test("a container made before the setting was renamed keeps its keys", (t) => {
+  const inputs = { "host-events-secrets.json": secrets(["prod-1", SECRET]) };
+  const old = { GATEWAY_KEY_ID: undefined, KEY_ID: "prod-1" };
+  const result = copy(t, { inputs, env: old });
+  assert.equal(result.status, 0, result.text);
+  assert.equal(result.app["host-events-secret"], SECRET);
+  assert.ok(result.gateway["jwks.json"] && result.ee["host-assertions.json"]);
+});
+
 test("only the public fields of a key are passed on", (t) => {
   const key = jwk(publicKey, "selfhost-1");
   const file = { keys: [{ ...key, note: SECRET }], note: SECRET };
@@ -344,7 +353,9 @@ test("a private key that is no longer named does not stay in the volume", (t) =>
   const later = copy(t, { inputs: { "issuer.pem": "unset" }, volumes: out });
   assert.equal(later.status, 0, later.text);
   assert.ok(!("issuer.pem" in later.app));
-  assert.match(later.text, /^If you .* set OMEGA_ISSUER_PRIVATE_KEY_PATH in/);
+  // The last line, which the installer repeats when nobody can open Omega.
+  assert.match(later.text, /^If you give Future AGI a signing key .*\n$/);
+  assert.match(later.text, /set OMEGA_ISSUER_PRIVATE_KEY_PATH in/);
   // Unless .env says that Future AGI has its key from somewhere else.
   const elsewhere = copy(t, {
     inputs: { "issuer.pem": "unset" },

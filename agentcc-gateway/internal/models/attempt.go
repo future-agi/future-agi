@@ -204,6 +204,9 @@ type Attempt struct {
 	// charges it at its own hold, or less (Pricing.WithoutUsage), whatever
 	// later attempts did.
 	DispatchedWithoutUsage bool `json:"-"`
+	// Unanswered is the same on any credentials: the attempt was sent and ended
+	// without an answer.
+	Unanswered bool `json:"-"`
 	// NotSent marks the attempt recorded for a provider the gateway could not
 	// set up (UnbuiltProvider): it failed before any call could be made.
 	NotSent bool `json:"-"`
@@ -228,6 +231,15 @@ type UnbuiltProvider struct {
 	At       time.Time
 }
 
+// MostMicros is the most that the attempt can have cost without the ListedFees of
+// its Pricing, 0 for a call without a maximum.
+func (a *Attempt) MostMicros() int64 {
+	if a.Pricing == nil {
+		return 0
+	}
+	return a.Pricing.MostMicros
+}
+
 // AttemptPricing is an immutable snapshot of the admitted cards. Keeping it
 // behind a pointer also keeps Attempt a comparable value for pool hygiene.
 type AttemptPricing struct {
@@ -236,6 +248,9 @@ type AttemptPricing struct {
 	ReservePrice        *PriceCard
 	EndpointSet         []EndpointRef
 	InclusiveHoldMicros int64
+	MostMicros          int64              // CallMaximum.AttemptMicros without ListedFees
+	ListedFees          int64              // CallMaximum.ListedFees
+	CostOf              func(*Usage) int64 `json:"-"` // CallMaximum.CostOf
 }
 
 // WithoutUsage is what the attempt is charged when its usage is not known: its
@@ -267,6 +282,9 @@ func (p *AttemptPricing) withoutUsage(hold int64) int64 {
 // already made.
 func NewAttemptPricing(b *BillingState) *AttemptPricing {
 	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: cloneInt64(b.UnansweredMicros)}
+	if b.Maximum != nil {
+		p.MostMicros, p.ListedFees, p.CostOf = b.Maximum.AttemptMicros-b.Maximum.ListedFees, b.Maximum.ListedFees, b.Maximum.CostOf
+	}
 	if b.ReservePrice != nil {
 		card := b.ReservePrice.Clone()
 		p.ReservePrice = &card
@@ -378,7 +396,7 @@ func (a *Attempt) reclaimable() bool {
 // carriesCharge reports whether a holds any evidence that it was or may be
 // charged.
 func (a *Attempt) carriesCharge() bool {
-	return a.Billable || a.Usage != nil || a.DispatchedWithoutUsage ||
+	return a.Billable || a.Usage != nil || a.DispatchedWithoutUsage || (a.Unanswered && a.MostMicros() > 0) ||
 		a.PromptTokens != 0 || a.CompletionTokens != 0 || a.CachedTokens != 0 || a.CacheWriteTokens != 0 || a.ReasoningTokens != 0 ||
 		a.UpstreamCostMicros != 0 || a.BilledCostMicros != 0 || a.LandedCostMicros != 0
 }

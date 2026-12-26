@@ -131,7 +131,7 @@ func testNativeCapUsage(t *testing.T, managed bool) {
 						card, err := sources.ParsePriceCard([]byte(`{"provider":"openrouter","upstream_slug":"acme","upstream_fee_bps":0,"as_of":"` +
 							time.Now().UTC().Format(time.DateOnly) + `","source_url":"https://pricing.example.test/acme","data_collection":"deny",` +
 							`"models":[{"id":"openai/gpt-6-sol","context_length":1000000,"max_output":64000,"prices":{"prompt":"0.000005","completion":"0.000025"},` +
-							`"supported_parameters":["tools","structured_outputs"],"modalities":{"input":["text","image"],"output":["text"]}}]}`))
+							`"supported_parameters":["max_tokens","tools","structured_outputs"],"modalities":{"input":["text","image"],"output":["text"]}}]}`))
 						if err != nil {
 							t.Fatal(err)
 						}

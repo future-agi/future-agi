@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,36 +38,18 @@ func (p *Provider) ChatNeedsResponses(req *models.ChatCompletionRequest) bool {
 }
 
 // NeedsResponses reports whether chat completions refuse req, whatever the
-// host: it carries function tools, and the model does not take them there with the
-// reasoning effort that the caller sent or left out (toolRouteOf). Where the model
-// takes them with reasoning_effort "none", a caller who sends that stays on chat
-// completions as asked. A request whose tools are all of another type (custom
-// tools, say) is left on chat completions for the upstream to answer.
+// host, by OpenAI's rule for its model (ToolRoute.Refuses): for its tools, or
+// because they do not serve the model. Where the model takes
+// tools with reasoning_effort "none", a caller who sends that stays on chat
+// completions as asked.
 func NeedsResponses(req *models.ChatCompletionRequest) bool {
-	if req == nil || !hasFunctionTool(req.Tools) {
-		return false
-	}
-	switch effort := reasoningEffort(req); toolRouteOf(resolveModelName(req.Model)) {
-	case toolsOnResponses:
-		return true
-	case toolsOnlyWithNone:
-		return effort != effortNone
-	case toolsWithoutEffort:
-		return effort != "" && effort != effortNone
-	default:
-		return false
-	}
+	return req != nil && toolRouteOf(resolveModelName(req.Model)).Refuses(req)
 }
 
-// hasFunctionTool reports whether tools has a plain function tool, the kind
-// the Responses route carries.
-func hasFunctionTool(tools []models.Tool) bool {
-	for _, t := range tools {
-		if isFunctionTool(t) {
-			return true
-		}
-	}
-	return false
+// HasFunctionTool reports whether req has a plain function tool, the kind the
+// Responses route carries.
+func HasFunctionTool(req *models.ChatCompletionRequest) bool {
+	return req != nil && slices.ContainsFunc(req.Tools, isFunctionTool)
 }
 
 // isFunctionTool reports whether t is a plain function tool. Any other entry
@@ -87,13 +71,54 @@ func reasoningEffort(req *models.ChatCompletionRequest) string {
 
 // ChatCompletionViaResponses serves a chat request on the Responses API.
 func (p *Provider) ChatCompletionViaResponses(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
-	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "openai", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true, StructuredAllowedTools: true})
+	return p.overResponses().Chat(ctx, req)
+}
+
+// StreamChatCompletionViaResponses streams a chat request on the Responses
+// API, as chat completion chunks. The channels close as StreamChatCompletion's
+// do: errs first, then chunks.
+func (p *Provider) StreamChatCompletionViaResponses(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+	chunks := make(chan models.StreamChunk, 64)
+	errs := make(chan error, 1)
+	go func() {
+		defer close(chunks)
+		defer close(errs)
+		if err := p.overResponses().Stream(ctx, req, chunks); err != nil {
+			errs <- err
+		}
+	}()
+	return chunks, errs
+}
+
+func (p *Provider) overResponses() OverResponses {
+	return OverResponses{
+		ProviderID: p.id, Policy: "openai", Model: resolveModelName, Route: toolRouteOf,
+		Create: p.CreateResponse, CreateStream: p.StreamResponse,
+		Secrets: func(ctx context.Context) []string { return []string{p.apiKey, p.credential(ctx)} },
+	}
+}
+
+// OverResponses carries chat requests over a Responses API, OpenAI's own or that of
+// a host with the same one.
+type OverResponses struct {
+	ProviderID string
+	Policy     string                 // the provider's name in a refusal of its tool policy
+	Model      func(string) string    // the name the host knows a request's model by
+	Route      func(string) ToolRoute // the host's rule for that name
+	// Create and CreateStream send the body of a Responses request.
+	Create       func(ctx context.Context, body []byte) ([]byte, int, error)
+	CreateStream func(ctx context.Context, body []byte) (io.ReadCloser, int, error)
+	// Secrets are the credentials a request is sent with, kept out of error texts.
+	Secrets func(ctx context.Context) []string
+}
+
+// body translates req, which its tool policy has let through.
+func (o OverResponses) body(req *models.ChatCompletionRequest, stream bool) ([]byte, error) {
+	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: o.Policy, ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true, StructuredAllowedTools: true})
 	if policyErr != nil {
 		return nil, policyErr
 	}
-	req = prepared
-
-	rr, apiErr := toResponsesRequest(req, false)
+	rr, apiErr := responsesRequestFor(prepared, stream, o.Model(prepared.Model), o.Route)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -101,8 +126,17 @@ func (p *Provider) ChatCompletionViaResponses(ctx context.Context, req *models.C
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling responses request: %v", err))
 	}
-	logResponsesDrops(req)
-	respBody, _, err := p.CreateResponse(ctx, body)
+	logResponsesDrops(prepared)
+	return body, nil
+}
+
+// Chat serves one chat request.
+func (o OverResponses) Chat(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	body, err := o.body(req, false)
+	if err != nil {
+		return nil, err
+	}
+	respBody, _, err := o.Create(ctx, body)
 	if err != nil {
 		return nil, err
 	}
@@ -115,103 +149,128 @@ func (p *Provider) ChatCompletionViaResponses(ctx context.Context, req *models.C
 	if resp.Status == "failed" {
 		msg := "response failed"
 		if resp.Error != nil && resp.Error.Message != "" {
-			msg = common.RedactProviderText(resp.Error.Message, p.apiKey, p.credential(ctx))
+			msg = common.RedactProviderText(resp.Error.Message, o.Secrets(ctx)...)
 		}
 		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, msg)
 	}
 	return resp.toChat()
 }
 
-// StreamChatCompletionViaResponses streams a chat request on the Responses
-// API, as chat completion chunks. The channels close as StreamChatCompletion's
-// do: errs first, then chunks.
-func (p *Provider) StreamChatCompletionViaResponses(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
-	chunks := make(chan models.StreamChunk, 64)
-	errs := make(chan error, 1)
+// Stream streams one chat request to chunks. An error before the first chunk is the
+// host's answer to the request itself.
+func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionRequest, chunks chan<- models.StreamChunk) error {
+	body, err := o.body(req, true)
+	if err != nil {
+		return err
+	}
+	callCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	stream, _, err := o.CreateStream(callCtx, body)
+	if err != nil {
+		return err
+	}
+	defer stream.Close()
 
-	go func() {
-		defer close(chunks)
-		defer close(errs)
-
-		prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "openai", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true, StructuredAllowedTools: true})
-		if policyErr != nil {
-			errs <- policyErr
-			return
+	conv := responsesStreamConverter{model: req.Model, created: time.Now().Unix(), secrets: o.Secrets(ctx)}
+	send := func(chunk models.StreamChunk) bool {
+		chunk.ReceivedAt = time.Now()
+		select {
+		case chunks <- chunk:
+			return true
+		case <-ctx.Done():
+			return false
 		}
-		req = prepared
+	}
 
-		rr, apiErr := toResponsesRequest(req, true)
+	// response.completed carries the whole response, so an event can be as
+	// large as the output.
+	scanner := bufio.NewScanner(stream)
+	scanner.Buffer(make([]byte, 0, 64*1024), 32<<20)
+	waiting := false // for the usage, after an item that chat cannot carry
+	for scanner.Scan() {
+		data, ok := strings.CutPrefix(scanner.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var ev responsesStreamEvent
+		if err := json.Unmarshal([]byte(data), &ev); err != nil {
+			slog.Warn("failed to parse responses stream event", models.ErrorTypeAttr(err), "provider", o.ProviderID)
+			continue
+		}
+		if common.ResponsesModelBegun(ev.Type) {
+			models.StreamStarted(ctx)
+		}
+		out, apiErr := conv.convert(&ev)
 		if apiErr != nil {
-			errs <- apiErr
-			return
+			return apiErr
 		}
-		body, err := json.Marshal(rr)
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("marshaling responses request: %v", err))
-			return
+		for _, chunk := range out {
+			if !send(chunk) {
+				return nil
+			}
+			conv.sent(chunk)
 		}
-		logResponsesDrops(req)
-		stream, _, err := p.StreamResponse(ctx, body)
-		if err != nil {
-			errs <- err
-			return
+		if conv.done {
+			return nil
 		}
-		defer stream.Close()
+		if conv.refused != nil && !waiting {
+			waiting = true
+			defer time.AfterFunc(refusedUsageWait, stop).Stop()
+		}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if conv.refused != nil {
+		return conv.refused
+	}
+	if err := scanner.Err(); err != nil {
+		return common.ReadError(err, 0, "responses stream read")
+	}
+	// Without its terminal event the answer may be cut short.
+	return models.ErrUpstreamProvider(http.StatusBadGateway, "responses stream ended before the response completed")
+}
 
-		conv := responsesStreamConverter{model: req.Model, created: time.Now().Unix(), secrets: []string{p.apiKey, p.credential(ctx)}}
-		send := func(chunk models.StreamChunk) bool {
-			chunk.ReceivedAt = time.Now()
-			select {
-			case chunks <- chunk:
-				return true
-			case <-ctx.Done():
-				return false
-			}
-		}
+// Drops names the settings that a request which goes over the Responses API leaves
+// behind, for a request that it can carry.
+func (o OverResponses) Drops(req *models.ChatCompletionRequest) []string {
+	drops := models.ResponsesOmittedParams(req)
+	if len(drops) == 0 {
+		return nil
+	}
+	out, apiErr := responsesRequestFor(req, req.Stream, o.Model(req.Model), o.Route)
+	if apiErr != nil {
+		return nil
+	}
+	if _, err := json.Marshal(out); err != nil {
+		return nil
+	}
+	return drops
+}
 
-		// response.completed carries the whole response, so an event can be as
-		// large as the output.
-		scanner := bufio.NewScanner(stream)
-		scanner.Buffer(make([]byte, 0, 64*1024), 32<<20)
-		for scanner.Scan() {
-			data, ok := strings.CutPrefix(scanner.Text(), "data: ")
-			if !ok {
-				continue
-			}
-			var ev responsesStreamEvent
-			if err := json.Unmarshal([]byte(data), &ev); err != nil {
-				slog.Warn("failed to parse responses stream event", models.ErrorTypeAttr(err), "provider", p.id)
-				continue
-			}
-			if common.ResponsesModelBegun(ev.Type) {
-				models.StreamStarted(ctx)
-			}
-			out, apiErr := conv.convert(&ev)
-			if apiErr != nil {
-				errs <- apiErr
-				return
-			}
-			for _, chunk := range out {
-				if !send(chunk) {
-					return
-				}
-			}
-			if conv.done {
-				return
-			}
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		if err := scanner.Err(); err != nil {
-			errs <- common.ReadError(err, 0, "responses stream read")
-			return
-		}
-		// Without its terminal event the answer may be cut short.
-		errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "responses stream ended before the response completed")
-	}()
+// carriedExtras are the chat fields without one of their own in the request type that
+// responsesRequestFor carries, and stream_options, which every stream has here.
+var carriedExtras = map[string]bool{
+	"reasoning_effort": true, "parallel_tool_calls": true, "store": true, "verbosity": true, "metadata": true, "moderation": true,
+	"safety_identifier": true, "prompt_cache_key": true, "prompt_cache_retention": true, "prompt_cache_options": true, "stream_options": true,
+}
 
-	return chunks, errs
+// minOutputTokens is the lowest output limit that the Responses API takes.
+const minOutputTokens = 16
+
+// TakesAll reports whether the Responses API takes req as it is: no setting of it is left
+// out, and nothing is refused.
+func (o OverResponses) TakesAll(req *models.ChatCompletionRequest) bool {
+	if len(models.ResponsesOmittedParams(req)) > 0 || len(req.Modalities) > 0 || req.Audio != nil {
+		return false
+	}
+	for name := range req.Extra {
+		if !carriedExtras[name] {
+			return false
+		}
+	}
+	out, apiErr := responsesRequestFor(req, req.Stream, o.Model(req.Model), o.Route)
+	return apiErr == nil && (out.MaxOutputTokens == nil || *out.MaxOutputTokens >= minOutputTokens)
 }
 
 // ── request ────────────────────────────────────────────────────────────────
@@ -313,16 +372,22 @@ type responsesFunctionTool struct {
 // other unknown fields. A tool, tool choice, tool call or content part the
 // Responses API cannot be sent in chat shape is refused with a 400 rather than
 // forwarded or dropped.
-func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *responsesRequest, apiErr *models.APIError) {
+func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (*responsesRequest, *models.APIError) {
+	return responsesRequestFor(req, stream, resolveModelName(req.Model), toolRouteOf)
+}
+
+// responsesRequestFor is toResponsesRequest for a host that knows the model as model
+// and takes its tools by route.
+func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model string, route func(string) ToolRoute) (_ *responsesRequest, apiErr *models.APIError) {
 	// Word the remedy for the route the caller used: only a caller's own chat
 	// request can set reasoning_effort.
 	defer func() {
 		if apiErr != nil && apiErr.Code == unsupportedCode {
-			apiErr.Message = overResponsesReason(req) + apiErr.Message + overResponsesRemedy(req)
+			apiErr.Message = overResponsesReason(route(model)) + apiErr.Message + overResponsesRemedy(req, route(model))
 		}
 	}()
 	out := &responsesRequest{
-		Model:       resolveModelName(req.Model),
+		Model:       model,
 		Temperature: req.Temperature,
 		TopP:        req.TopP,
 		User:        req.User,
@@ -365,6 +430,11 @@ func toResponsesRequest(req *models.ChatCompletionRequest, stream bool) (_ *resp
 			return nil, unsupportedToolOverResponses("a non-function tool")
 		}
 		out.Tools = append(out.Tools, responsesChatTool(t))
+	}
+	// Without tools a request comes here for its model alone. Its older functions field is
+	// no less a set of tools, and must not get lost.
+	if older, _ := req.OfferedTools(); len(req.Tools) == 0 && len(older) > 0 {
+		return nil, unsupportedToolOverResponses(`the older "functions" field; send them as tools`)
 	}
 	choice, err := responsesToolChoice(req.ToolChoice)
 	if err != nil {
@@ -417,12 +487,15 @@ func unsupportedOverResponsesMessage(what string) string {
 
 // overResponsesReason says why the request goes over the Responses API, in front of
 // unsupportedOverResponsesMessage.
-func overResponsesReason(req *models.ChatCompletionRequest) string {
+func overResponsesReason(route ToolRoute) string {
+	if route == NotOnChat {
+		return "This model is served "
+	}
 	reason := "This request has function tools for a model that takes them "
-	switch toolRouteOf(resolveModelName(req.Model)) {
-	case toolsWithoutEffort:
+	switch route {
+	case ToolsWithoutEffort:
 		return reason + "beside a reasoning effort "
-	case toolsOnlyWithNone:
+	case ToolsOnlyWithNone:
 		return reason + "with reasoning "
 	}
 	return reason
@@ -432,9 +505,12 @@ const unsupportedCode = "unsupported_over_responses"
 
 // overResponsesRemedy is the advice for a request the Responses route cannot
 // carry, for the route the caller used. With reasoning_effort "none" most models
-// keep the request on chat completions as sent.
-func overResponsesRemedy(req *models.ChatCompletionRequest) string {
-	if req.TranslatedFrom != "" || toolRouteOf(resolveModelName(req.Model)) == toolsOnResponses {
+// keep the request on chat completions as sent, unless it was refused with that.
+func overResponsesRemedy(req *models.ChatCompletionRequest, route ToolRoute) string {
+	if route == NotOnChat {
+		return " Remove it from the request."
+	}
+	if req.TranslatedFrom != "" || route == ToolsOnResponses || reasoningEffort(req) == effortNone {
 		return " Remove it from the request, or send it without function tools."
 	}
 	return ` Remove it, or set reasoning_effort to "none" to keep the request on chat completions.`
@@ -827,6 +903,7 @@ type responsesIncomplete struct {
 }
 
 type responsesError struct {
+	Type    string `json:"type"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
@@ -845,17 +922,28 @@ type responsesOutputItem struct {
 }
 
 type responsesUsage struct {
-	InputTokens        int `json:"input_tokens"`
-	OutputTokens       int `json:"output_tokens"`
-	TotalTokens        int `json:"total_tokens"`
+	InputTokens        models.ReportedCount `json:"input_tokens"`
+	OutputTokens       models.ReportedCount `json:"output_tokens"`
+	TotalTokens        models.ReportedCount `json:"total_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens int `json:"cached_tokens"`
-		// CacheWriteTokens is nil for a model that does not report it.
-		CacheWriteTokens *int `json:"cache_write_tokens,omitempty"`
+		CachedTokens models.ReportedCount `json:"cached_tokens"`
+		// CacheWriteTokens is no count for a model that does not report it.
+		CacheWriteTokens models.ReportedCount `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails *struct {
-		ReasoningTokens int `json:"reasoning_tokens"`
+		ReasoningTokens models.ReportedCount `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
+}
+
+// UnmarshalJSON never fails: a usage of another form reports nothing, and does not cost
+// the answer.
+func (u *responsesUsage) UnmarshalJSON(data []byte) error {
+	type plain responsesUsage
+	var read plain
+	if json.Unmarshal(data, &read) == nil {
+		*u = responsesUsage(read)
+	}
+	return nil
 }
 
 // toChat translates a Responses API response into a chat completion. An output
@@ -930,28 +1018,24 @@ func (u *responsesUsage) toChat() *models.Usage {
 	if u == nil {
 		return nil
 	}
-	total := u.TotalTokens
-	if total == 0 && (u.InputTokens > 0 || u.OutputTokens > 0) {
-		total = u.InputTokens + u.OutputTokens
-	}
-	usage := &models.Usage{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		TotalTokens:      total,
-	}
-	if u.InputTokensDetails != nil {
-		b, _ := json.Marshal(u.InputTokensDetails)
+	// ReportedUsage keeps that the provider reported these counts. Without that they are
+	// taken for missing, and an estimate from the visible text replaces them.
+	usage := models.ReportedUsage(u.InputTokens, u.OutputTokens, u.TotalTokens)
+	if details := u.InputTokensDetails; details != nil {
+		b, _ := json.Marshal(struct {
+			CachedTokens     int  `json:"cached_tokens"`
+			CacheWriteTokens *int `json:"cache_write_tokens,omitempty"`
+		}{details.CachedTokens.Int(), details.CacheWriteTokens.Pointer()})
 		raw := json.RawMessage(b)
 		usage.PromptTokensDetails = &raw
-		usage.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens
-		if written := u.InputTokensDetails.CacheWriteTokens; written != nil {
-			usage.PromptDetails.CacheWriteTokens = *written
-		}
+		usage.PromptDetails.CachedTokens = details.CachedTokens.Int()
+		usage.PromptDetails.CacheWriteTokens = details.CacheWriteTokens.Int()
 	}
 	if u.OutputTokensDetails != nil {
-		raw := json.RawMessage(fmt.Sprintf(`{"reasoning_tokens":%d}`, u.OutputTokensDetails.ReasoningTokens))
+		reasoning := u.OutputTokensDetails.ReasoningTokens.Int()
+		raw := json.RawMessage(fmt.Sprintf(`{"reasoning_tokens":%d}`, reasoning))
 		usage.CompletionTokensDetails = &raw
-		usage.CompletionDetails.ReasoningTokens = u.OutputTokensDetails.ReasoningTokens
+		usage.CompletionDetails.ReasoningTokens = reasoning
 	}
 	return usage
 }
@@ -968,6 +1052,7 @@ type responsesStreamEvent struct {
 	Response *responsesResponse   `json:"response"`
 	Code     string               `json:"code"`
 	Message  string               `json:"message"`
+	Error    *responsesError      `json:"error"` // where Azure has an error event's code and message
 }
 
 // responsesStreamConverter translates Responses stream events into chat
@@ -980,6 +1065,10 @@ type responsesStreamConverter struct {
 	// tool_calls deltas are numbered; keyed by output item ID.
 	toolIndex map[string]int
 	done      bool
+	answered  bool // a part of the answer went out (sent)
+	// refused is the error of an item that a chat answer cannot carry. It ends the
+	// stream when the response has told what it used, or after refusedUsageWait.
+	refused *models.APIError
 	// secrets are the credentials the request was sent with, removed exactly
 	// from a failed response's message.
 	secrets []string
@@ -995,9 +1084,42 @@ func (c *responsesStreamConverter) chunk(delta models.Delta, finish *string) mod
 	}
 }
 
+// sent notes a chunk that went out: text, or a part of a call, is a part of the answer.
+func (c *responsesStreamConverter) sent(chunk models.StreamChunk) {
+	for _, choice := range chunk.Choices {
+		if text := choice.Delta.Content; text != nil && *text != "" || choice.Delta.CallBytes() > 0 {
+			c.answered = true
+		}
+	}
+}
+
+// refusedUsageWait is how long a stream goes on after an item that a chat answer cannot
+// carry, for the usage that its last event tells.
+var refusedUsageWait = 3 * time.Second
+
+// withUse is err with what the response used until then, which is what the call costs,
+// once the caller got a part of it. A call that failed before that can go to another
+// provider. Without a count the call stays one whose use is not known.
+func (c *responsesStreamConverter) withUse(err *models.APIError, resp *responsesResponse) *models.APIError {
+	if !c.answered || resp == nil {
+		return err
+	}
+	if usage := resp.Usage.toChat(); usage.HasPromptTokens() || usage.HasCompletionTokens() {
+		err.BillingEvidence = &models.ProviderBillingEvidence{Generation: models.GenerationEvidence{ID: resp.ID}, Usage: usage}
+	}
+	return err
+}
+
 // convert translates one event. It returns the error a failed response ends
 // with, and sets done after the terminal event.
 func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.StreamChunk, *models.APIError) {
+	if c.refused != nil {
+		switch ev.Type {
+		case "response.completed", "response.incomplete", "response.failed", "error":
+		default:
+			return nil, nil // nothing more goes out
+		}
+	}
 	switch ev.Type {
 	case "response.created":
 		if ev.Response != nil {
@@ -1019,6 +1141,9 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 			return nil, nil
 		}
 		if err := checkOutputItem(ev.Item.Type); err != nil {
+			if c.refused = err; c.answered {
+				return nil, nil
+			}
 			c.done = true
 			return nil, err
 		}
@@ -1053,12 +1178,15 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 		if resp == nil {
 			resp = &responsesResponse{}
 		}
+		if c.refused != nil {
+			return nil, c.withUse(c.refused, resp)
+		}
 		// The final response lists every output item, including any the
 		// stream never announced with output_item.added.
 		var out []models.StreamChunk
 		for _, item := range resp.Output {
 			if err := checkOutputItem(item.Type); err != nil {
-				return nil, err
+				return nil, c.withUse(err, resp)
 			}
 			// A function call the stream never announced is carried here,
 			// as the non-streaming answer carries it.
@@ -1095,11 +1223,30 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 		if ev.Response != nil && ev.Response.Error != nil {
 			msg = common.RedactProviderText(ev.Response.Error.Message, c.secrets...)
 		}
-		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, msg)
+		if c.refused != nil {
+			return nil, c.withUse(c.refused, ev.Response)
+		}
+		return nil, c.withUse(models.ErrUpstreamProvider(http.StatusBadGateway, msg), ev.Response)
 
 	case "error":
 		c.done = true
-		return nil, models.ErrUpstreamProvider(http.StatusBadGateway, common.RedactProviderText(ev.Message, c.secrets...))
+		if c.refused != nil {
+			return nil, c.refused
+		}
+		if ev.Error == nil {
+			return nil, models.ErrUpstreamProvider(http.StatusBadGateway, common.RedactProviderText(ev.Message, c.secrets...))
+		}
+		status := http.StatusBadGateway
+		if ev.Error.Type == "too_many_requests" {
+			status = http.StatusTooManyRequests
+		}
+		apiErr := models.ErrUpstreamProvider(status, common.RedactProviderText(ev.Error.Message, c.secrets...))
+		apiErr.Status = status
+		if ev.Error.Code != "" {
+			apiErr.Code = common.RedactProviderText(ev.Error.Code, c.secrets...)
+			models.ReserveGatewayCode(apiErr)
+		}
+		return nil, apiErr
 	}
 	return nil, nil
 }
@@ -1109,16 +1256,5 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 	if !p.ChatNeedsResponses(req) {
 		return "", nil
 	}
-	drops := models.ResponsesOmittedParams(req)
-	if len(drops) == 0 {
-		return models.RouteResponses, nil
-	}
-	out, err := toResponsesRequest(req, req.Stream)
-	if err != nil {
-		return models.RouteResponses, nil
-	}
-	if _, err := json.Marshal(out); err != nil {
-		return models.RouteResponses, nil
-	}
-	return models.RouteResponses, drops
+	return models.RouteResponses, p.overResponses().Drops(req)
 }

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
@@ -36,6 +37,9 @@ const (
 	// definitions, whose JSON can count up to 1.96 times its own tokens. For
 	// Claude 1.5 is an assumption: it has no public tokenizer.
 	inputMargin = 1.5
+	// leastOutputTokens is the lowest limit that a maximum price sends
+	// (agentbudget minClampTokens).
+	leastOutputTokens = 256
 )
 
 // holdOutput holds a request that sets no output limit for the largest one its
@@ -51,12 +55,25 @@ const (
 func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string, base admission.Estimate, mode billing.ReserveMode) (*models.APIError, error) {
 	clearOutputLimit(rc)
 	keepBilledHold(rc)
-	row := mediabound.ModelRow{ID: model, ContextLength: rc.Billing.EndpointContext}
+	row := mediabound.ModelRow{ID: model, ContextLength: rc.Billing.EndpointContext, NoFiles: p.noFiles != nil && p.noFiles(providerID, model)}
 	if p.contextLength != nil {
 		row.ContextLength = max(row.ContextLength, p.contextLength(providerID, model))
 	}
 	bound := admission.CreditBound(rc, providerID, row, p.prices, p.settings.markupBps())
 	limits, room, full := p.outputLimits(rc, providerID, model)
+	// The call's maximum price sets a ceiling. The balance picks a limit as for any
+	// other call, and the ceiling lowers it. One limit is always sent: without it
+	// the answer has no end that the maximum could pay for.
+	ceiling := rc.Billing.OutputCeiling
+	if ceiling > 0 && rc.Request.MaxTokens == nil && rc.Request.MaxCompletionTokens == nil {
+		limits = slices.DeleteFunc(limits, func(n int) bool { return n == 0 || n > room })
+		if len(limits) == 0 {
+			limits = []int{min(ceiling, max(room, leastOutputTokens))} // beside a long prompt
+		}
+		room, full = math.MaxInt, max(full, ceiling)
+	} else {
+		ceiling = math.MaxInt
+	}
 	if len(limits) == 0 {
 		return p.holdBound(rc, model, base, bound, p.largestOutput(rc, providerID, model, row.ContextLength), mode)
 	}
@@ -89,6 +106,10 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 		if limit > room {
 			break // the balance allows more than the context does
 		}
+		if limit > ceiling {
+			limit = ceiling
+			est = admission.WorstCase(rc, providerID, model, p.prices, p.settings.markupBps(), limit)
+		}
 		est.UnansweredMicros = &owed
 		refused, err := p.holdBound(rc, model, est, bound, limit, mode)
 		if err != nil || (refused != nil && last) {
@@ -111,17 +132,18 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 
 // holdBound holds the most that the call can cost with an answer of output
 // tokens (admission.CreditBound), or est when the balance is too small for
-// that: no call that est admits is refused for its bound. An owned request keeps
-// est, because its ledger charges the whole hold for a call without an answer.
+// that: no call that est admits is refused for its bound. Such an uncovered call
+// waits only for another one of its org. An owned request keeps est, because its
+// ledger charges the whole hold for a call without an answer.
 func (p *Plugin) holdBound(rc *models.RequestContext, model string, est admission.Estimate, raised func(admission.Estimate, int) admission.Estimate, output int, mode billing.ReserveMode) (*models.APIError, error) {
 	if rc.Billing.OwnedRequired || rc.Billing.OwnedRequest {
-		return p.hold(rc, model, est, mode)
+		return p.hold(rc, model, est, est.Micros, mode)
 	}
 	bound := raised(est, output)
 	if bound.Micros <= est.Micros {
-		return p.hold(rc, model, est, mode)
+		return p.hold(rc, model, est, est.Micros, mode)
 	}
-	refused, err := p.hold(rc, model, bound, mode)
+	refused, err := p.hold(rc, model, bound, bound.Micros, mode)
 	if err == nil && refused == nil {
 		rc.Billing.AttemptExcessMicros = bound.Micros - est.Micros
 		rc.Billing.HoldExcessMicros += rc.Billing.AttemptExcessMicros
@@ -129,7 +151,11 @@ func (p *Plugin) holdBound(rc *models.RequestContext, model string, est admissio
 	if err != nil || refused == nil || refused.Status != http.StatusPaymentRequired {
 		return refused, err
 	}
-	refused, err = p.hold(rc, model, est, mode)
+	uncovered := billing.ReserveNewUncovered
+	if mode == billing.ReserveAdd {
+		uncovered = billing.ReserveAddUncovered
+	}
+	refused, err = p.hold(rc, model, est, bound.Micros, uncovered)
 	if err == nil && refused == nil && rc.Billing.CreditsRemainingMicros != nil {
 		slog.Info("managed credits: the balance does not cover the most this call can cost",
 			"request_id", rc.RequestID, "model", model, "bound_micros", bound.Micros, "hold_micros", est.Micros,
@@ -200,7 +226,7 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	if req == nil || req.MaxTokens != nil || req.MaxCompletionTokens != nil || p.settings.DefaultMaxOutputTokens <= 0 ||
 		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) ||
 		p.listedFree(rc, providerID, model) {
-		return nil, 0, 0
+		return nil, math.MaxInt, 0
 	}
 	most := math.MaxInt
 	if p.maxOutput != nil {
@@ -235,7 +261,7 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	thinking := thinkingBudget(req)
 	roomLimits := room >= min(middleOutputTokens, most)
 	if least > room && !roomLimits {
-		return nil, 0, 0
+		return nil, room, 0
 	}
 	if hasUnsizedPart(req) && thinking < middleOutputTokens {
 		most = min(most, middleOutputTokens)

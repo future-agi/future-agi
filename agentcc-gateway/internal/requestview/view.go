@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,6 +44,8 @@ type View struct {
 	done   bool   // read has run
 	chat   *chat  // what read gave, nil when it failed
 	reason string // why read failed, or could not read all of the body
+
+	unwritten []int // UnwrittenDescriptions
 }
 
 // Anthropic is a Messages API body.
@@ -86,6 +89,15 @@ func (v *View) ChatRequest(ctx context.Context) (*models.ChatCompletionRequest, 
 		return nil, v.reason
 	}
 	return v.chat.req, v.reason
+}
+
+// SentFields is the models.SentFields of a body that ChatRequest has read. One
+// that cannot be read is no reason to refuse the request.
+func (v *View) SentFields() (sent models.SentFields) {
+	if v.chat != nil {
+		sent = v.chat.sent
+	}
+	return sent
 }
 
 // UnreadTokens estimates the prompt tokens the provider counts and
@@ -145,6 +157,10 @@ type chat struct {
 	// body, and the arguments as read, to tell a call a check rewrote
 	// (ApplyChecks).
 	calls [][]call
+	// Per tool of req: where its description and its parameters are in the
+	// body, and both as read, to tell one a check rewrote (ApplyChecks).
+	tools []toolSite
+	sent  models.SentFields // slices of the body
 	// The size of each part the checks do not read (doc.media), and of the
 	// images' URLs, which hold inline image data (UnreadTokens).
 	media      []int
@@ -161,6 +177,17 @@ type call struct {
 	at   path
 	str  bool
 	read string
+}
+
+// toolSite is where a tool's definition is in the body: the object at at, which
+// holds the description, and the parameters under schema. at is nil for a tool
+// the gateway reads by a name alone.
+type toolSite struct {
+	at          path
+	schema      string
+	description string
+	parameters  json.RawMessage
+	first       models.ToolFunction // as the client sent it
 }
 
 // path is where a value is in a JSON document: object keys and array
@@ -256,6 +283,14 @@ func newBuilder(d *doc) *builder {
 	return &builder{c: chat{req: &models.ChatCompletionRequest{}}, d: d}
 }
 
+// grow makes room for n more messages at once: a list that grows exists twice.
+func (b *builder) grow(n int) {
+	c := &b.c
+	c.req.Messages = slices.Grow(c.req.Messages, n)
+	c.texts, c.seps = slices.Grow(c.texts, n), slices.Grow(c.seps, n)
+	c.read, c.calls = slices.Grow(c.read, n), slices.Grow(c.calls, n)
+}
+
 // add finishes m and appends it, unless it holds nothing: no text, no image
 // and no tool call. A message with an image holds its pieces as content
 // parts, whose text the checks read joined with a space; any other holds
@@ -302,9 +337,10 @@ func (b *builder) add(m *message) {
 	b.c.calls = append(b.c.calls, m.calls)
 }
 
-// tool adds a tool the request offers. Its parameters are a copy: the
-// readers' values are slices of the body.
-func (b *builder) tool(name, description string, parameters json.RawMessage) {
+// tool adds a tool the request offers, which the body holds at at with its
+// parameters under schema. Its parameters are a copy: the readers' values are
+// slices of the body.
+func (b *builder) tool(name, description string, parameters json.RawMessage, at path, schema string) {
 	if name == "" {
 		return
 	}
@@ -313,6 +349,8 @@ func (b *builder) tool(name, description string, parameters json.RawMessage) {
 	}
 	b.c.req.Tools = append(b.c.req.Tools, models.Tool{Type: "function",
 		Function: models.ToolFunction{Name: name, Description: description, Parameters: parameters}})
+	b.c.tools = append(b.c.tools, toolSite{at: at, schema: schema, description: description, parameters: parameters,
+		first: models.ToolFunction{Description: description, Parameters: parameters}})
 }
 
 // hasTool says whether the request already offers a tool named name.

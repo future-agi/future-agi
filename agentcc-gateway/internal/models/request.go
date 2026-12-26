@@ -172,6 +172,67 @@ func skipJSONValue(data []byte, pos int) int {
 	}
 }
 
+// countJSONItems returns how many objects and nulls the list in data starts
+// with, and 0 for any other value. Any other item is an error, so it needs no
+// room. json.Valid has already confirmed data.
+func countJSONItems(data []byte) int {
+	pos := skipJSONWS(data, 0)
+	if pos >= len(data) || data[pos] != '[' {
+		return 0
+	}
+	items := 0
+	for pos = skipJSONWS(data, pos+1); pos < len(data) && (data[pos] == '{' || data[pos] == 'n'); items++ {
+		pos = skipJSONWS(data, skipJSONValue(data, pos))
+		if pos < len(data) && data[pos] == ',' {
+			pos = skipJSONWS(data, pos+1)
+		}
+	}
+	return items
+}
+
+// unreadRoom is how many items get their room before the first one is read. A
+// longer list is read once without keeping its items: a request that ends in an
+// error at an early item must not take the memory of all the others.
+const unreadRoom = 1000
+
+// unmarshalList is json.Unmarshal into a list that gets its size first. A list
+// that grows while it is read exists twice each time it grows. checked says that
+// each item is known to be readable. Without it a list inside a list that is
+// itself read twice would be read once more each time.
+func unmarshalList[T any](data []byte, list *[]T, checked bool) error {
+	n := countJSONItems(data)
+	if n > unreadRoom && !checked && !readableItems[T](data) {
+		n = 0
+	}
+	if n > 0 && *list == nil {
+		*list = make([]T, 0, n)
+	}
+	return json.Unmarshal(data, list)
+}
+
+// checkList is the error of json.Unmarshal into a []T. A list without an error is
+// not built.
+func checkList[T any](data []byte) error {
+	if countJSONItems(data) > 0 && readableItems[T](data) {
+		return nil
+	}
+	var list []T
+	return json.Unmarshal(data, &list)
+}
+
+// readableItems says whether each item of the list in data can be read as a T.
+func readableItems[T any](data []byte) bool {
+	for pos := skipJSONWS(data, skipJSONWS(data, 0)+1); pos < len(data) && data[pos] != ']'; pos = nextJSONMember(data, pos) {
+		start := pos
+		pos = skipJSONValue(data, pos)
+		var item T
+		if json.Unmarshal(data[start:pos], &item) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 	if err := checkJSONDepth(data, maxJSONNestingDepth); err != nil {
 		return err
@@ -215,7 +276,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "messages":
 			var msgs []Message
 			var hasUnknown bool
-			msgs, hasUnknown, err = decodeMessagesWithWireCheck(v)
+			msgs, hasUnknown, err = decodeMessagesWithWireCheck(v, nil, new(int))
 			if err == nil {
 				r.Messages = msgs
 				r.HasUnknownMessageFields = hasUnknown
@@ -253,7 +314,7 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 		case "seed":
 			err = json.Unmarshal(v, &r.Seed)
 		case "tools":
-			err = json.Unmarshal(v, &r.Tools)
+			err = unmarshalList(v, &r.Tools, false)
 		case "tool_choice":
 			err = json.Unmarshal(v, &r.ToolChoice)
 		case "parallel_tool_calls":
@@ -316,7 +377,17 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
+// decodeMessagesWithWireCheck adds the messages of raw to msgs, or to a new list
+// of their number when msgs is nil, as it is for a body. Clone gives it the list
+// that it fills. entries counts the messages of the request that have an entry
+// (maxRequestEntries). The bool is for HasUnknownMessageFields.
+func decodeMessagesWithWireCheck(raw json.RawMessage, msgs []Message, entries *int) ([]Message, bool, error) {
+	return decodeMessages(raw, msgs, entries, true)
+}
+
+// decodeMessages is decodeMessagesWithWireCheck. Without keep it only reads: it
+// gives no messages, and the error if there is one.
+func decodeMessages(raw json.RawMessage, msgs []Message, entries *int, keep bool) ([]Message, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if bytes.Equal(trimmed, []byte("null")) {
 		return nil, false, nil
@@ -326,17 +397,28 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 		return nil, false, json.Unmarshal(trimmed, &msgs)
 	}
 
-	msgs := make([]Message, 0)
+	checked := msgs != nil // Clone wrote raw itself
+	if msgs == nil && keep {
+		n := countJSONItems(trimmed)
+		if n > unreadRoom {
+			if _, _, err := decodeMessages(trimmed, nil, nil, false); err != nil {
+				return nil, false, err
+			}
+			checked = true
+		}
+		msgs = make([]Message, 0, n)
+	}
 	var walk keyWalk
 	hasUnknown := false
-	entries := 0
 	pos := skipJSONWS(trimmed, 1)
 	for pos < len(trimmed) && trimmed[pos] != ']' {
 		elemEnd := skipJSONValue(trimmed, pos)
 		elem := trimmed[pos:elemEnd]
 		if bytes.Equal(elem, []byte("null")) {
 			hasUnknown = true
-			msgs = append(msgs, Message{})
+			if keep {
+				msgs = append(msgs, Message{})
+			}
 		} else if len(elem) == 0 || elem[0] != '{' {
 			var fallback []Message
 			return nil, false, json.Unmarshal(trimmed, &fallback)
@@ -353,6 +435,12 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				}
 				fpos = skipJSONWS(elem, keyEnd)
 				fpos = skipJSONWS(elem, fpos+1) // skip ':'
+				if !keep {
+					switch k {
+					case "content", "thinking_blocks", "annotations", "reasoning_details", "images":
+						k = "" // kept as it came: no error, and nothing to copy
+					}
+				}
 				var valEnd int
 				if k == "content" {
 					walk.edits = walk.edits[:0]
@@ -373,7 +461,11 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				case "name":
 					err = json.Unmarshal(val, &msg.Name)
 				case "tool_calls":
-					err = json.Unmarshal(val, &msg.ToolCalls)
+					if keep {
+						err = unmarshalList(val, &msg.ToolCalls, checked)
+					} else {
+						err = checkList[ToolCall](val)
+					}
 				case "function_call":
 					err = json.Unmarshal(val, &msg.FunctionCall)
 				case "tool_call_id":
@@ -424,10 +516,12 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				}
 				msg.Content = OneKeyPerField(msg.Content, ContentPartShape)
 			}
-			if entries < maxRequestEntries && registerContentCache(msg.Content) {
-				entries++
+			if keep {
+				if *entries < maxRequestEntries && registerContentCache(msg.Content) {
+					*entries++
+				}
+				msgs = append(msgs, msg)
 			}
-			msgs = append(msgs, msg)
 		}
 
 		pos = skipJSONWS(trimmed, elemEnd)

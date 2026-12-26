@@ -4754,6 +4754,7 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
     avg_latency_ms: zod.number(),
     unique_users: zod.number(),
     unique_api_keys: zod.number(),
+    active_accounts: zod.number(),
   }),
   by_account: zod.array(
     zod.object({
@@ -4763,8 +4764,11 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
       scope: zod.string(),
       requests: zod.number(),
       tokens: zod.number(),
+      cached_tokens: zod.number(),
       cost_usd: zod.number(),
+      error_count: zod.number(),
       error_rate_pct: zod.number(),
+      last_used_at: zod.string().min(1),
       top_model: zod.string(),
     }),
   ),
@@ -4775,8 +4779,11 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
       name: zod.string(),
       requests: zod.number(),
       tokens: zod.number(),
+      cached_tokens: zod.number(),
       cost_usd: zod.number(),
+      error_count: zod.number(),
       error_rate_pct: zod.number(),
+      last_used_at: zod.string().min(1),
       account_count: zod.number(),
     }),
   ),
@@ -4787,8 +4794,11 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
       key_prefix: zod.string(),
       requests: zod.number(),
       tokens: zod.number(),
+      cached_tokens: zod.number(),
       cost_usd: zod.number(),
+      error_count: zod.number(),
       error_rate_pct: zod.number(),
+      last_used_at: zod.string().min(1),
       account_count: zod.number(),
     }),
   ),
@@ -10208,8 +10218,9 @@ export const AgentccGatewaysUpdateMcpGuardrailsResponse = zod.object({
 });
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * With ``add_only`` it only adds: an ID that is in use answers 409 and
+nothing is saved.
+ * @summary Add a server, or replace the one with this ID.
  */
 export const AgentccGatewaysUpdateMcpServerParams = zod.object({
   id: zod.string(),
@@ -10221,6 +10232,12 @@ export const AgentccGatewaysUpdateMcpServerBody = zod.object({
     zod.string(),
     zod.looseObject({}).describe("Any valid JSON value."),
   ),
+  add_only: zod
+    .boolean()
+    .optional()
+    .describe(
+      "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
+    ),
 });
 
 export const AgentccGatewaysUpdateMcpServerResponse = zod.object({
@@ -14308,6 +14325,27 @@ export const AgentccOrgConfigsListResponse = zod.object({
           zod.null(),
         ])
         .optional(),
+      last_guardrail_change: zod
+        .union([
+          zod
+            .object({
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.union([
+                zod
+                  .string()
+                  .min(1)
+                  .describe(
+                    "Who it was, by the same rule as last_activation.by.",
+                  ),
+                zod.null(),
+              ]),
+            })
+            .describe(
+              "The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
     }),
   ),
   next_before_version: zod
@@ -17513,6 +17551,12 @@ GET /agentcc/spend-summary/?period=monthly
 With page_size=N an answer has at most N organizations, and next_cursor:
 send it as cursor to get the next page, until it is empty. Every
 organization is on one page. With org_id=ID it has that organization only.
+
+With since=T, until=T or both it counts the requests of the period that
+started in [since, until), and names both. What is known by the day only
+counts in the window that the day begins in. The answers for windows that
+cover the period add up to the one for all of it, so a caller can read a
+period that is too long for one answer in pieces.
  */
 export const agentccSpendSummaryListQueryPageSizeMax = 1000;
 
@@ -17523,6 +17567,18 @@ export const AgentccSpendSummaryListQueryParams = zod.object({
     .optional()
     .describe(
       "Answer for this organization only. orgs is empty when it has no spend.",
+    ),
+  since: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Count only the requests of the period that started at this time or later.",
+    ),
+  until: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Count only the requests of the period that started before this time.",
     ),
   page_size: zod
     .number()
@@ -17543,6 +17599,14 @@ export const AgentccSpendSummaryListResponse = zod.object({
   result: zod.object({
     period: zod.enum(["daily", "weekly", "monthly", "total"]),
     period_start: zod.iso.datetime({ offset: true }),
+    since: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("As in the query, when it was sent."),
+    until: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("As in the query, when it was sent."),
     orgs: zod.record(
       zod.string(),
       zod.object({
@@ -84683,6 +84747,12 @@ export const OmegaHubV1ReviewEntriesRestoreCreateBody = zod.object({
     .describe(
       "The time in the tombstone the maintainer read; 409 when the entry has changed since",
     ),
+  blockedVersions: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others",
+    ),
 });
 
 export const OmegaHubV1ReviewEntriesUnrankCreateParams = zod.object({
@@ -84958,9 +85028,14 @@ export const OmegaHubV1SubmissionsWithdrawCreateParams = zod.object({
   submission_id: zod.string(),
 });
 
-export const OmegaHubV1SubmissionsWithdrawCreateBody = zod
-  .looseObject({})
-  .describe("No body: send nothing, or {}.");
+export const OmegaHubV1SubmissionsWithdrawCreateBody = zod.object({
+  seenStatus: zod
+    .string()
+    .optional()
+    .describe(
+      "The state the person saw; 409 when checks failed or changes were asked for since then",
+    ),
+});
 
 export const OmegaRolloutAdminAuditListQueryParams = zod.object({
   product: zod
@@ -140318,6 +140393,22 @@ export const SimulateApiRlAccessReadResponse = zod.object({
       "Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this.",
     ),
   reason: zod.union([zod.string().min(1), zod.null()]),
+  unavailable_reason: zod.union([
+    zod
+      .enum([
+        "voice",
+        "live_site",
+        "cua_uncertified",
+        "not_locked",
+        "not_built",
+        "compose_unsupported",
+        "other",
+      ])
+      .describe(
+        "The code of ``reason``; null when rl_available is true. ``other`` is a refusal with no code of its own: show ``reason``.",
+      ),
+    zod.null(),
+  ]),
   sessions: zod.array(
     zod.object({
       kind: zod.string().min(1).optional(),
@@ -140578,18 +140669,44 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
         zod.null(),
       ]),
       training_pass_rate: zod.union([zod.number(), zod.null()]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored held-out and training attempts name; empty when none names one.",
+        ),
     }),
   ),
+  reward_versions_differ: zod
+    .boolean()
+    .describe(
+      "Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training.",
+    ),
   headline: zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.union([zod.number(), zod.null()]),
-    verdict: zod
-      .string()
-      .min(1)
-      .describe(
-        'The call on ``delta``: "no_held_out" when the basis is training.',
-      ),
+    verdict: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          'The call on ``delta``: "no_held_out" when the basis is training; null when reward_versions_differ.',
+        ),
+      zod.null(),
+    ]),
+    verdict_reason: zod.union([
+      zod
+        .enum([
+          "too_few_scored",
+          "change_too_small",
+          "no_held_out",
+          "reward_versions_differ",
+        ])
+        .describe(
+          "Why no call was made; null when verdict is improved or worse.",
+        ),
+      zod.null(),
+    ]),
     training: zod
       .object({
         delta: zod.union([
@@ -140600,11 +140717,26 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
             ),
           zod.null(),
         ]),
-        verdict: zod
-          .enum(["improved", "worse", "not enough to tell"])
-          .describe(
-            "A change of 10 points or more with 3 or more scored on each side is a call.",
-          ),
+        verdict: zod.union([
+          zod
+            .enum(["improved", "worse", "not enough to tell"])
+            .describe(
+              "A change of 10 points or more with 3 or more scored on each side is a call; null when reward_versions_differ.",
+            ),
+          zod.null(),
+        ]),
+        verdict_reason: zod.union([
+          zod
+            .enum([
+              "too_few_scored",
+              "change_too_small",
+              "reward_versions_differ",
+            ])
+            .describe(
+              "Why no call was made; null when verdict is improved or worse.",
+            ),
+          zod.null(),
+        ]),
       })
       .describe(
         "The training change and its own call, whichever basis the headline takes.",
@@ -140954,6 +141086,11 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
@@ -141277,6 +141414,11 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
             }),
             zod.null(),
           ]),
+          reward_versions: zod
+            .array(zod.string().min(1))
+            .describe(
+              "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+            ),
           started_at: zod.iso.datetime({ offset: true }),
           ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
         }),
@@ -141517,18 +141659,44 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
         zod.null(),
       ]),
       training_pass_rate: zod.union([zod.number(), zod.null()]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored held-out and training attempts name; empty when none names one.",
+        ),
     }),
   ),
+  reward_versions_differ: zod
+    .boolean()
+    .describe(
+      "Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training.",
+    ),
   headline: zod.object({
     basis: zod.string().min(1),
     baseline: zod.string().min(1),
     delta: zod.union([zod.number(), zod.null()]),
-    verdict: zod
-      .string()
-      .min(1)
-      .describe(
-        'The call on ``delta``: "no_held_out" when the basis is training.',
-      ),
+    verdict: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          'The call on ``delta``: "no_held_out" when the basis is training; null when reward_versions_differ.',
+        ),
+      zod.null(),
+    ]),
+    verdict_reason: zod.union([
+      zod
+        .enum([
+          "too_few_scored",
+          "change_too_small",
+          "no_held_out",
+          "reward_versions_differ",
+        ])
+        .describe(
+          "Why no call was made; null when verdict is improved or worse.",
+        ),
+      zod.null(),
+    ]),
     training: zod
       .object({
         delta: zod.union([
@@ -141539,11 +141707,26 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
             ),
           zod.null(),
         ]),
-        verdict: zod
-          .enum(["improved", "worse", "not enough to tell"])
-          .describe(
-            "A change of 10 points or more with 3 or more scored on each side is a call.",
-          ),
+        verdict: zod.union([
+          zod
+            .enum(["improved", "worse", "not enough to tell"])
+            .describe(
+              "A change of 10 points or more with 3 or more scored on each side is a call; null when reward_versions_differ.",
+            ),
+          zod.null(),
+        ]),
+        verdict_reason: zod.union([
+          zod
+            .enum([
+              "too_few_scored",
+              "change_too_small",
+              "reward_versions_differ",
+            ])
+            .describe(
+              "Why no call was made; null when verdict is improved or worse.",
+            ),
+          zod.null(),
+        ]),
       })
       .describe(
         "The training change and its own call, whichever basis the headline takes.",
@@ -141922,6 +142105,11 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      reward_versions: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+        ),
       started_at: zod.iso.datetime({ offset: true }),
       ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
@@ -142167,6 +142355,8 @@ export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault = 1
 export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMin = 8192;
 export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMax = 1048576;
 
+export const simulateApiRlV1EvaluationsCreateBodyTrainingRunMax = 128;
+
 export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
   env_name: zod.string().optional(),
   checkpoint_id: zod
@@ -142219,6 +142409,11 @@ export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
           simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault,
         ),
     })
+    .optional(),
+  training_run: zod
+    .string()
+    .min(1)
+    .max(simulateApiRlV1EvaluationsCreateBodyTrainingRunMax)
     .optional(),
 });
 
@@ -142964,6 +143159,11 @@ export const SimulateApiRunPolicyListResponse = zod.object({
   updated_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
   can_edit: zod.boolean(),
   billing_active: zod.boolean(),
+  limited_runs: zod
+    .array(zod.enum(["environment", "voice", "text"]))
+    .describe(
+      "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+    ),
 });
 
 /**
@@ -142996,6 +143196,11 @@ export const SimulateApiRunPolicyUpdateResponse = zod.object({
   updated_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
   can_edit: zod.boolean(),
   billing_active: zod.boolean(),
+  limited_runs: zod
+    .array(zod.enum(["environment", "voice", "text"]))
+    .describe(
+      "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+    ),
 });
 
 /**

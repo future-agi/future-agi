@@ -44,9 +44,9 @@ func TestMessagesRoutingFundedFallbackRefusesControls(t *testing.T) {
 	}
 }
 
-// Native-only tool-result content must either stay on the lossless native
-// path or be refused before canonical routing silently extracts just its text.
-func TestMessagesRoutingToolResultImageRefused(t *testing.T) {
+// Native-only tool-result content stays on the lossless native path, with a
+// routing chain too: the canonical path would extract just its text.
+func TestMessagesRoutingToolResultImageGoesOutAsWritten(t *testing.T) {
 	const image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aW1hZ2UtcHJvYmU="}}`
 	for _, stream := range []bool{false, true} {
 		for _, routed := range []bool{false, true} {
@@ -85,13 +85,6 @@ func TestMessagesRoutingToolResultImageRefused(t *testing.T) {
 				req.Header.Set("x-api-key", r7CustA)
 				w := httptest.NewRecorder()
 				srv.httpServer.Handler.ServeHTTP(w, req)
-				if routed {
-					assertMessagesToolResultMediaRefusal(t, w)
-					if len(bodies) != 0 {
-						t.Fatalf("routed image must be refused before dispatch: calls=%d", len(bodies))
-					}
-					return
-				}
 				if w.Code != http.StatusOK || len(bodies) != 1 {
 					t.Fatalf("lossless native path changed: status=%d calls=%d body=%s", w.Code, len(bodies), w.Body)
 				}

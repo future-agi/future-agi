@@ -104,6 +104,11 @@ func (s *ManagedCreditStore) Reserve(ctx context.Context, org, holdID string, mi
 	}
 	k := s.keys(org)
 	now := s.now()
+	mode, isUncovered := mode.Split()
+	uncovered := 0
+	if isUncovered {
+		uncovered = 1
+	}
 	// One id for each call, outside the closure: go-redis sends the script again
 	// when the connection breaks, and the hold must count once.
 	sent := k.holds + ":" + rand.Text()
@@ -112,7 +117,7 @@ func (s *ManagedCreditStore) Reserve(ctx context.Context, org, holdID string, mi
 		var err error
 		reply, err = reserveScript.Run(ctx, rdb, []string{k.acct, k.holds, k.holdexp, s.ownedKeys(org, holdID)[5], k.settled(holdID), sent},
 			holdID, max(micros, 0), now.Add(ttl).UnixMilli(), now.UnixMilli(), string(mode),
-			s.overdraftMicros, billing.SweepLimit).Slice()
+			s.overdraftMicros, billing.SweepLimit, uncovered).Slice()
 		return err
 	})
 	if err != nil {
@@ -336,6 +341,12 @@ end
 // is never held again: nothing would release it. The decision is
 // billing.decideReserve's.
 //
+// ARGV[8] is 1 for an uncovered hold. It is refused while the id in the account's
+// field uncovered still holds, and then takes its place. Nothing clears the field:
+// a call ends by its hold, also in an older gateway that does not know the field.
+// A hold that went on to an owned attempt has no expiry; uncovered_until ends its
+// place, so that a gateway that is gone does not keep it.
+//
 // KEYS: acct, holds, holdexp, owned request, settled marker, this call's id.
 var reserveScript = redis.NewScript(luaState + `
 if redis.call('EXISTS', KEYS[4]) == 1 then return redis.error_reply('owned hold requires attempt reservation') end
@@ -351,6 +362,15 @@ local left = (tonumber(a[1]) or 0) - (tonumber(a[2]) or 0) + tonumber(ARGV[6])
 local held = tonumber(a[3]) or 0
 if left <= 0 then return state('exhausted') end
 if left - held >= micros then
+  if ARGV[8] == '1' then
+    local place = redis.call('HMGET', KEYS[1], 'uncovered', 'uncovered_until')
+    local other = place[1]
+    if other and other ~= id and redis.call('HEXISTS', KEYS[2], other) == 1 then
+      local expires = redis.call('ZSCORE', KEYS[3], other) or place[2]
+      if expires and tonumber(expires) > tonumber(ARGV[4]) then return state('one_at_a_time') end
+    end
+    redis.call('HSET', KEYS[1], 'uncovered', id, 'uncovered_until', ARGV[3])
+  end
   redis.call('HINCRBY', KEYS[2], id, ARGV[2])
   redis.call('ZADD', KEYS[3], ARGV[3], id)
   redis.call('HINCRBY', KEYS[1], 'held', ARGV[2])

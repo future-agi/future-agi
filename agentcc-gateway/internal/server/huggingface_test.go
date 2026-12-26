@@ -96,7 +96,7 @@ func TestHuggingFacePresetChat(t *testing.T) {
 			if tc.fromFile {
 				// Only type and api_key: base_url and api_format must come from the preset.
 				path := filepath.Join(t.TempDir(), "config.yaml")
-				file := "providers:\n  huggingface:\n    type: huggingface\n    api_key: synthetic-provider-credential\n"
+				file := "auth:\n  enabled: false\nproviders:\n  huggingface:\n    type: huggingface\n    api_key: synthetic-provider-credential\n"
 				if err := os.WriteFile(path, []byte(file), 0600); err != nil {
 					t.Fatal(err)
 				}

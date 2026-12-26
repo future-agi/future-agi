@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -120,5 +122,91 @@ func TestNativePolicyResponsesIncidentalOutgoing(t *testing.T) {
 			want := strings.Replace(body, `,{"type":"function","name":"drop"}`, "", 1)
 			assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body, want, tc.refuse)
 		})
+	}
+}
+
+// An agent that continues its last response sends only the result of the call. The
+// gateway knows that response, so the policy can take the other tool out.
+func TestNativePolicyContinuesAStoredResponse(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			g, calls, spy := nativeCompatGateway(t, config.ToolPolicyConfig{Enabled: true, Deny: []string{"drop"}, DefaultAction: "strip"})
+			// A first answer, for the binding that the gateway gives this provider.
+			code, answer := g.do(t, "/v1/responses", `{"model":"gpt-4o","input":"hi"}`)
+			var first struct{ ID string }
+			if json.Unmarshal([]byte(answer), &first) != nil || code != 200 {
+				t.Fatalf("the first request -> %d %s", code, answer)
+			}
+			known := g.srv.handlers.responsesStore.Get(first.ID, postBlockOrg)
+			if known == nil {
+				t.Fatalf("the gateway does not keep %q", first.ID)
+			}
+			for id, name := range map[string]string{"resp_keep": "keep", "resp_drop": "drop"} {
+				kept := `{"id":"` + id + `","output":[{"type":"function_call","id":"f1","call_id":"c1","name":"` + name + `","arguments":"{}"}]}`
+				if !g.srv.handlers.responsesStore.PutBound(id, postBlockOrg, known.ContinuationBinding, []byte(kept)) {
+					t.Fatal("the response is not stored")
+				}
+			}
+			for id, refuse := range map[string]bool{"resp_keep": false, "resp_drop": true, "resp_unknown": true} {
+				body := fmt.Sprintf(`{"model":"gpt-4o","stream":%t,"previous_response_id":%q,"input":[{"type":"function_call_output","call_id":"c1","output":"x"}],"tools":[{"type":"function","name":"keep"},{"type":"function","name":"drop"}]}`, stream, id)
+				assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body, strings.Replace(body, `,{"type":"function","name":"drop"}`, "", 1), refuse)
+			}
+		})
+	}
+}
+
+// A quick client continues a streamed answer at its last event, before the gateway
+// keeps the body. The gateway waits for it, and only for one that is on its way.
+func TestNativePolicyWaitsForAnAnswerOnItsWay(t *testing.T) {
+	g, calls, spy := nativeCompatGateway(t, config.ToolPolicyConfig{Enabled: true, Deny: []string{"drop"}, DefaultAction: "strip"})
+	code, answer := g.do(t, "/v1/responses", `{"model":"gpt-4o","input":"hi"}`)
+	var first struct{ ID string }
+	if json.Unmarshal([]byte(answer), &first) != nil || code != 200 {
+		t.Fatalf("the first request -> %d %s", code, answer)
+	}
+	store := g.srv.handlers.responsesStore
+	binding := store.Get(first.ID, postBlockOrg).ContinuationBinding
+	if !store.PutBound("resp_quick", postBlockOrg, binding, nil) { // what a stream's first event leaves
+		t.Fatal("the id is not recorded")
+	}
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		store.PutBound("resp_quick", postBlockOrg, binding, []byte(`{"id":"resp_quick","output":[{"type":"function_call","call_id":"c1","name":"keep","arguments":"{}"}]}`))
+	}()
+	body := func(id string) string {
+		return fmt.Sprintf(`{"model":"gpt-4o","previous_response_id":%q,"input":[{"type":"function_call_output","call_id":"c1","output":"x"}],"tools":[{"type":"function","name":"keep"},{"type":"function","name":"drop"}]}`, id)
+	}
+	assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body("resp_quick"), strings.Replace(body("resp_quick"), `,{"type":"function","name":"drop"}`, "", 1), false)
+	start := time.Now()
+	assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body("resp_unknown"), "", true)
+	if took := time.Since(start); took > keptResponseWait/2 {
+		t.Errorf("the refusal for a response that nobody made took %s", took)
+	}
+}
+
+// The provider calls the tools of an MCP server on its own. A name that the policy denies
+// does not reach it, in the server's entry or beside it.
+func TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		g, calls, spy := nativeCompatGateway(t, config.ToolPolicyConfig{Enabled: true, Deny: []string{"drop"}, DefaultAction: "strip"})
+		body := func(more, input, tools string) string {
+			return fmt.Sprintf(`{"model":"gpt-4o","stream":%t,%s"input":[{"role":"user","content":"hi"}%s],"tools":[{"type":"function","name":"keep"}%s]}`, stream, more, input, tools)
+		}
+		server := func(fields string) string {
+			return `,{"type":"mcp","server_label":"files","server_url":"https://example.invalid"` + fields + `}`
+		}
+		for name, tc := range map[string]struct {
+			sent, want string // want is "" for a request that is refused
+		}{
+			"one of two names":  {body("", "", server(`,"allowed_tools":["list","drop"]`)), body("", "", server(`,"allowed_tools":["list"]`))},
+			"the only name":     {body("", "", server(`,"allowed_tools":["drop"]`)), body("", "", "")},
+			"no name":           {body("", "", server("")), body("", "", server(""))},
+			"chosen":            {body(`"tool_choice":{"type":"mcp","server_label":"files","name":"drop"},`, "", server("")), ""},
+			"a call with a yes": {body("", `,{"type":"mcp_approval_request","id":"a1","server_label":"files","name":"drop","arguments":"{}"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":true}`, server("")), ""},
+		} {
+			t.Run(fmt.Sprintf("%s/stream=%t", name, stream), func(t *testing.T) {
+				assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", tc.sent, tc.want, tc.want == "")
+			})
+		}
 	}
 }

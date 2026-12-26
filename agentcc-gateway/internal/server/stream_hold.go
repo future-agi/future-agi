@@ -48,6 +48,18 @@ type heldStream struct {
 	buf     bytes.Buffer
 	holding bool
 	over    bool
+	// failure is the provider's own error event, when it ended the stream with one.
+	// failureOnly says that nothing else of the stream goes out: the checks could not
+	// read the answer before it.
+	failure     []byte
+	failureOnly bool
+}
+
+// failedWith keeps the error event with which the provider ended the stream. Safe on nil.
+func (s *heldStream) failedWith(event []byte) {
+	if s != nil {
+		s.failure = bytes.Clone(event)
+	}
 }
 
 // newHeldStream holds w's body, or returns nil when w cannot flush (the
@@ -114,14 +126,19 @@ func (s *heldStream) discard() {
 // beforeChecks is called right before the post-plugins run on a held
 // stream's answer: when the stream went over its bound, or read is false
 // (the assembly the checks read is not the whole answer: a choice past
-// maxStreamCaptureChoices, a line past maxSSELineBytes, or a tool call that is
-// cut off or cannot be told from another), the checks cannot read what the client would get, and the guardrail plugin refuses it
-// (answer_unavailable) rather than let it out unchecked. Safe on nil.
+// maxStreamCaptureChoices, an output in a form that is not known, or on a chat stream a
+// tool call that is cut off or cannot be told from another), the checks cannot read what
+// the client would get, and the guardrail plugin refuses it
+// (answer_unavailable) rather than let it out unchecked. When the provider ended the
+// stream with an error of its own, the client gets that error alone instead: it says
+// what happened, and whether to try again. Safe on nil.
 func (s *heldStream) beforeChecks(rc *models.RequestContext, read bool) {
 	if s == nil {
 		return
 	}
 	switch {
+	case (s.over || !read) && s.failure != nil:
+		s.failureOnly = true
 	case s.over:
 		markAnswerUnreadableBecause(rc, answerOverHoldBound)
 	case !read:
@@ -132,19 +149,23 @@ func (s *heldStream) beforeChecks(rc *models.RequestContext, read bool) {
 // settle ends a held stream once its post-plugins have run: when an output
 // check withheld the answer it drops what the stream holds and sends the
 // guardrail's error, frame(err) in the route's own format; otherwise it
-// releases what the stream holds, as it came. With held nil (a stream that
+// releases what the stream holds, as it came. An answer that the checks could not
+// read before the provider's own error is dropped too, and that error goes out
+// (heldStream.beforeChecks). With held nil (a stream that
 // is not held) it does nothing. It reports whether the answer was withheld.
 func settleHeldStream(held *heldStream, rc *models.RequestContext, frame func(*models.APIError) []byte) (withheld bool) {
 	if held == nil {
 		return false
 	}
-	apiErr := withheldAnswerError(rc)
-	if apiErr == nil {
+	event := held.failure
+	if apiErr := withheldAnswerError(rc); apiErr != nil {
+		event = frame(apiErr)
+	} else if !held.failureOnly {
 		held.release()
 		return false
 	}
 	held.discard()
-	if _, err := held.w.Write(frame(apiErr)); err != nil {
+	if _, err := held.w.Write(event); err != nil {
 		slog.Warn("error writing the guardrail's stream error event", "request_id", rc.RequestID, "error", err)
 		return true
 	}

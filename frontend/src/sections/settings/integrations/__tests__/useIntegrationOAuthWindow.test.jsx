@@ -267,6 +267,38 @@ describe("useIntegrationOAuthWindow", () => {
     expect(window.localStorage.getItem(OAUTH_INSTALL_PENDING)).toBeNull();
   });
 
+  it.each([
+    ["error", "error"],
+    ["connected", "idle"],
+  ])(
+    "keeps the outcome %s when the window closes before the page has drawn it",
+    async (outcome, status) => {
+      const popup = makeFakePopup();
+      openSpy.mockReturnValue(popup);
+      const onOutcome = vi.fn();
+      const { result } = renderHook(
+        () => useIntegrationOAuthWindow({ onOutcome }),
+        { wrapper },
+      );
+      act(() => {
+        result.current.open("slack");
+      });
+      const popupToken = popup.sessionStorage.getItem(OAUTH_INSTALL_WINDOW);
+      window.sessionStorage.setItem(OAUTH_INSTALL_WINDOW, popupToken);
+
+      // Nothing is drawn before act() ends, so the check for a closed window
+      // runs once more for the state before the outcome.
+      await act(async () => {
+        reportOAuthInstallOutcome({ platform: "slack", outcome });
+        popup.closed = true;
+        await vi.advanceTimersByTimeAsync(800);
+      });
+
+      expect(result.current.status).toBe(status);
+      expect(onOutcome).toHaveBeenCalledTimes(outcome === "error" ? 0 : 1);
+    },
+  );
+
   it("clears the pending window when the closed state is dismissed", async () => {
     const popup = makeFakePopup();
     openSpy.mockReturnValue(popup);

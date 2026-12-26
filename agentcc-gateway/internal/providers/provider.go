@@ -127,6 +127,17 @@ func ReportedCostVendor(p Provider, providerID string) string {
 	return vendor
 }
 
+// OutputLimitVendor is the maker whose own API p sends its requests to ("openai",
+// "anthropic" or "google"), which ends an answer at the request's output limit and
+// refuses a prompt above the model's context. "" is any other address: a server
+// there can do as it likes.
+func OutputLimitVendor(p Provider) string {
+	if k, ok := p.(interface{ OutputLimitVendor() string }); ok {
+		return k.OutputLimitVendor()
+	}
+	return ""
+}
+
 // AcceptsStatedCost reports whether the cost plugin may record the usage.cost
 // p states when nothing else prices the request. It is true for an
 // OpenAI-format provider whose config does not set ignore_provider_cost,
@@ -246,10 +257,10 @@ type AssistantsProvider interface {
 // AnthropicNativeProvider is implemented by providers that support the native Anthropic Messages API.
 type AnthropicNativeProvider interface {
 	// CreateAnthropicMessage sends a raw Anthropic Messages API request.
-	CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// CountAnthropicTokens sends a raw Anthropic count_tokens request.
-	CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// StreamAnthropicMessage sends a streaming Anthropic Messages API request.
 	StreamAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (stream io.ReadCloser, statusCode int, err error)

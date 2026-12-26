@@ -1074,29 +1074,34 @@ func codexIncompleteFinishReason(resp *codexResponseBody) string {
 }
 
 type codexUsage struct {
-	InputTokens        int `json:"input_tokens"`
-	OutputTokens       int `json:"output_tokens"`
-	TotalTokens        int `json:"total_tokens"`
+	InputTokens        models.ReportedCount `json:"input_tokens"`
+	OutputTokens       models.ReportedCount `json:"output_tokens"`
+	TotalTokens        models.ReportedCount `json:"total_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens int `json:"cached_tokens"`
-	} `json:"input_tokens_details,omitempty"`
+		CachedTokens     models.ReportedCount `json:"cached_tokens"`
+		CacheWriteTokens models.ReportedCount `json:"cache_write_tokens"`
+	} `json:"input_tokens_details"`
+}
+
+// UnmarshalJSON never fails: a usage of another form reports nothing, and does not cost
+// the answer.
+func (u *codexUsage) UnmarshalJSON(data []byte) error {
+	type plain codexUsage
+	var read plain
+	if json.Unmarshal(data, &read) == nil {
+		*u = codexUsage(read)
+	}
+	return nil
 }
 
 func codexUsageToModelUsage(u *codexUsage) *models.Usage {
 	if u == nil {
 		return nil
 	}
-	total := u.TotalTokens
-	if total == 0 {
-		total = u.InputTokens + u.OutputTokens
-	}
-	out := &models.Usage{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		TotalTokens:      total,
-	}
-	if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens > 0 {
-		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens
+	out := models.ReportedUsage(u.InputTokens, u.OutputTokens, u.TotalTokens) // not estimated
+	if u.InputTokensDetails != nil {
+		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens.Int()
+		out.PromptDetails.CacheWriteTokens = u.InputTokensDetails.CacheWriteTokens.Int()
 		out.MergeDetails()
 	}
 	return out
