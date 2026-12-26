@@ -127,7 +127,18 @@ class TraceSessionListQuerySerializer(StrictInputSerializer):
     )
 
     def validate(self, attrs):
+        from tracer.services.clickhouse.query_builders.session_list import (
+            SessionListQueryBuilder,
+        )
+
         attrs = super().validate(attrs)
+        if any(
+            not SessionListQueryBuilder.is_sortable_column(item.get("column_id"))
+            for item in attrs.get("sort_params") or []
+        ):
+            raise serializers.ValidationError(
+                {"sort_params": "Sessions can't be sorted by this column."}
+            )
         return validate_cursor_exclusivity(self, attrs, page_field="page_number")
 
 

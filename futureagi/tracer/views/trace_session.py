@@ -2776,7 +2776,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         {
                             "metadata": {"total_rows": 0},
                             "table": [],
-                            "config": get_default_project_session_config(),
+                            "config": ensure_project_session_property_identities(
+                                get_default_project_session_config()
+                            ),
                         }
                     )
                 session_ids = TraceSession.objects.filter(
@@ -3836,6 +3838,12 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             if degraded_error_code == "unsupported_filter_shape":
                 raise UnsupportedFilterShapeError(
                     "session filter configuration is invalid"
+                )
+            if degraded_error_code == "unsupported_filter_modifiers":
+                return self._gm.custom_error_response(
+                    drf_status.HTTP_400_BAD_REQUEST,
+                    "This sort can't be combined with the current filters. Clear the sort or the filter.",
+                    code="unsupported_sort_filter_combination",
                 )
             return self._gm.custom_error_response(
                 drf_status.HTTP_503_SERVICE_UNAVAILABLE,

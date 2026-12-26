@@ -4,7 +4,23 @@ import {
   applyUserVisibility,
   resolveColumnVisibility,
   mergeNonCustomColumns,
+  getSessionListColumnDef,
 } from "../common";
+
+const isSortable = (col) => getSessionListColumnDef(col).sortable;
+
+describe("getSessionListColumnDef sortable", () => {
+  it("offers a sort only where the backend flags the column sortable", () => {
+    expect(isSortable({ id: "duration", sortable: true })).toBe(true);
+    expect(isSortable({ id: "user_id", sortable: false })).toBe(false);
+    expect(isSortable({ id: "user_id_hash" })).toBe(false);
+  });
+
+  it("does not sort an Annotation Metrics column without the flag", () => {
+    const col = { id: "label-1", groupBy: "Annotation Metrics" };
+    expect(isSortable(col)).toBe(false);
+  });
+});
 
 describe("applyUserVisibility", () => {
   it("forces a non-default column visible when the user turned it on", () => {

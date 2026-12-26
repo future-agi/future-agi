@@ -15,7 +15,7 @@ export const getSessionListColumnDef = (col) => {
       field: id,
       hide: !isVisible,
       headerComponent: CustomHeader,
-      sortable: true,
+      sortable: col.sortable === true,
       minWidth: 200,
       headerComponentParams: { dataType: "text" },
       valueGetter: (params) => {
@@ -79,7 +79,7 @@ export const getSessionListColumnDef = (col) => {
     field: id,
     hide: !isVisible,
     headerComponent: CustomHeader,
-    sortable: true,
+    sortable: col.sortable === true,
     // Session Id is the row identifier: give it room for a full 36-char id
     // (UUID or slug) instead of ellipsizing it at 200px.
     ...(id === "session_id"

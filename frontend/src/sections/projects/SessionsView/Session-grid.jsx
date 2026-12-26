@@ -605,15 +605,24 @@ const SessionGrid = React.forwardRef(
                 const idSetChanged =
                   newIds.size !== currentIdSet.size ||
                   [...newIds].some((id) => !currentIdSet.has(id));
+                // Restored columns (saved view / localStorage) may predate the
+                // backend's `sortable` flag; refresh them when it differs.
+                const currentById = new Map(
+                  currentNonCustom.map((c) => [c.id, c]),
+                );
+                const sortableChanged = newCols.some(
+                  (c) => currentById.get(c.id)?.sortable !== c.sortable,
+                );
+                const refreshNonCustom = idSetChanged || sortableChanged;
                 // hasPending ensures same-tab saved-view clicks still drain
                 // queued customs even when backend cols match.
                 const hasPending = dedupedPending.length > 0;
-                if (idSetChanged || hasPending) {
+                if (refreshNonCustom || hasPending) {
                   const allCustom = [...existingCustom, ...dedupedPending];
                   if (pending.length > 0 && pendingCustomColumnsRef) {
                     pendingCustomColumnsRef.current = [];
                   }
-                  const finalNonCustom = idSetChanged
+                  const finalNonCustom = refreshNonCustom
                     ? mergeNonCustomColumns(
                         currentNonCustom,
                         newCols,

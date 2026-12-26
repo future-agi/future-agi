@@ -34,6 +34,7 @@ describe("session cost display", () => {
       id: "total_cost",
       name: "Cost",
       isVisible: true,
+      sortable: true,
     });
     expect(column.field).toBe("total_cost");
     expect(column.sortable).toBe(true);

@@ -406,6 +406,7 @@ class TraceObserveColumnConfigSerializer(serializers.Serializer):
     property_id = serializers.CharField(required=False, allow_null=True)
     property_kind = serializers.CharField(required=False, allow_null=True)
     property_source = serializers.CharField(required=False, allow_null=True)
+    sortable = serializers.BooleanField(required=False)
 
 
 class TraceBookmarkUpdateSerializer(serializers.Serializer):
