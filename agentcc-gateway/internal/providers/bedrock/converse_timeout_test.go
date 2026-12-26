@@ -27,7 +27,7 @@ func newConverseTestProvider(t *testing.T, baseURL string, timeout time.Duration
 		AWSRegion:          "us-east-1",
 		AWSAccessKeyID:     "test-access-key",
 		AWSSecretAccessKey: "test-secret-key",
-		Timeout:            timeout,
+		DefaultTimeout:     timeout,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
