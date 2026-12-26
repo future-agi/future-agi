@@ -166,7 +166,6 @@ to start, tick "When I save, start deleting logs older than … days" beside the
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
 
-
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
@@ -1015,8 +1014,8 @@ wait, and some get this 503.
 - A request with a long list of short entries takes more memory than its text. The
   gateway now counts these entries in `server.max_in_flight_body_bytes`: messages,
   content parts, tools, stop words, inputs, prompts and the calls of a batch. Such
-  a request waits for room like a larger one. Normal messages need no more than
-  their text. Objects with far more keys than a normal request has count in the
+  a request waits for room like a larger one. Messages of normal length need no more
+  than their text. Objects with far more keys than a normal request has count in the
   same way.
 - With more entries than the gateway has room for, the answer is
   `413 too_many_entries`. It names the list, its number of entries and how many are

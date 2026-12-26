@@ -97,9 +97,13 @@ func normalLargeBodies(t *testing.T) map[string]struct{ route, body string } {
 		items = append(items, map[string]any{"model": "m", "messages": []any{map[string]any{"role": "user", "content": strings.Repeat("a question ", 20)}},
 			"metadata": map[string]any{"id": i, "customer": "c"}, "max_tokens": 100, "temperature": 0.5})
 	}
+	short := `{"type":"function","function":{"name":"find_order","parameters":{"type":"object","properties":{` + manyFields(8, `{"type":"string"}`) + `}}}},`
+	call := `{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"find_order","arguments":"{\\"id\\":1}"}}]},{"role":"tool","tool_call_id":"call_1","content":"it is on its way"},`
 	image := strings.Repeat("iVBORw0KGgoAAAANSUhEUgAA", 1<<20/12) // 2 MiB
 	return map[string]struct{ route, body string }{
 		"128 tools with large schemas":      {"/v1/chat/completions", chat("tools", tools)},
+		"128 tools with short fields":       {"/v1/chat/completions", `{"messages":[],"tools":[` + strings.TrimSuffix(strings.Repeat(short, 128), ",") + `]}`},
+		"a chat with 1000 short tool calls": {"/v1/chat/completions", `{"messages":[` + strings.TrimSuffix(strings.Repeat(call, 1000), ",") + `]}`},
 		"a deep response schema":            {"/v1/chat/completions", chat("response_format", map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "n", "schema": schema(5, 5)}})},
 		"a chat with 10000 short messages":  {"/v1/chat/completions", `{"messages":[` + strings.TrimSuffix(strings.Repeat(`{"role":"user","content":"`+strings.Repeat("word ", 40)+`"},`, 10000), ",") + `]}`},
 		"128 tools with 100 fields each":    {"/v1/chat/completions", chat("tools", wide)},
@@ -107,6 +111,8 @@ func normalLargeBodies(t *testing.T) map[string]struct{ route, body string } {
 		"metadata with 500 keys":            {"/v1/chat/completions", chat("metadata", numbers(500))},
 		"logit_bias with 1000 keys":         {"/v1/chat/completions", chat("logit_bias", numbers(manyKeys))},
 		"a batch of 1000 requests":          {batchRoute, text(map[string]any{"requests": items})},
+		"a tool call with a large input":    {"/v1/messages", text(map[string]any{"model": "m", "messages": []any{map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "a", "name": "f", "input": numbers(manyKeys)}}}}})},
+		"a call of Google with large args":  {GenAIRoot, text(map[string]any{"contents": []any{map[string]any{"role": "model", "parts": []any{map[string]any{"functionCall": map[string]any{"name": "f", "args": numbers(manyKeys)}}}}}})},
 		"a chat with an image":              {"/v1/chat/completions", chat("messages", []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + image}}}}})},
 	}
 }
@@ -132,8 +138,10 @@ func TestAnObjectWithTooManyKeysIsRefused(t *testing.T) {
 	for name, c := range map[string]struct{ body, message string }{
 		"a large object": {`{"metadata":{` + manyFields(100_000, `1`) + `}}`, "The request body has objects with too many keys"},
 		"a large object that costs little beside a list":       {`{"a":[` + strings.Repeat("1,", 700_000) + `1],` + large + `}`, "The request body has too many list entries"},
-		"a large object that costs little beside the messages": {`{"messages":[` + strings.Repeat("{},", 100_000) + `{}],` + large + `}`, "The request body has too many list entries"},
-		"many objects": {`{"a":[` + strings.Repeat(`{`+manyFields(manyKeys, `1`)+`},`, 300) + `1]}`, "The request body has objects with too many keys"},
+		"a large object that costs little beside the messages": {`{"messages":[` + strings.Repeat("{},", 100_000) + `{}],` + large + `}`, `The request body has too many list entries: 100001 in "messages"`},
+		"many small objects by their keys":                     {`{"metadata":{` + manyFields(100_000, `{"b":1}`) + `}}`, "The request body has objects with too many keys"},
+		"many small objects in a list":                         {`{"a":[` + strings.Repeat(`{"b":1},`, 200_000) + `1]}`, "The request body has too many list entries"},
+		"many objects":                                         {`{"a":[` + strings.Repeat(`{`+manyFields(manyKeys, `1`)+`},`, 300) + `1]}`, "The request body has objects with too many keys"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			handler := MaxInFlightBodyBytes(4<<20, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -22,8 +22,6 @@ const (
 type entryList struct {
 	name                string
 	object, str, number [3]int64
-	// decoded says that what an entry has in it is decoded too. It stays text otherwise.
-	decoded bool
 }
 
 const (
@@ -74,7 +72,7 @@ var (
 	// read costs the same without a check.
 	entryLists = map[string][]entryList{
 		"/v1/chat/completions": chatLists,
-		batchRoute:             append([]entryList{{name: "requests", object: always(batchItemMemory), decoded: true}}, chatLists...),
+		batchRoute:             append([]entryList{{name: "requests", object: always(batchItemMemory)}}, chatLists...),
 		"/v1/messages": {
 			{name: "messages", object: always(920)},
 			{name: "tools", object: always(460)},
@@ -95,11 +93,11 @@ var (
 			stopTexts,
 		},
 		GenAIRoot: {
-			{name: "parts", object: [3]int64{595, 595, 810}, decoded: true},
-			{name: "contents", object: [3]int64{695, 695, 1000}, decoded: true},
-			{name: "tools", object: always(1040), decoded: true},
-			{name: "functionDeclarations", object: [3]int64{835, 835, 900}, decoded: true},
-			{name: "function_declarations", object: [3]int64{835, 835, 900}, decoded: true},
+			{name: "parts", object: [3]int64{595, 595, 810}},
+			{name: "contents", object: [3]int64{695, 695, 1000}},
+			{name: "tools", object: always(1040)},
+			{name: "functionDeclarations", object: [3]int64{835, 835, 900}},
+			{name: "function_declarations", object: [3]int64{835, 835, 900}},
 			{name: "stopSequences", object: always(340), str: always(340)},
 			{name: "stop_sequences", object: always(340), str: always(340)},
 		},
@@ -202,6 +200,12 @@ func (c *entryCount) memory(checks CallerChecks) (total int64, most entryList, e
 	return total, most, entries, (total + entries - 1) / entries
 }
 
+// keyMemory is what the keys cost, with the objects that are the value of a key.
+func (c *entryCount) keyMemory() int64 {
+	inLists := c.objects[len(c.lists)] // each of these may be one of maps
+	return c.keys*keyMemory + c.keysOfLarge*largeObjectKeyMemory + (c.maps-inLists)*objectMemory
+}
+
 // These stand for an open object where an open list has its number.
 const (
 	inObject = -1 // an object that may still get its first key
@@ -220,7 +224,6 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 	}
 	var open []level
 	var text []byte // the last string
-	asText := 0     // how many levels are open where the entries of a list stay text, 0 outside
 	afterKey := false
 	for i := 0; i < len(body); i++ {
 		in := inEntry // outside everything, there is nothing to count
@@ -248,7 +251,7 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 					}
 				}
 			}
-			if in == inObject && asText == 0 {
+			if in == inObject {
 				c.maps++
 				open[len(open)-1].in = inEntry
 			}
@@ -269,19 +272,13 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 				next = inEntry
 			}
 			open, afterKey = append(open, level{in: next}), false
-			if asText == 0 && next >= 0 && next < len(lists) && !lists[next].decoded {
-				asText = len(open)
-			}
 		case '}', ']':
 			open, afterKey = open[:max(len(open)-1, 0)], false
-			if len(open) < asText {
-				asText = 0
-			}
 		default:
 			if in >= 0 {
 				if b == 'n' {
 					c.objects[in]++ // null is a whole entry
-				} else if in < len(lists) || asText == 0 {
+				} else {
 					c.number[in]++
 				}
 			}

@@ -54,9 +54,9 @@ func TestCountEntries(t *testing.T) {
 		"parts of Google's API":     {GenAIRoot, `{"contents":[{"parts":[{},{}]}]}`, "parts", entries{objects: 2}, 2, 1},
 		"numbers in no known list":  {"/v1/chat/completions", `{"a":[1,2,[3]]}`, "", entries{objects: 1, numbers: 3}, 1, 1},
 		"objects outside the lists": {"/v1/chat/completions", `{"messages":[{}],"a":[{"b":1},{}],"c":{"d":{"e":1,"f":2}}}`, "", entries{objects: 2}, 7, 4},
-		"what stays text":           {"/v1/chat/completions", `{"messages":[{"a":[{"b":1},2],"content":[{"c":{"d":1}}]}]}`, "content", entries{objects: 1}, 6, 1},
-		"after what stays text":     {"/v1/chat/completions", `{"messages":[{"content":[{}]}],"a":{"b":1}}`, "messages", entries{objects: 1}, 4, 2},
-		"a request of a batch":      {"/v1/batches", `{"requests":[{"a":{"b":1},"messages":[{"c":{"d":1}}]}]}`, "requests", entries{objects: 1}, 6, 2},
+		"what an entry has in it":   {"/v1/chat/completions", `{"messages":[{"a":[{"b":1},2],"content":[{"c":{"d":1}}]}]}`, "content", entries{objects: 1}, 6, 3},
+		"after an entry":            {"/v1/chat/completions", `{"messages":[{"content":[{}]}],"a":{"b":1}}`, "messages", entries{objects: 1}, 4, 2},
+		"a request of a batch":      {"/v1/batches", `{"requests":[{"a":{"b":1},"messages":[{"c":{"d":1}}]}]}`, "requests", entries{objects: 1}, 6, 3},
 		"arguments in a part":       {GenAIRoot, `{"contents":[{"parts":[{"functionCall":{"args":{"a":1}}}]}]}`, "parts", entries{objects: 1}, 5, 3},
 		"no end":                    {"/v1/chat/completions", `{"messages":[{},{"content":"a`, "messages", entries{objects: 2}, 2, 1},
 		"an escape at the end":      {"/v1/chat/completions", `{"messages":[{},"\`, "messages", entries{objects: 1, strs: 1}, 1, 1},
@@ -164,8 +164,8 @@ func FuzzCountEntries(f *testing.F) {
 					t.Errorf("%s: %d bytes for %d entries of %d", route, total, entries, each)
 				}
 			}
-			if c.keys < 0 || c.maps < 0 {
-				t.Errorf("%s: %d keys, %d objects with keys", route, c.keys, c.maps)
+			if c.maps < 0 || c.keysOfLarge < 0 || c.keysAfterFew < c.keysOfLarge || c.keys < c.keysAfterFew {
+				t.Errorf("%s: %d keys, %d after the first of each object, %d that cost more, %d objects with keys", route, c.keys, c.keysAfterFew, c.keysOfLarge, c.maps)
 			}
 			var want [][3]int64
 			if valid {
@@ -341,6 +341,9 @@ func TestAnEntryCountsForWhatItsCheckNeeds(t *testing.T) {
 		{"/v1/messages", `{"mcp_servers":[`, `{}`, `]}`, NoChecks, 97},
 		{"/v1/responses", `{"tools":[`, `1`, `]}`, NoChecks, 75},
 		{"/v1/responses", `{"tools":[`, `[]`, `]}`, NoChecks, 95},
+		// What a schema has in it is decoded for some providers and checks.
+		{"/v1/chat/completions", `{"tools":[{"function":{"parameters":{"enum":[`, `1`, `]}}}]}`, NoChecks, 50},
+		{"/v1/chat/completions", `{"tools":[{"function":{"parameters":{"a":[`, `{"b":1}`, `]}}}]}`, NoChecks, 340},
 		// null is an empty text there.
 		{"/v1/rerank", `{"documents":[`, `null`, `]}`, ReadingChecks, 409},
 		{"/v1/search", `{"query":[`, `null`, `]}`, ReadingChecks, 409},
@@ -426,7 +429,7 @@ func liveHeap() int64 {
 }
 
 // entriesBody is a chat request with that many empty messages. In a budget of
-// entriesLimit, 60,000 of them need 80 % of it and 100,000 more than one request gets.
+// entriesLimit, 28,000 of them need 78 % of it and 60,000 more than one request gets.
 func entriesBody(n int) string {
 	return `{"messages":[` + strings.Repeat(`{},`, n-1) + `{}]}`
 }
@@ -534,7 +537,7 @@ func TestBodiesThatWaitForEntriesDoNotBlockEachOther(t *testing.T) {
 	running := send(entriesRequest(`{"messages":[{"content":"` + strings.Repeat("a", entriesLimit*8/10) + `"}]}`))
 	var calls []*entriesCall
 	for i := range 2 {
-		calls = append(calls, send(entriesRequest(entriesBody(42_000)))) // 118 % of the limit
+		calls = append(calls, send(entriesRequest(entriesBody(42_000)))) // 117 % of the limit
 		close(calls[i].end)
 		untilWaiting(t, budget(), i+1)
 	}
