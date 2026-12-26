@@ -1,0 +1,103 @@
+import { format, isSameDay, isSameYear, startOfDay } from "date-fns";
+
+// An ANNOTATION filter of type "score" names one score by all its parts at
+// once: its answer, when it was given, what was scored, how it came in and by
+// whom (tracer/utils/score_filter.py). The Annotation scores page links here
+// with it, so a list holds exactly the rows behind a number.
+
+export const SCORE_FILTER_TYPE = "score";
+
+export const isScoreFilter = (filter) =>
+  filter?.filter_config?.filter_type === SCORE_FILTER_TYPE;
+
+const TARGETS = {
+  trace: "on the trace",
+  observation_span: "on the span",
+  trace_session: "on the session",
+};
+const GIVERS = {
+  human: "by people",
+  end_user: "by end users",
+  api: "from the API",
+  auto: "automatic",
+  imported: "imported",
+};
+const COMPARE = {
+  equals: "",
+  not_equals: "not ",
+  greater_than: "over ",
+  greater_than_or_equal: "from ",
+  less_than: "under ",
+  less_than_or_equal: "up to ",
+};
+
+const trim = (number) => String(Number(Number(number).toFixed(4)));
+
+/** The answer a score filter asks for: "thumbs down", "2 stars", "40 to 50". */
+export function scoreAnswerText(answer, outputType) {
+  if (!answer?.length) return "";
+  const [first, second] = answer;
+  if (first.filter_type === "thumbs")
+    return first.filter_value === "up" ? "thumbs up" : "thumbs down";
+  if (first.filter_type !== "number") {
+    const text = String(first.filter_value);
+    return first.filter_op === "contains" ? `contains “${text}”` : text;
+  }
+  if (
+    second?.filter_type === "number" &&
+    first.filter_op === "greater_than_or_equal"
+  ) {
+    const from = Number(first.filter_value);
+    const to = Number(second.filter_value);
+    // A star counts the ratings nearest to it.
+    if (outputType === "star" && to - from === 1) {
+      const star = from + 0.5;
+      return `${trim(star)} ${star === 1 ? "star" : "stars"}`;
+    }
+    if (from === to) return trim(from);
+    return second.filter_op === "less_than"
+      ? `${trim(from)} to under ${trim(to)}`
+      : `${trim(from)} to ${trim(to)}`;
+  }
+  return `${COMPARE[first.filter_op] ?? ""}${trim(first.filter_value)}`;
+}
+
+const isMidnight = (date) => date.getTime() === startOfDay(date).getTime();
+
+/** "26 Nov to 26 Dec", "on 3 Dec", with the hour where a bound is not
+ * midnight. The end is the first instant that is not included. */
+export function scoredWhenText(from, to, now = new Date()) {
+  const start = from ? new Date(from) : null;
+  const end = to ? new Date(Math.min(new Date(to), now)) : null;
+  if (!start && !end) return "";
+  const word = (date, last) => {
+    const shown = last && isMidnight(date) ? new Date(date - 1) : date;
+    const day = isSameYear(shown, now) ? "d MMM" : "d MMM yyyy";
+    return isMidnight(date) || (last && date.getTime() === now.getTime())
+      ? format(shown, day)
+      : format(shown, `${day}, HH:mm`);
+  };
+  if (!end) return `since ${word(start)}`;
+  if (!start) return `until ${word(end, true)}`;
+  if (isMidnight(start) && isSameDay(start, new Date(end - 1)))
+    return `on ${word(start)}`;
+  return `${word(start)} to ${word(end, true)}`;
+}
+
+/** The chip of a score filter: { field: "Helpful", value: "thumbs down, given
+ * 26 Nov to 26 Dec, by end users" }. */
+export function scoreFilterChip(filter, now) {
+  const value = filter?.filter_config?.filter_value || {};
+  const when = scoredWhenText(value.scored_from, value.scored_to, now);
+  const parts = [
+    scoreAnswerText(value.answer, filter?.output_type),
+    when && `given ${when}`,
+    GIVERS[value.score_source],
+    TARGETS[value.source_type],
+  ].filter(Boolean);
+  return {
+    field: filter?.display_name || "Annotation score",
+    op: "",
+    value: parts.join(", ") || "any answer",
+  };
+}

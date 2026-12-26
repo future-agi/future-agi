@@ -48,7 +48,10 @@ import {
   isCreatedAtFilter,
   singleProjectIdFromFilters,
 } from "../LLMTracing/GraphSection/graphFilterUtils";
-import { toBackendFilters } from "../LLMTracing/common";
+import {
+  OBSERVE_LINK_FILTER_PARAM,
+  toBackendFilters,
+} from "../LLMTracing/common";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
 import { viewSeed } from "../observeScope";
@@ -192,6 +195,24 @@ export const getDateLabel = (dateFilter) => {
   return `${start.toLocaleDateString()} - ${end.toLocaleDateString()}`;
 };
 
+/** The filters a link brings (the address is the only place they are). A link
+ * that cannot be read brings none. */
+const readSessionLinkFilters = () => {
+  try {
+    const raw = new URLSearchParams(window.location.search).get(
+      OBSERVE_LINK_FILTER_PARAM,
+    );
+    return raw
+      ? hydrateStoredFilterList(JSON.parse(raw)).map((filter, index) => ({
+          ...filter,
+          id: `observe-link-${index}`,
+        }))
+      : [];
+  } catch {
+    return [];
+  }
+};
+
 // No-op extra properties for session filters (no reverse eval logic needed)
 const noopExtraProperties = () => ({});
 
@@ -241,7 +262,12 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   );
 
   // --- Extra filters from TraceFilterPanel (popover) ---
-  const [extraFilters, setExtraFiltersRaw] = useState([]);
+  // A link may bring its own, as on the Trace page: they are there from the
+  // first request on, and win over the ones this browser saved.
+  const [linkFilters] = useState(() =>
+    isUserMode ? [] : readSessionLinkFilters(),
+  );
+  const [extraFilters, setExtraFiltersRaw] = useState(linkFilters);
   // Saved filters hide the chips strip until they change again, as on the
   // Trace page.
   const [filterChipsSaved, setFilterChipsSaved] = useState(false);
@@ -876,6 +902,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     restoredFiltersKeyRef.current = filtersStorageKey;
     if (switchedProject) {
       setCompareExtraFilters([]);
+    } else if (linkFilters.length) {
+      setExtraFiltersRaw(linkFilters);
+      return;
     }
     try {
       const raw = localStorage.getItem(filtersStorageKey);
@@ -895,7 +924,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         setFilterChipsSaved(false);
       }
     }
-  }, [filtersStorageKey, activeViewTabId]);
+  }, [filtersStorageKey, activeViewTabId, linkFilters]);
   const saveFilters = useCallback(() => {
     if (activeViewTabId) {
       handleSaveView();
