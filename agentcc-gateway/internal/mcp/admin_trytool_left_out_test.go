@@ -15,10 +15,15 @@ func TestAdminTryToolNamesTheSettingThatKeepsAToolOut(t *testing.T) {
 		return `{"mcp":{"enabled":true,"access":{"default":"allow"},"servers":{"github":{"url":"https://org.example/mcp"},"docs":{"url":"https://docs.example/mcp"}},` +
 			`"virtual_servers":{"desk":{"id":"` + vsEng + `","access":{"default_for_org":true},` + rest + `}}}}`
 	}
+	const flat = `,"naming":"flat"`
+	const accountToo = `"members":["github","github@work"]`
 	for name, tc := range map[string]struct{ cfg, rule string }{
 		"its server is no member":              {desk(`"members":["docs"]`), ruleMembers},
 		"flat names":                           {desk(`"members":["github"],"naming":"flat"`), ruleFlat},
 		"its server is a member by an account": {desk(`"members":["github@work"]`), ruleAccount},
+		"flat names and an account":            {desk(`"members":["github@work"]` + flat), ruleAccount},
+		"left out, and its account is served":  {desk(accountToo + `,"tools":{"include":["github@work/*"]}`), ruleTools},
+		"hidden, and its account is served":    {desk(accountToo + `,"overrides":{"github/echo":{"hidden":true},"github@work/echo":{"title":"Echo"}}`), ruleHidden},
 		"a name of its own":                    {desk(`"members":["github"],"overrides":{"github/echo":{"name":"say"}}`), ruleRenamed},
 		"flat names and a name of its own":     {desk(`"members":["github"],"naming":"flat","overrides":{"github/echo":{"name":"say"}}`), ruleRenamed},
 		"excluded":                             {desk(`"members":["github"],"tools":{"exclude":["github/echo"]}`), ruleTools},
@@ -55,11 +60,15 @@ func TestAdminTryToolNamesTheSettingThatKeepsAToolOut(t *testing.T) {
 func TestAdminTryToolRunsNoOtherTool(t *testing.T) {
 	const cfg = `{"mcp":{"enabled":true,"access":{"default":"allow"},"servers":{"github":{"url":"https://org.example/mcp"}},` +
 		`"virtual_servers":{"desk":{"id":"` + vsEng + `","members":["github"],"access":{"default_for_org":true}%s}}%s}}`
+	// The first of two tools that want a name has it.
+	const lent = `,"overrides":{"github/another":{"name":"github__echo"}}`
 	for name, tc := range map[string]struct {
 		rest, pins, second, code, rule string
 		keyCalls                       int
 	}{
 		"its name is another tool's":               {`,"overrides":{"github/echo":{"name":"old_echo"},"github/other":{"name":"github__echo"}}`, "", "other", "tool_not_found", ruleRenamed, 1},
+		"another tool was given its name":          {lent, "", "another", "tool_quarantined", ruleGiven, 1},
+		"another tool was given its flat name":     {`,"naming":"flat","overrides":{"github/another":{"name":"echo"}}`, "", "another", "tool_not_found", ruleGiven, 0},
 		"a tool of the same name but for capitals": {"", "", "Echo", "tool_quarantined", ruleSameName, 0},
 		"its definition waits for a review":        {"", `,"pinning":{"pins":{"github/echo":"sha256:` + strings.Repeat("0", 64) + `"}}`, "other", "tool_quarantined", ruleReview, 0},
 	} {

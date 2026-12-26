@@ -778,7 +778,11 @@ def validate_inline_key_policies(
     policies = guardrails.get(field)
     if not isinstance(policies, list):
         return
-    context = {"organization": organization, "lookups": lookups}
+    context = {
+        "organization": organization,
+        "lookups": lookups,
+        "policy_in_settings": True,
+    }
     for index, policy in enumerate(policies):
         if isinstance(policy, dict):
             _validate_inline_key_policy(policy, f"guardrails.{field}[{index}]", context)

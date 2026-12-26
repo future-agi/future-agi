@@ -447,11 +447,11 @@
     },
     {
       "pattern": "\\p{Old_Persian}",
-      "says": "pattern names a script that the gateway cannot read by its name. Write its characters as a range, such as [\\x{103A0}-\\x{103D5}]"
+      "says": "pattern names the script Old_Persian, which the gateway cannot read by its name. Write its characters as a range. For Old_Persian that is [\\x{103A0}-\\x{103D5}]"
     },
     {
       "pattern": "[\\P{^tai le}x]",
-      "says": "pattern names a script that the gateway cannot read by its name. Write its characters as a range, such as [\\x{103A0}-\\x{103D5}]"
+      "says": "pattern names the script tai le, which the gateway cannot read by its name. Write its characters as a range. For Old_Persian that is [\\x{103A0}-\\x{103D5}]"
     }
   ]
 }

@@ -256,6 +256,13 @@ func (s Spec) Renames(t Tool) bool {
 	return ov != nil && ov.Name != ""
 }
 
+// RenamesRef is Renames for a tool that is known by its ref only, as the holder
+// of a name is.
+func (s Spec) RenamesRef(ref string) bool {
+	member := s.memberOf(ref)
+	return member != "" && s.Renames(Tool{Member: ParseMember(member), Name: strings.TrimPrefix(ref, member+"/")})
+}
+
 // Hides reports whether an override hides t, and nothing else leaves it out.
 func (s Spec) Hides(t Tool) bool {
 	ov := s.override(t)
