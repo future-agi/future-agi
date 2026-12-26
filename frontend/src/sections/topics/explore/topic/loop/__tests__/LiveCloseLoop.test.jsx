@@ -108,6 +108,8 @@ vi.mock("../../../api/alertsApi", () => ({
   useSaveTopicAlert: () => ({ mutateAsync: h.save }),
   useDeleteTopicAlert: () => ({ mutateAsync: h.remove }),
   useTopicAlerts: (...args) => h.alerts(...args),
+  useAlertLevel: (asked, { enabled }) =>
+    enabled ? { data: h.level(asked) } : {},
 }));
 vi.mock("../../../api/topicSessionsApi", () => ({
   useTopicSessions: (...args) => h.sessions(...args),
@@ -1268,13 +1270,15 @@ describe("Track", () => {
   });
 
   it("says before saving that a rate has too few sessions to be judged", async () => {
-    // 14 a week: 28 in the fourteen days it looks back at most.
+    h.level.mockReturnValue({
+      value: null,
+      level: { judged: false, units: 28, needed: 30, days: 14 },
+    });
     mount({ topic: { ...topic, sessions: 14, outcomes: { resolved: 4 } } });
-    expect(tile("Track")).toHaveTextContent("Too few sessions to judge yet");
     fireEvent.click(tile("Track"));
     const panel = await drawer("Track");
     expect(panel).toHaveTextContent(
-      "A rate needs 30 sessions within 14 days to be judged.",
+      "A rate needs 30 sessions within 14 days to be judged. This topic has 28,",
     );
     // It may be saved: it speaks up once there are enough.
     expect(
@@ -1282,12 +1286,94 @@ describe("Track", () => {
     ).toBeEnabled();
   });
 
-  it("says on how many days a small topic is judged", async () => {
-    mount({ topic: { ...topic, sessions: 35, outcomes: { resolved: 10 } } });
+  it("starts from what the check reads, not from the page's own days", async () => {
+    // The page says 61%; over the 3 days the check judges it is 72%.
+    h.level.mockReturnValue({
+      value: 0.72,
+      level: { judged: true, units: 34, needed: 30, days: 3 },
+    });
+    mount();
+    // A small page window is no reason to say too few: only the check knows.
+    expect(tile("Track")).toHaveTextContent("Resolution, hourly");
     fireEvent.click(tile("Track"));
-    expect(await drawer("Track")).toHaveTextContent(
-      "Resolution, hourly, over the last 7 days",
+    const panel = await drawer("Track");
+    expect(h.level).toHaveBeenCalledWith({
+      projectId: "p1",
+      topicId: "t1",
+      kind: "measure_above",
+      measure: "resolution_rate",
+      threshold: undefined,
+    });
+    expect(panel).toHaveTextContent("Resolution, hourly, over the last 3 days");
+    expect(panel).toHaveTextContent("72% resolved over the last 3 days.");
+    expect(panel).not.toHaveTextContent("too few");
+    // "Back above 65%" would be met already: under it, it is a drop.
+    fireEvent.change(
+      within(panel).getByLabelText("Resolution back above (%)"),
+      { target: { value: "65" } },
     );
+    expect(panel).toHaveTextContent("Refund status drops below 65%");
+  });
+
+  it("takes a line from 1 to 99 and whole addresses, and says so", async () => {
+    mount();
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    const field = within(panel).getByLabelText("Resolution back above (%)");
+    const save = within(panel).getByRole("button", { name: "Save alert" });
+    fireEvent.change(field, { target: { value: "140" } });
+    expect(panel).toHaveTextContent("From 1 to 99.");
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: "88" } });
+    const email = within(panel).getByLabelText("Email recipient");
+    fireEvent.change(email, { target: { value: "me@example" } });
+    expect(panel).toHaveTextContent("Use a full address");
+    expect(save).toBeDisabled();
+    fireEvent.change(email, { target: { value: "me@example.com, b@c.io" } });
+    expect(save).toBeEnabled();
+    fireEvent.change(email, { target: { value: "" } });
+    expect(panel).toHaveTextContent("Add an email or a Slack webhook");
+
+    // Closed without saving, it opens as it was at first.
+    click(panel, "Cancel");
+    fireEvent.click(tile("Track"));
+    const again = await drawer("Track");
+    expect(
+      within(again).getByLabelText("Resolution back above (%)"),
+    ).toHaveValue(90);
+    expect(within(again).getByLabelText("Email recipient")).toHaveValue(
+      "me@example.com",
+    );
+  });
+
+  it("keeps showing its alert when the page is read without a model", async () => {
+    // The page shows errors then; the alert on resolution goes on.
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          {
+            ...ON,
+            threshold: 0.85,
+            last_value: 0.61,
+            level: { judged: true, units: 50, needed: 30, days: 1 },
+          },
+        ],
+      },
+    });
+    mount({ basic: true });
+    expect(tile("Track")).toHaveAttribute("data-step-done", "true");
+    fireEvent.click(tile("Track"));
+    const view = await drawer("Alert: Refund status is back above 85%");
+    expect(view).toHaveTextContent("Resolution, hourly");
+    click(view, "Change alert");
+    const panel = await drawer("Track");
+    click(panel, "Save alert");
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    // It is changed as what it is: no second one beside it.
+    expect(h.save.mock.calls[0][0]).toMatchObject({
+      alertId: "a1",
+      body: { kind: "measure_above", measure: "resolution_rate" },
+    });
   });
 
   it("keeps saying so once saved, as the check itself reads it", () => {
@@ -1435,7 +1521,23 @@ describe("Track", () => {
     },
   };
 
+  it("says when a line is too low to be judged", async () => {
+    h.level.mockReturnValue({
+      value: null,
+      level: { judged: false, units: 9, needed: 30, days: 14 },
+    });
+    mount({ ...short, countGoal: { now: 1.4, goal: 1, why: "w" } });
+    fireEvent.click(tile("Track"));
+    expect(await drawer("Track")).toHaveTextContent(
+      "one quiet day would cross it. The alert stays quiet; from about 3 a day it tells you.",
+    );
+  });
+
   it("saves a back-under alert from a falls-short topic's count goal", async () => {
+    h.level.mockReturnValue({
+      value: 1268,
+      level: { judged: true, units: 1268, needed: 30, days: 1 },
+    });
     mount(short);
     fireEvent.click(screen.getByRole("button", { name: "goal 640 a day" }));
     const panel = await drawer("Track");
@@ -1446,7 +1548,14 @@ describe("Track", () => {
     expect(within(panel).queryByTestId("goal-bullet")).toBeNull();
     const field = within(panel).getByLabelText("Sessions a day back under");
     expect(field).toHaveValue(640);
-    expect(panel).toHaveTextContent("1,268 a day now.");
+    // A count is judged by its line, so the line is part of the question.
+    expect(h.level).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "volume_below", threshold: 640 }),
+    );
+    expect(panel).toHaveTextContent("1,268 a day over the last 24 hours.");
+    expect(panel).toHaveTextContent(
+      "The alert sends once it stayed under this for a day.",
+    );
     click(panel, "Save alert");
     await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
     expect(h.save.mock.calls[0][0].body).toMatchObject({
@@ -1480,6 +1589,10 @@ describe("Track", () => {
   });
 
   it("watches a topic doing well for a drop, though its goal is ahead", async () => {
+    h.level.mockReturnValue({
+      value: 0.85,
+      level: { judged: true, units: 120, needed: 30, days: 1 },
+    });
     mount({
       // 85% resolved, goal 90%: a step on for a healthy topic.
       topic: { ...topic, outcomes: { resolved: 102, unresolved: 18 } },

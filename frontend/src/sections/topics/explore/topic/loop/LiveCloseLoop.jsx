@@ -123,10 +123,10 @@ export default function LiveCloseLoop({
   const count =
     !basic && lens === SHORT ? shortCount(countGoal, topic, window) : null;
   const alerts = useTopicAlerts(projectId, topic.id, { enabled: canRun });
-  const watched = ourAlert(alerts.data?.alerts ?? [alert], {
-    counts: Boolean(count),
-    measure: basic ? "error_share" : "resolution_rate",
-  });
+  const watched = ourAlert(
+    alerts.data?.alerts ?? [alert],
+    count ? "count" : basic ? "errors" : "resolution",
+  );
   const made = loop.data;
   const done = {
     [STEP_IDS.eval]: Boolean(made?.eval) && made.eval.status !== "paused",
@@ -236,7 +236,6 @@ export default function LiveCloseLoop({
       <WatchStep
         {...props}
         lens={lens}
-        window={window}
         basic={basic}
         now={now ?? undefined}
         // On a route the plan's guard is what Track keeps.

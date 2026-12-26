@@ -720,30 +720,74 @@ export function shortCount(countGoal, topic, window) {
   return { now, goal: Math.max(1, Math.floor(now * 0.8)) };
 }
 
-/** The topic's alert the step saves and changes, of all on the topic. */
-export const ourAlert = (alerts, { counts, measure }) =>
-  (alerts ?? []).find((alert) =>
-    counts
-      ? alert?.kind === COUNT_KIND
-      : LEVEL_KINDS.has(alert?.kind) && alert?.measure === measure,
-  ) ?? null;
+// What this step's alerts watch, by the measure they are saved with; an alert
+// on any other (made in Alerts, or on an eval) is somebody else's.
+const WATCHES = Object.freeze({
+  resolution_rate: "resolution",
+  error_share: "errors",
+});
 
-// A rate is judged on the first of these that holds this many sessions, as
-// the hourly check does (tracer.services.topics.alerts).
-const JUDGED_ON = [1, 3, 7, 14];
+/**
+ * What an alert watches, "count", "resolution" or "errors", or null for one
+ * this step does not make.
+ */
+export function watches(alert) {
+  if (alert?.kind === COUNT_KIND) return "count";
+  return LEVEL_KINDS.has(alert?.kind) ? WATCHES[alert.measure] ?? null : null;
+}
+
+/**
+ * The topic's alert the step shows and changes, of all on the topic: the one
+ * on what the page measures (`shows`, as `watches` says it), else another of
+ * its own that is on. What the page measures can change under an alert (a
+ * project read in basic mode shows errors), and it goes on watching.
+ */
+export function ourAlert(alerts, shows) {
+  const own = (alerts ?? []).filter((alert) => watches(alert));
+  const fits = own.filter((alert) => watches(alert) === shows);
+  const on = (alert) => alert.status === "on";
+  return fits.find(on) ?? own.find(on) ?? fits[0] ?? null;
+}
+
+// The hourly check judges on up to 14 days that hold this many units
+// (tracer.services.topics.alerts).
 const JUDGED_UNITS = 30;
-
-/** The days a rate would be judged on at so many units a day, or null. */
-export const judgedDays = (unitsPerDay) =>
-  JUDGED_ON.find((days) => days * (unitsPerDay || 0) >= JUDGED_UNITS) ?? null;
+const JUDGED_DAYS = 14;
 
 /** "the last 24 hours", "the last 3 days". */
 export const daysWords = (days) =>
   days > 1 ? `the last ${days} days` : "the last 24 hours";
 
-/** Why an alert on a rate stays quiet for now: too few to judge. */
-export const tooFewWords = (units) =>
-  `A rate needs ${JUDGED_UNITS} ${units?.many || "sessions"} within ${JUDGED_ON.at(-1)} days to be judged. This topic has fewer, so the alert stays quiet until there are more.`;
+/**
+ * Why an alert stays quiet for now: too few to judge. `level` is what the
+ * check found, `counts` whether it counts units a day.
+ */
+export function tooFewWords(units, { counts = false, level = null } = {}) {
+  const many = units?.many || "sessions";
+  if (counts)
+    return `A line this low is ${JUDGED_UNITS} ${many} in ${JUDGED_DAYS} days or fewer: one quiet day would cross it. The alert stays quiet; from about ${Math.ceil(JUDGED_UNITS / JUDGED_DAYS)} a day it tells you.`;
+  const has = Number.isFinite(level?.units)
+    ? `This topic has ${formatCount(level.units)}`
+    : "This topic has fewer";
+  return `A rate needs ${JUDGED_UNITS} ${many} within ${JUDGED_DAYS} days to be judged. ${has}, so the alert stays quiet until there are more.`;
+}
+
+/** Why a line can't be saved, in words, or null for one that can. */
+export function lineProblem(text, counts) {
+  const value = Number(text);
+  const typed = String(text ?? "").trim() !== "" && Number.isFinite(value);
+  if (counts) return typed && value >= 1 ? null : "At least 1 a day.";
+  return typed && value >= 1 && value <= 99 ? null : "From 1 to 99.";
+}
+
+const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
+/** The addresses of a field that takes several, separated by commas. */
+export const emailsOf = (text) =>
+  String(text ?? "")
+    .split(",")
+    .map((one) => one.trim())
+    .filter(Boolean);
+export const isEmail = (text) => EMAIL.test(text);
 
 /**
  * "Refund status is back above 90%" (or, on a count goal, "Said it was done

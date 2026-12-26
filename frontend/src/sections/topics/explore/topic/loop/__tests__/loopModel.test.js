@@ -11,6 +11,7 @@ import {
   daysWords,
   defaultPassesWhen,
   defaultTestFocus,
+  emailsOf,
   environmentSituation,
   evalName,
   evalQuestion,
@@ -43,6 +44,7 @@ import {
   tooFewWords,
   watchCondition,
   watchKind,
+  watches,
 } from "../loopModel";
 
 const SESSIONS = { one: "session", many: "sessions" };
@@ -546,24 +548,65 @@ describe("Track", () => {
     const rate = { id: "r", kind: "measure_below", measure: "resolution_rate" };
     const count = { id: "c", kind: "volume_below" };
     const all = [growth, latency, rate, count];
-    const wants = { counts: false, measure: "resolution_rate" };
-    expect(ourAlert(all, wants)?.id).toBe("r");
-    expect(ourAlert(all, { counts: true })?.id).toBe("c");
-    expect(ourAlert([growth, latency], wants)).toBeNull();
-    expect(ourAlert([null], wants)).toBeNull();
+    expect(ourAlert(all, "resolution")?.id).toBe("r");
+    expect(ourAlert(all, "count")?.id).toBe("c");
+    expect(ourAlert([growth, latency], "resolution")).toBeNull();
+    expect(ourAlert([null], "resolution")).toBeNull();
   });
 
-  it("says on how many days a rate is judged, and when there are too few", () => {
-    expect(judgedDays(40)).toBe(1);
-    expect(judgedDays(10)).toBe(3);
-    expect(judgedDays(5)).toBe(7);
-    expect(judgedDays(2)).toBeNull();
-    expect(judgedDays(null)).toBeNull();
+  it("keeps to the alert that is on when the page measures something else", () => {
+    // A page read without a model shows errors in place of resolution.
+    const on = {
+      id: "r",
+      kind: "measure_above",
+      measure: "resolution_rate",
+      status: "on",
+    };
+    const errors = { ...on, id: "e", measure: "error_share" };
+    expect(ourAlert([on], "errors")?.id).toBe("r");
+    expect(ourAlert([on, errors], "errors")?.id).toBe("e");
+    expect(ourAlert([on, { ...errors, status: "muted" }], "errors")?.id).toBe(
+      "r",
+    );
+    // One that is off watches nothing: a new one is offered.
+    expect(ourAlert([{ ...on, status: "muted" }], "errors")).toBeNull();
+    expect(watches(errors)).toBe("errors");
+    expect(watches({ kind: "measure_above", measure: "latency" })).toBeNull();
+  });
+
+  it("says when there are too few to judge, for a rate and for a count", () => {
+    const runs = { one: "run", many: "runs" };
     expect(daysWords(1)).toBe("the last 24 hours");
     expect(daysWords(7)).toBe("the last 7 days");
-    expect(tooFewWords({ one: "run", many: "runs" })).toMatch(
-      /^A rate needs 30 runs within 14 days/,
+    expect(tooFewWords(runs, { level: { units: 6 } })).toBe(
+      "A rate needs 30 runs within 14 days to be judged. This topic has 6, so the alert stays quiet until there are more.",
     );
+    expect(tooFewWords(runs, { counts: true })).toMatch(
+      /one quiet day would cross it.*from about 3 a day it tells you/,
+    );
+  });
+
+  it("says in words which lines and addresses it takes", () => {
+    expect(["1", "85", "99"].map((v) => lineProblem(v, false))).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    ["", "0", "100", "140", "-5", "x"].forEach((v) =>
+      expect(lineProblem(v, false)).toBe("From 1 to 99."),
+    );
+    expect(lineProblem("640", true)).toBeNull();
+    expect(lineProblem("0", true)).toBe("At least 1 a day.");
+    expect(emailsOf(" a@b.co, c@d.co ,")).toEqual(["a@b.co", "c@d.co"]);
+    expect(isEmail("a@b.co")).toBe(true);
+    expect(isEmail("a@b")).toBe(false);
+  });
+
+  it("names who made what somebody else is about to undo", () => {
+    const sam = { id: "u2", name: "Sam Lee" };
+    expect(makerWords(sam, { id: "u1" })).toBe("Sam Lee made it. ");
+    expect(makerWords(sam, { id: "u2" })).toBe("");
+    expect(makerWords(null, { id: "u1" })).toBe("");
   });
 
   it("counts a topic of what goes wrong, also one too small for a goal", () => {
