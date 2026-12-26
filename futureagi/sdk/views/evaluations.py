@@ -31,6 +31,7 @@ from evaluations.engine.refusals import (
     input_too_large_refusal,
 )
 from evaluations.ran_on import ran_on_label
+from evaluations.usage_step import log_unreadable_step
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
@@ -98,6 +99,32 @@ logger = structlog.get_logger(__name__)
 # Upper bound on eval_ids in one POST /sdk/api/v1/eval/ request. Each eval runs
 # (and is billed) sequentially inside the request.
 MAX_STANDALONE_EVALS_PER_REQUEST = 20
+
+# The gateway sends a check again when no answer comes in time. Every try carries
+# the same id in this header.
+GUARDRAIL_CHECK_HEADER = "X-Guardrail-Check-Id"
+
+
+def _guardrail_check(request) -> tuple[str, str] | None:
+    """The check that a guardrail request belongs to: its id and a digest of what is
+    checked. None without a valid id, or when one of the two cannot be read: that is
+    only about billing, and the check has to run in any case.
+
+    The digest belongs to it because the id comes from the client: checks of
+    different content are different checks, also under one id.
+    """
+    try:
+        check_id = uuid.UUID(request.headers.get(GUARDRAIL_CHECK_HEADER) or "")
+        checked = request_body_hash(
+            request.validated_data, workspace_scope_id(request.workspace)
+        )
+    except ValueError:  # no valid id, or a text that is no valid Unicode
+        return None
+    except Exception:  # noqa: BLE001 - billing never keeps a check from running
+        log_unreadable_step()
+        return None
+    return str(check_id), checked
+
 
 # Optional upper bound on synchronous batch size for POST /sdk/api/v1/new-eval/.
 # Off by default: released SDKs send a whole batch in one synchronous request and
@@ -382,6 +409,7 @@ class StandaloneEvalView(APIView):
             if gate_response is not None:
                 return gate_response
 
+            guardrail_check = _guardrail_check(request)
             output_entries = [{"evaluations": []}]
             # Any eval that raises fails the whole request (500, no partial
             # result), so an errored guardrail is never reported as passing.
@@ -403,6 +431,7 @@ class StandaloneEvalView(APIView):
                     request.user,
                     sdk_uuid,
                     workspace=request.workspace,
+                    guardrail_check=guardrail_check,
                 )
                 output_entries[0]["evaluations"].append(response)
                 properties = get_mixpanel_properties(
