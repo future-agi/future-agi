@@ -317,6 +317,9 @@ func (p *Pool) Client(serverID, credKey string, auth mcp.AuthOverride) (mcp.Upst
 		if errors.As(err, &limited) {
 			return nil, limited
 		}
+		if sp.credentialRequired && !user {
+			return nil, e.notConnected()
+		}
 		if sp.credentialRequired {
 			return nil, mcp.CredentialRequired(serverID, "needs_reauth")
 		}

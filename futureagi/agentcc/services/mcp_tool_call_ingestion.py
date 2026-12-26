@@ -163,7 +163,31 @@ def _ingest_organization(organization, records):
         _settle_managed_tool_calls(organization, stored)
         projected = _project_denials(organization, stored)
         _queue_exports(organization, [row.event_id for row in stored])
+    _note_credential_use(organization, stored)
     return len(stored), projected
+
+
+def _note_credential_use(organization, calls):
+    """Tell the shared credentials of the servers that these calls were sent to. The
+    calls are stored by now, so an error here must not send the batch again."""
+    used: dict[str, datetime] = {}
+    for call in calls:
+        # A person's own account and a key of ours are no stored credential.
+        if call.dispatched and call.credential_source not in ("user", "managed"):
+            at = min(call.started_at, timezone.now())
+            used[call.server_id] = max(at, used.get(call.server_id, at))
+    if not used:
+        return
+    from agentcc.services.mcp_credentials import note_shared_use
+
+    try:
+        note_shared_use(organization.pk, used)
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
+        logger.warning(
+            "mcp_credential_use_not_noted",
+            organization_id=str(organization.pk),
+            error_type=type(exc).__name__,
+        )
 
 
 def _insert_rows(rows):

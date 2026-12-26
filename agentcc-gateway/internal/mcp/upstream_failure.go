@@ -101,7 +101,7 @@ func ownSentence(err error) string {
 	var denial *Denial
 	if errors.As(err, &denial) {
 		if denial.Code == "auth_required" {
-			return credentialRequiredMessage
+			return credentialSentence(denial)
 		}
 		return "refused by the gateway (" + denial.Code + ")"
 	}
