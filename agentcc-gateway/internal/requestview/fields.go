@@ -40,6 +40,8 @@ type Field struct {
 	Text string
 	// Option marks a text beside what the caller says (models.Message.Option).
 	Option bool
+	// Sample marks a picture or a sound in base64 (models.Message.Sample).
+	Sample bool
 	// Set writes a rewrite of Text where the provider reads it. A field
 	// without Set cannot be rewritten.
 	Set func(string)
@@ -99,7 +101,7 @@ func (f *Fields) ChatRequest(context.Context) (*models.ChatCompletionRequest, st
 				continue // nothing to read, and nothing a check could rewrite
 			}
 			content := marshal(fl.Text)
-			req.Messages = append(req.Messages, models.Message{Role: fieldRole(fl), Content: content, Option: fl.Option})
+			req.Messages = append(req.Messages, models.Message{Role: fieldRole(fl), Content: content, Option: fl.Option, Sample: fl.Sample})
 			f.owner = append(f.owner, i)
 			f.sent = append(f.sent, content)
 		}

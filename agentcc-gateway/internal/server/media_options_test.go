@@ -20,6 +20,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/language"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/topic"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/validation"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -513,6 +514,38 @@ func TestOptionsDoNotCountForWhatIsSaid(t *testing.T) {
 		for _, req := range []*models.ChatCompletionRequest{request, clone} {
 			if got := tc.check.Check(context.Background(), &guardrails.CheckInput{Request: req}); got.Pass != tc.pass {
 				t.Errorf("%s: pass %t: %s", name, got.Pass, got.Message)
+			}
+		}
+	}
+}
+
+// A voice or a picture that is sent as base64 alone has numbers of persons in it by
+// chance. The check on personal data passes it over, and every other check reads it.
+func TestASampleIsNoPersonalData(t *testing.T) {
+	const wallet = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
+	sample := strings.Repeat("aB3+", 250) + "/" + wallet + "/" + "aB3/"
+	personal := pii.New(map[string]any{"remediation": "block"})
+	pattern := validation.New(map[string]any{"deny_patterns": []any{wallet}})
+	for name, tc := range map[string]struct {
+		options models.MediaOptions
+		pass    bool // the check on personal data
+	}{
+		"a sample":                      {models.MediaOptions{"voice_sample": marshalString(sample)}, true},
+		"beside a text":                 {models.MediaOptions{"voice_sample": marshalString(sample), "note": marshalString("pay " + wallet)}, false},
+		"where a provider reads a text": {models.MediaOptions{"instructions": marshalString(sample)}, false},
+		"in lines":                      {models.MediaOptions{"voice_sample": marshalString(sample + "\n")}, false},
+	} {
+		request := speechGuardrailRequest(&models.SpeechRequest{Input: "good day", Options: tc.options})
+		clone, err := request.Clone()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, req := range []*models.ChatCompletionRequest{request, clone} {
+			if got := personal.Check(context.Background(), &guardrails.CheckInput{Request: req}); got.Pass != tc.pass {
+				t.Errorf("%s: personal data: pass %t: %s", name, got.Pass, got.Message)
+			}
+			if got := pattern.Check(context.Background(), &guardrails.CheckInput{Request: req}); got.Pass {
+				t.Errorf("%s: a pattern did not read it", name)
 			}
 		}
 	}

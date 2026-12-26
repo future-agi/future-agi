@@ -117,9 +117,10 @@ check the numbers that your program sends: they count now for each new key.
   sent on, as on chat. In a form that holds for `metadata[agent][run_id]` too.
 - Guardrails read the free texts among the options that are sent, such as `instructions`,
   `negative_prompt` and `hotwords`, and rewrite them where the provider reads them. A
-  setting such as `webp` or `low` is not read, nor is a picture or a sound in base64. Rules
-  on the length, the language and the topic of a request judge its prompt or input alone,
-  as before.
+  setting such as `webp` or `low` is not read, nor is a picture or a sound as a data
+  address. One as base64 alone is read by every check but PII detection, which would find
+  numbers in it by chance. Rules on the length, the language and the topic of a request
+  judge its prompt or input alone, as before.
 - A picture with `stream: true` is answered with the events of the API
   (`image_generation.completed`), made when the whole answer is there. Before, the answer
   was one JSON object, which the client libraries read as a stream without events.

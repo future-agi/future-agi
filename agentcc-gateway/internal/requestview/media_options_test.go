@@ -37,8 +37,8 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		`"say-it-slowly-now":1`:                                   {"say-it-slowly-now"},
 		`"hotwords":[{"word":"Ada","boost":2}]`:                   {"boost", "word", "Ada"},
 		`"x":{"hotwords":{"Ada":{"like":"Eda"}}}`:                 {"Ada", "like", "Eda"},
-		`"voice_sample":"` + sample + `"`:                         nil,
-		`"voice_sample":["` + sample[:1000] + `"]`:                nil,
+		`"voice_sample":"` + sample + `"`:                         {sample},
+		`"voice_sample":["` + sample[:1000] + `"]`:                {sample[:1000]},
 		`"voice_sample":"` + sample[:996] + `"`:                   {sample[:996]},
 		`"voice_sample":"` + sample + `\n"`:                       {sample + "\n"},
 		`"voice_sample":"` + sample + `."`:                        {sample + "."},
@@ -70,6 +70,9 @@ func TestSettingsAreNoTexts(t *testing.T) {
 			got = append(got, field.Text)
 			if !field.Option {
 				t.Errorf("%s is read as what the caller says", field.At)
+			}
+			if want := strings.HasPrefix(option, `"voice_sample"`) && (field.Text == sample || field.Text == sample[:1000]); field.Sample != want {
+				t.Errorf("%.80s: a sample = %t", option, field.Sample)
 			}
 		}
 		if !slices.Equal(got, want) || reason != "" {

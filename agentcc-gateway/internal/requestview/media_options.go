@@ -65,7 +65,7 @@ func freeTexts(fields []Field, whole *Whole, at, name string, all bool, value an
 		if name == "instructions" {
 			role = "system"
 		}
-		return append(fields, Field{Role: role, At: at, Text: value, Option: true, Set: func(text string) { set(text) }, Whole: whole})
+		return append(fields, Field{Role: role, At: at, Text: value, Option: true, Sample: !all && isSample(value), Set: func(text string) { set(text) }, Whole: whole})
 	case []any:
 		for i := range value {
 			fields = freeTexts(fields, whole, fmt.Sprintf("%s[%d]", at, i), name, all, value[i], func(v any) { value[i] = v })
@@ -113,19 +113,22 @@ func isSetting(text string) bool {
 
 var mediaAddress = regexp.MustCompile(`^data:(?:audio|image)/[A-Za-z0-9.+-]{1,32};base64$`)
 
-// isMedia reports whether text is a sound or a picture, such as a speaker's voice: all of
-// it is base64, in a data address or, when it is long, alone. No words that are written
-// together have capitals, digits and signs among them for so long.
+// isMedia reports whether text is a sound or a picture as a data address, such as a
+// speaker's voice: all of it is base64.
 func isMedia(text string) bool {
-	head, data, isAddress := strings.Cut(text, ",")
-	if !isAddress {
-		if data = text; len(data) < 1000 || !strings.ContainsAny(data, "+/") || !strings.ContainsAny(data, "0123456789") || strings.ToLower(data) == data || strings.ToUpper(data) == data {
-			return false
-		}
-	} else if data == "" || !mediaAddress.MatchString(head) {
-		return false
-	}
-	if strings.ContainsAny(data, "\r\n") {
+	head, data, _ := strings.Cut(text, ",")
+	return mediaAddress.MatchString(head) && isBase64(data)
+}
+
+// isSample reports whether text is a sound or a picture as base64 alone. No words that are
+// written together have capitals, digits and signs among them for so long.
+func isSample(text string) bool {
+	return len(text) >= 1000 && strings.ContainsAny(text, "+/") && strings.ContainsAny(text, "0123456789") &&
+		strings.ToLower(text) != text && strings.ToUpper(text) != text && isBase64(text)
+}
+
+func isBase64(data string) bool {
+	if data == "" || strings.ContainsAny(data, "\r\n") {
 		return false
 	}
 	encoding := base64.StdEncoding

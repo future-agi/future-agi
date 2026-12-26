@@ -221,7 +221,7 @@ func TestCloneCopiesEveryField(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		for i := range want.Messages { // the one field that JSON does not give
-			want.Messages[i].Option = req.Messages[i].Option
+			want.Messages[i].Option, want.Messages[i].Sample = req.Messages[i].Option, req.Messages[i].Sample
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, got, want)
@@ -350,5 +350,13 @@ func TestCloneOfShortMessagesTakesLittleMemory(t *testing.T) {
 		}
 		runtime.KeepAlive(&req)
 		runtime.KeepAlive(own)
+	}
+}
+
+// The marks of an option keep its message off the slow way through JSON.
+func TestAMarkedMessageIsCopiedDirectly(t *testing.T) {
+	m := Message{Role: "user", Content: []byte("\"a\""), Option: true, Sample: true}
+	if !m.onlyContent() {
+		t.Error("a marked message goes through JSON")
 	}
 }
