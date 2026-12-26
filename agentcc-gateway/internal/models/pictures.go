@@ -69,17 +69,36 @@ func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 	return messages
 }
 
-// AddsParts reports whether req goes out on route with anything in its messages, or a
-// setting, that the gateway used to leave out. A schema has a rule of its own.
-func AddsParts(route ChatRoute, req *ChatCompletionRequest) bool {
+// Added is the most that the first form of an attempt has and the earlier one has not
+// (added_parts.go).
+type Added int
+
+const (
+	AddsNothing Added = iota
+	AddsSetting       // a setting with which the answer does not take longer
+	AddsWork          // a setting with which it can
+	AddsPart          // something in a message
+)
+
+// AddsParts says what req goes out with on route, in its messages or as a setting, that
+// the gateway used to leave out. A schema has a rule of its own.
+func AddsParts(route ChatRoute, req *ChatCompletionRequest) Added {
 	before := WithoutAddedParts(req)
+	same := func(a, b Message) bool { return a.IsError == b.IsError && bytes.Equal(a.Content, b.Content) }
+	plain := *req // a cache mark in a message is a setting
+	plain.Messages = withoutCacheMarks(req.Messages)
+	if !slices.EqualFunc(MessagesFor(route, &plain), MessagesFor(route, WithoutAddedParts(&plain)), same) {
+		return AddsPart
+	}
+	if addsCacheMarks(route, req) {
+		return AddsSetting
+	}
 	for name, sent := range someSent[route] {
 		if name != "json_schema" && sent(req) && !sent(before) {
-			return true
+			return AddsSetting
 		}
 	}
-	same := func(a, b Message) bool { return a.IsError == b.IsError && bytes.Equal(a.Content, b.Content) }
-	return !slices.EqualFunc(MessagesFor(route, req), MessagesFor(route, before), same) || addsCacheMarks(route, req)
+	return AddsNothing
 }
 
 // ResultPicturesPart names the pictures in the function responses of a Gemini
