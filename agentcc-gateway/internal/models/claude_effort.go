@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -68,4 +69,16 @@ func BedrockClaudeEffort(req *ChatCompletionRequest) string {
 		return ""
 	}
 	return ClaudeEffort(req)
+}
+
+// claudeWorksLonger reports whether req asks for more effort than the model's own level,
+// which is medium on Opus 5.5 and Haiku 5.5 and high on the others. With less, or the
+// same, an answer does not take longer than without any.
+func claudeWorksLonger(req *ChatCompletionRequest) bool {
+	own := "high"
+	if family, version := claudeVersion(req.Model); version == 505 && (family == "opus" || family == "haiku") {
+		own = "medium"
+	}
+	levels := []string{"low", "medium", "high", "xhigh", "max"}
+	return slices.Index(levels, ClaudeEffort(req)) > slices.Index(levels, own)
 }

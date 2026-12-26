@@ -80,12 +80,17 @@ func AddsParts(route ChatRoute, req *ChatCompletionRequest) Added {
 	if !slices.EqualFunc(MessagesFor(route, req), MessagesFor(route, before), same) {
 		return AddsPart
 	}
+	added := AddsNothing
 	for name, sent := range someSent[route] {
-		if name != "json_schema" && sent(req) && !sent(before) {
-			return AddsSetting
+		switch {
+		case name == "json_schema" || !sent(req) || sent(before):
+		case name == "reasoning_effort" && claudeWorksLonger(req):
+			added = AddsWork
+		default:
+			added = max(added, AddsSetting)
 		}
 	}
-	return AddsNothing
+	return added
 }
 
 // ResultPicturesPart names the pictures in the function responses of a Gemini

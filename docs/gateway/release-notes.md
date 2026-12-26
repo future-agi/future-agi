@@ -1802,7 +1802,11 @@ keys.
 - On a Bedrock inference profile, a request with a `json_schema` keeps the schema
   and is not sent the effort; the answer names it.
 - When a provider refuses a request that has an effort, it is sent once more without
-  it, as before, and the answer names `reasoning_effort_unsupported`.
+  it, as before, and the answer names `reasoning_effort_unsupported`. After a limit or
+  an overload the next try has the same effort.
+- Claude keeps another prompt cache for another effort. A conversation that is cached
+  (`cache_control`) and asks for another level than the model's own is written to the
+  cache once more after the update, and read from there after that.
 
 ### A model timeout covers the model named with its provider
 

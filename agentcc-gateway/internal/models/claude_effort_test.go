@@ -48,7 +48,7 @@ func TestClaudeEffort(t *testing.T) {
 			t.Errorf("%s, %s on Bedrock: %q, want %q", tc.model, tc.asked, got, tc.bedrock)
 		}
 		// The second form of an attempt has none, as before.
-		if before := WithoutAddedParts(req); ClaudeEffort(before) != "" || BedrockClaudeEffort(before) != "" || AddsParts(RouteMessages, req) != (tc.direct != "") || AddsParts(RouteBedrock, req) != (tc.bedrock != "") {
+		if before := WithoutAddedParts(req); ClaudeEffort(before) != "" || BedrockClaudeEffort(before) != "" || (AddsParts(RouteMessages, req) != AddsNothing) != (tc.direct != "") || (AddsParts(RouteBedrock, req) != AddsNothing) != (tc.bedrock != "") {
 			t.Errorf("%s, %s: the two forms of an attempt do not differ by the effort", tc.model, tc.asked)
 		}
 		// What is not sent is named.
@@ -67,6 +67,23 @@ func TestClaudeEffort(t *testing.T) {
 	for _, raw := range []string{"", "null", "5", `{"a":1}`} {
 		if got := ClaudeEffort(&ChatCompletionRequest{Model: "claude-opus-5-6", Extra: map[string]json.RawMessage{"reasoning_effort": json.RawMessage(raw)}}); got != "" {
 			t.Errorf("%q gives %q", raw, got)
+		}
+	}
+}
+
+// Only an effort above the model's own level can make an answer come later.
+func TestAnEffortAboveTheModelsOwnTakesLonger(t *testing.T) {
+	for _, tc := range []struct {
+		model, effort string
+		want          Added
+	}{
+		{"claude-opus-5-5", "medium", AddsSetting}, {"claude-opus-5-5", "high", AddsWork}, {"claude-haiku-5-5", "high", AddsWork},
+		{"claude-sonnet-5", "high", AddsSetting}, {"claude-sonnet-5", "max", AddsWork}, {"claude-opus-4-6", "minimal", AddsSetting},
+		{"claude-opus-4-6", "xhigh", AddsNothing}, {"claude-haiku-4-5", "max", AddsNothing},
+	} {
+		req := &ChatCompletionRequest{Model: tc.model, Extra: map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"` + tc.effort + `"`)}}
+		if got := AddsParts(RouteMessages, req); got != tc.want {
+			t.Errorf("%s at %s: %d, want %d", tc.model, tc.effort, got, tc.want)
 		}
 	}
 }

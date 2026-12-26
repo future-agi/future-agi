@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 )
 
@@ -67,6 +69,37 @@ func TestASettingStaysAfterWhatSaysNothingAboutIt(t *testing.T) {
 			atOnce, nextTry, others := settingAfter(t, p, tc.documented, req, tc.err)
 			if atOnce != tc.atOnce || nextTry != tc.nextTry || !others {
 				t.Errorf("once more without it at once: %t, want %t; the next try has it: %t, want %t; others have it: %t", atOnce, tc.atOnce, nextTry, tc.nextTry, others)
+			}
+		})
+	}
+}
+
+// Claude keeps another cache for each effort, so the next try after a limit has the same
+// one. An effort above the model's own can be why an answer did not come in time, and then
+// the others go without it for a while. One below it cannot.
+func TestAnEffortStaysAfterALimit(t *testing.T) {
+	p, err := anthropic.New("own", config.ProviderConfig{BaseURL: "http://127.0.0.1:1", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, effort               string
+		err                        error
+		atOnce, nextTry, othersToo bool
+	}{
+		{"a limit", "max", saidStatus(http.StatusTooManyRequests), false, true, true},
+		{"an overload", "max", saidStatus(statusOverloaded), false, true, true},
+		{"a failure of the vendor", "max", saidStatus(http.StatusInternalServerError), false, true, true},
+		{"too slow with more effort", "max", context.DeadlineExceeded, false, false, false},
+		{"too slow with less effort", "low", context.DeadlineExceeded, false, true, true},
+		{"a refusal", "low", saidStatus(http.StatusBadRequest), true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := models.ChatCompletionRequest{Model: "claude-sonnet-5", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Extra: map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"` + tc.effort + `"`)}}
+			atOnce, nextTry, others := settingAfter(t, p, true, req, tc.err)
+			if atOnce != tc.atOnce || nextTry != tc.nextTry || others != tc.othersToo {
+				t.Errorf("once more without it at once: %t, want %t; the next try has it: %t, want %t; others have it: %t, want %t", atOnce, tc.atOnce, nextTry, tc.nextTry, others, tc.othersToo)
 			}
 		})
 	}

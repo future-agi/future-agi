@@ -11,6 +11,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // A chat client's reasoning_effort reaches Claude as its effort, on the models
@@ -69,5 +70,44 @@ func TestEffortReachesClaude(t *testing.T) {
 				t.Errorf("sent %s, want medium", sent[1])
 			}
 		})
+	}
+}
+
+// The next try after a limit asks with the same effort, so it reads the conversation from
+// Claude's cache. Without a next try the caller gets the limit, as before.
+func TestATryAfterALimitHasTheSameEffort(t *testing.T) {
+	for _, status := range []int{429, 503, 529} {
+		for _, tries := range []int{0, 1} {
+			var sent []string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				sent = append(sent, string(body))
+				w.Header().Set("Content-Type", "application/json")
+				if len(sent) == 1 {
+					w.WriteHeader(status)
+					_, _ = io.WriteString(w, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)
+					return
+				}
+				_, _ = io.WriteString(w, messagesAnswer)
+			}))
+			t.Cleanup(upstream.Close)
+			p, err := anthropic.New("anthropic", config.ProviderConfig{BaseURL: upstream.URL, APIKey: "test-key"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := newSchemaBridge(t)
+			srv.registry.RegisterProvider(p.ID(), p, []string{"claude-sonnet-5"})
+			srv.handlers.tenantStore.Set("org-cache", &tenant.OrgConfig{Routing: &tenant.RoutingConfig{Retry: &tenant.RetryConfig{
+				Enabled: tries > 0, MaxRetries: tries, InitialDelay: "1ms", MaxDelay: "1ms", OnStatusCodes: []int{429, 503, 529}}}})
+			w := askBridge(srv, "/v1/chat/completions", `{"model":"claude-sonnet-5","messages":[{"role":"user","content":"hello"}],"reasoning_effort":"low"}`)
+			if len(sent) != 1+tries || (w.Code == http.StatusOK) != (tries > 0) {
+				t.Fatalf("%d, %d retries: status %d after %d calls: %s", status, tries, w.Code, len(sent), w.Body)
+			}
+			for _, body := range sent {
+				if !strings.Contains(body, `"effort":"low"`) {
+					t.Errorf("%d: sent without the effort: %s", status, body)
+				}
+			}
+		}
 	}
 }
