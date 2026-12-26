@@ -983,6 +983,10 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/lone_redis.go|*loneRedis.ask|NewClient": {
+    "count": 1,
+    "reason": "Redis client constructor, not an HTTP or MCP sender: loneRedis.ask opens one short connection to the gateway's own Redis, with the address and the password of its settings, and asks INFO server and INFO replication; it carries no caller, provider or platform credential. Exact function/count only."
+  },
   "internal/redisstate/managedcredits.go|*ManagedCreditStore.run|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
