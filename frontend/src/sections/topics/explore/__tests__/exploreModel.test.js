@@ -198,8 +198,9 @@ describe("change and amount formats", () => {
     // Large and told from chance, on fewer than 30 sessions a side.
     const few = { ...grey, delta: 0.4, q: 0.02 };
     expect(greyTip(few, "pct")).toBe("Too few to judge");
-    // Without the test's answer: small under the least, noise from there.
-    expect(greyTip(grey, "pct", 0.03)).toBe(noise);
+    // Without the test's answer: small under the least, and from there either
+    // noise or too few. 10% to 60% on 20 sessions is not the usual ups and downs.
+    expect(greyTip(grey, "pct", 0.03)).toBe("Not clearly a change");
     expect(greyTip({ ...grey, delta: 0.02 }, "pct", 0.03)).toBe(
       "A small change",
     );

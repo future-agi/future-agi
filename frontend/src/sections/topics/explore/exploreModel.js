@@ -81,6 +81,8 @@ export const UNPROVEN_CHANGE = "Within the usual ups and downs";
  * large one, read from too few. */
 export const SMALL_CHANGE = "A small change";
 export const FEW_TO_JUDGE = "Too few to judge";
+/** Of a large one whose test's answer is not at hand: chance or too few. */
+export const UNCLEAR_CHANGE = "Not clearly a change";
 // The server calls a rate's change one under this `q` (stats.SIGNIFICANCE),
 // where it is also as many points as it asks for: 5 of a topic's measure.
 const PASSES = 0.1;
@@ -88,15 +90,17 @@ const CALLED_FROM = 0.05;
 
 /**
  * What the tooltip of a grey change says: that nothing tested it, that it is
- * small, or that it is within the usual ups and downs. Undefined for one that
- * is none of them. `least` is the change from which the server calls one;
- * under it, one with no `q` to say reads as small, which it is either way.
+ * small, that it is within the usual ups and downs, or that there are too few
+ * to judge. Undefined for one that is none of them. `least` is the change from
+ * which the server calls one; under it, one with no `q` to say reads as small,
+ * which it is either way, and from it on as no clear change.
  */
 export function greyTip(reading, unit, least = CALLED_FROM) {
   if (!isTested(reading, unit)) return UNTESTED_CHANGE;
   const small = Math.abs(reading.delta) < least - 1e-9;
   if (small && !(reading.q >= PASSES)) return SMALL_CHANGE;
   if (reading.significant !== false) return undefined;
+  if (reading.q === undefined) return UNCLEAR_CHANGE;
   return reading.q < PASSES ? FEW_TO_JUDGE : UNPROVEN_CHANGE;
 }
 

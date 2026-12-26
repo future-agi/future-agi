@@ -1346,7 +1346,7 @@ describe("a group's panel and a selection", () => {
       ]);
     const fell = { value: 0.14, previous: 0.28, delta: -0.14 };
     const { panel, shown } = openRefunds({
-      readings: readingOf({ ...fell, significant: false }),
+      readings: readingOf({ ...fell, q: 0.4, significant: false }),
     });
     expect(within(panel).queryByText("↓ 14")).toBeNull();
     const quiet = within(panel).getByText("−14 pp");

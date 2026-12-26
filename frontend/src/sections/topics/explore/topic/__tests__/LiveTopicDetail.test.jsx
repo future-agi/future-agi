@@ -1937,6 +1937,29 @@ describe("live topic metric strip", () => {
     );
   });
 
+  // The page has a test's answer for the measure alone. Of another rate, 10% to
+  // 60% on 20 sessions is far beyond chance and grey for being too few.
+  it("does not call a large change of another rate the usual ups and downs", async () => {
+    const escalated = {
+      id: "escalated",
+      label: "Escalated",
+      value: 12,
+      previous: 10,
+      delta: 0.5,
+      delta_unit: "pct",
+      significant: false,
+      unit: "count",
+      higher_is_better: false,
+    };
+    h.detail.mockReturnValue({ data: detail({ metrics: [escalated] }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+50 pp"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /before\)\. Not clearly a change$/,
+    );
+  });
+
   // How many sessions there were has a rule of its own (Grew, Fewer): a topic
   // up 119% was said to be within the usual ups and downs.
   it("says of a count its figures alone", async () => {
