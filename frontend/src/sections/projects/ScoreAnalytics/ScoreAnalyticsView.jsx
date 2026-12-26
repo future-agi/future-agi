@@ -14,7 +14,7 @@ import { useUrlState } from "src/routes/hooks/use-url-state";
 import DateRangePill from "../LLMTracing/DateRangePill";
 import { observePresetDateFilter } from "../timeWindowPresets";
 import { useObserveUrlDateFilter } from "../LLMTracing/useLLMTracingFilters";
-import { NoScoresHere, NoScoresYet } from "./NoScores";
+import { NoScoresHere, NoScoresYet, TooManyScores } from "./NoScores";
 import OneScore from "./OneScore";
 import ScoresOverview, { OverviewLead } from "./ScoresOverview";
 import { toApiWindow } from "./scoreBars";
@@ -213,7 +213,15 @@ function ScoresPage({ observeId }) {
 
   let lead = null;
   let body;
-  if (isError && !notFound) {
+  if (isError && error?.code === "too_many_scores") {
+    body = (
+      <TooManyScores
+        detail={errorText(error)}
+        dateFilter={dateFilter}
+        onRange={setRange}
+      />
+    );
+  } else if (isError && !notFound) {
     body = (
       <ErrorState
         title="Annotation scores could not be loaded"

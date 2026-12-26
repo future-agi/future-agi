@@ -91,6 +91,46 @@ function rangeWithScores(lastAt, dateFilter) {
   return [formatDate(start), formatDate(new Date(last.getTime() + 1000))];
 }
 
+/** The last week of a range, or the last day of one of up to a week. */
+function shorterRange(dateFilter, now = new Date()) {
+  const [from, to] = (dateFilter || []).map((value) => new Date(value));
+  if (!from || !to) return null;
+  const end = to < now ? to : now;
+  const days = (end - from) / 86400000;
+  if (days <= 1.5) return null;
+  return [formatDate(subDays(end, days > 8 ? 7 : 1)), formatDate(end)];
+}
+
+/** One score given more often than the page reads at once. */
+export function TooManyScores({ detail, dateFilter, onRange }) {
+  const range = shorterRange(dateFilter);
+  return (
+    <EmptyState
+      variant="no-results"
+      icon="solar:calendar-linear"
+      title="Too many scores in this range to show at once"
+      description={detail}
+      action={
+        range ? (
+          <Button
+            size="small"
+            variant="contained"
+            onClick={() => onRange(range)}
+          >
+            Show {format(new Date(range[0]), "d MMM")} to{" "}
+            {format(new Date(range[1]), "d MMM yyyy")}
+          </Button>
+        ) : null
+      }
+    />
+  );
+}
+TooManyScores.propTypes = {
+  detail: PropTypes.string,
+  dateFilter: PropTypes.array,
+  onRange: PropTypes.func,
+};
+
 /** Scores exist, only not here. In a range of very many scores only the latest
  * are looked through, from `countedFrom` on. */
 export function NoScoresHere({

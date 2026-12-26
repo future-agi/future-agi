@@ -3,6 +3,7 @@
 from zoneinfo import ZoneInfo
 
 import structlog
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -88,7 +89,9 @@ class ScoreAnalyticsView(APIView):
             logger.info(
                 "score_analytics_read_bound_exceeded", project_id=str(project.id)
             )
-            return gm.bad_request(str(exc))
+            return gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST, str(exc), code="too_many_scores"
+            )
         except ScoreAnalyticsInvalidData as exc:
             logger.info("score_analytics_invalid_data", project_id=str(project.id))
             return gm.bad_request(str(exc))

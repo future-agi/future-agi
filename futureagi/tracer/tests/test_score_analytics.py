@@ -678,6 +678,8 @@ class TestScoreAnalyticsApi:
         response = _get(auth_client, project, label_id=str(numeric_label.id))
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "narrow" in str(response.json()).lower()
+        # The page offers a shorter range on this code.
+        assert response.json()["code"] == "too_many_scores"
 
     def test_tenant_filter_is_the_shared_helper(self):
         # The read once took this name via getattr with a pass-through

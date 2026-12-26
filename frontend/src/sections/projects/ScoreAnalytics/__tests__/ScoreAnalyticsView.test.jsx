@@ -302,6 +302,29 @@ describe("Annotation scores", () => {
     expect(screen.getByRole("button", { name: /^Show/ })).toBeInTheDocument();
   });
 
+  it("offers a shorter range where one score was given too often to show", () => {
+    hook.report = {
+      isLoading: false,
+      isError: true,
+      error: {
+        code: "too_many_scores",
+        result:
+          "More than 50,000 scores in this window; narrow the date range or filters.",
+      },
+      data: undefined,
+    };
+    const shown = () => days(lastOne());
+    renderView(`${PAGE}?score=t`);
+    expect(screen.getByText(/More than 50,000 scores/)).toBeInTheDocument();
+    const shorter = () => screen.queryByRole("button", { name: /^Show \d/ });
+    fireEvent.click(shorter());
+    expect(shown()).toBe(7);
+    fireEvent.click(shorter());
+    expect(shown()).toBe(1);
+    // A day is the shortest it offers.
+    expect(shorter()).toBeNull();
+  });
+
   it("shows loading and error states", () => {
     hook.list = { isLoading: true, isError: false, data: undefined };
     const { unmount } = renderView();
