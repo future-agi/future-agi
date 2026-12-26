@@ -20640,6 +20640,9 @@
           "selection": {
             "$ref": "#/definitions/EvidenceSelection"
           },
+          "topic": {
+            "$ref": "#/definitions/TopicSource"
+          },
           "dataset_id": {
             "title": "Dataset id",
             "description": "Dataset imports: the dataset.",
@@ -21005,6 +21008,28 @@
                 "minLength": 1
               }
             }
+          },
+          "TopicSource": {
+            "description": "Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.",
+            "required": [
+              "topic_id"
+            ],
+            "type": "object",
+            "properties": {
+              "topic_id": {
+                "title": "Topic id",
+                "description": "The topic, of the same project.",
+                "type": "string",
+                "format": "uuid"
+              },
+              "filters": {
+                "title": "Filters",
+                "description": "What the topic page was narrowed to, in words; blank for the whole topic.",
+                "type": "string",
+                "default": "",
+                "maxLength": 300
+              }
+            }
           }
         }
       },
@@ -21027,6 +21052,7 @@
             "project_id",
             "ids",
             "selection",
+            "topic",
             "dataset_id",
             "selected_all_rows",
             "columns",

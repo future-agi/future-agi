@@ -56227,6 +56227,19 @@ export interface EvidenceSelectionApi {
 }
 
 /**
+ * Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.
+ */
+export interface TopicSourceApi {
+  /** The topic, of the same project. */
+  topic_id: string;
+  /**
+   * What the topic page was narrowed to, in words; blank for the whole topic.
+   * @maxLength 300
+   */
+  filters?: string;
+}
+
+/**
  * Column id to what it becomes: exactly one request (the caller's request), at most one expected outcome; account, persona and record columns are the row's starting facts; ignore leaves it out.
  */
 export type EvidenceDatasetColumnsApiRoles = {
@@ -56317,6 +56330,7 @@ export interface EvidenceImportCreateApi {
    */
   ids?: string[];
   selection?: EvidenceSelectionApi;
+  topic?: TopicSourceApi;
   /** Dataset imports: the dataset. */
   dataset_id?: string;
   /** Dataset imports: every row of the dataset, except ids. */
@@ -78573,11 +78587,14 @@ export interface InstantEvalStartRequestApi {
   /** @minimum 0 */
   confirmed_rows?: number;
   origin?: InstantEvalOriginApi;
+  reuse_existing?: boolean;
 }
 
 export interface InstantEvalStartApi {
   /** @minLength 1 */
   task_id: string;
+  reused: boolean;
+  config_ids: string[];
   /** @minLength 1 */
   unit: string;
   population: number;
@@ -84964,6 +84981,13 @@ export interface TopicAlertSendToApi {
   emails: string[];
 }
 
+export interface TopicAlertLevelApi {
+  judged: boolean;
+  units: number;
+  needed: number;
+  days: number;
+}
+
 export interface TopicAlertRowApi {
   /** @minLength 1 */
   id: string;
@@ -84984,6 +85008,7 @@ export interface TopicAlertRowApi {
   send_to: TopicAlertSendToApi;
   last_value: number;
   fires_now: boolean;
+  level: TopicAlertLevelApi;
   /** @minLength 1 */
   created_at: string;
 }
@@ -88745,6 +88770,52 @@ export interface TopicErrorsApi {
 export interface TopicErrorsResponseApi {
   status?: boolean;
   result: TopicErrorsApi;
+}
+
+export interface TopicLoopEvalApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  question: string;
+  run_id: string;
+  shared: boolean;
+  created_at: string;
+}
+
+export interface TopicLoopDatasetApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  rows: number;
+  expected_rows: number;
+  filling: boolean;
+  filters: string;
+  created_at: string;
+}
+
+export interface TopicLoopTestsApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  import_id: string;
+  sent: number;
+  waiting: number;
+  drafting: number;
+  to_review: number;
+  added: number;
+  created_at: string;
+}
+
+export interface TopicLoopApi {
+  eval: TopicLoopEvalApi;
+  dataset: TopicLoopDatasetApi;
+  tests: TopicLoopTestsApi[];
+}
+
+export interface TopicLoopResponseApi {
+  status?: boolean;
+  result: TopicLoopApi;
 }
 
 export interface TopicRootCauseRequestApi {
@@ -108817,6 +108888,10 @@ export type TracerTopicsErrorsListParams = {
   project_id: string;
   start?: string;
   end?: string;
+};
+
+export type TracerTopicsLoopListParams = {
+  project_id: string;
 };
 
 export type TracerTopicsSessionsListParams = {

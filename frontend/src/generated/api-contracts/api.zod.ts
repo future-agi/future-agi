@@ -118505,6 +118505,9 @@ export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionRemoveSim
   false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionIsVoiceCallDefault =
   false;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersDefault = ``;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersMax = 300;
+
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectedAllRowsDefault =
   false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodyColumnsLabelsDefault =
@@ -118678,6 +118681,23 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
     .optional()
     .describe(
       "Session, call and trace imports, instead of ids: every source the filter matches, minus exclude_ids.",
+    ),
+  topic: zod
+    .object({
+      topic_id: zod.guid().describe("The topic, of the same project."),
+      filters: zod
+        .string()
+        .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersMax)
+        .default(
+          simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersDefault,
+        )
+        .describe(
+          "What the topic page was narrowed to, in words; blank for the whole topic.",
+        ),
+    })
+    .optional()
+    .describe(
+      "Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.",
     ),
   dataset_id: zod.guid().optional().describe("Dataset imports: the dataset."),
   selected_all_rows: zod
@@ -184576,6 +184596,8 @@ export const tracerInstantEvalStartCreateBodyOriginTrackItemMax = 60;
 export const tracerInstantEvalStartCreateBodyOriginTrackMin = 2;
 export const tracerInstantEvalStartCreateBodyOriginTrackMax = 2;
 
+export const tracerInstantEvalStartCreateBodyReuseExistingDefault = false;
+
 export const TracerInstantEvalStartCreateBody = zod.object({
   project_id: zod.guid(),
   unit: zod.enum(["traces", "spans", "sessions", "users"]),
@@ -184726,6 +184748,9 @@ export const TracerInstantEvalStartCreateBody = zod.object({
         .optional(),
     })
     .optional(),
+  reuse_existing: zod
+    .boolean()
+    .default(tracerInstantEvalStartCreateBodyReuseExistingDefault),
 });
 
 export const tracerInstantEvalStartCreateResponseStatusDefault = true;
@@ -184736,6 +184761,8 @@ export const TracerInstantEvalStartCreateResponse = zod.object({
     .default(tracerInstantEvalStartCreateResponseStatusDefault),
   result: zod.object({
     task_id: zod.string().min(1),
+    reused: zod.boolean(),
+    config_ids: zod.array(zod.string().min(1)),
     unit: zod.string().min(1),
     population: zod.number(),
     rows_requested: zod.number(),
@@ -198235,6 +198262,12 @@ export const TracerTopicsAlertsListResponse = zod.object({
         }),
         last_value: zod.number(),
         fires_now: zod.boolean(),
+        level: zod.object({
+          judged: zod.boolean(),
+          units: zod.number(),
+          needed: zod.number(),
+          days: zod.number(),
+        }),
         created_at: zod.string().min(1),
       }),
     ),
@@ -198319,6 +198352,12 @@ export const TracerTopicsAlertsCreateResponse = zod.object({
       }),
       last_value: zod.number(),
       fires_now: zod.boolean(),
+      level: zod.object({
+        judged: zod.boolean(),
+        units: zod.number(),
+        needed: zod.number(),
+        days: zod.number(),
+      }),
       created_at: zod.string().min(1),
     }),
   }),
@@ -198384,6 +198423,12 @@ export const TracerTopicsAlertsPartialUpdateResponse = zod.object({
       }),
       last_value: zod.number(),
       fires_now: zod.boolean(),
+      level: zod.object({
+        judged: zod.boolean(),
+        units: zod.number(),
+        needed: zod.number(),
+        days: zod.number(),
+      }),
       created_at: zod.string().min(1),
     }),
   }),
@@ -202413,6 +202458,57 @@ export const TracerTopicsErrorsListResponse = zod.object({
     sessions_with_errors: zod.number(),
     silent: zod.boolean(),
     error_feed_url: zod.string().min(1),
+  }),
+});
+
+/**
+ * What Close the loop made for the topic: its live eval, its dataset
+and its tests in Simulate environments.
+ */
+export const TracerTopicsLoopListParams = zod.object({
+  topic_id: zod.string(),
+});
+
+export const TracerTopicsLoopListQueryParams = zod.object({
+  project_id: zod.guid(),
+});
+
+export const tracerTopicsLoopListResponseStatusDefault = true;
+
+export const TracerTopicsLoopListResponse = zod.object({
+  status: zod.boolean().default(tracerTopicsLoopListResponseStatusDefault),
+  result: zod.object({
+    eval: zod.object({
+      id: zod.guid(),
+      name: zod.string(),
+      status: zod.string().min(1),
+      question: zod.string(),
+      run_id: zod.guid(),
+      shared: zod.boolean(),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+    dataset: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+      rows: zod.number(),
+      expected_rows: zod.number(),
+      filling: zod.boolean(),
+      filters: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+    tests: zod.array(
+      zod.object({
+        environment_id: zod.guid(),
+        environment_name: zod.string().min(1),
+        import_id: zod.guid(),
+        sent: zod.number(),
+        waiting: zod.number(),
+        drafting: zod.number(),
+        to_review: zod.number(),
+        added: zod.number(),
+        created_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
   }),
 });
 

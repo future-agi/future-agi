@@ -155210,6 +155210,78 @@
                 }
             ]
         },
+        "/tracer/topics/{topic_id}/loop/": {
+            "get": {
+                "operationId": "tracer_topics_loop_list",
+                "description": "What Close the loop made for the topic: its live eval, its dataset\nand its tests in Simulate environments.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicLoopResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "topic_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/topics/{topic_id}/root-cause/": {
             "post": {
                 "operationId": "tracer_topics_root-cause_create",
@@ -325596,6 +325668,28 @@
                 }
             }
         },
+        "TopicSource": {
+            "description": "Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.",
+            "required": [
+                "topic_id"
+            ],
+            "type": "object",
+            "properties": {
+                "topic_id": {
+                    "title": "Topic id",
+                    "description": "The topic, of the same project.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "filters": {
+                    "title": "Filters",
+                    "description": "What the topic page was narrowed to, in words; blank for the whole topic.",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 300
+                }
+            }
+        },
         "EvidenceDatasetColumns": {
             "description": "Dataset imports: the columns to read.",
             "type": "object",
@@ -325742,6 +325836,9 @@
                 },
                 "selection": {
                     "$ref": "#/definitions/EvidenceSelection"
+                },
+                "topic": {
+                    "$ref": "#/definitions/TopicSource"
                 },
                 "dataset_id": {
                     "title": "Dataset id",
@@ -378194,12 +378291,19 @@
                 },
                 "origin": {
                     "$ref": "#/definitions/InstantEvalOrigin"
+                },
+                "reuse_existing": {
+                    "title": "Reuse existing",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
         "InstantEvalStart": {
             "required": [
                 "task_id",
+                "reused",
+                "config_ids",
                 "unit",
                 "population",
                 "rows_requested",
@@ -378214,6 +378318,17 @@
                     "title": "Task id",
                     "type": "string",
                     "minLength": 1
+                },
+                "reused": {
+                    "title": "Reused",
+                    "type": "boolean"
+                },
+                "config_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "unit": {
                     "title": "Unit",
@@ -392650,6 +392765,34 @@
                 }
             }
         },
+        "TopicAlertLevel": {
+            "required": [
+                "judged",
+                "units",
+                "needed",
+                "days"
+            ],
+            "type": "object",
+            "properties": {
+                "judged": {
+                    "title": "Judged",
+                    "type": "boolean"
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "integer"
+                },
+                "needed": {
+                    "title": "Needed",
+                    "type": "integer"
+                },
+                "days": {
+                    "title": "Days",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
         "TopicAlertRow": {
             "required": [
                 "id",
@@ -392665,6 +392808,7 @@
                 "send_to",
                 "last_value",
                 "fires_now",
+                "level",
                 "created_at"
             ],
             "type": "object",
@@ -392742,6 +392886,9 @@
                 "fires_now": {
                     "title": "Fires now",
                     "type": "boolean"
+                },
+                "level": {
+                    "$ref": "#/definitions/TopicAlertLevel"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -403026,6 +403173,194 @@
                 },
                 "result": {
                     "$ref": "#/definitions/TopicErrors"
+                }
+            }
+        },
+        "TopicLoopEval": {
+            "required": [
+                "id",
+                "name",
+                "status",
+                "question",
+                "run_id",
+                "shared",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "question": {
+                    "title": "Question",
+                    "type": "string"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "shared": {
+                    "title": "Shared",
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicLoopDataset": {
+            "required": [
+                "id",
+                "name",
+                "rows",
+                "expected_rows",
+                "filling",
+                "filters",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer"
+                },
+                "expected_rows": {
+                    "title": "Expected rows",
+                    "type": "integer"
+                },
+                "filling": {
+                    "title": "Filling",
+                    "type": "boolean"
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicLoopTests": {
+            "required": [
+                "environment_id",
+                "environment_name",
+                "import_id",
+                "sent",
+                "waiting",
+                "drafting",
+                "to_review",
+                "added",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_name": {
+                    "title": "Environment name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "import_id": {
+                    "title": "Import id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "sent": {
+                    "title": "Sent",
+                    "type": "integer"
+                },
+                "waiting": {
+                    "title": "Waiting",
+                    "type": "integer"
+                },
+                "drafting": {
+                    "title": "Drafting",
+                    "type": "integer"
+                },
+                "to_review": {
+                    "title": "To review",
+                    "type": "integer"
+                },
+                "added": {
+                    "title": "Added",
+                    "type": "integer"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "TopicLoop": {
+            "required": [
+                "eval",
+                "dataset",
+                "tests"
+            ],
+            "type": "object",
+            "properties": {
+                "eval": {
+                    "$ref": "#/definitions/TopicLoopEval"
+                },
+                "dataset": {
+                    "$ref": "#/definitions/TopicLoopDataset"
+                },
+                "tests": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicLoopTests"
+                    }
+                }
+            }
+        },
+        "TopicLoopResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/TopicLoop"
                 }
             }
         },
