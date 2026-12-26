@@ -128,7 +128,7 @@ def test_agentcc_export_csv_uses_shared_service_and_escapes_cells() -> None:
 
     with (
         patch.object(agentcc_export, "log_cost_source", return_value="estimated"),
-        patch.object(agentcc_export, "is_unpriced_log", return_value=True),
+        patch.object(agentcc_export, "is_cost_unknown_log", return_value=True),
     ):
         rows = _parse_csv(list(agentcc_export.export_csv(_FakeQS())))
 
@@ -151,7 +151,7 @@ def test_agentcc_export_csv_enforces_max_export_rows() -> None:
     with (
         patch.object(agentcc_export, "MAX_EXPORT_ROWS", 2),
         patch.object(agentcc_export, "log_cost_source", return_value=""),
-        patch.object(agentcc_export, "is_unpriced_log", return_value=False),
+        patch.object(agentcc_export, "is_cost_unknown_log", return_value=False),
     ):
         rows = _parse_csv(list(agentcc_export.export_csv(_FakeQS())))
 
@@ -187,7 +187,7 @@ def test_agentcc_export_json_streams_one_array() -> None:
 
     with (
         patch.object(agentcc_export, "log_cost_source", return_value="reported"),
-        patch.object(agentcc_export, "is_unpriced_log", return_value=False),
+        patch.object(agentcc_export, "is_cost_unknown_log", return_value=False),
     ):
         chunks = list(agentcc_export.export_json(_FakeQS()))
 

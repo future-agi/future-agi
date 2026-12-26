@@ -60,6 +60,13 @@ type capcoreVendors struct {
 
 func newCapcoreGateway(t *testing.T, orgCfg *tenant.OrgConfig, markupBps int) *capcoreGateway {
 	t.Helper()
+	return newCapcoreGatewayWith(t, orgCfg, markupBps, nil, nil)
+}
+
+// newCapcoreGatewayWith is newCapcoreGateway with keyMetadata on the key and the plugin
+// that plugin makes of the key store.
+func newCapcoreGatewayWith(t *testing.T, orgCfg *tenant.OrgConfig, markupBps int, keyMetadata map[string]string, plugin func(*auth.KeyStore) pipeline.Plugin) *capcoreGateway {
+	t.Helper()
 	vendors := &capcoreVendors{status: map[string]int{}, calls: map[string]int{}}
 	vendors.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		vendor := filepath.Base(filepath.Dir(r.URL.Path))
@@ -84,6 +91,9 @@ func newCapcoreGateway(t *testing.T, orgCfg *tenant.OrgConfig, markupBps int) *c
 		{Name: "capcore-app", Key: capcoreKey, Owner: "capcore", KeyType: "byok", Metadata: map[string]string{"org_id": capcoreOrg}},
 		{Name: "capcore-prepaid", Key: capcorePrepaidKey, Owner: "capcore", KeyType: "managed", CreditBalance: 1,
 			Metadata: map[string]string{"org_id": capcoreOrg}},
+	}
+	for k, v := range keyMetadata {
+		cfg.Auth.Keys[0].Metadata[k] = v
 	}
 	cfg.Tools.Enabled = true
 	cfg.Capabilities.PerCapability = map[string]config.CapabilityConfig{"echo": {}}
@@ -110,8 +120,12 @@ func newCapcoreGateway(t *testing.T, orgCfg *tenant.OrgConfig, markupBps int) *c
 	flusher := logging.NewLogFlusher(logs.URL, "", time.Hour, 100)
 	logPlugin := logging.New(config.RequestLoggingConfig{Enabled: true}, tenants)
 	logPlugin.SetFlusher(flusher)
-	engine := pipeline.NewEngine(authplugin.New(keyStore, true), costplugin.New(true, testModelDBPtr().Load, tenants, nil),
-		creditsplugin.New(true, keyStore), capability.NewPlugin(), logPlugin)
+	plugins := []pipeline.Plugin{authplugin.New(keyStore, true), costplugin.New(true, testModelDBPtr().Load, tenants, nil),
+		creditsplugin.New(true, keyStore), capability.NewPlugin(), logPlugin}
+	if plugin != nil {
+		plugins = append(plugins, plugin(keyStore))
+	}
+	engine := pipeline.NewEngine(plugins...)
 	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
 	releaseTestServer(t, srv, logPlugin.Close)
 	srv.SetCapabilityCore(core)

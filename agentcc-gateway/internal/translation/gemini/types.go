@@ -53,6 +53,16 @@ type geminiPart struct {
 	ProtoCodeExecutionResult *geminiCodeExecutionResult `json:"code_execution_result,omitempty"`
 }
 
+// MarshalJSON writes a part that holds nothing as an empty text. That is a part of
+// its own for Google's SDKs, and {} is none.
+func (p geminiPart) MarshalJSON() ([]byte, error) {
+	if p == (geminiPart{}) {
+		return []byte(`{"text":""}`), nil
+	}
+	type plain geminiPart
+	return json.Marshal(plain(p))
+}
+
 type geminiInlineData struct {
 	MimeType      string `json:"mimeType"`
 	ProtoMimeType string `json:"mime_type,omitempty"`
