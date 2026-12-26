@@ -4754,6 +4754,7 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
     avg_latency_ms: zod.number(),
     unique_users: zod.number(),
     unique_api_keys: zod.number(),
+    active_accounts: zod.number(),
   }),
   by_account: zod.array(
     zod.object({
@@ -4763,8 +4764,11 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
       scope: zod.string(),
       requests: zod.number(),
       tokens: zod.number(),
+      cached_tokens: zod.number(),
       cost_usd: zod.number(),
+      error_count: zod.number(),
       error_rate_pct: zod.number(),
+      last_used_at: zod.string().min(1),
       top_model: zod.string(),
     }),
   ),
@@ -4775,8 +4779,11 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
       name: zod.string(),
       requests: zod.number(),
       tokens: zod.number(),
+      cached_tokens: zod.number(),
       cost_usd: zod.number(),
+      error_count: zod.number(),
       error_rate_pct: zod.number(),
+      last_used_at: zod.string().min(1),
       account_count: zod.number(),
     }),
   ),
@@ -4787,8 +4794,11 @@ export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
       key_prefix: zod.string(),
       requests: zod.number(),
       tokens: zod.number(),
+      cached_tokens: zod.number(),
       cost_usd: zod.number(),
+      error_count: zod.number(),
       error_rate_pct: zod.number(),
+      last_used_at: zod.string().min(1),
       account_count: zod.number(),
     }),
   ),
@@ -143142,6 +143152,11 @@ export const SimulateApiRunPolicyListResponse = zod.object({
   updated_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
   can_edit: zod.boolean(),
   billing_active: zod.boolean(),
+  limited_runs: zod
+    .array(zod.enum(["environment", "voice", "text"]))
+    .describe(
+      "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+    ),
 });
 
 /**
@@ -143174,6 +143189,11 @@ export const SimulateApiRunPolicyUpdateResponse = zod.object({
   updated_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
   can_edit: zod.boolean(),
   billing_active: zod.boolean(),
+  limited_runs: zod
+    .array(zod.enum(["environment", "voice", "text"]))
+    .describe(
+      "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+    ),
 });
 
 /**

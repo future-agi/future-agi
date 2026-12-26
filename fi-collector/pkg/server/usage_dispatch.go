@@ -165,7 +165,7 @@ func (s *Server) runUsageJob(job usageJob, emitted func()) {
 		// raw bytes. Nothing is billed on stored bytes, so nothing can be
 		// credited unbilled.
 		for i, u := range job.usages {
-			s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
+			s.emitIngestion(u, nil)
 			written[i], first[i] = true, true
 		}
 	} else {
