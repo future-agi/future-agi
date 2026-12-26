@@ -7,6 +7,45 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A request that a model server refuses keeps its status
+
+- A provider in OpenAI's format can refuse a request in a JSON form of its own:
+  `{"detail": ...}` (FastAPI servers), `{"message": ...}` (older vLLM servers) or
+  `{"error": "..."}`. For 400, 413 and 422 the client now gets that status and the
+  type `invalid_request_error`. It got 502, so OpenAI's clients, and the gateway's own
+  retries, sent the wrong request again. Azure is treated the same way.
+- As before, the client gets 502 for a 404, for a body that is not JSON, and for a
+  refused API key. The provider's status stands in `error.metadata.provider_status`.
+- The `total_cost` of a batch is without the remainder of adding binary fractions:
+  `0.01408`, not `0.014079999999999999`. What is charged did not change.
+
+Proof: `TestARefusedRequestKeepsItsStatus`, `TestIsRefusedRequest`,
+`TestABatchTotalHasNoRemainder`.
+
+**Who notices:** callers of such a model server, and monitors that count 502 answers.
+**What to do:** nothing. A program that waited for 502 here gets the provider's 400,
+413 or 422.
+
+### A cost counts once on a budget when the answer of Redis is lost
+
+- When the gateway adds a cost to a budget and Redis does not answer, the gateway can
+  send the cost again. The budgets of a run, an organization and a key, and those of
+  the configuration file, count it once.
+- A `grant` budget keeps a cost that Redis did not confirm, and sends it again with the
+  next call of its key. It counts once when that call comes within a minute. Until then
+  only this gateway counts it.
+
+**Who notices:** operators of a gateway with Redis. For about a minute and a half, Redis
+keeps one small key more for each cost that is added to a budget.
+
+**What to do:** nothing.
+
+Proof: `TestBookingCountsOnceAfterAFault`, `TestMarkerHasTheSlotOfItsCounter`,
+`TestTwoCostsOfOneCallCountBoth`,
+`TestGrantSendsAnOpenChargeAgainWithItsIDAndAmount`,
+`TestGrantKeepsOneChargeOpenWhileTheStoreRefuses`, `TestGrantCallsThatEndTogether`,
+`TestGrantCallSendsForTheOthersForAShortTime`, `TestGrantCheckDuringAConfirmation`.
+
 ### The results of a large batch are read in small steps
 
 - The results of a finished batch came from Redis in one call. With large results that
@@ -93,6 +132,40 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
 
 **Who notices:** owners who change a key's expiry. **What to do:** nothing.
 
+### Many requests at one moment stay within an organization's request budget
+
+- A budget on "Gateway Requests" that pauses was only checked against the requests
+  counted so far. A request is counted some seconds after its answer, so all those
+  that started before that were answered, however little the budget had left.
+- A request counts from its start now. Together with those still running, no more
+  are let in than the budget has left.
+- While the last ones are running, the next request gets 429 `usage_paused` with
+  `Retry-After`. It can go through later: a request that turns out not to count, such
+  as a hit in the semantic cache, gives its place back when its log has arrived. When
+  the budget is used up, the refusal is the same as before, without `Retry-After`.
+- Nothing changes for an organization without such a budget, nor for budgets in
+  money, tokens or minutes. No request asks Redis more often than before.
+- A gateway that was killed holds nothing up for longer than two minutes.
+- The gateway writes to the platform's Redis for this. Where it may only read, or
+  where that Redis is a cluster, a budget pauses as before, and the log says so once
+  a minute.
+- While the platform is away it counts nothing and frees no place. Places end by
+  themselves, so a budget can be passed in that time, and after 20 minutes it lets
+  everything in until its pause comes, as before.
+- While servers of the platform are being replaced, a budget that is raised on an old
+  one can hold until the next check of the platform, about 15 minutes at most.
+- With an older platform a budget pauses as before. When the platform goes back to an
+  older version, the gateway has to go back too, or the keys
+  `pause_at:*:gateway_requests` have to be deleted: for up to 20 minutes the gateway
+  would still hold requests to a budget that was raised or removed there.
+
+Proof: `TestPlaces_RequestsAtOneMomentStayWithinTheLimit`,
+`TestPlaces_ARequestCountsOnceWhileItIsCounted`,
+`TestPlaces_ARequestThatDoesNotCountGivesItsPlaceBack`,
+`TestPlaces_APlaceEndsByItself`,
+`TestPlaces_ARequestCostsOneRoundTripAsBefore`,
+`TestPlaces_ARedisThatKeepsNoneIsLeftAloneForAWhile`, `TestPlaces_RandomLives`.
+
 ### A request or token limit given to a new key holds
 
 - A key made with `rate_limit_rpm` or `rate_limit_tpm` (`POST /agentcc/api-keys/`) is
@@ -132,6 +205,21 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### One agent run is found at once in a large request log
+
+- Opening one agent run read every request of the organization, and stopping one read
+  those of seven days. With millions of requests that took minutes. The request log has
+  two indexes for it now: one for the agent run, one for the budget scope.
+- The update builds them while the gateway goes on storing requests. A row without a run
+  and without a scope is in neither. Building took 15 and 10 seconds for five million rows
+  with a run, on a test machine; a slow disk takes longer. An update that is interrupted
+  meanwhile can be started again.
+
+Proof: `test_one_run_is_found_by_its_index`,
+`test_a_run_or_a_scope_is_found_by_both_indexes`.
+
+**Who notices:** companies with very many gateway requests. **What to do:** nothing.
+
 ### Gateway logs can be deleted by the days you enter
 
 - "Request log retention (days)" in the gateway settings could be saved before, but up to
@@ -166,7 +254,6 @@ to start, tick "When I save, start deleting logs older than … days" beside the
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
 
-
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
@@ -190,12 +277,25 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   are all ones it cannot compile, is refused with the place of the mistake, such as
   "a value is missing at the end". Before, it was saved, shown as on, and never
   matched a request.
+- Patterns are read as the gateway's Go reads them. Named are also a class that Go does
+  not have (`\p{Script=Greek}` is written `\p{Greek}`), a group name with another sign
+  than letters, digits and `_`, a `\x` without two hex digits, and repetitions inside
+  one another that are more than 1000 together.
+- 46 scripts have a Unicode name that the gateway's Go refuses: `\p{SignWriting}` and
+  those with "_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
+  ([all 46](../../agentcc-gateway/internal/guardrails/expression/testdata/go_patterns.json),
+  under `refused_classes`). They are named, too. Write their characters as a range.
+- In a policy on a key one such pattern stops the whole check, and calls with the key are
+  refused while the policy is enforced and the check blocks, unless guardrails fail
+  open. The note says so, and a new pattern of this kind is refused there.
 - A check with a mistake that a request can match is saved as before. The answer names
   the mistake in `guardrail_notes`. When only a part of a check is sent, the check
   is judged as it stands after the save.
 - A rule or pattern that the organization has stored already is never refused, in no
   version, policy or check, on or off, except patterns in key policies, which were
   checked before. Nothing about it changes.
+- For a policy on a key only what stands in a policy on a key counts as stored. Elsewhere
+  the rest of a check with such a pattern works, and there it would stop every call.
 - The Rules and Policies pages and the answers name every saved check with a mistake,
   and say what is known of it: that it never matches a request, that it acts on every
   call, that the rest works, or that it may let through or block other calls than you
@@ -206,12 +306,14 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 - The gateway writes a warning with the name of a check whose rule it cannot read.
 
 Proof: `TestSavedRulesActAsTheAppSays`,
+`TestPatternsCompileAsTheAppSays`,
 `test_a_new_check_that_would_never_act_is_refused`,
 `test_a_part_is_judged_with_what_is_stored`,
 `test_a_stored_text_is_refused_on_no_way`.
 
 **Who notices:** programs that save expression rules or patterns. **What to do:**
-correct what the answer names. For older checks, open Guardrails > Rules.
+correct what the answer names. For older checks, open Guardrails > Rules and
+Guardrails > Policies.
 
 ### Daily caps cannot be turned on by API either
 
@@ -235,6 +337,24 @@ Proof: `test_no_call_turns_daily_caps_on`,
 
 **Who notices:** programs that switch daily caps on by API. **What to do:** limit
 spend with a budget for the organization, a team, a user or a key.
+
+### On Future AGI Cloud, the log storage mode `observe_100` cannot be turned on by API
+
+- `privacy.gateway_log_storage_mode: "observe_100"` is refused with HTTP `400` by
+  `update-config` and `org-configs`, unless the organization runs with it already. The
+  mode stores the same as `raw_050`, and Billing's "Data retention" does not offer it
+  either.
+- Where the mode is in use, nothing changes: it stays, and other settings can be saved
+  beside it.
+- An older version of the settings that has this mode is restored as a new version with
+  `raw_050`.
+- Self-hosted installs can still choose it.
+
+Proof: `test_no_call_turns_the_mode_on`, `test_who_runs_with_the_mode_keeps_it`,
+`test_an_older_version_is_restored_with_raw_logs`,
+`test_a_self_hosted_install_can_still_choose_it`.
+
+**Who notices:** programs that set this mode by API. **What to do:** send `raw_050`.
 
 ### An event from a connected app waits while its receiver is away
 
@@ -378,13 +498,41 @@ Proof: `TestTriggerRefusedEventCanBeSentAgain`,
 - What the default virtual server leaves out is not served: an item of a server that it
   does not have, and a prompt whose flat name is already in use. The page says which
   setting it is.
+- Two prompts of one server can have the same name for the gateway, which reads every sign
+  but letters, digits, `_`, `.` and `-` as `_` and does not tell capitals apart. The one
+  that is served opens. The other one says so, and never shows the text of the first.
 - What agents and other MCP clients list and read has not changed.
 
 Proof: `TestMCPAdminOpensEachListedItem`, `TestMCPAdminOpensNothingElse`,
-`TestGatewayMCPResourcesAndPrompts`.
+`TestMCPAdminOpensPromptsWithLikeNames`, `TestGatewayMCPResourcesAndPrompts`.
 
 **Who notices:** people who open Gateway > MCP > Resources and prompts, or a
 server's details. **What to do:** nothing.
+
+### Try a tool says why a listed tool is not served
+
+- A tool that the organization's default virtual server does not serve was refused with
+  "The gateway doesn't list this tool", next to the list that shows it. The answer now
+  has the code `mcp_tool_not_served` and says which it is: the virtual server does not
+  have the tool's server, leaves the tool out, hides it, serves it under another name, or
+  another tool has its name. It is said for the tools of a connector as well, about the
+  connector's own virtual server.
+- A tool that is held for review said "The gateway refused this call (tool_quarantined)".
+  The answer names Gateway > MCP > Tool revisions now, where it is accepted.
+- When the virtual server gave the name of the chosen tool to another tool, that one ran
+  in its place. Nothing runs then, and the answer says that the chosen tool has another
+  name.
+- What is set through the API alone, and what the pages can change, is told apart.
+- Such a tool does not run, as before. What agents and other MCP clients are answered
+  has not changed.
+
+Proof: `TestAdminTryToolNamesTheSettingThatKeepsAToolOut`,
+`TestAdminTryToolRunsNoOtherTool`,
+`test_a_listed_tool_that_is_not_served_names_the_setting`,
+`test_a_tool_that_is_held_for_review_names_the_page_where_it_is_accepted`.
+
+**Who notices:** people who use Try a tool. Programs that read its answers get status 409
+in place of 404 for these tools. **What to do:** nothing.
 
 ### A wrong provider key is noticed in more cases
 
@@ -419,6 +567,20 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   stay or go. A `base_url` of another host, or with a path of its own on this
   one, keeps its prefix.
 
+### The tool pages say what is wrong and what is missing
+
+- "Test connection" of an MCP server answered some failures with a code only, such as
+  "The server did not connect: egress_refused." Each of the gateway's codes has a
+  sentence now that says what to do, for example that the server wants a token.
+- With SIEM export switched off, the SIEM export drawer said that it could not be loaded.
+  It says now that export is off, and where the switch is.
+- With export switched on, the General page and the drawer say that deliveries leave when
+  the operator runs `agentcc_siem_deliver`. This has not changed; the pages did not say it.
+
+Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx`.
+
+**Who notices:** Owners and Admins on the pages of tool servers. **What to do:** nothing.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -430,6 +592,60 @@ Proof: `LogStorageOffNotice.test.jsx`.
 
 **Who notices:** admins of an organization that stores no request logs. **What
 to do:** turn request logging on if you need these webhooks.
+
+### Models that OpenAI ended: gone from the lists, and named when OpenAI refuses them
+
+- The shutdown calendar now has every model of
+  [OpenAI's page](https://developers.openai.com/api/docs/deprecations) that names
+  a replacement: 106 that have ended (`gpt-4-turbo`, `o1-mini`,
+  `gpt-4o-realtime-preview`) and 41 with a day to come (`gpt-4o` and `gpt-4.1` on
+  14 January 2027). For a provider at OpenAI's own API (`api.openai.com` and its
+  regional addresses) the lists of models leave such a model out from its day on.
+- Auto routing plans as if there were no days, since only OpenAI knows whether it
+  still serves a model. For each model of the plan that is past its day it can try
+  one more after the plan. Auto moves on from every answer that a model is gone,
+  also from a 410, or a 400 that says so. After such an answer auto tries the
+  others first for ten minutes and asks for this one last, or at once with a new
+  key or address. Until then the request log shows OpenAI's kept answer as an
+  attempt of 0 ms. A call that names the model is always sent.
+- No call is refused by the day. A request that names the model is sent, since
+  OpenAI can move a day and sells some customers access after it. When OpenAI
+  answers that the model is gone, the client gets 410 `model_expired` with the
+  day and the replacement in place of OpenAI's 404; the 404 stays in
+  `error.metadata`. So it is in every form of the API (`not_found_error` on
+  Messages, `NOT_FOUND` in the Gemini form) and in the result of a job. A fallback
+  takes over as for any model that is not there.
+- **Fixed:** the days that the calendar had before held at every address. So the
+  gateway refused `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `o3` and `o3-pro`
+  through OpenRouter, a proxy or another `base_url` since 11 December, `o3` and
+  `o3-pro` on Azure too, and OpenAI's image models in the same way. A day now holds
+  only at the host whose page gives it. At OpenAI's own API these models are refused
+  as before.
+- No price is taken away: the cost of past requests stays as it was.
+
+Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
+`TestTheEndedModelIsTheOneThatFailed`, `TestAJobForAModelThatIsGone`, `TestIsModelGone`,
+`TestAutoAsksLastForAModelThatIsGone`, `TestAGoneModelIsGoneWhereItWasSaid`,
+`TestShouldAutoFallback`, `TestChooseAutoEndedModels`,
+`TestADayHoldsAtTheHostThatGivesIt`, `TestOpenAIsOwnDaysFollowTheAddress`,
+`TestDeprecationsAgreeWithLiteLLM`.
+
+**Who notices:** callers of a model that OpenAI ended or will end, and those who got
+410 for such a model at another address. **What to do:** move to the replacement
+before the day. A program that catches `NotFoundError` to change the model has to
+catch the status 410, or the code `model_expired`, as well: the libraries of OpenAI
+and Anthropic have no class of their own for 410.
+
+### The models of a live or realtime API are not chat models
+
+- `GET /v1/models` gives the models of a live or realtime API, such as
+  `gpt-realtime`, Gemini Live and Nova Sonic, the `mode` `realtime` in place of
+  `chat`, and auto routing no longer sends them a chat request, which they cannot
+  answer. Prices are unchanged. A model of your own can have the word in its name.
+
+Proof: `TestRealtimeModelsHaveAModeOfTheirOwn`, `TestChooseAutoRealtime`.
+
+**Who notices:** clients that read `mode`. **What to do:** nothing.
 
 ### The gateway replaces a log body that the platform would certainly cut
 
@@ -446,6 +662,56 @@ Proof: `TestLogFlusher_HoldsNoBodyAboveTheLimit`,
 
 **Who notices:** operators who switched `include_bodies` on, by the memory of a
 gateway with large calls. **What to do:** nothing.
+
+### A stopped stream on credits is charged what the provider reports for it
+
+- A caller can stop a streamed call, and a stream can break. The provider can then
+  report the cost only after the end. For a call on credits the gateway asks for
+  that cost and charges the call once. The first lookup is 2 seconds after the end
+  and the last planned one after 10 minutes, with the default settings.
+- Until the cost is known, the credits that the call holds stay held. The budgets of
+  the organization and the run hold the call too. A key's budget counts a stopped
+  stream when its cost is known.
+- The request log has the call at once, marked as waiting for its cost. The cost and
+  the estimated tokens follow in the same row. The call counts as one request.
+- An error answer that goes out before the cost is known gives no amount. It has
+  `x-agentcc-charge-known: false`.
+- When the provider reports no cost, the charge is an estimate. For a call that the
+  caller stopped, it can include output that was generated and not sent. It is never
+  above the credit that was held for the call.
+- A call to a provider without such a lookup, and a call on an own key, do not wait.
+- `managed.stopped_streams` in `config.yaml` sets the times and how many calls can
+  wait. An empty `cost_lookups` turns the lookups off. The lookups need Redis.
+
+**Who notices:** organizations on credits whose callers stop streams. They have nothing to do.
+With a small balance, the next call can be refused until the cost is known.
+Operators update the backend before the gateway. The gateway's own metrics, alerts and
+traces show such a call without a cost. After a rollback, credits held for
+stopped streams are free again after 20 minutes at most with the default settings. A
+customer with a very small balance can see a few refusals until then.
+
+Proof: `TestStoppedStreamIsChargedItsFinalCost`, `TestStreamWithoutAFinalCost`,
+`TestStoppedStreamNeverCostsMoreThanItsHold`,
+`TestBrokenStreamThatWaitsGivesNoAmount`,
+`TestStoppedStreamCountsOnEveryBudget`, `TestLateCostIsLogged`,
+`TestUnfinishedStreamOnTheCallersOwnKey`, `TestStoppedStreamsLoadFromYAML`.
+
+### A skipped fallback gives back its credit hold in more cases
+
+- Before a fallback on credits is called, the most that it can cost is held. A fallback
+  that was skipped gives back its credit hold in more cases, and never a part of the hold
+  of an attempt that was sent.
+- One such case is a fallback whose provider is paused after errors or is at its rate
+  limit. The next fallback now finds the balance that it would find without the skipped
+  one.
+
+**Who notices:** callers on credits with more than one fallback and a low balance. A
+request can now reach a later fallback where it failed before.
+
+**What to do:** nothing.
+
+Proof: `TestFallbackRefusedByItsProviderGivesItsHoldBack`,
+`TestSkippedHopLeavesTheNextHold`, `TestAttemptWithUsageKeepsItsWholeHold`.
 
 ### A webhook says when the cost of a request is not known
 
@@ -507,8 +773,14 @@ in the gateway's settings.
   not known.
 - These are additions. `x-agentcc-dispatched: false` still says that nothing was sent to
   a provider.
-- An error event of the provider's own that is passed on as it came, such as
-  `response.failed`, does not have the field.
+- An error event of the provider's own that `/v1/messages` and `/v1/responses` pass on has
+  the field too when the call was paid from credits or from a prepaid key: in the `metadata`
+  of its error object, or of the event when it has no such object. Such an event waits for
+  the settlement. When the provider leaves its stream open for more than a second after it,
+  it goes out as it came, without the field. For any other call it goes out as it came, at
+  once: we charge nothing for that.
+- The listener for the platform's own services keeps the two fields in the neutral error that
+  it writes.
 
 Proof: `TestACallOnCreditsSaysWhetherItWasCharged`,
 `TestACallOnAnOwnKeySaysWhoseKeyItWas`, `TestARefusalBeforeACallSaysThatItIsFree`,
@@ -652,6 +924,29 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestMaxInFlightPerOrgValueWithTheOperatorsLimit`,
 `TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
 `TestMaxInFlightPerOrgRefusalShape`.
+
+### A free place at a provider goes to the organization that has the fewest calls there
+
+- A provider entry runs at most `max_concurrent` calls at once, and a further call
+  waits up to `queue_timeout` for a free place. The place now goes to the organization
+  that has the fewest calls running at that entry. When several have as few, the oldest
+  call gets it. Before, the oldest call always got it.
+- A key without an organization counts as its own organization, and a license token as
+  its customer. The platform's own calls, and calls that name no organization, count
+  together as one.
+- While an entry has a free place, nothing changes, and there is no new setting. An
+  organization that is alone at an entry can use every place there, as before.
+
+**Who notices:** an operator with several organizations on one provider entry, while all
+its places are in use, and the organization with the most calls there: its calls can
+wait longer, and get `503 provider_busy` when `queue_timeout` ends. **What to do:** send
+such a call again after `Retry-After`, or raise `max_concurrent` when the provider
+allows more.
+
+Proof: `TestAFreeProviderSlotGoesToTheOrganizationWithTheFewest`,
+`TestAFreedSlotGoesToTheCallerThatHoldsTheFewest`,
+`TestACallThatLeavesTheLineTakesNoSlot`, `TestNoSlotIsLostWhenCallsLeave`,
+`TestWhomAProviderCallCountsFor`.
 
 ### A chat request reaches a model that only the Responses API serves
 
@@ -1018,6 +1313,17 @@ wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
 
+### Slow Redis calls for routing statistics no longer make other checks unavailable
+
+- The gateway keeps statistics for routing in Redis, and uses its own memory for them when
+  Redis is slow. A slow call for these statistics now affects only the statistics. The
+  other checks that use Redis go on.
+
+**Who notices:** callers of a gateway whose Redis is slow at times. **What to do:**
+nothing.
+
+Proof: `TestLateSignalCallsLeaveTheKeyCheckOnRedis`.
+
 ### A key check no longer waits behind large requests
 
 - The gateway decodes only a few large request bodies at once: one fewer than it
@@ -1055,11 +1361,12 @@ wait, and some get this 503.
 - A request with a long list of short entries takes more memory than its text. The
   gateway now counts these entries in `server.max_in_flight_body_bytes`: messages,
   content parts, tools, stop words, inputs, prompts and the calls of a batch. Such
-  a request waits for room like a larger one. Normal messages need no more than
-  their text.
+  a request waits for room like a larger one. Messages of normal length need no more
+  than their text. Objects with far more keys than a normal request has count in the
+  same way.
 - With more entries than the gateway has room for, the answer is
   `413 too_many_entries`. It names the list, its number of entries and how many are
-  possible.
+  possible, or says that objects have too many keys.
 - This also holds for token counts (`/v1/count_tokens`, `/v1/messages/count_tokens`
   and Google's `countTokens`), `/v1/rerank`, `/v1/search`, Google's `embedContent`,
   assistants, threads and vector stores.
@@ -1075,12 +1382,16 @@ Proof: `TestEntriesCountForWhatTheyKeep`,
 `TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
 `TestTooManyEntries`,
 `TestNormalTextsNeedNoRoomForEntries`,
+`TestTheKeysOfALargeObjectCostMore`,
+`TestNormalRequestsHaveNoLargeObject`,
+`TestAnObjectWithTooManyKeysIsRefused`,
 `TestEntriesNeedRoomOnEveryRoute`,
 `TestBodyLineWhoWaits`.
 
-**Who notices:** callers that send very many short entries in one list.
+**Who notices:** callers that send very many short entries in one list, or an object
+or a tool with very many keys.
 **What to do:** after a `413 too_many_entries`, send the entries in more than one
-request, or give the gateway more memory.
+request or make the object smaller, or give the gateway more memory.
 
 ### Open batches count for the memory they keep
 
@@ -1145,6 +1456,15 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 **Who notices:** a gateway with many requests with long lists at the same time.
 **What to do:** nothing.
 
+### The answers of agents and of text to speech have a size limit
+
+- The answer of an A2A agent can have up to 10 MiB, as the answer of a provider, and its
+  card up to 1 MiB. The audio of one answer of `/v1/audio/speech` can have up to 50 MiB.
+- An answer above a limit of the gateway ends its call with a `502`, and a fallback model
+  is then tried.
+
+**Upgrade:** nothing to do.
+
 ### Bedrock: models of every family work without a region in front
 
 - A Bedrock model that is not Claude's is asked through the Converse API,
@@ -1166,6 +1486,56 @@ Bedrock. **What to do:** nothing.
 
 Proof: `TestEveryFamilyButClaudeUsesConverse`,
 `TestModelsOfOtherFamiliesAreAskedInConversesForm`.
+
+### Pictures in tool results, and tools that failed
+
+- A Messages client whose model is not reached natively, or that has fallbacks,
+  got a 400 when a tool result had a picture in it, such as a screenshot. The
+  picture is now sent. Claude, Bedrock and Gemini 3 and later models get it
+  inside the tool result. For OpenAI and the providers that speak its chat API,
+  Cohere and older Gemini models, which take text only there, it goes into the
+  user message after the results, under the id of its call.
+- The same holds for a Gemini client's `functionResponse.parts` and for a chat
+  client's tool message to Claude, Bedrock, Gemini and Cohere. Both lost the
+  picture without a word. A chat client's request to an OpenAI-compatible
+  provider goes on as it was sent.
+- What the gateway adds to a request is not the reason that it fails. When a
+  provider refuses a request with a picture or a mark that was lost before, the same
+  attempt is made once more without them, as the gateway sent it before, and the
+  answer names them. This is one attempt in the log, with one hold and one charge.
+- After a 429, 503 or 529 the next try goes out without them too: the organization's own
+  retry, or one more call when no retry follows.
+- One case is left. When such a request finds no answer within its time limit, it ends
+  in the same 504 as before. For the next hour the requests of this organization to
+  that provider and model that have no more time go out without these pictures and marks,
+  and the answers name them.
+- To save refused calls, a picture that was lost before is left out and named at once
+  (`image_unsupported` or `image`) where the provider's pages say that it is not
+  taken: for a model that the model catalogue does not know to take pictures and
+  that the organization did not mark with Vision in its Model Database, in another
+  format than PNG, JPEG, WebP or GIF (GIF not to Gemini), over 5 MB in base64, with
+  a side over 8,000 pixels, or behind an address. With more than 20 pictures in a
+  request, Claude takes sides up to 3,000 pixels, and Bedrock's Converse API and
+  Cohere take none of them.
+- The gateway's own checks do not count the pictures in a Gemini client's
+  `functionResponse.parts`: the Vision switch and the input limit of a model, limits
+  of tokens per minute, and the choice of a model by `auto` or by complexity. An
+  estimate of the cost counts them, because the provider charges for them: a budget that
+  is nearly used up can refuse a request for its pictures.
+- With `admission_estimate` on, a budget counts the pictures that are sent, not those that
+  are left out.
+- `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
+  providers that have a field for it: Claude, Claude and Nova on Bedrock, and
+  Gemini. For the others the answer names `is_error` in
+  `x-agentcc-translation-drops`. An `error` counts when it says something and nothing
+  else in the response does.
+- A picture behind an address that the gateway cannot load for Bedrock, or that
+  Bedrock's Converse API has no place for, is named in the answer.
+- Sound in a chat client's tool message to Gemini is sent. It was lost before.
+- Cohere's models with vision get the pictures of a user message. They were sent
+  only the text before. For Cohere's other models the answer names the loss.
+- A document, audio or video in a Messages client's tool result is refused as before.
+- A picture counts as input, also in the hold for a managed price.
 
 ### Calls to Bedrock with many tool results in a row are prepared faster
 
@@ -1409,6 +1779,62 @@ that were saved with the provider in another letter case and never ran; delete t
 that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
+
+### An answer that never matched its schema does not say `stop`
+
+- A Claude model can end with `schema_enforcement_failed`: its answer never matched the
+  schema of the request, and the JSON can be cut short or absent. Clients of chat
+  completions read `stop`. They read `length` now, as from Anthropic's own API for
+  OpenAI's clients, streamed or not, and Gemini clients read `MAX_TOKENS`. Clients of
+  `/v1/messages` get the reason as Anthropic sent it, as before.
+- Such an answer is not kept in the response cache, because the same request can succeed.
+
+**Who notices:** clients that ask a Claude model for JSON with a schema or offer it strict
+tools. OpenAI's helpers `parse()` and `stream()` raise their own error for `length`.
+**What to do:** send the request again when an answer ends with `length`.
+
+### Answers with reasoning from Mistral arrive whole
+
+- **Text was lost.** Mistral writes the content of an answer with reasoning as a list of
+  parts. In a stream every piece in that form was thrown away, also the one with the
+  first words of the answer, and a finish reason or token counts in it. In an answer that
+  is not streamed a Gemini client got no text at all, and `/v1/completions` the list as
+  JSON.
+- All of the text now arrives. A stream of chat completions also has the reasoning, in
+  `reasoning_content`. An answer of chat completions that is not streamed stays as Mistral
+  wrote it.
+- `reasoning_content` in the history goes back to Mistral in its own form, as its page
+  asks for. It is left out when `reasoning_effort` is `none` and for a model that is known
+  not to reason. Mistral has no field of that name.
+- A part of a kind that the gateway does not read, such as a picture, is left out with a
+  line in the log. The text beside it stays; in a stream it was lost, too.
+
+**Who notices:** clients of Mistral models that use `reasoning_effort`, and of Mistral
+Large 4 and the `zai-glm` models there, which always reason. **What to do:** nothing.
+
+### A tool that Anthropic runs itself is no function of the client
+
+- A Messages client can offer tools that Anthropic runs: web search, web fetch, code
+  execution, tool search, an advisor, an MCP toolset. With a model that is not served
+  over the Messages API they went out as functions without parameters. The model could
+  call one, and nobody ran the call; Claude over Amazon Bedrock's InvokeModel refused the
+  request.
+- Such a tool is now left out, and `x-agentcc-translation-drops` and the request log name
+  it, for example `web_search_unsupported`, as they do for a Gemini client. A
+  `tool_choice` that asks for it goes with it.
+- **The model then answers without the tool.** The text of an answer to a search does not
+  say that nobody searched; the header does.
+- Nothing changes when an earlier turn has called the tool and the client has answered
+  it: then the client runs it.
+
+**Who notices:** Messages clients with a model of another provider that offer such a tool,
+for example a coding client that searches the web: it gets the model's own answer.
+Organizations with a tool policy: a tool that is left out is not judged or counted by it,
+so a `reject` of `web_search` no longer refuses such a request; the log names the tool.
+And when `strip` takes out the tool that `tool_choice` names, or the last tool, the choice
+goes with it, on chat and in translated requests. Providers refused the request before.
+**What to do:** use a Claude model over the Messages API for it, or offer the model a
+function of your own.
 
 ### Clients of the Gemini API are told how long to wait
 
@@ -1905,6 +2331,77 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 
 **Who notices:** clients that write these names in another spelling, or twice.
 **What to do:** use the names in lower case, once.
+
+### The schema of an answer reaches every provider that takes one
+
+- **Wrong answers before, with the response cache on:** two requests of a Messages
+  client that differed only in the schema of the answer (`output_config.format`)
+  shared one cached answer, when the model is not a Claude model reached natively.
+  The second one got JSON in the shape of the first one's schema. The same held
+  for the `responseJsonSchema` of a Gemini client. The schema is now part of the
+  request that is sent and of the cache key.
+- A schema that a client asked its answer to follow was lost on the way to some
+  providers, and the answer came back as free text or as JSON of any shape. Now
+  it is sent:
+  - `output_config.format` (and the earlier `output_format`) of a Messages client
+    whose model is not a Claude model reached natively,
+  - `responseJsonSchema` of a Gemini client whose model is served by another
+    provider. Its `responseSchema` is now written as JSON Schema first, with
+    lower-case type names and the properties in the order of `propertyOrdering`;
+    before, other providers refused the upper-case names,
+  - `json_schema` for Cohere, when Cohere takes it: without tools, with an object
+    at the top, at least one required field in every object, and without limits
+    on numbers, lengths and lists. Any other schema gets JSON mode as before, and
+    the answer names `json_schema_unsupported`.
+- A `json_schema` with `additionalProperties`, `$ref`, `const` or a list of types
+  was refused by Gemini. The gateway now sends such a schema in
+  `responseJsonSchema`. A schema that worked before is sent as before.
+- **For whom it works:** OpenAI, Azure OpenAI (from api-version `2024-08-01-preview`),
+  Claude, Gemini and Vertex AI, Cohere, Mistral, Groq, Cerebras, xAI, OpenRouter,
+  Together and Fireworks, each at its own address, because their pages say that they
+  take a schema there. Any other server, such as one of your own, gets the request as
+  before, byte for byte.
+- **Not for Amazon Bedrock.** Its pages say that it takes one too, but that a new schema
+  can take it up to 90 seconds, longer than a request usually has. Such a request goes
+  out as before: that of a Messages client without the schema, and the answer names it.
+- **When a provider refuses the schema, the request goes out once more as before.** That
+  happens in the same attempt and before any output reached the client, after any error
+  but a wrong key, no money or no right (401, 402, 403). After a limit or an overload
+  (429, 503, 529) the next try goes out as before: the organization's own retry, or one
+  more call when no retry follows. The client gets the answer or the error of that second
+  call, and the answer names `response_schema_unsupported` in `x-agentcc-translation-drops`
+  when the schema is missing in it. The two calls are one attempt in the log, with one
+  hold and one charge.
+- For an hour (5 minutes after a 500) the same schema is then not tried again with that
+  model for your organization.
+- **A request can fail that did not before:** when a provider needs more time to prepare
+  a new schema than the request has, the answer is the usual 504, also for the others
+  that are under way then. After that the requests to this model that have no more time go
+  out as before for an hour, whatever their schema is.
+- The schema of a Messages client, and `responseJsonSchema` of a Gemini client, are left
+  out and named at once where the provider's pages say that they are not taken: for a
+  model that the model database does not know to take one, for one where the organization
+  switched Response Schema off, for a schema that is not an object at the top (except to
+  Gemini), beside tools where a provider takes one or the other, and for one with
+  something that Claude refuses, such as `minimum`. The `responseSchema` of a Gemini
+  client went out before and always does.
+- A fallback model gets the schema when it takes one, also when the first model did
+  not, and the other way round.
+- Claude wants every object closed. The gateway adds `additionalProperties: false`
+  to the schema of a Gemini client where it is missing.
+- Neither API has a mark for OpenAI's strict rules, so the schema goes to OpenAI
+  and the providers with its API with `strict: false`. A schema whose objects are
+  open is taken as it is.
+- A schema of more than 1 MB or 64 levels is not read. That of a Messages client, or in
+  `responseJsonSchema`, is left out and named; any other goes on as it was sent.
+- The checks on a request look at a Gemini client's schema as it was sent.
+- Cohere: an answer in plain JSON mode that the response cache holds from before
+  the update is served until it expires.
+- The schema counts as input tokens. The hold for a managed price counts it also when
+  it is left out later; the charge is for what the provider was sent.
+- The answer to a Messages client whose request is translated for another provider
+  now also names the request fields that have no place there, for example
+  `service_tier_unsupported`, `container_unsupported` or `mcp_servers_unsupported`.
 
 ### Chat completions reads a field in another spelling as the field
 
@@ -3194,6 +3691,12 @@ request itself.
   request's attempts hold both: the provider, with its error, and then the
   fallback. The log called the fallback the first and only attempt. This is what
   a provider that refuses the connection already left.
+- The same holds for a provider of a fallback model in the middle of a longer chain. When
+  the gateway cannot set it up, because its host does not resolve or its settings are
+  wrong, it stands between the attempt before it and the model that answered. It is named
+  too behind a model that nobody serves, and beside a provider that rests after failures.
+  The last model of a chain is not named: no attempt comes after it. A request with 15
+  attempts or more has no room for such an entry.
 - The search in **Logs** also finds a request by the name of a provider that
   failed in it.
 - `GET /agentcc/request-logs/export/` adds `failed_attempts` after the other
@@ -3204,7 +3707,7 @@ Proof: `TestFallbackNamesTheProviderThatCouldNotBeSetUp`,
 `agentcc/tests/test_request_log_failed_attempts.py`.
 
 **Who notices:** an organization with a fallback: `attempt_count` of such a
-request is 2, not 1. A program that reads the CSV file by position and has
+request counts each provider that failed, so it is 2 or more, not 1. A program that reads the CSV file by position and has
 custom properties: `failed_attempts` and the three columns on refused tool calls
 stand before them, so they move by four. **What to do:** read those by name.
 
@@ -3717,6 +4220,23 @@ Proof: `TestGatewayLimitIsNamedUnderAnEnforcedGuardrail`,
 `request_failed` on a 402 or 429. **What to do:** match the limit's code, such as
 `org_budget_exceeded` or `rate_limit_exceeded`, and wait for `Retry-After` when
 it is there.
+
+### Gemini gets the results of a turn in the order of its calls
+
+- When a model made two calls to one function, and the caller sent the results in another
+  order, a Gemini or Vertex model took them for each other. The ids of the results were
+  not used. The results go out in the order of the calls now, each with the name of its
+  call.
+- A Gemini client can send some results with the id of their call and some without. One
+  without an id goes to a call that no other result names, also when it comes first.
+- An answer of Bedrock that is not whole (`malformed_model_output`, `malformed_tool_use`,
+  `pause_turn`) reads `length`, not `stop`. For clients of `/v1/messages` that is
+  `max_tokens`.
+
+Proof: `TestResultsGoOutInTheOrderOfTheirCalls`, `TestAResultAnswersTheCallWithItsID`.
+
+**Who notices:** agents that run several tools at the same time with a Gemini or Vertex
+model, or with a Gemini client. **What to do:** nothing.
 
 ### A budget block answers 429 insufficient_quota, not rate_limit_error
 
@@ -4437,6 +4957,50 @@ Proof: `TestAResultAnswersTheCallWithItsID`,
 **Who notices:** callers whose code looks at the finish reason. **What to do:** handle
 `content_filter` and `refusal` as an answer without a result, if your code does not yet.
 
+### A streamed chat of a Google SDK keeps its turns with other providers' models
+
+- With a model of another provider, the stream that a Gemini client gets had events
+  without a part: for the role, for each fragment of a call, for the end and for the
+  usage. The chat of the `google-genai` SDK (`chats`, `send_message_stream`) then drops
+  the whole turn, with the user's message, from the next request. The model did not know
+  what was said before, and an agent lost its last call.
+- Every event of an answer now has a part. The last one has the `finishReason`, the
+  usage and the calls together, with an empty text when there is nothing else, as
+  Google sends it. An answer that was blocked has no content, as at Google.
+- This needs `google-genai` 1.58.0 or newer for Python and `google.golang.org/genai`
+  1.76.0 or newer for Go. Python up to 1.55.0 and Go up to 1.75.0 take an empty text for no
+  part. They still drop most turns of text, but none that they keep today, unless the
+  server leaves its stream open for more than a second after the last text. They keep a call
+  now, but drop its result. For TypeScript, `@google/genai` 1.5.0 will do. It drops an
+  empty answer, as Go does up to 1.85.0, and 3.12.0 keeps that one too.
+- A call in the history that has no result gets `(no result)`, and `(empty answer)` for the
+  answer to it, in what the provider gets. Without them the providers refuse such a chat
+  for good.
+- The SDK sends each event of an earlier answer back as a content of its own. The
+  provider gets them as one message. So two messages of the model that follow each other
+  in a history that a program writes itself are one message too, without a space between.
+- An answer that was empty, or only spaces and line breaks, is `(empty answer)` in the
+  history that the provider gets. With a call beside it, its text is left out. Some
+  providers refuse a blank text, and others two messages of the user in a row.
+- Text goes out at once. Only a text beside a finish reason waits for the server's next
+  chunk, or its end, but no longer than a second: when it was the last one, it goes out
+  together with the finish reason. From a server that writes one on every chunk, each text
+  comes one chunk later than before, and its calls come whole. The usage comes with the end
+  of the answer only.
+- While the pieces of a long call arrive, or the thoughts of a model that sends them in
+  OpenAI's form, an event with an empty text goes out every ten seconds, so that no proxy
+  on the way ends the connection. While a provider sends nothing, or thinks in the form
+  of Anthropic or Bedrock, nothing goes out, as before.
+
+Proof: `TestStreamEventsFromCanonical_EveryEventHasAPart`,
+`TestAStreamedAnswerIsOneMessageOfTheHistory`,
+`TestALongCallDoesNotLeaveTheStreamQuiet`.
+
+**Who notices:** programs on a Gemini SDK that stream answers of other providers'
+models. Code that counts events gets fewer. **What to do:** update `google-genai` for
+Python if it is older than 1.58.0, and `google.golang.org/genai` for Go if it is older than
+1.76.0.
+
 ### Provider failures name their cause class
 
 A provider failure's client error carries `error.metadata.error_class` of
@@ -4696,7 +5260,9 @@ The figures, the machine and the command that reproduces them are in
   over one is refused with `tool_rate_limited`. Over MCP its `metadata` names the
   limit and when to try again; the route answers 429 with `Retry-After`. Only a call that is sent to a tool server counts: one
   that is refused, by these limits or by a later check such as the Run guard, a
-  budget or a guardrail, gives its count back while that minute runs.
+  budget or a guardrail, gives its count back while that minute runs. On the route a
+  call counts when there is a connection to the vendor, also when the vendor answers
+  before it has the whole request.
 - The calls a minute of a virtual server count the same way now. Before, a call
   that a later check refused stayed counted there.
 - What a call gives back to a limit a minute, tool calls, requests and tokens alike,
@@ -4779,6 +5345,25 @@ jobs, as U18 says for the alert and webhook schedules.
 With Redis, the gateway serves the tools of MCP servers whose shared token or
 API key is kept in the credential vault. Without Redis, a removal holds on the
 gateway that got it.
+
+### A changed MCP tool is noticed at the first reading
+
+- The gateway reads the tools of an MCP server again after its **Tools cache TTL**, with
+  each new connection, and at once when the server announces a change. What it read was
+  acted on one interval later:
+  for up to 10 minutes, with the usual 5, agents still got the old description and a
+  changed tool was not held for review. It is acted on right away now. A tool that was
+  changed back is free as early. The same holds for accounts that each person connects.
+- With an empty or 0 interval, which means 5 minutes, a change was acted on only after the
+  server was connected again.
+- A new interval counts from the moment it is saved. It was used only after the server was
+  connected again.
+
+Proof: `TestThePoolTakesOverEachReadingOfTheLists`, `TestASavedIntervalCountsAtOnce`,
+`TestANewIntervalAndEachReadingAreTold`, `TestTheListsOfANewConnectionAreTold`.
+
+**Who notices:** organizations with MCP servers of their own, above all with tool review.
+**What to do:** nothing.
 
 ### MCP: tool approvals and tool call limits work on every virtual server
 
@@ -5349,16 +5934,18 @@ nothing.
   visible text, so it rises. A call that fails before that costs nothing, as before.
 - A token count that is written as `1200.0` or `"1200"` is read in every chat, completion
   and `/v1/responses` answer. A chat answer with such a count ended in a 502, and a
-  `/v1/responses` call on an organization's own provider key had no cost. A count that
-  cannot be read is estimated.
+  `/v1/responses` call on an organization's own provider key had no cost. On Future AGI
+  credits a count that cannot be read is estimated; on an own provider key that part is
+  recorded without a cost.
 
 Proof: `TestFailedStreamOnAnOwnKeyIsRecordedAtTheTokensItReports`,
 `TestAFailedAccountStreamTellsWhatItUsed`, `TestCountsInAnotherFormArePriced`.
 
 **Who notices:** organizations whose Gemini clients call OpenAI models with tools, or that
 use a connected subscription account, when a provider fails in the middle of an answer.
-Nothing is charged for either: the recorded cost shows the true use. **What to do:**
-nothing.
+Nothing is charged for either: the recorded cost shows the true use. A chat or Messages
+call on Future AGI credits whose provider writes counts such as `1200.0` is charged for its
+true use now; before, it was charged by an estimate. **What to do:** nothing.
 
 ### A charge on a prepaid key counts once
 

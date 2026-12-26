@@ -222,6 +222,7 @@ from agentcc.services.guardrail_sync import (
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
 )
+from agentcc.services.log_mode_offer import refuse_mode_not_offered
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_server_entry_error,
     mcp_managed_servers_write_error,
@@ -747,7 +748,7 @@ def _refuse_new_check_error(section, org):
 
 def _guardrail_notes_of(config):
     """What a save answers about saved checks with a mistake; nothing without one."""
-    notes = guardrail_notes(config.guardrails)
+    notes = guardrail_notes(config.guardrails, org_id=config.organization_id)
     return {"guardrail_notes": notes} if notes else {}
 
 
@@ -4157,7 +4158,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org, gateway_mcp_admin.list_resources, "uri", uri
             )
             result = client.mcp_read_resource(org.id, uri, vs)
-            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+            return self._gm.success_response(mcp_admin.with_access_refusal(result, vs))
         except mcp_admin.ToolRunRefused as e:
             return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:
@@ -4193,7 +4194,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org, gateway_mcp_admin.list_prompts, "name", name
             )
             result = client.mcp_get_prompt(org.id, name, arguments, vs)
-            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+            return self._gm.success_response(mcp_admin.with_access_refusal(result, vs))
         except mcp_admin.ToolRunRefused as e:
             return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:
@@ -4293,6 +4294,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
             require_licence_to_turn_on(active_config, new_config)
+            refuse_mode_not_offered(active_config, new_config)
             require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()
             if on_saved is not None:

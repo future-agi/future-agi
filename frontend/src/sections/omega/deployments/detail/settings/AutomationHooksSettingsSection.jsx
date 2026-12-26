@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
@@ -14,12 +14,7 @@ import Typography from "@mui/material/Typography";
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { NOTIFICATION_EVENTS } from "../../api/deploymentSettingsApi";
 import { isUncertain, newIdempotencyKey } from "../../api/idempotency";
-import {
-  canNameSecret,
-  runLine,
-  serverSays,
-  takesSecret,
-} from "../../lib/cronJobs";
+import { canNameSecret, serverSays, takesSecret } from "../../lib/cronJobs";
 import { absoluteTime, isBusy, liveRevisionOf } from "../../lib/format";
 import {
   MAX_MEMBERS,
@@ -48,11 +43,35 @@ import {
   sameSet,
 } from "./SettingsPrimitives";
 import CronSecretSelect from "./CronSecretSelect";
-import { useFollowedRun } from "./useFollowedRun";
 import { useMake } from "./useMake";
 
 /** What a row is called, there and in the question before it goes. */
 const cronName = (job) => `${job.schedule} · ${job.method} ${job.path}`;
+
+/** When it runs next, in the reader's own time; "" where the server does not say. */
+const nextRunWords = (job) => {
+  if (!job.enabled || job.nextRunAt === undefined) return "";
+  return job.nextRunAt === null
+    ? "No next run"
+    : `Next run: ${absoluteTime(job.nextRunAt)}`;
+};
+
+const RUN_WORDS = { cut_off: "cut off" };
+/** One line of the history. A run that never called the agent took no time. */
+const runWords = (run) =>
+  [
+    absoluteTime(run.startedAt) || run.startedAt,
+    run.trigger,
+    `${RUN_WORDS[run.status] || run.status}${run.httpStatus ? ` (HTTP ${run.httpStatus})` : ""}`,
+    run.skippedCount > 1 &&
+      `${run.skippedCount} times, last ${absoluteTime(run.lastSkippedAt)}`,
+    Number.isFinite(run.durationMs) && `${run.durationMs} ms`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+/** How often the page looks for the end of a run that was started here. */
+const LOOK_MS = 2_000;
 
 /** In place of an empty list: what is known of it. */
 const listWords = (rows, none) => {
@@ -184,10 +203,27 @@ function CronJobsCard({ deployment, canManage }) {
     }
   };
 
-  // An open history stays true: it is read again when the run has ended.
-  const followRun = useFollowedRun(load, (jobId) => {
-    if (runsByJob[jobId]) handleShowRuns(jobId);
-  });
+  const follow = useRef(null);
+  useEffect(() => () => clearTimeout(follow.current), []);
+
+  /** Shows the end of a run that was started here, once the server has it. */
+  const followRun = (job, known) => {
+    clearTimeout(follow.current);
+    const until = Date.now() + (job.timeoutMs || 30_000) + 5 * LOOK_MS;
+    const look = async () => {
+      const runs = await api
+        .listCronRuns(deployment.id, job.id)
+        .catch(() => null);
+      const ended =
+        Array.isArray(runs) && runs.some(({ id }) => !known.has(id));
+      if (ended) {
+        setRunsByJob((prev) => ({ ...prev, [job.id]: runs }));
+        setNotice("");
+        load();
+      } else if (Date.now() < until) follow.current = setTimeout(look, LOOK_MS);
+    };
+    follow.current = setTimeout(look, LOOK_MS / 4);
+  };
 
   const handleRunNow = async (job) => {
     if (typeof api?.runCronJob !== "function") return;
@@ -195,9 +231,12 @@ function CronJobsCard({ deployment, canManage }) {
     setError("");
     setNotice("");
     try {
+      const before = await api.listCronRuns(deployment.id, job.id).catch(() => null);
       await api.runCronJob(deployment.id, job.id);
       setNotice("Manual cron run queued.");
-      followRun(job);
+      // Without the runs from before nobody can tell which one is new.
+      if (Array.isArray(before))
+        followRun(job, new Set(before.map(({ id }) => id)));
     } catch (err) {
       setError(errorText(err, "Failed to trigger cron job."));
     } finally {
@@ -286,12 +325,16 @@ function CronJobsCard({ deployment, canManage }) {
                         <Chip
                           size="small"
                           variant="outlined"
-                          label={`Last: ${job.lastStatus}`}
+                          label={`Last: ${RUN_WORDS[job.lastStatus] || job.lastStatus}`}
                         />
                       ) : null}
-                      {job.enabled && absoluteTime(job.nextRunAt) ? (
-                        <Typography typography="s2" color="text.secondary">
-                          Next run {absoluteTime(job.nextRunAt)}
+                      {nextRunWords(job) ? (
+                        <Typography
+                          typography="s3"
+                          color="text.secondary"
+                          data-testid={`cron-next-${job.id}`}
+                        >
+                          {nextRunWords(job)}
                         </Typography>
                       ) : null}
                     </Box>
@@ -367,20 +410,19 @@ function CronJobsCard({ deployment, canManage }) {
                         </Typography>
                       ) : (
                         runsByJob[job.id].slice(0, 5).map((r) => (
-                          <Box key={r.id} data-testid={`cron-run-${r.id}`}>
-                            <Typography
-                              typography="s3"
-                              color="text.secondary"
-                              sx={{ fontFamily: MONO_FONT }}
-                            >
-                              {runLine(r)}
-                            </Typography>
-                            {serverSays(r.reason) ? (
-                              <Typography typography="s3" color="text.secondary">
+                          <Typography
+                            key={r.id}
+                            typography="s3"
+                            color="text.secondary"
+                            sx={{ fontFamily: MONO_FONT }}
+                          >
+                            {runWords(r)}
+                            {serverSays(r.reason) && (
+                              <Box component="span" sx={{ display: "block", fontFamily: "inherit" }}>
                                 {serverSays(r.reason)}
-                              </Typography>
-                            ) : null}
-                          </Box>
+                              </Box>
+                            )}
+                          </Typography>
                         ))
                       )}
                     </Box>

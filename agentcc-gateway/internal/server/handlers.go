@@ -52,6 +52,7 @@ const maxSessionIDLen = 255
 // Handlers holds dependencies for HTTP handlers.
 // Routing fields use atomic.Pointer for hot-reload support.
 type Handlers struct {
+	schemas        sentSchemas // added_parts.go
 	registry       *providers.Registry
 	engine         *pipeline.Engine
 	catalogue      *modeldb.Catalogue
@@ -118,11 +119,13 @@ type Handlers struct {
 	mixedBillingChains bool
 
 	// The model shutdown calendar (catalog/deprecations.json) and each
-	// configured provider's calendar host (modeldb.DeprecationHost of its
-	// api_format and base URL, or a managed provider's type), set at wiring.
+	// configured provider's calendar host (providers.DeprecationHost of its
+	// api_format and base URL, or of a managed provider's type and list
+	// address), set at wiring.
 	// Eligibility rule 4 and the image handler
 	// refuse a model past its shutdown date with 410 model_expired.
 	deprecations  *modeldb.Deprecations
+	goneModels    goneModels // gone_models.go
 	providerHosts map[string]string
 	// thoughtSignatureModels is catalog.thought_signature_models as the
 	// operator set it, passed into every eligibility input; nil (unset)
@@ -434,9 +437,10 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			if rc.Request == nil {
 				return nil, "", nil, primaryErr
 			}
+			failed := unbuiltProvider(orgCfg, providerID, model, err, primaryErr) // before those of its fallbacks
 			p, upstream, fbErr := h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
 			if fbErr == nil {
-				rc.UnbuiltPrimary = unbuiltProvider(orgCfg, providerID, model, err, primaryErr)
+				rc.UnbuiltPrimary = failed
 			}
 			return p, upstream, nil, fbErr
 		}

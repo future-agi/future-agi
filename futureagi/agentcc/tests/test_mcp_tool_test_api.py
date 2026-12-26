@@ -318,6 +318,8 @@ def test_a_connectors_tool_is_not_sent_without_its_virtual_server(
         ({"code": "approval_required"}, 403, "mcp_approval_required"),
         ({"code": "tool_call_blocked"}, 403, "mcp_call_blocked"),
         ({"code": "tool_not_found"}, 404, "mcp_tool_not_found"),
+        ({"code": "tool_not_found", "rule": "new.rule"}, 404, "mcp_tool_not_found"),
+        ({"code": "tool_not_found", "rule": ["x"]}, 404, "mcp_tool_not_found"),
         # Not found, ambiguous or unreadable arguments: only the text says which.
         ({"code": ""}, 409, "mcp_run_refused"),
         ({}, 409, "mcp_run_refused"),
@@ -408,6 +410,60 @@ def test_an_unknown_outcome_is_not_a_failure_and_is_sent_once(
     }
     assert len(gateway.runs) == 1
     assert recorded(user.organization).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("setting", "says"),
+    [
+        ("members", "{where} doesn't have this tool's server"),
+        ("tools", "{where} leaves this tool out"),
+        ("hidden", "through the API, as hidden in the virtual server's overrides"),
+        ("renamed", "{where} gives this tool another name"),
+        ("name_taken", "a name that another tool has, or that the gateway keeps"),
+        ("flat_names", "It can run here once Tool names is set to Prefixed"),
+        ("account", "{where} has this tool's server only under an account"),
+        ("naming", "{where} has flat names, and another tool has this name"),
+        ("same_name", "The gateway doesn't tell capitals apart"),
+        ("account_label", "an account label that the gateway can't use"),
+    ],
+)
+def test_a_listed_tool_that_is_not_served_names_the_setting(
+    auth_client, config, gateway, setting, says
+):
+    # The gateway holds a tool whose name another one had first.
+    code = "tool_quarantined" if setting == "same_name" else "tool_not_found"
+    gateway.run = {
+        "code": code,
+        "rule": f"virtual_server.{setting}",
+        "is_error": False,
+        "error": "secret-detail",
+    }
+    # A connector's tool goes through the connector's own virtual server.
+    for tool, where in (
+        ("docs__search", "Your organization's default virtual server"),
+        ("tracker__create", "This connector's own virtual server"),
+    ):
+        body = refused(run(auth_client, tool), 409, "mcp_tool_not_served")
+        assert says.format(where=where) in body["message"]
+        assert "did not run" in body["message"] and "{" not in body["message"]
+        assert "secret-detail" not in json.dumps(body)
+
+
+def test_a_tool_that_is_held_for_review_names_the_page_where_it_is_accepted(
+    auth_client, config, gateway
+):
+    gateway.run = {
+        "code": "tool_quarantined",
+        "rule": "tool_revisions",
+        "is_error": False,
+        "error": "secret-detail",
+    }
+    body = refused(run(auth_client), 409, "mcp_tool_not_served")
+    assert "Gateway > MCP > Tool revisions" in body["message"]
+    # An older gateway does not say which of the two it is.
+    del gateway.run["rule"]
+    body = refused(run(auth_client), 409, "mcp_run_refused")
+    assert "secret-detail" not in json.dumps(body)
 
 
 @pytest.mark.parametrize(

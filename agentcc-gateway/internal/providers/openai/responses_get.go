@@ -3,10 +3,10 @@ package openai
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -17,7 +17,7 @@ func (p *Provider) GetResponse(ctx context.Context, responseID string) ([]byte, 
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint("/v1/responses")+"/"+url.PathEscape(responseID), nil)
 	if err != nil {
@@ -37,7 +37,7 @@ func (p *Provider) GetResponse(ctx context.Context, responseID string) ([]byte, 
 	defer resp.Body.Close()
 
 	const maxBodyBytes = 10 * 1024 * 1024
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	body, err := answer.Read(resp.Body, maxBodyBytes+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading response retrieval body")
 	}

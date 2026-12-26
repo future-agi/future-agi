@@ -1079,6 +1079,8 @@ export default function CategoryExplorer({
             question: `Within “${category.name}”, what distinct patterns are there and what causes them?`,
             label: `${category.name} · ${reportName}`,
             source: reportName,
+            // The new report reads these rows in the days this one read them.
+            sourceWindow: report.runWindow,
             // In the hub the new report says it came from this category,
             // with the way back to it.
             ...(inHub && { back: categoryReportBack(here, category.name) }),

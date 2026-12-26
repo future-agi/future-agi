@@ -29,12 +29,3 @@ export const canNameSecret = (deployment, jobs) =>
  */
 export const takesSecret = (job) =>
   Boolean(job.accessTokenSecret) || /name the credential/.test(job.note ?? "");
-
-/** A run in one line. One that was skipped or cut off took no time. */
-export const runLine = (run) =>
-  [
-    run.startedAt,
-    run.trigger,
-    `${run.status}${run.httpStatus ? ` (HTTP ${run.httpStatus})` : ""}${run.skippedCount > 1 ? `, ${run.skippedCount} times` : ""}`,
-    ...(Number.isFinite(run.durationMs) ? [`${run.durationMs}ms`] : []),
-  ].join(" · ");

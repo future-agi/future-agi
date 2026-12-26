@@ -6,7 +6,7 @@ from typing import Any
 
 from agentcc.models.mcp_tool_call import GUARDRAIL_BLOCK_CODES
 from agentcc.models.request_log import RequestLogTag
-from agentcc.services.cost_pricing import is_unpriced_log, log_cost_source
+from agentcc.services.cost_pricing import is_cost_unknown_log, log_cost_source
 from agentcc.services.failed_attempts import failed_attempts, failed_attempts_text
 from tfc.services.csv_export import DEFAULT_MAX_EXPORT_ROWS, ExportColumn, ExportService
 
@@ -113,7 +113,7 @@ _READ_COLUMNS: dict[str, Callable[[Any], Any]] = {
 def _csv_cell(log, col):
     if col == "cost_source":
         return log_cost_source(log)
-    if col == "cost" and is_unpriced_log(log):
+    if col == "cost" and is_cost_unknown_log(log):
         return ""
     if col == "failed_attempts":
         return failed_attempts_text(log)
@@ -145,7 +145,7 @@ class _NumberAsWritten(Decimal):
 def _json_field(log, col):
     if col == "cost_source":
         return log_cost_source(log) or None
-    if col == "cost" and is_unpriced_log(log):
+    if col == "cost" and is_cost_unknown_log(log):
         return None
     if col == "failed_attempts":
         return failed_attempts(log)

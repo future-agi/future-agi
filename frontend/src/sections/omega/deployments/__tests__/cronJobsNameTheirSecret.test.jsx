@@ -4,8 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
-import { runLine, serverSays } from "../lib/cronJobs";
-import { absoluteTime } from "../lib/format";
+import { serverSays } from "../lib/cronJobs";
 import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
@@ -208,24 +207,6 @@ describe("where a job needs no secret of its own", () => {
   });
 });
 
-describe("the next run of a cron job", () => {
-  it("stands in its row, and not while the job is paused", async () => {
-    const nextRunAt = "2026-12-27T03:00:00.000Z";
-    await open({
-      jobs: [
-        job({ nextRunAt }),
-        job({ id: "cron-2", path: "/paused", enabled: false, nextRunAt }),
-      ],
-    });
-    expect(screen.getByTestId("cron-row-cron-1")).toHaveTextContent(
-      `Next run ${absoluteTime(nextRunAt)}`,
-    );
-    expect(screen.getByTestId("cron-row-cron-2")).not.toHaveTextContent(
-      "Next run",
-    );
-  });
-});
-
 describe("the history of a cron job", () => {
   const run = (more) => ({
     id: "run-1",
@@ -244,68 +225,18 @@ describe("the history of a cron job", () => {
       jobs: [job()],
       listCronRuns: vi.fn(async () => [
         run({ reason: MISSING }),
-        run({ id: "run-2" }),
+        // A secret of the customer may be named in it.
+        run({ id: "run-2", reason: "The credential AGENT_TOKEN is gone." }),
       ]),
     });
     await userEvent.click(screen.getByTestId("cron-runs-btn-cron-1"));
-    const why = await screen.findByTestId("cron-run-run-1");
-    expect(why).toHaveTextContent("failed (HTTP 401) · 6ms");
-    expect(why).toHaveTextContent(
-      "no active secret of the name that this job gives. Add it under Secrets, with the token as its value.",
-    );
-    expect(screen.getByTestId("cron-run-run-2")).toHaveTextContent(
-      /failed \(HTTP 401\) · 6ms$/,
-    );
-  });
-
-  it("shows how a run that was started here ended, in the row and in its open history", async () => {
-    const late = "2026-12-26T09:05:00Z";
-    const rows = [
-      job({ lastRunAt: "2026-12-26T09:00:00Z" }),
-      job({ lastRunAt: late, running: true }),
-      job({ lastRunAt: late, lastStatus: "ok", running: false }),
-    ];
-    const histories = [
-      [run()],
-      [
-        run({ id: "run-2", startedAt: late, status: "ok", httpStatus: 200 }),
-        run(),
-      ],
-    ];
-    const api = await open({
-      jobs: [rows[0]],
-      listCronJobs: vi.fn(async () => [
-        rows.length > 1 ? rows.shift() : rows[0],
-      ]),
-      listCronRuns: vi.fn(async () => histories.shift()),
-      runCronJob: vi.fn(async () => ({ accepted: true })),
-    });
-    await userEvent.click(screen.getByTestId("cron-runs-btn-cron-1"));
-    await screen.findByTestId("cron-run-run-1");
-    await userEvent.click(screen.getByTestId("cron-run-now-cron-1"));
-    expect(
-      await screen.findByTestId("cron-run-run-2", {}, { timeout: 5000 }),
-    ).toHaveTextContent("ok (HTTP 200)");
-    expect(screen.getByText("Last: ok")).toBeInTheDocument();
-    expect(api.runCronJob).toHaveBeenCalledTimes(1);
-    expect(api.listCronJobs).toHaveBeenCalledTimes(3);
-    expect(api.listCronRuns).toHaveBeenCalledTimes(2);
-  });
-
-  it("gives a run that was skipped or cut off no time", () => {
-    expect(
-      runLine(
-        run({
-          status: "skipped",
-          httpStatus: null,
-          durationMs: null,
-          skippedCount: 3,
-        }),
+    const row = await screen.findByTestId("cron-row-cron-1");
+    await waitFor(() =>
+      expect(row).toHaveTextContent(
+        "no active secret of the name that this job gives. Add it under Secrets, with the token as its value.",
       ),
-    ).toBe("2026-12-26T09:00:00Z · schedule · skipped, 3 times");
-    expect(
-      runLine(run({ status: "cut_off", httpStatus: null, durationMs: null })),
-    ).toBe("2026-12-26T09:00:00Z · schedule · cut_off");
+    );
+    expect(row).toHaveTextContent("The secret AGENT_TOKEN is gone.");
   });
 
   it("shows no words of the server that are not meant for customers", () => {

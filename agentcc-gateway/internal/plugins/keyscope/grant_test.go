@@ -23,7 +23,7 @@ type clockedStore struct {
 	ops  int
 }
 
-func (c *clockedStore) RecordSpend(org, level, key, period, model string, cost float64) (float64, bool) {
+func (c *clockedStore) RecordSpendOnce(_, org, level, key, period, model string, cost float64) (float64, bool) {
 	c.ops++
 	return c.base.WithOperation(fmt.Sprintf("op-%d", c.ops), c.now()).RecordSpend(org, level, key, period, model, cost)
 }
@@ -126,7 +126,7 @@ func TestGrantCounterHasNoTTL(t *testing.T) {
 	p.ProcessResponse(admitted(t, store, rawBudgeted), rc)
 
 	ctx := context.Background()
-	found, _ := client.Redis().Keys(ctx, prefix+"*agent_key*").Result()
+	found, _ := client.Redis().Keys(ctx, prefix+"org-1:agent_key*").Result()
 	if len(found) != 1 {
 		t.Fatalf("grant counters %v, want exactly one", found)
 	}
