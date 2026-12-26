@@ -586,9 +586,10 @@ _DEFAULT_QUEUE_NAME_PREFIX = "Default - "
 _DEFAULT_QUEUE_NAME_MAX_LENGTH = 255
 
 
-def default_queue_name(scope_name: str) -> str:
+def default_queue_name(scope_name: str | None) -> str:
     """Build a default annotation queue name that fits within 255 characters."""
-    return f"{_DEFAULT_QUEUE_NAME_PREFIX}{scope_name}"[:_DEFAULT_QUEUE_NAME_MAX_LENGTH]
+    name = scope_name or ""
+    return f"{_DEFAULT_QUEUE_NAME_PREFIX}{name}"[:_DEFAULT_QUEUE_NAME_MAX_LENGTH]
 
 
 def resolve_default_queue_for_source(source_type, source_obj, organization, user):
