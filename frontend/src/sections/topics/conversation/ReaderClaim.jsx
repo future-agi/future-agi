@@ -224,19 +224,21 @@ Numbers.propTypes = { listed: PropTypes.bool };
 
 /** What one can do with this conversation: at the foot of the claim, or at
  * the end of the words in one column. */
-export function Actions({ actions, moved, disabled = false }) {
+export function Actions({ actions, moved }) {
   const quiet = actions.find((one) => one.quiet);
+  // A disabled button gives its tooltip no event.
+  const tipOf = (one) => (one.busy ? "" : one.tip || "");
   return (
     <div className="actions">
       {actions
         .filter((one) => !one.quiet)
         .map((one) => (
-          <Tooltip key={one.id} title={one.tip || ""} arrow describeChild>
+          <Tooltip key={one.id} title={tipOf(one)} arrow describeChild>
             <Button
               variant="outlined"
               color="inherit"
               size="medium"
-              disabled={disabled}
+              disabled={one.busy}
               onClick={one.onClick}
             >
               {one.text}
@@ -257,14 +259,14 @@ export function Actions({ actions, moved, disabled = false }) {
         </div>
       ) : (
         quiet && (
-          <Tooltip title={quiet.tip || ""} arrow describeChild>
+          <Tooltip title={tipOf(quiet)} arrow describeChild>
             <Button
               className="quietly"
               data-act={quiet.id}
               variant="text"
               color="inherit"
               size="medium"
-              disabled={disabled || quiet.busy}
+              disabled={quiet.busy}
               onClick={quiet.onClick}
             >
               {quiet.text}
@@ -280,7 +282,6 @@ Actions.propTypes = {
   actions: PropTypes.array.isRequired,
   // {from, onUndo}: it was moved out of its topic here.
   moved: PropTypes.object,
-  disabled: PropTypes.bool,
 };
 
 /** Opens or folds every reply but the one that broke. */

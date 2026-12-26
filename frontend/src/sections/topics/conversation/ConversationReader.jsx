@@ -740,7 +740,17 @@ const WIDTHS = ["78%", "52%", "88%", "40%", "70%", "46%"];
 
 /** What the row of the list knows of a conversation stands from the first
  * paint, so nothing moves when its words arrive. */
-function Waiting({ known, one, labels, wide, height, failed, onRetry, late }) {
+function Waiting({
+  known,
+  one,
+  labels,
+  wide,
+  height,
+  actions,
+  failed,
+  onRetry,
+  late,
+}) {
   const diagnosis = known?.diagnosis;
   const read = known && isRead(diagnosis);
   const title = read ? titleOf(diagnosis, known.outcome, labels) : "";
@@ -823,8 +833,20 @@ function Waiting({ known, one, labels, wide, height, failed, onRetry, late }) {
             </div>
           )}
         </div>
+        {wide && actions.length > 0 && (
+          <div className="ways">
+            <Actions actions={actions} />
+          </div>
+        )}
       </section>
       <div className="talk" tabIndex={wide ? -1 : undefined}>
+        {/* The room of the turns' numbers, so nothing moves when they come. */}
+        {!wide && !failed && turns > 1 && (
+          <div className="rail" aria-hidden="true">
+            <span className="lab">Turn</span>
+            <Grey width="60%" />
+          </div>
+        )}
         {failed ? (
           <div className="col">
             <div className="gone">
@@ -870,6 +892,7 @@ Waiting.propTypes = {
   labels: PropTypes.object,
   wide: PropTypes.bool,
   height: PropTypes.number,
+  actions: PropTypes.array.isRequired,
   failed: PropTypes.bool,
   onRetry: PropTypes.func,
   late: PropTypes.bool,
@@ -1198,6 +1221,7 @@ export default function ConversationReader({
           labels={labels}
           wide={wide}
           height={root.current?.clientHeight}
+          actions={moved ? [] : actions}
           failed={status === "failed"}
           onRetry={onRetry}
           late={first.current !== id}

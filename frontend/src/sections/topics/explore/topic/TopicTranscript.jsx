@@ -78,16 +78,23 @@ export default function TopicTranscript({
   else if (loaded) status = "ready";
 
   const isMoved = Boolean(moved[id]);
-  const inTopic = data?.topic?.id === topicId;
-  const broke = data?.turns?.some((message) => message.broke);
+  const row = walk.index >= 0 ? walk.rowAt(walk.index) ?? known : known;
+  // Until the words are there the same actions stand in the same place, as
+  // far as its row in the list knows them, and can't be pressed.
+  const waits = status === "loading" || status === "failed";
+  const inTopic = waits ? Boolean(row) : data?.topic?.id === topicId;
+  // By its reading, also where its words are no longer stored.
+  const reading = waits ? row?.diagnosis : data?.diagnosis;
+  const broke = Boolean(reading?.failure_present);
   const traces = (data?.exchanges ?? [])
     .map((exchange) => exchange.trace_id)
     .filter(Boolean);
   const actions = [
-    traces.length > 0 && {
+    (waits || traces.length > 0) && {
       id: "dataset",
       text: "Add to dataset",
       tip: `Adds the ${traces.length === 1 ? "trace" : "traces"} of this ${unitOne} to a dataset`,
+      busy: waits,
       onClick: () => setAdding(true),
     },
     inTopic &&
@@ -96,17 +103,17 @@ export default function TopicTranscript({
         id: "plan",
         text: "Fix plan",
         tip: `${fixPlan.endedBadly ? `${fixPlan.endedBadly} ` : ""}Suggested fix: ${fixPlan.fix} Opens the 4-step plan on the topic page.`,
+        busy: waits,
         onClick: fixPlan.onOpen,
       },
-    loaded &&
-      inTopic &&
+    inTopic &&
       canEdit &&
       onRemove && {
         id: "remove",
         text: "Remove from topic",
         tip: `Moves this ${unitOne} out of ${topicName}. You can undo it.`,
         quiet: true,
-        busy: removing,
+        busy: waits || removing,
         onClick: async () => {
           if (removing) return;
           setRemoving(true);
@@ -146,7 +153,7 @@ export default function TopicTranscript({
         status={status}
         data={data}
         message={query.error?.message}
-        known={walk.index >= 0 ? walk.rowAt(walk.index) ?? known : known}
+        known={row}
         one={unitOne}
         labels={labels}
         topicName={topicName}

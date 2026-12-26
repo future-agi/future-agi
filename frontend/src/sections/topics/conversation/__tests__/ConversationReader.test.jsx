@@ -607,6 +607,26 @@ describe("states", () => {
     ).toHaveAttribute("aria-busy", "true");
   });
 
+  it("keeps the room of what comes, its actions not to be pressed yet", () => {
+    const actions = [
+      { id: "dataset", text: "Add to dataset", busy: true, onClick: vi.fn() },
+    ];
+    const { container, unmount } = mount(null, {
+      status: "loading",
+      known,
+      actions,
+    });
+    expect(
+      screen.getByRole("button", { name: "Add to dataset" }),
+    ).toBeDisabled();
+    expect(container.querySelector(".rail")).toBeNull();
+    unmount();
+    // One column: the row of the turns' numbers, the actions in the menu.
+    const one = mount(null, { status: "loading", known, actions, size: 480 });
+    expect(one.container.querySelector(".rail")).toHaveTextContent("Turn");
+    expect(screen.queryByRole("button", { name: "Add to dataset" })).toBeNull();
+  });
+
   it("offers Retry when it could not be read, with the claim still there", () => {
     const { onRetry } = mount(null, { status: "failed", known });
     expect(screen.getByText("Conversation unavailable")).toBeVisible();

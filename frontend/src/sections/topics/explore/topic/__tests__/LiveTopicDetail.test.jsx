@@ -3003,9 +3003,27 @@ describe("live topic conversations", () => {
     );
   });
 
+  it("offers the fix plan where the words are gone and the reading stays", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { root_cause: { text: "Early.", fix: "Wait." } },
+      }),
+    });
+    h.transcript.mockReturnValue({ data: { ...BROKE, turns: [] } });
+    mount({ example: "u1" });
+    expect(
+      within(conversation()).getByRole("button", { name: "Fix plan" }),
+    ).toBeVisible();
+  });
+
   it.each([
     ["one of another topic", { topic: { id: "t9", name: "Else" } }, {}],
-    ["one that did not break", { turns: [] }, {}],
+    [
+      "one that did not break",
+      { diagnosis: { ...READING, failure_present: false } },
+      {},
+    ],
+    ["one that was not read", { diagnosis: null }, {}],
     ["a topic with no suggested fix", {}, { root_cause: null }],
   ])("offers no fix plan for %s", (_, transcript, topic) => {
     h.detail.mockReturnValue({
@@ -3018,6 +3036,29 @@ describe("live topic conversations", () => {
     expect(
       within(conversation()).queryByRole("button", { name: "Fix plan" }),
     ).toBeNull();
+  });
+
+  it.each([
+    ["loads", { isLoading: true }],
+    ["can't be read", { isError: true, error: { statusCode: 500 } }],
+  ])("keeps the actions in their place while it %s", (_, answer) => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { root_cause: { text: "Early.", fix: "Wait." } },
+      }),
+    });
+    const row = { unit_id: "u1", outcome: "unresolved", diagnosis: READING };
+    h.walk.mockImplementation(({ id }) => ({
+      ...alone(id),
+      rowAt: () => row,
+    }));
+    h.transcript.mockReturnValue(answer);
+    mount({ example: "u1" });
+    ["Add to dataset", "Fix plan", "Remove from topic"].forEach((name) =>
+      expect(
+        within(conversation()).getByRole("button", { name }),
+      ).toBeDisabled(),
+    );
   });
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {
