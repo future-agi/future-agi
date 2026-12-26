@@ -627,10 +627,16 @@ func TestEntriesWithoutALimit(t *testing.T) {
 // A body of normal texts needs no more than its bytes, also when a check rewrites it.
 func TestNormalTextsNeedNoRoomForEntries(t *testing.T) {
 	message := `{"role":"user","content":"` + strings.Repeat("some words and more ", 25) + `"}`
-	body := []byte(`{"messages":[` + strings.Repeat(message+",", 2000) + message + `]}`)
-	memory, _, _, _ := countEntries(entryLists["/v1/chat/completions"], body).memory(RewritingChecks)
-	if planned := int64(plannedPerByte * len(body)); memory > planned {
-		t.Errorf("the entries count for %d bytes, more than the %d planned for the body", memory, planned)
+	tokenIDs := `[` + strings.Repeat("1234,", 499) + `5678]`
+	for route, body := range map[string]string{
+		"/v1/chat/completions": `{"messages":[` + strings.Repeat(message+",", 2000) + message + `]}`,
+		"/v1/embeddings":       `{"input":[` + strings.Repeat(tokenIDs+",", 600) + tokenIDs + `]}`,
+		"/v1/completions":      `{"prompt":[` + strings.Repeat(tokenIDs+",", 600) + tokenIDs + `]}`,
+	} {
+		memory, _, _, _ := countEntries(entryLists[route], []byte(body)).memory(RewritingChecks)
+		if planned := int64(plannedPerByte * len(body)); memory > planned {
+			t.Errorf("%s: the entries count for %d bytes, more than the %d planned for the body", route, memory, planned)
+		}
 	}
 }
 

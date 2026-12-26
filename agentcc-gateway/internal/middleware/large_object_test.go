@@ -136,12 +136,12 @@ func TestNormalRequestsHaveNoLargeObject(t *testing.T) {
 func TestAnObjectWithTooManyKeysIsRefused(t *testing.T) {
 	large := `"metadata":{` + manyFields(manyKeys+1, `1`) + `}`
 	for name, c := range map[string]struct{ body, message string }{
-		"a large object": {`{"metadata":{` + manyFields(100_000, `1`) + `}}`, "The request body has objects with too many keys"},
+		"a large object": {`{"metadata":{` + manyFields(100_000, `1`) + `}}`, "The request body has too many keys in its objects"},
 		"a large object that costs little beside a list":       {`{"a":[` + strings.Repeat("1,", 700_000) + `1],` + large + `}`, "The request body has too many list entries"},
 		"a large object that costs little beside the messages": {`{"messages":[` + strings.Repeat("{},", 100_000) + `{}],` + large + `}`, `The request body has too many list entries: 100001 in "messages"`},
-		"many small objects by their keys":                     {`{"metadata":{` + manyFields(100_000, `{"b":1}`) + `}}`, "The request body has objects with too many keys"},
+		"many small objects by their keys":                     {`{"metadata":{` + manyFields(100_000, `{"b":1}`) + `}}`, "The request body has too many keys in its objects"},
 		"many small objects in a list":                         {`{"a":[` + strings.Repeat(`{"b":1},`, 200_000) + `1]}`, "The request body has too many list entries"},
-		"many objects":                                         {`{"a":[` + strings.Repeat(`{`+manyFields(manyKeys, `1`)+`},`, 300) + `1]}`, "The request body has objects with too many keys"},
+		"many objects":                                         {`{"a":[` + strings.Repeat(`{`+manyFields(manyKeys, `1`)+`},`, 300) + `1]}`, "The request body has too many keys in its objects"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			handler := MaxInFlightBodyBytes(4<<20, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

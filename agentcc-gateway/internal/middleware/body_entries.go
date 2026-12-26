@@ -200,8 +200,9 @@ func (c *entryCount) memory(checks CallerChecks) (total int64, most entryList, e
 	return total, most, entries, (total + entries - 1) / entries
 }
 
-// keyMemory is what the keys cost, with the objects that are the value of a key.
-func (c *entryCount) keyMemory() int64 {
+// ofKeys is what the keys cost, with the objects that are the value of a key. It can be
+// too low, also below 0, when a list has empty objects. Only the message goes by it.
+func (c *entryCount) ofKeys() int64 {
 	inLists := c.objects[len(c.lists)] // each of these may be one of maps
 	return c.keys*keyMemory + c.keysOfLarge*largeObjectKeyMemory + (c.maps-inLists)*objectMemory
 }
@@ -219,8 +220,9 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 	each := make([]int64, 3*n)
 	c := &entryCount{lists: lists, objects: each[:n], strs: each[n : 2*n], number: each[2*n:]}
 	type level struct {
-		in   int // the list that it is, or one of the marks above
-		keys int
+		in       int // the list that it is, or one of the marks above
+		keys     int
+		tokenIDs bool // its numbers stay text
 	}
 	var open []level
 	var text []byte // the last string
@@ -271,14 +273,15 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 			case in >= 0 && in < len(lists):
 				next = inEntry
 			}
-			open, afterKey = append(open, level{in: next}), false
+			tokenIDs := in >= 0 && in < len(lists) && lists[in].number[0] > 0
+			open, afterKey = append(open, level{in: next, tokenIDs: tokenIDs}), false
 		case '}', ']':
 			open, afterKey = open[:max(len(open)-1, 0)], false
 		default:
 			if in >= 0 {
 				if b == 'n' {
 					c.objects[in]++ // null is a whole entry
-				} else {
+				} else if !open[len(open)-1].tokenIDs {
 					c.number[in]++
 				}
 			}

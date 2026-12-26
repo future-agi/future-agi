@@ -160,8 +160,8 @@ func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks
 		switch {
 		case lists == batchRoute:
 			message = tooManyEntriesOfBatch
-		case count.keyMemory() > memory/2:
-			message = "The request body has objects with too many keys"
+		case count.ofKeys() > memory/2:
+			message = "The request body has too many keys in its objects"
 		case each > 0 && count.keysOfLarge > 0:
 			// How many entries are possible depends on these keys too.
 			message = fmt.Sprintf("%s: %d in %q", message, entries, most.name)

@@ -1186,7 +1186,7 @@ Proof: `TestEntriesCountForWhatTheyKeep`,
 `TestBodyLineWhoWaits`.
 
 **Who notices:** callers that send very many short entries in one list, or an object
-with very many keys.
+or a tool with very many keys.
 **What to do:** after a `413 too_many_entries`, send the entries in more than one
 request or make the object smaller, or give the gateway more memory.
 
