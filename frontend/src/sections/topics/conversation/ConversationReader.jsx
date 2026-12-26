@@ -839,7 +839,12 @@ function Waiting({
           </div>
         )}
       </section>
-      <div className="talk" tabIndex={wide ? -1 : undefined}>
+      <div
+        className="talk"
+        tabIndex={wide ? -1 : undefined}
+        role={failed ? "region" : undefined}
+        aria-label={failed ? "Conversation unavailable" : undefined}
+      >
         {/* The room of the turns' numbers, so nothing moves when they come. */}
         {!wide && !failed && turns > 1 && (
           <div className="rail" aria-hidden="true">
@@ -939,6 +944,9 @@ const closeTips = () => {
 };
 const typing = (el) =>
   /^(INPUT|TEXTAREA|SELECT)$/.test(el?.tagName) || el?.isContentEditable;
+/** "7 of 108: ", for a conversation that is in the list. */
+const placeOf = (index, total) =>
+  index >= 0 && index !== null ? `${index + 1} of ${total}: ` : "";
 
 /**
  * `status`: "loading", "failed", "gone" or "ready" (then `data` is the
@@ -1012,14 +1020,34 @@ export default function ConversationReader({
       model.msgs.length && have < model.ev.length
         ? ` ${have} of ${model.ev.length} quotes found in the text.`
         : "";
-    const place =
-      index >= 0 && index !== null ? `${index + 1} of ${total}: ` : "";
     first.current = null;
     // In the list its row has the focus and says as much.
     if (!passing.current) {
-      setLive(`${place}${model.title}. ${model.why}${missing}`);
+      setLive(
+        `${placeOf(index, total)}${model.title}. ${model.why}${missing}`,
+      );
     }
   }, [model, id, index, total]);
+  // One that can't be read says so, also the first, for the dialog has no
+  // words for it; and what stands in its place takes the focus.
+  const missed = status === "failed" || status === "gone";
+  const name =
+    known && status === "failed"
+      ? `${titleOf(known.diagnosis, known.outcome, labels)}. `
+      : "";
+  useEffect(() => {
+    if (!missed) return;
+    first.current = null;
+    if (passing.current) return;
+    setLive(
+      `${placeOf(index, total)}${name}${status === "gone" ? "No retained transcript" : "Conversation unavailable"}.`,
+    );
+    if (takeFocus.current) {
+      root.current
+        ?.querySelector(".talk[tabindex], .sheet[tabindex]")
+        ?.focus({ preventScroll: true });
+    }
+  }, [missed, status, id, index, total, name]);
 
   // Passing a conversation on the way through the list does not open it.
   const seen = useCallback(() => {

@@ -745,6 +745,14 @@ describe("states", () => {
     expect(
       screen.getByRole("heading", { name: "Refund claimed too early" }),
     ).toBeVisible();
+    // A screen reader hears which one it is and that it is not there, and the
+    // focus stands on the part with Retry.
+    expect(document.querySelector("[aria-live]")).toHaveTextContent(
+      "Refund claimed too early. Conversation unavailable.",
+    );
+    expect(
+      screen.getByRole("region", { name: "Conversation unavailable" }),
+    ).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalled();
   });
