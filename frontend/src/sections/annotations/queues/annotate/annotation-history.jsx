@@ -34,8 +34,12 @@ function annotatorInitial(name) {
   return trimmed.charAt(0).toUpperCase() || "?";
 }
 
-function isEdited(ann) {
-  if (!ann?.updated_at || !ann?.created_at) return false;
+export function isEdited(ann) {
+  if (!ann) return false;
+  if (Array.isArray(ann.value_history) && ann.value_history.length > 0) {
+    return true;
+  }
+  if (!ann.updated_at || !ann.created_at) return false;
   const created = new Date(ann.created_at).getTime();
   const updated = new Date(ann.updated_at).getTime();
   if (!Number.isFinite(created) || !Number.isFinite(updated)) return false;
