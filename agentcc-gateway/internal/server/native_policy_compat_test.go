@@ -183,3 +183,30 @@ func TestNativePolicyWaitsForAnAnswerOnItsWay(t *testing.T) {
 		t.Errorf("the refusal for a response that nobody made took %s", took)
 	}
 }
+
+// The provider calls the tools of an MCP server on its own. A name that the policy denies
+// does not reach it, in the server's entry or beside it.
+func TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		g, calls, spy := nativeCompatGateway(t, config.ToolPolicyConfig{Enabled: true, Deny: []string{"drop"}, DefaultAction: "strip"})
+		body := func(more, input, tools string) string {
+			return fmt.Sprintf(`{"model":"gpt-4o","stream":%t,%s"input":[{"role":"user","content":"hi"}%s],"tools":[{"type":"function","name":"keep"}%s]}`, stream, more, input, tools)
+		}
+		server := func(fields string) string {
+			return `,{"type":"mcp","server_label":"files","server_url":"https://example.invalid"` + fields + `}`
+		}
+		for name, tc := range map[string]struct {
+			sent, want string // want is "" for a request that is refused
+		}{
+			"one of two names":  {body("", "", server(`,"allowed_tools":["list","drop"]`)), body("", "", server(`,"allowed_tools":["list"]`))},
+			"the only name":     {body("", "", server(`,"allowed_tools":["drop"]`)), body("", "", "")},
+			"no name":           {body("", "", server("")), body("", "", server(""))},
+			"chosen":            {body(`"tool_choice":{"type":"mcp","server_label":"files","name":"drop"},`, "", server("")), ""},
+			"a call with a yes": {body("", `,{"type":"mcp_approval_request","id":"a1","server_label":"files","name":"drop","arguments":"{}"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":true}`, server("")), ""},
+		} {
+			t.Run(fmt.Sprintf("%s/stream=%t", name, stream), func(t *testing.T) {
+				assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", tc.sent, tc.want, tc.want == "")
+			})
+		}
+	}
+}

@@ -3216,6 +3216,7 @@ export interface AccountPoolsAnalyticsSummaryApi {
   avg_latency_ms: number;
   unique_users: number;
   unique_api_keys: number;
+  active_accounts: number;
 }
 
 export interface AccountPoolsAnalyticsByAccountApi {
@@ -3226,8 +3227,12 @@ export interface AccountPoolsAnalyticsByAccountApi {
   scope: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   top_model: string;
 }
 
@@ -3238,8 +3243,12 @@ export interface AccountPoolsAnalyticsByUserApi {
   name: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   account_count: number;
 }
 
@@ -3250,8 +3259,12 @@ export interface AccountPoolsAnalyticsByApiKeyApi {
   key_prefix: string;
   requests: number;
   tokens: number;
+  cached_tokens: number;
   cost_usd: number;
+  error_count: number;
   error_rate_pct: number;
+  /** @minLength 1 */
+  last_used_at: string;
   account_count: number;
 }
 

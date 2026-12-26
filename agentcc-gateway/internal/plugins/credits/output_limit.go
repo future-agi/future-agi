@@ -55,7 +55,7 @@ const (
 func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string, base admission.Estimate, mode billing.ReserveMode) (*models.APIError, error) {
 	clearOutputLimit(rc)
 	keepBilledHold(rc)
-	row := mediabound.ModelRow{ID: model, ContextLength: rc.Billing.EndpointContext}
+	row := mediabound.ModelRow{ID: model, ContextLength: rc.Billing.EndpointContext, NoFiles: p.noFiles != nil && p.noFiles(providerID, model)}
 	if p.contextLength != nil {
 		row.ContextLength = max(row.ContextLength, p.contextLength(providerID, model))
 	}

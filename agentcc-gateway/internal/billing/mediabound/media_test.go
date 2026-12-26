@@ -66,3 +66,25 @@ func TestImageSizeGoesByTheExactName(t *testing.T) {
 		t.Error("a file has a known size")
 	}
 }
+
+func TestPDFBound(t *testing.T) {
+	for _, tc := range []struct {
+		pages int
+		row   ModelRow
+		want  Bound
+	}{
+		{120, ModelRow{ID: "anthropic/claude-opus-4.8"}, Bound{Tokens: 120 * 4_568}},
+		{2, ModelRow{ID: "openai/gpt-5.5"}, Bound{Tokens: 2 * 15_001}},
+		{2, ModelRow{ID: "openai/gpt-4o-mini-2024-07-18"}, Bound{Tokens: 2 * 51_169}},
+		{2, ModelRow{ID: "openai/gpt-5"}, Bound{Tokens: 2 * 4_568}}, // its image is smaller than a page's
+		{2, ModelRow{ID: "openai/not-in-the-table"}, Bound{Tokens: 2 * 4_568}},
+		{120, ModelRow{ID: "deepseek/deepseek-v4-pro", NoFiles: true}, Bound{Tokens: 120 * 4_568, FeeMicros: 264_000}},
+		{1_000, ModelRow{ID: "a/b", NoFiles: true}, Bound{Tokens: 1_000 * 4_568, FeeMicros: 2_200_000}},
+		{maxPages, ModelRow{ID: "a/b", NoFiles: true}, Bound{Tokens: maxPages * 4_568, FeeMicros: 2_200_000}},
+		{0, ModelRow{ID: "a/b", NoFiles: true}, Bound{}},
+	} {
+		if got := PDFBound(tc.pages, tc.row); got != tc.want {
+			t.Errorf("%d pages on %+v: %+v, want %+v", tc.pages, tc.row, got, tc.want)
+		}
+	}
+}

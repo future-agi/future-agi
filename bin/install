@@ -391,7 +391,8 @@ install_retry_command() {
 # Checked before .env is made or changed, so a run that cannot add Omega
 # leaves the install as it was. An install that has Omega already is checked
 # too: a plain re-run starts it again.
-if omega_is_selected; then omega_check; fi
+if omega_is_selected; then omega_check; else omega_check_shell; fi
+omega_remember_env
 
 # ---------------- .env ----------------
 step "Configuring .env"
@@ -820,7 +821,7 @@ record_mode() {
   # First the settings the Omega overlay cannot be read without.
   if omega_is_selected; then omega_record_settings; fi
   if [[ -n "$new_compose_setting" ]]; then
-    set_env_var COMPOSE_FILE "$new_compose_setting"
+    record_compose_file "$new_compose_setting"
     new_compose_setting=""
   fi
   if [[ -n "$new_profiles_setting" ]]; then
@@ -831,6 +832,28 @@ record_mode() {
     set_env_var OMEGA_REMOTE_BASE_URL "$new_omega_remote_setting"
     new_omega_remote_setting=""
   fi
+}
+
+record_compose_file() { # SETTING
+  # A separator only this shell has: elsewhere the list would be one name.
+  if [[ "$compose_path_separator" != : && -z "$(env_value COMPOSE_PATH_SEPARATOR "")" ]]; then
+    set_env_var COMPOSE_PATH_SEPARATOR "$compose_path_separator"
+  fi
+  set_env_var COMPOSE_FILE "$1"
+}
+
+# What is recorded at once for a distributed install that is there already.
+# Omega joins it with the rest, when Compose can read the stack with it: a run
+# that stops before then leaves the install without it.
+record_running_stack() {
+  local stack
+  if (( WITH_OMEGA == 0 )); then
+    record_mode
+    return 0
+  fi
+  if [[ "$compose_file_setting" == *"$omega_overlay"* ]]; then return 0; fi
+  stack=$(without_file_entry "$new_compose_setting" "$omega_overlay")
+  if [[ -n "$stack" && "$stack" != "$compose_file_setting" ]]; then record_compose_file "$stack"; fi
 }
 
 # Succeeds when SETTING lists only compose files the installer writes there.
@@ -860,6 +883,15 @@ append_file_entry() { # LIST ENTRY
   else
     printf '%s' "$entry"
   fi
+}
+
+# LIST without ENTRY.
+without_file_entry() { # LIST ENTRY
+  local item rest="" IFS="$compose_path_separator"
+  for item in $1; do
+    if [[ "$item" != "$2" ]]; then rest+="${rest:+$compose_path_separator}$item"; fi
+  done
+  printf '%s' "$rest"
 }
 
 # Append PROFILE to comma-separated LIST if not already present.
@@ -952,8 +984,8 @@ fi
 if (( DISTRIBUTED == 1 && WIPE_VOLS == 0 )); then
   if (( standalone_app_container == 1 )) && [[ -n "$distributed_signal" ]]; then
     # The data is a distributed install's: keep plain `docker compose` on it.
-    record_mode
-    die "Project ${project_name} holds a distributed install (${distributed_signal}) and also a Standalone app container. That happens when a plain \`docker compose up -d\` starts the new docker-compose.yml against an older distributed install. Your data is in the distributed stack's volumes, and .env now records COMPOSE_FILE=${distributed_setting}. Remove the stray container, then re-run ./bin/install: docker compose -f docker-compose.yml -p ${project_name} rm -sf app"
+    record_running_stack
+    die "Project ${project_name} holds a distributed install (${distributed_signal}) and also a Standalone app container. That happens when a plain \`docker compose up -d\` starts the new docker-compose.yml against an older distributed install. Your data is in the distributed stack's volumes, and .env now records COMPOSE_FILE=$(env_value COMPOSE_FILE ""). Remove the stray container, then re-run ./bin/install: docker compose -f docker-compose.yml -p ${project_name} rm -sf app"
   elif (( standalone_app_container == 1 || standalone_app_volume == 1 )) && [[ -z "$distributed_signal" ]]; then
     refuse_standalone_to_distributed
   fi
@@ -990,10 +1022,10 @@ if (( DISTRIBUTED == 1 )); then
   APP_SVC=backend
   # An existing distributed install is recorded at once, so that a plain
   # `docker compose up -d` can no longer start the default file against it.
-  if [[ -n "$distributed_signal" ]]; then record_mode; fi
+  if [[ -n "$distributed_signal" ]]; then record_running_stack; fi
   if (( DISTRIBUTED_DETECTED == 1 )); then
     warn "Existing distributed install detected (${distributed_signal}); staying on the distributed stack."
-    warn "  Recorded COMPOSE_FILE=${distributed_setting} in .env, so plain \`docker compose\` commands use it too."
+    warn "  Recorded COMPOSE_FILE=$(env_value COMPOSE_FILE "") in .env, so plain \`docker compose\` commands use it too."
     warn "  Moving an existing install to the standalone stack is not supported: see INSTALLATION.md › Switching between Standalone and Distributed."
     if (( WIPE_VOLS == 1 )); then
       warn "  --wipe-volumes resets it as a distributed stack. For the standalone install instead, stop here, run ./bin/uninstall --wipe-data, delete the COMPOSE_FILE line from .env and run ./bin/install."
@@ -1098,8 +1130,39 @@ step "Checking host ports"
 check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE" \
   "${new_profiles_setting:-$(env_value COMPOSE_PROFILES "")}"
 
+# ---------------- image tags of a source build ----------------
+# They reach the notice and the check of the stack through the environment: a
+# compose file of the operator can name an image, a project or a telemetry
+# setting with them (name: ${FUTURE_AGI_VERSION:-futureagi}), so what is read
+# before the build is the configuration the stack will start with. They are
+# written to .env only once the build has succeeded, so a failed build or an
+# interrupt (Ctrl-C at the account prompt) leaves .env's tags as they were. A
+# tag the shell already exports wins, as it does for Compose.
+SOURCE_TAG_KEYS=()
+if (( FROM_SOURCE == 1 )); then
+  SOURCE_TAG_KEYS=(FUTURE_AGI_VERSION CODE_EXECUTOR_VERSION)
+  if (( DISTRIBUTED == 1 )); then
+    # The distributed stack tags these images separately.
+    SOURCE_TAG_KEYS+=(FRONTEND_VERSION AGENTCC_GATEWAY_VERSION FI_COLLECTOR_VERSION)
+  fi
+fi
+
+# Runs COMMAND with each source tag exported as `local`, unless the shell
+# exports it already; the exports end when COMMAND returns.
+with_source_tags() { # COMMAND...
+  local key
+  if (( ${#SOURCE_TAG_KEYS[@]} > 0 )); then
+    for key in "${SOURCE_TAG_KEYS[@]}"; do
+      if ! _env_exported "$key"; then local -x "$key=local"; fi
+    done
+  fi
+  "$@"
+}
+
 if [[ "$NO_UP" -eq 1 ]]; then
+  omega_catch_signals
   record_mode
+  with_source_tags omega_check_stack
   telemetry_notice
   if [[ "$TELEMETRY_RENDER_STATE" != on ]] && compose_state_inventory "$project_name" && [[ -n "$COMPOSE_INVENTORY" ]]; then
     telemetry_containers_notice "$project_name"
@@ -1227,8 +1290,15 @@ if (( vm_probe_ran == 1 )); then
   fi
 fi
 
+# Refuse now, not after the build, when .env cannot take a tag.
+for key in ${SOURCE_TAG_KEYS[@]+"${SOURCE_TAG_KEYS[@]}"}; do
+  env_can_set_var "$key" || die "Cannot write $key to .env (reason above)."
+done
+
 # Every preflight check passed, so --distributed can be recorded now.
+omega_catch_signals
 record_mode
+with_source_tags omega_check_stack
 
 # ---------------- collect first-user creds ----------------
 # Done up-front so the rest of the install can run unattended. Captured
@@ -1236,38 +1306,6 @@ record_mode
 # email prompt to skip; --skip-user-creation / CI=1 skip without asking.
 # The telemetry notice comes first: the first account's email is part of
 # the registration.
-#
-# A source build's image tags reach the notice through the environment: a
-# compose override can compute a project name or a telemetry setting from them
-# (name: ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads and
-# the project check see the configuration the stack will start with. They are
-# written to .env only once the build has succeeded, so a failed build or an
-# interrupt (Ctrl-C at the account prompt) leaves .env's tags as they were. A
-# tag the shell already exports wins, as it does for Compose.
-SOURCE_TAG_KEYS=()
-if (( FROM_SOURCE == 1 )); then
-  SOURCE_TAG_KEYS=(FUTURE_AGI_VERSION CODE_EXECUTOR_VERSION)
-  if (( DISTRIBUTED == 1 )); then
-    # The distributed stack tags these images separately.
-    SOURCE_TAG_KEYS+=(FRONTEND_VERSION AGENTCC_GATEWAY_VERSION FI_COLLECTOR_VERSION)
-  fi
-  # Refuse now, not after the build, when .env cannot take a tag.
-  for key in "${SOURCE_TAG_KEYS[@]}"; do
-    env_can_set_var "$key" || die "Cannot write $key to .env (reason above)."
-  done
-fi
-
-# Runs COMMAND with each source tag exported as `local`, unless the shell
-# exports it already; the exports end when COMMAND returns.
-with_source_tags() { # COMMAND...
-  local key
-  if (( ${#SOURCE_TAG_KEYS[@]} > 0 )); then
-    for key in "${SOURCE_TAG_KEYS[@]}"; do
-      if ! _env_exported "$key"; then local -x "$key=local"; fi
-    done
-  fi
-  "$@"
-}
 with_source_tags telemetry_notice
 
 readonly ACCOUNT_SKIPPED="skipped"
