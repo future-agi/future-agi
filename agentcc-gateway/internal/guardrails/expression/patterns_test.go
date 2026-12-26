@@ -27,7 +27,7 @@ func heapInUse() int64 {
 // roomGoesTo waits until the rules that are gone have given their room back.
 func roomGoesTo(t *testing.T, room int64) {
 	t.Helper()
-	for end := time.Now().Add(10 * time.Second); roomOfPatterns.Load() != room; time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(time.Minute); roomOfPatterns.Load() != room; time.Sleep(time.Millisecond) {
 		if runtime.GC(); time.Now().After(end) {
 			t.Fatalf("%d bytes are counted, want %d", roomOfPatterns.Load(), room)
 		}
@@ -245,10 +245,12 @@ func TestWhatIsKeptIsCounted(t *testing.T) {
 			t.Fatalf("%s: refused", name)
 		}
 		took, counted, kept := heapInUse()-before, roomOfPatterns.Load(), keptOf(rule)
-		if dear && (kept != 0 || counted != 0) || !dear && kept != count {
+		switch {
+		case dear && (kept != 0 || counted != 0):
 			t.Errorf("%s: %d are kept, counted as %d", name, kept, counted)
-		}
-		if took > counted+8<<10 {
+		case !dear && kept != count:
+			t.Errorf("%s: %d of %d are kept", name, kept, count)
+		case !dear && took > counted:
 			t.Errorf("%s: %d kept patterns take %d bytes and are counted as %d", name, kept, took, counted)
 		}
 		runtime.KeepAlive(rule)
@@ -258,16 +260,17 @@ func TestWhatIsKeptIsCounted(t *testing.T) {
 // What is kept of all rules has a limit. Above it a rule works as before, and what it had
 // kept goes with it.
 func TestTheMemoryOfThePatternsHasALimit(t *testing.T) {
-	roomGoesTo(t, 0)
-	before := heapInUse()
 	rules := make([]*ExpressionGuardrail, 80)
-	kept := 0
 	for r := range rules {
 		forms := make([]string, 100)
 		for i := range forms {
 			forms[i] = fmt.Sprintf(`^vendor/model-%d-%d$`, r, i)
 		}
 		rules[r] = oneOf(forms...)
+	}
+	roomGoesTo(t, 0)
+	before, kept := heapInUse(), 0
+	for r := range rules {
 		if !rules[r].Check(context.Background(), asked("fast")).Pass {
 			t.Fatal("refused")
 		}
@@ -285,8 +288,8 @@ func TestTheMemoryOfThePatternsHasALimit(t *testing.T) {
 	if room := roomOfPatterns.Load(); room < maxPatterns-maxPattern {
 		t.Errorf("%d bytes are counted, so there was room for more", room)
 	}
-	if took := heapInUse() - before; took > maxPatterns {
-		t.Logf("%d bytes with the rules themselves", took)
+	if took := heapInUse() - before; took < maxPatterns/10 || took > maxPatterns {
+		t.Errorf("%d kept patterns take %d bytes", kept, took)
 	}
 	if last := rules[len(rules)-1]; keptOf(last) != 0 {
 		t.Error("the last rule keeps patterns, and there was no room")

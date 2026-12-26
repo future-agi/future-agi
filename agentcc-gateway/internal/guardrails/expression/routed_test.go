@@ -300,6 +300,41 @@ func TestNobodyIsAskedForAfterTheCallerHasLeftBetweenTwoNames(t *testing.T) {
 	}
 }
 
+// A model can have more names than are asked about in one walk. Each of them counts, and the
+// asked one is the same in each walk.
+func TestEachOfManyNamesOfAModelCounts(t *testing.T) {
+	for _, many := range []int{1, 2, namesAtOnce - 2, namesAtOnce - 1, namesAtOnce, namesAtOnce + 1, 3 * namesAtOnce} {
+		names := make([]string, many)
+		for i := range names {
+			names[i] = fmt.Sprintf("one/first-%d", i)
+		}
+		for _, at := range []int{0, many / 2, many - 1} {
+			for form, pass := range map[string]bool{
+				`request.model == "%s"`:           false,
+				`request.model matches "^%s$"`:    false,
+				`request contains "%s"`:           false,
+				`request.model != "%s"`:           true,
+				`request.model in ["fast", "%s"]`: false,
+				`request.model contains "/"`:      true,
+				`!(request.model in ["fast", "%s"]) && !(request contains "none") && len(request.model) > 20`: true,
+			} {
+				asked := "fast"
+				if !pass {
+					asked = "slow"
+				}
+				rule := strings.Replace(form, "%s", names[at], 1)
+				if form == `request.model != "%s"` {
+					asked = names[at] // a list of the only name that is allowed
+				}
+				got := New("models", map[string]interface{}{"expression": rule}).Check(context.Background(), &guardrails.CheckInput{Request: &models.ChatCompletionRequest{Model: asked}, Route: guardrails.Route{Names: names}})
+				if got.Pass != pass {
+					t.Errorf("%d names, %s: passed %v", many, rule, got.Pass)
+				}
+			}
+		}
+	}
+}
+
 // Rules about the length or the form of a name, for a name that they hold for. None of them
 // names it.
 func TestARuleAboutTheFormOfANameNamesNoModel(t *testing.T) {
