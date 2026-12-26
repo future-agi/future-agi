@@ -95,7 +95,9 @@ test(
     }),
   },
   async ({ page, actor }, testInfo) => {
-    test.setTimeout(360_000);
+    // A passing run on a CI runner takes about 5.5 minutes, about 4 of them the fake voice call
+    // and its results, so a 6 minute limit left too little room for a slower runner.
+    test.setTimeout(480_000);
     await configureLiveViewViewport(page);
 
     const mode = liveViewExecutionMode();
@@ -556,9 +558,11 @@ test(
         expect(verifiedSecondHeader!.done).toBeGreaterThan(baselineRenderedDone);
 
         const evaluatedSummary = page.getByTestId('run-results-evaluated-requested');
+        // The count shows only once the whole call has run and been scored: over 2 minutes of
+        // waiting here in a passing CI run.
         await expect(evaluatedSummary).toHaveText(
           `${VOICE_VAPI_HAPPY_EXPECTED_COUNTS.done} evaluated of ${SCENARIO_COUNT} requested`,
-          { timeout: 180_000 },
+          { timeout: 240_000 },
         );
         await expect(page).toHaveURL(new RegExp(expectedExecutionUrl), {
           timeout: UI_READY_TIMEOUT_MS,
