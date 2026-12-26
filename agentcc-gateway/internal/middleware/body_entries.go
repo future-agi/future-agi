@@ -35,6 +35,11 @@ const (
 	// the same object costs largeObjectKeyMemory on top: it is copied from map to map.
 	manyKeys             = 1000
 	largeObjectKeyMemory = 250
+	// manyKeysTogether is more than all objects of a normal request have after the first
+	// fewKeys of each, which the weight of a list entry covers. Each further one costs
+	// the same as a key of a large object.
+	fewKeys          = 16
+	manyKeysTogether = 200_000
 	// objectMemory is what an object with a key costs besides its keys, where nothing
 	// but its own fields is known of it.
 	objectMemory = 240
@@ -163,7 +168,8 @@ type entryCount struct {
 	lists                 []entryList
 	objects, strs, number []int64 // one for each of the lists, and one for all others
 	keys, maps            int64
-	keysOfLarge           int64 // the keys of large objects, after the first manyKeys of each
+	keysAfterFew          int64 // the keys of all objects, after the first fewKeys of each
+	keysOfLarge           int64 // those that cost largeObjectKeyMemory
 }
 
 // memory is what the entries cost once they are decoded, and which list costs most, if
@@ -235,8 +241,11 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 			afterKey = true
 			if len(open) > 0 {
 				object := &open[len(open)-1]
-				if object.keys++; object.keys > manyKeys {
-					c.keysOfLarge++
+				if object.keys++; object.keys > fewKeys {
+					c.keysAfterFew++
+					if object.keys > manyKeys || c.keysAfterFew > manyKeysTogether {
+						c.keysOfLarge++
+					}
 				}
 			}
 			if in == inObject && asText == 0 {

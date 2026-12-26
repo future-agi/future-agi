@@ -37,6 +37,8 @@ func TestTheKeysOfALargeObjectCostMore(t *testing.T) {
 		"an object that is full":   {"/v1/chat/completions", `{"metadata":{` + full + `}}`, 0},
 		"many that are full":       {"/v1/chat/completions", `{"a":{` + full + `},"b":{` + full + `},"c":[{` + full + `}]}`, 0},
 		"the entries of a list":    {"/v1/chat/completions", `{"a":[` + strings.Repeat(`{"b":1},`, 2*manyKeys) + `1]}`, 0},
+		"many objects together":    {"/v1/chat/completions", `{"a":[` + strings.Repeat(`{`+full+`},`, manyKeysTogether/(manyKeys-fewKeys)+1) + `1]}`, (manyKeysTogether/(manyKeys-fewKeys)+1)*(manyKeys-fewKeys) - manyKeysTogether},
+		"many small objects":       {"/v1/chat/completions", `{"a":[` + strings.Repeat(`{`+manyFields(fewKeys, `1`)+`},`, manyKeysTogether/fewKeys*2) + `1]}`, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			count := countEntries(entryLists[c.route], []byte(c.body))
@@ -84,9 +86,12 @@ func normalLargeBodies(t *testing.T) map[string]struct{ route, body string } {
 	chat := func(field string, value any) string {
 		return text(map[string]any{"model": "m", "messages": hello, field: value})
 	}
-	var tools, items []any
+	var tools, wide, items []any
 	for i := range 128 {
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": fmt.Sprintf("tool_%d", i), "parameters": schema(2, 12)}})
+	}
+	for i := range 128 {
+		wide = append(wide, map[string]any{"type": "function", "function": map[string]any{"name": fmt.Sprintf("tool_%d", i), "parameters": schema(1, 100)}})
 	}
 	for i := range 1000 {
 		items = append(items, map[string]any{"model": "m", "messages": []any{map[string]any{"role": "user", "content": strings.Repeat("a question ", 20)}},
@@ -96,6 +101,7 @@ func normalLargeBodies(t *testing.T) map[string]struct{ route, body string } {
 	return map[string]struct{ route, body string }{
 		"128 tools with large schemas":      {"/v1/chat/completions", chat("tools", tools)},
 		"a deep response schema":            {"/v1/chat/completions", chat("response_format", map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "n", "schema": schema(5, 5)}})},
+		"128 tools with 100 fields each":    {"/v1/chat/completions", chat("tools", wide)},
 		"an object schema with 1000 fields": {"/v1/chat/completions", chat("response_format", schema(1, manyKeys))},
 		"metadata with 500 keys":            {"/v1/chat/completions", chat("metadata", numbers(500))},
 		"logit_bias with 1000 keys":         {"/v1/chat/completions", chat("logit_bias", numbers(manyKeys))},
@@ -112,6 +118,9 @@ func TestNormalRequestsHaveNoLargeObject(t *testing.T) {
 		if count.keysOfLarge != 0 {
 			t.Errorf("%s: %d keys cost more, want none", name, count.keysOfLarge)
 		}
+		if count.keysAfterFew > manyKeysTogether/10 {
+			t.Errorf("%s: %d keys after the first of each object, too near to %d", name, count.keysAfterFew, manyKeysTogether)
+		}
 		memory, _, _, _ := count.memory(RewritingChecks)
 		t.Logf("%s: %d bytes, %d keys, room for %d bytes", name, len(c.body), count.keys, max(memory, plannedPerByte*int64(len(c.body))))
 	}
@@ -120,9 +129,10 @@ func TestNormalRequestsHaveNoLargeObject(t *testing.T) {
 func TestAnObjectWithTooManyKeysIsRefused(t *testing.T) {
 	large := `"metadata":{` + manyFields(manyKeys+1, `1`) + `}`
 	for name, c := range map[string]struct{ body, message string }{
-		"a large object": {`{"metadata":{` + manyFields(100_000, `1`) + `}}`, "The request body has an object with too many keys"},
+		"a large object": {`{"metadata":{` + manyFields(100_000, `1`) + `}}`, "The request body has objects with too many keys"},
 		"a large object that costs little beside a list":       {`{"a":[` + strings.Repeat("1,", 700_000) + `1],` + large + `}`, "The request body has too many list entries"},
 		"a large object that costs little beside the messages": {`{"messages":[` + strings.Repeat("{},", 100_000) + `{}],` + large + `}`, "The request body has too many list entries"},
+		"many objects": {`{"a":[` + strings.Repeat(`{`+manyFields(manyKeys, `1`)+`},`, 300) + `1]}`, "The request body has objects with too many keys"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			handler := MaxInFlightBodyBytes(4<<20, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

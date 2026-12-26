@@ -162,7 +162,7 @@ func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks
 		} else if count.keysOfLarge > 0 {
 			// How many entries are possible depends on these keys too.
 			if count.keysOfLarge*largeObjectKeyMemory > memory/2 {
-				message = "The request body has an object with too many keys"
+				message = "The request body has objects with too many keys"
 			}
 		} else if each > 0 {
 			message = fmt.Sprintf("%s: %d in %q, and at most %d are possible", message, entries, most.name, limit*plannedPerByte/each)
