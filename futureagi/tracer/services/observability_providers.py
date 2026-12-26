@@ -2020,7 +2020,9 @@ class ObservabilityService:
         call_id = raw_log_get("call_id")
         call_type = raw_log_get("direction")
         assistant_id = raw_log_get("agent_id")
-        status = "completed" if raw_log_get("call_status") == "ended" else "in-progress"
+        status = (
+            _normalize_voice_call_status(raw_log_get("call_status")) or "in-progress"
+        )
         started_at_timestamp = (
             raw_log_get("start_timestamp") / 1000
             if raw_log_get("start_timestamp")

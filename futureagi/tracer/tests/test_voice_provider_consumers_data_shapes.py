@@ -315,6 +315,25 @@ class TestProcessRetellLogs:
         assert result["duration_seconds"] == 90  # (end - start)/1000
         assert result["cost_cents"] == pytest.approx(5.7)
 
+    @pytest.mark.parametrize(
+        ("call_status", "expected"),
+        [
+            ("ended", "completed"),
+            ("error", "failed"),
+            ("not_connected", "not-connected"),
+            ("ongoing", "in-progress"),
+            ("registered", "in-progress"),
+            (None, "in-progress"),
+        ],
+    )
+    def test_status_uses_shared_voice_vocabulary(self, call_status, expected):
+        mod = _import_provider_module()
+        raw_log = _retell_basic_call(call_status=call_status)
+        if call_status is None:
+            raw_log.pop("call_status")
+        result = mod.ObservabilityService._process_retell_logs(raw_log)
+        assert result["status"] == expected
+
     @pytest.mark.parametrize("direction", ["inbound", "outbound"])
     def test_call_type_preserves_retell_direction(self, direction):
         mod = _import_provider_module()
