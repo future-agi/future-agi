@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -550,8 +551,9 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		toolOrder    []string
 		toolByKey    = make(map[string]*models.ToolCall)
 		usage        *models.Usage
-		finishReason = "stop"
+		finishReason string
 		incomplete   string
+		ended        bool
 	)
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -564,6 +566,9 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "" || data == "[DONE]" {
 			continue
+		}
+		if err := answer.Check(data); err != nil {
+			return nil, common.ReadError(err, 0, "codex upstream")
 		}
 		var ev codexSSEEvent
 		if json.Unmarshal([]byte(data), &ev) != nil {
@@ -626,6 +631,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 				}
 			}
 		case "response.completed", "response.incomplete":
+			ended = true
 			if ev.Type == "response.incomplete" {
 				incomplete = codexIncompleteFinishReason(ev.Response)
 			}
@@ -654,11 +660,15 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 			toolCalls = append(toolCalls, *tc)
 		}
 	}
-	if len(toolCalls) > 0 {
-		finishReason = "tool_calls"
-	}
-	if incomplete != "" {
+	switch {
+	case incomplete != "":
 		finishReason = incomplete
+	case !ended:
+		finishReason = ""
+	case len(toolCalls) > 0:
+		finishReason = "tool_calls"
+	default:
+		finishReason = "stop"
 	}
 
 	var contentRaw json.RawMessage
@@ -743,6 +753,10 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "" || data == "[DONE]" {
 				continue
+			}
+			if err := answer.Check(data); err != nil {
+				sendErr(common.ReadError(err, 0, "codex upstream"))
+				return
 			}
 			var ev codexSSEEvent
 			if json.Unmarshal([]byte(data), &ev) != nil {

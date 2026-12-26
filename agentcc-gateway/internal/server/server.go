@@ -741,7 +741,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			handlers.rewriteUpstreamRouting(callRC, provider, callRC.Request)
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
-			resp, err := provider.ChatCompletion(callCtx, callRC.Request)
+			resp, err := handlers.sendChat(callCtx, callRC, provider, callRC.Request, provider.ChatCompletion)
 			if err != nil {
 				stampProvider(callRC, err, callRC.Provider)
 				return err

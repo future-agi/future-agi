@@ -166,6 +166,21 @@ func (s *ManagedCreditStore) Settle(ctx context.Context, org, holdID string, rec
 	return s.finish(ctx, org, holdID, rec, rec.BilledMicros)
 }
 
+// KeepWaiting implements billing.Ledger.
+func (s *ManagedCreditStore) KeepWaiting(ctx context.Context, org, holdID string, ttl time.Duration) (held bool, err error) {
+	if err := validOrg(org); err != nil {
+		return false, err
+	}
+	k, now := s.keys(org), s.now()
+	err = s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
+		var err error
+		held, err = keepWaitingScript.Run(ctx, rdb, []string{k.acct, k.holds, k.holdexp},
+			holdID, now.Add(ttl).UnixMilli(), now.UnixMilli()).Bool()
+		return err
+	})
+	return held, err
+}
+
 // Void implements billing.Ledger: VOID, writing rec as a void record.
 func (s *ManagedCreditStore) Void(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
 	rec.Kind = billing.KindVoid
@@ -185,14 +200,18 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 	}
 	k := s.keys(org)
 	fields := rec.Fields()
-	args := make([]any, 0, 3+len(fields))
+	args := make([]any, 0, 5+len(fields))
 	// A managed tool spend is clamped to the account's room inside the script
 	// (the cap is hard); a model spend keeps its allowed overshoot.
 	clamp := 0
 	if rec.Kind == billing.KindSpend && rec.Product != "" {
 		clamp = 1
 	}
-	args = append(args, holdID, max(spend, 0), int64(billing.SettledMarkerTTL/time.Second), clamp)
+	marker := "1"
+	if rec.LateID != "" {
+		marker = settledLate + ":" + rec.LateID
+	}
+	args = append(args, holdID, max(spend, 0), int64(billing.SettledMarkerTTL/time.Second), clamp, marker)
 	for _, f := range fields {
 		args = append(args, f)
 	}
@@ -215,6 +234,9 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 	res := billing.SettleResult{Account: acct}
 	switch status {
 	case "duplicate":
+		return res, nil
+	case "duplicate_late":
+		res.Late = true
 		return res, nil
 	case "ok_missing":
 		res.AccountMissing = true
@@ -434,10 +456,41 @@ redis.call('SET', KEYS[5], '1', 'EX', 60)
 return state('ok')
 `)
 
-// settleScript is SETTLE and VOID, once per hold id: release hold ARGV[1],
+// keepWaitingScript is KEEPWAITING: the hold ARGV[1] lives until ARGV[2] (ms) at least.
+// Its call goes from the account's field uncovered to waiting, unless the call named
+// there still holds at ARGV[3], now (ms). It is then the field waiting_next, and SETTLE
+// of the other call moves it. RESERVE reads neither field. A hold without an expiry
+// belongs to an owned request and is not touched.
+//
+// KEYS: acct, holds, holdexp.
+var keepWaitingScript = redis.NewScript(`
+local id = ARGV[1]
+local expires = redis.call('ZSCORE', KEYS[3], id)
+if not expires or redis.call('HEXISTS', KEYS[2], id) == 0 then return 0 end
+if tonumber(expires) < tonumber(ARGV[2]) then redis.call('ZADD', KEYS[3], ARGV[2], id) end
+local place = redis.call('HMGET', KEYS[1], 'uncovered', 'waiting')
+if place[1] == id then
+  local other = place[2] and redis.call('ZSCORE', KEYS[3], place[2])
+  if not other or tonumber(other) <= tonumber(ARGV[3]) then
+    redis.call('HDEL', KEYS[1], 'uncovered', 'uncovered_until', 'waiting_next')
+    redis.call('HSET', KEYS[1], 'waiting', id)
+  else
+    redis.call('HSET', KEYS[1], 'waiting_next', id)
+  end
+end
+return 1
+`)
+
+// settledLate begins the settled marker of a settlement with a LateID, which follows it;
+// every other marker is 1. A gateway that does not know it only asks whether there is a
+// marker.
+const settledLate = "late"
+
+// settleScript is SETTLE and VOID, once per hold id: release hold ARGV[1], give back
+// the place of the call in waiting_next when ARGV[1] was waiting (KEEPWAITING),
 // add ARGV[2] micros to spent (overshoot allowed; 0 for a void), XADD the
-// record (ARGV[5] on, field value pairs) to the outbox and set the settled
-// marker for ARGV[3] seconds. When ARGV[4] is 1 (a managed tool spend) the
+// record (ARGV[6] on, field value pairs) to the outbox and set the settled
+// marker to ARGV[5] for ARGV[3] seconds. When ARGV[4] is 1 (a managed tool spend) the
 // spend is clamped HERE, atomically, to the account's room left after the
 // hold is released (granted - spent - other holds, never below 0), so
 // concurrent over-cost settles can never push spent past granted. The record's
@@ -445,11 +498,28 @@ return state('ok')
 // platform_loss_micros. A lost account hash is not recreated: the
 // record is still written and the drain's re-push restores the counters.
 //
+// A late settlement that go-redis sends again finds its own marker. It changes nothing
+// and gets its first answer, so that its caller counts the call. Only a tool spend is
+// clamped, and that is never late.
+//
 // KEYS: acct, holds, holdexp, settled marker, outbox.
 var settleScript = redis.NewScript(luaState + `
 if redis.call('EXISTS', KEYS[6]) == 1 then return redis.error_reply('ownership changed; retry owned settlement') end
-if redis.call('EXISTS', KEYS[4]) == 1 then return state('duplicate') end
+local settled = redis.call('GET', KEYS[4])
+if settled and string.find(settled, '^` + settledLate + `') then
+  if settled ~= ARGV[5] then return state('duplicate_late') end
+  return state(redis.call('EXISTS', KEYS[1]) == 1 and 'ok' or 'ok_missing')
+end
+if settled then return state('duplicate') end
 release(ARGV[1])
+local place = redis.call('HMGET', KEYS[1], 'uncovered', 'waiting', 'waiting_next')
+if place[2] == ARGV[1] and place[3] then
+  if place[1] == place[3] then
+    redis.call('HDEL', KEYS[1], 'uncovered', 'uncovered_until')
+    redis.call('HSET', KEYS[1], 'waiting', place[3])
+  end
+  redis.call('HDEL', KEYS[1], 'waiting_next')
+end
 local status = 'ok'
 local loss = 0
 if redis.call('EXISTS', KEYS[1]) == 0 then
@@ -465,7 +535,7 @@ elseif tonumber(ARGV[2]) > 0 then
       loss = cut
       spend = room
       status = 'ok_clamped'
-      for i = 5, #ARGV - 1, 2 do
+      for i = 6, #ARGV - 1, 2 do
         if ARGV[i] == 'billed_micros' then ARGV[i + 1] = luaInt(room) end
         if ARGV[i] == 'platform_loss_micros' then ARGV[i + 1] = luaInt((tonumber(ARGV[i + 1]) or 0) + cut) end
       end
@@ -473,8 +543,8 @@ elseif tonumber(ARGV[2]) > 0 then
   end
   if spend > 0 then redis.call('HINCRBY', KEYS[1], 'spent', luaInt(spend)) end
 end
-redis.call('XADD', KEYS[5], '*', unpack(ARGV, 5))
-redis.call('SET', KEYS[4], '1', 'EX', ARGV[3])
+redis.call('XADD', KEYS[5], '*', unpack(ARGV, 6))
+redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[3])
 local reply = state(status)
 table.insert(reply, luaInt(loss))
 return reply

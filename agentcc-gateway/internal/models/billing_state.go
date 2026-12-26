@@ -65,6 +65,12 @@ type BillingState struct {
 	// UnansweredMicros is what that attempt is charged when it is sent and its
 	// usage is never known. nil when its hold is the charge.
 	UnansweredMicros *int64
+	// StoppedMicros works out what that attempt is charged when its caller stops its
+	// stream and its cost does not come, without FeeMicros. It takes the time of an
+	// estimate, so it is called only for such a stream. Nil when no stream is held.
+	StoppedMicros func(*RequestContext) int64 `json:"-"`
+	// FeeMicros is the part of that attempt's hold for searches and for reading files.
+	FeeMicros int64
 	// LastAddPending tracks the most recent ReserveAdd delta so startAttempt
 	// can give that hold back if the fallback hop is skipped before dispatch.
 	LastAddPending          bool
@@ -83,6 +89,7 @@ type BillingState struct {
 	AdmissionCaptured   bool
 	HoldMicros          int64
 	Reserved            bool
+	WaitsForCost        bool  // the call has ended and is settled later (billing/finalcost)
 	HoldUnconfirmed     bool  // the ledger may have taken a hold the gateway got no answer for
 	BesideUncovered     bool  // the last hold was refused only because another uncovered call of the org runs
 	InclusiveHoldMicros int64 // current attempt's bound, not the request sum

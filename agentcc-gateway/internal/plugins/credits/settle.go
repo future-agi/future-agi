@@ -33,7 +33,8 @@ const UsageDispatchedWithoutUsage = "dispatched_without_usage"
 // finishManaged ends a managed request's billing after the cost plugin priced it: SETTLE
 // at rc.Billing.BilledMicros, or VOID when nothing was billed (an error, a
 // cache hit, a short-circuit). An attempt dispatched without usage is charged
-// at its hold (chargeAtHold). It reports whether the request was billed to
+// at its hold (chargeAtHold). A call whose provider tells its cost later waits
+// for it (waitForCost). It reports whether the request was billed to
 // its org, so a managed key is never charged for it too.
 func (p *Plugin) finishManaged(rc *models.RequestContext) bool {
 	org := orgIDOf(rc)
@@ -54,14 +55,25 @@ func (p *Plugin) finishManaged(rc *models.RequestContext) bool {
 		p.void(rc, org, "cache_hit")
 	case len(rc.Billing.InclusiveOutcomes) > 0:
 		p.settle(rc, org) // explicit provider cost zero is a spend, not a void
-	case p.chargeAtHold(rc):
+	default:
+		p.settleOrWait(rc, org)
+	}
+	return true
+}
+
+// settleOrWait settles or voids a request that is not billed as a whole by its
+// provider's receipt, or lets it wait for the cost of its last attempt.
+func (p *Plugin) settleOrWait(rc *models.RequestContext, org string) {
+	atHold := p.chargeAtHold(rc)
+	switch {
+	case p.waitForCost(rc, org):
+	case atHold:
 		p.settle(rc, org) // dispatched without usage: its hold, never a void
 	case rc.Billing.BilledMicros <= 0:
 		p.void(rc, org, "not_billed")
 	default:
 		p.settle(rc, org)
 	}
-	return true
 }
 
 // logOverrun reports an answer more than 1% above the output limit that the
@@ -122,11 +134,19 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 		latest--
 	}
 	marked := rc.Metadata[metaUsageUnreadable] == UsageDispatchedWithoutUsage
+	latestHold := models.NewAttemptPricing(b).WithoutUsage()
+	return p.chargeInstead(rc, func(i int, a *models.Attempt) int64 { return attemptHold(a, i == latest, marked, latestHold) })
+}
+
+// chargeInstead charges each of rc's attempts what charge returns for it instead of its
+// price, as chargeAtHold describes. An attempt with 0 keeps its price.
+func (p *Plugin) chargeInstead(rc *models.RequestContext, charge func(i int, a *models.Attempt) int64) bool {
+	b, attempts := &rc.Billing, rc.AttemptsSnapshot()
 	markupBps := p.settings.markupBps()
 	charged, mixed, unknown := false, false, false
 	for i := range attempts {
 		a := &attempts[i]
-		hold := attemptHold(a, i == latest, marked, models.NewAttemptPricing(b).WithoutUsage())
+		hold := charge(i, a)
 		if hold <= 0 {
 			mixed = mixed || (a.Billable && a.CostSource != models.CostSourceCatalogMax)
 			unknown = unknown || a.ChargeUnknown
@@ -163,12 +183,20 @@ func (p *Plugin) chargeAtHold(rc *models.RequestContext) bool {
 		source = models.CostSourceCatalogMax
 		b.CostSource = source
 	}
+	publishCost(rc, source)
+	return true
+}
+
+// publishCost writes rc's billing on its cost metadata.
+func publishCost(rc *models.RequestContext, source models.CostSource) {
+	b := &rc.Billing
 	rc.Metadata["cost"] = microsUSD(b.BilledMicros)
 	rc.Metadata["cost_base"] = microsUSD(b.UpstreamMicros)
-	rc.Metadata["cost_markup_percent"] = strconv.FormatFloat(float64(markupBps)/100, 'f', -1, 64)
-	rc.Metadata["cost_source"] = string(source)
-	rc.Metadata["usage_estimated"] = "true"
-	return true
+	rc.Metadata["cost_markup_percent"] = strconv.FormatFloat(float64(b.MarkupBps)/100, 'f', -1, 64)
+	rc.Metadata["cost_source"] = string(models.PublicCostSource(source))
+	if b.UsageEstimated {
+		rc.Metadata["usage_estimated"] = "true"
+	}
 }
 
 // attemptHold is the hold chargeAtHold charges a at, 0 when a is not charged
@@ -239,6 +267,7 @@ func (p *Plugin) settleRecord(rc *models.RequestContext, org string, rec billing
 			"request_id", rc.RequestID, "org_id", org, "billed_micros", rec.BilledMicros, "error", err)
 		return
 	}
+	settledLater(rc, res)
 	if res.Applied && !res.AccountMissing {
 		p.recordRemaining(rc, res.Account)
 	}
@@ -266,6 +295,7 @@ func (p *Plugin) void(rc *models.RequestContext, org, reason string) {
 			"org_id", org, "reason", reason, "error", err)
 		return
 	}
+	settledLater(rc, res)
 	if res.Applied && !res.AccountMissing {
 		p.recordRemaining(rc, res.Account)
 	}

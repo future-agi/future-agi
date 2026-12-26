@@ -576,6 +576,9 @@ func main() {
 		}
 		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
+		if quotaPlugin != nil {
+			quotaPlugin.TakePlaces(context.Background(), cfg.Server.MaxRequestTimeout)
+		}
 		wiring.events = logFlusher.EnqueueEvent
 		go logFlusher.Run(context.Background())
 		slog.Info("log flusher enabled",
@@ -768,7 +771,7 @@ func main() {
 				in, out, _ := db.GetLimits(model)
 				return in, out
 			},
-			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
+			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens, h.FirstForm))
 	}
 	costPlugin.SetPriceTables(srv.PriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
@@ -811,6 +814,10 @@ func main() {
 	// Every afterServer callback has run: hand the injected dependencies
 	// over, once, so consumers see what the wiring set, never a default.
 	srv.Handlers().SetInjectedDeps(wiring.injected())
+	// Not earlier: its worker settles calls at once, with what the wiring set.
+	if wiring.creditsPlugin != nil {
+		wiring.creditsPlugin.StartLateCosts(syncCtxBg)
+	}
 	logUpstreamFees(cfg)
 
 	// Fetch a newer pricing catalogue in the background; boot never waits on it.

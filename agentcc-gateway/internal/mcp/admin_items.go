@@ -1,6 +1,10 @@
 package mcp
 
-import "github.com/futureagi/agentcc-gateway/internal/mcp/vserver"
+import (
+	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp/vserver"
+)
 
 // What an admin opens from the lists of an org (AdminResources, AdminPrompts).
 // The lists name an item by its server. A virtual server names it by its
@@ -10,12 +14,30 @@ import "github.com/futureagi/agentcc-gateway/internal/mcp/vserver"
 // The settings of a virtual server that leave a listed item out, named to the
 // admin as an access rule is (withAdminRule).
 const (
-	ruleMembers = "virtual_server.members" // the item's server is no member
-	ruleNaming  = "virtual_server.naming"  // another item has its name, or the gateway itself
+	ruleMembers  = "virtual_server.members"       // the item's server is no member
+	ruleLabel    = "virtual_server.account_label" // it is one, under a label that no name can carry
+	ruleNaming   = "virtual_server.naming"        // with flat names another server's item has its name
+	ruleSameName = "virtual_server.same_name"     // so it is without them, or the item is of the same server
+	ruleTaken    = "virtual_server.name_taken"    // the name that an override gives a tool is another tool's, or the gateway's
+	ruleRenamed  = "virtual_server.renamed"       // a tool that an override gives another name
+	ruleFlat     = "virtual_server.flat_names"    // a tool that has another name because the names are flat
+	ruleAccount  = "virtual_server.account"       // so it has because its server is a member by an account
+	ruleHidden   = "virtual_server.hidden"        // a tool that an override hides
+	ruleTools    = "virtual_server.tools"         // a tool that is excluded or not included
+	ruleReview   = "tool_revisions"               // a tool whose definition waits for a review
 )
 
-// listedItem is an item's server and its own URI or name there.
-type listedItem struct{ server, name string }
+// listedItem is an item's server and its own URI or name there. shared: other
+// prompts of the server have the same ref, and the call did not say which.
+type listedItem struct {
+	server, name string
+	shared       bool
+}
+
+// exactRef names one item of one server, as a resource's ref does. A prompt has it
+// when another one of its server has the same exposed name: that name has "_" for
+// every sign but letters, digits, "_", "." and "-", so no exposed name looks like this.
+func exactRef(server, name string) string { return resourceName(server, name) }
 
 // listedResource finds the resource that uri names, by its ref or by its own
 // URI, which the first server with it has, and answers with the ref. An org
@@ -55,21 +77,32 @@ func (s *Server) listed(orgID, vs, wanted string, ref func(server, name string) 
 	if !v.vsNames {
 		return nil, wanted, nil
 	}
-	var first *listedItem
+	var byRef, byName *listedItem
 	for _, ps := range servers {
 		for _, name := range names(ps) {
-			if ref(ps.ID, name) == wanted {
-				return &listedItem{ps.ID, name}, wanted, nil
+			item := &listedItem{server: ps.ID, name: name}
+			if exactRef(ps.ID, name) == wanted {
+				return item, ref(ps.ID, name), nil
 			}
-			if first == nil && name == wanted {
-				first = &listedItem{ps.ID, name}
+			if ref(ps.ID, name) == wanted {
+				if byRef == nil {
+					byRef = item
+				} else {
+					byRef.shared = true
+				}
+			}
+			if byName == nil && name == wanted {
+				byName = item
 			}
 		}
 	}
-	if first == nil {
-		return nil, wanted, nil
+	switch {
+	case byRef != nil:
+		return byRef, wanted, nil
+	case byName != nil:
+		return byName, ref(byName.server, byName.name), nil
 	}
-	return first, ref(first.server, first.name), nil
+	return nil, wanted, nil
 }
 
 // listedResource is the item as the view serves it, by the member that opens it
@@ -122,17 +155,59 @@ func openRank(m vserver.Member, rule string) (rank int) {
 
 // leftOut is the setting that keeps an item out of the view, or "".
 func (v *callView) leftOut(item *listedItem, rejected []vserver.Rejection) string {
-	member := false
+	member, usable := false, false
 	for _, id := range v.vs.Members {
-		member = member || vserver.ParseMember(id).Server == item.server
-	}
-	if !member {
-		return ruleMembers
-	}
-	for _, r := range rejected {
-		if r.Tool.Member.Server == item.server && r.Tool.Name == item.name && r.Reason != vserver.ReasonAccountLabel {
-			return ruleNaming
+		if m := vserver.ParseMember(id); m.Server == item.server {
+			member, usable = true, usable || m.LabelOK()
 		}
 	}
+	switch {
+	case !member:
+		return ruleMembers
+	case !usable:
+		return ruleLabel
+	}
+	for _, r := range rejected {
+		if r.Tool.Member.Server != item.server || r.Tool.Name != item.name || r.Reason == vserver.ReasonAccountLabel {
+			continue
+		}
+		// Prefixed names tell two servers apart, not two items of one.
+		if v.vs.Naming == vserver.NamingFlat && !strings.HasPrefix(r.CollidesWith, r.Tool.Member.ID+"/") {
+			return ruleNaming
+		}
+		return ruleSameName
+	}
 	return ""
+}
+
+// toolLeftOut is the setting that keeps a listed tool from being run by the
+// name of the list. It only names it: the tool stays "not found".
+func (v *callView) toolLeftOut(item *listedItem) string {
+	spec := vserver.SpecOf(v.vs)
+	for _, e := range v.tools.Entries {
+		if e.Member.Server != item.server || e.Name != item.name {
+			continue
+		}
+		switch {
+		case spec.Renames(e.Tool):
+			return ruleRenamed
+		case v.vs.Naming == vserver.NamingFlat:
+			return ruleFlat
+		}
+		return ruleAccount
+	}
+	for _, r := range v.tools.Rejected {
+		if r.Reason != vserver.ReasonAccountLabel && r.Tool.Member.Server == item.server && r.Tool.Name == item.name && spec.Renames(r.Tool) {
+			return ruleTaken
+		}
+	}
+	if rule := v.leftOut(item, v.tools.Rejected); rule != "" {
+		return rule
+	}
+	for _, m := range v.members {
+		if m.Server == item.server && spec.Hides(vserver.Tool{Member: m, Name: item.name}) {
+			return ruleHidden
+		}
+	}
+	return ruleTools
 }

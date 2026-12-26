@@ -51,7 +51,7 @@ type recordingShared struct {
 	usd            float64
 }
 
-func (r *recordingShared) RecordSpend(_, _, _, period, _ string, cost float64) (float64, bool) {
+func (r *recordingShared) RecordSpendOnce(_, _, _, _, period, _ string, cost float64) (float64, bool) {
 	r.periods = append(r.periods, period)
 	if !r.up || r.recordDown {
 		return -1, false

@@ -70,7 +70,7 @@ func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 		return
 	}
 	if rc.Metadata["billing_mode"] == models.BillingModeManaged && rc.Request != nil && !rc.Request.Stream && rc.Response != nil && rc.Response.Usage.NeedsTokenEstimate() {
-		rc.Response.Usage = billing.CompleteUsage(rc.Response.Usage, billing.EstimateResponseUsage(rc.Request, rc.Response))
+		rc.Response.Usage = billing.CompleteUsage(rc.Response.Usage, billing.EstimateResponseUsage(rc.SentRequest(), rc.Response))
 	}
 	attempts := rc.AttemptsSnapshot()
 	recorded := len(attempts) > 0

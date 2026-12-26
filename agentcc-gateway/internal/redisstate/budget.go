@@ -2,6 +2,7 @@ package redisstate
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"math"
@@ -100,20 +101,25 @@ func microsToUSD(micros int64) float64 {
 // setting TTL on first write. Values are integer microdollars.
 //
 // KEYS[1] = budget hash key
-// KEYS[2] = operation receipt key (present only when ARGV[4] > 0)
+// KEYS[2] = operation receipt key when ARGV[4] > 0, else the booking's marker, if any
 // ARGV[1] = cost in microdollars (int)
 // ARGV[2] = model field name ("model:<name>") or "" for no model
 // ARGV[3] = TTL in seconds (0 = no expiry)
 // ARGV[4] = receipt TTL in seconds (0 = not an operation, no receipt)
+// ARGV[5] = the marker's life in seconds
 //
-// Returns the new total spend in microdollars. A replayed operation returns
-// the current total without applying its delta again.
+// Returns the new total spend in microdollars. A replayed operation or booking
+// returns the current total without applying its delta again.
 var recordSpendScript = redis.NewScript(`
 local key = KEYS[1]
 local model_field = ARGV[2]
 local ttl = tonumber(ARGV[3])
 local receipt_ttl = tonumber(ARGV[4] or '0')
-if receipt_ttl > 0 and redis.call('HEXISTS', KEYS[2], key) == 1 then
+if receipt_ttl > 0 then
+    if redis.call('HEXISTS', KEYS[2], key) == 1 then
+        return redis.call('HGET', key, 'total') or '0'
+    end
+elseif KEYS[2] and redis.call('EXISTS', KEYS[2]) == 1 then
     return redis.call('HGET', key, 'total') or '0'
 end
 
@@ -129,7 +135,9 @@ if ttl > 0 then
         redis.call('EXPIRE', key, ttl)
     end
 end
-if receipt_ttl > 0 then
+if receipt_ttl == 0 then
+    if KEYS[2] and ARGV[1] ~= '0' then redis.call('SET', KEYS[2], '1', 'EX', ARGV[5]) end
+else
     redis.call('HSET', KEYS[2], key, ARGV[1])
     if redis.call('TTL', KEYS[2]) < receipt_ttl then
         redis.call('EXPIRE', KEYS[2], receipt_ttl)
@@ -204,6 +212,12 @@ return redis.call('HGET', key, 'total')
 // RecordSpend records cost to a budget counter in Redis.
 // Returns the new total spend in USD, or (-1, false) if unavailable.
 func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost float64) (float64, bool) {
+	return s.RecordSpendOnce(rand.Text(), org, level, key, period, model, cost)
+}
+
+// RecordSpendOnce is RecordSpend for a caller that sends a cost again when it had no
+// answer: the same id counts once while its marker stays (bookingLife).
+func (s *BudgetStore) RecordSpendOnce(id, org, level, key, period, model string, cost float64) (float64, bool) {
 	if s.client == nil || !s.client.Available() {
 		return -1, false
 	}
@@ -217,6 +231,11 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 	ttl := budgetTTL(period)
 	ttlSec := int64(ttl.Seconds())
 	keys, receiptSec := s.receiptKeys(redisKey, period)
+	// In braces: a Redis in cluster mode runs a script only on keys of one slot. For a
+	// name with a brace of its own there is no such marker.
+	if receiptSec == 0 && !strings.Contains(redisKey[len(s.prefix):], "}") {
+		keys = append(keys, s.prefix+"sent:{"+redisKey+"}:"+id)
+	}
 
 	var newTotal int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -225,7 +244,7 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
 		res, err := recordSpendScript.Run(ctx, rdb,
 			keys,
-			costMicros, modelField, ttlSec, receiptSec,
+			costMicros, modelField, ttlSec, receiptSec, s.client.bookingLife(),
 		).Int64()
 		if err != nil {
 			return err
@@ -618,6 +637,46 @@ func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string,
 		return -1, false, true
 	}
 	return microsToUSD(result), true, true
+}
+
+// extendBudgetHoldScript lets the hold ARGV[1] live until ARGV[2] (ms), and its keys
+// for ARGV[3] seconds more. Nothing gets shorter. It returns 0 without such a hold.
+var extendBudgetHoldScript = redis.NewScript(`
+local holds_key, holdexp_key, held_key = KEYS[1], KEYS[2], KEYS[3]
+if redis.call('HEXISTS', holds_key, ARGV[1]) == 0 then return 0 end
+if tonumber(redis.call('ZSCORE', holdexp_key, ARGV[1]) or '0') < tonumber(ARGV[2]) then
+    redis.call('ZADD', holdexp_key, ARGV[2], ARGV[1])
+end
+for _, k in ipairs({holds_key, holdexp_key, held_key}) do
+    if redis.call('TTL', k) < tonumber(ARGV[3]) then redis.call('EXPIRE', k, ARGV[3]) end
+end
+return 1
+`)
+
+// ExtendHold lets a hold live for ttl from now, when that is longer than it would. It
+// checks no limit and adds nothing. held is false when holdID holds nothing any more.
+func (s *BudgetStore) ExtendHold(org, level, key, period, holdID string, ttl time.Duration) (held, ok bool) {
+	if s.client == nil || !s.client.Available() || holdID == "" || ttl <= 0 {
+		return false, false
+	}
+	now := time.Now().UTC()
+	if !s.at.IsZero() {
+		now = s.at.UTC()
+	}
+	_, holdsKey, holdExpKey, heldKey := s.holdKeys(org, level, key, period)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		var err error
+		held, err = extendBudgetHoldScript.Run(ctx, rdb, []string{holdsKey, holdExpKey, heldKey},
+			holdID, now.Add(ttl).UnixMilli(), max(int64((ttl*2)/time.Second), 600)).Bool()
+		return err
+	})
+	if err != nil {
+		slog.Warn("redis budget extend-hold failed; the hold may end before its call is booked", "org", org, "level", level, "error", err)
+		return false, false
+	}
+	return held, true
 }
 
 // ReleaseHold idempotently releases a cross-replica budget hold.

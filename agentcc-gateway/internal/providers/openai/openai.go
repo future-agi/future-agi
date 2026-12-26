@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -210,12 +211,10 @@ func (p *Provider) SupportsNativeTextCompletion() bool {
 // message: Mistral, and DeepSeek on its beta base URL only.
 func (p *Provider) acceptsMessagePrefix() bool {
 	switch p.baseURLHost {
-	case "api.mistral.ai":
-		return true
 	case "api.deepseek.com":
 		return strings.Contains(p.endpoint("/v1/chat/completions"), "/beta/")
 	}
-	return strings.EqualFold(strings.TrimSpace(p.configType), "mistral")
+	return p.isMistral()
 }
 
 // prepareChatRequest builds the per-dispatch outbound request copy without
@@ -234,6 +233,9 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	}
 	if p.wantsReasoningBack(reqCopy.Model) && !thinkingIsOff(&reqCopy) {
 		fillReasoning(&reqCopy)
+	}
+	if p.isMistral() {
+		giveThinkingBack(&reqCopy)
 	}
 	if p.isChatOnlyCompat() {
 		if _, hasMeta := reqCopy.Extra["metadata"]; hasMeta {
@@ -279,6 +281,9 @@ func (p *Provider) endpoint(path string) string {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UsesOpenRouter describes this instance's continuation representation, not
 // the billing mode or another provider configuration with the same ID.
 func (p *Provider) UsesOpenRouter() bool { return p.openRouterAPI || p.IsOpenRouter() }
@@ -292,6 +297,21 @@ func (p *Provider) BaseURLHost() string { return p.baseURLHost }
 // OutputLimitVendor implements providers.OutputLimitVendor.
 func (p *Provider) OutputLimitVendor() string {
 	return common.VendorAt(p.baseURL, "openai", officialAPIHost, "."+officialAPIHost)
+}
+
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas, for the APIs of
+// OpenAI's form whose pages say that chat completions take a json_schema.
+func (p *Provider) DocumentsAnswerSchemas() bool {
+	return p.OutputLimitVendor() != "" || // https://developers.openai.com/api/docs/guides/structured-outputs
+		common.VendorAt(p.baseURL, "other",
+			"api.mistral.ai", "api.eu.mistral.ai", // https://docs.mistral.ai/capabilities/structured_output/custom
+			"api.groq.com",                        // https://console.groq.com/docs/structured-outputs
+			"api.cerebras.ai",                     // https://inference-docs.cerebras.ai/capabilities/structured-outputs
+			"api.x.ai",                            // https://docs.x.ai/docs/guides/structured-outputs
+			"openrouter.ai",                       // https://openrouter.ai/docs/guides/features/structured-outputs
+			"api.together.xyz", "api.together.ai", // https://docs.together.ai/docs/json-mode
+			"api.fireworks.ai", // https://docs.fireworks.ai/structured-responses/structured-response-formatting
+		) != ""
 }
 
 // IgnoresProviderCost reports the config's ignore_provider_cost.
@@ -358,7 +378,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 25*1024*1024))
+	respBody, err := answer.Read(resp.Body, 25*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -410,7 +430,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -492,7 +512,7 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1)) // 10MB limit
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1) // 10MB limit
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -595,6 +615,9 @@ func (p *Provider) openChatStream(ctx context.Context, req *models.ChatCompletio
 	return resp, nil
 }
 
+// maxGenerationIDBytes is far above the length of OpenRouter's ids.
+const maxGenerationIDBytes = 256
+
 // StreamChatCompletion sends a streaming chat completion request.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
 	if apiErr := p.UnsupportedChatRoute(req); apiErr != nil {
@@ -645,6 +668,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		defer resp.Body.Close()
 
+		if id := resp.Header.Get("X-Generation-Id"); id != "" && len(id) <= maxGenerationIDBytes && p.UsesOpenRouter() {
+			models.MarkStreamCostLookup(ctx, models.CostLookup{GenerationID: id, Credential: p.InclusiveCredentialIdentity(ctx)})
+		}
 		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), maxChatCompletionStreamTokenBytes)
@@ -664,6 +690,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 
 			if data == "[DONE]" {
+				return
+			}
+			if err := answer.Check(data); err != nil {
+				errs <- common.ReadError(err, 0, "stream read")
 				return
 			}
 
@@ -752,7 +782,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 	}
 
 	var result models.ModelListResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, common.MaxModelListBytes, &result); err != nil {
 		return nil, err
 	}
 
@@ -793,7 +823,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading image response")
 	}
@@ -948,7 +978,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading transcription response")
 	}
@@ -990,7 +1020,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
 	}
@@ -1108,7 +1138,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading translation response")
 	}
@@ -1158,7 +1188,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading embedding response")
 	}
@@ -1318,7 +1348,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "assistants response")
 	}
@@ -1441,7 +1471,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "vector stores response")
 	}
@@ -1596,6 +1626,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
 	e.ProviderStatus = status
+	if common.IsRefusedRequest(status, body) {
+		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	}
 	e.RecordRemovedSecrets(string(body), secrets...)
 	return e
 }

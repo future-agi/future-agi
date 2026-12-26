@@ -97492,6 +97492,10 @@ export type AgentccAnalyticsOverviewParams = {
    * @maxLength 255
    */
   api_key_id?: string;
+  /**
+   * Answer only what the answers served from the cache had cost, without the other figures.
+   */
+  cache_savings?: boolean;
 };
 
 export type AgentccAnalyticsUsageTimeseriesParams = {

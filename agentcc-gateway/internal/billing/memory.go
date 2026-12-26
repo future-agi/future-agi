@@ -27,12 +27,15 @@ type memOrg struct {
 	holds      map[string]int64
 	holdExp    map[string]time.Time
 	settled    map[string]time.Time // hold id → when the marker expires
+	late       map[string]string    // hold id → the LateID of its settlement
 	outbox     []map[string]string
 	owned      map[string]*OwnedRequest
 	quarantine map[string]bool
 	uncovered  string // the hold id of the last uncovered call, which may have ended
 
 	uncoveredUntil time.Time // ends its place when the hold has no expiry
+	waiting        string    // the hold id of the last call that gave the place back (KeepWaiting)
+	waitingNext    string    // the hold id of a call that waits too and still has the place
 }
 
 // NewMemoryLedger returns an empty in-memory ledger.
@@ -60,7 +63,7 @@ func (l *MemoryLedger) Kind() string { return KindMemory }
 func (l *MemoryLedger) org(id string) *memOrg {
 	o := l.orgs[id]
 	if o == nil {
-		o = &memOrg{holds: map[string]int64{}, holdExp: map[string]time.Time{}, settled: map[string]time.Time{}, owned: map[string]*OwnedRequest{}, quarantine: map[string]bool{}}
+		o = &memOrg{holds: map[string]int64{}, holdExp: map[string]time.Time{}, settled: map[string]time.Time{}, late: map[string]string{}, owned: map[string]*OwnedRequest{}, quarantine: map[string]bool{}}
 		l.orgs[id] = o
 	}
 	return o
@@ -111,6 +114,34 @@ func (o *memOrg) uncoveredRuns(now time.Time) bool {
 		until = o.uncoveredUntil
 	}
 	return held && until.After(now)
+}
+
+// KeepWaiting implements Ledger.
+func (l *MemoryLedger) KeepWaiting(_ context.Context, org, holdID string, ttl time.Duration) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	o, now := l.org(org), l.now()
+	until, held := o.holdExp[holdID]
+	if !held {
+		return false, nil
+	}
+	if keep := now.Add(ttl); keep.After(until) {
+		o.holdExp[holdID] = keep
+	}
+	if o.uncovered == holdID {
+		if o.waitingNext = holdID; !o.holdExp[o.waiting].After(now) {
+			o.passPlace()
+		}
+	}
+	return true, nil
+}
+
+// passPlace gives back the place of the call that waits and still has it, if any.
+func (o *memOrg) passPlace() {
+	if o.waitingNext != "" && o.uncovered == o.waitingNext {
+		o.uncovered, o.waiting = "", o.waitingNext
+	}
+	o.waitingNext = ""
 }
 
 // sweep releases up to SweepLimit holds that expired by now, oldest first.
@@ -184,9 +215,19 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 		return l.finishOwnedMemory(o, org, holdID, rec)
 	}
 	if until, ok := o.settled[holdID]; ok && until.After(now) {
-		return SettleResult{Account: o.acct}, nil
+		late := o.late[holdID]
+		if late != "" && late == rec.LateID {
+			return SettleResult{Applied: true, AccountMissing: !o.acct.Exists, Account: o.acct}, nil
+		}
+		return SettleResult{Account: o.acct, Late: late != ""}, nil
+	}
+	if rec.LateID != "" {
+		o.late[holdID] = rec.LateID
 	}
 	o.release(holdID)
+	if o.waiting == holdID {
+		o.passPlace()
+	}
 	missing := !o.acct.Exists
 	clamped := false
 	var platformLoss int64
@@ -293,6 +334,6 @@ func (l *MemoryLedger) DropAccount(org string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if o := l.orgs[org]; o != nil {
-		o.acct, o.uncovered = Account{}, ""
+		o.acct, o.uncovered, o.waiting, o.waitingNext = Account{}, "", "", ""
 	}
 }

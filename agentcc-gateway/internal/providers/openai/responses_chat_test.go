@@ -704,8 +704,8 @@ func TestToResponsesRequestRefusesWhatItCannotCarry(t *testing.T) {
 		{"custom tool call in history", `a non-function tool call`, func(r *models.ChatCompletionRequest) {
 			r.Messages[2].ToolCalls[0].Type = "custom"
 		}},
-		{"image in a tool result", `"image_url" content part in a tool message`, func(r *models.ChatCompletionRequest) {
-			r.Messages[3].Content = json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]`)
+		{"audio in a tool result", `"input_audio" content part`, func(r *models.ChatCompletionRequest) {
+			r.Messages[3].Content = json.RawMessage(`[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]`)
 		}},
 		{"audio in an assistant turn", `"audio" content part in an assistant message`, func(r *models.ChatCompletionRequest) {
 			r.Messages[2].Content = json.RawMessage(`[{"type":"audio","audio":{"id":"audio_1"}}]`)
@@ -1151,5 +1151,43 @@ func TestResponsesChatCacheWriteLifetimePricing(t *testing.T) {
 		if got := rcStream.Metadata["cost"]; got != tc.want {
 			t.Errorf("%s (stream): cost=%s, want %s", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestResponsesIncompleteWithoutReasonDoesNotReturnStop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "missing incomplete_details",
+			raw:  `{"id":"resp_inc_1","status":"incomplete","model":"gpt-5.6-terra","output":[]}`,
+		},
+		{
+			name: "unknown incomplete reason",
+			raw:  `{"id":"resp_inc_2","status":"incomplete","incomplete_details":{"reason":"other"},"model":"gpt-5.6-terra","output":[]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var resp responsesResponse
+			if err := json.Unmarshal([]byte(tc.raw), &resp); err != nil {
+				t.Fatal(err)
+			}
+			chat, err := resp.toChat()
+			if err != nil {
+				t.Fatalf("toChat: %v", err)
+			}
+			if len(chat.Choices) != 1 || chat.Choices[0].FinishReason == "stop" || chat.Choices[0].FinishReason != "length" {
+				t.Fatalf("toChat finish_reason = %+v, want length (not stop)", chat.Choices)
+			}
+			conv := responsesStreamConverter{}
+			chunks, apiErr := conv.convert(&responsesStreamEvent{Type: "response.incomplete", Response: &resp})
+			if apiErr != nil || len(chunks) == 0 || len(chunks[0].Choices) == 0 || chunks[0].Choices[0].FinishReason == nil {
+				t.Fatalf("stream chunks = %+v, err = %v", chunks, apiErr)
+			}
+			if got := *chunks[0].Choices[0].FinishReason; got == "stop" || got != "length" {
+				t.Fatalf("stream finish_reason = %q, want length (not stop)", got)
+			}
+		})
 	}
 }
