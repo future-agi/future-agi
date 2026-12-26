@@ -190476,6 +190476,28 @@
                 }
             }
         },
+        "GatewayBatchCounts": {
+            "required": [
+                "completed",
+                "failed",
+                "cancelled"
+            ],
+            "type": "object",
+            "properties": {
+                "completed": {
+                    "title": "Completed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "cancelled": {
+                    "title": "Cancelled",
+                    "type": "integer"
+                }
+            }
+        },
         "GatewayBatchSummary": {
             "required": [
                 "total_cost",
@@ -423036,28 +423058,6 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
-                }
-            }
-        },
-        "GatewayBatchCounts": {
-            "required": [
-                "completed",
-                "failed",
-                "cancelled"
-            ],
-            "type": "object",
-            "properties": {
-                "completed": {
-                    "title": "Completed",
-                    "type": "integer"
-                },
-                "failed": {
-                    "title": "Failed",
-                    "type": "integer"
-                },
-                "cancelled": {
-                    "title": "Cancelled",
-                    "type": "integer"
                 }
             }
         }
