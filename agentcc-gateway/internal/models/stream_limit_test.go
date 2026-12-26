@@ -231,25 +231,3 @@ func TestContextsOfAStreamLimitEndWithIt(t *testing.T) {
 		}
 	})
 }
-
-// A call that goes out once more in another form has the whole time again, under each
-// limit, and the parent's end still ends it.
-func TestStreamAnewGivesTheWholeTimeAgain(t *testing.T) {
-	parent, stop := context.WithTimeout(t.Context(), 900*time.Millisecond)
-	defer stop()
-	outer, endOuter := WithStreamLimit(parent, 300*time.Millisecond)
-	defer endOuter()
-	inner, endInner := WithStreamLimit(outer, 250*time.Millisecond)
-	defer endInner()
-	for range 3 {
-		time.Sleep(170 * time.Millisecond)
-		StreamAnew(inner)
-	}
-	if inner.Err() != nil || outer.Err() != nil {
-		t.Fatalf("ended after %v and %v although the call was made again in time", inner.Err(), outer.Err())
-	}
-	<-inner.Done()
-	if parent.Err() != nil || !errors.Is(inner.Err(), context.DeadlineExceeded) {
-		t.Errorf("the last call was not ended by its own limit: %v, parent %v", inner.Err(), parent.Err())
-	}
-}

@@ -168,8 +168,11 @@ func (p *Provider) normalizeMaxTokens(req *models.ChatCompletionRequest) {
 	req.MaxTokens = nil
 }
 
-// TakesAnswerSchemas is false for an api-version from before structured outputs.
-func (p *Provider) TakesAnswerSchemas() bool { return p.apiVersion >= minAPIVersionSchemas }
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas, for Azure's own
+// hosts and an api-version that has structured outputs.
+func (p *Provider) DocumentsAnswerSchemas() bool {
+	return p.apiVersion >= minAPIVersionSchemas && p.OutputLimitVendor() != ""
+}
 
 // supportsMaxCompletionTokens reports whether an Azure api-version accepts
 // max_completion_tokens. Azure api-versions are date-ordered strings, so a

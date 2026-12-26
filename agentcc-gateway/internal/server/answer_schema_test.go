@@ -14,6 +14,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
+	"github.com/futureagi/agentcc-gateway/internal/providers/azure"
 	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
 	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
@@ -79,7 +80,7 @@ func TestAnswerSchemaOfMessagesAndGenAIClientsReachesTheProvider(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			srv, _ := newCachedResponsesBridgeServer(t)
+			srv := newSchemaBridge(t)
 			srv.registry.RegisterProvider(tc.provider, p, []string{modelOf[tc.provider]})
 			path, body := strings.Replace(tc.path, "MODEL", modelOf[tc.provider], 1), strings.Replace(tc.body, "MODEL", modelOf[tc.provider], 1)
 			w := postCachedBridge(t, srv, path, body)
@@ -164,7 +165,7 @@ func TestAnswerSchemaThatWouldBeRefusedIsLeftOutAndNamed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			srv, _ := newCachedResponsesBridgeServer(t)
+			srv := newSchemaBridge(t)
 			srv.registry.RegisterProvider(p.ID(), p, []string{tc.model})
 			if tc.org != "" {
 				var own tenant.ModelDatabaseOrgConfig
@@ -190,20 +191,63 @@ func TestAnswerSchemaThatWouldBeRefusedIsLeftOutAndNamed(t *testing.T) {
 	}
 }
 
-// The model can take schemas, and the API that it is reached by cannot.
-func TestAnswerSchemaIsNotSentToAnAPIWithoutSchemas(t *testing.T) {
-	for host, want := range map[string]bool{"https://api.deepseek.com": true, "https://api.z.ai/api/paas/v4": true, "https://open.bigmodel.cn/api": true, "https://api.together.xyz": false, "https://deepseek.com.example.invalid": false} {
-		srv, _ := newCachedResponsesBridgeServer(t)
-		p, err := openaiprov.New("hosted", config.ProviderConfig{BaseURL: host, APIKey: "test-key"})
-		if err != nil {
-			t.Fatal(err)
+// Only an API whose own pages say that it takes a schema is sent one.
+func TestAnswerSchemaIsSentWhereItIsDocumented(t *testing.T) {
+	openai := func(c config.ProviderConfig) (providers.Provider, error) { return openaiprov.New("hosted", c) }
+	azureAt := func(version string) func(config.ProviderConfig) (providers.Provider, error) {
+		return func(c config.ProviderConfig) (providers.Provider, error) {
+			c.Headers = map[string]string{"api-version": version}
+			return azure.New("hosted", c)
 		}
-		srv.registry.RegisterProvider("hosted", p, []string{"gpt-4o"})
-		req := &models.ChatCompletionRequest{Model: "gpt-4o", TranslatedFrom: "anthropic", ResponseFormat: &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"schema":{"type":"object"}}`)}}
+	}
+	aws := func(c config.ProviderConfig) (providers.Provider, error) {
+		c.AWSRegion, c.AWSAccessKeyID, c.AWSSecretAccessKey = "us-east-1", "test-id", "test-secret"
+		return bedrock.New("hosted", c)
+	}
+	for _, tc := range []struct {
+		host string
+		open func(config.ProviderConfig) (providers.Provider, error)
+		want bool
+	}{
+		{"https://api.openai.com/v1", openai, true},
+		{"https://eu.api.openai.com/v1", openai, true},
+		{"https://api.mistral.ai/v1", openai, true},
+		{"https://api.groq.com/openai/v1", openai, true},
+		{"https://api.cerebras.ai/v1", openai, true},
+		{"https://api.x.ai/v1", openai, true},
+		{"https://openrouter.ai/api/v1", openai, true},
+		{"https://api.together.xyz/v1", openai, true},
+		{"https://api.fireworks.ai/inference/v1", openai, true},
+		{"https://api.deepseek.com", openai, false}, // JSON mode only, and so the next
+		{"https://api.z.ai/api/paas/v4", openai, false},
+		{"https://llm.example.invalid/v1", openai, false},
+		{"http://127.0.0.1:8000/v1", openai, false},
+		{"https://api.openai.com.example.invalid/v1", openai, false},
+		{"https://my.openai.azure.com", azureAt("2024-10-21"), true},
+		{"https://my.openai.azure.com", azureAt("2024-06-01"), false},
+		{"https://azure.example.invalid", azureAt("2024-10-21"), false},
+		{"https://api.anthropic.com", func(c config.ProviderConfig) (providers.Provider, error) { return anthropic.New("hosted", c) }, true},
+		{"https://claude.example.invalid", func(c config.ProviderConfig) (providers.Provider, error) { return anthropic.New("hosted", c) }, false},
+		{"https://generativelanguage.googleapis.com", func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("hosted", c) }, true},
+		{"https://gemini.example.invalid", func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("hosted", c) }, false},
+		{"https://bedrock-runtime.us-east-1.amazonaws.com", aws, true},
+		{"https://bedrock.example.invalid", aws, false},
+		{"https://api.cohere.com", func(c config.ProviderConfig) (providers.Provider, error) { return cohere.New("hosted", c) }, true},
+		{"https://cohere.example.invalid", func(c config.ProviderConfig) (providers.Provider, error) { return cohere.New("hosted", c) }, false},
+	} {
+		srv, _ := newCachedResponsesBridgeServer(t)
+		p, err := tc.open(config.ProviderConfig{BaseURL: tc.host, APIKey: "test-key"})
+		if err != nil {
+			t.Fatal(tc.host, err)
+		}
+		req := &models.ChatCompletionRequest{Model: "gemini-3.5-flash", TranslatedFrom: "google",
+			ResponseFormat: &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"schema":` + citySchema + `}`)},
+			FormatBefore:   &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"schema":{"type":"OBJECT"}}`)}}
 		rc := models.AcquireRequestContext()
 		rc.Model, rc.Provider, rc.Request = req.Model, "hosted", req
-		if left := !srv.handlers.takesSchema(rc, p, req); left != want {
-			t.Errorf("%s: left out = %v, want %v", host, left, want)
+		forms := srv.handlers.formsOf(t.Context(), rc, p, req)
+		if sent := forms.first.Request == req; sent != tc.want || (forms.earlier != nil) != tc.want {
+			t.Errorf("%s: sent = %v, want %v", tc.host, sent, tc.want)
 		}
 		rc.Release()
 	}

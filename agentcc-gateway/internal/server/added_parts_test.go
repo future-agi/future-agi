@@ -29,6 +29,14 @@ type refusingSchemas struct {
 	bodies  chan string
 }
 
+// newSchemaBridge is newCachedResponsesBridgeServer for stand-ins whose pages say that
+// they take schemas: their address does not.
+func newSchemaBridge(t *testing.T) *Server {
+	srv, _ := newCachedResponsesBridgeServer(t)
+	srv.handlers.schemas.documented = func(providers.Provider) bool { return true }
+	return srv
+}
+
 func newRefusingSchemas(t *testing.T, answer, stream string) *refusingSchemas {
 	return newRefusing(t, answer, stream, func(body string) bool {
 		return strings.Contains(body, "Schema") || strings.Contains(body, "json_schema")
@@ -124,7 +132,7 @@ func TestARefusedSchemaDoesNotFailTheRequest(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				srv, _ := newCachedResponsesBridgeServer(t)
+				srv := newSchemaBridge(t)
 				srv.registry.RegisterProvider(p.ID(), p, []string{tc.model})
 				path, body := strings.Replace(way.path, "MODEL", tc.model, 1), strings.Replace(way.body, "MODEL", tc.model, 1)
 				w := askBridge(srv, path, body)
@@ -160,13 +168,17 @@ func TestARefusedSchemaDoesNotFailTheRequest(t *testing.T) {
 
 // askBridge is postCachedBridge for a request that may be refused.
 func askBridge(srv *Server, path, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, bridgeRequest(path, body))
+	return w
+}
+
+func bridgeRequest(path, body string) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("anthropic-version", "2023-06-01")
 	req.Header.Set("Authorization", "Bearer "+cachedBridgeKey)
-	w := httptest.NewRecorder()
-	srv.httpServer.Handler.ServeHTTP(w, req)
-	return w
+	return req
 }
 
 // Each attempt decides from the client's own request. What the first model got or
@@ -197,7 +209,7 @@ func TestAFallbackDecidesAnewWhatIsAdded(t *testing.T) {
 				if !tc.refuses {
 					upstream.takes.Store(true)
 				}
-				srv, _ := newCachedResponsesBridgeServer(t)
+				srv := newSchemaBridge(t)
 				for id, at := range map[string]struct{ url, model string }{"first": {down.URL, tc.first}, "second": {upstream.server.URL, tc.second}} {
 					p, err := openaiprov.New(id, config.ProviderConfig{BaseURL: at.url, APIKey: "test-key"})
 					if err != nil {
@@ -232,7 +244,7 @@ func TestOnlyARefusedRequestIsSentOnceMore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv, _ := newCachedResponsesBridgeServer(t)
+		srv := newSchemaBridge(t)
 		srv.registry.RegisterProvider(p.ID(), p, []string{"gpt-4o"})
 		w := askBridge(srv, "/v1/messages", body)
 		if sent := upstream.sent(); len(sent) != calls || (w.Code == http.StatusOK) != (calls == 2) {
