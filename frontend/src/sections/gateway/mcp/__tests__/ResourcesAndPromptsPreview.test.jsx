@@ -88,6 +88,51 @@ describe("MCP hub resource reader and prompt renderer", () => {
     expect(await screen.findByText("# Hello MCP Resource")).toBeTruthy();
   });
 
+  it("opens the one that was clicked when two servers list the same name", async () => {
+    const of = (server) => ({
+      uri: "file:///guide",
+      ref: `mcp://${server}/file:///guide`,
+      name: `Guide of ${server}`,
+      server_id: server,
+    });
+    mockGet.mockResolvedValue({
+      data: { result: [of("docs"), of("wiki")] },
+    });
+    mockPost.mockResolvedValue({ data: { result: { contents: [] } } });
+    renderWithProviders(<ResourcesTab gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByText("Guide of wiki"));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/gateways/gw-1/mcp-resources/read/",
+        { uri: "mcp://wiki/file:///guide" },
+      ),
+    );
+  });
+
+  it("renders the prompt of the server that was clicked", async () => {
+    const of = (server) => ({
+      name: "greet",
+      ref: `${server}__greet`,
+      server_id: server,
+      description: `Greeting of ${server}`,
+    });
+    mockGet.mockResolvedValue({
+      data: { result: [of("docs"), of("wiki")] },
+    });
+    mockPost.mockResolvedValue({ data: { result: { messages: [] } } });
+    renderWithProviders(<PromptsTab gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByText("Greeting of wiki"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Render prompt" }),
+    );
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/gateways/gw-1/mcp-prompts/get/",
+        { name: "wiki__greet", arguments: {} },
+      ),
+    );
+  });
+
   it("validates required prompt arguments and renders prompt messages", async () => {
     mockGet.mockResolvedValueOnce({
       data: {

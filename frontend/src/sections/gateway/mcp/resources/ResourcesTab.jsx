@@ -51,7 +51,8 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
       setOpen(resource);
       readResource.reset();
       if (resource?.uri && gatewayId && !runtimeOff) {
-        readResource.mutate({ gatewayId, uri: resource.uri });
+        // Two servers can list the same URI; `ref` names this one.
+        readResource.mutate({ gatewayId, uri: resource.ref || resource.uri });
       }
     },
     [gatewayId, readResource, runtimeOff],
@@ -235,7 +236,10 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
                 variant="outlined"
                 disabled={runtimeOff || readResource.isPending || !gatewayId}
                 onClick={() =>
-                  readResource.mutate({ gatewayId, uri: open.uri })
+                  readResource.mutate({
+                    gatewayId,
+                    uri: open.ref || open.uri,
+                  })
                 }
               >
                 {readResource.isPending ? "Reading…" : "Read resource"}

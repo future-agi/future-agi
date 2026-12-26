@@ -3683,6 +3683,15 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-tools")
     def mcp_tools(self, request, pk=None):
+        vs = (request.query_params.get("vs") or "").strip() or None
+        return self._mcp_list(
+            request, "tools", lambda client, org_id: client.mcp_tools(org_id, vs=vs)
+        )
+
+    def _mcp_list(self, request, kind, fetch):
+        """What the organization's own MCP servers list: ``kind`` is tools,
+        resources or prompts. ``fetch`` asks the gateway for one organization,
+        and an item of a server that is not in its config is left out here."""
         org = self._current_org(request)
         if not org:
             return self._gm.success_response([])
@@ -3699,9 +3708,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         ):
             return self._gm.success_response([])
 
-        vs = (request.query_params.get("vs") or "").strip() or None
         try:
-            payload = get_gateway_client().mcp_tools(org_id=str(org.id), vs=vs)
+            payload = fetch(get_gateway_client(), str(org.id))
         except GatewayClientError as e:
             if e.status_code == 404:
                 if e.error_code == "org_not_found":
@@ -3718,7 +3726,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     code="gateway_mcp_disabled",
                 )
             logger.warning(
-                "mcp_tools_gateway_unavailable",
+                f"mcp_{kind}_gateway_unavailable",
                 org_id=str(org.id),
                 status_code=e.status_code,
                 error_code=e.error_code,
@@ -3726,24 +3734,24 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             status_code = 503 if e.status_code is None or e.status_code >= 500 else 502
             return self._gm.custom_error_response(
                 status_code,
-                "Gateway MCP tools are currently unavailable.",
+                f"Gateway MCP {kind} are currently unavailable.",
                 code=e.error_code,
             )
 
         if isinstance(payload, dict):
-            raw_tools = payload.get("tools") or []
+            items = payload.get(kind) or []
         elif isinstance(payload, list):
-            raw_tools = payload
+            items = payload
         else:
-            raw_tools = []
-
-        tools = [
-            tool
-            for tool in raw_tools
-            if isinstance(tool, dict)
-            and (tool.get("server_id") or tool.get("server")) in servers
-        ]
-        return self._gm.success_response(tools)
+            items = []
+        return self._gm.success_response(
+            [
+                item
+                for item in items
+                if isinstance(item, dict)
+                and (item.get("server_id") or item.get("server")) in servers
+            ]
+        )
 
     @validated_request(
         query_serializer=GatewayMCPServedToolsQuerySerializer,
@@ -4028,7 +4036,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-resources")
     def mcp_resources(self, request, pk=None):
-        return self._gm.success_response([])
+        return self._mcp_list(
+            request, "resources", lambda client, org_id: client.mcp_resources(org_id)
+        )
 
     @swagger_auto_schema(
         responses={
@@ -4037,7 +4047,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-prompts")
     def mcp_prompts(self, request, pk=None):
-        return self._gm.success_response([])
+        return self._mcp_list(
+            request, "prompts", lambda client, org_id: client.mcp_prompts(org_id)
+        )
 
     @validated_request(
         request_serializer=GatewayMCPResourceReadRequestSerializer,
@@ -4063,7 +4075,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         try:
             client = get_gateway_client()
             result = client.mcp_read_resource(org.id, uri)
-            return self._gm.success_response(result)
+            return self._gm.success_response(mcp_admin.with_access_refusal(result))
         except GatewayClientError as e:
             return self._gm.bad_request(
                 str(e) or "Failed to read MCP resource from gateway."
@@ -4096,7 +4108,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         try:
             client = get_gateway_client()
             result = client.mcp_get_prompt(org.id, name, arguments)
-            return self._gm.success_response(result)
+            return self._gm.success_response(mcp_admin.with_access_refusal(result))
         except GatewayClientError as e:
             return self._gm.bad_request(
                 str(e) or "Failed to render MCP prompt from gateway."

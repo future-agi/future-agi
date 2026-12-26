@@ -100,7 +100,8 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
     }
     getPrompt.mutate({
       gatewayId,
-      name: open.name,
+      // Two servers can list the same name; `ref` names this one.
+      name: open.ref || open.name,
       arguments: payloadArgs,
     });
   }, [argValues, gatewayId, getPrompt, open, runtimeOff]);
