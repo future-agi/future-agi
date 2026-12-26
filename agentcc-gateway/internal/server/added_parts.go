@@ -98,9 +98,11 @@ func refusesRequest(err error) bool {
 		status = routing.UpstreamStatus(refusal)
 	}
 	switch status {
-	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests,
-		http.StatusServiceUnavailable, http.StatusGatewayTimeout, statusOverloaded:
+	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusRequestTimeout, http.StatusGatewayTimeout:
 		return false
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
+		// With words that make it the request's fault it is a refusal: no retry follows.
+		return refusal.Status == http.StatusBadRequest
 	}
 	return true
 }

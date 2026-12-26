@@ -223,6 +223,7 @@ func TestARefusedPictureDoesNotFailTheRequest(t *testing.T) {
 		before, drops  string
 	}{
 		{"chat to Claude", "claude-haiku-4-5", claude, messagesAnswer, claudeStream, completions, chat, claudeBefore, "is_error_unsupported,image_unsupported"},
+		{"chat to Claude, refused with a 503", "claude-haiku-4-5", claude, messagesAnswer, claudeStream, completions, chat, claudeBefore, "is_error_unsupported,image_unsupported"},
 		{"chat to Claude on Bedrock", "anthropic.claude-haiku-4-5-20251001-v1:0", amazon, messagesAnswer, "", completions, chat, claudeBefore, "is_error_unsupported,image_unsupported"},
 		{"chat to Claude under a name of its own", "prod.claude-haiku-4-5", amazon, messagesAnswer, "", completions, chat, claudeBefore, "is_error_unsupported,image_unsupported"},
 		{"chat to Gemini", "gemini-2.5-flash", google, geminiAnswer, geminiStream, completions, chat, `"response":{"result":"no such file"}`, "is_error_unsupported,image_unsupported"},
@@ -242,6 +243,9 @@ func TestARefusedPictureDoesNotFailTheRequest(t *testing.T) {
 				upstream := newRefusing(t, tc.answer, tc.stream, func(body string) bool {
 					return strings.Contains(body, pixel) || strings.Contains(body, `"is_error"`) || strings.Contains(body, `"status":"error"`) || strings.Contains(body, `"response":{"error"`)
 				})
+				if strings.Contains(tc.name, "503") { // with the words of a refusal
+					upstream.status.Store(http.StatusServiceUnavailable)
+				}
 				p, err := tc.open(config.ProviderConfig{BaseURL: upstream.server.URL, APIKey: "test-key"})
 				if err != nil {
 					t.Fatal(err)
