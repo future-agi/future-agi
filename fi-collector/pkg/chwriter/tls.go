@@ -60,11 +60,15 @@ func isLocalOrClusterHost(host string) bool {
 
 // buildHTTPTransport clones http.DefaultTransport (preserving proxy and pool
 // defaults), enforces TLS 1.2+ with full certificate/hostname verification,
-// and appends any private CA bundle from caCertFile.
-func buildHTTPTransport(caCertFile string) (*http.Transport, error) {
+// and appends any private CA bundle from caCertFile. When caCertFile is empty
+// and http.DefaultTransport is a custom non-*http.Transport RoundTripper (such
+// as a test double), it is preserved as-is.
+func buildHTTPTransport(caCertFile string) (http.RoundTripper, error) {
 	var tr *http.Transport
 	if base, ok := http.DefaultTransport.(*http.Transport); ok {
 		tr = base.Clone()
+	} else if caCertFile == "" && http.DefaultTransport != nil {
+		return http.DefaultTransport, nil
 	} else {
 		tr = &http.Transport{}
 	}

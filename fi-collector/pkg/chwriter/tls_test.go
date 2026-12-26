@@ -107,8 +107,8 @@ func TestNewHTTPSWithPrivateCAEndToEnd(t *testing.T) {
 	if err := trusted.Insert(context.Background(), []map[string]any{{"span_id": "2"}}); err != nil {
 		t.Fatalf("Insert with private CA failed: %v", err)
 	}
-	if hits.Load() != 1 || trusted.Stats().RowsInserted != 1 {
-		t.Fatalf("hits=%d rows=%d, want 1/1", hits.Load(), trusted.Stats().RowsInserted)
+	if hits.Load() != 1 || trusted.Snapshot().RowsInserted != 1 {
+		t.Fatalf("hits=%d rows=%d, want 1/1", hits.Load(), trusted.Snapshot().RowsInserted)
 	}
 
 	// Invalid PEM file is rejected at startup.
