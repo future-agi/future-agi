@@ -31,6 +31,7 @@ const harness = vi.hoisted(() => ({
   urlParams: new Map(),
   urlListeners: new Set(),
   toolbarProps: [],
+  navigate: vi.fn(),
   projectDetail: { source: "observe" },
   replayState: {
     openReplaySessionDrawer: {},
@@ -480,6 +481,110 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
           "Alpha Project Trace",
         ),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("Add evaluators", () => {
+    const storedDrafts = new Map();
+    const testStorage = {
+      clear: () => storedDrafts.clear(),
+      getItem: (key) => storedDrafts.get(key) ?? null,
+      setItem: (key, value) => storedDrafts.set(key, String(value)),
+    };
+    const renderUserMode = () =>
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <ThemeProvider theme={createTheme()}>
+            <React.Suspense fallback={null}>
+              <LLMTracingView mode="user" userIdForUserMode="user-1" />
+            </React.Suspense>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+    const applyExtraFilters = async (filters) => {
+      await waitFor(() =>
+        expect(harness.toolbarProps.length).toBeGreaterThan(0),
+      );
+      act(() => {
+        harness.toolbarProps.at(-1).onApplyExtraFilters(filters);
+      });
+    };
+    const openAddEvals = async () => {
+      await waitFor(() =>
+        expect(harness.toolbarProps.length).toBeGreaterThan(0),
+      );
+      act(() => {
+        harness.toolbarProps.at(-1).onAddEvals();
+      });
+      const url = harness.navigate.mock.calls.at(-1)[0];
+      const params = new URLSearchParams(url.split("?")[1]);
+      const draft = JSON.parse(
+        testStorage.getItem(`task-draft-${params.get("draft")}`),
+      );
+      return { url, params, values: draft.values };
+    };
+    const projectRow = (op, value) => ({
+      column_id: "project_id",
+      filter_config: {
+        col_type: "SYSTEM_METRIC",
+        filter_type: "text",
+        filter_op: op,
+        filter_value: value,
+      },
+    });
+
+    beforeEach(() => {
+      harness.selectedTraceRowIds = [];
+      testStorage.clear();
+      vi.stubGlobal("localStorage", testStorage);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("scopes the draft to the user and never writes project=null", async () => {
+      renderUserMode();
+      const { url, params, values } = await openAddEvals();
+
+      expect(url).not.toContain("null");
+      expect(params.has("project")).toBe(false);
+      expect(values.project).toBe("");
+      expect(values.filters).toEqual([
+        expect.objectContaining({
+          propertyId: "user_id",
+          fieldCategory: "system",
+          filterConfig: expect.objectContaining({
+            filterOp: "equals",
+            filterValue: "user-1",
+          }),
+        }),
+      ]);
+    });
+
+    it("fills the project from a single Project filter and drops that row", async () => {
+      renderUserMode();
+      await applyExtraFilters([projectRow("equals", "proj-alpha")]);
+      const { params, values } = await openAddEvals();
+
+      expect(params.get("project")).toBe("proj-alpha");
+      expect(values.project).toBe("proj-alpha");
+      expect(values.filters.map((f) => f.propertyId)).toEqual(["user_id"]);
+    });
+
+    it("keeps a negative Project filter and leaves the project empty", async () => {
+      renderUserMode();
+      await applyExtraFilters([projectRow("not_equals", "proj-alpha")]);
+      const { params, values } = await openAddEvals();
+
+      expect(params.has("project")).toBe(false);
+      expect(values.project).toBe("");
+      expect(values.filters.map((f) => f.propertyId)).toEqual([
+        "user_id",
+        "project_id",
+      ]);
+      expect(values.filters[1].filterConfig.filterOp).toBe("not_equals");
     });
   });
 

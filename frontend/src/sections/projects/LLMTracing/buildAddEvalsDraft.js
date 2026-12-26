@@ -1,6 +1,10 @@
 import { endOfToday, sub } from "date-fns";
 import { formatDate } from "src/utils/report-utils";
 import { getRandomId } from "src/utils/utils";
+import {
+  isProjectScopeFilter,
+  singleProjectIdFromFilters,
+} from "./GraphSection/graphFilterUtils";
 
 const COL_TYPE_TO_CATEGORY = {
   SPAN_ATTRIBUTE: "attribute",
@@ -49,9 +53,17 @@ export function buildAddEvalsDraft({
   returnTo,
   samplingRate = 50,
 }) {
+  const project = observeId || "";
+  // The one positive Project row that picked the draft's project only restates
+  // the task's project; any other project_id row is a real predicate.
+  const projectRowIsScope =
+    Boolean(project) && singleProjectIdFromFilters(extraFilters) === project;
+  const extraRows = projectRowIsScope
+    ? extraFilters.filter((f) => !isProjectScopeFilter(f))
+    : extraFilters;
   const filters = [
     ...toAddEvalsFormRows(mainFilters),
-    ...toAddEvalsFormRows(extraFilters),
+    ...toAddEvalsFormRows(extraRows),
   ];
   const startDate =
     dateFilter?.dateFilter?.[0] ?? formatDate(sub(new Date(), { months: 12 }));
@@ -65,7 +77,7 @@ export function buildAddEvalsDraft({
 
   const values = {
     name: "",
-    project: observeId,
+    project,
     rowType,
     filters,
     spansLimit: 100000,
@@ -91,10 +103,10 @@ export function buildAddEvalsDraft({
   } catch {
     // localStorage unavailable — page will fall back to defaults
   }
-  const params = new URLSearchParams({
-    project: observeId,
-    draft: draftId,
-  });
+  const params = new URLSearchParams({ draft: draftId });
+  if (project) {
+    params.set("project", project);
+  }
   if (returnTo) {
     params.set("returnTo", returnTo);
   }

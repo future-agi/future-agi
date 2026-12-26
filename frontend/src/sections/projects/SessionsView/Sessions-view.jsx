@@ -266,17 +266,6 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     [extraFilters, isUserMode, observeId],
   );
 
-  const handleAddEvals = useCallback(() => {
-    const url = buildAddEvalsDraft({
-      observeId,
-      rowType: "sessions",
-      mainFilters: [],
-      extraFilters,
-      dateFilter,
-    });
-    navigate(url);
-  }, [observeId, extraFilters, dateFilter, navigate]);
-
   // --- Display panel state ---
   const [showCompare, setShowCompare] = useUrlState(
     "sessionShowCompare",
@@ -338,6 +327,19 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         : [],
     [isUserMode, userIdForUserMode],
   );
+
+  // User mode carries the grid's user scope, and the project when the
+  // filters narrow it to one.
+  const handleAddEvals = useCallback(() => {
+    const url = buildAddEvalsDraft({
+      observeId: toolbarProjectId,
+      rowType: "sessions",
+      mainFilters: userScopeFilter,
+      extraFilters,
+      dateFilter,
+    });
+    navigate(url);
+  }, [toolbarProjectId, userScopeFilter, extraFilters, dateFilter, navigate]);
 
   // Combine canonical filter arrays. Both sources already use the API shape.
   const finalFilters = useMemo(() => {

@@ -3484,10 +3484,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       typeof window !== "undefined"
         ? `${window.location.pathname}${window.location.search}`
         : undefined;
+    // User mode carries the grid's user scope, and the project when the pane
+    // is narrowed to one.
     const url = buildAddEvalsDraft({
-      observeId,
+      observeId: primaryAgentGraphProjectId,
       rowType: isTrace ? "traces" : "spans",
-      mainFilters: isTrace ? primaryTraceFilters : primarySpanFilters,
+      mainFilters: [
+        ...userScopeFilter,
+        ...(isTrace ? primaryTraceFilters : primarySpanFilters),
+      ],
       extraFilters,
       dateFilter: isTrace ? primaryTraceDateFilter : primarySpanDateFilter,
       returnTo,
@@ -3495,7 +3500,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     navigate(url);
   }, [
     selectedTab,
-    observeId,
+    primaryAgentGraphProjectId,
+    userScopeFilter,
     primaryTraceFilters,
     primarySpanFilters,
     primaryTraceDateFilter,
