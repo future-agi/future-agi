@@ -65,6 +65,15 @@ func (s *Service) bodyAside(ctx context.Context, org, id string, receipt Deliver
 	return sealed
 }
 
+// holds reports whether the event waits, is being sent, or is kept. Only when it
+// does not, nobody needs its body any more: an event that has left the jobs may
+// have failed in another worker and be kept.
+func (state *State) holds(id string) bool {
+	_, waits := state.Jobs[id]
+	_, kept := state.Kept[id]
+	return waits || kept
+}
+
 // keep remembers the job of a failed event whose body is beside the snapshot.
 func (state *State) keep(job Job, size int) {
 	if state.Kept == nil {
@@ -170,6 +179,9 @@ func (s *Service) SendAgain(ctx context.Context, scope Scope, id, delivery, by s
 		return &Error{409, "trigger_disabled"}
 	}
 	b, events, err := s.binding(ctx, scope, r.DTO.ConnectorID, r.DTO.Event, id)
+	if errors.Is(err, switchedOff) {
+		return &Error{409, "connector_not_connected"} // The event stays kept.
+	}
 	if err != nil {
 		return err
 	}
@@ -209,7 +221,8 @@ func (s *Service) SendAgain(ctx context.Context, scope Scope, id, delivery, by s
 
 // dropUnbound forgets the kept events of triggers whose connection is gone or is
 // another one now: they could not be sent again, and nobody would come for them.
-// While the connection cannot be read nothing is forgotten.
+// One that is switched off or has to be signed in again keeps its events: it can
+// be back within their day. While it cannot be read nothing is forgotten either.
 func (s *Service) dropUnbound(ctx context.Context, org string) error {
 	state, err := s.Snapshot(ctx, org)
 	if err != nil {
@@ -223,7 +236,9 @@ func (s *Service) dropUnbound(ctx context.Context, org string) error {
 		}
 		b, _, err := s.binding(ctx, r.Scope, r.DTO.ConnectorID, r.DTO.Event, r.DTO.ID)
 		var e *Error
-		if err == nil && !sameDeliveryBinding(r.Binding, b) || errors.As(err, &e) && (e.Status == 404 || e.Status == 409) {
+		switch {
+		case errors.Is(err, switchedOff):
+		case errors.As(err, &e) && e.Status == 404, (err == nil || e != nil && e.Status == 409) && !sameConnection(r.Binding, b):
 			unbound[job.SubscriptionID] = r.Version
 		}
 	}

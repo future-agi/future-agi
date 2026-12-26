@@ -117,8 +117,11 @@ func (w *Worker) current(ctx context.Context, job Job) (SubscriptionRecord, erro
 	})
 	return record, err
 }
-func sameDeliveryBinding(a, b Binding) bool {
-	return a.Endpoint == b.Endpoint && a.Agent == b.Agent && a.Personal == b.Personal && a.Owner == b.Owner && a.Destination == b.Destination && a.SecretRef == b.SecretRef && b.Active
+func sameDeliveryBinding(a, b Binding) bool { return sameConnection(a, b) && b.Active }
+
+// sameConnection reports whether b is the binding a, connected or not.
+func sameConnection(a, b Binding) bool {
+	return a.Endpoint == b.Endpoint && a.Agent == b.Agent && a.Personal == b.Personal && a.Owner == b.Owner && a.Destination == b.Destination && a.SecretRef == b.SecretRef
 }
 func (w *Worker) attempt(ctx context.Context, job Job) (AttemptResult, bool) {
 	r, err := w.current(ctx, job)

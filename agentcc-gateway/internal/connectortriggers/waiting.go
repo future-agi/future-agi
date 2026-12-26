@@ -171,7 +171,7 @@ func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason strin
 	}
 	err := s.Update(ctx, job.Org, func(state *State) error {
 		j, ok := state.Jobs[job.ID]
-		gone = !ok
+		gone = !state.holds(job.ID)
 		if !ok || j.Lease != job.Lease || !s.now().Before(j.LeaseUntil) {
 			return &Error{409, "lease_lost"}
 		}
@@ -242,7 +242,10 @@ func (s *Service) putAside(ctx context.Context, org string, jobs []Job) {
 		for id, sealed := range moved {
 			job, ok := state.Jobs[id]
 			if !ok {
-				gone = append(gone, id)
+				// Another worker may have ended it meanwhile, and kept it.
+				if !state.holds(id) {
+					gone = append(gone, id)
+				}
 			} else if job.Sealed == sealed {
 				job.BodyBytes, job.Sealed, changed = len(sealed), "", true
 				state.Jobs[id] = job

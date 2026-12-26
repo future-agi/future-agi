@@ -236,8 +236,10 @@ func TestTriggerKeptEventGoesInTime(t *testing.T) {
 			with func(Binding) (Binding, error)
 			goes bool
 		}{
-			{"not connected any more", func(b Binding) (Binding, error) { b.Active = false; return b, nil }, true},
-			{"unknown", func(b Binding) (Binding, error) { return b, notFound }, true},
+			{"has to be signed in again", signedOut, false},
+			{"signed out, and another account", func(b Binding) (Binding, error) { b.Active, b.Endpoint.Account = false, "other"; return b, nil }, true},
+			{"switched off", func(b Binding) (Binding, error) { return Binding{}, switchedOff }, false},
+			{"deleted", func(b Binding) (Binding, error) { return b, notFound }, true},
 			{"another account", otherAccount, true},
 			{"cannot be read now", func(b Binding) (Binding, error) { return b, errors.New("synthetic") }, false},
 		} {
@@ -249,7 +251,7 @@ func TestTriggerKeptEventGoesInTime(t *testing.T) {
 				if change.goes {
 					gone(t, o)
 				} else if len(o.state().Kept) != 1 {
-					t.Fatal("forgotten although nobody knows")
+					t.Fatal("forgotten although it can be back")
 				}
 			})
 		}
@@ -257,14 +259,15 @@ func TestTriggerKeptEventGoesInTime(t *testing.T) {
 	t.Run("with its organization", func(t *testing.T) {
 		o, id := failed(t)
 		var jobs []string
-		if err := (orgRemoverFunc(func(ids func([]byte) ([]string, []string, error)) (err error) {
+		events, err := (orgRemoverFunc(func(ids func([]byte) ([]string, []string, error)) (err error) {
 			jobs, _, err = ids(o.store.rows[o.scope.Org])
 			return err
-		})).remove(o.Service, o.scope.Org); err != nil {
+		})).remove(o.Service, o.scope.Org)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if len(jobs) != 1 || jobs[0] != id {
-			t.Fatalf("bodies of %v go", jobs)
+		if len(jobs) != 1 || jobs[0] != id || events != 1 {
+			t.Fatalf("bodies of %v go, %d events counted", jobs, events)
 		}
 	})
 }
@@ -283,6 +286,7 @@ func (r changedResolver) Resolve(ctx context.Context, scope Scope, connector, ev
 	return r.with(b)
 }
 func otherAccount(b Binding) (Binding, error) { b.Endpoint.KeyEpoch = "epoch-other"; return b, nil }
+func signedOut(b Binding) (Binding, error)    { b.Active = false; return b, nil }
 
 // orgRemoverFunc stands for a store that can forget an organization.
 type orgRemoverFunc func(ids func([]byte) ([]string, []string, error)) error
@@ -295,11 +299,10 @@ type removingStore struct {
 func (s removingStore) RemoveOrg(_ context.Context, _ string, ids func([]byte) ([]string, []string, error)) error {
 	return s.with(ids)
 }
-func (f orgRemoverFunc) remove(s *Service, org string) error {
+func (f orgRemoverFunc) remove(s *Service, org string) (int, error) {
 	copied := *s
 	copied.Store = removingStore{s.Store, f}
-	_, err := copied.RemoveOrg(context.Background(), org)
-	return err
+	return copied.RemoveOrg(context.Background(), org)
 }
 
 func TestTriggerSwitchedOffSendsNothingAgain(t *testing.T) {
@@ -428,6 +431,104 @@ func TestTriggerKeptEventsMakeRoom(t *testing.T) {
 		t.Fatalf("%d wait, %d are kept", waits, len(o.state().Kept))
 	}
 	o.whole()
+}
+
+// A connection that is back within the day sends what was kept.
+func TestTriggerKeptEventOutlivesItsConnection(t *testing.T) {
+	for name, with := range map[string]func(Binding) (Binding, error){
+		"switched off": func(Binding) (Binding, error) { return Binding{}, switchedOff }, "signed out": signedOut,
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newOutage(t, 0)
+			open := refusing(o)
+			id := enqueueWorker(t, o.Service, o.scope)
+			o.run()
+			*open = true
+			before, sent := o.Service.Resolver, len(o.sent)
+			o.Service.Resolver = changedResolver{before, with}
+			*o.now = o.now.Add(time.Hour)
+			o.tick()
+			wantCode(t, o.again(id), 409, "connector_not_connected")
+			o.Service.Resolver = before
+			o.tick()
+			if err := o.again(id); err != nil {
+				t.Fatal(err)
+			}
+			o.run()
+			if row := o.page().Items[0]; row.Status != "delivered" || row.ID != id || len(o.sent) != sent+1 {
+				t.Fatalf("%+v after %d attempts", row, len(o.sent)-sent)
+			}
+			o.whole()
+		})
+	}
+}
+
+// Another gateway ends the event while this one has just written its body.
+func TestTriggerKeptMeanwhileKeepsItsBody(t *testing.T) {
+	for name, writes := range map[string]func(*outage, Job, Delivery){
+		"its body moves aside": func(o *outage, job Job, _ Delivery) { o.Service.putAside(context.Background(), job.Org, []Job{job}) },
+		"it begins to wait": func(o *outage, job Job, _ Delivery) {
+			job.Attempts = maxAttempts
+			wantCode(o.t, o.Service.wait(context.Background(), job, o.now.Add(time.Minute), "receiver_unavailable"), 409, "lease_lost")
+		},
+		"it fails here too": func(o *outage, job Job, receipt Delivery) {
+			wantCode(o.t, o.Service.Complete(context.Background(), job.Org, job.ID, job.Lease, receipt), 409, "lease_lost")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newOutage(t, 0)
+			open := refusing(o)
+			id := enqueueWorker(t, o.Service, o.scope)
+			job, ok, err := o.claim(context.Background(), o.scope.Org)
+			if err != nil || !ok || job.ID != id {
+				t.Fatalf("claim %v %v %v", job.ID, ok, err)
+			}
+			receipt := Delivery{ID: id, At: *o.now, Status: "failed", Error: "receiver_refused"}
+			ended := false
+			o.store.onPut = func() {
+				ended = true
+				if err := o.Service.Complete(context.Background(), job.Org, id, job.Lease, receipt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writes(o, job, receipt)
+			if !ended || len(o.state().Kept) != 1 || len(o.store.bodies) != 1 {
+				t.Fatalf("ended=%v kept=%d bodies=%d", ended, len(o.state().Kept), len(o.store.bodies))
+			}
+			o.whole()
+			*open = true
+			if err := o.again(id); err != nil {
+				t.Fatal(err)
+			}
+			o.run()
+			if row := o.page().Items[0]; row.Status != "delivered" {
+				t.Fatalf("%+v", row)
+			}
+		})
+	}
+}
+
+// Receipts that are older than a day make room before what was promised for one.
+func TestTriggerOldReceiptsGoBeforeKeptEvents(t *testing.T) {
+	o := newOutage(t, 0)
+	refusing(o)
+	id := enqueueWorker(t, o.Service, o.scope)
+	o.run()
+	if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error {
+		for i := range 5_000 {
+			state.Receipts[o.sub.ID] = append(state.Receipts[o.sub.ID], Delivery{ID: fmt.Sprintf("OLD%023d", i), At: o.now.Add(-48*time.Hour - time.Duration(i)*time.Second), Status: "delivered", RunID: "run-1"})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	size := len(o.store.rows[o.scope.Org])
+	if err := o.Service.update(context.Background(), o.scope.Org, size-1, unavailable, func(*State) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := o.state().Kept[id]; !ok || len(o.store.rows[o.scope.Org]) >= size || len(o.store.bodies) != 1 {
+		t.Fatalf("kept=%v, %d of %d bytes, %d bodies", ok, len(o.store.rows[o.scope.Org]), size, len(o.store.bodies))
+	}
 }
 
 // A full snapshot drops what somebody may send again before it refuses an event.

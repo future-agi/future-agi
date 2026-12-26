@@ -171,6 +171,10 @@ type jobPayload struct {
 
 var unavailable = &Error{503, "trigger_unavailable"}
 var notFound = &Error{404, "trigger_not_found"}
+
+// switchedOff is the answer of a connection that is there and is switched off.
+// It is notFound for everybody who does not ask for the difference.
+var switchedOff = fmt.Errorf("the connection is switched off: %w", notFound)
 var unchanged = errors.New("trigger state unchanged")
 
 func (s *Service) now() time.Time {
@@ -334,15 +338,17 @@ func (s *Service) update(ctx context.Context, org string, maxBytes int, tooBig *
 		if err != nil {
 			return unavailable
 		}
-		for len(next) > maxBytes && len(state.Kept) > 0 {
-			gone = append(gone, state.dropKept()...)
+		// Old receipts make room for new work. A little more than needed goes, so
+		// that this is not done again for every event.
+		for len(next) > maxBytes && state.dropReceipts(now, len(next)-maxBytes+receiptsDropped) {
 			if next, err = json.Marshal(state); err != nil {
 				return unavailable
 			}
 		}
-		// Old receipts make room for new work. A little more than needed goes, so
-		// that this is not done again for every event.
-		for len(next) > maxBytes && state.dropReceipts(now, len(next)-maxBytes+receiptsDropped) {
+		// Then what somebody may send again: it was promised for a day, and these
+		// receipts are older.
+		for len(next) > maxBytes && len(state.Kept) > 0 {
+			gone = append(gone, state.dropKept()...)
 			if next, err = json.Marshal(state); err != nil {
 				return unavailable
 			}
@@ -404,6 +410,9 @@ func (s *Service) binding(ctx context.Context, scope Scope, connector, event, id
 	}
 	b, err := s.Resolver.Resolve(ctx, scope, connector, event, id)
 	if err != nil {
+		if errors.Is(err, switchedOff) {
+			return b, nil, switchedOff
+		}
 		var e *Error
 		if errors.As(err, &e) && e.Status == 404 {
 			return b, nil, notFound
@@ -747,7 +756,7 @@ func (s *Service) RemoveOrg(ctx context.Context, org string) (events int, err er
 		if err != nil {
 			return nil, nil, err
 		}
-		events = len(state.Jobs)
+		events = len(state.Jobs) + len(state.Kept)
 		return slices.AppendSeq(slices.Collect(maps.Keys(state.Jobs)), maps.Keys(state.Kept)), slices.Collect(maps.Keys(state.Endpoints)), nil
 	})
 	if err != nil {
@@ -907,7 +916,7 @@ func (s *Service) Complete(ctx context.Context, org, id, lease string, receipt D
 	kept, gone := false, false
 	err := s.Update(ctx, org, func(state *State) error {
 		job, ok := state.Jobs[id]
-		gone = !ok
+		gone = !state.holds(id)
 		if !ok || lease == "" || job.Lease != lease || !s.now().Before(job.LeaseUntil) {
 			return &Error{409, "lease_lost"}
 		}

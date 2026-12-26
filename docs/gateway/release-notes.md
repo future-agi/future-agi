@@ -170,22 +170,31 @@ it. Delete triggers until fewer are left; that drops their events.
   other.
 - A failed event is kept for this until 24 hours after it came
   (`sendAgainUntil` in the list), and is forgotten earlier when its trigger, its
-  connection or its organization is deleted. After that the answer is 409
+  connection or its organization is deleted, or when the connection has another
+  account, key, owner or destination. After that the answer is 409
   `delivery_not_kept`. Test events are not kept, nor are events that were
   rejected.
+- While the connection is switched off or has to be signed in again, the request
+  is refused (409 `connector_not_connected`) and the event stays kept.
 - Kept events take only what the events that wait leave free of the limits above.
-  When there is no room the oldest go first, and new events are not refused for
-  them. An organization holds no more than before.
+  When there is no room the oldest go first, after the delivery records that are
+  older than a day, and new events are not refused for them. An organization
+  holds no more than before.
 - While the trigger is switched off the request is refused (409
   `trigger_disabled`).
+- When an organization is erased, `trigger_events` counts the kept events too.
 - An older gateway reads the stored state, and drops what is kept with its next
-  change of it.
+  change of it. The sealed content of these events then expires by itself within
+  about a day, also when their trigger or organization is deleted meanwhile.
 
 Proof: `TestTriggerRefusedEventCanBeSentAgain`,
 `TestTriggerSentAgainWaitsForAReceiverThatIsAway`,
 `TestTriggerKeptEventGoesInTime`, `TestTriggerSwitchedOffSendsNothingAgain`,
 `TestTriggerSendAgainRefusals`, `TestTriggerNotKept`,
 `TestTriggerKeptEventsMakeRoom`, `TestTriggerKeptEventsLeaveAFullSnapshot`,
+`TestTriggerOldReceiptsGoBeforeKeptEvents`,
+`TestTriggerKeptEventOutlivesItsConnection`,
+`TestTriggerKeptMeanwhileKeepsItsBody`, `TestControlPlaneTellsAConnectionThatIsOff`,
 `TestTriggerOlderGatewayReadsKeptEvents`, `TestTriggerKeptEventsStayWhole`.
 
 **Who notices:** owners who look at a trigger's deliveries. **What to do:** nothing.
