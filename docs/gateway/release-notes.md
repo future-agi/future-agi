@@ -61,6 +61,17 @@ Proof: `TestARefusedRequestKeepsItsStatus`, `TestIsRefusedRequest`,
 **What to do:** nothing. A program that waited for 502 here gets the provider's 400,
 413 or 422.
 
+### The gateway warns about a Redis in cluster mode
+
+- For the state that gateways share (`redis.address`), a Redis in cluster mode is not
+  supported. The gateway warns at the start when it finds one. It starts as before.
+- The response cache can use Redis Cluster as before (`mode: cluster`).
+
+**Who notices:** operators of a gateway with such a Redis. **What to do:** use a Redis
+without cluster mode for `redis.address`.
+
+Proof: `TestARedisInClusterModeGetsAWarning`.
+
 ### A cost counts once on a budget when the answer of Redis is lost
 
 - When the gateway adds a cost to a budget and Redis does not answer, the gateway can
