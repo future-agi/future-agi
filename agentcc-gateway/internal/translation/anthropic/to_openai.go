@@ -59,10 +59,9 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 
 	// ── Tools + tool name truncation ───────────────────────────────────────────
 	toolNameMapping := map[string]string{} // short → original
-	if tools, toolDrops := req.clientTools(); len(tools) > 0 {
-		drops = append(drops, toolDrops...)
-		oaiTools := make([]models.Tool, 0, len(tools))
-		for _, at := range tools {
+	if len(req.Tools) > 0 {
+		oaiTools := make([]models.Tool, 0, len(req.Tools))
+		for _, at := range req.Tools {
 			name := at.Name
 			if len(name) > 64 {
 				short := name[:64]

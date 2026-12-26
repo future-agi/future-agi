@@ -1105,17 +1105,24 @@ To send a chat request without a fallback, add the header
 
 ### A tool that Anthropic runs itself is no function of the client
 
-- A Messages client that offers one of Anthropic's own tools (web search, web fetch,
-  code execution, tool search, an advisor, an MCP toolset) beside its functions, with a
-  model that another provider serves: the tool went out as a function without
-  parameters. The model could call it, and nobody ran the call; Claude on Amazon Bedrock
-  refused the request. The tool is now left out, and `x-agentcc-translation-drops` names
+- A Messages client can offer tools that Anthropic runs: web search, web fetch, code
+  execution, tool search, an advisor, an MCP toolset. With a model that is not served
+  over the Messages API they went out as functions without parameters. The model could
+  call one, and nobody ran the call; Claude over Amazon Bedrock's InvokeModel refused the
+  request.
+- Beside other tools such a tool is now left out, and `x-agentcc-translation-drops` names
   it, for example `web_search_unsupported`, as it does for a Gemini client.
-- It goes out as before when it is the only tool, when `tool_choice` asks for it, or when
-  an earlier turn has called it.
+- **A request that is about such a tool now answers 400 `server_tool_unsupported`**: when
+  it offers nothing else, or `tool_choice` asks for it by name. It got a call that nobody
+  can run, and without the tool a model would answer from memory in a text that looks
+  like search results. Chat completions answers the same.
+- Nothing changes when an earlier turn has called the tool and the client has answered
+  it: then the client runs it.
 
-**Who notices:** Messages clients that offer such a tool to a model of another provider.
-**What to do:** offer a search function of your own, or use a Claude model for it.
+**Who notices:** Messages clients with a model of another provider that offer such a tool,
+for example a coding client that searches the web: the search fails and says why.
+**What to do:** use a Claude model over the Messages API for it, or offer the model a
+function of your own.
 
 ### Tokens from a provider's prompt cache are counted and told
 

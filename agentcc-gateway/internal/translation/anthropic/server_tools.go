@@ -3,60 +3,84 @@ package anthropic
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/servertools"
 )
 
-// clientTools are the tools of r that go out as functions, and a drop for each one left
-// out because Anthropic runs it itself: another provider's model would call it, and
-// nobody would run the call. As in the translation from Gemini, the answer names it.
+// LeaveOutServerTools takes the tools that Anthropic runs itself out of req, which is the
+// translation of body for another API, and names them, as the translation from Gemini
+// does. The translation makes functions of the client of them: a model would call one,
+// and nobody would run the call.
 //
-// Such a tool stays, as a function like the others, where the request makes no sense
-// without it: it is the only one, tool_choice asks for it, or an earlier turn called it.
+// Where the request is about such a tool, because it has no other or its tool_choice asks
+// for it, an answer without the tool would only look like one, so it is refused. One that
+// an earlier turn has called stays: then the client runs it.
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference
-func (r *MessagesRequest) clientTools() ([]AnthropicTool, []string) {
-	var drops []string
-	tools := slices.DeleteFunc(slices.Clone(r.Tools), func(t AnthropicTool) bool {
-		drop := serverToolDrop(t.Type)
-		if drop == "" || r.names(t.Name) {
-			return false
+func LeaveOutServerTools(body []byte, req *models.ChatCompletionRequest) (drops []string, refusal *models.APIError) {
+	if !bytes.Contains(body, []byte(`"tools"`)) {
+		return nil, nil
+	}
+	var asked struct {
+		Tools []struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		} `json:"tools"`
+		ToolChoice struct {
+			Name string `json:"name"`
+		} `json:"tool_choice"`
+	}
+	if json.Unmarshal(body, &asked) != nil || len(asked.Tools) != len(req.Tools) {
+		return nil, nil
+	}
+	var kept []models.Tool
+	var wanted string
+	for i, tool := range asked.Tools {
+		run := runByAnthropic(tool.Type)
+		if run == "" || calledBefore(req, tool.Name) {
+			kept = append(kept, req.Tools[i])
+			continue
 		}
-		if !slices.Contains(drops, drop) {
+		if wanted == "" || tool.Name == asked.ToolChoice.Name {
+			wanted = run
+		}
+		if drop := run + "_unsupported"; !slices.Contains(drops, drop) {
 			drops = append(drops, drop)
 		}
-		return true
-	})
-	if len(tools) == 0 {
-		return r.Tools, nil
+		if tool.Name != "" && tool.Name == asked.ToolChoice.Name {
+			kept = nil
+			break
+		}
 	}
-	return tools, drops
+	if len(drops) == 0 {
+		return nil, nil
+	}
+	if len(kept) == 0 {
+		return nil, models.ErrBadRequest("server_tool_unsupported", fmt.Sprintf(
+			"The tool %s runs at Anthropic, and the model %q is not served over the Anthropic Messages API here, so nobody would run it. "+
+				"Only a Claude model that is served over that API can use it. Choose one, or offer the model a function of your own.", wanted, req.Model))
+	}
+	req.Tools = kept
+	return drops, nil
 }
 
-// serverToolDrop names a tool that Anthropic runs, "" for any other. A drop becomes an
-// HTTP header, so it never repeats the request's own text.
-func serverToolDrop(typ string) string {
+// runByAnthropic is the family of a tool that Anthropic runs, "" for any other. It goes
+// into a header, so it never repeats the request's own text.
+func runByAnthropic(typ string) string {
 	if tool, _, ok := servertools.ParseTool(typ); ok {
-		return string(tool) + "_unsupported"
+		return string(tool)
 	}
 	if typ == "mcp_toolset" || strings.HasPrefix(typ, "tool_search_tool_") || strings.HasPrefix(typ, "advisor_") {
-		return "server_tool_unsupported"
+		return "server_tool"
 	}
 	return ""
 }
 
-// names reports whether tool_choice or a call in an earlier turn names this tool.
-func (r *MessagesRequest) names(tool string) bool {
-	var choice struct {
-		Name string `json:"name"`
-	}
-	if json.Unmarshal(r.ToolChoice, &choice) == nil && choice.Name == tool {
-		return true
-	}
-	return slices.ContainsFunc(r.Messages, func(m AnthropicMsg) bool {
-		var blocks []ContentBlock
-		return bytes.Contains(m.Content, []byte(`"tool_use"`)) && json.Unmarshal(m.Content, &blocks) == nil &&
-			slices.ContainsFunc(blocks, func(b ContentBlock) bool { return b.Type == "tool_use" && b.Name == tool })
+func calledBefore(req *models.ChatCompletionRequest, tool string) bool {
+	return slices.ContainsFunc(req.Messages, func(m models.Message) bool {
+		return slices.ContainsFunc(m.ToolCalls, func(call models.ToolCall) bool { return call.Function.Name == tool })
 	})
 }
