@@ -1,4 +1,4 @@
-import { useSafeAuthContext } from "src/auth/hooks";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 
 /** Whether the person may open Settings > Billing: owners and admins. */
 export function useCanManageBilling() {

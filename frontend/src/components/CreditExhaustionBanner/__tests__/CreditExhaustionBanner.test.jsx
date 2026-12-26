@@ -3,7 +3,9 @@ import { render, screen } from "src/utils/test-utils";
 import { CreditExhaustionBanner } from "../CreditExhaustionBanner";
 
 const auth = vi.hoisted(() => ({ user: null }));
-vi.mock("src/auth/hooks", () => ({ useSafeAuthContext: () => auth }));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => auth,
+}));
 vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => ({ isCloud: true }),
 }));
