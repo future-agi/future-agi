@@ -1421,9 +1421,10 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
   missing in it. The two calls are one attempt in the log, with one hold and one charge.
 - For an hour (5 minutes after a 500) the same schema is then not tried again with that
   model for your organization.
-- **One request can fail that did not before:** when a provider needs more time to prepare
-  a new schema than the request has, the answer is the usual 504. The next requests to
-  this model go out as before for an hour, whatever their schema is. Amazon says that a new schema can take up to
+- **A request can fail that did not before:** when a provider needs more time to prepare
+  a new schema than the request has, the answer is the usual 504, also for the others
+  that are under way then. After that all requests to this model go out as before for an
+  hour, whatever their schema is. Amazon says that a new schema can take up to
   90 seconds on Bedrock; the usual limit is 60 seconds. Raise the model's timeout there.
 - The schema of a Messages client, and `responseJsonSchema` of a Gemini client, are left
   out and named at once where the provider's pages say that they are not taken: for a
