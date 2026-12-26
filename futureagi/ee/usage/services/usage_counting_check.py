@@ -79,7 +79,7 @@ def _look_at_the_stream(job: str) -> int:
     if not oldest:
         return 0
     now, _ = client.time()
-    waiting = max(0, now - min(int(i.partition("-")[0]) for i in oldest) // 1000)
+    waiting: int = max(0, now - min(int(i.partition("-")[0]) for i in oldest) // 1000)
     if waiting > WAIT_ALERT_S:
         _alarm(
             "usage_counting_behind",
