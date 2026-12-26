@@ -23097,7 +23097,9 @@ export const ExperimentPreviewApiOutputType = {
 
 export type ExperimentPreviewApiOutput = { [key: string]: unknown };
 
-export type ExperimentPreviewApiMessagesItem = { [key: string]: string };
+export type ExperimentPreviewApiMessagesItem = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface ExperimentPreviewApi {
   dataset_id: string;

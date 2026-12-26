@@ -239,8 +239,12 @@ class ExperimentPreviewSerializer(serializers.Serializer):
     output_type = serializers.ChoiceField(
         choices=DataTypeChoices.get_choices(), default=DataTypeChoices.TEXT.value
     )
+    # A message's content can be a string or a list of content parts.
     messages = serializers.ListField(
-        child=serializers.DictField(), required=False, allow_null=True, default=None
+        child=serializers.DictField(child=JsonValueField(allow_null=True)),
+        required=False,
+        allow_null=True,
+        default=None,
     )
 
     def validate_evaluator(self, value):
