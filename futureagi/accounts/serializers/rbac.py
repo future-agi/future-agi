@@ -33,6 +33,29 @@ class WorkspaceAccessInputSerializer(_StrictSerializer):
         return str(value)
 
 
+def _workspace_access_entries(value):
+    """The workspaces of an invite as it stores them, each with its level."""
+    sanitized = []
+    for entry in value:
+        if "workspace_id" not in entry:
+            raise serializers.ValidationError(
+                "Each workspace_access entry must include 'workspace_id'."
+            )
+        ws_level = entry.get("level", Level.WORKSPACE_VIEWER)
+        if ws_level not in dict(Level.WORKSPACE_CHOICES):
+            raise serializers.ValidationError(
+                f"Invalid workspace level: {ws_level}. "
+                f"Valid: {[c[0] for c in Level.WORKSPACE_CHOICES]}"
+            )
+        sanitized.append(
+            {
+                "workspace_id": entry["workspace_id"],
+                "level": ws_level,
+            }
+        )
+    return sanitized
+
+
 class InviteCreateSerializer(serializers.Serializer):
     """
     POST /accounts/organization/invite/
@@ -56,25 +79,7 @@ class InviteCreateSerializer(serializers.Serializer):
     )
 
     def validate_workspace_access(self, value):
-        sanitized = []
-        for entry in value:
-            if "workspace_id" not in entry:
-                raise serializers.ValidationError(
-                    "Each workspace_access entry must include 'workspace_id'."
-                )
-            ws_level = entry.get("level", Level.WORKSPACE_VIEWER)
-            if ws_level not in dict(Level.WORKSPACE_CHOICES):
-                raise serializers.ValidationError(
-                    f"Invalid workspace level: {ws_level}. "
-                    f"Valid: {[c[0] for c in Level.WORKSPACE_CHOICES]}"
-                )
-            sanitized.append(
-                {
-                    "workspace_id": entry["workspace_id"],
-                    "level": ws_level,
-                }
-            )
-        return sanitized
+        return _workspace_access_entries(value)
 
 
 class InviteLinkSerializer(serializers.Serializer):
@@ -114,6 +119,28 @@ class InviteResendSerializer(serializers.Serializer):
         allow_null=True,
         default=None,
     )
+    workspace_access = WorkspaceAccessInputSerializer(
+        many=True,
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "The workspaces and roles the invite offers from now on, in place of "
+            'the earlier ones: a list of {"workspace_id": "<uuid>", "level": '
+            "<int>}. Without it they stay as they are."
+        ),
+    )
+    send_email = serializers.BooleanField(
+        required=False,
+        default=True,
+        help_text=(
+            "False sends no email. Where the members list shows invite links, it "
+            "then shows a new one and the earlier link stops working."
+        ),
+    )
+
+    def validate_workspace_access(self, value):
+        return None if value is None else _workspace_access_entries(value)
 
 
 class InviteCancelSerializer(serializers.Serializer):

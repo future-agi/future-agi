@@ -10,6 +10,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import AllActionForm from "../AllActionForm";
+// The backend test of the real address sends these bodies (test_renew_invitation.py).
+import renewBodies from "../../../../../../../futureagi/accounts/tests/fixtures/renew_invitation_bodies.json";
 
 // Keep react-hook-form real: these cases exercise reset, workspace edits and
 // handleSubmit. Only presentation, deployment, data loading and HTTP are mocked.
@@ -34,9 +36,9 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => fixture.queryClient,
-  useMutation: ({ mutationFn }) => ({
+  useMutation: ({ mutationFn, onError }) => ({
     mutate: (data) => {
-      void mutationFn(data);
+      mutationFn(data).catch((error) => onError?.(error));
     },
     isPending: false,
   }),
@@ -263,6 +265,47 @@ describe("Invitation resend workspace grants", () => {
       else expect(payload).not.toHaveProperty("send_email");
     },
   );
+
+  it.each([
+    ["unchanged", () => {}],
+    [
+      "another workspace role",
+      () =>
+        fireEvent.change(screen.getByLabelText("Workspace B role"), {
+          target: { value: "3" },
+        }),
+    ],
+    ["one workspace less", () => selectWorkspaces([B])],
+  ])(
+    "sends the body that the server is tested with: %s",
+    async (name, change) => {
+      fixture.isOSS = true;
+      mount();
+      change();
+      expect(await submittedPayload()).toEqual(renewBodies[name]);
+    },
+  );
+
+  it.each([
+    [
+      { result: "You can only resend invites for workspaces you manage." },
+      "You can only resend invites for workspaces you manage.",
+    ],
+    [
+      { result: "send_email: Unknown field.", attr: "send_email" },
+      "The server did not accept this change of the invitation. Reload the page and try again.",
+    ],
+    [{}, "Failed to resend invite"],
+  ])("tells a refusal in a sentence: %o", async (error, words) => {
+    fixture.post.mockRejectedValueOnce(error);
+    mount();
+    await submittedPayload();
+    await waitFor(() =>
+      expect(fixture.snackbar).toHaveBeenCalledWith(words, {
+        variant: "error",
+      }),
+    );
+  });
 
   it("initializes individual roles and changes only the edited workspace", async () => {
     mount();

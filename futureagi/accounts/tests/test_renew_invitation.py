@@ -1,0 +1,493 @@
+"""Renewing an invitation from the members page of an own (self-hosted) server.
+
+The bodies are the ones the page sends. ``invitation-resend-grants.test.jsx`` in
+the frontend compares what the form sends with the same file, so the page and
+this address cannot drift apart unnoticed.
+"""
+
+import json
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+import pytest
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APIClient
+
+from accounts.models.audit_log import AuditLog
+from accounts.models.organization import Organization
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.invite_identity import resolve_invite_account
+from conftest import WorkspaceAwareAPIClient
+from tfc.constants.levels import Level
+
+pytestmark = [pytest.mark.django_db, pytest.mark.integration, pytest.mark.api]
+
+INVITE_URL = "/accounts/organization/invite/"
+RESEND_URL = "/accounts/organization/invite/resend/"
+MEMBERS_URL = "/accounts/organization/members/"
+BODIES = Path(__file__).parent / "fixtures" / "renew_invitation_bodies.json"
+PAGE_INVITE = "00000000-0000-4000-8000-000000000001"
+PAGE_WORKSPACE_A = "00000000-0000-4000-8000-00000000000a"
+PAGE_WORKSPACE_B = "00000000-0000-4000-8000-00000000000b"
+EMAIL = "invited@renew.example.com"
+PASSWORD = "Renewed-pass-2026!"
+RENEWED = (
+    "Invitation renewed. No email was sent: copy the new link from the members "
+    "list, if it shows one."
+)
+
+
+@pytest.fixture
+def sent():
+    """The addresses the server mailed."""
+    addresses = []
+    with patch(
+        "accounts.utils.email_helper",
+        side_effect=lambda _subject, _template, _context, to: addresses.extend(to),
+    ):
+        yield addresses
+
+
+@pytest.fixture
+def own_server():
+    with patch("tfc.ee_gating.is_oss", return_value=True):
+        yield
+
+
+@pytest.fixture
+def workspace_b(organization, user):
+    return Workspace.objects.create(
+        name="Renew B", organization=organization, is_active=True, created_by=user
+    )
+
+
+@pytest.fixture
+def invite(auth_client, organization, workspace, workspace_b, sent, commit_callbacks):
+    """An invitation as the page makes it: A as Workspace Admin, B as Viewer."""
+    with commit_callbacks():
+        answer = auth_client.post(
+            INVITE_URL,
+            {
+                "emails": [EMAIL],
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.id),
+                        "level": Level.WORKSPACE_ADMIN,
+                    },
+                    {
+                        "workspace_id": str(workspace_b.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    },
+                ],
+            },
+            format="json",
+        )
+    assert answer.status_code == status.HTTP_200_OK, answer.json()
+    sent.clear()
+    return OrganizationInvite.objects.get(target_email=EMAIL)
+
+
+@pytest.fixture
+def commit_callbacks(django_capture_on_commit_callbacks):
+    return lambda: django_capture_on_commit_callbacks(execute=True)
+
+
+def _page_body(name, invite, workspace, workspace_b):
+    text = json.dumps(json.loads(BODIES.read_text())[name])
+    for placeholder, real in (
+        (PAGE_INVITE, invite.id),
+        (PAGE_WORKSPACE_A, workspace.id),
+        (PAGE_WORKSPACE_B, workspace_b.id),
+    ):
+        text = text.replace(placeholder, str(real))
+    return json.loads(text)
+
+
+def _listed_link(client):
+    rows = client.get(MEMBERS_URL).json()["result"]["results"]
+    return next(row["invite_link"] for row in rows if row["email"] == EMAIL)
+
+
+def _open(link):
+    return APIClient().get(_accept_url(link))
+
+
+def _accept_url(link):
+    uid, token = urlsplit(link).path.rstrip("/").rsplit("/", 2)[1:]
+    return f"/accounts/accept-invitation/{uid}/{token}/"
+
+
+def _client(organization, workspace, email, role, level, workspace_level=None):
+    person = User.objects.create_user(
+        email=email,
+        password=PASSWORD,
+        name=role,
+        organization=organization,
+        organization_role=role,
+        is_active=True,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=person,
+        organization=organization,
+        defaults={"role": role, "level": level, "is_active": True},
+    )
+    if workspace_level is not None:
+        WorkspaceMembership.no_workspace_objects.create(
+            user=person,
+            workspace=workspace,
+            role=Level.to_ws_role(workspace_level),
+            level=workspace_level,
+            organization_membership=membership,
+            is_active=True,
+        )
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=person)
+    client.set_workspace(workspace)
+    return client
+
+
+@pytest.mark.usefixtures("own_server")
+@pytest.mark.parametrize(
+    ("name", "a_level", "b_level"),
+    [
+        ("unchanged", Level.WORKSPACE_ADMIN, Level.WORKSPACE_VIEWER),
+        ("another workspace role", Level.WORKSPACE_ADMIN, Level.WORKSPACE_MEMBER),
+        ("one workspace less", None, Level.WORKSPACE_VIEWER),
+    ],
+)
+def test_the_page_renews_an_invitation(
+    auth_client,
+    workspace,
+    workspace_b,
+    invite,
+    sent,
+    commit_callbacks,
+    name,
+    a_level,
+    b_level,
+):
+    old_link = _listed_link(auth_client)
+    assert _open(old_link).status_code == status.HTTP_200_OK
+    invited_at = invite.created_at
+
+    with commit_callbacks():
+        answer = auth_client.post(
+            RESEND_URL,
+            _page_body(name, invite, workspace, workspace_b),
+            format="json",
+        )
+
+    assert answer.status_code == status.HTTP_200_OK, answer.json()
+    assert answer.json()["result"]["message"] == RENEWED
+    assert sent == []
+    invite.refresh_from_db()
+    assert invite.created_at > invited_at
+    refused = _open(old_link)
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST
+    assert refused.json()["result"] == "Invitation link is invalid or has expired."
+
+    new_link = _listed_link(auth_client)
+    accepted = APIClient().post(
+        _accept_url(new_link),
+        {"new_password": PASSWORD, "repeat_password": PASSWORD},
+        format="json",
+    )
+    assert accepted.status_code == status.HTTP_200_OK, accepted.json()
+    seats = dict(
+        WorkspaceMembership._base_manager.filter(
+            user__email=EMAIL, is_active=True, deleted=False
+        ).values_list("workspace_id", "level")
+    )
+    expected = {workspace.id: a_level, workspace_b.id: b_level}
+    assert seats == {ws: level for ws, level in expected.items() if level is not None}
+
+
+@pytest.mark.usefixtures("own_server")
+@pytest.mark.parametrize("more", [{}, {"workspace_access": None}])
+def test_neither_field_works_as_before(
+    auth_client, invite, sent, commit_callbacks, more
+):
+    link = _listed_link(auth_client)
+    offered = invite.workspace_access
+
+    with commit_callbacks():
+        answer = auth_client.post(
+            RESEND_URL,
+            {"invite_id": str(invite.id), "org_level": Level.VIEWER, **more},
+            format="json",
+        )
+
+    assert answer.status_code == status.HTTP_200_OK, answer.json()
+    assert answer.json()["result"]["message"] == "Invite resent successfully."
+    assert sent == [EMAIL]
+    invite.refresh_from_db()
+    assert invite.workspace_access == offered
+    assert _open(link).status_code == status.HTTP_200_OK
+
+
+def test_other_workspaces_go_out_with_the_email(
+    auth_client, organization, workspace_b, invite, sent, commit_callbacks
+):
+    with (
+        patch("tfc.ee_gating.is_oss", return_value=False),
+        commit_callbacks(),
+    ):
+        answer = auth_client.post(
+            RESEND_URL,
+            {
+                "invite_id": str(invite.id),
+                "workspace_access": [{"workspace_id": str(workspace_b.id)}],
+            },
+            format="json",
+        )
+
+    assert answer.status_code == status.HTTP_200_OK, answer.json()
+    assert answer.json()["result"]["message"] == "Invite resent successfully."
+    assert sent == [EMAIL]
+    invite.refresh_from_db()
+    offered = [{"workspace_id": str(workspace_b.id), "level": Level.WORKSPACE_VIEWER}]
+    assert invite.workspace_access == offered
+    entry = AuditLog.objects.get(organization=organization, action="invite.resent")
+    assert entry.changes == {"workspace_access": offered}
+
+
+@pytest.mark.usefixtures("own_server")
+def test_nobody_offers_more_than_with_a_first_invitation(
+    organization, workspace, workspace_b, user, auth_client, sent, commit_callbacks
+):
+    """The same four offers, as a first invitation and as a renewal, get the same
+    answer, and a refused renewal changes nothing."""
+    elsewhere = Workspace.objects.create(
+        name="Theirs",
+        organization=Organization.objects.create(name="Another company"),
+        is_active=True,
+        created_by=user,
+    )
+    admin = _client(
+        organization, workspace, "admin@renew.example.com", "Admin", Level.ADMIN
+    )
+    ws_admin = _client(
+        organization,
+        workspace,
+        "wsadmin@renew.example.com",
+        "Member",
+        Level.MEMBER,
+        Level.WORKSPACE_ADMIN,
+    )
+    member = Level.WORKSPACE_MEMBER
+    pending = OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=EMAIL,
+        level=Level.VIEWER,
+        workspace_access=[{"workspace_id": str(workspace.id), "level": member}],
+        invited_by=user,
+        status=InviteStatus.PENDING,
+    )
+    before = (pending.level, pending.workspace_access, pending.created_at)
+    offers = [
+        (admin, elsewhere, member, 400, "Workspace not found in organization."),
+        (ws_admin, elsewhere, member, 400, "Workspace not found in organization."),
+        (
+            ws_admin,
+            workspace_b,
+            member,
+            403,
+            "You do not have workspace admin access to one or more specified "
+            "workspaces.",
+        ),
+        (
+            ws_admin,
+            workspace,
+            Level.WORKSPACE_ADMIN,
+            403,
+            "You cannot assign a workspace role at or above your own level.",
+        ),
+    ]
+    for client, offered, level, code, words in offers:
+        access = [{"workspace_id": str(offered.id), "level": level}]
+        renewed = client.post(
+            RESEND_URL,
+            {
+                "invite_id": str(pending.id),
+                "workspace_access": access,
+                "send_email": False,
+            },
+            format="json",
+        )
+        invited = client.post(
+            INVITE_URL,
+            {
+                "emails": ["first@renew.example.com"],
+                "org_level": Level.VIEWER,
+                "workspace_access": access,
+            },
+            format="json",
+        )
+        assert (renewed.status_code, renewed.json()["result"]) == (code, words)
+        assert (invited.status_code, invited.json()["result"]) == (code, words)
+        # The page shows such a sentence, and its own words where a field is named.
+        assert "attr" not in renewed.json()
+    pending.refresh_from_db()
+    assert (pending.level, pending.workspace_access, pending.created_at) == before
+    assert sent == []
+
+
+@pytest.mark.usefixtures("own_server")
+def test_an_admin_does_not_change_an_offer_at_their_own_level(
+    organization, workspace, workspace_b, user, sent
+):
+    admin = _client(
+        organization, workspace, "admin@renew.example.com", "Admin", Level.ADMIN
+    )
+    pending = OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=EMAIL,
+        level=Level.ADMIN,
+        workspace_access=[],
+        invited_by=user,
+        status=InviteStatus.PENDING,
+    )
+    access = [{"workspace_id": str(workspace_b.id), "level": Level.WORKSPACE_MEMBER}]
+    for more, code in (({}, 200), ({"workspace_access": access}, 403)):
+        for org_level in ({}, {"org_level": Level.VIEWER}):
+            answer = admin.post(
+                RESEND_URL,
+                {
+                    "invite_id": str(pending.id),
+                    "send_email": False,
+                    **org_level,
+                    **more,
+                },
+                format="json",
+            )
+            # A lower level is another offer, too.
+            assert answer.status_code == (403 if org_level else code), answer.json()
+    pending.refresh_from_db()
+    assert (pending.level, pending.workspace_access) == (Level.ADMIN, [])
+
+
+@pytest.mark.usefixtures("own_server")
+def test_a_person_with_an_account_keeps_their_password(
+    auth_client, organization, workspace, sent, commit_callbacks
+):
+    """Somebody who works in another organization of this server signs in as
+    before, and no link to a new password is made for them."""
+    person = User.objects.create_user(
+        email=EMAIL,
+        password=PASSWORD,
+        name="Has an account",
+        organization=Organization.objects.create(name="Their company"),
+        is_active=True,
+    )
+    with commit_callbacks():
+        auth_client.post(
+            INVITE_URL,
+            {
+                "emails": [EMAIL],
+                "org_level": Level.VIEWER,
+                "workspace_access": [{"workspace_id": str(workspace.id)}],
+            },
+            format="json",
+        )
+    sent.clear()
+    pending = OrganizationInvite.objects.get(
+        organization=organization, target_email=EMAIL
+    )
+
+    with commit_callbacks():
+        answer = auth_client.post(
+            RESEND_URL,
+            {"invite_id": str(pending.id), "send_email": False},
+            format="json",
+        )
+
+    assert answer.status_code == status.HTTP_200_OK, answer.json()
+    assert answer.json()["result"]["message"] == RENEWED
+    assert sent == []
+    person.refresh_from_db()
+    assert person.check_password(PASSWORD)
+
+
+@pytest.mark.usefixtures("own_server")
+def test_an_account_that_was_in_use_is_refused_and_keeps_its_password(
+    auth_client, organization, user, sent
+):
+    person = User.objects.create_user(
+        email=EMAIL,
+        password=PASSWORD,
+        name="Was here",
+        organization=organization,
+        is_active=False,
+    )
+    User.objects.filter(pk=person.pk).update(activated_at=timezone.now())
+    pending = OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=EMAIL,
+        level=Level.VIEWER,
+        workspace_access=[],
+        invited_by=user,
+        status=InviteStatus.PENDING,
+    )
+
+    answer = auth_client.post(
+        RESEND_URL,
+        {"invite_id": str(pending.id), "send_email": False},
+        format="json",
+    )
+
+    assert answer.status_code == status.HTTP_400_BAD_REQUEST
+    assert answer.json()["result"] == "This email address cannot be invited."
+    person.refresh_from_db()
+    assert person.check_password(PASSWORD)
+
+
+@pytest.mark.usefixtures("own_server")
+def test_an_offer_that_changed_in_the_meantime_is_checked_again(
+    organization, workspace, workspace_b, user, sent
+):
+    admin = _client(
+        organization, workspace, "admin@renew.example.com", "Admin", Level.ADMIN
+    )
+    pending = OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=EMAIL,
+        level=Level.VIEWER,
+        workspace_access=[],
+        invited_by=user,
+        status=InviteStatus.PENDING,
+    )
+
+    def owner_is_faster(address):
+        OrganizationInvite.objects.filter(pk=pending.pk).update(level=Level.OWNER)
+        return resolve_invite_account(address)
+
+    with patch(
+        "accounts.views.rbac_views.resolve_invite_account", side_effect=owner_is_faster
+    ):
+        answer = admin.post(
+            RESEND_URL,
+            {
+                "invite_id": str(pending.id),
+                "workspace_access": [{"workspace_id": str(workspace_b.id)}],
+                "send_email": False,
+            },
+            format="json",
+        )
+
+    assert answer.status_code == status.HTTP_403_FORBIDDEN, answer.json()
+    pending.refresh_from_db()
+    assert pending.workspace_access == []
+
+
+def test_a_wrong_field_is_named_apart_from_the_words(auth_client, invite):
+    answer = auth_client.post(
+        RESEND_URL, {"invite_id": str(invite.id), "colour": "red"}, format="json"
+    )
+    assert answer.status_code == status.HTTP_400_BAD_REQUEST
+    assert answer.json()["attr"] == "colour"

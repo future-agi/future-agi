@@ -555,7 +555,11 @@ const AllActionForm = ({
         handleOnClose();
       },
       onError: (error) => {
-        enqueueSnackbar(error?.result || "Failed to resend invite", {
+        // With `attr` the server's words are the name of a request field.
+        const message = error?.attr
+          ? "The server did not accept this change of the invitation. Reload the page and try again."
+          : error?.result;
+        enqueueSnackbar(message || "Failed to resend invite", {
           variant: "error",
         });
       },

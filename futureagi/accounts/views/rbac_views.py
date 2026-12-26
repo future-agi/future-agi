@@ -238,6 +238,36 @@ def _actor_manages_invite_workspaces(actor, invite):
     return True
 
 
+def _workspace_access_refusal(request, organization, actor_level, workspace_access):
+    """The answer that refuses the workspaces and levels of an invite, or None
+    when this person may offer them."""
+    gm = GeneralMethods()
+    for ws_entry in workspace_access:
+        ws_id = ws_entry.get("workspace_id")
+        if bound_key_names_other_workspace(request, ws_id):
+            return gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
+        # Verify workspace belongs to org
+        if not Workspace.objects.filter(id=ws_id, organization=organization).exists():
+            return gm.bad_request(get_error_message("WS_NOT_IN_ORG"))
+
+    # R1: WS Admins can only invite to workspaces they manage, and only
+    # at levels strictly below Workspace Admin.
+    if actor_level < Level.ADMIN:
+        for ws_entry in workspace_access:
+            ws_id = ws_entry.get("workspace_id")
+            actor_ws_level = get_effective_workspace_level(request.user, ws_id)
+            if actor_ws_level is None or actor_ws_level < Level.WORKSPACE_ADMIN:
+                return gm.forbidden_response(
+                    get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
+                )
+            requested_ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
+            if requested_ws_level >= Level.WORKSPACE_ADMIN:
+                return gm.forbidden_response(
+                    get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                )
+    return None
+
+
 # =====================================================================
 # Invite endpoints
 # =====================================================================
@@ -449,32 +479,11 @@ class InviteCreateAPIView(APIView):
 
         workspace_access = data.get("workspace_access", [])
 
-        # Validate workspace access levels
-        for ws_entry in workspace_access:
-            ws_id = ws_entry.get("workspace_id")
-            if bound_key_names_other_workspace(request, ws_id):
-                return gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
-            # Verify workspace belongs to org
-            if not Workspace.objects.filter(
-                id=ws_id, organization=organization
-            ).exists():
-                return gm.bad_request(get_error_message("WS_NOT_IN_ORG"))
-
-        # R1: WS Admins can only invite to workspaces they manage, and only
-        # at levels strictly below Workspace Admin.
-        if actor_level < Level.ADMIN and workspace_access:
-            for ws_entry in workspace_access:
-                ws_id = ws_entry.get("workspace_id")
-                actor_ws_level = get_effective_workspace_level(user, ws_id)
-                if actor_ws_level is None or actor_ws_level < Level.WORKSPACE_ADMIN:
-                    return gm.forbidden_response(
-                        get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
-                    )
-                requested_ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
-                if requested_ws_level >= Level.WORKSPACE_ADMIN:
-                    return gm.forbidden_response(
-                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
-                    )
+        refusal = _workspace_access_refusal(
+            request, organization, actor_level, workspace_access
+        )
+        if refusal is not None:
+            return refusal
 
         targets: dict[str, tuple[str, User | None]] = {}
         outcomes = {}
@@ -1015,7 +1024,8 @@ def invite_account_from_another_org(
 class InviteResendAPIView(APIView):
     """
     POST /accounts/organization/invite/resend/
-    Resets expiration and resends the invite email.
+    Resets expiration and resends the invite email. With ``send_email`` false
+    no email goes out, and an invite link the members list shows is replaced.
     """
 
     permission_classes = [
@@ -1056,15 +1066,44 @@ class InviteResendAPIView(APIView):
         # Before any write, the expiry included: the level the invite will
         # offer, and its workspaces, must be ones this actor may offer.
         new_org_level = request.validated_data.get("org_level")
-        try:
-            check_pending_invite_grant(
-                request.user,
+        new_access = request.validated_data.get("workspace_access")
+        send_email = request.validated_data.get("send_email", True)
+        if new_access is not None:
+            refusal = _workspace_access_refusal(
+                request,
                 organization,
-                operation=INVITE_RESEND,
-                org_level=invite.level if new_org_level is None else new_org_level,
-                workspace_levels=invite_workspace_levels(invite),
-                existing_invite=invite,
+                actor_membership.level_or_legacy if actor_membership else 0,
+                new_access,
             )
+            if refusal is not None:
+                return refusal
+
+        def check_grant(offered):
+            # Other workspaces are a new offer over the earlier one, so the rule
+            # for inviting the same person once more holds as well.
+            for operation in (
+                (INVITE_RESEND,)
+                if new_access is None
+                else (INVITE_RESEND, INVITE_OVERWRITE)
+            ):
+                check_pending_invite_grant(
+                    request.user,
+                    organization,
+                    operation=operation,
+                    org_level=offered.level if new_org_level is None else new_org_level,
+                    workspace_levels=(
+                        invite_workspace_levels(offered)
+                        if new_access is None
+                        else {
+                            entry["workspace_id"]: entry["level"]
+                            for entry in new_access
+                        }
+                    ),
+                    existing_invite=offered,
+                )
+
+        try:
+            check_grant(invite)
         except InviteGrantRefused as exc:
             return gm.forbidden_response(exc.message)
 
@@ -1078,6 +1117,14 @@ class InviteResendAPIView(APIView):
                 return gm.forbidden_response(
                     get_error_message("INVITE_LEVEL_SET_FORBIDDEN")
                 )
+
+        resent = "Invite resent successfully."
+        if not send_email:
+            # The same words whatever the account is: they tell nothing about it.
+            resent = (
+                "Invitation renewed. No email was sent: copy the new link from the "
+                "members list, if it shows one."
+            )
 
         try:
             # An offer bound to one account is never resent to another.
@@ -1118,30 +1165,52 @@ class InviteResendAPIView(APIView):
                 ):
                     OrganizationInvite.cancel_pending_for(recipient, organization)
                     if below_admin:
-                        return gm.success_response(
-                            {"message": "Invite resent successfully."}
-                        )
+                        return gm.success_response({"message": resent})
                     return gm.forbidden_response(
                         get_error_message("INVITE_MEMBERSHIP_REMOVED")
                     )
+                if new_access is not None:
+                    # The offer may have changed since the check above.
+                    check_grant(invite)
                 if new_org_level is not None:
                     invite.level = new_org_level
                     invite.save(update_fields=["level"])
+                if new_access is not None:
+                    invite.workspace_access = new_access
+                    invite.save(update_fields=["workspace_access"])
                 invite.refresh_expiration()
-                send_invite_email(
-                    invite.target_email, organization, request.user, offer=invite
+                message = send_invite_email(
+                    invite.target_email,
+                    organization,
+                    request.user,
+                    offer=invite,
+                    prepare_only=not send_email,
                 )
+                if (
+                    not send_email
+                    and recipient is not None
+                    and message is not None
+                    and message.link
+                ):
+                    # The members list shows this link, and only for an account
+                    # that has never been in use. A new random value in place of
+                    # its password ends the links made before.
+                    recipient.set_unusable_password()
+                    recipient.save(update_fields=["password"])
         except InviteAddressRefused as exc:
             return gm.bad_request(exc)
+        except InviteGrantRefused as exc:
+            return gm.forbidden_response(exc.message)
 
         log_audit(
             organization=organization,
             action="invite.resent",
             scope="organization",
             target_id=invite.id,
+            changes=None if new_access is None else {"workspace_access": new_access},
         )
 
-        return gm.success_response({"message": "Invite resent successfully."})
+        return gm.success_response({"message": resent})
 
 
 class InviteCancelAPIView(APIView):
