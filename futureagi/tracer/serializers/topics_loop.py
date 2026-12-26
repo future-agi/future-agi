@@ -71,6 +71,8 @@ class TopicLoopEpochSerializer(serializers.Serializer):
     state = serializers.ChoiceField(choices=("running", "won", "no_fix", "ended"))
     # Null until its first measuring run is through.
     fix_run_id = serializers.UUIDField(allow_null=True)
+    # The hand-over it was started from, whose review shows how it stands.
+    import_id = serializers.UUIDField()
 
 
 class TopicLoopTestsSerializer(serializers.Serializer):

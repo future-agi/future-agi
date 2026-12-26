@@ -446,6 +446,13 @@ describe("Close the loop's head", () => {
     expect(where()).toBe(
       "/dashboard/simulate/environments/env-1/improvements/fix-1",
     );
+    // Its page leads back here.
+    expect(readReturnToTopic()).toMatchObject({
+      href: "/topic",
+      name: "Refund status",
+      environmentId: "env-1",
+      waits: false,
+    });
   });
 
   const route = {
@@ -1247,7 +1254,7 @@ describe("Build tests", () => {
         "11 tests to save",
         "a run leaves them out until you save them",
         "Save in environment",
-        "/dashboard/simulate/environments/env-1?tab=scenarios",
+        "/dashboard/simulate/environments/env-1?tab=scenarios&reviewChanges=1",
       ],
       [
         { waiting: 50 },
@@ -1318,7 +1325,32 @@ describe("Build tests", () => {
       expect(where()).toBe(
         "/dashboard/simulate/environments/env-1/improvements/fix-1",
       );
+      // The way back is kept for the Epoch's page too.
+      expect(readReturnToTopic()).toMatchObject({ environmentId: "env-1" });
     });
+
+    it.each([
+      ["running", "Running"],
+      ["ended", "Ended without a result"],
+    ])(
+      "leads to the review of its hand-over before it has a fix run (%s)",
+      async (state, words) => {
+        h.made = {
+          tests: [
+            {
+              ...SENT,
+              added: 47,
+              epoch: { state, fix_run_id: null, import_id: "imp-7" },
+            },
+          ],
+        };
+        const panel = await openTests();
+        click(panel, words);
+        expect(where()).toBe(
+          "/dashboard/simulate/environments/env-1?tab=scenarios&import=imp-7",
+        );
+      },
+    );
 
     it.each([
       ["building", "Environment being built"],
@@ -1353,13 +1385,16 @@ describe("Build tests", () => {
       });
     });
 
-    it("waits for an agent that is still being read", async () => {
+    it.each([
+      ["reading", "Support agent is still being read."],
+      ["checking", "Support agent is still being checked."],
+    ])("waits for an agent's first check (%s)", async (step, words) => {
       environments();
       h.project = { data: { linked_agent: ENV.agent } };
-      h.agent = { data: { id: "ag1", initialCheckStep: "reading" } };
+      h.agent = { data: { id: "ag1", initialCheckStep: step } };
       const panel = await openTests({}, "/topic?action=simulate");
       click(panel, "Build environment");
-      expect(panel).toHaveTextContent("Support agent is still being read.");
+      expect(panel).toHaveTextContent(words);
       expect(h.build).not.toHaveBeenCalled();
     });
 

@@ -613,7 +613,7 @@ export function testsTodo(one) {
   if (totals.to_save > 0)
     return {
       todo: "save",
-      says: "Added, but not saved: a run leaves them out until you save them in the environment.",
+      says: "Added, but not saved: a run leaves them out until you save them in the environment. It validates them first, then you save.",
     };
   if (totals.drafting > 0)
     return {

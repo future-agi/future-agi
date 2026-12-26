@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useState } from "react";
 import PropTypes from "prop-types";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Box,
@@ -22,12 +22,8 @@ import useConnectAgentPath from "src/sections/agent-playground/useConnectAgentPa
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { IMPORT_PARAM } from "src/sections/simulate/environments/evidence/evidence.constants";
 import { handoffTarget } from "src/sections/simulate/environments/evidence/sourcePanel";
-import {
-  CONNECTING_AGENT,
-  saveReturnToTopic,
-} from "src/sections/simulate/environments/workspace/returnToTopic";
+import { CONNECTING_AGENT } from "src/sections/simulate/environments/workspace/returnToTopic";
 import { metric } from "../../exploreModel";
-import { withoutCohort } from "../../live/liveCohort";
 import {
   EPOCH_WORDS,
   SHORT,
@@ -41,6 +37,7 @@ import {
   testsLine,
   testsTodo,
 } from "./loopModel";
+import { useLeadBack } from "./useLeadBack";
 
 // Build tests, as an environment: the topic's sessions that went wrong become
 // tests an agent is run against. They go to an environment of the project's
@@ -66,6 +63,10 @@ const scenariosPath = (id) =>
   paths.dashboard.simulate.environments.workspaceTab(id, "scenarios");
 const reviewPath = (one) =>
   `${scenariosPath(one.environment_id)}&${IMPORT_PARAM}=${one.import_id}`;
+// The environment's own review of what is not saved, with Validate and Save
+// (WorkspaceDraftBar).
+const savePath = (one) =>
+  `${scenariosPath(one.environment_id)}&reviewChanges=1`;
 
 const nameOf = (environment) => environment?.name || environment?.id;
 // The agent picker's own first page, so choosing one reads nothing again.
@@ -187,7 +188,6 @@ export function useEnvironmentChoice({
   onClose,
 }) {
   const navigate = useNavigate();
-  const location = useLocation();
   const queryClient = useQueryClient();
   const { situation } = state;
   const [picked, setPicked] = useState(null);
@@ -205,23 +205,7 @@ export function useEnvironmentChoice({
   const connectPath = useConnectAgentPath();
 
   const kind = unit === "sessions" ? "session" : "trace";
-  // The way back opens the whole topic: a filter that is on lives in this
-  // page alone and is gone once it is left (liveCohort.js).
-  const here = () => {
-    const params = new URLSearchParams(location.search);
-    params.delete("action");
-    params.delete("passes");
-    return `${location.pathname}${withoutCohort(params)}`;
-  };
-  const leadBack = (environmentId, waits) =>
-    saveReturnToTopic({
-      href: here(),
-      name: topic.name,
-      environmentId,
-      waits,
-      filtered: Boolean(filterText),
-      units: units.many,
-    });
+  const leadBack = useLeadBack({ topic, units, filterText });
   const openIn = (path, environmentId, waits = false) => {
     leadBack(environmentId, waits);
     onClose();
@@ -290,13 +274,15 @@ export function useEnvironmentChoice({
     </Suspense>
   );
 
-  const epochPath = (environmentId, fixRunId) =>
+  // Before it has a fix run, the review of its hand-over shows how it stands
+  // and why it ended.
+  const epochPath = (environmentId, { fix_run_id: fixRunId, import_id }) =>
     fixRunId
       ? paths.dashboard.simulate.environments.improvement(
           environmentId,
           fixRunId,
         )
-      : scenariosPath(environmentId);
+      : reviewPath({ environment_id: environmentId, import_id });
   // What Simulate found, or how the Epoch that looks for it stands.
   const result = simulation
     ? [
@@ -306,7 +292,7 @@ export function useEnvironmentChoice({
             <InlineLink
               onClick={() =>
                 openIn(
-                  epochPath(simulation.environment_id, simulation.fix_run_id),
+                  epochPath(simulation.environment_id, simulation),
                   simulation.environment_id,
                 )
               }
@@ -325,10 +311,7 @@ export function useEnvironmentChoice({
       value: (
         <InlineLink
           onClick={() =>
-            openIn(
-              epochPath(one.environment_id, one.epoch.fix_run_id),
-              one.environment_id,
-            )
+            openIn(epochPath(one.environment_id, one.epoch), one.environment_id)
           }
         >
           {EPOCH_WORDS[one.epoch.state]}
@@ -341,7 +324,9 @@ export function useEnvironmentChoice({
     const todos = made.map((one) => ({ one, ...testsTodo(one) }));
     todos.sort((a, b) => TODOS.indexOf(a.todo) - TODOS.indexOf(b.todo));
     const [{ one: first, todo, says }] = todos;
-    const inReview = todo === "review" || todo === "draft";
+    const goesOn =
+      { review: reviewPath, draft: reviewPath, save: savePath }[todo] ??
+      ((one) => scenariosPath(one.environment_id));
     const allThere = Boolean(cases.data?.failing.length) && !ids.length;
     return {
       dialogs,
@@ -402,11 +387,7 @@ export function useEnvironmentChoice({
         todo === "draft"
           ? "Opens them in the environment and says what drafting costs. Nothing starts yet."
           : undefined,
-      onConfirm: () =>
-        openIn(
-          inReview ? reviewPath(first) : scenariosPath(first.environment_id),
-          first.environment_id,
-        ),
+      onConfirm: () => openIn(goesOn(first), first.environment_id),
     };
   }
 
@@ -430,10 +411,11 @@ export function useEnvironmentChoice({
   };
   const buildLabel =
     dialog === "build" && detail.isLoading ? "Opening…" : "Build environment";
-  const checking =
-    dialog === "build" && Boolean(detail.data?.initialCheckStep)
-      ? `${agent.name} is still being read. Build its environment when that is done.`
-      : null;
+  // Its first check: code is read, an address is called.
+  const step = dialog === "build" ? detail.data?.initialCheckStep : null;
+  const checking = step
+    ? `${agent.name} is still being ${step === "reading" ? "read" : "checked"}. Build its environment when that is done.`
+    : null;
   const buildError =
     dialog === "build" && detail.isError
       ? "The agent couldn't be read. Try again."

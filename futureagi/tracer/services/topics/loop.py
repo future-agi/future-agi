@@ -434,9 +434,10 @@ EPOCH_STATES = (EPOCH_RUNNING, EPOCH_WON, EPOCH_NO_FIX, EPOCH_ENDED)
 
 def topic_epoch(import_ids) -> dict | None:
     """The newest Epoch run on the topic's sessions in an environment:
-    ``{state, fix_run_id}``, None when none was started or it was dismissed. It
-    runs from its first measuring run on; ``ended`` is one that stopped before
-    it could tell."""
+    ``{state, fix_run_id, import_id}``, None when none was started or it was
+    dismissed. It runs from its first measuring run on; ``ended`` is one that
+    stopped before it could tell. The review of its hand-over (``import_id``)
+    shows it, and why it ended, also before it has a fix run."""
     from simulate.models.agent_fix import AgentFixIssueJob, AgentFixRun
     from simulate.selectors.agent_fix_issue import job_epoch
 
@@ -466,7 +467,11 @@ def topic_epoch(import_ids) -> dict | None:
             states.READY: EPOCH_WON,
             states.NO_IMPROVEMENT: EPOCH_NO_FIX,
         }.get(run.state, EPOCH_ENDED)
-    return {"state": state, "fix_run_id": str(run.pk) if run is not None else None}
+    return {
+        "state": state,
+        "fix_run_id": str(run.pk) if run is not None else None,
+        "import_id": str(job.evidence_import_id),
+    }
 
 
 def topic_tests(project, ids: list[str]) -> list[dict]:

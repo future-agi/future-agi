@@ -397,6 +397,7 @@ class TestTopicTests:
         assert loop.loop_of(project, refunds.id)["tests"][0]["epoch"] == {
             "state": said,
             "fix_run_id": str(job.fix_run_id),
+            "import_id": str(made.id),
         }
 
 

@@ -34,6 +34,7 @@ import {
   stepNumbers,
   testsState,
 } from "./loopModel";
+import { useLeadBack } from "./useLeadBack";
 import { useLoopSteps } from "./useLoopSteps";
 
 // Close the loop on a live topic page (topic.js:1490-1525): "61% → goal
@@ -80,6 +81,8 @@ export default function LiveCloseLoop({
   const [params, setParams] = useSearchParams();
   const card = useRef(null);
   const filtered = Boolean(window?.filters?.length);
+  const filterText = filterWords(window?.filters, describeFilter);
+  const leadBack = useLeadBack({ topic, units, filterText });
   // The open step, `{step, choice}`: the choice is the one an address asked
   // for in Build tests.
   const [active, setActive] = useState(null);
@@ -248,7 +251,7 @@ export default function LiveCloseLoop({
           environments={environments}
           runnerReady={runnerReady}
           simulation={simulation}
-          filterText={filterWords(window.filters, describeFilter)}
+          filterText={filterText}
         />
       );
     return (
@@ -357,14 +360,15 @@ export default function LiveCloseLoop({
                   fontWeight={600}
                   underline="hover"
                   data-testid="close-loop-fix"
-                  onClick={() =>
+                  onClick={() => {
+                    leadBack(simulation.environment_id);
                     navigate(
                       paths.dashboard.simulate.environments.improvement(
                         simulation.environment_id,
                         simulation.fix_run_id,
                       ),
-                    )
-                  }
+                    );
+                  }}
                   sx={{
                     color: "status.success.fg",
                     verticalAlign: "baseline",

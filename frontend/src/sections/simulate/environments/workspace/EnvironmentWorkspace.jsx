@@ -1557,9 +1557,26 @@ export default function EnvironmentWorkspace() {
           minHeight: 0,
         }}
       >
-        <Suspense fallback={<LoadingScreen />}>
-          <Outlet context={{ env, envState, backed }} />
-        </Suspense>
+        {/* A topic's page leads to the Epoch that tried a fix for it. */}
+        {improvementMatch && (
+          <ReturnToTopicBanner
+            environmentId={env?.id}
+            buildStatus={env?.buildStatus}
+            status={env?.status}
+          />
+        )}
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            flex: 1,
+            minHeight: 0,
+          }}
+        >
+          <Suspense fallback={<LoadingScreen />}>
+            <Outlet context={{ env, envState, backed }} />
+          </Suspense>
+        </Box>
       </Box>
     );
   }
