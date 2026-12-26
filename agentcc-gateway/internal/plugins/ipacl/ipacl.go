@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -140,7 +141,12 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 	}
 
 	// Per-org ACL check (runs even if global ACL is disabled — org can have its own).
+	// Every request of an organization's key comes through here, so this is also
+	// where it waits for the organization's settings.
 	if p.tenantStore != nil && orgID != "" {
+		if !p.tenantStore.SettingsKnown(orgID) {
+			return errSettingsNotLoaded()
+		}
 		orgCfg := p.tenantStore.Get(orgID)
 		if orgCfg != nil && orgCfg.IPACL != nil && orgCfg.IPACL.Enabled {
 			if clientIP == nil {
@@ -172,6 +178,22 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 	}
 
 	return nil
+}
+
+// settingsRetryAfterSec is the Retry-After of errSettingsNotLoaded.
+const settingsRetryAfterSec = 5
+
+// errSettingsNotLoaded is the retryable 503 for a call of an organization whose
+// settings this gateway does not have yet: middleware.ErrGatewayStarting for the
+// other half of a start.
+func errSettingsNotLoaded() *models.APIError {
+	return &models.APIError{
+		Status:        http.StatusServiceUnavailable,
+		Type:          models.ErrTypeServer,
+		Code:          "gateway_starting",
+		Message:       "The gateway has not loaded the settings of your organization yet. Please retry shortly.",
+		RetryAfterSec: settingsRetryAfterSec,
+	}
 }
 
 // getOrgNets returns cached parsed CIDR networks for an org's ACL, parsing

@@ -7,6 +7,29 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The gateway takes calls only when keys and settings are both there
+
+- While a gateway starts, an organization's key is answered 503 `gateway_starting`
+  with `Retry-After` until the settings of the organization have arrived too, on every
+  route that takes a key. Before, a model call could get 404 `model_not_found` or 403
+  for a moment.
+- The same holds for an organization whose settings the gateway could not read, and on a
+  running gateway for an organization that is new to it: its first call asks for the
+  settings at once, and waits a few seconds at most as a rule.
+- An organization without any settings is served as before. A running gateway that loses
+  the control plane goes on with the settings it has.
+- A key that the control plane creates at this gateway works at once, as before.
+
+Proof: `TestAKeyIsTakenOnlyWithItsOrganizationsSettings`, `TestSettingsKnown`,
+`TestThePeriodicSyncWaitsForBothLists`,
+`TestAnOrganizationNewToARunningGatewayWaitsForItsSettings`,
+`TestAWaitingCallBringsTheNextLoadForward`.
+
+**Who notices:** callers of an install that starts again, for example after an update.
+**What to do:** nothing with a client that follows `Retry-After`. If one organization
+goes on getting `gateway_starting`, look in the gateway's log: it names an organization
+whose settings it could not read.
+
 ### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
 - A key can have a guardrail policy that is enforced and has a check that blocks.

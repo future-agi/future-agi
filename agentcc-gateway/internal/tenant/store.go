@@ -38,6 +38,9 @@ type Store struct {
 	// onUsageState is what OnUsageState set; guarded by syncMu.
 	onUsageState func(ctx context.Context, mark string)
 
+	// settings answers SettingsKnown for an org without a config here.
+	settings settingsState
+
 	// redactors caches the per-org privacy.Redactor built from configs.
 	// It lives here rather than in the plugins that use it so that every
 	// path which changes a config also drops the stale redactor — a missed

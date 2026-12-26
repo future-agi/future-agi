@@ -860,6 +860,11 @@ func main() {
 	// (it can take minutes on a first boot), next to the periodic re-sync if
 	// an interval is set. Do NOT add another ticker.
 	if cfg.ControlPlane.URL != "" {
+		if cfg.ControlPlane.SyncOnStartup || cfg.ControlPlane.SyncInterval > 0 {
+			// A key is taken only together with its organization's settings.
+			tenantStore.AwaitSettings(cfg.ControlPlane.SyncInterval > 0)
+			keyStore.SetOnNewOrg(tenantStore.MeetOrg)
+		}
 		go tenant.RunControlPlaneSyncWithReady(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
 			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore, srv.MarkInitialSyncDone)
 	}

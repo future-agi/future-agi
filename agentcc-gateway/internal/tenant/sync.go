@@ -256,6 +256,13 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		return err
 	}
 	store.SuspendUnbuilt(unbuilt, configs, fetchedAt)
+	unread := map[string]struct{}{}
+	for orgID := range allOrgIDs {
+		if configs[orgID] == nil {
+			unread[orgID] = struct{}{}
+		}
+	}
+	store.settingsLoaded(start, unread)
 	store.orgConfigsLoaded.Store(true)
 	if store.onUsageState != nil {
 		store.onUsageState(ctx, usageState)
