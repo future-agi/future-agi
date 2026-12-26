@@ -308,6 +308,9 @@ describe("folding", () => {
       "value_150 = 149",
     );
     expect(block.querySelector('[data-n="150"] mark.red')).not.toBeNull();
+    // The quoted line is read whole, the others run on.
+    expect(block.querySelectorAll(".ln.whole")).toHaveLength(1);
+    expect(block.querySelector('[data-n="150"]')).toHaveClass("whole");
   });
 
   it("opens and folds every other reply", () => {

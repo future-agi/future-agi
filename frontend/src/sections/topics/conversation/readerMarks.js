@@ -139,6 +139,11 @@ export function markTree(tree, marks) {
       done = y;
     });
     if (row || !pieces.length) return;
+    // A line of code with marked words is read whole: it wraps where others
+    // run on.
+    if (classesOf(parent).includes("ln")) {
+      parent.properties = { ...parent.properties, className: ["ln", "whole"] };
+    }
     if (done < node.value.length) pieces.push(text(node.value.slice(done)));
     parent.children.splice(parent.children.indexOf(node), 1, ...pieces);
   });

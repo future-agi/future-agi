@@ -775,15 +775,19 @@ const folds = {
     fontFamily: "fontFamily",
   },
   "& pre[data-numbered] .more.lines": { pl: "34px" },
-  // The line the user named is read whole: it wraps where others run on.
-  "& .ln.named": {
-    bgcolor: "action.selected",
+  // The line the user named and one that is quoted are read whole: they wrap
+  // where others run on, and stay when those are scrolled sideways.
+  "& .ln.named, & .ln.whole": {
+    position: "sticky",
+    left: "12px",
     width: "calc(100cqi - 24px)",
     whiteSpace: "pre-wrap",
   },
-  "& pre[data-numbered] .ln.named": {
+  "& .ln.named": { bgcolor: "action.selected" },
+  "& pre[data-numbered] .ln.named, & pre[data-numbered] .ln.whole": {
     pl: "calc(var(--n) + 24px)",
     textIndent: "calc(-1 * (var(--n) + 24px))",
+    "&::before": { position: "static", background: "none", boxShadow: "none" },
   },
 };
 
