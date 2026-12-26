@@ -394,7 +394,7 @@ def test_other_session_reads_keep_their_seed():
     unread = {**scored, "annotator_id": "asha"}
     sql, params = session_seed(unread)
     assert "model_hub_score" not in sql
-    assert not [name for name in params if name.startswith("seed_ann")]
+    assert not [name for name in params if name.startswith("seed_score")]
     assert (
         "model_hub_score"
         not in session_seed(scored, project_id=None, project_ids=[PROJECT])[0]

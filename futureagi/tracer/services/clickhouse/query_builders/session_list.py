@@ -1299,6 +1299,48 @@ class SessionListQueryBuilder(BaseQueryBuilder):
               )"""
         return fragment, params
 
+    @staticmethod
+    def _sessions_named_by_score_sql(
+        item: dict[str, Any], index: int
+    ) -> tuple[str, dict[str, Any]]:
+        """The session ids on the Scores one ``score`` filter asks for; nothing
+        for any other filter, or one that cannot be read, which the classifier
+        matches with no session."""
+
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        kind = config.get("filter_type") or config.get("filterType")
+        value = config.get("filter_value", config.get("filterValue"))
+        if (
+            kind != SCORE_FILTER_TYPE
+            or not isinstance(value, dict)
+            or value.get("source_type") != "trace_session"
+        ):
+            return "", {}
+        params: dict[str, Any] = {}
+
+        def bind(prefix: str, bound: Any) -> str:
+            name = f"seed_score_{index}_{prefix}_{len(params) + 1}"
+            params[name] = bound
+            return name
+
+        label = bind("label", item.get("column_id") or item.get("columnId"))
+        try:
+            predicate = build_annotation_value_predicate(
+                SCORE_FILTER_TYPE,
+                config.get("filter_op") or config.get("filterOp"),
+                value,
+                bind=bind,
+            )
+        except ValueError:
+            return "", {}
+        sql = (
+            "SELECT s.trace_session_id FROM model_hub_score AS s "
+            "WHERE s.tracer_project_id = toUUID(%(project_id)s) "
+            f"AND s.label_id = toUUID(%({label})s) "
+            f"AND isNotNull(s.trace_session_id) AND {predicate}"
+        )
+        return sql, params
+
     def _scored_session_gate(
         self, residual_filters: list[dict[str, Any]] | tuple[dict[str, Any], ...]
     ) -> tuple[str, dict[str, Any]]:
@@ -1321,42 +1363,11 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             return "", {}
         fragments: list[str] = []
         params: dict[str, Any] = {}
-        for item in residual_filters:
-            config = item.get("filter_config") or item.get("filterConfig") or {}
-            kind = config.get("filter_type") or config.get("filterType")
-            value = config.get("filter_value", config.get("filterValue"))
-            if (
-                kind != SCORE_FILTER_TYPE
-                or not isinstance(value, dict)
-                or value.get("source_type") != "trace_session"
-            ):
+        for index, item in enumerate(residual_filters):
+            scored, scored_params = self._sessions_named_by_score_sql(item, index)
+            if not scored:
                 continue
-
-            bound_here: dict[str, Any] = {}
-
-            def bind(prefix: str, bound: Any) -> str:
-                name = f"seed_{prefix}_{len(params) + len(bound_here) + 1}"
-                bound_here[name] = bound
-                return name
-
-            label = bind("ann_label", item.get("column_id") or item.get("columnId"))
-            try:
-                predicate = build_annotation_value_predicate(
-                    SCORE_FILTER_TYPE,
-                    config.get("filter_op") or config.get("filterOp"),
-                    value,
-                    bind=bind,
-                )
-            except ValueError:
-                # Not a filter this can read: the classifier matches nothing.
-                continue
-            params.update(bound_here)
-            scored = (
-                "SELECT s.trace_session_id FROM model_hub_score AS s "
-                "WHERE s.tracer_project_id = toUUID(%(project_id)s) "
-                f"AND s.label_id = toUUID(%({label})s) "
-                f"AND isNotNull(s.trace_session_id) AND {predicate}"
-            )
+            params.update(scored_params)
             remap = "trace_session_id_remap"
             fragments.append(f"""
               AND seed_spans.trace_session_id IN (
