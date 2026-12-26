@@ -50,6 +50,44 @@ func TestASchemaThatIsNotSentIsNotPaid(t *testing.T) {
 	}
 }
 
+// A fallback is held before its attempt is on record. What goes out to it is in the hold,
+// also when the first model takes none of it.
+func TestWhatAFallbackIsSentIsHeld(t *testing.T) {
+	f := newFormsFor(t)
+	f.handlers.tellsFirstForm(t.Context(), f.rc)
+	for _, tc := range []struct {
+		first, fallback string
+		held            bool
+	}{
+		{"llama-3.3-70b-versatile", "gpt-4o", true},
+		{"llama-3.3-70b-versatile", "llama-3.3-70b-versatile", false},
+		{"gpt-4o", "gpt-4o", true},
+	} {
+		f.ask(t, f.rc, "own", true, true)
+		f.rc.Model, f.rc.Request.Model = tc.first, tc.fallback
+		f.registry.RegisterProvider("own", mustOpenAI(t), []string{tc.first, tc.fallback})
+		held := f.rc.FirstForm("own", tc.fallback)
+		if models.AnswerSchema(held.ResponseFormat) == nil || models.HasMedia(held.Messages[0]) != tc.held {
+			t.Errorf("%s after %s: the picture is held = %t, or the schema, which both take, is not", tc.fallback, tc.first, !tc.held)
+		}
+	}
+}
+
+// A retry of a fallback asks the fallback's model, not the one that the request named.
+func TestARetryOfAFallbackIsOneToo(t *testing.T) {
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	for _, tc := range []struct {
+		kind models.AttemptKind
+		want bool
+	}{{models.AttemptPrimary, false}, {models.AttemptRetry, false}, {models.AttemptModelFallback, true}, {models.AttemptRetry, true}, {models.AttemptFailover, true}} {
+		rc.AddAttempt(models.Attempt{Kind: tc.kind})
+		if got := onFallbackModel(rc); got != tc.want {
+			t.Errorf("after %s: %t", tc.kind, got)
+		}
+	}
+}
+
 // formsFor are the forms of a request with a schema or a picture in a tool result.
 type formsFor struct {
 	*Server
