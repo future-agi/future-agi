@@ -224,7 +224,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 	// Determine status code from errors. The record reaches the request log,
 	// the trace record and the request.trace line.
 	if len(rc.Errors) > 0 {
-		lastErr := rc.Errors[len(rc.Errors)-1]
+		lastErr := routing.BudgetHopError(rc, rc.Errors[len(rc.Errors)-1])
 		rec.ErrorSource = errorSource(rc, lastErr)
 		var apiErr *models.APIError
 		if errors.As(lastErr, &apiErr) {
