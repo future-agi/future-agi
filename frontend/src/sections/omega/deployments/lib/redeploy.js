@@ -10,6 +10,7 @@
 import { observeSettingOf } from "../api/deploymentsApi";
 import { liveRevisionOf } from "./format";
 import { isHostOnly } from "./reach";
+import { hasBriefGap, switchoverOf } from "./switchover";
 import {
   DEFAULT_TRACING,
   defaultScalingFor,
@@ -44,6 +45,8 @@ export function redeployBase(detail) {
     limits: detail.limits,
     replicaFiles: detail.replicaFiles,
     hostOnly: isHostOnly(detail),
+    // What callers notice while the new revision takes over.
+    switchover: { mode: switchoverOf(detail), briefGap: hasBriefGap(detail) },
   };
 }
 

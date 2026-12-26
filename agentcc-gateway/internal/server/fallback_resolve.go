@@ -21,10 +21,12 @@ func (h *Handlers) resolveFallbackProvider(ctx context.Context, orgID string, or
 	}
 	// The org's own provider is sent the id it registered (orgModelFor), as
 	// the primary is; the request's own metadata stays the primary's.
-	if orgProvider, orgProviderID, upstream, _, _ := h.orgRouteFor(rc, orgID, orgCfg, fallbackModel); orgProvider != nil {
+	orgProvider, orgProviderID, orgUpstream, _, buildErr := h.orgRouteFor(rc, orgID, orgCfg, fallbackModel)
+	if orgProvider != nil {
 		rc.Metadata["billing_mode"] = billingBYOK
-		return orgProvider, orgProviderID, upstream, "", true
+		return orgProvider, orgProviderID, orgUpstream, "", true
 	}
+	noteUnbuiltHop(rc, orgCfg, orgProviderID, fallbackModel, buildErr)
 
 	// A key limited to its org's providers falls back only to a managed
 	// model, or to a global provider ID it holds its own credentials for —
@@ -105,6 +107,7 @@ func (h *Handlers) resolveLockedFallbackProvider(ctx context.Context, orgID stri
 					rc.Metadata["billing_mode"] = billingBYOK
 					return p, lockTarget, orgModelFor(p, fallbackModel, host), "", true
 				}
+				noteUnbuiltHop(rc, orgCfg, lockTarget, fallbackModel, err)
 			}
 		}
 	}
@@ -212,20 +215,33 @@ func providerAllowedByLock(rc *models.RequestContext, id string) bool {
 }
 
 func (h *Handlers) resolveFallbackProviderExcluding(ctx context.Context, orgID string, orgCfg *tenant.OrgConfig, rc *models.RequestContext, model string, excluded map[string]bool) (providers.Provider, string, string, bool) {
+	noted := len(rc.UnbuiltHops)
 	p, id, upstream, _, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, model, excluded)
+	rc.UnbuiltHops = rc.UnbuiltHops[:noted] // no hop of the chain that the record is of
 	return p, id, upstream, ok
 }
 
-func (h *Handlers) resolveFallbackProviderWithExclusion(ctx context.Context, orgID string, orgCfg *tenant.OrgConfig, rc *models.RequestContext, model string, excluded map[string]bool) (providers.Provider, string, string, string, bool) {
+// resolveFallbackProviderWithExclusion is resolveFallbackProvider without the providers
+// that excluded names. A provider of the org that could not be set up for model is noted
+// for the record (rc.UnbuiltHops) when no other serves it.
+func (h *Handlers) resolveFallbackProviderWithExclusion(ctx context.Context, orgID string, orgCfg *tenant.OrgConfig, rc *models.RequestContext, model string, excluded map[string]bool) (_ providers.Provider, _, _, _ string, ok bool) {
 	if ctx.Err() != nil {
 		return nil, "", model, "", false
 	}
+	noted := len(rc.UnbuiltHops)
+	defer func() {
+		if ok {
+			rc.UnbuiltHops = rc.UnbuiltHops[:noted]
+		}
+	}()
 	if len(excluded) > 0 {
 		if !(rc.ProviderLocked && rc.LockedProvider != "") {
-			if orgProvider, orgProviderID, upstream, _, _ := h.orgRouteForExcluding(rc, orgID, orgCfg, model, excluded); orgProvider != nil && providerAllowedByLock(rc, orgProviderID) {
+			orgProvider, orgProviderID, upstream, _, buildErr := h.orgRouteForExcluding(rc, orgID, orgCfg, model, excluded)
+			if orgProvider != nil && providerAllowedByLock(rc, orgProviderID) {
 				rc.Metadata["billing_mode"] = billingBYOK
 				return orgProvider, orgProviderID, upstream, "", true
 			}
+			noteUnbuiltHop(rc, orgCfg, orgProviderID, model, buildErr)
 		}
 		if !h.orgProvidersOnly(ctx, rc) {
 			overrides := h.targetOverrides(ctx, rc, orgID, orgCfg)

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
@@ -10,6 +10,8 @@ import MenuItem from "@mui/material/MenuItem";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+
+import { isCustomerSafe } from "src/sections/omega/shared/customerSafe";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { NOTIFICATION_EVENTS } from "../../api/deploymentSettingsApi";
@@ -45,6 +47,31 @@ import { useMake } from "./useMake";
 
 /** What a row is called, there and in the question before it goes. */
 const cronName = (job) => `${job.schedule} · ${job.method} ${job.path}`;
+
+/** When it runs next, in the reader's own time; "" where the server does not say. */
+const nextRunWords = (job) => {
+  if (!job.enabled || job.nextRunAt === undefined) return "";
+  return job.nextRunAt === null
+    ? "No next run"
+    : `Next run: ${absoluteTime(job.nextRunAt)}`;
+};
+
+const RUN_WORDS = { cut_off: "cut off" };
+/** One line of the history. A run that never called the agent took no time. */
+const runWords = (run) =>
+  [
+    absoluteTime(run.startedAt) || run.startedAt,
+    run.trigger,
+    `${RUN_WORDS[run.status] || run.status}${run.httpStatus ? ` (HTTP ${run.httpStatus})` : ""}`,
+    run.skippedCount > 1 &&
+      `${run.skippedCount} times, last ${absoluteTime(run.lastSkippedAt)}`,
+    Number.isFinite(run.durationMs) && `${run.durationMs} ms`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+/** How often the page looks for the end of a run that was started here. */
+const LOOK_MS = 2_000;
 
 /** In place of an empty list: what is known of it. */
 const listWords = (rows, none) => {
@@ -150,14 +177,40 @@ function CronJobsCard({ deployment, canManage }) {
     }
   };
 
-  const handleRunNow = async (jobId) => {
+  const follow = useRef(null);
+  useEffect(() => () => clearTimeout(follow.current), []);
+
+  /** Shows the end of a run that was started here, once the server has it. */
+  const followRun = (job, known) => {
+    clearTimeout(follow.current);
+    const until = Date.now() + (job.timeoutMs || 30_000) + 5 * LOOK_MS;
+    const look = async () => {
+      const runs = await api
+        .listCronRuns(deployment.id, job.id)
+        .catch(() => null);
+      const ended =
+        Array.isArray(runs) && runs.some(({ id }) => !known.has(id));
+      if (ended) {
+        setRunsByJob((prev) => ({ ...prev, [job.id]: runs }));
+        setNotice("");
+        load();
+      } else if (Date.now() < until) follow.current = setTimeout(look, LOOK_MS);
+    };
+    follow.current = setTimeout(look, LOOK_MS / 4);
+  };
+
+  const handleRunNow = async (job) => {
     if (typeof api?.runCronJob !== "function") return;
     setPending(true);
     setError("");
     setNotice("");
     try {
-      await api.runCronJob(deployment.id, jobId);
+      const before = await api.listCronRuns(deployment.id, job.id).catch(() => null);
+      await api.runCronJob(deployment.id, job.id);
       setNotice("Manual cron run queued.");
+      // Without the runs from before nobody can tell which one is new.
+      if (Array.isArray(before))
+        followRun(job, new Set(before.map(({ id }) => id)));
     } catch (err) {
       setError(errorText(err, "Failed to trigger cron job."));
     } finally {
@@ -246,8 +299,17 @@ function CronJobsCard({ deployment, canManage }) {
                         <Chip
                           size="small"
                           variant="outlined"
-                          label={`Last: ${job.lastStatus}`}
+                          label={`Last: ${RUN_WORDS[job.lastStatus] || job.lastStatus}`}
                         />
+                      ) : null}
+                      {nextRunWords(job) ? (
+                        <Typography
+                          typography="s3"
+                          color="text.secondary"
+                          data-testid={`cron-next-${job.id}`}
+                        >
+                          {nextRunWords(job)}
+                        </Typography>
                       ) : null}
                     </Box>
                     <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
@@ -274,7 +336,7 @@ function CronJobsCard({ deployment, canManage }) {
                             variant="outlined"
                             color="primary"
                             disabled={pending}
-                            onClick={() => handleRunNow(job.id)}
+                            onClick={() => handleRunNow(job)}
                             data-testid={`cron-run-now-${job.id}`}
                           >
                             Run now
@@ -306,8 +368,12 @@ function CronJobsCard({ deployment, canManage }) {
                             color="text.secondary"
                             sx={{ fontFamily: MONO_FONT }}
                           >
-                            {r.startedAt} · {r.trigger} · {r.status}
-                            {r.httpStatus ? ` (HTTP ${r.httpStatus})` : ""} · {r.durationMs}ms
+                            {runWords(r)}
+                            {isCustomerSafe(r.reason) && (
+                              <Box component="span" sx={{ display: "block", fontFamily: "inherit" }}>
+                                {r.reason}
+                              </Box>
+                            )}
                           </Typography>
                         ))
                       )}

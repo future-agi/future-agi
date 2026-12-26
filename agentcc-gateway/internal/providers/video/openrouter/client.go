@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 	video "github.com/futureagi/agentcc-gateway/internal/providers/video"
@@ -76,7 +77,10 @@ func (a *Adapter) call(ctx context.Context, method, id string, query url.Values,
 		return nil, nil, transportError(ctx, e)
 	}
 	defer resp.Body.Close()
-	raw, e := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	raw, e := answer.Read(resp.Body, maxResponseBytes+1)
+	if errors.Is(e, answer.ErrTooManyEntries) {
+		return nil, resp.Header, &video.SchemaError{Field: "response.size", Cause: e}
+	}
 	if e != nil {
 		return nil, resp.Header, transportError(ctx, e)
 	}

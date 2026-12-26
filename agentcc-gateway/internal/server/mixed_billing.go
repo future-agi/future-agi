@@ -195,6 +195,6 @@ func chainError(rc *models.RequestContext, skipsBefore int, first, last error) e
 // sentAttempt reports whether any attempt of rc was sent to a provider.
 func sentAttempt(rc *models.RequestContext) bool {
 	return slices.ContainsFunc(rc.AttemptsSnapshot(), func(a models.Attempt) bool {
-		return a.Outcome != models.OutcomeSkipped && a.Outcome != models.OutcomeCircuitOpen
+		return !a.NeverSent()
 	})
 }

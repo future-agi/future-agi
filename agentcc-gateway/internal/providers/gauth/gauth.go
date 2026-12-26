@@ -208,11 +208,11 @@ func (t *TokenProvider) cacheResponse(resp *http.Response, now time.Time) string
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 	}
-	var body io.Reader = resp.Body
+	limit := int64(1 << 20)
 	if t.metadataURL != "" {
-		body = io.LimitReader(body, 64<<10)
+		limit = 64 << 10
 	}
-	if err := json.NewDecoder(body).Decode(&tokenResp); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(&tokenResp); err != nil {
 		if t.metadataURL != "" {
 			slog.Warn("gauth: invalid metadata token response")
 		} else {

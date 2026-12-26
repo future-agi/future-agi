@@ -1087,6 +1087,62 @@ func TestTTLRefresh(t *testing.T) {
 	waitTools(t, events, 2, 2*time.Second)
 }
 
+// A new interval counts from then on, on the connection that is there, and whoever keeps
+// a copy of the lists hears of each reading.
+func TestANewIntervalAndEachReadingAreTold(t *testing.T) {
+	f := newFakeUpstream(t, "/mcp", nil)
+	c := connectFake(t, f, ClientConfig{ToolsCacheTTL: time.Hour})
+	read := make(chan struct{}, 64)
+	c.SetOnListsRead(func() { read <- struct{}{} })
+	time.Sleep(200 * time.Millisecond)
+	if len(read) != 0 {
+		t.Fatalf("%d readings before the interval was over", len(read))
+	}
+	for _, d := range []time.Duration{time.Minute, 50 * time.Millisecond} {
+		c.SetToolsCacheTTL(d)
+	}
+	for range 3 {
+		select {
+		case <-read:
+		case <-time.After(2 * time.Second):
+			t.Fatal("no reading at the new interval")
+		}
+	}
+	c.SetToolsCacheTTL(0)
+	if got := time.Duration(c.toolsCacheTTL.Load()); got != defaultToolsCacheTTL {
+		t.Errorf("an empty interval is %v, want %v", got, defaultToolsCacheTTL)
+	}
+}
+
+// A connection can be renewed more often than the interval is long, and the lists that
+// come with a new one, or when a fault is over, are readings too.
+func TestTheListsOfANewConnectionAreTold(t *testing.T) {
+	f := newFakeUpstream(t, "/mcp", nil)
+	c := connectFake(t, f, ClientConfig{ToolsCacheTTL: time.Hour})
+	var read atomic.Int32
+	c.SetOnListsRead(func() {
+		if read.Add(1); !c.healthy.Load() { // the pool takes no lists of a client that is not healthy
+			t.Error("told before the new connection is in use")
+		}
+	})
+	for want := int32(1); want <= 3; want++ {
+		c.healthy.Store(false)
+		renewed, err := c.dial(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		c.install(renewed)
+		c.mu.Unlock()
+		if got := read.Load(); got != want {
+			t.Fatalf("told %d times after %d new connections", got, want)
+		}
+	}
+	if c.relistTools(t.Context(), c.currentTransport()); read.Load() != 4 {
+		t.Errorf("told %d times, want once more after a fault", read.Load())
+	}
+}
+
 // TestPerCallAuthOverride: CallOptions.Auth replaces the server's configured
 // credential for that call only; the next call is sent with the configured
 // one again.

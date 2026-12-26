@@ -576,6 +576,9 @@ func main() {
 		}
 		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
+		if quotaPlugin != nil {
+			quotaPlugin.TakePlaces(context.Background(), cfg.Server.MaxRequestTimeout)
+		}
 		wiring.events = logFlusher.EnqueueEvent
 		go logFlusher.Run(context.Background())
 		slog.Info("log flusher enabled",

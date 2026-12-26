@@ -748,7 +748,7 @@ def _refuse_new_check_error(section, org):
 
 def _guardrail_notes_of(config):
     """What a save answers about saved checks with a mistake; nothing without one."""
-    notes = guardrail_notes(config.guardrails)
+    notes = guardrail_notes(config.guardrails, org_id=config.organization_id)
     return {"guardrail_notes": notes} if notes else {}
 
 
