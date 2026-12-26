@@ -36,7 +36,11 @@ export function scoreAnswerText(answer, outputType) {
     return first.filter_value === "up" ? "thumbs up" : "thumbs down";
   if (first.filter_type !== "number") {
     const text = String(first.filter_value);
-    return first.filter_op === "contains" ? `contains “${text}”` : text;
+    if (first.filter_op === "contains") return `contains “${text}”`;
+    // A written answer can be long; a category is a word or two.
+    return first.filter_type === "text"
+      ? `“${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`
+      : text;
   }
   if (
     second?.filter_type === "number" &&
@@ -79,15 +83,16 @@ export function scoredWhenText(from, to, now = new Date()) {
   return `${word(start)} to ${word(end, true)}`;
 }
 
-/** The chip of a score filter: { field: "Helpful", value: "thumbs down, given
- * 26 Nov to 26 Dec, by end users" }. What was scored is what the list lists. */
+/** The chip of a score filter: { field: "131 traces with Helpful", value:
+ * "thumbs down, given 26 Nov to 26 Dec, by end users" }. A person is named in
+ * the field, so how the score came in is not said again. */
 export function scoreFilterChip(filter, now) {
   const value = filter?.filter_config?.filter_value || {};
   const when = scoredWhenText(value.scored_from, value.scored_to, now);
   const parts = [
     scoreAnswerText(value.answer, filter?.output_type),
     when && `given ${when}`,
-    GIVERS[value.score_source],
+    !value.annotator_id && GIVERS[value.score_source],
   ].filter(Boolean);
   return {
     field: filter?.display_name || "Annotation score",

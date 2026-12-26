@@ -86,6 +86,17 @@ describe("the words of a score filter", () => {
       "categorical",
       "Yes, partly",
     ],
+    [
+      [
+        {
+          filter_type: "text",
+          filter_op: "equals",
+          filter_value: `Too long, and ${"very ".repeat(20)}dull`,
+        },
+      ],
+      "text",
+      "“Too long, and very very very very very very very very very…”",
+    ],
     [undefined, "star", ""],
   ])("reads the answer %j", (answer, type, words) => {
     expect(scoreAnswerText(answer, type)).toBe(words);
@@ -123,6 +134,22 @@ describe("the words of a score filter", () => {
       op: "",
       value: "thumbs down, given 1 Dec to 7 Dec, by end users",
     });
+    // A named person is in the field: that a person gave it goes without
+    // saying. A score that names nobody still says how it came in.
+    const by = (annotator_id) =>
+      scoreFilterChip(
+        scoreFilter(
+          { answer: DOWN, score_source: "human", annotator_id },
+          { display_name: "36 traces with Helpful by Ben Ortiz" },
+        ),
+        NOW,
+      );
+    expect(by("ben")).toEqual({
+      field: "36 traces with Helpful by Ben Ortiz",
+      op: "",
+      value: "thumbs down",
+    });
+    expect(by(null).value).toBe("thumbs down, by people");
     expect(
       scoreFilterChip({
         filter_config: { filter_type: "score", filter_value: {} },
