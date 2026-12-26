@@ -143,8 +143,19 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
   a model does not make it another one, unless the provider lists it so: then the policy
   reads the listed name. A second provider of the model that an alias stands for is not
   checked again.
-- On `/v1/responses` a policy reads the name that the caller asked for, also when it is an
-  alias of another model. A second provider of that model is not checked again.
+- On `/v1/responses` a policy reads the name that the caller asked for. A rule that denies a
+  model by its name also holds for the name under which the call is sent: for a model that is
+  asked for with its provider in front (`provider/model`), and for an alias of another model.
+  A second provider of that model is not checked again.
+- What a rule refuses by the asked name stays refused. A rule that allows the asked name
+  alone still answers the call, and so do most rules about the length or the form of a name.
+- An alias is a setting of the gateway itself (`routing.targets`, or a conditional route), for
+  keys that may use its own providers (key type `internal`). When a rule allows the alias
+  and not the model behind it, the timeline of the request in the log says so. That is no
+  match: the request does not count as triggered, no alert is raised, and the headers of the
+  answer do not show it.
+- A policy that warns or logs, or is only watched, counts a match for such a call too: the
+  headers of the answer name the check, and a warning can raise the guardrail alert.
 - A fallback model that the policy refuses ends the request with 403. It is not tried
   again at another provider, and no other fallback model is tried after it.
 - A policy that is only watched runs its checks for the second model on chat and on
@@ -166,12 +177,21 @@ Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
 `TestKeyPolicy_ChecksASecondModelOnEveryAPI`,
 `TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent`,
 `TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
-`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
+`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`,
+`TestKeyPolicy_ResponsesReadsTheRoutedModelToo`,
+`TestKeyPolicy_ResponsesReadsTheRoutedModelWithoutItsProvider`,
+`TestARuleThatNamesTheRoutedModelIsToldFromAListOfAllowedOnes`,
+`TestTheWalkOverARuleSaysWhatItsCasesSay`, `TestARuleAboutTheFormOfANameNamesNoModel`,
+`TestALongRuleIsReadAndAskedQuickly`, `TestTheMemoryOfThePatternsHasALimit`,
+`test_a_note_beside_a_match_is_no_trigger`.
 
 **Who notices:** organizations with an enforced policy that blocks on a key, whose
-calls were refused with `input_guardrail_unsupported`. **What to do:** nothing. An
-application that sends routing fields for OpenRouter with such a key leaves them
-out, or uses a key without the policy.
+calls were refused with `input_guardrail_unsupported`; and organizations whose policy
+has a rule that denies a model by its name, while an application asks for that model on
+`/v1/responses` as `provider/model` or by an alias: the rule holds for that call too.
+**What to do:** nothing in the first case. In the second, take the model out of the rule if
+such calls may go on. An application that sends routing fields for OpenRouter with such a
+key leaves them out, or uses a key without the policy.
 
 ### A changed gateway key takes effect on every gateway
 
@@ -861,8 +881,12 @@ Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx
   it has expired, was changed or removed, or that none is stored, and who can put that
   right. For a server that does not answer they are told that it may be down. The code is
   `auth_required`, as before.
+- A server can take such a token when the gateway connects and refuse it later, for example
+  when the token runs out. A call that gets a 401 then is answered in the same way, with
+  `auth_required`. It was `upstream_error` with the server's text.
 
-Proof: `TestStoredCredentialIsNamedAsThat`, `TestLastUseOfAStoredCredential`.
+Proof: `TestStoredCredentialIsNamedAsThat`,
+`TestAStoredCredentialRefusedInACallIsNamedAsThat`, `TestLastUseOfAStoredCredential`.
 
 **Who notices:** Owners and Admins, and people whose agents use such a server. **What to
 do:** before you revoke a credential with no last use, wait until its agents have run.
@@ -1960,6 +1984,15 @@ Proof: `TestTranslateRequest_MergesManyToolMessages`,
 
 **Who notices:** agents that call many tools in one turn with a model on Bedrock.
 **What to do:** nothing.
+
+### Files that a call to Claude on Bedrock names by address have a limit
+
+- Files that a chat call to Claude on Amazon Bedrock names by address now count toward
+  a limit for one call, and their download ends with the call.
+
+Proof: `TestNamedFilesHaveOneLimitTogether`, `TestADownloadEndsWithItsCall`.
+
+**Who notices:** callers that send such files. **What to do:** nothing.
 
 ### Claude Code works with failover, retries, fallbacks and routing strategies
 

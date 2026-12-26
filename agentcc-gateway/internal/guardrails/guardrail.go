@@ -122,9 +122,12 @@ type CheckInput struct {
 	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
 	// SentFields is set on a request passed through to the provider: fields that
 	// only a check that rewrites requests reads, and records (secret-detection).
-	SentFields models.SentFields              `json:"-"`
-	Response   *models.ChatCompletionResponse // nil for pre-stage
-	Metadata   map[string]string
+	SentFields models.SentFields `json:"-"`
+	// Route is set where Request has the model that the caller asked for and it is sent
+	// under another name (routeOf).
+	Route    Route                          `json:"-"`
+	Response *models.ChatCompletionResponse // nil for pre-stage
+	Metadata map[string]string
 
 	// Action is the effective rule action for this invocation. Remediating
 	// guardrails (InputRemediator) redact matched request spans when Action is
@@ -190,6 +193,10 @@ type CheckResult struct {
 	// out before it had read every place outside the messages. The messages are
 	// done, so the request goes on, and it is recorded (recordedResult).
 	Unread bool `json:"-"`
+
+	// Unlisted, set by a check that passes, says that its rule does not list the model
+	// that routing chose (Route). It is noted in the log (noteUnlisted).
+	Unlisted bool `json:"-"`
 }
 
 // Guardrail is the interface that all guardrail implementations must satisfy.
