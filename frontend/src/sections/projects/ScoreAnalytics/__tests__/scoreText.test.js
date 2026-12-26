@@ -378,7 +378,7 @@ describe("the answer of one score", () => {
       "Verdict: 30% Missing step, 28% Too long",
     );
     expect(answerNote(close)).toBe(
-      "Neither stands out: chance alone could have put the other first.",
+      "“Missing step” is not clearly ahead: chance alone could have put “Too long” first.",
     );
     // The period before says which of them it is about.
     expect(changeSentence(close)).toBe(

@@ -319,10 +319,11 @@ export function answerBasis({ distribution }) {
 }
 
 /** What has to be known to read the title: the scale of a number, or that of
- * two answers named neither stands out. "" for the rest. */
+ * two answers named the first is not clearly ahead. "" for the rest. */
 export function answerNote({ distribution, scale, details }) {
-  if (details.headline.second && distribution.n > 1)
-    return "Neither stands out: chance alone could have put the other first.";
+  const { category, second } = details.headline;
+  if (second && distribution.n > 1)
+    return `“${category}” is not clearly ahead: chance alone could have put “${second.category}” first.`;
   const range = scaleText(scale);
   return distribution.label.type === "numeric" && range
     ? `On a scale of ${range}.`
