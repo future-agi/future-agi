@@ -765,6 +765,21 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 **Who notices:** a gateway with many requests with long lists at the same time.
 **What to do:** nothing.
 
+### Gemini sees what the schema of a function says with a reference
+
+- Gemini refuses many keywords of JSON Schema in a function's parameters, and the
+  gateway takes them out. An argument with `$ref`, as Pydantic and Zod write it for an
+  enumeration, reached the model without its type and its values. Now the gateway says
+  the same in words that Gemini takes: a reference is replaced by what it leads to, a
+  `const` is an `enum` of one, `["string","null"]` stays, and a whole number over 0 is
+  one from 1.
+- What is still missing (`not`, `if`, `patternProperties`, other limits, several types
+  at once) is named as `tool_schema` in `x-agentcc-translation-drops`.
+- When Gemini refuses a request with such a schema, it goes out once more with the
+  functions exactly as before, and for an hour at once.
+- **Who notices:** agents with tools on Gemini and Vertex. A description that is longer
+  now counts as input. **What to do:** nothing.
+
 ### Bedrock: models of every family work without a region in front
 
 - A Bedrock model that is not Claude's is asked through the Converse API,
