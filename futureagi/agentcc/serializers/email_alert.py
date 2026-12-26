@@ -3,6 +3,7 @@ from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
+from django.db import transaction
 from rest_framework import serializers
 
 from agentcc.models.email_alert import AgentccEmailAlert
@@ -36,6 +37,8 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
     delivery_worker_available = serializers.SerializerMethodField()
     # The last email went to a mail server whose certificate could not be verified.
     certificate_unverified = serializers.SerializerMethodField()
+    # The mail server or the provider has the last email and did not confirm it in time.
+    delivery_unconfirmed = serializers.SerializerMethodField()
     filters = NotificationFiltersSerializer(read_only=True)
 
     class Meta:
@@ -57,6 +60,7 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
             "last_error_at",
             "delivery_worker_available",
             "certificate_unverified",
+            "delivery_unconfirmed",
             "created_at",
             "updated_at",
         ]
@@ -75,6 +79,9 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
 
     def get_certificate_unverified(self, obj):
         return bool((obj.dispatch_state or {}).get("certificate_unverified"))
+
+    def get_delivery_unconfirmed(self, obj):
+        return bool((obj.dispatch_state or {}).get("unconfirmed"))
 
     def get_provider_config(self, obj):
         """Return masked config (hide sensitive values)."""
@@ -212,7 +219,12 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         for key in CREDENTIAL_KEYS:
             if key in value and not isinstance(value[key], str):
                 raise serializers.ValidationError(f"{key} must be a string")
-        return value
+        # The stars that a read shows in the place of a saved secret are no new one.
+        return {
+            key: item
+            for key, item in value.items()
+            if not (key in CREDENTIAL_KEYS and item == MASKED_CREDENTIAL)
+        }
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -267,9 +279,14 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         ):
             current = CredentialManager.decrypt(bytes(instance.encrypted_config))
         if provider == "smtp":
+            username = incoming.get("username", current.get("username"))
+            if username and not incoming.get("password"):
+                # A user name with an empty password: the saved one stays.
+                incoming = {k: v for k, v in incoming.items() if k != "password"}
             merged = _merge_smtp_provider_config(current, incoming)
             if (
                 current.get("password")
+                and merged.get("password")
                 and "password" not in incoming
                 and _smtp_server(merged) != _smtp_server(current)
             ):
@@ -290,40 +307,48 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         return instance
 
     def update(self, instance, validated_data):
-        provider_config = validated_data.pop("provider_config", None)
-        provider_changed = validated_data.get("provider", instance.provider) != (
-            instance.provider
-        )
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        if provider_changed:
-            instance.encrypted_config = None
-        state = dict(instance.dispatch_state or {})
-        if provider_changed or provider_config is not None:
+        """Change the alert as it is now, not as it was read before the host name was
+        looked up: meanwhile events can come, an email can go out, and somebody else can
+        save. Only the fields of this save and the state they touch are written."""
+        with transaction.atomic():
+            current = (
+                AgentccEmailAlert.no_workspace_objects.select_for_update()
+                .filter(pk=instance.pk, deleted=False)
+                .first()
+            )
+            if current is None:
+                raise serializers.ValidationError("Email alert not found.")
+            return self._update_locked(current, validated_data)
+
+    def _update_locked(self, alert, validated_data):
+        attrs = dict(validated_data)
+        config_sent = attrs.pop("provider_config", None) is not None
+        provider = attrs.get("provider", alert.provider)
+        provider_changed = provider != alert.provider
+        written = {*attrs, "dispatch_state", "updated_at"}
+        state = dict(alert.dispatch_state or {})
+        if provider_changed or config_sent:
             # Corrected mail settings are tried at once, not after the wait
             # that the failed sends built up (services/alert_dispatcher.py).
             state["retry"] = {}
-        if provider_changed:
-            state["certificate_unverified"] = False
-        state["pending"] = wanted_pending(instance, state.get("pending"))
-        if provider_config is not None:
-            current_config = {}
-            if instance.encrypted_config:
-                current_config = CredentialManager.decrypt(
-                    bytes(instance.encrypted_config)
-                )
-            if instance.provider == "smtp":
-                merged_config = _merge_smtp_provider_config(
-                    current_config, provider_config
-                )
-            else:
-                merged_config = {**current_config, **provider_config}
-            if merged_config.get(VERIFY_CERTIFICATE) is True:
+            config = self._config_after_save(alert, provider, validated_data)
+            errors = _provider_config_errors(provider, config)
+            if errors:
+                raise serializers.ValidationError({"provider_config": errors})
+            if config.get(VERIFY_CERTIFICATE) is True:
                 state["certificate_unverified"] = False
-            instance.encrypted_config = CredentialManager.encrypt(merged_config)
-        instance.dispatch_state = state
-        instance.save()
-        return instance
+            alert.encrypted_config = CredentialManager.encrypt(config)
+            written.add("encrypted_config")
+        if provider_changed:
+            state |= {"certificate_unverified": False, "unconfirmed": False}
+        for attr, value in attrs.items():
+            setattr(alert, attr, value)
+        state["pending"] = wanted_pending(alert, state.get("pending"))
+        if not wanted_pending(alert, {"budget.exceeded": True}):
+            state["sending"] = {}  # not told, and not to wait either
+        alert.dispatch_state = state
+        alert.save(update_fields=written)
+        return alert
 
 
 def _normalize_smtp_host(host) -> str:
@@ -351,8 +376,7 @@ def _merge_smtp_provider_config(current_config: dict, incoming_config: dict) -> 
     new_host = _normalize_smtp_host(merged.get("host"))
     host_changed = bool(old_host and new_host and old_host != new_host)
 
-    current_tls = current_config.get("use_tls")
-    current_tls_bool = current_tls if isinstance(current_tls, bool) else True
+    current_tls_bool = _uses_tls(current_config)
     has_incoming_tls = "use_tls" in incoming_config
     incoming_tls = incoming_config.get("use_tls")
 
@@ -366,22 +390,37 @@ def _merge_smtp_provider_config(current_config: dict, incoming_config: dict) -> 
     elif "use_tls" not in merged or merged["use_tls"] is None:
         merged["use_tls"] = True
 
-    # Whatever the caller sent. The page sends the mail settings with every save, so
-    # only a changed connection starts the check of an alert from before there was one.
-    merged[VERIFY_CERTIFICATE] = current_config.get(
-        VERIFY_CERTIFICATE
-    ) is True or _smtp_connection(merged) != _smtp_connection(current_config)
+    if not (merged.get("username") or incoming_config.get("password")):
+        if not current_config.get("username"):
+            # An alert of an earlier version can hold a password without a user name. It
+            # sends without a login, and the password alone stops no save.
+            merged.pop("password", None)
+
+    # Whatever the caller sent. A page sends the mail settings with every save, so only a
+    # changed connection starts the check of an alert from before there was one.
+    merged[VERIFY_CERTIFICATE] = (
+        current_config.get(VERIFY_CERTIFICATE) is True
+        or _smtp_server(merged) != _smtp_server(current_config)
+        or _smtp_login(merged) != _smtp_login(current_config)
+        or (
+            _uses_tls(merged) != current_tls_bool
+            # Pages of earlier versions send use_tls true with the host in every save,
+            # and have no field for it: nobody chose it then.
+            and "host" not in incoming_config
+        )
+    )
     return merged
 
 
-def _smtp_connection(config: dict) -> tuple:
+def _uses_tls(config: dict) -> bool:
     use_tls = config.get("use_tls")
-    return (
-        *_smtp_server(config),
-        config.get("username") or "",
-        config.get("password") or "",
-        use_tls if isinstance(use_tls, bool) else True,
-    )
+    return use_tls if isinstance(use_tls, bool) else True
+
+
+def _smtp_login(config: dict) -> tuple:
+    """What the sender signs in with: nothing unless both are there."""
+    login = (config.get("username"), config.get("password"))
+    return login if all(login) else ()
 
 
 class AgentccEmailAlertTestSerializer(serializers.Serializer):

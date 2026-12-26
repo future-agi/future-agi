@@ -2579,9 +2579,12 @@ alerts, then use **Send test**.
   a test was never sent. A test that works also ends the wait after a failed send.
 - A used-up budget is told once for its period, as with webhooks, and not once for each
   cooldown. An email names each budget that was used up since the last one, up to ten,
-  and the next email names the rest.
+  and the next email names the rest: what the gateway said, the time, the key, the request
+  and the model. A budget counts as told when the mail server or the provider confirmed the
+  email. After a send that failed, or that a restart cut off, it is named again.
 - A mail server or provider that has the whole email and is slow to answer does not get it
-  again.
+  again. The alert and **Send test** say then that it is not confirmed yet.
+- A save writes what was changed. Events that come while an alert is saved are kept.
 - Events that an alert no longer names, and those that waited when it was switched off, are
   not sent.
 - When a mail server cannot be reached, refuses the password or refuses the message, the
@@ -2591,7 +2594,7 @@ alerts, then use **Send test**.
 
 Proof: `test_events_in_the_cooldown_go_out_together_in_the_next_email`,
 `test_a_test_email_leaves_the_cooldown_alone`, `test_email_alert_waiting.py`,
-`EmailAlertDialog.R7Alerts.test.jsx`.
+`EmailAlertDialog.test.jsx`, `EmailAlertDialog.R7Alerts.test.jsx`.
 
 **Who notices:** everybody with an email alert for these events.
 **What to do:** nothing.

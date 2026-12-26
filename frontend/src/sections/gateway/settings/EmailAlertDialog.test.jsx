@@ -70,18 +70,10 @@ describe("EmailAlertDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Update" }));
 
+    // Nothing was changed, so the server keeps everything. The form's thresholds are
+    // the defaults of an alert that has none, and no event that uses them is chosen.
     expect(mockUpdateMutate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: "alert-1",
-        provider: "smtp",
-        cooldown_minutes: 15,
-        provider_config: expect.objectContaining({
-          host: "smtp.example.com",
-          port: 2525,
-          from_email: "alerts@example.com",
-          username: "ops-user",
-        }),
-      }),
+      { id: "alert-1" },
       expect.objectContaining({
         onSuccess: expect.any(Function),
         onError: expect.any(Function),
@@ -153,17 +145,136 @@ describe("EmailAlertDialog", () => {
     );
     const update = screen.getByRole("button", { name: "Update" });
     await vi.waitFor(() => expect(update).toBeEnabled());
+    await user.clear(screen.getByLabelText("Cooldown (minutes)"));
+    await user.type(screen.getByLabelText("Cooldown (minutes)"), "7");
 
     await user.click(update);
 
+    // The login is as it was, so the server hears nothing of it.
     expect(mockUpdateMutate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider_config: expect.objectContaining({
-          username: "",
-          password: "",
-        }),
-      }),
+      { id: "alert-1", cooldown_minutes: 7 },
       expect.anything(),
+    );
+  });
+
+  describe("sends what the person changed, and nothing else", () => {
+    const saved = {
+      id: "alert-1",
+      name: "SMTP alert",
+      recipients: ["ops@example.com"],
+      events: ["error.occurred"],
+      thresholds: { latency_ms: 900 },
+      provider: "smtp",
+      provider_config: {
+        host: "smtp.example.com",
+        port: 587,
+        username: "ops-user",
+        password: "****",
+        from_email: "alerts@example.com",
+        use_tls: false,
+      },
+      cooldown_minutes: 5,
+      is_active: true,
+      filters: {},
+    };
+    const type = async (user, label, value) => {
+      const field = screen.getByLabelText(label);
+      await user.clear(field);
+      await user.type(field, value);
+    };
+    const open = async (alert = saved) => {
+      const user = userEvent.setup();
+      render(<EmailAlertDialog open onClose={vi.fn()} alert={alert} />);
+      return user;
+    };
+    const sent = async (user) => {
+      const update = screen.getByRole("button", { name: "Update" });
+      await vi.waitFor(() => expect(update).toBeEnabled());
+      await user.click(update);
+      expect(mockUpdateMutate).toHaveBeenCalledTimes(1);
+      return mockUpdateMutate.mock.calls[0][0];
+    };
+
+    it("a cooldown", async () => {
+      const user = await open();
+      await type(user, "Cooldown (minutes)", "9");
+      expect(await sent(user)).toEqual({ id: "alert-1", cooldown_minutes: 9 });
+    });
+
+    it("a sender", async () => {
+      const user = await open();
+      await type(user, /From email/, "new@example.com");
+      expect(await sent(user)).toEqual({
+        id: "alert-1",
+        provider_config: { from_email: "new@example.com" },
+      });
+    });
+
+    it("another server, with its password", async () => {
+      const user = await open();
+      await type(user, /SMTP host/, "smtp.other.example");
+      await type(user, "Password", "a-new-one");
+      expect(await sent(user)).toEqual({
+        id: "alert-1",
+        provider_config: {
+          host: "smtp.other.example",
+          password: "a-new-one",
+        },
+      });
+    });
+
+    it("another provider, with all of its settings", async () => {
+      const user = await open();
+      await user.click(screen.getByLabelText(/Email provider/));
+      await user.click(screen.getByRole("option", { name: "Resend" }));
+      await type(user, /API key/i, "a-made-up-key");
+      expect(await sent(user)).toMatchObject({
+        name: "SMTP alert",
+        provider: "resend",
+        provider_config: {
+          api_key: "a-made-up-key",
+          from_email: "alerts@example.com",
+        },
+      });
+    });
+  });
+
+  it("says that the server did not confirm the last email, or the test", async () => {
+    const user = userEvent.setup();
+    const alert = {
+      id: "a1",
+      name: "Errors",
+      recipients: ["ops@example.com"],
+      events: ["error.occurred"],
+      provider: "smtp",
+      provider_config: { host: "mail.example.com", from_email: "a@b.example" },
+      delivery_unconfirmed: true,
+    };
+    const { rerender } = render(
+      <EmailAlertDialog open onClose={vi.fn()} alert={alert} />,
+    );
+    expect(
+      screen.getByText(
+        "The mail server took the last email and has not confirmed it yet. Check the inbox.",
+      ),
+    ).toBeInTheDocument();
+    rerender(
+      <EmailAlertDialog
+        open
+        onClose={vi.fn()}
+        alert={{ ...alert, delivery_unconfirmed: false }}
+      />,
+    );
+    expect(screen.queryByText(/has not confirmed/)).toBeNull();
+
+    const message =
+      "The mail server took the test email and has not confirmed it yet. Check the inbox.";
+    mockTestMutate.mockImplementation((_, { onSuccess }) =>
+      onSuccess({ status: true, result: { message, unconfirmed: true } }),
+    );
+    await user.click(screen.getByRole("button", { name: /Send test/ }));
+    expect(screen.getByText(message).closest(".MuiAlert-root")).toHaveClass(
+      "MuiAlert-standardWarning",
     );
   });
 

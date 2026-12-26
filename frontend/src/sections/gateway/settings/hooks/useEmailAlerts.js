@@ -55,6 +55,7 @@ export function useDeleteEmailAlert() {
 }
 
 export function useTestEmailAlert() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, recipientOverride }) => {
       const payload = {};
@@ -67,5 +68,7 @@ export function useTestEmailAlert() {
       );
       return data;
     },
+    // A test changes what the alert says of its mail server.
+    onSuccess: () => qc.invalidateQueries({ queryKey: QUERY_KEY }),
   });
 }

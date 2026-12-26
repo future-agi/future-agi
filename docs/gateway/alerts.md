@@ -29,3 +29,7 @@ says so then. Give the mail server a certificate that can be verified, or set
 `SSL_CERT_FILE`, and use **Send test**: the notice goes away. The certificate is
 required once the host, the port, the username, the password or TLS of the alert
 changes. Any other edit leaves the alert as it is.
+
+When the mail server has the whole email and does not confirm it within 15 seconds, the
+email is not sent again, which could bring it twice. The alert and **Send test** say that
+it is not confirmed yet: look whether it arrived.

@@ -158,6 +158,246 @@ def test_an_alert_switched_off_during_a_failed_send_gets_nothing_back(alert):
     assert alert.dispatch_state["pending"] == {}
 
 
+@pytest.mark.parametrize(
+    "meanwhile", [{"is_active": False}, {"events": ["error.occurred"]}, {}]
+)
+def test_a_budget_whose_email_failed_is_named_later(auth_client, alert, meanwhile):
+    """Also when the alert did not ask for budgets for a moment, just then."""
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+
+    def refused(*args, **kwargs):
+        AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(**meanwhile)
+        return {"success": False, "error": email_sender.PROVIDER_REFUSED}
+
+    with patch.object(email_sender, "deliver_email", side_effect=refused):
+        alert_dispatcher.dispatch_pending(org_id=str(alert.organization_id))
+    saved = auth_client.patch(
+        f"{ALERTS_URL}{alert.id}/",
+        {"is_active": True, "events": ["budget.exceeded"]},
+        format="json",
+    )
+    assert saved.status_code == 200, saved.content
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+    assert _named(_run(alert, 6), ["Anna"]) == ["Anna"]
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+    assert _run(alert, 12) == []  # and once
+
+
+class Stopped(BaseException):
+    """The program ends in the middle: nothing catches it."""
+
+
+def _stopped_in_the_middle(alert):
+    with (
+        patch.object(email_sender, "deliver_email", side_effect=Stopped),
+        pytest.raises(Stopped),
+    ):
+        alert_dispatcher.dispatch_pending(org_id=str(alert.organization_id))
+    alert.refresh_from_db()
+
+
+@pytest.mark.parametrize("cooldown, soon, late", [(5, 4, 6), (0, 9, 11)])
+def test_a_budget_of_an_email_that_was_cut_off_is_named(alert, cooldown, soon, late):
+    """After the cooldown, and without one after the longest time that a send takes."""
+    AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
+        cooldown_minutes=cooldown
+    )
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+    _stopped_in_the_middle(alert)
+    assert alert.dispatch_state["budget_keys"] == {}
+    assert alert_dispatcher._record([alert.id], [_budget("Anna")]) == []
+    assert _run(alert, soon) == []
+    assert _named(_run(alert, late), ["Anna"]) == ["Anna"]
+    assert _run(alert, late + 60) == []
+
+
+def test_a_budget_of_a_send_that_takes_very_long_is_told_once(alert):
+    """It waits again after the cooldown, and then the first send does end."""
+    alert_dispatcher._record([alert.id], [_budget("Anna"), _budget("Ben", 1)])
+    claimed = alert_dispatcher._claim(alert.id, timezone.now())
+    now = timezone.now()
+    first_alert, first, _, _ = claimed
+    first_alert.refresh_from_db()
+    began = first_alert.last_triggered_at
+    later = now + timedelta(minutes=6)
+    refused = {"success": False, "error": email_sender.PROVIDER_REFUSED}
+    with patch.object(email_sender, "deliver_email", return_value=refused):
+        alert_dispatcher._send_one(alert.id, later)
+    alert.refresh_from_db()
+    assert set(alert.dispatch_state["pending"]["budget.exceeded"]["budgets"]) == {
+        "user:Anna",
+        "user:Ben",
+    }
+    alert_dispatcher._finish(first_alert, first, began, {"success": True})
+    assert _run(alert, 60) == []
+    assert set(alert.dispatch_state["budget_keys"]) == {"user:Anna", "user:Ben"}
+
+
+def test_a_budget_counts_as_told_when_its_email_was_confirmed(alert):
+    """A server that has the email can still refuse it, so the next refusal names it."""
+    alert_dispatcher._record([alert.id], [_budget("Anna"), _error()])
+    unconfirmed = {"success": True, "unconfirmed": True}
+    assert _named(_run(alert, answer=unconfirmed), ["Anna"]) == ["Anna"]
+    assert alert.dispatch_state["unconfirmed"] is True and not alert.last_error
+    assert _run(alert, 6) == []  # nothing is sent again by itself
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+    assert _named(_run(alert, 12), ["Anna"]) == ["Anna"]
+    assert alert.dispatch_state["unconfirmed"] is False
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+    assert _run(alert, 18) == []
+
+
+def test_an_email_says_of_each_budget_when_and_which_request(alert):
+    budget = _budget("Anna")
+    budget["at"] = "2026-12-26T14:54:48.685130+00:00"
+    budget["context"] |= {
+        "request_id": "req-7",
+        "model": "a-model",
+        "provider": "a-provider",
+        "api_key_name": "app <key>",
+        "status_code": 429,
+    }
+    alert_dispatcher._record([alert.id], [budget])
+    (body,) = _run(alert)
+    assert (
+        "The budget of Anna is used up.<br>26 Dec, 14:54 UTC<br>Key: app &lt;key&gt;"
+        "<br>Request: req-7<br>Model: a-model, a-provider</td>"
+    ) in body
+    assert "14:54:48" not in body
+
+
+@pytest.mark.parametrize("provider, who", [("sendgrid", "email provider")])
+def test_a_test_email_that_is_not_confirmed_is_not_called_sent(
+    auth_client, alert, provider, who
+):
+    alert_dispatcher._record([alert.id], [_error()])
+    _run(alert, answer={"success": False, "error": email_sender.PROVIDER_UNREACHABLE})
+    with patch.object(email_sender.requests, "post", side_effect=requests.ReadTimeout):
+        answer = auth_client.post(f"{ALERTS_URL}{alert.id}/test/", {}, format="json")
+    assert answer.status_code == 200 and answer.json()["result"] == {
+        "message": f"The {who} took the test email and has not confirmed it yet. "
+        "Check the inbox.",
+        "unconfirmed": True,
+    }
+    shown = auth_client.get(f"{ALERTS_URL}{alert.id}/").json()["result"]
+    assert shown["delivery_unconfirmed"] is True
+    alert.refresh_from_db()
+    assert alert.last_error and alert.dispatch_state["retry"]  # it proved nothing
+    with patch.object(email_sender, "deliver_email", return_value={"success": True}):
+        auth_client.post(f"{ALERTS_URL}{alert.id}/test/", {}, format="json")
+    shown = auth_client.get(f"{ALERTS_URL}{alert.id}/").json()["result"]
+    assert shown["delivery_unconfirmed"] is False and not shown["last_error"]
+
+
+def _during_the_save(monkeypatch, happens):
+    """``happens`` while the name of the mail server is looked up, before the write."""
+    monkeypatch.setattr(
+        "agentcc.serializers.email_alert.ensure_public_smtp_host_port",
+        lambda *args, **kwargs: happens(),
+    )
+
+
+@pytest.fixture
+def smtp_alert(alert):
+    alert.provider = "smtp"
+    alert.encrypted_config = CredentialManager.encrypt(
+        {
+            "host": "mail.example.com",
+            "username": "alerts",
+            "password": "a-made-up-password",
+            "from_email": "alerts@example.com",
+        }
+    )
+    alert.save()
+    return alert
+
+
+def _save(auth_client, alert, **changes):
+    return auth_client.patch(f"{ALERTS_URL}{alert.id}/", changes, format="json")
+
+
+SENDER = {"from_email": "new@example.com"}
+
+
+def test_a_save_keeps_the_event_that_comes_meanwhile(
+    auth_client, smtp_alert, monkeypatch
+):
+    _during_the_save(
+        monkeypatch, lambda: alert_dispatcher._record([smtp_alert.id], [_error()])
+    )
+    assert _save(auth_client, smtp_alert, provider_config=SENDER).status_code == 200
+    assert len(_run(smtp_alert)) == 1
+
+
+def test_a_save_does_not_bring_back_what_was_sent_meanwhile(
+    auth_client, smtp_alert, monkeypatch
+):
+    alert_dispatcher._record([smtp_alert.id], [_budget("Anna"), _error()])
+    sent = []
+    _during_the_save(monkeypatch, lambda: sent.extend(_run(smtp_alert)))
+    assert _save(auth_client, smtp_alert, provider_config=SENDER).status_code == 200
+    assert len(sent) == 1 and _run(smtp_alert, 6) == []
+    assert smtp_alert.last_triggered_at is not None
+
+
+def test_a_save_writes_its_own_fields_only(auth_client, smtp_alert, monkeypatch):
+    """Somebody else renames the alert and moves it to another server meanwhile."""
+    config = CredentialManager.decrypt(bytes(smtp_alert.encrypted_config))
+    moved = config | {"host": "other.example.com", "password": "another-made-up"}
+
+    def somebody_else():
+        AgentccEmailAlert.no_workspace_objects.filter(id=smtp_alert.id).update(
+            name="renamed", encrypted_config=CredentialManager.encrypt(moved)
+        )
+
+    _during_the_save(monkeypatch, somebody_else)
+    saved = _save(auth_client, smtp_alert, cooldown_minutes=9, provider_config=SENDER)
+    assert saved.status_code == 200, saved.content
+    smtp_alert.refresh_from_db()
+    assert (smtp_alert.name, smtp_alert.cooldown_minutes) == ("renamed", 9)
+    now = CredentialManager.decrypt(bytes(smtp_alert.encrypted_config))
+    assert (now["host"], now["password"], now["from_email"]) == (
+        "other.example.com",
+        "another-made-up",
+        "new@example.com",
+    )
+    # The password that the other one saved goes to no server that it is not for.
+    back = _save(auth_client, smtp_alert, provider_config={"host": "mail.example.com"})
+    assert back.status_code == 400 and "password again" in back.content.decode()
+
+
+def test_the_password_of_a_save_meanwhile_stays_with_its_server(
+    auth_client, smtp_alert, monkeypatch
+):
+    config = CredentialManager.decrypt(bytes(smtp_alert.encrypted_config))
+    moved = config | {"host": "other.example.com", "password": "another-made-up"}
+    _during_the_save(
+        monkeypatch,
+        lambda: AgentccEmailAlert.no_workspace_objects.filter(id=smtp_alert.id).update(
+            encrypted_config=CredentialManager.encrypt(moved)
+        ),
+    )
+    page = {"host": "mail.example.com", "username": "alerts"} | SENDER
+    saved = _save(auth_client, smtp_alert, provider_config=page)
+    assert saved.status_code == 400 and "password again" in saved.content.decode()
+    smtp_alert.refresh_from_db()
+    now = CredentialManager.decrypt(bytes(smtp_alert.encrypted_config))
+    assert now == moved
+
+
+def test_an_alert_that_was_deleted_meanwhile_is_not_saved(
+    auth_client, smtp_alert, monkeypatch
+):
+    _during_the_save(
+        monkeypatch,
+        lambda: AgentccEmailAlert.no_workspace_objects.filter(id=smtp_alert.id).update(
+            deleted=True
+        ),
+    )
+    saved = _save(auth_client, smtp_alert, provider_config=SENDER)
+    assert saved.status_code == 400 and "not found" in saved.content.decode()
+
+
 @pytest.mark.parametrize("works", [True, False])
 def test_a_test_email_that_works_ends_the_wait(auth_client, alert, works):
     alert_dispatcher._record([alert.id], [_error()])
@@ -198,6 +438,8 @@ def test_a_provider_that_is_slow_to_answer_gets_the_email_once(alert, provider):
                 now=timezone.now() + timedelta(minutes=10 * sent),
             )
         assert totals == {"sent": sent, "failed": 1 - sent}
+    alert.refresh_from_db()
+    assert alert.dispatch_state["unconfirmed"] is True
 
 
 class SlowServer(threading.Thread):
@@ -252,3 +494,4 @@ def test_a_mail_server_that_has_the_whole_mail_gets_it_once(
     server.done.set()
     server.listener.close()
     assert result["success"] is sent and server.mails == int(sent)
+    assert result.get("unconfirmed", False) is sent

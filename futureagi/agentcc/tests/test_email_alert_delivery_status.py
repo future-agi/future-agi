@@ -68,7 +68,7 @@ def test_an_smtp_mail_has_a_date_and_an_id(alert):
         patch.object(email_sender.smtplib, "SMTP") as smtp,
     ):
         result = email_sender._send_via_smtp(config, ["a@example.com"], "s", "<p>b</p>")
-    assert result == {"success": True}
+    assert result == {"success": True, "certificate_unverified": False}
     mail = message_from_string(smtp.return_value.sendmail.call_args.args[2])
     assert parsedate_to_datetime(mail["Date"]).tzinfo is not None
     assert mail["Message-ID"].endswith("@example.com>")

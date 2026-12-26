@@ -26,6 +26,7 @@ import { LoadingButton } from "@mui/lab";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { isEqual, pickBy } from "lodash";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import NotificationFilters from "../notification-filters/NotificationFilters";
@@ -35,7 +36,12 @@ import {
   useUpdateEmailAlert,
   useTestEmailAlert,
 } from "./hooks/useEmailAlerts";
-import { CERTIFICATE_UNVERIFIED, EVENT_OPTIONS } from "./emailAlertEvents";
+import {
+  CERTIFICATE_UNVERIFIED,
+  EVENT_OPTIONS,
+  deliveryUnconfirmed,
+  testSeverity,
+} from "./emailAlertEvents";
 import { smallFieldSx } from "../components/frame/fieldRow";
 
 // Full timing detail behind the info tip under the event checkboxes.
@@ -296,6 +302,33 @@ const thresholdPayloadFor = (stored, values) => {
   return payload;
 };
 
+const payloadFor = (values, alert) => ({
+  name: values.name.trim(),
+  recipients: values.recipients,
+  events: values.events,
+  thresholds: thresholdPayloadFor(alert?.thresholds, values),
+  provider: values.provider,
+  provider_config: buildProviderConfig(values, alert),
+  cooldown_minutes: Number(values.cooldownMinutes),
+  is_active: values.isActive,
+  filters: cleanFilters(values.filters),
+});
+
+// What the person changed. The server keeps the rest as it is, also a setting that this
+// form does not show, such as TLS, and what somebody else saved meanwhile.
+const changesOf = (values, alert) => {
+  const payload = payloadFor(values, alert);
+  const untouched = payloadFor(formValuesFor(alert), alert);
+  untouched.thresholds = alert.thresholds || {};
+  if (payload.provider !== untouched.provider) return payload;
+  payload.provider_config = pickBy(
+    payload.provider_config,
+    (value, key) => !isEqual(value, untouched.provider_config[key]),
+  );
+  untouched.provider_config = {};
+  return pickBy(payload, (value, key) => !isEqual(value, untouched[key]));
+};
+
 function FormField({ control, name, helperText, deps, ...props }) {
   return (
     <Controller
@@ -364,18 +397,6 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
 
   const onSubmit = (values) => {
     setError(null);
-    const payload = {
-      name: values.name.trim(),
-      recipients: values.recipients,
-      events: values.events,
-      thresholds: thresholdPayloadFor(alert?.thresholds, values),
-      provider: values.provider,
-      provider_config: buildProviderConfig(values, alert),
-      cooldown_minutes: Number(values.cooldownMinutes),
-      is_active: values.isActive,
-      filters: cleanFilters(values.filters),
-    };
-
     const handler = {
       onSuccess: () => onClose(),
       onError: (err) => {
@@ -389,9 +410,9 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
     };
 
     if (isEdit) {
-      updateAlert({ id: alert.id, ...payload }, handler);
+      updateAlert({ id: alert.id, ...changesOf(values, alert) }, handler);
     } else {
-      createAlert(payload, handler);
+      createAlert(payloadFor(values), handler);
     }
   };
 
@@ -403,7 +424,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       {
         onSuccess: (data) => {
           setTestResult({
-            severity: data?.status ? "success" : "error",
+            severity: data?.status ? testSeverity(data) : "error",
             message:
               data?.result?.message || data?.message || "Test completed.",
           });
@@ -444,6 +465,11 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
           )}
           {alert?.certificate_unverified && (
             <Alert severity="warning">{CERTIFICATE_UNVERIFIED}</Alert>
+          )}
+          {alert?.delivery_unconfirmed && (
+            <Alert severity="warning">
+              {deliveryUnconfirmed(alert.provider)}
+            </Alert>
           )}
           <FormField
             control={control}

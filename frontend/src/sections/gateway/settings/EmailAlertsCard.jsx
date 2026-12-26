@@ -26,7 +26,12 @@ import {
 } from "../constants/gatewayAdmin";
 import LogStorageOffNotice from "../webhooks/LogStorageOffNotice";
 import EmailAlertDialog from "./EmailAlertDialog";
-import { CERTIFICATE_UNVERIFIED, EVENT_OPTIONS } from "./emailAlertEvents";
+import {
+  CERTIFICATE_UNVERIFIED,
+  EVENT_OPTIONS,
+  deliveryUnconfirmed,
+  testSeverity,
+} from "./emailAlertEvents";
 import {
   useDeleteEmailAlert,
   useEmailAlerts,
@@ -52,6 +57,10 @@ Cell.propTypes = { children: PropTypes.node };
 // The alert's name, when it was last sent, its last failed delivery and what is
 // wrong with its mail server.
 function NameCell({ data }) {
+  const notes = [
+    data.certificate_unverified && "Certificate not verified",
+    data.delivery_unconfirmed && "Last email not confirmed",
+  ].filter(Boolean);
   return (
     <Stack justifyContent="center" sx={{ height: 1, minWidth: 0 }}>
       <OverflowTooltip title={data.name}>
@@ -82,10 +91,12 @@ function NameCell({ data }) {
           </Typography>
         </OverflowTooltip>
       )}
-      {data.certificate_unverified && (
-        <Typography typography="s3" color="warning.main" noWrap>
-          Certificate not verified
-        </Typography>
+      {notes.length > 0 && (
+        <OverflowTooltip title={notes.join(". ")}>
+          <Typography typography="s3" color="warning.main" noWrap>
+            {notes.join(". ")}
+          </Typography>
+        </OverflowTooltip>
       )}
     </Stack>
   );
@@ -332,6 +343,7 @@ export default function EmailAlertsCard() {
   );
 
   const unverified = alerts.filter((alert) => alert.certificate_unverified);
+  const unconfirmed = alerts.filter((alert) => alert.delivery_unconfirmed);
 
   const openDialog = (alert) => {
     setEditingAlert(alert);
@@ -345,7 +357,7 @@ export default function EmailAlertsCard() {
         onSuccess: (data) =>
           enqueueSnackbar(
             data?.result?.message || data?.message || "Test email sent",
-            { variant: data?.status === false ? "error" : "success" },
+            { variant: testSeverity(data) },
           ),
         onError: (err) =>
           enqueueSnackbar(
@@ -412,6 +424,15 @@ export default function EmailAlertsCard() {
             {CERTIFICATE_UNVERIFIED}
           </Alert>
         )}
+        {unconfirmed.map((alert) => (
+          <Alert
+            key={alert.id}
+            severity="warning"
+            sx={{ mb: 1.5, overflowWrap: "anywhere" }}
+          >
+            {alert.name}: {deliveryUnconfirmed(alert.provider)}
+          </Alert>
+        ))}
         {isLoading && <ContentSkeleton rows={3} label="Loading email alerts" />}
         {!isLoading && isError && (
           <Alert

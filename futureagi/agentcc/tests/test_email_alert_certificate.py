@@ -5,6 +5,7 @@ import ipaddress
 import socket
 import ssl
 import threading
+import time
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -66,7 +67,10 @@ def _certificate(folder, name=HOST, ends=timedelta(days=30)):
 
 
 class MailServer(threading.Thread):
-    """Takes one mail for each connection and keeps what it was told."""
+    """Takes one mail for each connection and keeps what it was told. ``pause``: seconds
+    after a connection in which it refuses the next one."""
+
+    pause, last = 0, 0.0
 
     def __init__(self, certificate):
         super().__init__(daemon=True)
@@ -83,6 +87,14 @@ class MailServer(threading.Thread):
             except OSError:
                 return
             self.connections += 1
+            early, self.last = (
+                time.monotonic() < self.last + self.pause,
+                time.monotonic(),
+            )
+            if early:
+                conn.sendall(b"421 too many connections\r\n")
+                conn.close()
+                continue
             try:
                 self.talk(conn)
             except OSError:  # the client left, also in the middle of the greeting
@@ -95,8 +107,8 @@ class MailServer(threading.Thread):
             word = line.split()[0].upper()
             self.told.append(line.decode())
             if word == b"EHLO":
-                more = b"AUTH PLAIN" if tls else b"STARTTLS"
-                conn.sendall(b"250-mail\r\n250 " + more + b"\r\n")
+                more = b"" if tls else b"250-STARTTLS\r\n"
+                conn.sendall(b"250-mail\r\n" + more + b"250 AUTH PLAIN\r\n")
             elif word == b"STARTTLS":
                 conn.sendall(b"220 go\r\n")
                 conn = self.context.wrap_socket(conn, server_side=True)
@@ -358,8 +370,156 @@ def test_a_known_certificate_takes_one_connection_for_each_mail(
         cooldown_minutes=0
     )
     _raise(organization, alert)
-    assert (server.mails, server.connections) == (1, 2)  # the first one finds out
+    assert (server.mails, server.connections) == (1, 2)  # and one look, without a mail
     _raise(organization, alert)
     assert (server.mails, server.connections) == (2, 3)
     assert _test(auth_client, alert.id).status_code == 200  # and a test looks again
     assert (server.mails, server.connections) == (3, 5)
+
+
+@pytest.mark.parametrize("page", ["now", "of an earlier version"])
+@pytest.mark.parametrize(
+    "saved",
+    [{"use_tls": False}, {"username": ""}, {"password": "****"}],
+    ids=["TLS off", "a password without a user name", "the stars as the password"],
+)
+def test_an_edit_of_the_cooldown_stops_no_alert(
+    auth_client, organization, mail_server, saved, page
+):
+    """The page sends what was changed. One of an earlier version, which can be open while
+    the server is updated, sends the whole connection and always use_tls true."""
+    server, _ = mail_server()
+    alert = _saved_before(organization, **saved)
+    _raise(organization, alert)
+    assert server.mails == 1
+    body = {"cooldown_minutes": 0}
+    if page != "now":
+        body |= _payload(use_tls=True)
+        if saved.get("username") == "":
+            body["provider_config"] |= {"username": "", "password": ""}
+        else:
+            del body["provider_config"]["password"]
+    changed = auth_client.patch(f"{ALERTS_URL}{alert.id}/", body, format="json")
+    assert changed.status_code == 200, changed.content
+    _raise(organization, alert)
+    assert server.mails == 2
+
+
+def test_a_server_that_takes_one_connection_at_a_time_gets_each_mail(
+    auth_client, organization, mail_server
+):
+    server, _ = mail_server()
+    server.pause = 0.6
+    alert = _saved_before(organization)
+    AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
+        cooldown_minutes=0
+    )
+    for mails in (1, 2):
+        _raise(organization, alert)
+        assert server.mails == mails
+        time.sleep(0.7)
+    # Nobody could look at the certificate yet, so nothing is said of it.
+    assert _shown(auth_client, alert.id)["certificate_unverified"] is False
+    assert _test(auth_client, alert.id).status_code == 200 and server.mails == 3
+
+
+def test_a_certificate_that_ends_costs_one_try(
+    auth_client, organization, mail_server, monkeypatch
+):
+    """It could be verified the last time, so the mail goes with the check. That finds out,
+    and the connection after it is refused: the next one needs no second."""
+    server, path = mail_server()
+    alert = _saved_before(organization)
+    AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
+        cooldown_minutes=0
+    )
+    monkeypatch.setenv("SSL_CERT_FILE", path)
+    _raise(organization, alert)
+    _raise(organization, alert)
+    assert (server.mails, server.connections) == (2, 3)
+    monkeypatch.delenv("SSL_CERT_FILE")
+    server.pause = 0.6
+    time.sleep(0.7)
+    _raise(organization, alert)
+    shown = _shown(auth_client, alert.id)
+    assert server.mails == 2
+    assert shown["certificate_unverified"] is True and shown["last_error"]
+    time.sleep(0.7)
+    alert_dispatcher.dispatch_pending(org_id=str(organization.id))
+    assert server.mails == 3 and not _shown(auth_client, alert.id)["last_error"]
+
+
+def _config(alert):
+    alert.refresh_from_db()
+    return CredentialManager.decrypt(bytes(alert.encrypted_config))
+
+
+@pytest.mark.parametrize("password", ["****", "", None])
+def test_a_password_that_is_none_keeps_the_saved_one(
+    auth_client, organization, mail_server, password
+):
+    """What a read shows in its place, sent back, and an empty one with a user name."""
+    server, _ = mail_server()
+    alert = _saved_before(organization)
+    config = {"username": LOGIN["username"], "password": password, "port": 587}
+    changed = auth_client.patch(
+        f"{ALERTS_URL}{alert.id}/",
+        {"provider_config": {k: v for k, v in config.items() if v is not None}},
+        format="json",
+    )
+    assert changed.status_code == 200, changed.content
+    assert _config(alert)["password"] == LOGIN["password"]
+    _raise(organization, alert)
+    assert server.mails == 1
+    # Nor does it take the saved one to another server.
+    moved = auth_client.patch(
+        f"{ALERTS_URL}{alert.id}/",
+        {
+            "provider_config": {"host": "other.example.com"}
+            | ({} if password is None else {"password": password})
+        },
+        format="json",
+    )
+    assert moved.status_code == 400 and "password again" in moved.content.decode()
+
+
+def test_a_password_without_a_user_name_does_not_hold_an_edit_back(
+    auth_client, organization
+):
+    alert = _saved_before(organization, username="")
+    changed = auth_client.patch(
+        f"{ALERTS_URL}{alert.id}/",
+        {"provider_config": {"host": "other.example.com"}},
+        format="json",
+    )
+    assert changed.status_code == 200, changed.content
+    config = _config(alert)
+    assert "password" not in config and config["verify_certificate"] is True
+    alone = auth_client.patch(
+        f"{ALERTS_URL}{alert.id}/",
+        {"provider_config": {"password": "another-made-up"}},
+        format="json",
+    )
+    assert alone.status_code == 400
+
+
+def test_a_sendgrid_key_as_stars_is_no_new_one(auth_client):
+    created = auth_client.post(
+        ALERTS_URL,
+        _payload()
+        | {
+            "provider": "sendgrid",
+            "provider_config": {"api_key": "a-made-up-key", "from_email": "a@b.io"},
+        },
+        format="json",
+    )
+    alert = AgentccEmailAlert.no_workspace_objects.get(
+        id=created.json()["result"]["id"]
+    )
+    changed = auth_client.patch(
+        f"{ALERTS_URL}{alert.id}/",
+        {"provider_config": {"api_key": "****", "from_email": "c@d.io"}},
+        format="json",
+    )
+    assert changed.status_code == 200, changed.content
+    assert _config(alert) == {"api_key": "a-made-up-key", "from_email": "c@d.io"}

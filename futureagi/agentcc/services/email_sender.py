@@ -2,6 +2,7 @@ import logging
 import re
 import smtplib
 import ssl
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -223,9 +224,13 @@ def _send_via_resend(config, recipients, subject, body):
 VERIFY_CERTIFICATE = "verify_certificate"
 
 
-def _send_via_smtp(config, recipients, subject, body, known_unverified=False):
-    """Send email via SMTP. ``known_unverified``: the certificate could not be verified
-    the last time, and the settings do not ask for it."""
+def _send_via_smtp(config, recipients, subject, body, unverified=None):
+    """Send email via SMTP. The result says what the server's answers mean for the alert:
+    ``certificate_unverified`` once that is known, also when the send failed, and
+    ``unconfirmed`` when the server has the mail and did not say so in time.
+
+    ``unverified``: what was found the last time for an alert that does not ask for the
+    check (certificate_unverified), None when nobody looked yet or somebody asks again."""
     host = config.get("host", "")
     port = config.get("port", 587)
     username = config.get("username", "")
@@ -256,35 +261,51 @@ def _send_via_smtp(config, recipients, subject, body, known_unverified=False):
     domain = parseaddr(from_email)[1].rpartition("@")[2]
     msg["Message-ID"] = make_msgid(domain=domain or None)
     msg.attach(MIMEText(body, "html"))
+    target = (addresses[0], port_int, clean_host.rstrip("."))
 
     def send(tls):
-        _smtp_session(
-            (addresses[0], port_int, clean_host.rstrip(".")),
+        confirmed = _send_one_mail(
+            target,
             tls,
             (username, password),
             (from_email, recipients, msg.as_string()),
         )
+        return (
+            {"success": True} if confirmed else {"success": True, "unconfirmed": True}
+        )
 
-    must_verify = config.get(VERIFY_CERTIFICATE) is True
+    found = {}
     try:
-        if must_verify or not (use_tls and known_unverified):
-            try:
-                send(ssl.create_default_context() if use_tls else None)
-                return {"success": True}
-            except ssl.SSLCertVerificationError:
-                if must_verify:
-                    raise
+        if not use_tls:
+            return send(None)
+        if config.get(VERIFY_CERTIFICATE) is True:
+            return send(ssl.create_default_context())
         # An alert from before the certificate was part of its settings goes on until
         # its connection is changed. The page says so.
-        unverified = ssl.create_default_context()
-        unverified.check_hostname = False
-        unverified.verify_mode = ssl.CERT_NONE
-        send(unverified)
-        return {"success": True, "certificate_unverified": True}
+        if unverified is False:
+            try:
+                return send(ssl.create_default_context())
+            except ssl.SSLCertVerificationError:
+                found = {"certificate_unverified": True}
+        result = send(_any_certificate())
+        if unverified is None and "unconfirmed" not in result:
+            # After the mail, and in a connection of its own: a server that takes one
+            # connection in a short time gets the mail with it, as before the check.
+            verified = _certificate_verifies(target)
+            if verified is not None:
+                found = {"certificate_unverified": not verified}
+        return result | found
     except OSError as exc:
         # smtplib.SMTPException and ssl.SSLError subclass OSError.
         logger.warning("Failed to send alert email via SMTP (%s)", type(exc).__name__)
-        return {"success": False, "error": _failure_reason("smtp", exc)}
+        return {"success": False, "error": _failure_reason("smtp", exc), **found}
+
+
+def _any_certificate():
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
 
 
 def _watch_hand_over(server):
@@ -301,32 +322,51 @@ def _watch_hand_over(server):
     return handed_over
 
 
-def _smtp_session(target, tls, login, mail):
-    """One connection to the checked address of an SMTP server, for one mail. ``tls``:
-    the context for STARTTLS, None without."""
+@contextmanager
+def _smtp_server(target, tls):
+    """One connection to the checked address of an SMTP server. ``tls``: the context for
+    STARTTLS, None without."""
     address, port, host = target
-    server = None
+    server = smtplib.SMTP(address, port, timeout=PROVIDER_TIMEOUT)
     try:
-        server = smtplib.SMTP(address, port, timeout=PROVIDER_TIMEOUT)
-        handed_over = _watch_hand_over(server)
         server.__dict__["_host"] = host  # the name that the certificate is for
         if tls is not None:
             server.starttls(context=tls)
+        yield server
+    finally:
+        try:
+            server.quit()
+        except Exception:
+            pass
+
+
+def _send_one_mail(target, tls, login, mail):
+    """Send one mail in one connection. Returns whether the server confirmed it: one that
+    has the whole mail and is slow to say so does not get it again, which would bring it
+    twice."""
+    with _smtp_server(target, tls) as server:
+        handed_over = _watch_hand_over(server)
         if all(login):
             server.login(*login)
         try:
             server.sendmail(*mail)
         except smtplib.SMTPServerDisconnected as exc:
-            # The server has the whole mail and is slow to say so. Sending it again
-            # would bring it twice.
             if not (handed_over and isinstance(exc.__context__, TimeoutError)):
                 raise
-    finally:
-        if server:
-            try:
-                server.quit()
-            except Exception:
-                pass
+            return False
+    return True
+
+
+def _certificate_verifies(target):
+    """Whether the certificate of a mail server can be verified, None when it did not come
+    to that. Sends nothing, neither a mail nor the password."""
+    try:
+        with _smtp_server(target, ssl.create_default_context()):
+            return True
+    except ssl.SSLCertVerificationError:
+        return False
+    except OSError:
+        return None
 
 
 @temporal_activity(max_retries=0, time_limit=120, queue=ALERT_EMAIL_QUEUE)
@@ -470,7 +510,7 @@ def send_test_email(alert, recipient=None):
     """Send a test email through the alert's stored provider now, to its recipients or
     to ``recipient``. The cooldown neither stops it nor starts with it: the first real
     event after a test is sent. One that works ends the wait of the failed sends."""
-    from agentcc.services.alert_dispatcher import note_certificate, note_working
+    from agentcc.services.alert_dispatcher import note_test
 
     result = deliver_email(
         alert,
@@ -481,11 +521,9 @@ def send_test_email(alert, recipient=None):
             "test.email",
             {"message": "This is a test email from Agentcc Gateway."},
         ),
-        check_certificate=True,
+        look_again=True,
     )
-    note_certificate(alert, result)
-    if result.get("success"):
-        note_working(alert)
+    note_test(alert, result)
     return result
 
 
@@ -497,13 +535,14 @@ def event_label(event_type):
     return labels.get(event_type) or str(event_type).replace(".", " ").title()
 
 
-def deliver_email(alert, recipients, subject, body, check_certificate=False):
+def deliver_email(alert, recipients, subject, body, look_again=False):
     """Send one email through the alert's stored provider (SMTP, SendGrid, Resend).
 
     Never raises: a failure comes back as {"success": False, "error"}, where "error" is
     one of this module's fixed messages or a provider's HTTP status (public_error). The
-    provider's or the server's own text goes nowhere. ``check_certificate``: try to verify
-    the certificate of a mail server again that could not be verified the last time.
+    provider's or the server's own text goes nowhere. "unconfirmed" and
+    "certificate_unverified" are those of _send_via_smtp. ``look_again``: look at the
+    certificate of a mail server also when it is known.
     """
     if not recipients:
         return {"success": False, "error": NO_RECIPIENTS}
@@ -521,43 +560,57 @@ def deliver_email(alert, recipients, subject, body, check_certificate=False):
         elif alert.provider == "resend":
             result = _send_via_resend(config, recipients, subject, body)
         elif alert.provider == "smtp":
-            known_unverified = (alert.dispatch_state or {}).get(
-                "certificate_unverified"
-            )
+            known = (alert.dispatch_state or {}).get("certificate_unverified")
             result = _send_via_smtp(
                 config,
                 recipients,
                 subject,
                 body,
-                known_unverified=bool(known_unverified) and not check_certificate,
+                unverified=None if look_again else known,
             )
         else:
             result = {"success": False, "error": SEND_FAILED}
     except requests.ReadTimeout:
-        # The provider has the whole request (as in _smtp_session).
-        return {"success": True}
-    except Exception as e:
+        # The provider has the whole request (as in _send_one_mail).
+        return {"success": True, "unconfirmed": True}
+    except Exception as e:  # noqa: BLE001 - boundary exception handling
         # The class only: the text, which can quote a password, is for the caller.
         logger.warning("Failed to send alert email (%s)", type(e).__name__)
         return {"success": False, "error": _failure_reason(alert.provider, e)}
     if result.get("success"):
         return result
-    return {"success": False, "error": public_error(result.get("error"))}
+    return result | {"error": public_error(result.get("error"))}
 
 
 def _budget_rows(budgets, more):
-    """One row for each budget: when it was first used up, and what the gateway said."""
+    """A row for each budget: what the gateway said, when, and of which request."""
     listed = sorted(budgets.values(), key=lambda b: b.get("at") or "")
     rows = {}
     for number, budget in enumerate(listed, start=1):
         context = budget.get("context") or {}
-        said = context.get("error_message") or context.get("error_code") or ""
-        whose = context.get("api_key_name") or context.get("api_key_id")
-        parts = [budget.get("at") or "", said, f"key {whose}" if whose else ""]
-        rows[f"Budget {number}"] = ", ".join(str(part) for part in parts if part)
+        model = [context.get("model"), context.get("provider")]
+        facts = {
+            "Key": context.get("api_key_name") or context.get("api_key_id"),
+            "Request": context.get("request_id"),
+            "Model": ", ".join(str(part) for part in model if part),
+        }
+        rows[f"Budget {number}"] = [
+            context.get("error_message") or context.get("error_code") or "Used up",
+            _short_time(budget.get("at")),
+            *(f"{name}: {value}" for name, value in facts.items() if value),
+        ]
     if more:
         rows["More"] = f"and {more} more, named in the next email"
     return rows
+
+
+def _short_time(at):
+    """An ISO 8601 time as "26 Dec, 14:54 UTC"."""
+    try:
+        time = datetime.fromisoformat(at).astimezone(UTC)
+    except (TypeError, ValueError):
+        return str(at or "")
+    return f"{time.day} {time:%b, %H:%M} UTC"
 
 
 def _render_digest_body(alert, items):
@@ -587,10 +640,16 @@ def _render_digest_body(alert, items):
                 **_budget_rows(budgets, item.get("more")),
             }
         cells = "".join(
-            f"<tr><td style='padding:4px 8px;font-weight:bold'>{html.escape(str(k))}</td>"
-            f"<td style='padding:4px 8px'>{html.escape(str(v))}</td></tr>"
-            for k, v in rows.items()
-            if v not in ("", None)
+            f"<tr><td style='padding:4px 8px;font-weight:bold;vertical-align:top'>"
+            f"{html.escape(str(name))}</td><td style='padding:4px 8px'>"
+            + "<br>".join(
+                html.escape(str(line))
+                for line in (value if isinstance(value, list) else [value])
+                if line
+            )
+            + "</td></tr>"
+            for name, value in rows.items()
+            if value not in ("", None)
         )
         sections.append(
             f"<table style='margin-top:12px;border-collapse:collapse'>{cells}</table>"

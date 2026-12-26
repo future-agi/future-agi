@@ -26,18 +26,21 @@ threshold that is crossed during the cooldown stays pending like any event.
 
 State lives on the alert row (migration 0048_r7_email_alert_state):
 ``dispatch_state = {"pending": {event: {count, first_at, last_at, context}},
-"budget_keys": {key: expires_at}, "retry": {failures, at}, "last_sent": [event],
-"certificate_unverified": bool}``.
+"sending": {key: {at, expires, context, since}}, "budget_keys": {key: expires_at},
+"retry": {failures, at}, "last_sent": [event], "certificate_unverified": bool | None,
+"unconfirmed": bool}``.
 Of budget.exceeded each budget is kept, not only the latest context: ``"budgets":
 {key: {at, expires, context}}``. An email names up to BUDGETS_PER_EMAIL of them and the
-rest goes out with the next one.
+rest goes out with the next one. sending holds those of an email that is on its way: they
+wait again when it fails, and also when the program was stopped in the middle (_put_back).
 retry is there after a failed send: how many failed in a row and when to try
 again. A send that works and an edit of the mail settings empty it. last_sent
-names the events of the last email, and certificate_unverified says that it went to a
-mail server whose certificate could not be verified. budget.exceeded is recorded once per
+names the events of the last email. certificate_unverified says whether it went to a mail
+server whose certificate could not be verified (None: nobody looked yet), and unconfirmed
+that the server has it and did not say so in time. budget.exceeded is recorded once per
 budget key per alert (contract K1: the refusal's level and period start, else
 its error code and UTC day; log_ingestion._budget_dedupe_key). A budget counts as told
-once an email that names it was sent, and until its period is over (claim_budget_key),
+once the server confirmed an email that names it, and until its period is over (claim_budget_key),
 so a refusal storm never sends a second email for one period. State writes use queryset updates: they never
 change the alert's updated_at.
 """
@@ -81,6 +84,9 @@ MAX_BUDGET_KEYS = 2000
 # place is not told, so its next refusal brings it again.
 BUDGETS_PER_EMAIL = 10
 MAX_WAITING_BUDGETS = 200
+# Longer than any send takes: the budgets of one that began before that wait again, the
+# program was stopped in the middle.
+MAX_SEND_TIME = timedelta(minutes=10)
 # A key is kept this long past the end of its period (late log deliveries).
 BUDGET_KEY_GRACE = timedelta(days=1)
 # After a failed send the alert waits, twice as long after each further one: a
@@ -181,12 +187,15 @@ def _state(alert):
     state = alert.dispatch_state if isinstance(alert.dispatch_state, dict) else {}
     pending = state.get("pending")
     keys = state.get("budget_keys")
+    unverified = state.get("certificate_unverified")
     return {
         "pending": dict(pending) if isinstance(pending, dict) else {},
+        "sending": dict(state.get("sending") or {}),
         "budget_keys": dict(keys) if isinstance(keys, dict) else {},
         "retry": state.get("retry") or {},
         "last_sent": state.get("last_sent") or [],
-        "certificate_unverified": bool(state.get("certificate_unverified")),
+        "certificate_unverified": None if unverified is None else bool(unverified),
+        "unconfirmed": bool(state.get("unconfirmed")),
     }
 
 
@@ -195,42 +204,38 @@ def _write(alert_id, **fields):
     AgentccEmailAlert.no_workspace_objects.filter(id=alert_id).update(**fields)
 
 
-def note_certificate(alert, result):
-    """Keep on the alert whether its last email went to a mail server whose certificate
-    could not be verified (email_sender._send_via_smtp). A failed send says nothing."""
-    if not result.get("success"):
-        return
-    unverified = bool(result.get("certificate_unverified"))
-    if unverified == _state(alert)["certificate_unverified"]:
-        return
-    with transaction.atomic():
-        current = (
-            AgentccEmailAlert.no_workspace_objects.select_for_update()
-            .filter(id=alert.id)
-            .first()
-        )
-        if current is not None:
-            _write(
-                current.id,
-                dispatch_state=_state(current) | {"certificate_unverified": unverified},
-            )
+def _locked(alert_id):
+    """The alert as it is now, locked for a change (in a transaction); None when gone."""
+    return (
+        AgentccEmailAlert.no_workspace_objects.select_for_update()
+        .filter(id=alert_id)
+        .first()
+    )
 
 
-def note_working(alert):
-    """A test email went out: what waits is tried at once, and the last failure is over."""
+def _notes(result):
+    """What the result of a send (email_sender._send_via_smtp) says of the mail server."""
+    unverified = result.get("certificate_unverified")
+    return {} if unverified is None else {"certificate_unverified": bool(unverified)}
+
+
+def note_test(alert, result):
+    """Keep on the alert what a test email showed. One that works ends the wait after
+    failed sends: what waits is tried at once."""
+    notes = _notes(result)
+    fields = {}
+    if result.get("success"):
+        notes["unconfirmed"] = bool(result.get("unconfirmed"))
+        if not notes["unconfirmed"]:
+            notes["retry"] = {}
+            fields = {"last_error": "", "last_error_at": None}
     with transaction.atomic():
-        current = (
-            AgentccEmailAlert.no_workspace_objects.select_for_update()
-            .filter(id=alert.id)
-            .first()
-        )
-        if current is not None and (current.last_error or _state(current)["retry"]):
-            _write(
-                current.id,
-                dispatch_state=_state(current) | {"retry": {}},
-                last_error="",
-                last_error_at=None,
-            )
+        current = _locked(alert.id)
+        if current is None:
+            return
+        state = _state(current)
+        if state | notes != state or (fields and current.last_error):
+            _write(current.id, dispatch_state=state | notes, **fields)
 
 
 def _clip(value):
@@ -272,6 +277,20 @@ def _add_budget(pending, key, budget):
     return True
 
 
+def _drop_budget(pending, key):
+    item = pending.get("budget.exceeded") or {}
+    if key not in (item.get("budgets") or {}):
+        return
+    budgets = {name: b for name, b in item["budgets"].items() if name != key}
+    if budgets:
+        pending["budget.exceeded"] = item | {
+            "budgets": budgets,
+            "count": len(budgets),
+        }
+    else:
+        del pending["budget.exceeded"]
+
+
 def wanted_pending(alert, pending):
     """What of ``pending`` the alert still asks for: nothing when it is off."""
     if not (alert.is_active and isinstance(pending, dict)):
@@ -304,7 +323,7 @@ def _record(alert_ids, events):
                 context = {k: _clip(v) for k, v in event["context"].items()}
                 key = event.get("budget_key")
                 if key:
-                    if key in state["budget_keys"]:
+                    if key in state["budget_keys"] or key in state["sending"]:
                         continue
                     expires = event.get("budget_key_expires")
                     touched |= _add_budget(
@@ -407,8 +426,8 @@ def _retry_wait(failures):
 
 
 def _take_budgets(state, pending, now):
-    """Leave in ``pending`` the budgets that one email names and mark them as told; what
-    is over stays for the next one and is returned."""
+    """Leave in ``pending`` the budgets that one email names, and keep them as on their
+    way; what is over stays for the next one and is returned."""
     item = pending.get("budget.exceeded") or {}
     budgets = item.get("budgets") or {}
     if not budgets:
@@ -416,19 +435,53 @@ def _take_budgets(state, pending, now):
     order = sorted(budgets, key=lambda key: budgets[key].get("at") or "")
     named, rest = order[:BUDGETS_PER_EMAIL], order[BUDGETS_PER_EMAIL:]
     for key in named:
-        state["budget_keys"], _ = claim_budget_key(
-            state["budget_keys"], key, _expiry(budgets[key].get("expires")), now
-        )
+        state["sending"][key] = budgets[key] | {"since": now.isoformat()}
     pending["budget.exceeded"] = item | {
         "budgets": {key: budgets[key] for key in named},
         "more": len(rest),
     }
-    if not rest:
-        return {}
-    waiting = {}
+    waiting: dict = {}
     for key in rest:
         _add_budget(waiting, key, budgets[key])
     return waiting
+
+
+def _budgets_of(pending):
+    return (pending.get("budget.exceeded") or {}).get("budgets") or {}
+
+
+def _off_the_way(state, budgets, since):
+    """The budgets of an email that began at ``since`` are not on their way any more."""
+    for key in budgets:
+        if state["sending"].get(key, {}).get("since") == since:
+            del state["sending"][key]
+
+
+def _put_back(alert, state, budgets):
+    """Budgets that no email named wait again, if the alert still asks for them. If not,
+    their next refusal brings them: they do not count as told."""
+    if wanted_pending(alert, {"budget.exceeded": budgets}):
+        for key, budget in budgets.items():
+            if key not in state["budget_keys"]:
+                _add_budget(
+                    state["pending"],
+                    key,
+                    {name: v for name, v in budget.items() if name != "since"},
+                )
+
+
+def _put_back_lost(alert, state, now):
+    """The same for the budgets of an email whose send never ended. The caller found the
+    cooldown over, which starts with a send; without one MAX_SEND_TIME says it."""
+    lost = {
+        key: budget
+        for key, budget in state["sending"].items()
+        if alert.cooldown_minutes > 0
+        or (_expiry(budget.get("since")) or now) + MAX_SEND_TIME <= now
+    }
+    for key in lost:
+        del state["sending"][key]
+    _put_back(alert, state, lost)
 
 
 def _claim(alert_id, now):
@@ -448,15 +501,15 @@ def _claim(alert_id, now):
         if alert is None:
             return None
         state = _state(alert)
-        state["pending"] = wanted_pending(alert, state["pending"])
         retry = state["retry"]
-        if (
-            not state["pending"]
-            or _cooling(alert, now)
-            or (retry and now < datetime.fromisoformat(retry["at"]))
+        if _cooling(alert, now) or (
+            retry and now < datetime.fromisoformat(retry["at"])
         ):
             return None
-        pending = state["pending"]
+        _put_back_lost(alert, state, now)
+        pending = wanted_pending(alert, state["pending"])
+        if not pending:
+            return None
         previous = alert.last_triggered_at
         state["pending"] = _take_budgets(state, pending, now)
         state["retry"] = {}
@@ -467,26 +520,47 @@ def _claim(alert_id, now):
     return alert, pending, previous, retry.get("failures", 0)
 
 
-def _release(alert, pending, previous, failures, now, error):
+def _finish(alert, pending, now, result):
+    """After a send that worked: its budgets count as told, and the last failure is over.
+    When the server has the email and did not confirm it, they do not: it can still have
+    refused it, and the next refusal of the budget names it again."""
+    budgets = _budgets_of(pending)
+    with transaction.atomic():
+        current = _locked(alert.id)
+        if current is None:
+            return
+        state = _state(current)
+        _off_the_way(state, budgets, now.isoformat())
+        state["unconfirmed"] = bool(result.get("unconfirmed"))
+        if not state["unconfirmed"]:
+            for key, budget in budgets.items():
+                _drop_budget(state["pending"], key)  # there when the send took too long
+                state["budget_keys"], _ = claim_budget_key(
+                    state["budget_keys"], key, _expiry(budget.get("expires")), now
+                )
+        _write(
+            current.id,
+            dispatch_state=state | _notes(result),
+            last_error="",
+            last_error_at=None,
+        )
+
+
+def _release(alert, pending, previous, failures, now, result):
     """Give a failed send's events back for a later try and record the error,
     as a fixed message (email_sender.public_error). ``failures`` counts this one."""
     from agentcc.services.email_sender import public_error
 
     with transaction.atomic():
-        current = (
-            AgentccEmailAlert.no_workspace_objects.select_for_update()
-            .filter(id=alert.id)
-            .first()
-        )
+        current = _locked(alert.id)
         if current is None:
             return
         state = _state(current)
+        budgets = _budgets_of(pending)
+        _off_the_way(state, budgets, now.isoformat())
+        _put_back(current, state, budgets)
         for event_type, item in wanted_pending(current, pending).items():
-            budgets = item.get("budgets") or {}
-            for key, budget in budgets.items():  # not told after all
-                state["budget_keys"].pop(key, None)
-                _add_budget(state["pending"], key, budget)
-            if budgets:
+            if item.get("budgets"):
                 continue
             _merge(
                 state["pending"],
@@ -496,19 +570,21 @@ def _release(alert, pending, previous, failures, now, error):
                 item.get("last_at") or "",
                 item.get("context") or {},
             )
-        state["retry"] = {
-            "failures": failures,
-            "at": (now + _retry_wait(failures)).isoformat(),
-        }
+        notes = _notes(result)
+        # The send found out that the certificate cannot be verified and needed a second
+        # connection, which failed. The next one needs one, so it does not wait.
+        wait = timedelta(0) if notes else _retry_wait(failures)
+        state["retry"] = {"failures": failures, "at": (now + wait).isoformat()}
+        state["unconfirmed"] = False
         _write(
             current.id,
-            dispatch_state=state,
+            dispatch_state=state | notes,
             last_triggered_at=(
                 previous
                 if current.last_triggered_at == now
                 else current.last_triggered_at
             ),
-            last_error=public_error(error)[:MAX_ERROR_LENGTH],
+            last_error=public_error(result.get("error"))[:MAX_ERROR_LENGTH],
             last_error_at=now,
         )
 
@@ -531,15 +607,14 @@ def _send_one(alert_id, now):
         )
         result = {"success": False, "error": SEND_FAILED}
     if result.get("success"):
-        if alert.last_error or alert.last_error_at:
-            _write(alert.id, last_error="", last_error_at=None)
-        note_certificate(alert, result)
+        _finish(alert, pending, now, result)
         logger.info(
             "email_alert_sent",
             alert_id=str(alert.id),
             org_id=str(alert.organization_id),
             provider=alert.provider,
             events=sorted(pending),
+            confirmed="unconfirmed" not in result,
         )
         return "sent"
     # Kept for a later try: _release gives the events back.
@@ -551,7 +626,7 @@ def _send_one(alert_id, now):
         events=sorted(pending),
         error=result.get("error"),
     )
-    _release(alert, pending, previous, failures + 1, now, result.get("error"))
+    _release(alert, pending, previous, failures + 1, now, result)
     return "failed"
 
 
@@ -564,7 +639,9 @@ def dispatch_pending(org_id=None, now=None, send_until=None):
         alerts = alerts.filter(organization_id=org_id)
     totals = {"sent": 0, "failed": 0}
     for alert_id, state in alerts.values_list("id", "dispatch_state"):
-        if not (isinstance(state, dict) and state.get("pending")):
+        if not (
+            isinstance(state, dict) and (state.get("pending") or state.get("sending"))
+        ):
             continue
         if send_until is not None and time.monotonic() > send_until:
             break
