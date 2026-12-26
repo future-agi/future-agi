@@ -1069,7 +1069,8 @@ export default function ConversationReader({
     const inside = root.current?.contains(target);
     if (!inside && target !== document.body && !target.contains?.(root.current))
       return;
-    if (event.altKey || event.ctrlKey || event.shiftKey) return;
+    const space = event.key === " ";
+    if (event.altKey || event.ctrlKey || (event.shiftKey && !space)) return;
     if (typing(target)) return;
     const take = () => {
       event.preventDefault();
@@ -1117,7 +1118,10 @@ export default function ConversationReader({
     // The keys that scroll reach the words also from the bar and from a
     // claim that does not scroll itself.
     if (event.metaKey || sc.contains(target)) return;
+    // On a button Space is the button's.
+    if (space && target.closest?.("button, a, [tabindex='0']")) return;
     const by = {
+      " ": sc.clientHeight * (event.shiftKey ? -0.9 : 0.9),
       pagedown: sc.clientHeight * 0.9,
       pageup: -sc.clientHeight * 0.9,
       arrowdown: 40,

@@ -571,6 +571,22 @@ describe("the keyboard", () => {
     expect(more.closest(".turn")).toHaveFocus();
   });
 
+  it("reads on with Space after a click on the claim, not on a button", () => {
+    mount(refund());
+    const region = words();
+    region.scrollBy = vi.fn();
+    Object.defineProperty(region, "clientHeight", { value: 800 });
+    const claim = document.querySelector(".claim .why");
+    fireEvent.keyDown(claim, { key: " " });
+    expect(region.scrollBy).toHaveBeenLastCalledWith({ top: 720 });
+    fireEvent.keyDown(claim, { key: " ", shiftKey: true });
+    expect(region.scrollBy).toHaveBeenLastCalledWith({ top: -720 });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Copy link" }), {
+      key: " ",
+    });
+    expect(region.scrollBy).toHaveBeenCalledTimes(2);
+  });
+
   it("walks the turns with the arrows, onto the quotes too", () => {
     mount(refund());
     const line = screen.getByRole("button", { name: /^Turn 1, broke/ });
