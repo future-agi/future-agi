@@ -23,12 +23,15 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_source,
     eval_logger_version_column,
 )
-from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.query_builders.trace_usage import usage_aggregate_sql
 from tracer.services.clickhouse.v2.query_builders.why_events import (
     STATEMENT_BOUNDS,
     bounded_params,
     naive_utc,
+)
+from tracer.services.clickhouse.v2.query_builders.why_series import (
+    EVAL_COUNTED,
+    EVAL_ROW_VALUES,
 )
 
 PROMPT = "prompt"
@@ -195,8 +198,8 @@ def _eval_traces(output) -> str:
     """Eval rows -> trace -> the versions and models of the trace's LLM spans.
 
     Each row's newest version is kept without ``FINAL``, as the eval series
-    reads it. A pass/fail row counts 100 or 0 when it completed with a
-    verdict; a score row counts its score times 100. A trace with no span in
+    reads it: only the rows it counts (``EVAL_COUNTED``), a pass/fail verdict
+    as 100 or 0 and a score times 100. A trace with no span in
     range keeps its rows with no versions or models, so they stay in the
     metric's whole but in neither group. Rows with no trace, as a session
     eval writes, come as one row of their own (``session_row`` 1), so the
@@ -205,12 +208,7 @@ def _eval_traces(output) -> str:
     """
     table, live = eval_logger_source(include_cdc_tombstone_guard=True)
     version = eval_logger_version_column(table)
-    if output == PASS_FAIL:
-        item = "if(output_bool = 1, 100.0, 0.0)"
-        kept = f"output_bool IS NOT NULL AND ({eval_completed_predicate(table)})"
-    else:
-        item = "ifNull(output_float, 0) * 100"
-        kept = "output_float IS NOT NULL AND isFinite(output_float)"
+    item, counted = EVAL_ROW_VALUES[output], EVAL_COUNTED[output]
     return f"""
         SELECT scored.day AS day, ran.prompts AS prompts, ran.models AS models,
             ran.releases AS releases, scored.total AS total, scored.items AS items,
@@ -228,14 +226,16 @@ def _eval_traces(output) -> str:
                 sum(item) AS total, toFloat64(count()) AS items
             FROM (
                 SELECT id, trace_id, created_at, {item} AS item,
-                    ({kept}) AS row_kept, ({live}) AS row_live
+                    ({live}) AS row_live,
+                    ({eval_completed_predicate(table)}) AS row_completed,
+                    ({counted}) AS row_counted
                 FROM {table}
                 PREWHERE custom_eval_config_id = toUUID(%(config_id)s)
                   AND created_at >= %(start)s AND created_at < %(end)s
                 ORDER BY {version} DESC
                 LIMIT 1 BY id
             )
-            WHERE row_live AND row_kept
+            WHERE row_live AND row_counted
             GROUP BY trace, session_row
         ) AS scored
         LEFT JOIN ({_trace_spans("trace_start")}

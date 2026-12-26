@@ -988,7 +988,10 @@ def test_an_eval_pairs_read_scores_runs_by_that_eval_only():
     # those per scored target by creation time and log id, joined on the
     # trace; a run the eval did not score is not paired.
     assert "LIMIT 1 BY id" in query
-    assert "WHERE row_live AND row_completed" in query
+    assert (
+        "WHERE row_live AND output_bool IS NOT NULL AND row_completed"
+        " AND trace_id IS NOT NULL"
+    ) in " ".join(query.split())
     assert "ifNull(observation_span_id, '') AS target" in query
     assert "ORDER BY created_at DESC, log_id DESC" in query
     assert "LIMIT 1 BY scored_trace, target" in query

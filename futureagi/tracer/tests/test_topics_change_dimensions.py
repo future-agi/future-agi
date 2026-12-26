@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from tracer.services.clickhouse.v2.query_builders.why_series import EVAL_COUNTED
 from tracer.services.topics import change_dimensions as dims
 from tracer.services.topics import unit_data
 from tracer.services.why import deployment_sample
@@ -257,7 +258,7 @@ def test_eval_sample_versions_and_trace_scope(monkeypatch, settings, output, tab
     def read(sql, params):
         assert params["config_id"] == cid and params["cap"] == 11 and cid not in sql
         assert sql.index("LIMIT 1 BY id") < sql.index(
-            "WHERE row_live AND row_scored AND row_completed"
+            f"WHERE row_live AND {EVAL_COUNTED[output]}"
         )
         assert ("_peerdb_is_deleted" in sql) == (table == "tracer_eval_logger")
         assert (

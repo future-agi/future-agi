@@ -183,7 +183,7 @@ def test_an_eval_written_after_the_window_of_a_session_in_it_is_read():
 
 
 def test_the_value_expressions_are_the_dashboard_eval_graphs():
-    """Copied from the change explanations' series builder, word for word."""
+    """The dashboard eval graph's expressions."""
     assert run_session_evals.EVAL_VALUES == {
         PASS_FAIL: "avgIf(if(output_bool = 1, 100.0, 0.0),"
         " output_bool IS NOT NULL AND row_completed)",

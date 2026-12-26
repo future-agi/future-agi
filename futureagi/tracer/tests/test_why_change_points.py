@@ -737,13 +737,17 @@ def test_eval_series_follow_the_eval_output_type(
         filters={},
     )
     body = series_body(observe_project, {"type": "eval_metric", "id": str(config.id)})
-    expected = (("Pass/Fail", "output_bool = 1"), ("score", "avg(output_float)"))
+    expected = (
+        ("Pass/Fail", "output_bool = 1"),
+        ("score", "assumeNotNull(output_float) * 100"),
+    )
     for output, value in expected:
         eval_template.config = {**eval_template.config, "output": output}
         eval_template.save()
         response = auth_client.post(SERIES, body, format="json")
         assert response.status_code == status.HTTP_200_OK, response.content
         assert value in reads[-1]
+        assert "countIf(" in reads[-1]
     # A choices eval has no single value per bucket.
     eval_template.config = {**eval_template.config, "output": "choices"}
     eval_template.save()
