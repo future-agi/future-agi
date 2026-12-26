@@ -1421,6 +1421,15 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
 **Who notices:** a gateway with many requests with long lists at the same time.
 **What to do:** nothing.
 
+### The answers of agents and of text to speech have a size limit
+
+- The answer of an A2A agent can have up to 10 MiB, as the answer of a provider, and its
+  card up to 1 MiB. The audio of one answer of `/v1/audio/speech` can have up to 50 MiB.
+- An answer above a limit of the gateway ends its call with a `502`, and a fallback model
+  is then tried.
+
+**Upgrade:** nothing to do.
+
 ### Bedrock: models of every family work without a region in front
 
 - A Bedrock model that is not Claude's is asked through the Converse API,
