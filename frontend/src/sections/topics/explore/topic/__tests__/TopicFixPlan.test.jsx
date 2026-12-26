@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   sessions: vi.fn(),
   post: vi.fn(),
   linked: vi.fn(),
+  units: vi.fn(),
+  handoff: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -35,7 +37,13 @@ vi.mock("src/auth/hooks/use-auth-context", () => ({
   useSafeAuthContext: () => ({ user: { email: "me@example.com" } }),
 }));
 vi.mock("../../useRunUnits", () => ({
-  useRunUnits: () => ({ data: [], isLoading: false }),
+  useRunUnits: () => h.units(),
+}));
+vi.mock("src/sections/simulate/environments/evidence/ObserveHandoff", () => ({
+  default: (props) => {
+    h.handoff(props);
+    return null;
+  },
 }));
 vi.mock("../../api/topicSessionsApi", () => ({
   useTopicSessions: (...args) => h.sessions(...args),
@@ -79,6 +87,7 @@ vi.mock("../CloseLoop", async () => {
   };
 });
 
+import { readReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
 import TopicFixPlan, { watchKind } from "../TopicFixPlan";
 
 const theme = createTheme({ palette: palette("light") });
@@ -132,6 +141,7 @@ beforeEach(() => {
   h.save.mockResolvedValue({ alert: { id: "a1" } });
   h.remove.mockResolvedValue({ deleted: true });
   h.linked.mockReturnValue({ data: undefined, isSuccess: false });
+  h.units.mockReturnValue({ data: [], isLoading: false });
 });
 
 // The page's address, and the ways other parts of the page change it: the
@@ -707,8 +717,79 @@ describe("Close the loop on a report's topic page", () => {
     expect(step("Create eval")).toHaveTextContent(
       "Create eval · Review in Ask",
     );
-    expect(step("Build dataset")).toHaveTextContent("Review failed cases");
+    expect(step("Build tests")).toHaveTextContent("Dataset or environment");
+    expect(screen.queryByText("Build dataset")).toBeNull();
+    expect(screen.queryByText("Simulate fix")).toBeNull();
     expect(screen.queryByText(/\d\/\d (done|saved)/)).toBeNull();
     expect(screen.queryByTestId("close-loop-goal-bar")).toBeNull();
+  });
+
+  const CASE = "11111111-1111-4111-8111-111111111111";
+  const openTests = async () => {
+    h.units.mockReturnValue({
+      data: [
+        {
+          unit_id: CASE,
+          category_id: "t1",
+          facets: { outcome: "unresolved" },
+        },
+      ],
+      isLoading: false,
+    });
+    mountWithAddress({
+      topic: reportTopic,
+      run: { id: "r1" },
+      sample: {},
+      window: null,
+    });
+    fireEvent.click(step("Build tests"));
+    return screen.findByRole("dialog", { name: "Build tests" });
+  };
+
+  it("builds tests either as a dataset or in an environment", async () => {
+    h.post.mockResolvedValue({ data: { result: { dataset_id: "d1" } } });
+    const dialog = await openTests();
+    const choice = (name) =>
+      within(dialog).getByRole("radio", { name: new RegExp(`^${name}`) });
+    expect(choice("Dataset")).toBeChecked();
+    expect(dialog).toHaveTextContent("1 selected sessions");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create dataset" }),
+    );
+    await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
+    expect(h.post.mock.calls[0][1].session_ids).toEqual([CASE]);
+    await waitFor(() =>
+      expect(tile(/Build tests/)).toHaveAttribute("data-done", "true"),
+    );
+    // Built, it is opened from the same step, beside the other choice.
+    fireEvent.click(tile(/Build tests/));
+    const again = await screen.findByRole("dialog", { name: "Build tests" });
+    expect(
+      within(again).getByRole("button", { name: "Open dataset" }),
+    ).toBeEnabled();
+    fireEvent.click(within(again).getByRole("radio", { name: /^Environment/ }));
+    expect(
+      within(again).getByRole("button", { name: "Choose environment" }),
+    ).toBeEnabled();
+  });
+
+  it("takes the cases to an environment that leads back to the report's topic", async () => {
+    const dialog = await openTests();
+    fireEvent.click(
+      within(dialog).getByRole("radio", { name: /^Environment/ }),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Choose environment" }),
+    );
+    await waitFor(() => expect(h.handoff).toHaveBeenCalled());
+    const props = h.handoff.mock.calls.at(-1)[0];
+    expect(props.ids).toEqual([CASE]);
+    act(() => props.onLeave("env-1"));
+    expect(readReturnToTopic()).toMatchObject({
+      href: "/topic",
+      name: "Refund status",
+      environmentId: "env-1",
+      waits: false,
+    });
   });
 });

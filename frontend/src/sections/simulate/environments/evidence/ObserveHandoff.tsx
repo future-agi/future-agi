@@ -33,6 +33,9 @@ export interface ObserveHandoffProps {
   ids?: string[];
   selection?: ObserveSelection;
   linkedAgent?: LinkedAgentRef | null;
+  // Before the picks are taken to an environment, so the page can keep a way
+  // back from it.
+  onLeave?: (envId: string) => void;
   onClose: () => void;
 }
 
@@ -61,6 +64,7 @@ export default function ObserveHandoff({
   ids,
   selection,
   linkedAgent,
+  onLeave,
   onClose,
 }: ObserveHandoffProps) {
   const navigate = useNavigate();
@@ -86,6 +90,7 @@ export default function ObserveHandoff({
     null;
 
   const go = (envId: string) => {
+    onLeave?.(envId);
     onClose();
     navigate(handoffTarget(envId, kind), {
       state: {
