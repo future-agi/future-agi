@@ -84,6 +84,8 @@ const frame = {
     p: "0 !important",
     border: "0 !important",
   },
+  // As a list item it would keep the line of its number.
+  "& li[hidden='until-found']": { display: "block" },
   "& :focus": { outline: "none" },
   "& :focus-visible": {
     outline: "2px solid",
@@ -308,6 +310,8 @@ const claim = {
   "& .read": { p: "16px 16px 12px" },
   "& h2": { typography: "title_md", textWrap: "balance" },
   "& .why": { typography: "reading", mt: 0.75, textWrap: "pretty" },
+  // Of one that was not read nothing else is said.
+  "& .why.alone": { pb: 1.5 },
   "& .nums": {
     whiteSpace: "nowrap",
     [COARSE]: { "& .fn": { marginInlineStart: "20px" } },

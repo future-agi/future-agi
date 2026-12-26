@@ -40,7 +40,7 @@ export function Sentence({ id, letters = true }) {
     letters && model.msgs.length ? model.ev.filter((v) => v.msg) : [];
   if (!model.why) return null;
   return (
-    <p className="why" dir="auto" id={id}>
+    <p className={`why${model.unread ? " alone" : ""}`} dir="auto" id={id}>
       {words.length > 0 && `${words.join(" ")} `}
       {quotes.length ? (
         <span className="glue">
