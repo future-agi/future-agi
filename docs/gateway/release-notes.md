@@ -272,9 +272,12 @@ check the numbers that your program sends: they count now for each new key.
 - **Everything else is left out as before**, and the response header
   `x-agentcc-translation-drops` names it. That holds for a field that the provider does not
   document, and for every such field at another host, also one with OpenAI's API.
-- An entry in the gateway's config file can ask for all of them with
-  `pass_unknown_options: true`, for a proxy or a server of your own. Then each field goes
-  out as it came, and the answer of that server is the answer.
+- A provider can ask for all of them, for a proxy or a server of your own: with **Send all
+  picture and sound options** in its advanced connection settings on the **Providers** page,
+  or with `pass_unknown_options: true` in the API or the gateway's config file. Then each
+  field goes out as it came, and the answer of that server is the answer. It is off until
+  somebody turns it on. A gateway of the release before does not know the setting: it keeps
+  the settings that it had when somebody turns it on, until it reads all of them again.
 - Left out and named as well are fields that make a call cost more than the gateway
   records: `svg`, each `output_format` but `png`, `jpeg` and `webp`, `frame_count`,
   `frame_duration_ms`, `partial_images` and `known_speaker_references[]`, and with these the
