@@ -18,9 +18,8 @@ no test is not listed here as a feature.
   its output limit from the gateway: from "Max output tokens" of the model or
   from a maximum cost. Such calls are answered now. The policy still checks each
   request once, and a text that it blocks is still refused before the call.
-- On chat, and on `/v1/messages` for a request that the gateway translates, a failover
-  to a provider that is sent another model name is checked again before that provider
-  is called. Before, it was called first, and then the answer was refused, also when
+- On chat, `/v1/messages` and `/v1/responses`, a failover to a provider that is sent
+  another model name is checked again before that provider is called. Before, it was called first, and then the answer was refused, also when
   the policy does not allow the model.
 - A policy that is only watched runs its checks for the second model too, also for a
   request with routing fields for OpenRouter. Before, such a request was reported as

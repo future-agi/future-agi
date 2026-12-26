@@ -123,10 +123,48 @@ func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.Request
 		return routing.RejectDispatch(models.InspectionRefusal("input_guardrail_unsupported",
 			"the key's guardrail policy cannot check the fields provider, plugins, transforms and route, so the request was not sent"))
 	}
+	if chain := messagesChainFrom(ctx); chain != nil && rc.Request.Model != chain.model {
+		nameChecked(rc, rc.Request.Model)
+	} else if chain != nil {
+		nameChecked(rc, chain.asked)
+	}
 	if refusal := h.reAdmitChangedInspection(ctx, rc); refusal != nil {
 		return routing.RejectDispatch(refusal)
 	}
 	return nil
+}
+
+// uncheckedModelRefusal is uncheckedInputRefusal for an attempt of /v1/responses that
+// sends sent, a target's own name, in place of the model of the request, which the
+// checks read as asked.
+func (h *Handlers) uncheckedModelRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider, asked, sent string) error {
+	if sent == "" || sent == rc.Model {
+		sent = asked
+	}
+	nameChecked(rc, sent)
+	return h.uncheckedInputRefusal(ctx, rc, p)
+}
+
+// checkedModel is the model that the checks read of a passed-through request: the name
+// in the copy of the request that they read. "" without a copy.
+func checkedModel(rc *models.RequestContext) string {
+	switch {
+	case rc.SelectedGuardrailRequest != nil:
+		return rc.SelectedGuardrailRequest.Model
+	case rc.GuardrailRequest != nil:
+		return rc.GuardrailRequest.Model
+	}
+	return ""
+}
+
+// nameChecked puts the model of the next attempt into that copy. Another name than the
+// one that was checked is a change, so the request is checked again under it.
+func nameChecked(rc *models.RequestContext, model string) {
+	for _, copied := range []*models.ChatCompletionRequest{rc.SelectedGuardrailRequest, rc.GuardrailRequest} {
+		if copied != nil && copied != rc.Request && model != "" {
+			copied.Model = model
+		}
+	}
 }
 
 // heldBackInput refuses an answer that the release boundary would hold back because
