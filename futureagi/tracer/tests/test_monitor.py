@@ -1375,6 +1375,84 @@ class TestUserAlertMonitorUpdateAPI:
         assert monitor.threshold_metric_value is None
         assert monitor.critical_threshold_value == 5000
 
+    def _eval_monitor(self, organization, workspace, project, eval_config):
+        return UserAlertMonitor.objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            name="Eval Alert",
+            metric_type="evaluation_metrics",
+            metric=str(eval_config.id),
+            threshold_operator="greater_than",
+            threshold_type="static",
+            threshold_metric_value="stale-choice",
+            critical_threshold_value=0.9,
+            warning_threshold_value=0.5,
+            alert_frequency=60,
+        )
+
+    def _system_metric_body(self, project) -> dict:
+        # The edit form's PATCH for a system metric: no metric keys.
+        return {
+            "project": str(project.id),
+            "name": "Eval Alert",
+            "metric_type": "count_of_errors",
+            "threshold_operator": "greater_than",
+            "threshold_type": "static",
+            "critical_threshold_value": 10,
+            "warning_threshold_value": 5,
+            "alert_frequency": 60,
+            "filters": {},
+        }
+
+    def test_patch_eval_monitor_to_system_metric_without_metric_keys(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+        custom_eval_config,
+    ):
+        monitor = self._eval_monitor(
+            organization, workspace, observe_project, custom_eval_config
+        )
+
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{monitor.id}/",
+            self._system_metric_body(observe_project),
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+
+        monitor.refresh_from_db()
+        assert monitor.metric_type == "count_of_errors"
+        assert monitor.metric is None
+        assert monitor.threshold_metric_value is None
+        assert monitor.critical_threshold_value == 10
+
+    def test_patch_eval_monitor_to_system_metric_rejects_sent_metric(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+        custom_eval_config,
+    ):
+        monitor = self._eval_monitor(
+            organization, workspace, observe_project, custom_eval_config
+        )
+        body = self._system_metric_body(observe_project)
+        body["metric"] = str(custom_eval_config.id)
+
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{monitor.id}/", body, format="json"
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+        monitor.refresh_from_db()
+        assert monitor.metric_type == "evaluation_metrics"
+        assert monitor.metric == str(custom_eval_config.id)
+
     @staticmethod
     def _stale_score_monitor(organization, workspace, observe_project):
         """A score-typed eval alert saved before scoring evals stopped taking a
