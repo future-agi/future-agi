@@ -367,6 +367,37 @@ class QueueRunnerTest(unittest.TestCase):
             for line in found[1].splitlines()
         )
 
+    def test_temporal_is_prepared_once_and_ready_before_backend_tests(self):
+        jobs = self.jobs()
+        self.assertEqual(self.text("backend-ci.yml").count(" fetch-cli "), 1)
+        self.assertLess(
+            jobs["plan"].index(" fetch-cli "),
+            jobs["plan"].index("name: temporal-test-server"),
+        )
+        self.assertIn("temporal-archive/*.tar.gz", jobs["plan"])
+        self.assertIn("steps: *backend_shard_steps", jobs["gce-rerun"])
+        self.assertIn("temporal-test-server.sh install", jobs["test"])
+        self.assertIn("TEMPORAL_TEST_SERVER=", jobs["test"])
+        for job in (
+            "test",
+            "saml-multiworker",
+            "agentic-eval",
+            "extended-overlay",
+            "attachment-schema-isolated",
+            "owned-session",
+        ):
+            with self.subTest(job=job):
+                body = jobs[job]
+                self.assertIn("needs.plan.result == 'success'", body)
+                self.assertLess(
+                    body.index("temporal_download"), body.index("temporal_start")
+                )
+                first_test = re.search(
+                    r"uv run .*?pytest |bin/test --no-services", body
+                )
+                self.assertLess(body.index("temporal_start"), first_test.start())
+                self.assertGreater(body.index("temporal_stop"), first_test.start())
+
     def test_the_hosted_files_never_name_the_trusted_repository(self):
         for name in ("backend-ci.yml", "backend-queue-ci.yml", "retarget-proof.yml"):
             with self.subTest(workflow=name):
