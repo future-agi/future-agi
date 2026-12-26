@@ -110,7 +110,8 @@ const statusOverloaded = 529 // Anthropic's
 
 // sendsEarlier reports whether the earlier form goes out after err, which ended the
 // first before any output. When the attempt's time ran out there is none left for it:
-// the next request goes out as before at once.
+// the next request goes out as before at once, whatever its schema is. Some callers
+// write a new one for each request.
 func (h *Handlers) sendsEarlier(ctx context.Context, forms attemptForms, err error) bool {
 	if err == nil {
 		return false
@@ -119,7 +120,7 @@ func (h *Handlers) sendsEarlier(ctx context.Context, forms attemptForms, err err
 		return true
 	}
 	if forms.schema != nil && (routing.IsProviderTimeout(err) || errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		h.schemas.refuse(*forms.schema, schemaKept)
+		h.schemas.refuse(forms.schema.anySchema(), schemaKept)
 	}
 	return false
 }
@@ -210,6 +211,12 @@ type schemaSent struct {
 	schema   [sha256.Size]byte
 }
 
+// anySchema stands for each schema that is sent there.
+func (s schemaSent) anySchema() schemaSent {
+	s.tools, s.schema = false, [sha256.Size]byte{}
+	return s
+}
+
 func schemaSentOf(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) schemaSent {
 	org := ""
 	if rc != nil {
@@ -259,12 +266,8 @@ func (s *sentSchemas) refuse(sent schemaSent, d time.Duration) {
 func (s *sentSchemas) refused(sent schemaSent) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	until, known := s.kept[sent]
-	if known && time.Now().After(until) {
-		delete(s.kept, sent)
-		return false
-	}
-	return known
+	now := time.Now()
+	return now.Before(s.kept[sent]) || now.Before(s.kept[sent.anySchema()])
 }
 
 // noteEarlierForm is told why the first form was given up and how the earlier one
@@ -280,11 +283,14 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 	if forms.schema == nil || !forms.alone || second != nil && !routing.IsProviderTimeout(second) || tooLong(first) {
 		return
 	}
-	keep := schemaKept
-	if second == nil && routing.AttemptStatus(first)/100 != 4 {
+	sent, keep := *forms.schema, schemaKept
+	switch {
+	case second != nil: // the refusal came too late for the answer
+		sent = sent.anySchema()
+	case routing.AttemptStatus(first)/100 != 4:
 		keep = afterFailure
 	}
-	h.schemas.refuse(*forms.schema, keep)
+	h.schemas.refuse(sent, keep)
 }
 
 // tooLong reports whether a refusal speaks of the length of the whole request.
