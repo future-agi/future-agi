@@ -89,9 +89,20 @@ func applyPreviousSecret(key *APIKey, sk SyncedKey) {
 	}
 }
 
+// isRotationNotice reports whether sk is an explicit rotation of existing:
+// either it carries previous_key_expires_at (grace or ended grace) or it names
+// existing's current hash as its replaced previous_key_hash.
+func isRotationNotice(existing *APIKey, sk SyncedKey) bool {
+	if existing == nil {
+		return false
+	}
+	return sk.PrevExpiresAt != nil || (sk.PrevKeyHash != "" && sk.PrevKeyHash == existing.KeyHash)
+}
+
 // rotateLocked replaces existing, the key held under sk's ID by another
 // hash, with sk's secret when sk is a rotation of it (it carries
-// previous_key_expires_at). The new key keeps what the store tracks about
+// previous_key_expires_at or names existing's hash as previous_key_hash).
+// The new key keeps what the store tracks about
 // the old one: creation time, admin-set expiry, last use, credit balance and
 // its place in the sync grace window. A config, ephemeral or delegated key
 // is never replaced, a revoked key never comes back, and a push naming a
@@ -99,7 +110,7 @@ func applyPreviousSecret(key *APIKey, sk SyncedKey) {
 // is an older push and is ignored.
 // The caller holds ks.mu for writing. Reports whether sk was loaded.
 func (ks *KeyStore) rotateLocked(existing *APIKey, sk SyncedKey) bool {
-	if existing == nil || sk.PrevExpiresAt == nil || existing.Source != "sync" ||
+	if existing == nil || !isRotationNotice(existing, sk) || existing.Source != "sync" ||
 		existing.Status == "revoked" || existing.KeyHash == sk.KeyHash {
 		return false
 	}
@@ -163,6 +174,36 @@ func (ks *KeyStore) shortenPreviousLocked(existing *APIKey, sk SyncedKey) {
 	}
 	existing.UpdatedAt = ks.clock()
 	ks.prunePrevLocked()
+}
+
+// applyNoticeUpdateLocked applies an in-place key update notice for a synced
+// key already held under sk.KeyHash: shortening any previous secret grace,
+// updating key_prefix, and updating expires_at (while still respecting any
+// stricter createdExpiresAt bound). The caller holds ks.mu for writing.
+func (ks *KeyStore) applyNoticeUpdateLocked(existing *APIKey, sk SyncedKey) {
+	ks.shortenPreviousLocked(existing, sk)
+	if existing == nil || existing.Source != "sync" || existing.ID != sk.ID ||
+		existing.Status == "revoked" {
+		return
+	}
+	changed := false
+	if sk.KeyPrefix != "" && sk.KeyPrefix != existing.KeyPrefix {
+		existing.KeyPrefix = sk.KeyPrefix
+		changed = true
+	}
+	if sk.ExpiresAt != nil {
+		next := *sk.ExpiresAt
+		if existing.createdExpiresAt != nil && existing.createdExpiresAt.Before(next) {
+			next = *existing.createdExpiresAt
+		}
+		if existing.ExpiresAt == nil || !existing.ExpiresAt.Equal(next) {
+			existing.ExpiresAt = &next
+			changed = true
+		}
+	}
+	if changed {
+		existing.UpdatedAt = ks.clock()
+	}
 }
 
 // SecretSlot reports which of key's secrets rawKey is: SecretSlotCurrent,
