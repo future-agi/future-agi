@@ -344611,7 +344611,8 @@
                 "max_run_credits",
                 "updated_at",
                 "can_edit",
-                "billing_active"
+                "billing_active",
+                "limited_runs"
             ],
             "type": "object",
             "properties": {
@@ -344636,6 +344637,18 @@
                 "billing_active": {
                     "title": "Billing active",
                     "type": "boolean"
+                },
+                "limited_runs": {
+                    "description": "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "environment",
+                            "voice",
+                            "text"
+                        ]
+                    }
                 }
             }
         },
