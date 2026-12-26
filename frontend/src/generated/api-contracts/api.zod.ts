@@ -5702,14 +5702,18 @@ export const AgentccAgentKeysAdoptCreateResponse = zod.object({
 });
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const AgentccAgentKeysGrantsListParams = zod.object({
   parent_id: zod.string(),
 });
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const AgentccAgentKeysGrantsCreateParams = zod.object({
   parent_id: zod.string(),
@@ -6515,6 +6519,12 @@ export const AgentccAnalyticsOverviewQueryParams = zod.object({
     .max(agentccAnalyticsOverviewQueryApiKeyIdMax)
     .optional()
     .describe("Gateway key id (not the API key's UUID primary key)."),
+  cache_savings: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Answer only what the answers served from the cache had cost, without the other figures.",
+    ),
 });
 
 export const AgentccAnalyticsOverviewResponseItem = zod.object({
@@ -9258,6 +9268,23 @@ export const AgentccGatewaysConfigResponse = zod.object({
         enabled: zod.boolean(),
         fail_open: zod.boolean().optional(),
         mode: zod.string().min(1).optional(),
+      })
+      .optional(),
+    log_retention: zod
+      .object({
+        days: zod
+          .number()
+          .describe(
+            "privacy.retention.request_log_days of the settings, or null.",
+          ),
+        deletes: zod
+          .boolean()
+          .describe(
+            "Whether gateway logs older than these days are deleted every night. False for a number that was entered before logs were deleted by it, until somebody saves it again.",
+          ),
+        oldest_log_at: zod.iso
+          .datetime({ offset: true })
+          .describe("When the oldest gateway log is from."),
       })
       .optional(),
     gateway: zod.object({

@@ -44,6 +44,44 @@ func (h *Handlers) reserveAdd(rc *models.RequestContext, providerID, model strin
 	return h.billing.ReserveAdd(rc, providerID, model)
 }
 
+// callMarker is a BillingHooks that marks what was sent (credits.Plugin).
+type callMarker interface {
+	BeforeSend(rc *models.RequestContext) (sent func())
+	NotCharged(rc *models.RequestContext)
+}
+
+// beforeSend returns what dispatchTrace calls when rc's latest attempt was sent, or nil.
+func (h *Handlers) beforeSend(rc *models.RequestContext) (sent func()) {
+	if m, ok := h.billing.(callMarker); ok {
+		return m.BeforeSend(rc)
+	}
+	return nil
+}
+
+// notCharged tells the billing hooks that rc's latest attempt ended and is not charged as
+// one without an answer.
+func (h *Handlers) notCharged(rc *models.RequestContext) {
+	if m, ok := h.billing.(callMarker); ok {
+		m.NotCharged(rc)
+	}
+}
+
+// releaseLastAdd gives back the most recent ReserveAdd hold when startAttempt
+// skips a fallback hop before dispatching it.
+func (h *Handlers) releaseLastAdd(rc *models.RequestContext) {
+	if rc == nil || rc.Flags.AdmissionDryRun != nil || !rc.Billing.LastAddPending {
+		return
+	}
+	if releaser, ok := h.billing.(interface {
+		ReleaseLastAdd(*models.RequestContext)
+	}); ok {
+		releaser.ReleaseLastAdd(rc)
+		return
+	}
+	rc.Billing.LastAddPending = false
+	rc.Billing.LastAddMicros = 0
+}
+
 // sealOwnedHop also runs before a BYOK dispatch without charging its call.
 func (h *Handlers) sealOwnedHop(rc *models.RequestContext) bool {
 	if rc.Flags.AdmissionDryRun != nil {

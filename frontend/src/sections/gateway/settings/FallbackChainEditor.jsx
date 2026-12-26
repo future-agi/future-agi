@@ -16,7 +16,7 @@ import {
   MAX_MODEL_FALLBACKS,
   FALLBACK_LIMIT_MESSAGE,
 } from "../fallbacks/fallbackLimits";
-import { fallbackField, useTyped } from "./typedEntries";
+import { fallbackField, useOfferedModels, useTyped } from "./typedEntries";
 
 const FallbackChainEditor = ({
   primaryModel,
@@ -35,6 +35,9 @@ const FallbackChainEditor = ({
   const newFallback = typed[field] ?? "";
   const dynamicModels = useAvailableModels();
   const models = modelsProp || dynamicModels;
+  const offered = useOfferedModels(models, newFallback, () =>
+    type({ [field]: "" }),
+  );
   const primaryChoices = Array.from(new Set([primaryModel, ...models]));
   const handlePrimaryChange = (e) => {
     const next = e.target.value;
@@ -136,13 +139,13 @@ const FallbackChainEditor = ({
           // its primary, so each chain's add-select says which chain it adds
           // to (a label id would name it "New fallback" only).
           SelectProps={{ labelId: undefined }}
-          value={models.includes(newFallback) ? newFallback : ""}
+          value={offered.includes(newFallback) ? newFallback : ""}
           onChange={(e) => type({ [field]: e.target.value })}
           disabled={atLimit || models.length === 0}
           sx={{ minWidth: 160 }}
         >
           <MenuItem value="">None</MenuItem>
-          {models.map((model) => (
+          {offered.map((model) => (
             <MenuItem key={model} value={model}>
               {model}
             </MenuItem>

@@ -2586,7 +2586,7 @@ const AddProviderDialog = ({
                       error={!!errors.timeout}
                       helperText={
                         errors.timeout ||
-                        "Seconds; accepts 90 or 90s. An answer that takes longer is stopped."
+                        "Seconds; accepts 90 or 90s. An answer that takes longer is stopped. The shortest limit wins: an answer that is not streamed also stops at its model's timeout in Gateway settings > Org config > Routing, 60 s when none is set there, and at this gateway's maximum."
                       }
                       sx={{ flex: 1 }}
                     />

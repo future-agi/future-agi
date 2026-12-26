@@ -246,8 +246,24 @@ describe("Logs request volume strip", () => {
         filters={{ startedAfter: "2014-01-01T00:00:00.000Z" }}
       />,
     );
-    expect(screen.getByText(message)).toBeInTheDocument();
+    // The page has no control for the bucket size.
+    expect(
+      screen.getByText(
+        "This time range is too long for the chart. Choose a shorter one.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("offers to try any other refused read again, without its words", () => {
+    const error = { statusCode: 400, message: "Invalid filter: colour" };
+    usage.result = { isLoading: false, isError: true, error, data: undefined };
+    render(<RequestVolumeStrip filters={{}} />);
+    expect(
+      screen.getByText("Request volume could not be loaded."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/colour/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   // A gap in the background colour hid every part no higher than itself: a day
@@ -278,7 +294,10 @@ describe("Logs request volume strip", () => {
   it("names the day at both ends of a window that ends today", () => {
     render(
       <RequestVolumeStrip
-        filters={{ startedAfter: "2026-10-21T08:00:00.000Z" }}
+        filters={{
+          startedAfter: "2026-10-21T08:00:00.000Z",
+          startedBefore: "2026-10-22T07:00:00.000Z",
+        }}
       />,
     );
     const times = [...document.querySelectorAll("time")];

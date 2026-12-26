@@ -58,10 +58,19 @@ func authorizeTool(s *Server, cc *CallContext) *Denial {
 	name := cc.Tool.ExposedName
 	if v := callViewOf(cc); v != nil {
 		e, ok := v.tools.Lookup(name)
+		item := cc.legacy.listed
+		if ok && item != nil && (e.Member.Server != item.server || e.Name != item.name) {
+			// The admin chose a tool from the list, and the view gives its name to another one.
+			ok = false
+		}
 		if !ok {
 			if q, held := v.tools.Quarantined(name); held && v.callRefusal(cc, q) == "" {
 				bindTool(cc, v.byRef[q.Ref()], q.Member.Account)
-				return toolQuarantined(name)
+				d := toolQuarantined(name)
+				if item != nil {
+					return withAdminRule(cc, d, v.toolLeftOut(item))
+				}
+				return d
 			}
 			if key, tool, prefixed := strings.Cut(name, vserver.Separator); prefixed {
 				refused := func(m vserver.Member) string {
@@ -74,7 +83,11 @@ func authorizeTool(s *Server, cc *CallContext) *Denial {
 					return d
 				}
 			}
-			return &Denial{Type: models.ErrTypeInvalidRequest, Code: "tool_not_found", Message: "Unknown tool: " + name, RPCCode: ErrCodeInvalidParams}
+			d := &Denial{Type: models.ErrTypeInvalidRequest, Code: "tool_not_found", Message: "Unknown tool: " + name, RPCCode: ErrCodeInvalidParams}
+			if item != nil {
+				return withAdminRule(cc, d, v.toolLeftOut(item))
+			}
+			return d
 		}
 		bindTool(cc, v.byRef[e.Ref()], e.Member.Account)
 		if rule := v.callRefusal(cc, e); rule != "" {
@@ -355,8 +368,13 @@ func authorizeResource(s *Server, cc *CallContext) *Denial {
 	if v := callViewOf(cc); v != nil {
 		m, res, ok := v.resource(uri)
 		rule := ""
+		if item := cc.legacy.listed; item != nil {
+			if m, res, ok = v.listedResource(cc, item); !ok {
+				rule = v.leftOut(item, nil)
+			}
+		}
 		if ok {
-			rule = v.itemRefusal(cc, m, res.URI, uri)
+			rule = v.itemRefusal(cc, m, res.URI, resourceName(m.Key(), res.URI))
 		}
 		if !ok || rule != "" {
 			if rest, scheme := strings.CutPrefix(uri, resourceScheme); !ok && scheme {
@@ -400,7 +418,12 @@ func resourceNotFound(cc *CallContext, uri string) *Denial {
 // same answer for an item that is hidden from it and for one that is not there.
 func withAdminRule(cc *CallContext, d *Denial, rule string) *Denial {
 	if rule != "" && cc.Principal.Kind == PrincipalAdmin {
-		d.Metadata = map[string]any{"rule": rule}
+		meta, _ := d.Metadata.(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["rule"] = rule
+		d.Metadata = meta
 	}
 	return d
 }
@@ -415,6 +438,12 @@ func authorizePrompt(s *Server, cc *CallContext) *Denial {
 	if v := callViewOf(cc); v != nil {
 		e, ok := v.prompts.Lookup(name)
 		rule := ""
+		// Of several prompts with this ref the served one opens.
+		if item := cc.legacy.listed; item != nil && !(item.shared && ok && e.Member.Server == item.server) {
+			if e, ok = v.listedPrompt(cc, item); !ok {
+				rule = v.leftOut(item, v.prompts.Rejected)
+			}
+		}
 		if ok {
 			rule = v.itemRefusal(cc, e.Member, e.Name, e.Exposed)
 		}

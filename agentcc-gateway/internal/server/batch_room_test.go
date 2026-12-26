@@ -105,11 +105,13 @@ func TestABatchHoldsRoomForTheItemsThatRunAtOnce(t *testing.T) {
 		srv, keys, _ := newCallerAPITestServerWith(t, up.url, cfg)
 		k, key := keys.Create("batches", "owner", nil, nil, map[string]string{"org_id": "one"})
 		k.KeyType = "internal" // it uses the gateway's provider
+		k2, key2 := keys.Create("batches-2", "owner", nil, nil, map[string]string{"org_id": "two"})
+		k2.KeyType = "internal"
 		if w := callerAPIReq(t, srv, http.MethodPost, "/v1/batches", key, "{"+atOnce+four[1:]); w.Code != http.StatusAccepted {
 			t.Fatalf("a batch alone = %d %s", w.Code, w.Body)
 		}
 		up.awaitArrival(t, "an item of the open batch")
-		if w := callerAPIReq(t, srv, http.MethodPost, "/v1/batches", key, `{"max_concurrency":1,`+four[1:]); w.Code != want {
+		if w := callerAPIReq(t, srv, http.MethodPost, "/v1/batches", key2, `{"max_concurrency":1,`+four[1:]); w.Code != want {
 			t.Errorf("beside a batch with %q = %d %s, want %d", atOnce, w.Code, w.Body, want)
 		}
 	}

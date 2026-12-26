@@ -7,6 +7,7 @@ package credits
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,6 +42,7 @@ type holdRow struct {
 	N            int                 `json:"n"`
 	Images       int                 `json:"images"`
 	GoMicros     int64               `json:"go_micros"`
+	HoldMicros   int64               `json:"hold_micros,omitempty"`
 	Modalities   []string            `json:"modalities,omitempty"`
 	InputImages  int                 `json:"input_images"`
 	ProviderOnly string              `json:"provider_only,omitempty"`
@@ -310,6 +313,11 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 	p.SetSettings(settings)
 	p.SetPrices(store.PriceCard)
 	p.SetMaxOutput(func(provider, id string) int { m, _ := cat.Get(provider, id); return m.MaxOutputTokens })
+	p.SetContextLength(func(provider, id string) int { m, _ := cat.Get(provider, id); return m.ContextLength })
+	orgLedger := NewOrgLedger(billing.NewMemoryLedger())
+	orgLedger.SetMicros("synthetic-audit", 1_000_000_000_000)
+	p.SetOrgLedger(orgLedger, true)
+	var holdSeq atomic.Int64
 	org := &tenant.OrgConfig{ManagedModels: &tenant.ManagedModelsConfig{Enabled: true}}
 	var sample holdRaceSet
 	if raceEnabled {
@@ -398,12 +406,30 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 						set.Verdict.Price = &card
 						rc.Billing.ReservePrice = set.Verdict.Price
 						rc.Billing.EndpointSet = holdEndpointRefs(set.Verdict, cat.ID())
+						epSet := set.Verdict.EndpointSet(eligibility.MaxEndpointSet)
+						rc.Billing.EndpointMaxOutput, rc.Billing.EndpointContext = eligibility.LowestLimits(epSet)
 						est := p.primaryEstimate(rc)
 						if !est.Priced {
 							t.Fatalf("eligible token model refused: %s pin=%s", id, set.Only)
 						}
+						seq := holdSeq.Add(1)
+						reqCopy := *req
+						holdRC := models.AcquireRequestContext()
+						holdRC.Provider, holdRC.Model, holdRC.RequestID, holdRC.Request = snap.ProviderID, id, fmt.Sprintf("audit-hold-%d", seq), &reqCopy
+						holdRC.Metadata["org_id"], holdRC.Metadata["billing_mode"] = "synthetic-audit", models.BillingModeManaged
+						holdRC.Billing.ReservePrice = rc.Billing.ReservePrice
+						holdRC.Billing.EndpointSet = rc.Billing.EndpointSet
+						holdRC.Billing.EndpointMaxOutput = rc.Billing.EndpointMaxOutput
+						holdRC.Billing.EndpointContext = rc.Billing.EndpointContext
+						if res := p.ProcessRequest(context.Background(), holdRC); res.Error != nil {
+							holdRC.Release()
+							t.Fatalf("eligible token model hold refused: %s pin=%s: %v", id, set.Only, res.Error)
+						}
+						actualHold := holdRC.Billing.HoldMicros
+						p.Void(holdRC, "audit")
+						holdRC.Release()
 						if best.Model == "" || est.Micros > best.GoMicros {
-							best = holdRow{Model: id, Scenario: scenario, Input: tokens, Output: billing.OutputCap(req, out), Price: *rc.Billing.ReservePrice, Markup: settings.markupBps(), N: 1, GoMicros: est.Micros, ProviderOnly: set.Only, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
+							best = holdRow{Model: id, Scenario: scenario, Input: tokens, Output: billing.OutputCap(req, out), Price: *rc.Billing.ReservePrice, Markup: settings.markupBps(), N: 1, GoMicros: est.Micros, HoldMicros: actualHold, ProviderOnly: set.Only, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
 						}
 					}
 					add(best)
@@ -441,7 +467,7 @@ func TestWorstCaseCatalogueExport(t *testing.T) {
 					est := p.primaryEstimate(rc)
 					if est.Priced {
 						if best.Model == "" || est.Micros > best.GoMicros || (est.Micros == best.GoMicros && out > best.Output) {
-							best = holdRow{Model: id, Scenario: scenario, Input: input, Output: out, Price: card, Markup: settings.markupBps(), Inclusive: q, N: n, Images: images, GoMicros: est.Micros, InputImages: images, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
+							best = holdRow{Model: id, Scenario: scenario, Input: input, Output: out, Price: card, Markup: settings.markupBps(), Inclusive: q, N: n, Images: images, GoMicros: est.Micros, HoldMicros: est.Micros, InputImages: images, Endpoints: holdEndpointProofs(rc.Billing.EndpointSet)}
 						}
 						low = out + 1
 					} else {

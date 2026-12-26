@@ -44,8 +44,8 @@ func TestResponsesToolRefusalsAreMarkedAtOrigin(t *testing.T) {
 		{"audio in an assistant turn", func(r *models.ChatCompletionRequest) {
 			r.Messages[2].Content = json.RawMessage(`[{"type":"audio","audio":{"id":"audio_1"}}]`)
 		}, false},
-		{"image in a tool result", func(r *models.ChatCompletionRequest) {
-			r.Messages[3].Content = json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]`)
+		{"audio in a tool result", func(r *models.ChatCompletionRequest) {
+			r.Messages[3].Content = json.RawMessage(`[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]`)
 		}, false},
 	}
 	for _, tc := range cases {

@@ -67,7 +67,7 @@ func TestCreditsAfterAzureRefusedTheFirstRequest(t *testing.T) {
 						go func() {
 							if slots.Acquire(context.Background()) == nil {
 								time.Sleep(time.Second)
-								slots.Release()
+								slots.Release(context.Background())
 							}
 						}()
 						for slots.Queued() == 0 {

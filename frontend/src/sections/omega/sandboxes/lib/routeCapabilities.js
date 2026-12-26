@@ -46,7 +46,12 @@ export function isRouteRefusedByGateway(err) {
  * unknown, or any explicit `false` means not supported, so the console never
  * sends a request the gateway would refuse.
  */
-export const OPT_IN_SANDBOX_CAPABILITIES = Object.freeze(["pty", "volumes"]);
+export const OPT_IN_SANDBOX_CAPABILITIES = Object.freeze([
+  "pty",
+  "volumes",
+  // Commands that go on without the page (api/keptCommands.js).
+  "backgroundCommands",
+]);
 
 const OPT_IN = new Set(OPT_IN_SANDBOX_CAPABILITIES);
 
@@ -54,6 +59,7 @@ const OPT_IN = new Set(OPT_IN_SANDBOX_CAPABILITIES);
 export const OPT_IN_CAPABILITY_ROUTES = Object.freeze({
   pty: Object.freeze(["channelToken"]),
   volumes: Object.freeze(["volumes"]),
+  backgroundCommands: Object.freeze(["commands", "commandOutput"]),
 });
 
 /** Short copy shown in place of a control whose capability is not supported. */

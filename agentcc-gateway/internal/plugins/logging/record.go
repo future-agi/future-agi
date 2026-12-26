@@ -118,6 +118,8 @@ type TraceRecord struct {
 	ShortCircuited     bool `json:"short_circuited"`
 	Timeout            bool `json:"timeout"`
 	SettlesRequest     bool `json:"settles_request,omitempty"`
+	SettlesPending     bool `json:"settles_pending,omitempty"`
+	CostPending        bool `json:"cost_pending,omitempty"`
 
 	// Pipeline timings.
 	Timings map[string]int64 `json:"timings,omitempty"` // stage name → microseconds
@@ -193,6 +195,8 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		ShortCircuited:     rc.Flags.ShortCircuited,
 		Timeout:            rc.Flags.Timeout,
 		SettlesRequest:     rc.Flags.SettlesRequest,
+		SettlesPending:     rc.Flags.SettlesPending,
+		CostPending:        rc.Billing.WaitsForCost,
 	}
 
 	// Auth context from metadata.
@@ -205,7 +209,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.FinishReason = rc.Response.Choices[0].FinishReason
 		rec.NativeFinishReason = rc.Response.Choices[0].NativeFinishReason
 	}
-	if u := answerUsage(rc); u != nil {
+	if u := answerUsage(rc); u != nil && !rec.CostPending {
 		rec.PromptTokens = u.PromptTokens
 		rec.CachedPromptTokens = u.CachedTokens()
 		rec.CompletionTokens = u.CompletionTokens

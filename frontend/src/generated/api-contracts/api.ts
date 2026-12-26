@@ -15672,7 +15672,9 @@ export const getAgentccAgentKeysGrantsListUrl = (parentId: string) => {
 };
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const agentccAgentKeysGrantsList = async (
   parentId: string,
@@ -15715,7 +15717,9 @@ export const getAgentccAgentKeysGrantsCreateUrl = (parentId: string) => {
 };
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const agentccAgentKeysGrantsCreate = async (
   parentId: string,

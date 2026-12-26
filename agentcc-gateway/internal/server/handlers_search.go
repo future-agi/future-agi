@@ -84,6 +84,10 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 		rc.Metadata["org_id"] = orgID
 	}
 	h.applyOrgModelMapOverrides(orgCfg, rc)
+	if refusal := h.stoppedRunRefusal(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 
 	// Resolve provider using search_provider as the provider key.
 	provider, _, err := h.resolveProvider(ctx, rc, orgCfg, req.SearchProvider)
@@ -146,5 +150,5 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.SearchResponse)
+	writeAnswer(ctx, w, rc.SearchResponse)
 }
