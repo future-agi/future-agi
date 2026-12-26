@@ -48,7 +48,11 @@ func TestHandleMessageRejectsTooManyPartsEntries(t *testing.T) {
 	budget := middleware.NewBodyBudget(1<<20, 1<<20, 1<<20, 4)
 	handler := budget.Limit(time.Second)(http.HandlerFunc(s.HandleMessage))
 
-	const n = 10_000
+	// With a 1 MiB budget (mostOfOneRequest = 1.25 MiB = 1,310,720 bytes ->
+	// 6,553,600 bytes planned memory at plannedPerByte=5), 12,000 empty part
+	// objects at 595 bytes each need 7,140,000 bytes (1,428,000 > 1,310,720),
+	// cleanly triggering 413 too_many_entries.
+	const n = 12_000
 	parts := strings.Repeat(`{},`, n-1) + `{}`
 	body := `{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"role":"user","parts":[` + parts + `]}}}`
 	req := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body))

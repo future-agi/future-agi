@@ -389,6 +389,10 @@ func (s *Server) HandleMessage(w http.ResponseWriter, r *http.Request) {
 		if middleware.AnsweredBodyWithoutRoom(w, r) {
 			return
 		}
+		if errors.Is(err, middleware.ErrInFlightBodyBudgetExceeded) {
+			writeA2ABodyBudgetExceeded(w)
+			return
+		}
 		writeA2AError(w, nil, mcp.ErrCodeParse, "invalid JSON: "+err.Error())
 		return
 	}
@@ -968,6 +972,19 @@ func writeA2ABodyTooLarge(w http.ResponseWriter, limit int64) {
 		mcp.ErrCodeInvalidRequest,
 		fmt.Sprintf("request body exceeds maximum size of %d bytes", limit),
 	))
+}
+
+func writeA2ABodyBudgetExceeded(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", "1")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]any{
+			"message": "Gateway in-flight request body limit exceeded; please retry after backoff",
+			"type":    models.ErrTypeServer,
+			"code":    "server_overloaded",
+		},
+	})
 }
 
 func writeA2AError(w http.ResponseWriter, id json.RawMessage, code int, message string) {

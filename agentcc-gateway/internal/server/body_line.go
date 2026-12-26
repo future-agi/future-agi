@@ -58,6 +58,9 @@ func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*htt
 			}
 			raw, err := peekBody(r, limit)
 			if err != nil {
+				if middleware.AnsweredBodyWithoutRoom(w, r) {
+					return
+				}
 				r.Body = &unreadBody{Closer: r.Body, err: err}
 				next.ServeHTTP(w, r)
 				return
