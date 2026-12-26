@@ -87,7 +87,7 @@ def _extract_observation_cost(
                 project_type="observe",
                 unavailable=None,
             )
-        except Exception:
+        except (TypeError, ValueError, LookupError, AttributeError):
             estimated = None
         if estimated is not None:
             return estimated, True
