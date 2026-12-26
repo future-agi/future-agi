@@ -75,6 +75,20 @@ func PriceTableName(p Provider) string {
 	return ""
 }
 
+// ThoughtSignatureFallbackProvider is implemented by native Gemini/Vertex
+// adapters that synthesize Google's documented skip_thought_signature_validator
+// sentinel when an earlier assistant tool call carries no thought signature.
+type ThoughtSignatureFallbackProvider interface {
+	SupportsThoughtSignatureFallback() bool
+}
+
+// SupportsThoughtSignatureFallback reports whether p synthesizes a fallback
+// thought signature sentinel on unsigned earlier assistant tool calls.
+func SupportsThoughtSignatureFallback(p Provider) bool {
+	f, ok := p.(ThoughtSignatureFallbackProvider)
+	return ok && f.SupportsThoughtSignatureFallback()
+}
+
 // ReportedCostSource is implemented by providers whose responses may state
 // what the request cost: the OpenAI-format provider. It says what the
 // provider was configured as and where it sends requests, which is what

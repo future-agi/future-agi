@@ -71,12 +71,22 @@ func checkCatalogState(c *checker) (string, string) {
 // list of globs replaces the default.
 const ThoughtSignatureFromGeneration = 3
 
-// checkToolHistory is rule 10: Gemini refuses a transcript whose earlier
-// assistant tool calls lack a thought signature, as calls another model made
-// do, so a candidate in the thought-signature family is refused when any
-// assistant message in the request has tool calls and none of them is signed.
+// checkToolHistory is rule 10: Gemini 3+ models require a thought signature in
+// every earlier assistant message that calls tools. Explicit native
+// Gemini/Vertex routes whose adapter supports Google's
+// skip_thought_signature_validator fallback sentinel are allowed even when
+// client frameworks replay unsigned OpenAI-compatible tool_call ids; Auto
+// candidates (so auto-routing prefers natively compatible models without
+// synthetic fallback) and Aggregator (OpenRouter) routes still require signed
+// tool history.
 func checkToolHistory(c *checker) (string, string) {
-	if !needsThoughtSignature(c.in.Model, c.in.ThoughtSignatureModels) || !hasUnsignedToolCall(c.in.Request, c.in.Aggregator) {
+	if !needsThoughtSignature(c.in.Model, c.in.ThoughtSignatureModels) {
+		return "", ""
+	}
+	if !c.in.Auto && !c.in.Aggregator && c.in.SupportsThoughtSignatureFallback {
+		return "", ""
+	}
+	if !hasUnsignedToolCall(c.in.Request, c.in.Aggregator) {
 		return "", ""
 	}
 	return CodeToolHistoryIncompatible, "model " + c.in.Model + " needs a thought signature in every earlier assistant message that calls tools, and this transcript has a message without one"
@@ -160,12 +170,7 @@ func hasUnsignedToolCall(req *models.ChatCompletionRequest, aggregator bool) boo
 // These checks establish representation compatibility, not authenticity:
 // validation of the opaque signature remains the upstream provider's job.
 func hasOpenRouterGeminiSignature(raw json.RawMessage) bool {
-	var extra struct {
-		Google struct {
-			ThoughtSignature string `json:"thought_signature"`
-		} `json:"google"`
-	}
-	return json.Unmarshal(raw, &extra) == nil && strings.TrimSpace(extra.Google.ThoughtSignature) != ""
+	return gemini.ExtraContentThoughtSignature(raw) != ""
 }
 
 func hasOpenRouterGeminiReasoning(raw json.RawMessage) bool {

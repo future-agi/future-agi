@@ -24,6 +24,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolview"
+	"github.com/futureagi/agentcc-gateway/internal/translation"
+	_ "github.com/futureagi/agentcc-gateway/internal/translation/responses"
 )
 
 // CreateResponse handles POST /v1/responses.
@@ -166,9 +168,14 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 			rc.SelectedGuardrailRequest.Model = rc.Model
 		}
 	}
-	if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeResponses); refusal != nil {
-		models.WriteError(w, refusal)
-		return
+	// An accepted native-only computer-use restriction binds before selection.
+	// Unrestricted Responses requests bind native entry only on the native
+	// ResponsesProvider branch below (matching handlers_anthropic.go).
+	if h.nativeCaps != nil && rc.Routing.ComputerUse.Required {
+		if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeResponses); refusal != nil {
+			models.WriteError(w, refusal)
+			return
+		}
 	}
 
 	// Resolve provider. When previous_response_id is present, pin to the
@@ -239,6 +246,10 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Preserve the pre-passThroughModel routed model for canonical execution
+	// and eligibility while keeping passThroughModel + admitRoute unchanged for
+	// the native ResponsesProvider branch.
+	routedModel := sentModel
 	// The body is passed through as written: one the org's own provider took
 	// under the id it registered names that id.
 	if sent := passThroughModel(rc, req.Model); sent != req.Model {
@@ -264,16 +275,79 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Type-assert to ResponsesProvider.
+	// Type-assert to ResponsesProvider. Non-native providers (Vertex AI / Gemini,
+	// Anthropic, Bedrock, etc.) run through canonical inbound translation instead
+	// of returning 501.
 	rp, ok := provider.(providers.ResponsesProvider)
 	if !ok {
-		models.WriteError(w, &models.APIError{
-			Status:  http.StatusNotImplemented,
-			Type:    models.ErrTypeServer,
-			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support the Responses API", rc.Provider),
-		})
+		if rc.Routing.ComputerUse.Required {
+			models.WriteError(w, computerUseUnavailable())
+			return
+		}
+		// Refuse gateway routing controls (provider, models, fallbacks,
+		// plugins, route, transforms, preset, caching, extra_body) before
+		// translation would silently drop them (matching handlers_anthropic.go).
+		if apiErr := h.managedResponsesRouting(rc, body); apiErr != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+			return
+		}
+		// Clear the native Responses guardrail view so canonical input guardrails
+		// and key-policy rewrites operate directly on rc.Request.
+		rc.SelectedGuardrailRequest = nil
+		rc.GuardrailInputUnsupported = ""
+
+		translator, hasTranslator := translation.InboundFor("responses")
+		if !hasTranslator {
+			models.WriteError(w, models.ErrInternal("responses translator not registered"))
+			return
+		}
+		canonicalReq, drops, transErr := translator.RequestToCanonical(body)
+		if transErr != nil {
+			var apiErr *models.APIError
+			if !errors.As(transErr, &apiErr) {
+				apiErr = models.ErrBadRequest("invalid_request", transErr.Error())
+			}
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+			return
+		}
+		canonicalReq.TranslatedFrom = "responses"
+		canonicalReq.Model = routedModel
+		canonicalReq.Stream = req.Stream
+		rc.TranslationDrops = drops
+		if len(drops) > 0 {
+			joined := strings.Join(drops, ",")
+			rc.Metadata["translation_drops"] = joined
+			w.Header().Set("x-agentcc-translation-drops", joined)
+		}
+		rc.Request = canonicalReq
+		rc.PassThrough = nil
+
+		h.fixFallbackRoute(rc)
+		if v := h.checkEligibility(rc, orgCfg, rc.Provider, routedModel, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
+		// Keep callCapGate here: agentbudget.counted does not count canonical
+		// "responses" spend in a run, so capGateRoutes["responses"]=false is
+		// what stops run budgets from being bypassed.
+		if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+			return
+		}
+
+		wantsStore := req.Store == nil || *req.Store
+		if req.Stream {
+			h.handleResponseStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq, ownerOrgID, wantsStore, orgCfg)
+		} else {
+			h.handleResponseNonStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq, ownerOrgID, wantsStore, orgCfg)
+		}
 		return
+	}
+	if !rc.Routing.ComputerUse.Required {
+		if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeResponses); refusal != nil {
+			models.WriteError(w, refusal)
+			return
+		}
 	}
 	if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))

@@ -83,7 +83,7 @@ var rf14Reserved = []string{
 	"model_deprecated", "model_max_output_tokens", "input_token_warning",
 	"route_reason.strategy", "route_reason.conditional_rule", "route_reason.complexity_tier",
 	// Telemetry.
-	"endpoint_type", "endpoint_format", "translation_drops", "privacy_redacted",
+	"endpoint_type", "endpoint_format", "translation_drops", "responses_store", "privacy_redacted",
 	"decision_format", "decision_question_count",
 	"tools_requested", "tools_filtered", "assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary", "no_perf_disclosure",

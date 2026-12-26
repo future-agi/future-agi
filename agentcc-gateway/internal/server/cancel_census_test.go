@@ -113,10 +113,11 @@ var cancelCensus = map[string]int{
 	"server/attempt_budget.go streamAttemptContext cancel":     1,
 	// Stream contexts: children made after the routing run that records, or
 	// around calls that record nothing.
-	"server/chat_stream.go Handlers.handleStream cancel":                             1,
-	"server/handlers_completion.go Handlers.handleCompletionStream cancel":           1,
-	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel": 1,
-	"server/handlers_genai.go Handlers.handleGenAIStreamViaCanonical cancel":         1,
+	"server/chat_stream.go Handlers.handleStream cancel":                                      1,
+	"server/handlers_completion.go Handlers.handleCompletionStream cancel":                    1,
+	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel":          1,
+	"server/handlers_genai.go Handlers.handleGenAIStreamViaCanonical cancel":                  1,
+	"server/handlers_responses_canonical.go Handlers.handleResponseStreamViaCanonical cancel": 1,
 	// Idempotency store calls on the trusted service path: each time limit
 	// bounds one Redis claim, release or finish and is never the request's
 	// context or an ancestor of it, so no provider record site reads it.

@@ -145,6 +145,51 @@ func TestTranslateMessage_MissingThoughtSignatureUsesDummyFallback(t *testing.T)
 			},
 			wantCallSigs: []string{"sig-real", ""},
 		},
+		{
+			name: "extra_content google thought_signature recovered before dummy fallback",
+			toolCalls: []models.ToolCall{
+				{
+					ID:           "call_plain",
+					Type:         "function",
+					ExtraContent: json.RawMessage(`{"google":{"thought_signature":"sig-from-extra"}}`),
+					Function: models.FunctionCall{
+						Name:      "get_weather",
+						Arguments: `{"city":"Paris"}`,
+					},
+				},
+			},
+			wantCallSigs: []string{"sig-from-extra"},
+		},
+		{
+			name: "empty extra_content google thought_signature falls back to dummy sentinel",
+			toolCalls: []models.ToolCall{
+				{
+					ID:           "call_plain",
+					Type:         "function",
+					ExtraContent: json.RawMessage(`{"google":{"thought_signature":"   "}}`),
+					Function: models.FunctionCall{
+						Name:      "get_weather",
+						Arguments: `{}`,
+					},
+				},
+			},
+			wantCallSigs: []string{dummyThoughtSignature},
+		},
+		{
+			name: "id signature takes precedence over extra_content signature",
+			toolCalls: []models.ToolCall{
+				{
+					ID:           "call_a::sig::sig-id",
+					Type:         "function",
+					ExtraContent: json.RawMessage(`{"google":{"thought_signature":"sig-extra"}}`),
+					Function: models.FunctionCall{
+						Name:      "get_weather",
+						Arguments: `{}`,
+					},
+				},
+			},
+			wantCallSigs: []string{"sig-id"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -539,5 +584,44 @@ func TestIntegration_ChatCompletionAndStreamSendDummyThoughtSignatureWhenMissing
 		if got != dummyThoughtSignature {
 			t.Errorf("request %d ThoughtSignature = %q, want %q", i, got, dummyThoughtSignature)
 		}
+	}
+}
+
+func TestTranslateRequest_ExtraContentParallelAndMalformed(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "vertex_ai/gemini-3-flash",
+		Messages: []models.Message{
+			{Role: "user", Content: mustJSON("run tools")},
+			{
+				Role: "assistant",
+				ToolCalls: []models.ToolCall{
+					{
+						ID:           "call_0_malformed",
+						Type:         "function",
+						ExtraContent: json.RawMessage(`{not valid json`),
+						Function:     models.FunctionCall{Name: "a", Arguments: `{}`},
+					},
+					{
+						ID:           "call_1_extra",
+						Type:         "function",
+						ExtraContent: json.RawMessage(`{"google":{"thought_signature":"sig-from-extra-1"}}`),
+						Function:     models.FunctionCall{Name: "b", Arguments: `{}`},
+					},
+				},
+			},
+			{Role: "tool", ToolCallID: "call_0_malformed", Content: mustJSON("ok")},
+			{Role: "tool", ToolCallID: "call_1_extra", Content: mustJSON("ok")},
+		},
+	}
+	gr, _ := translateRequest(req)
+	var sigs []string
+	for _, p := range gr.Contents[1].Parts {
+		if p.FunctionCall != nil {
+			sigs = append(sigs, p.ThoughtSignature)
+		}
+	}
+	want := []string{dummyThoughtSignature, "sig-from-extra-1"}
+	if !slices.Equal(sigs, want) {
+		t.Errorf("parallel extra_content signatures = %q, want %q", sigs, want)
 	}
 }

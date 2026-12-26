@@ -153,7 +153,9 @@ func (h *Handlers) judgeForComputerUseBindings(rc *models.RequestContext, orgCfg
 	managed := h.managedCandidate(rc, orgCfg, providerID, auto)
 	cat := h.catalog.Load()
 	in := h.orgPolicyInput(rc, orgCfg, cat, providerID, model, managed)
-	in.Aggregator = h.aggregatorProvider(rc, orgCfg, providerID, model, aclModel, auto, selected...)
+	candidate := h.candidateProvider(rc, orgCfg, providerID, model, aclModel, auto, selected...)
+	in.Aggregator = h.isAggregatorProvider(rc, providerID, candidate)
+	in.SupportsThoughtSignatureFallback = providers.SupportsThoughtSignatureFallback(candidate)
 	in.ComputerUse = rc.Routing.ComputerUse
 	in.ComputerUseBindings = append([]models.NativeRouteBinding(nil), bindings...)
 	in.ComputerUseSource = source
@@ -325,14 +327,21 @@ func (h *Handlers) managedCandidate(rc *models.RequestContext, orgCfg *tenant.Or
 // enabled same-ID org config is not evidence that the org instance was chosen:
 // an internal key may have resolved the global instance instead.
 func (h *Handlers) aggregatorProvider(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model, aclModel string, auto bool, selected ...providers.Provider) bool {
+	return h.isAggregatorProvider(rc, providerID, h.candidateProvider(rc, orgCfg, providerID, model, aclModel, auto, selected...))
+}
+
+func (h *Handlers) candidateProvider(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model, aclModel string, auto bool, selected ...providers.Provider) providers.Provider {
 	var p providers.Provider
 	if len(selected) > 0 {
 		// A model fallback may deliberately select a different instance under
 		// the primary's provider ID. Its resolved pointer wins over markers.
 		p = selected[0]
 	} else if !auto && rc.Provider == providerID && (rc.Request == nil || rc.Request.Model == model) {
-		if orgProviderConfig(orgCfg, providerID) != nil {
+		if pc := orgProviderConfig(orgCfg, providerID); pc != nil {
 			p, _ = h.servingProvider(rc)
+			if p == nil && rc.Flags.AdmissionDryRun != nil && h.orgProviderCache != nil && rc.Metadata["org_id"] != "" {
+				p, _ = h.orgProviderCache.GetOrCreateWithTenantConfig(rc.Metadata["org_id"], providerID, pc.APIKey, pc, true)
+			}
 		} else if h.registry != nil {
 			// A stale cache entry for a now-disabled org provider was not
 			// selected by applyOrgProviderOverride.
@@ -361,6 +370,10 @@ func (h *Handlers) aggregatorProvider(rc *models.RequestContext, orgCfg *tenant.
 			p, _ = h.registry.GetProvider(providerID)
 		}
 	}
+	return p
+}
+
+func (h *Handlers) isAggregatorProvider(rc *models.RequestContext, providerID string, p providers.Provider) bool {
 	if upstream, ok := p.(interface{ UsesOpenRouter() bool }); ok {
 		return upstream.UsesOpenRouter()
 	}

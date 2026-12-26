@@ -27,11 +27,11 @@ func translatedStreamChatCompletion(ctx context.Context, provider providers.Prov
 }
 
 // translatesDialect reports whether rc's chat request was translated from
-// another dialect (Anthropic Messages here; GenAI calls the helpers above
-// itself). Only such a request may move to the Responses API:
+// another dialect (Anthropic Messages or Responses here; GenAI calls the
+// helpers above itself). Only such a request may move to the Responses API:
 // /v1/chat/completions forwards the caller's request as sent.
 func translatesDialect(rc *models.RequestContext) bool {
-	return rc != nil && rc.EndpointType == "anthropic_messages"
+	return rc != nil && (rc.EndpointType == "anthropic_messages" || rc.EndpointType == "responses")
 }
 
 // withOutputLimit is req with the output limit its credit hold was taken for

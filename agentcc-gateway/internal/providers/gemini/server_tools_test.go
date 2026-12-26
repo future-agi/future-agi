@@ -202,6 +202,20 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 			wantSchema: closed,
 		},
 		{
+			name:       "mixed strict and non-strict under default auto",
+			tools:      `{"type":"function","function":{"name":"a","strict":true,"parameters":` + closed + `}},{"type":"function","function":{"name":"b","parameters":` + schema + `}}`,
+			wantDecls:  2,
+			wantMode:   "",
+			wantSchema: schema,
+		},
+		{
+			name:      "mixed strict with unenforceable const degrades under auto",
+			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + unenforceable + `}},{"type":"function","function":{"name":"b","strict":false,"parameters":` + schema + `}}`,
+			choice:    `,"tool_choice":"auto"`,
+			wantDecls: 2,
+			wantMode:  "AUTO",
+		},
+		{
 			name:      "tool_choice none leaves a strict schema unenforced",
 			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + unenforceable + `}}`,
 			choice:    `,"tool_choice":"none"`,
@@ -232,8 +246,17 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 			if tc.wantSearch && string(decls[0].ParametersJSONSchema) != schema {
 				t.Errorf("schema sent for validation = %s, want %s", decls[0].ParametersJSONSchema, schema)
 			}
-			if tc.wantSchema != "" && string(decls[0].ParametersJSONSchema) != tc.wantSchema {
-				t.Errorf("schema sent for validation = %s, want %s", decls[0].ParametersJSONSchema, tc.wantSchema)
+			if tc.wantSchema != "" {
+				var gotAny, wantAny any
+				if err := json.Unmarshal(decls[0].ParametersJSONSchema, &gotAny); err != nil {
+					t.Fatalf("unmarshal got schema: %v", err)
+				}
+				if err := json.Unmarshal([]byte(tc.wantSchema), &wantAny); err != nil {
+					t.Fatalf("unmarshal want schema: %v", err)
+				}
+				if !jsonEqual(gotAny, wantAny) {
+					t.Errorf("schema sent for validation = %s, want %s", decls[0].ParametersJSONSchema, tc.wantSchema)
+				}
 			}
 			raw, ok := sent["toolConfig"]
 			if tc.wantMode == "" {
