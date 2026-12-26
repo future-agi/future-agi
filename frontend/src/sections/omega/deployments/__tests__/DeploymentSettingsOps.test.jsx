@@ -178,7 +178,11 @@ afterEach(() => {
 
 describe("Deployment settings ops sections (Resources, Health & Alerts, Automation & Hooks, Activity & Usage)", () => {
   it("configures resources: volumes, run limits, log retention, model spend limit, build cache, and exec", async () => {
-    const dep = detailView({ metadataVersion: 4, size: "small" });
+    const dep = detailView({
+      metadataVersion: 4,
+      size: "small",
+      exec: { available: true },
+    });
     const api = opsFakeApi();
 
     renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
@@ -210,6 +214,143 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await userEvent.type(screen.getByTestId("exec-cmd-input"), "node -v");
     await userEvent.click(screen.getByTestId("exec-run-btn"));
     expect(await screen.findByTestId("exec-output")).toHaveTextContent("v20.11.0");
+  });
+
+  const openResources = (more, overrides = {}) =>
+    renderDeployments(
+      <DeploymentEnvSecretsPane
+        deployment={detailView({ liveRevision: 2, ...more })}
+      />,
+      {
+        api: opsFakeApi(overrides),
+        route: `/dashboard/deployments/${ID}/settings?section=resources`,
+      },
+    );
+
+  it("says how many runs a replica takes until its next restart, and only while that is fewer than what was saved", async () => {
+    const said = /takes 32 runs at once until the next restart or new version/;
+    const { unmount } = openResources({
+      runLimits: { perReplica: 60, queueDepth: 100 },
+      callsPerCopy: 32,
+    });
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    unmount();
+    // Enough already, and a server that does not say it.
+    for (const callsPerCopy of [60, undefined]) {
+      const { unmount: close } = openResources({
+        runLimits: { perReplica: 60, queueDepth: 100 },
+        callsPerCopy,
+      });
+      expect(await screen.findByTestId("run-limits-save")).toBeInTheDocument();
+      expect(screen.queryByText(/runs at once until/)).not.toBeInTheDocument();
+      close();
+    }
+  });
+
+  it("says that the running app has no model access, also when raising the limit made room again", async () => {
+    openResources(
+      {},
+      {
+        getModelSpendLimit: vi.fn(async () => ({
+          monthlyLimitMicros: 5_000_000,
+          spentThisMonthMicros: 5_000_000,
+          state: "reached",
+          restartNeeded: true,
+        })),
+        setModelSpendLimit: vi.fn(async (_id, { monthlyLimitMicros }) => ({
+          monthlyLimitMicros,
+          spentThisMonthMicros: 5_000_000,
+          state: "ok",
+          restartNeeded: true,
+        })),
+      },
+    );
+    const card = await screen.findByTestId("settings-model-spend-limit");
+    expect(await within(card).findByRole("status")).toHaveTextContent(
+      /The running app has no model access.*restart the app to give it model access again/,
+    );
+    expect(card).toHaveTextContent(
+      /no model access until next month \(UTC\) or until the limit is raised/,
+    );
+
+    const input = within(card).getByTestId("model-spend-limit-input");
+    await userEvent.clear(input);
+    await userEvent.type(input, "50");
+    await userEvent.click(within(card).getByTestId("model-spend-limit-save"));
+    expect(await within(card).findByText("Status: ok")).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/limit is reached/);
+    expect(
+      within(card).getByTestId("model-spend-limit-restart"),
+    ).toHaveTextContent(/restart the app/);
+  });
+
+  it.each([
+    ["ok", 1_000_000, null],
+    [
+      "near",
+      4_500_000,
+      /has used 80% or more of its monthly model spend limit/,
+    ],
+    [
+      "unavailable",
+      null,
+      /model spend could not be read.*a new start of the app gets no model access/,
+    ],
+  ])(
+    "says what the state of the model spend limit means for the app: %s",
+    async (state, spentThisMonthMicros, words) => {
+      openResources(
+        {},
+        {
+          getModelSpendLimit: vi.fn(async () => ({
+            monthlyLimitMicros: 5_000_000,
+            spentThisMonthMicros,
+            state,
+            restartNeeded: false,
+          })),
+        },
+      );
+      const card = await screen.findByTestId("settings-model-spend-limit");
+      expect(
+        await within(card).findByText(`Status: ${state}`),
+      ).toBeInTheDocument();
+      if (words) expect(card).toHaveTextContent(words);
+      else
+        expect(card).not.toHaveTextContent(/new start|80%|could not be read/);
+      expect(
+        within(card).queryByTestId("model-spend-limit-restart"),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows no form for a command when the server does not offer one", async () => {
+    openResources({});
+    const card = await screen.findByTestId("settings-build-exec");
+    expect(within(card).getByText("Build & private registry")).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/command to run|one-off|diagnostic/i);
+    expect(screen.queryByTestId("exec-cmd-input")).not.toBeInTheDocument();
+    // The rest of the card is there as before.
+    expect(screen.getByTestId("build-cache-clear-btn")).toBeInTheDocument();
+  });
+
+  it("says that a command needs a sign-in to the server itself, and does not send an owner to an owner", async () => {
+    openResources(
+      { exec: { available: true } },
+      {
+        runCommand: vi.fn(async () => {
+          throw Object.assign(new Error("Ask a workspace owner or admin."), {
+            status: 403,
+            code: "reauth_required",
+          });
+        }),
+      },
+    );
+    await userEvent.type(await screen.findByTestId("exec-cmd-input"), "ls");
+    await userEvent.click(screen.getByTestId("exec-run-btn"));
+    expect(
+      await screen.findByText(/only for somebody who signed in to it directly/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Ask a workspace owner/)).not.toBeInTheDocument();
   });
 
   const openHealth = (healthCheck, overrides = {}) => {

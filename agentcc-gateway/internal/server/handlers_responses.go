@@ -171,12 +171,34 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve provider.
+	// Resolve provider. When previous_response_id is present, pin to the
+	// provider that created that response instead of letting load balancing
+	// pick another target.
 	var provider providers.Provider
 	var orgModelResolved bool
 	sentModel := req.Model
 
-	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+	previousID, prevErr := extractPreviousResponseID(body)
+	if prevErr != nil {
+		models.WriteError(w, prevErr)
+		return
+	}
+	var deferredPinErr *models.APIError
+	if previousID != "" {
+		pinned, pinErr := h.resolveContinuationTarget(ctx, rc, orgID, orgCfg, ownerOrgID, previousID)
+		if pinErr != nil {
+			// Defer continuation refusal until after pre-plugins (auth,
+			// guardrails, quota) run so policy refusals such as 403
+			// input_guardrail_unsupported take precedence over 404/503
+			// continuation target errors.
+			deferredPinErr = pinErr
+		} else if pinned != nil {
+			provider = pinned
+			orgModelResolved = true
+		}
+	}
+
+	if !orgModelResolved && orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read.
@@ -203,6 +225,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if err != nil {
+				if deferredPinErr != nil {
+					err = deferredPinErr
+				}
 				models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 				return
 			}
@@ -290,9 +315,9 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
-		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved)
+		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved, deferredPinErr)
 	} else {
-		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved)
+		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved, deferredPinErr)
 	}
 }
 
@@ -454,7 +479,7 @@ func refuseUnpricedBackground(rc *models.RequestContext, background bool) error 
 	return nil
 }
 
-func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool) {
+func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool, pinErr ...*models.APIError) {
 	// Wrap the provider call so it runs through the pipeline engine
 	// (auth, rate limiting, budget, cost, logging, guardrails).
 	var respBody []byte
@@ -477,13 +502,14 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if contRefusal != nil {
 			return refuseContinuation(contRefusal)
 		}
+		continuation.providerID = targetProviderID
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		if background {
 			retriever, ok := targetRP.(providers.ResponsesRetriever)
 			if !ok || h.responsesStore == nil {
 				return models.ErrBadRequest("background_not_supported", "Background responses require provider retrieval and response storage; use background:false")
 			}
-			continuation.retriever, continuation.providerID = retriever, targetProviderID
+			continuation.retriever = retriever
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
 		unserved = cannotServeResponses(targetRP, err)
@@ -545,12 +571,16 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return nil
 	}
 	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		if len(pinErr) > 0 && pinErr[0] != nil {
+			return refuseContinuation(pinErr[0])
+		}
 		if err := refuseUnpricedBackground(callRC, background); err != nil {
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
@@ -560,6 +590,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
 					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
+					return err
 				}
 				// Each target after the first is a failover; the first is held
 				// again only where it is not the one the request was admitted for.
@@ -677,7 +710,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	w.Write(respBody)
 }
 
-func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool) {
+func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool, pinErr ...*models.APIError) {
 	// Derive an explicit cancellable stream context so client write errors or
 	// mid-stream disconnects immediately cancel the upstream HTTP stream before
 	// post-plugins run, preventing leaked upstream goroutines and token burn.
@@ -738,6 +771,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if refusal != nil {
 			return refuseContinuation(refusal)
 		}
+		continuation.providerID = targetProviderID
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
@@ -761,12 +795,16 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		return nil
 	}
 	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		if len(pinErr) > 0 && pinErr[0] != nil {
+			return refuseContinuation(pinErr[0])
+		}
 		if err := refuseUnpricedBackground(callRC, background); err != nil {
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
@@ -776,6 +814,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
 					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
+					return err
 				}
 				// Each target after the first is a failover; the first is held
 				// again only where it is not the one the request was admitted for.

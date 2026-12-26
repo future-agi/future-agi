@@ -44,7 +44,10 @@ export const NOTIFICATION_KINDS = [
     word: "Email",
     none: NO_ADDRESS,
     off: "Email is not available: the server sends no mail, or knows no email address of a member.",
-    reasons: { nobody_reachable: NO_ADDRESS },
+    reasons: {
+      nobody_reachable:
+        "Email is not available: the server knows no email address of a member.",
+    },
     list: "recipients",
     unsaid: "The server did not say whether email is available.",
     unlisted: "The server did not list the members who can get email.",
@@ -94,6 +97,30 @@ export function whyNothing(targetKinds, kind) {
   // A reason that is not known here reads like none.
   if (state === "unavailable") return reasons?.[row?.reason] ?? off;
   return list && !Array.isArray(row?.[list]) ? unlisted : none;
+}
+
+/** Beside what can be chosen: why the kinds that are off cannot. */
+export const whyNotOffered = (targetKinds) =>
+  NOTIFICATION_KINDS.filter(
+    ({ kind }) => kindState(targetKinds, kind) === "unavailable",
+  )
+    .map(({ kind }) => whyNothing(targetKinds, kind))
+    .join(" ");
+
+/**
+ * Why the messages of a rule that is there do not arrive now. Undefined where
+ * they may: also when only the list of the Slack channels did not come.
+ */
+export function whyNobodyIsTold(rule, targetKinds) {
+  const { kind } =
+    NOTIFICATION_KINDS.find((row) => row.kind === rule.kind) ??
+    NOTIFICATION_KINDS[0];
+  if (
+    kindState(targetKinds, kind) !== "unavailable" ||
+    (kind === "slack" && isSlackWaiting(targetKinds))
+  )
+    return undefined;
+  return `Nobody gets these messages now. ${whyNothing(targetKinds, kind)}`;
 }
 
 /** What is said instead of the form when no kind has anything to choose. */

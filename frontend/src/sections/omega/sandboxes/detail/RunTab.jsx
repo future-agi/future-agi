@@ -1,4 +1,4 @@
-import React, { useCallback, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -7,12 +7,12 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 
-import { useSandboxList } from "../api/queries";
+import { useKeeping, useSandboxList } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import SandboxIcon from "../components/SandboxIcon";
 import StatePanel from "../components/StatePanel";
 import { PYTHON_TEMPLATE } from "../lib/codeCells";
-import { isExecLive } from "../lib/execOutput";
+import { isExecLive, mayStillRun } from "../lib/execOutput";
 import {
   hasCustomOptions,
   initialRunOptions,
@@ -30,6 +30,7 @@ import CodeInterpreterPanel from "./CodeInterpreterPanel";
 import CommandLimit from "./CommandLimit";
 import DeletedPanel from "./DeletedPanel";
 import InteractiveTerminal from "./InteractiveTerminal";
+import KeptCommands from "./KeptCommands";
 import RunOptions from "./RunOptions";
 import RunOutput from "./RunOutput";
 import useExecStream from "./useExecStream";
@@ -98,9 +99,33 @@ export default function RunTab({ sandbox }) {
   const [showOptions, setShowOptions] = useState(false);
   const [ranWith, setRanWith] = useState(null);
   const panelId = useId();
-  const exec = useExecStream(sandbox.id);
+  // The one that the output panel follows; the others are listed.
+  const [shown, setShown] = useState(null);
+  const { keeps, commands: kept } = useKeeping(sandbox, caps, shown);
+  const exec = useExecStream(sandbox.id, { keeps });
   const live = isExecLive(exec.state);
+  const isUnread = mayStillRun(exec.state);
+  useEffect(
+    () => setShown(isUnread ? null : exec.state.execId),
+    [exec.state.execId, isUnread],
+  );
   const api = useSandboxesApi();
+  const { watch } = exec;
+  const show = useCallback(
+    (one) => {
+      setRanWith({ cwd: one.cwd, timeoutSeconds: one.timeoutSeconds });
+      watch(one);
+    },
+    [watch],
+  );
+  // What still runs when the page opens is shown at once, with its output.
+  const [hasLooked, setHasLooked] = useState(false);
+  useEffect(() => {
+    if (hasLooked || !kept) return;
+    setHasLooked(true);
+    const running = kept.find(({ state }) => state === "running");
+    if (running && exec.state.status === "idle") show(running);
+  }, [hasLooked, kept, exec.state.status, show]);
   // The folder the last Run found missing. It is shown on the folder field but
   // never disables Run: the next Run looks again (the user may have made it).
   const [missing, setMissing] = useState(null);
@@ -162,7 +187,13 @@ export default function RunTab({ sandbox }) {
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, minWidth: 0 }}>
         {asleep}
         {terminalUsed && (
-          <InteractiveTerminal key="terminal" sandbox={sandbox} caps={caps} off />
+          <InteractiveTerminal
+            key="terminal"
+            sandbox={sandbox}
+            caps={caps}
+            keeps={keeps}
+            off
+          />
         )}
         {ran && (
           <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
@@ -233,6 +264,7 @@ export default function RunTab({ sandbox }) {
         key="terminal"
         sandbox={sandbox}
         caps={caps}
+        keeps={keeps}
         onUse={noteTerminalUse}
       />
       <Box
@@ -287,8 +319,11 @@ export default function RunTab({ sandbox }) {
               "data-testid": "run-command",
             }}
           />
-          {live ? (
+          {/* Two buttons, not one that changes its type: a click on Cancel as
+              the command ends would run it again. */}
+          {(live || isUnread) && (
             <LoadingButton
+              key="cancel"
               variant="outlined"
               color="inherit"
               loading={exec.cancelling}
@@ -300,8 +335,10 @@ export default function RunTab({ sandbox }) {
             >
               Cancel
             </LoadingButton>
-          ) : (
+          )}
+          {!live && (
             <LoadingButton
+              key="run"
               type="submit"
               variant="contained"
               color="primary"
@@ -346,6 +383,14 @@ export default function RunTab({ sandbox }) {
         </Typography>
       ) : (
         <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
+      )}
+      {kept && (
+        <KeptCommands
+          commands={kept}
+          shown={shown}
+          canOpen={exec.canWatch}
+          onOpen={show}
+        />
       )}
       {!cellsFirst && <CodeInterpreterPanel sandbox={sandbox} caps={caps} />}
       </Box>

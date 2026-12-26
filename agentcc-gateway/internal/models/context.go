@@ -182,6 +182,8 @@ type RequestContext struct {
 
 	// Inspection is typed, request-local policy evidence, never caller metadata.
 	Inspection *InspectionState `json:"-"`
+	// asked is what the caller sent in fields of Request that the gateway writes.
+	asked askedFields
 
 	// GuardrailInspectionOnly marks a Request projection that is not the body
 	// forwarded by the selected route (native legacy completions). Keeping Request
@@ -622,6 +624,7 @@ func (rc *RequestContext) Release() {
 	rc.SelectedGuardrailRequest = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
+	rc.asked = askedFields{}
 	rc.GuardrailInspectionOnly = false
 	rc.GuardrailInputUnsupported = ""
 	rc.GuardrailOutputUnsupported = ""
@@ -911,6 +914,60 @@ func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Lock()
 	rc.Timings[name] = d
 	rc.mu.Unlock()
+}
+
+// SetOutputLimits puts the output limits that the gateway sends for the caller
+// into rc.Request. A guardrail policy that has checked the request keeps its
+// decision (InspectionState.Amend).
+func (rc *RequestContext) SetOutputLimits(maxTokens, maxCompletionTokens *int) {
+	same := func(a, b *int) bool { return a == b || a != nil && b != nil && *a == *b }
+	req := rc.Request
+	if req == nil || same(req.MaxTokens, maxTokens) && same(req.MaxCompletionTokens, maxCompletionTokens) {
+		return
+	}
+	if !rc.asked.limits {
+		rc.asked.limits, rc.asked.maxTokens, rc.asked.maxCompletionTokens = true, req.MaxTokens, req.MaxCompletionTokens
+	}
+	rc.Inspection.Amend(InspectionInput, func() {
+		req.MaxTokens, req.MaxCompletionTokens = maxTokens, maxCompletionTokens
+	})
+}
+
+// askedFields is what the caller sent in the fields that the gateway writes over.
+type askedFields struct {
+	limits, named                  bool // written over
+	maxTokens, maxCompletionTokens *int
+	user                           string
+}
+
+// SetUpstreamUser puts the account's user name into req, which a call on the gateway's
+// own account carries in place of the caller's.
+func (rc *RequestContext) SetUpstreamUser(req *ChatCompletionRequest, user string) {
+	if !rc.asked.named {
+		rc.asked.named, rc.asked.user = true, req.User
+	}
+	req.User = user
+}
+
+// AsAsked runs check while rc.Request has the caller's own output limits and user, and
+// puts the gateway's back: a check that runs again reads what the caller sent.
+func (rc *RequestContext) AsAsked(check func()) {
+	req := rc.Request
+	if req == nil || !rc.asked.limits && !rc.asked.named {
+		check()
+		return
+	}
+	maxTokens, maxCompletionTokens, user := req.MaxTokens, req.MaxCompletionTokens, req.User
+	if rc.asked.limits {
+		req.MaxTokens, req.MaxCompletionTokens = rc.asked.maxTokens, rc.asked.maxCompletionTokens
+	}
+	if rc.asked.named {
+		req.User = rc.asked.user
+	}
+	check()
+	rc.Inspection.Amend(InspectionInput, func() {
+		req.MaxTokens, req.MaxCompletionTokens, req.User = maxTokens, maxCompletionTokens, user
+	})
 }
 
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.

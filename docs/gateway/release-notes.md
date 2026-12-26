@@ -7,6 +7,166 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The results of a large batch are read in small steps
+
+- The results of a finished batch came from Redis in one call. With large results that
+  call could take long or fail. Now the gateway reads the results in small steps, with
+  and without an `Idempotency-Key`.
+- A gateway that already reads many large batches can answer 503
+  `batch_state_unavailable` with `Retry-After`. The batch and its results stay as they
+  are.
+- A cancel of a batch that still runs does not wait for such reads.
+
+**Who notices:** callers that read finished batches with large results, on a gateway
+with Redis.
+
+**What to do:** after the `503`, wait for the time in `Retry-After` and ask again.
+
+Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps`,
+`TestABatchReadWithoutAPlaceTellsWhenToAskAgain`,
+`TestACancelNeedsNoPlaceAmongTheLargeReads`,
+`TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
+
+### A policy that blocks on a key no longer refuses calls for what the gateway adds
+
+- A key can have a guardrail policy that is enforced and has a check that blocks.
+  With such a policy the gateway answers only when the request that was sent is
+  the one that the policy checked. What the gateway itself added after the check
+  counted as a change, so a harmless chat call was refused with 403
+  `input_guardrail_unsupported` after the model had been called and paid for.
+- That was so for every chat call on credits, and on an own key for a call that got
+  its output limit from the gateway: from "Max output tokens" of the model or
+  from a maximum cost. Such calls are answered now. The policy still checks each
+  request once, and a text that it blocks is still refused before the call.
+- On chat, and on `/v1/messages` when the request is translated, a failover to a
+  provider that is sent another model name is checked again before that provider is
+  called. Before, it was called first, and then the answer was refused, also when the
+  policy does not allow the model.
+- On `/v1/messages`, when the request is passed on as written, the checks of an enforced
+  policy run before a fallback to another model too. The name of the provider in front of
+  a model does not make it another one, unless the provider lists it so: then the policy
+  reads the listed name. A second provider of the model that an alias stands for is not
+  checked again.
+- On `/v1/responses` a policy reads the name that the caller asked for, also when it is an
+  alias of another model. A second provider of that model is not checked again.
+- A fallback model that the policy refuses ends the request with 403. It is not tried
+  again at another provider, and no other fallback model is tried after it.
+- A policy that is only watched runs its checks for the second model on chat and on
+  translated `/v1/messages`, also for a request with routing fields for OpenRouter.
+  Before, such a request was reported as if the policy had been triggered. On the other
+  two it runs for the first model only.
+- For a second model, a check with an expression on `request.max_tokens` or
+  `request.user` reads what the caller sent, as for the first one.
+- Any other change after the check is checked again before the call. A change that
+  comes while the call is under way still holds the answer back. Such a call is not
+  charged now.
+- With such a policy, a request on an own OpenRouter key with `provider`,
+  `plugins`, `transforms` or `route` is refused before the call, because the
+  policy cannot check these fields. Before, it was refused after the call.
+- The refusal says which of these it is, in words.
+
+Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
+`TestKeyPolicy_ChecksTheModelOfAFailoverBeforeItIsCalled`,
+`TestKeyPolicy_ChecksASecondModelOnEveryAPI`,
+`TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent`,
+`TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
+`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
+
+**Who notices:** organizations with an enforced policy that blocks on a key, whose
+calls were refused with `input_guardrail_unsupported`. **What to do:** nothing. An
+application that sends routing fields for OpenRouter with such a key leaves them
+out, or uses a key without the policy.
+
+### A changed gateway key takes effect on every gateway
+
+- Where several gateways, or one with Redis, serve an install, a gateway leaves a copy
+  of a key that it creates or changes for the others. The copy counts for a new key only.
+  For every other key the control plane's list decides.
+- An edit of a key's expiry holds at once on the gateway that is told of it, and is in
+  the copy. The others have it from the next list, within about a minute, as before.
+- A change of the models, the providers, the addresses or the name was in the copy
+  already, and still is.
+
+Proof: `TestTheListDecidesOverAnOlderCopy`,
+`TestACopyBringsANewKeyToTheOtherGateways`, `TestAnUpdateBringsTheExpiry`,
+`TestAnEditedKeyReachesTheOtherGatewayWhole`, `TestTheSharedCopyFollowsTheExpiry`.
+
+**Who notices:** owners who change a key's expiry. **What to do:** nothing.
+
+### A request or token limit given to a new key holds
+
+- A key made with `rate_limit_rpm` or `rate_limit_tpm` (`POST /agentcc/api-keys/`) is
+  held to it by the gateway: the next request in the same minute gets 429, as with
+  the limits of a key in the config file. Before, the limit was stored and shown and
+  limited nothing.
+- **Keys that exist stay as they are.** Their number is a note that nobody enforced,
+  and the key's page says "not enforced" beside it. To hold such a key to a limit,
+  make a new one, or replace it and give the limit. A replacement without one keeps
+  the note a note.
+- The limit cannot lift the organization's limit per key or the node's: the tighter
+  one counts. A key of the config file keeps its own limit instead of theirs, as
+  before.
+- An Owner or Admin changes the limit through the key's `metadata`
+  (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
+  does not name it keeps it. A member cannot change it. The number is a whole one up to 1000000000. More than that in a request that makes a key is taken as 1000000000.
+- A key made with one of the two limits can get the other one by an edit. A key made
+  with none cannot: the number is saved as a note, as before. Replace the key and give
+  the limit.
+- `GET /v1/key` names the limit that holds: the key's own, the organization's per key or
+  the node's (`rate_limiting.global_rpm`). It says 0 where none does, and where the
+  gateway counts no limits (`rate_limiting.enabled: false`). Before, it named only a
+  limit from the config file.
+- The metadata entry `rate_limits_enforced` names the limits that hold. The platform
+  writes it, and drops what a request sends under that name. A gateway of an older
+  version ignores it: while an update runs, the gateways that are not updated yet do not
+  hold a new key to its limit.
+
+Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
+`TestALimitIsChangedBesideCallsOfTheKey`,
+`test_the_gateway_is_told_which_limits_hold_a_new_key`,
+`test_an_edit_keeps_or_changes_a_limit_that_holds`,
+`test_a_limit_that_was_taken_off_can_be_set_again`,
+`test_an_edit_gives_a_limit_only_to_a_key_that_has_one`,
+`test_an_edit_does_not_undo_a_limit_that_changes_meanwhile`.
+
+**Who notices:** companies that make keys through the API with a limit. **What to do:**
+check the numbers that your program sends: they count now for each new key.
+
+### Gateway logs can be deleted by the days you enter
+
+- "Request log retention (days)" in the gateway settings could be saved before, but up to
+  1.68.2 nothing was deleted by it. From this release on, a nightly job deletes gateway
+  logs that are older than these days. Deleted logs cannot be brought back. Spend totals
+  are kept.
+- A number that was entered before the update deletes nothing by itself. The settings
+  page says so beside it, with the date of the oldest log.
+- A number that is saved after the update counts from the next night on. The page asks
+  first when that deletes logs.
+- Saving something else on a page starts nothing. A whole version posted to `org-configs`
+  with the same number as the active one starts nothing either. Every request to
+  `update-config` that contains the number counts as saving it, so leave it out when you
+  change something else.
+- An older version that is put back deletes only by days that somebody saved since the
+  update. Putting back a version without days, or clearing the field, forgets the days
+  that were saved.
+- `GET /agentcc/gateways/default/config/` says in `log_retention` which days are entered,
+  whether logs are deleted by them, and when the oldest log is from.
+- On a self-hosted install only this number deletes gateway logs, not the log storage
+  mode.
+
+Proof: `test_an_old_value_deletes_nothing_until_it_is_saved_again`,
+`test_saving_something_else_does_not_count`,
+`test_a_whole_version_with_the_same_days_is_no_save_of_them`,
+`test_a_restored_version_without_days_forgets_them`,
+`test_a_value_that_is_entered_after_the_update_counts_at_once`,
+`test_an_older_version_that_is_restored_starts_no_deletion`.
+
+**Who notices:** owners who entered a number of days before the update. **What to do:**
+to start, tick "When I save, start deleting logs older than … days" beside the number and
+save, or send `privacy.retention.request_log_days` once more through `update-config`. To
+keep all logs, do nothing or clear the field.
+
+
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
@@ -23,6 +183,58 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 `TestKeySelfCheckLeavesOutAnUnknownSpend`, `TestLevelSpendIsWhatTheBudgetCounted`.
 
 **Who notices:** programs that read `GET /v1/key`. **What to do:** nothing.
+
+### A new guardrail check that can never match a request is refused when it is saved
+
+- A new check with an `expression` that the gateway cannot read, or whose patterns
+  are all ones it cannot compile, is refused with the place of the mistake, such as
+  "a value is missing at the end". Before, it was saved, shown as on, and never
+  matched a request.
+- A check with a mistake that a request can match is saved as before. The answer names
+  the mistake in `guardrail_notes`. When only a part of a check is sent, the check
+  is judged as it stands after the save.
+- A rule or pattern that the organization has stored already is never refused, in no
+  version, policy or check, on or off, except patterns in key policies, which were
+  checked before. Nothing about it changes.
+- The Rules and Policies pages and the answers name every saved check with a mistake,
+  and say what is known of it: that it never matches a request, that it acts on every
+  call, that the rest works, or that it may let through or block other calls than you
+  mean.
+- `guardrail-configs/validate-cel` names the mistakes that the gateway finds. An
+  unknown field of `request` is none, because a request may have fields of its own.
+  It can answer `valid: false` for a rule that a save still takes, with a note.
+- The gateway writes a warning with the name of a check whose rule it cannot read.
+
+Proof: `TestSavedRulesActAsTheAppSays`,
+`test_a_new_check_that_would_never_act_is_refused`,
+`test_a_part_is_judged_with_what_is_stored`,
+`test_a_stored_text_is_refused_on_no_way`.
+
+**Who notices:** programs that save expression rules or patterns. **What to do:**
+correct what the answer names. For older checks, open Guardrails > Rules.
+
+### Daily caps cannot be turned on by API either
+
+- `budgets.admission_caps_enabled: true` is refused with HTTP `400` by every call that
+  saves settings, in the words of the page: "Daily caps can't be turned on in this
+  release." Before, the call was accepted, and then the gateway refused requests of
+  every key of the organization.
+- An older version of the settings that has daily caps on is restored as a new version
+  with daily caps off, as the page says before it restores one. Before, the restore
+  turned them on.
+- Where daily caps are on already, nothing changes: they stay on, other settings can
+  be saved beside them, and `admission_caps_enabled: false` turns them off.
+- A request that is refused because daily caps are on, and not because a cap is
+  reached, says so: the error names `budgets.admission_caps_enabled` and how to turn
+  it off.
+
+Proof: `test_no_call_turns_daily_caps_on`,
+`test_who_has_them_on_can_save_beside_them_and_turn_them_off`,
+`test_an_older_version_is_restored_with_daily_caps_off`,
+`TestARefusalByDailyCapsThatAreOnNamesTheSetting`.
+
+**Who notices:** programs that switch daily caps on by API. **What to do:** limit
+spend with a budget for the organization, a team, a user or a key.
 
 ### An event from a connected app waits while its receiver is away
 
@@ -106,6 +318,73 @@ lists them as `payload_unavailable`. Before going back to an older version, look
 at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
 one organization, the older version can neither send, give up nor take events for
 it. Delete triggers until fewer are left; that drops their events.
+
+### An event that was not delivered can be sent again
+
+- `POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive`
+  sends a failed event once more, for example when the plan limit that refused it
+  was raised. It answers 202. The body is optional: `{"by": "..."}` names who
+  asked, and the list of deliveries says it (`sentAgain`).
+- The event keeps its delivery id, so a receiver that did take it answers for the
+  run it has already started. When the receiver is away, the event waits like any
+  other.
+- A failed event is kept for this until 24 hours after it came
+  (`sendAgainUntil` in the list), and is forgotten earlier when its trigger, its
+  connection or its organization is deleted, or when the connection has another
+  account, key, owner or destination. After that the answer is 409
+  `delivery_not_kept`. Test events are not kept, nor are events that were
+  rejected.
+- While the connection is switched off or has to be signed in again, the request
+  is refused (409 `connector_not_connected`) and the event stays kept.
+- Kept events take only what the events that wait leave free of the limits above.
+  When there is no room the oldest go first, after the delivery records that are
+  older than a day, and new events are not refused for them. An organization
+  holds no more than before.
+- While the trigger is switched off the request is refused (409
+  `trigger_disabled`).
+- When an organization is erased, `trigger_events` counts the kept events too.
+- An older gateway reads the stored state, and drops what is kept with its next
+  change of it. The sealed content of these events then expires by itself within
+  about a day, also when their trigger or organization is deleted meanwhile.
+
+Proof: `TestTriggerRefusedEventCanBeSentAgain`,
+`TestTriggerSentAgainWaitsForAReceiverThatIsAway`,
+`TestTriggerKeptEventGoesInTime`, `TestTriggerSwitchedOffSendsNothingAgain`,
+`TestTriggerSendAgainRefusals`, `TestTriggerNotKept`,
+`TestTriggerKeptEventsMakeRoom`, `TestTriggerKeptEventsLeaveAFullSnapshot`,
+`TestTriggerOldReceiptsGoBeforeKeptEvents`,
+`TestTriggerKeptEventOutlivesItsConnection`,
+`TestTriggerKeptMeanwhileKeepsItsBody`, `TestControlPlaneTellsAConnectionThatIsOff`,
+`TestTriggerOlderGatewayReadsKeptEvents`, `TestTriggerKeptEventsStayWhole`.
+
+**Who notices:** owners who look at a trigger's deliveries. **What to do:** nothing.
+
+### "Resources and prompts" lists what the MCP servers offer
+
+- `GET /agentcc/gateways/{id}/mcp-resources/` and `mcp-prompts/` answer with the
+  resources and prompts of the organization's own servers. Before, both lists were
+  always empty, and the page said that no server lists any.
+- Each item has a `ref` besides its URI or name. The two read calls take it, so an
+  item can be read also when two servers list the same one.
+- When an access rule refuses a read in the console, the answer names the setting.
+  Before, it said "Resource not found" or "Unknown prompt". An organization that
+  never set its MCP access default can read them, as it can already try its tools.
+- An item of a server from the connector catalog is read through the connector's own
+  virtual server, as Try a tool does, so its access rules apply. For this the two calls
+  on the gateway, `POST /-/mcp/resources/read` and `POST /-/mcp/prompts/get`, take an
+  optional `vs`, as `POST /-/mcp/test` does.
+- An item opens also when the organization's default virtual server has flat names, or
+  has the server as an account, such as `docs@work`.
+- What the default virtual server leaves out is not served: an item of a server that it
+  does not have, and a prompt whose flat name is already in use. The page says which
+  setting it is.
+- What agents and other MCP clients list and read has not changed.
+
+Proof: `TestMCPAdminOpensEachListedItem`, `TestMCPAdminOpensNothingElse`,
+`TestGatewayMCPResourcesAndPrompts`.
+
+**Who notices:** people who open Gateway > MCP > Resources and prompts, or a
+server's details. **What to do:** nothing.
 
 ### A wrong provider key is noticed in more cases
 
@@ -731,6 +1010,67 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
+### Long lists count for the memory they use
+
+- A request with a long list of short entries takes more memory than its text. The
+  gateway now counts these entries in `server.max_in_flight_body_bytes`: messages,
+  content parts, tools, stop words, inputs, prompts and the calls of a batch. Such
+  a request waits for room like a larger one. Normal messages need no more than
+  their text.
+- With more entries than the gateway has room for, the answer is
+  `413 too_many_entries`. It names the list, its number of entries and how many are
+  possible.
+- This also holds for token counts (`/v1/count_tokens`, `/v1/messages/count_tokens`
+  and Google's `countTokens`), `/v1/rerank`, `/v1/search`, Google's `embedContent`,
+  assistants, threads and vector stores.
+- These routes, batches and Google's `generateContent` now also wait for their turn
+  to be decoded when a body has more than 16 KiB (`server.max_waiting_bodies`).
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+  `server.max_waiting_bodies: 0` does not.
+
+Proof: `TestEntriesCountForWhatTheyKeep`,
+`TestAnEntryCountsForWhatItsCheckNeeds`,
+`TestAnEntryOfTheWrongTypeCounts`,
+`TestEntriesWaitForRoom`,
+`TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
+`TestTooManyEntries`,
+`TestNormalTextsNeedNoRoomForEntries`,
+`TestEntriesNeedRoomOnEveryRoute`,
+`TestBodyLineWhoWaits`.
+
+**Who notices:** callers that send very many short entries in one list.
+**What to do:** after a `413 too_many_entries`, send the entries in more than one
+request, or give the gateway more memory.
+
+### Open batches count for the memory they keep
+
+- A batch now counts in `server.max_in_flight_body_bytes` from its submit until its
+  last item has ended. It counts for the requests that it keeps, and for the items that
+  run at once.
+- Open batches hold at most half of this room together. Those of one organization hold
+  at most half of what one organization may hold. A batch larger than that runs when its
+  organization has no other one open.
+- One batch holds at most half of this room, or as much as its text needs if that is
+  more. One that needs more for its list entries gets `413 too_many_entries`.
+- A batch that finds no room gets `503 server_overloaded` with `Retry-After: 30`.
+- The items of a batch need no room of their own.
+- A batch larger than 10 MiB now gets `413 request_too_large`, no longer `400`.
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+
+Proof: `TestAnOpenBatchHoldsRoom`,
+`TestBatchesHoldAPartOfTheRoom`,
+`TestCallsHaveRoomBesideBatches`,
+`TestNoBatchHoldsMoreThanThePartOfAll`,
+`TestABatchWithoutRoomIsRefusedUnread`,
+`TestABatchHoldsItsRoomUntilItEnds`,
+`TestABatchThatGoesOnKeepsItsRoom`,
+`TestABatchIsReadUpToItsOwnLimit`.
+
+**Who notices:** callers that submit many or large batches at the same time. A batch
+larger than 10 MiB is now always refused, also when the part over the limit is white space.
+**What to do:** after the `503`, wait for the time in `Retry-After` and send the batch
+again. After the `413`, send it as several smaller batches.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the
@@ -845,6 +1185,41 @@ Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
 `TestAnAnswerThatCannotBeReadIsNotAskedForAgain`,
 `TestTheProvidersErrorCodeReachesTheClient`,
 `TestClaudeCodeRequestsToTheGatewaysOwnProviders`.
+
+### A provider's refusal reads the same on `/v1/messages`, streamed or not
+
+- A request that goes to a provider of the Messages API as it was written gets one
+  answer for one refusal: the provider's own status and text, and the code
+  `provider_<status>`, whether it is streamed and whether the organization has
+  failover, retries or a fallback chain. Before, a stream without these settings
+  answered a provider's 5xx, such as 529, with 502, and an unstreamed request with
+  them had a code such as `provider_overloaded_error`.
+- The provider's `Retry-After` goes back to the caller, also for
+  `/v1/messages/count_tokens`. Before, it was lost. A refused provider key has none,
+  because waiting does not cure it.
+- Retries wait that long too, up to their `max_delay`, when nothing else can take the
+  request. Where another provider, connected account or fallback model can, they keep
+  to their own delays, as before, and the request moves on.
+- A connected account that is refused with 429 rests as long as the provider asks, and
+  five minutes at most, as after a chat request. Before, it rested for the time that
+  the gateway sets when the provider names none. The caller that met the refusal is
+  told how long the account rests, as the next one is, on every API. Before, that
+  caller was told what the provider asked for, up to days.
+- Retries and failover judge both kinds of request by the provider's own status. 502 is
+  in the retry list when an organization names no list of its own. It no longer repeats
+  an unstreamed request that the provider refused with 402, 408, 409, 413, 418, 422 or 451. A provider's 408 counts as a timeout for both, so with `on_timeout` it moves to
+  the next provider.
+
+Proof: `TestAProvidersRefusalReadsTheSameInEveryForm`,
+`TestAProvidersRefusalIsJudgedTheSameInEveryForm`,
+`TestARetryWaitsAsLongAsAskedOnlyWhereNothingElseCanServe`,
+`TestARefusedTokenCountTellsHowLongToWait`,
+`TestAConnectedAccountRestsAsLongAsItsProviderAsks`.
+
+**Who notices:** programs that call `/v1/messages` and read the status or the code of
+a failed call. **What to do:** where a program looks for 502 on a stream, or for a code
+such as `provider_overloaded_error`, let it look for the provider's status or for
+`provider_529`. `error.metadata.provider_type` still holds the provider's own type.
 
 ### Failover and fallback models follow the provider's own status
 
@@ -995,6 +1370,14 @@ that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
+### Clients of the Gemini API are told how long to wait
+
+- When Gemini refuses a call that the gateway passes on as it came, such as one over a
+  limit, the answer now has its `Retry-After`: `generateContent`, streamed or not,
+  `countTokens` and `embedContent`. It was left out. Translated calls had it before.
+
+**Who notices:** clients of the Gemini API that reach a limit. **What to do:** nothing.
+
 ### Tokens from a provider's prompt cache are counted and told
 
 - **Some calls cost more than before.** Amazon Bedrock's Converse API counts the
@@ -1068,6 +1451,53 @@ Proof: `TestDenseTextIsNotBilledAboveTheMaximum`,
 call usually costs: some calls get a shorter answer or a 402. **What to do:** raise
 the maximum. For a Claude or reasoning model on credits, or an own key at
 another address, set it above the price of the model's longest answer.
+
+### The credit hold and the maximum price of a call count search and PDF fees
+
+- A call on credits to a Perplexity Sonar model holds the fee for its web search
+  too: one search, or 50 for `sonar-deep-research`, whose number of searches
+  nobody publishes.
+- A PDF for a model that takes no files is read for a fee per page. The hold
+  counts it: for the pages of a PDF inside the request, and for 50 pages when
+  the PDF is a link, a file ID or cannot be counted.
+- The hold for a PDF inside the request follows its number of pages, for every
+  model.
+- What a call is charged does not change, and a call without a maximum is never
+  refused for its own fee or number of pages. A larger hold leaves less of the
+  balance for calls that run beside it.
+- A maximum (`x-agentcc-max-cost-usd`, `x-agentcc-budget-remaining-usd`, a run
+  budget, or the organization's `max_call_cost_usd` for calls on credits) counts
+  the same fees. A PDF whose pages are not known counts as 1,000 pages, $2.20 for
+  each file at list price: a link, a file ID, a PDF that cannot be read, and a
+  file that does not say what it is. The 402 says which of them it is, and what
+  helps. Office, CSV and text files with their media type have no such fee.
+- `sonar-deep-research` returns `402 call_cap_unenforceable` with a maximum for
+  one call: it has no published number of searches, so its price has no upper
+  limit. Send the call without a maximum, or use another Sonar model. In a run
+  with a budget it is sent, and its searches count after the call. An
+  administrator who sets `max_call_cost_usd` stops this model on credits for the
+  whole organization; calls on an own key are not affected by that setting.
+- On an own key the search counts for calls to Perplexity and OpenRouter, and the
+  reading fee for calls to OpenRouter. Both are list prices, not the price of your
+  contract. A run holds them, and does not count them as spent.
+
+Proof: `TestCreditHoldCoversTheFeesOfACall`,
+`TestAMaximumCountsTheFeesOfACall`, `TestAFeeAboveTheBalanceRefusesNoCall`,
+`TestACallBesideTheHoldOfAPDFIsToldToRetry`,
+`TestAMaximumCountsTheSearchOnAnOwnKey`,
+`TestAMaximumCountsTheReadingFeeOnAnOwnKey`, `TestThreeHopsReadAPDFOnce`,
+`TestDeepResearchRunsUnderTheBudgetOfARun`,
+`TestTheOrgsLimitLeavesDeepResearchOnAnOwnKey`,
+`TestARunNeverCountsTheListedPriceOfASearch`,
+`TestReadingFeeOfAFile`, `TestPagesOfAPDFOnlyRaiseItsSize`.
+
+**Who notices:** callers that set a maximum for a Sonar model, or for a PDF on a
+model that takes no files: some calls get a 402. The available balance is lower
+while such a call runs. A call beside it that no longer fits gets the 402 for
+credit held by requests in flight, with `Retry-After`. **What to do:** after that
+402, retry shortly. After a 402 for a maximum, raise it, send the PDF inside the
+request, send every file with its media type, or use a model that takes files.
+Send `sonar-deep-research` without a maximum.
 
 ### Provider failover: a key's access groups apply on Responses, and a refused target uses no attempt
 
@@ -1204,20 +1634,73 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   that a tool search found, and reasoning with empty fields sent as `null`.
 - A result is refused, as before, when its call is neither in the request nor in that
   response, and so is the result of a call of a tool that the policy takes out.
-- These are still refused, as before: a `conversation`, which only the provider knows;
-  the calls of custom tools and MCP tools and the compaction items of the Responses API;
-  a version of a provider's tool that the gateway does not know; the calls of a
-  provider's tool that the request no longer offers; and a background response that was
-  not read yet. **What to do** there: leave the forbidden tool out of the request.
+- With a tool policy, a request over `/v1/responses` that offered a custom tool (such as
+  `apply_patch` of a coding agent) or an MCP server was refused as a whole. Both are
+  read now, with their calls, the questions whether a server may be called, and the
+  compaction items.
+- On chat and on `/v1/responses`, a list names a custom tool by its own name or all of
+  them by `custom`. On `/v1/messages` a custom tool goes by its own name only, as every
+  tool of the caller does there: `custom` does nothing.
+- On chat, `/v1/messages` and `/v1/responses`, a list names a server by `mcp:<its name>`
+  or all of them by `mcp`. On chat and `/v1/responses` its name is `server_label`. Before,
+  chat knew only `custom` and `mcp`, and `/v1/messages` only `mcp:<name>`.
+- The label of a server is what the caller writes, and the gateway does not look at the
+  address. So `mcp` in the list of denied tools keeps servers out. A server's own name
+  keeps out only one that is called so.
+- A denied name that the request gives for a tool of a server does not reach the
+  provider, which calls such tools on its own. `reject` refuses the request with 403.
+  `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
+  left. It takes the name out of `require_approval` too: a `never` filter goes with its
+  last name, and when no filter is left, every call needs approval. On `/v1/messages`
+  the names are in `tool_configuration`.
+- On `/v1/responses`, the choice of such a tool, and a yes to a call of it, are refused
+  too. On chat and on `/v1/messages` they are not looked at: `tool_choice` with the name
+  of a denied tool of a server goes to the provider. Keep the server out there with `mcp`.
+- An entry without `allowed_tools` offers all tools of its server, and the policy does not
+  know which. A denied name does not hold for it, unless `require_approval` names the tool:
+  then `strip` takes the whole entry out.
+- Where a list denies tools, an entry whose names cannot be read is refused with 400. On
+  chat these are a custom tool or a server with a field that stands there twice, a list of
+  a server's tools that is no list of names, and a server that names tools and has no
+  `server_label`. On `/v1/messages` and `/v1/responses` it is such a list.
+- A yes to a call needs its question, in the request or in the previous response. Where a
+  list denies tools, a yes without it is refused.
+- The request log counts the tools of servers that were taken out, in
+  `tool_names_filtered`, beside the entries in `tools_filtered`. A tool that stands in
+  several lists of one server counts once.
+- The calls of a provider's tool or an MCP server that the request no longer offers are
+  no reason to refuse it. The calls of a tool that is taken out are, unless another tool
+  that stays makes such calls too, as with two web search tools.
+- These are still refused, as before, when a tool is taken out: a `conversation`, which
+  only the provider knows; an `item_reference`; a `tool_choice` of the type
+  `allowed_tools`; a `tool_choice` `required` when only a server or a tool of the
+  provider's is left; the call of a function that the request no longer offers; and a
+  background response that was not read yet. A tool of another type, or a version of a
+  provider's tool, that the gateway does not know is refused with any tool policy.
+  **What to do** there: leave the forbidden tool out of the request.
 
-**Who notices:** organizations with a tool policy that takes tools out. **What
-to do:** nothing.
+**Who notices:** organizations with a tool policy. **What to do:** check the lists for
+the words `custom` and `mcp`, for `mcp:` names and for the names of custom tools: they now
+hold as said above. A conversation on `/v1/messages` that has called a server before is
+refused with 400 from now on when a list with `mcp` takes that server out: start a new one,
+or allow the server. With a list of denied tools only, custom tools and MCP servers on
+`/v1/responses` now reach the provider. Add `custom` or `mcp` to the list to keep them out
+as before. With a list of allowed tools, name the custom tools and MCP servers of your
+agents in it; the others are taken out.
 
 Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
 `TestNativeStripReadsTheCallsOfTheProvidersOwnTools`,
 `TestNativeStripReadsTheCallsOfTheStoredResponse`,
 `TestNativeStripTakesEveryDocumentedFieldOfAResult`,
-`TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`.
+`TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`,
+`TestNativeStripReadsWhatACodingAgentKeeps`,
+`TestNativeStripKeepsTheCallsThatAToolThatStaysMakes`,
+`TestPolicyNamesCustomToolsAndMCPServersOfResponses`,
+`TestPolicyDeniesAToolThatTheRequestNamesOnAServer`,
+`TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider`,
+`TestAListMeansTheSameOnEveryRoute`, `TestChatToolsWithoutAReadableName`,
+`TestAServerListThatCannotBeReadIsRefusedOnlyWhereAListDenies`,
+`TestADeniedNameThatStandsOftenIsOneToolAndTakesNoTime`.
 
 ### The action `redact` applies on every route
 
@@ -3773,6 +4256,23 @@ Proof: `agentcc/tests/test_api_key_gateway_errors.py`.
 **Who notices:** a script that creates keys right after a deploy and reads the
 status. **What to do:** try again on a 503.
 
+### A stream that broke off ends with an error
+
+- When Gemini, Vertex or Cohere broke off a stream, the gateway ended it as a complete
+  answer: with Cohere for all clients, with Gemini and Vertex for clients of
+  `/v1/messages`. They get an error now, as with OpenAI and Azure.
+- An answer that Cohere itself marks as failed (`ERROR`, `TIMEOUT`) was a 200 with half
+  a text. It is a 502 now, and nothing is recorded or charged for it.
+- One such stream costs what it did, or nothing when it failed before any text and Cohere
+  told no use. If you have set a retry or a fallback, such a call is now sent again, and
+  each attempt costs what it used.
+
+Proof: `TestAStreamThatBrokeDoesNotEndAsComplete`,
+`TestABrokenStreamCostsWhatItDid`, `TestUsagePresenceGeminiInterimFrames`.
+
+**Who notices:** callers who took a half answer for a whole one. **What to do:**
+nothing, or send the request again on this error.
+
 ### A stream is not cut while the model is still writing
 
 - The gateway's timeouts no longer bound a whole streamed answer. The request's
@@ -3869,6 +4369,33 @@ Proof: `TestStreamCutShortIsPricedFromItsOutput`,
 often stop early: their usage and spend may rise, and these calls count toward
 budgets and toward limits on tokens per minute.
 **What to do:** nothing. Review the limits of such clients if needed.
+
+### Three answers that looked right and were not
+
+- **Results of two calls to one function (Gemini API).** The gateway did not read the
+  optional `id` of `functionCall` and `functionResponse`, and gave results to the
+  calls in their order. Results in another order went to the wrong call. It reads the
+  ids now, and sends one with each call. An id that repeats counts within its function
+  and in the latest turn.
+- **Long numbers in a call (Gemini API).** Numbers with more than 15 digits, such as an
+  order number, were rounded. The arguments now arrive as the model wrote them.
+- **Why an answer ended.** A refusal of an Anthropic model and a filtered answer on
+  Bedrock read `stop`; they read `content_filter` now. For clients of `/v1/messages`
+  the `stop_reason` of a filtered answer is `refusal`, not `stop_sequence`. An answer
+  that filled the context window, and one of Gemini that the token limit cut after a
+  call, read `length`. A rule on the answer reads a call that is whole although the
+  limit ended the answer. With such a rule that blocks, a streamed answer that the
+  provider stopped after a call, by a refusal or a guardrail of its own, ends in an error. Gemini clients of Anthropic and Bedrock models get `SAFETY`
+  and `MAX_TOKENS` for such answers, not `STOP`. The helpers `parse()` and `stream()` of
+  OpenAI's client raise their own error for them, where they returned the answer.
+
+Proof: `TestAResultAnswersTheCallWithItsID`,
+`TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn`,
+`TestACallReachesTheClientWithItsIDAndItsNumbers`,
+`TestFinishReason_TokenLimitAfterACall`.
+
+**Who notices:** callers whose code looks at the finish reason. **What to do:** handle
+`content_filter` and `refusal` as an answer without a result, if your code does not yet.
 
 ### Provider failures name their cause class
 
@@ -4244,6 +4771,22 @@ When a stored virtual server gets its id, this happens once:
 - An approval that waits or is already given no longer counts. The call must ask
   again.
 - With flat tool names, the owner of a name that two servers share is chosen again.
+
+### Rules on an answer read every call that is for the caller to carry out
+
+On `/v1/responses` a model can ask the caller's own program for more than a function: a
+shell command, a patch, an action on a computer, a tool search, or the approval of a call
+to an MCP server. For the rules on an answer each of these is one call, streamed or not,
+and what the model asks for are its arguments. The tool has the name `shell`,
+`local_shell`, `apply_patch`, `computer` or `tool_search`, and a call that is to be
+approved the name of the tool on the MCP server. What the provider runs itself, such as a
+shell in its own container, is no call for these rules.
+
+Proof: `TestResponsesAnswerReadsTheCallersCalls`, `TestNativeStreamsAreReadInEveryForm`,
+`TestAStreamedShellIsReadByWhoRunsIt`, `TestACallWithPartsOfItsOwnIsOneCall`.
+
+**Who notices:** organizations with a rule on answers that reads tool calls, and such
+tools. **What to do:** when a list allows only some tools, add these names to it.
 
 ### Provider type defaults before validation
 
@@ -4758,6 +5301,25 @@ up faster by such calls. Also budgets of keys with streamed calls to GPT-5.6 and
 that write long prompts to the cache. They all show the true cost. **What to do:**
 nothing.
 
+### The rest of what a provider reports about a call
+
+- A streamed call of a Gemini client that goes over the Responses API, and one on a
+  connected subscription account, can end with an error after a part of the answer. Their
+  recorded cost is that of the tokens the provider reports now. It was estimated from the
+  visible text, so it rises. A call that fails before that costs nothing, as before.
+- A token count that is written as `1200.0` or `"1200"` is read in every chat, completion
+  and `/v1/responses` answer. A chat answer with such a count ended in a 502, and a
+  `/v1/responses` call on an organization's own provider key had no cost. A count that
+  cannot be read is estimated.
+
+Proof: `TestFailedStreamOnAnOwnKeyIsRecordedAtTheTokensItReports`,
+`TestAFailedAccountStreamTellsWhatItUsed`, `TestCountsInAnotherFormArePriced`.
+
+**Who notices:** organizations whose Gemini clients call OpenAI models with tools, or that
+use a connected subscription account, when a provider fails in the middle of an answer.
+Nothing is charged for either: the recorded cost shows the true use. **What to do:**
+nothing.
+
 ### A charge on a prepaid key counts once
 
 A prepaid key is a managed key with its own balance in Redis. When Redis booked
@@ -4942,7 +5504,7 @@ that, and calls at the same time could take a balance far below zero.
   its model's maker publishes, and output at the dearest kind of token. It is
   never more than the model's context. Some inputs have no published size; the
   gateway still estimates them, higher than before.
-- A PDF inside the request counts by its size, as 50 pages at most, and a text,
+- A PDF inside the request counts by its size and its number of pages, and a text,
   JSON or XML file as one token for each byte. Any other document, and one that is
   sent as a link or a file id, counts as 50 pages. A file that is not known to be a
   document counts at the model's audio price, when that is higher.
@@ -5593,8 +6155,8 @@ response carries the warnings.
   `org_id` (other than the key's own org), `access_groups`, `type`,
   `key_type`, `role`, `allow_policy_override`, `team`, `id`, `name` and
   `owner`. `log_content` is set through its own field, not through
-  `metadata`. `rate_limit_rpm`, `rate_limit_tpm` and `allowed_ips` are
-  refused either way (C22). `type`, `name` and `team` are plausible labels of
+  `metadata`. `rate_limit_rpm`, `rate_limit_tpm` and `allowed_ips` were
+  refused either way (C22; not so any more). `type`, `name` and `team` are plausible labels of
   your own: rename them.
   At the next key sync, the gateway drops reserved entries that keys already
   hold.
@@ -5806,8 +6368,8 @@ key gate now applies the same rules on every route it gates. It checks the
 client address described in U3, so a rule means what that address means:
 behind a proxy, set `server.trusted_proxies` first. Automation that reached
 those routes from outside its allow list now gets 403. A key's
-`allowed_ips` applies only to keys in the gateway's config file: the
-platform's API does not offer it (C22).
+`allowed_ips` holds for a key of the gateway's config file and for one made
+through the platform.
 
 **C18. The guardrail policy header needs permission.** When the gateway has
 any guardrail rule in its config file, `X-Guardrail-Policy` from a key
@@ -5875,7 +6437,9 @@ included), now fails with 400 `key_limit_not_enforced`, which names the
 fields, and nothing is saved. Before, a key could carry them in its
 `metadata`, where the gateway never applied them. Reads no longer show the
 three names in a key's `metadata`; a value stored before stays in the row,
-unused.
+unused. **Not so any more:** the fields are accepted, `allowed_ips` holds,
+and the two limits hold for keys made since "A request or token limit given to a new
+key holds" above.
 
 **C23. One timeout ceiling holds every request.**
 `server.max_request_timeout` (unset: `server.write_timeout`, 300 s by
@@ -7239,7 +7803,7 @@ take the key past its limit, and an answer served from the response cache
 is charged nothing. This window is the key's own, apart from its request
 limit, and is counted on each replica (Known limits). Before,
 `rate_limit_tpm` was read and limited nothing. Keys made through the
-platform cannot carry it (C22); the organization's `global_tpm` and
+platform could not carry it then (C22); the organization's `global_tpm` and
 `per_key_tpm` (C66) hold every key of the organization, one without a
 limit of its own included.
 
@@ -8912,10 +9476,11 @@ neither served nor named is dropped, as before.
   is read up to 10 MiB: a longer one is cut there, so its usage cannot be
   read and it is not priced on any key, and the client gets the cut body
   with 200.
-- **Per-key rate limits and IP allow lists are not offered yet for keys
-  made through the platform** (C22). The gateway reads only `log_content`
-  from such a key. On a key defined in the gateway's own config file
-  (`auth.keys`), `rate_limit_rpm`, `rate_limit_tpm` and `allowed_ips` apply.
+- **A key made through the platform before its limits held is not held to
+  them.** Its `rate_limit_rpm` and `rate_limit_tpm` are notes, and an edit does
+  not change that ("A request or token limit given to a new key holds" above).
+  Replace the key and give the limit. Its `allowed_ips` hold.
+- **A key's token limit is checked before a call and charged after it.**
   A key's `rate_limit_tpm` is counted on each replica even with Redis (with N
   replicas a key can use up to N times its limit), and it is checked before a
   call and charged with the call's tokens after it, so one request can take a key past

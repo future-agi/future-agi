@@ -291,7 +291,8 @@ class GatewayClient:
         """Send the update-contract fields given in ``kwargs``.
         ``sync_version`` is the key's version as updated (see
         _key_notice_options); ``timeout`` is in seconds, DEFAULT_TIMEOUT when
-        not given."""
+        not given. ``expires_at`` in ``kwargs`` is the key's expiry, None for
+        none; it travels as a query parameter, as ``sync_version`` does."""
         body = {}
         for field in (
             "name",
@@ -309,12 +310,13 @@ class GatewayClient:
                     else kwargs[field]
                 )
         body = UpdateKeyRequest.model_validate(body).model_dump(exclude_none=True)
-        return self._request(
-            "PUT",
-            f"/-/keys/{key_id}",
-            json_body=body,
-            **_key_notice_options(sync_version, timeout),
-        )
+        options = _key_notice_options(sync_version, timeout)
+        if "expires_at" in kwargs:
+            expires_at = kwargs["expires_at"]
+            options.setdefault("params", {})["expires_at"] = (
+                expires_at.isoformat() if expires_at else ""
+            )
+        return self._request("PUT", f"/-/keys/{key_id}", json_body=body, **options)
 
     # --- Config Management ---
 
@@ -586,33 +588,29 @@ class GatewayClient:
         )
         return result if isinstance(result, dict) else {}
 
-    def mcp_resources(self):
-        """Get all registered MCP resources."""
-        return self._request("GET", "/-/mcp/resources")
+    def mcp_resources(self, org_id):
+        """The resources that an organization's own MCP servers list."""
+        return self._request("GET", "/-/mcp/resources", params={"org_id": str(org_id)})
 
-    def mcp_prompts(self):
-        """Get all registered MCP prompts."""
-        return self._request("GET", "/-/mcp/prompts")
+    def mcp_prompts(self, org_id):
+        """The prompts that an organization's own MCP servers list."""
+        return self._request("GET", "/-/mcp/prompts", params={"org_id": str(org_id)})
 
-    def mcp_read_resource(self, org_id, uri):
-        """Read an MCP resource via the org-scoped admin endpoint."""
-        return self._request(
-            "POST",
-            "/-/mcp/resources/read",
-            json_body={"org_id": str(org_id), "uri": uri},
-        )
+    def mcp_read_resource(self, org_id, uri, vs=None):
+        """Read an MCP resource via the org-scoped admin endpoint, through the
+        virtual server ``vs`` when it is given."""
+        body = {"org_id": str(org_id), "uri": uri}
+        if vs:
+            body["vs"] = vs
+        return self._request("POST", "/-/mcp/resources/read", json_body=body)
 
-    def mcp_get_prompt(self, org_id, name, arguments=None):
-        """Render an MCP prompt via the org-scoped admin endpoint."""
-        return self._request(
-            "POST",
-            "/-/mcp/prompts/get",
-            json_body={
-                "org_id": str(org_id),
-                "name": name,
-                "arguments": arguments or {},
-            },
-        )
+    def mcp_get_prompt(self, org_id, name, arguments=None, vs=None):
+        """Render an MCP prompt via the org-scoped admin endpoint, through the
+        virtual server ``vs`` when it is given."""
+        body = {"org_id": str(org_id), "name": name, "arguments": arguments or {}}
+        if vs:
+            body["vs"] = vs
+        return self._request("POST", "/-/mcp/prompts/get", json_body=body)
 
     def get_run_guard(self, org_id: str, run_id: str):
         """Read run-guard state for ``run_id`` under ``org_id``."""

@@ -28,6 +28,7 @@ import KeyValueList from "../components/KeyValueList";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
 import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
+import { apiErrorMessage } from "../api";
 import { plural } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
@@ -253,8 +254,11 @@ export default function ServerDrawer({
           setConfirmRemove(false);
           onClose();
         },
-        onError: () => {
-          enqueueSnackbar("Failed to remove server", { variant: "error" });
+        onError: (error) => {
+          // The reason can be another server, which the message names.
+          enqueueSnackbar(apiErrorMessage(error, "Failed to remove server"), {
+            variant: "error",
+          });
           setConfirmRemove(false);
         },
       },

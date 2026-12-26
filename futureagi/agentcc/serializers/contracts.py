@@ -186,6 +186,23 @@ class GatewayGuardrailPipelineSerializer(serializers.Serializer):
     mode = serializers.CharField(required=False)
 
 
+class GatewayLogRetentionSerializer(serializers.Serializer):
+    days = serializers.IntegerField(
+        allow_null=True,
+        help_text="privacy.retention.request_log_days of the settings, or null.",
+    )
+    deletes = serializers.BooleanField(
+        help_text=(
+            "Whether gateway logs older than these days are deleted every night. False "
+            "for a number that was entered before logs were deleted by it, until "
+            "somebody saves it again."
+        )
+    )
+    oldest_log_at = serializers.DateTimeField(
+        allow_null=True, help_text="When the oldest gateway log is from."
+    )
+
+
 class GatewayConfigResultSerializer(serializers.Serializer):
     id = serializers.UUIDField(required=False)
     organization = serializers.UUIDField(required=False)
@@ -215,6 +232,7 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
     logging = GatewayConfigLoggingSerializer(required=False)
     guardrail_pipeline = GatewayGuardrailPipelineSerializer(required=False)
+    log_retention = GatewayLogRetentionSerializer(required=False)
     gateway = GatewayStatusSerializer()
 
 
@@ -464,6 +482,11 @@ class GatewayMutationResultSerializer(serializers.Serializer):
     action = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
     guardrail = serializers.CharField(required=False, allow_blank=True)
+    guardrail_notes = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="Saved checks with a mistake, and what each does all the same.",
+    )
     budget = serializers.CharField(required=False, allow_blank=True)
     server = serializers.CharField(required=False, allow_blank=True)
     enabled = serializers.BooleanField(required=False)
@@ -702,6 +725,13 @@ class GatewayBatchRequestSerializer(serializers.Serializer):
 class GatewayMCPServerUpdateRequestSerializer(serializers.Serializer):
     server_id = serializers.CharField()
     config = serializers.DictField(child=JsonValueField())
+    add_only = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "True for a new server: the save is refused with 409 when a server "
+            "with this ID exists. Otherwise the server is added, or replaced."
+        ),
+    )
 
 
 class GatewayMCPServerRemoveRequestSerializer(serializers.Serializer):

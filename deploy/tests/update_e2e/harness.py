@@ -667,6 +667,7 @@ def write_deployment_files(root: Path, *, registry: str, prefix: str, variant: s
 E2E_OPERATOR_PEPPER = "e2e-operator-pepper-0123456789abcdef0123456789abcdef"
 E2E_OPERATOR_MCP_STATE_KEYS = "e2e-operator-mcp-state-key-0123456789abcdef0123456789abcdef"
 E2E_OPERATOR_EXECUTOR_TOKEN = "e2e-operator-executor-token-0123456789abcdef0123456789abcdef"
+E2E_OPERATOR_POOL_KEY = "e2e-operator-pool-key-0123456789abcdef0123456789abcdef"
 # A Distributed .env as ./bin/install writes it has both; without them bin/update
 # would give it new ones (deploy/update/gateway_tokens.py).
 E2E_OPERATOR_GATEWAY_ADMIN_TOKEN = "e2e-operator-gateway-admin-0123456789abcdef0123456789abcdef"
@@ -691,6 +692,7 @@ def env_lines(project: str, *, version: Optional[str], backend_port: int, fronte
         *([f"FI_API_SECRET_PEPPER={pepper}"] if pepper is not None else []),
         *([f"AGENTCC_MCP_STATE_KEYS={mcp_state_keys}"] if mcp_state_keys is not None else []),
         *([f"CODE_EXECUTOR_API_TOKEN={executor_token}"] if executor_token is not None else []),
+        f"GATEWAY_POOL_MASTER_KEY={E2E_OPERATOR_POOL_KEY}",
         f'PG_PASSWORD="e2e pg password {secret[-8:]}"',
         "EXTRA_SETTING=kept byte for byte # with a trailing comment",
         "",

@@ -1812,6 +1812,7 @@ class TestCostSerializersPolicyRBACAndOSS:
         pol_get = auth_client.get("/simulate/api/run-policy/")
         assert pol_get.status_code == 200
         assert pol_get.json()["billing_active"] is False
+        assert pol_get.json()["limited_runs"] == []
 
         pol_put = auth_client.put(
             "/simulate/api/run-policy/", {"max_run_credits": 100}, format="json"
@@ -2451,6 +2452,7 @@ class TestAuditRegressionsB1ToB10:
         )
         assert refused_hr.status_code == 422, refused_hr.content
         assert refused_hr.json()["error"] == "run_limit_unavailable"
+        assert "Text simulations cannot have a credit limit" in str(refused_hr.json())
 
         ok_hr = auth_client.post(
             f"/simulate/run-tests/{text_rt.id}/execute/",
@@ -2482,6 +2484,7 @@ class TestAuditRegressionsB1ToB10:
         )
         assert refused_txt.status_code == 422, refused_txt.content
         assert refused_txt.json()["error"] == "run_limit_unavailable"
+        assert "Text simulations cannot have a credit limit" in str(refused_txt.json())
 
         ok_txt = auth_client.post(
             f"/simulate/run-tests/{text_rt.id}/execute/",
@@ -2495,6 +2498,64 @@ class TestAuditRegressionsB1ToB10:
         assert harness_usage.NATIVE_RUN_BUDGET_KEY not in (
             exec_txt.execution_metadata or {}
         )
+
+    @pytest.mark.parametrize(
+        ("hosted_runner", "hosted_voice"),
+        [(False, False), (True, False), (False, True), (True, True)],
+    )
+    def test_b8_policy_names_the_kinds_of_runs_that_take_the_limit(
+        self,
+        auth_client,
+        user,
+        workspace,
+        cloud_billing,
+        monkeypatch,
+        hosted_runner,
+        hosted_voice,
+    ):
+        """What the settings page says of the limit is what a start does."""
+        for flag, value in (
+            ("HOSTED_RUNNER_ENABLED", hosted_runner),
+            ("HOSTED_RUNNER_VOICE_ENABLED", hosted_voice),
+        ):
+            monkeypatch.setattr(
+                f"simulate.views.run_test.app_settings.{flag}", value, raising=False
+            )
+        monkeypatch.setattr(
+            "simulate.services.hosted_runner.hosted_runner_supports",
+            lambda *args, **kwargs: True,
+        )
+        for start in (
+            "start_simulation_runner_workflow",
+            "start_test_execution_workflow",
+        ):
+            monkeypatch.setattr(
+                f"simulate.temporal.client.{start}", lambda **kwargs: "wf-started"
+            )
+
+        saved = auth_client.put(
+            "/simulate/api/run-policy/", {"max_run_credits": 100}, format="json"
+        )
+        assert saved.status_code == 200, saved.content
+        limited_runs = auth_client.get("/simulate/api/run-policy/").json()[
+            "limited_runs"
+        ]
+        assert saved.json()["limited_runs"] == limited_runs
+        assert "environment" in limited_runs
+
+        kinds = AgentDefinition.AgentTypeChoices
+        for kind, agent_type in (("voice", kinds.VOICE), ("text", kinds.TEXT)):
+            run_test, scenario, _ = self._native_setup(
+                user, workspace, agent_type=agent_type
+            )
+            started = auth_client.post(
+                f"/simulate/run-tests/{run_test.id}/execute/",
+                {"scenario_ids": [str(scenario.id)]},
+                format="json",
+            )
+            assert started.status_code == 200, started.content
+            body = started.json().get("result") or started.json()
+            assert (body["max_credits"] is not None) is (kind in limited_runs), kind
 
     def test_b9_tool_eval_uses_cumulative_delta_and_no_ee_billing_import_in_executor(
         self, user, workspace, cloud_billing, monkeypatch

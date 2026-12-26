@@ -177,6 +177,8 @@ function Wizard({ linked = null, initialBundle = null }) {
   const [key, renewKey] = useRequestKey(input);
   const replicaFiles = base?.replicaFiles ?? newLimits.replicaFiles;
   const tracesSent = tracesAreSent(newLimits, base?.observe);
+  // Undefined on an older server: then the page is offered as before.
+  const studioPage = newLimits.studioPage;
 
   const create = useDeploymentMutation(
     (api) => api.create(input, { idempotencyKey: key }),
@@ -303,6 +305,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             grandfatheredMaxReplicas={existingMaxReplicas}
             replicaFiles={replicaFiles}
             tracesSent={tracesSent}
+            studioPage={studioPage}
             hostOnly={base?.hostOnly}
             nameLocked={Boolean(linked)}
             existing={existing}
@@ -331,6 +334,7 @@ function Wizard({ linked = null, initialBundle = null }) {
                 checks={checks}
                 replicaFiles={replicaFiles}
                 tracesSent={tracesSent}
+                studioPage={studioPage}
               />
               {outdated && (
                 <Alert severity="warning" data-testid="review-outdated">

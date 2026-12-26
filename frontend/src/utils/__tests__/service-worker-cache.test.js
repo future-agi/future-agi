@@ -6,10 +6,13 @@ const source = readFileSync("public/service-worker.js", "utf8");
 const ORIGIN = "https://app.example.com";
 
 // Run the shipped worker with its globals stubbed and return a way to drive "fetch".
-function loadWorker({ cacheControl = "", fetchFails = false } = {}) {
+// `failures`: how many requests fail before one goes through; true when all of them do.
+function loadWorker({ cacheControl = "", failures = 0, onLine = true } = {}) {
   const listeners = {};
   const stored = new Map();
   const deleted = [];
+  const pauses = [];
+  let asked = 0;
   const caches = {
     async open() {
       return {
@@ -44,14 +47,22 @@ function loadWorker({ cacheControl = "", fetchFails = false } = {}) {
     Promise,
     caches,
     Response: function Response(body, init) {
-      return makeResponse(body, init);
+      return Object.assign(makeResponse(body, init), {
+        type: init?.headers?.["Content-Type"],
+      });
+    },
+    setTimeout(done, ms) {
+      pauses.push(ms);
+      done();
     },
     fetch: async () => {
-      if (fetchFails) throw new Error("offline");
+      asked += 1;
+      if (failures === true || asked <= failures) throw new Error("offline");
       return makeResponse("network");
     },
     self: {
       location: { origin: ORIGIN },
+      navigator: { onLine },
       skipWaiting() {},
       clients: { claim: () => Promise.resolve() },
       addEventListener(type, listener) {
@@ -59,10 +70,10 @@ function loadWorker({ cacheControl = "", fetchFails = false } = {}) {
       },
     },
   });
-  async function get(path) {
+  async function get(path, request = {}) {
     let responded;
     listeners.fetch({
-      request: { method: "GET", url: `${ORIGIN}${path}` },
+      request: { method: "GET", url: `${ORIGIN}${path}`, ...request },
       respondWith(promise) {
         responded = promise;
       },
@@ -78,7 +89,7 @@ function loadWorker({ cacheControl = "", fetchFails = false } = {}) {
     });
     await done;
   }
-  return { get, activate, stored, deleted };
+  return { get, activate, stored, deleted, pauses, asked: () => asked };
 }
 
 function okResponse() {
@@ -162,12 +173,18 @@ describe("service worker cache", () => {
   });
 
   it("respects no-store and private responses", async () => {
-    for (const cacheControl of ["no-store", "private, max-age=0", "max-age=60, No-Store"]) {
+    for (const cacheControl of [
+      "no-store",
+      "private, max-age=0",
+      "max-age=60, No-Store",
+    ]) {
       const sw = loadWorker({ cacheControl });
       await sw.get("/dashboard");
       expect(sw.stored.size).toBe(0);
     }
-    const sw = loadWorker({ cacheControl: "public, max-age=31536000, immutable" });
+    const sw = loadWorker({
+      cacheControl: "public, max-age=31536000, immutable",
+    });
     await sw.get("/assets/index-abc123.js");
     expect(sw.stored.size).toBe(1);
   });
@@ -179,10 +196,54 @@ describe("service worker cache", () => {
   });
 
   it("still answers from the cache when the network is down", async () => {
-    const sw = loadWorker({ fetchFails: true });
+    const sw = loadWorker({ failures: true });
     sw.stored.set(`${ORIGIN}/dashboard`, { body: "cached" });
     expect((await sw.get("/dashboard")).body).toBe("cached");
     expect((await sw.get("/other")).status).toBe(503);
+  });
+});
+
+describe("service worker while the network changes", () => {
+  it.each(["/dashboard", "/assets/index-abc123.js", "/assets/logo.svg"])(
+    "sends %s once more after a pause",
+    async (path) => {
+      const sw = loadWorker({ failures: 1 });
+      expect((await sw.get(path)).body).toBe("network");
+      expect(sw.asked()).toBe(2);
+      expect(sw.pauses).toHaveLength(1);
+      expect(sw.pauses[0]).toBeGreaterThanOrEqual(500);
+    },
+  );
+
+  it("sends a request that is answered only once, also when the answer is an error", async () => {
+    const sw = loadWorker();
+    await sw.get("/dashboard");
+    expect(sw.asked()).toBe(1);
+  });
+
+  it("does not wait without any network, or for a page that nobody waits for", async () => {
+    const offline = loadWorker({ failures: true, onLine: false });
+    offline.stored.set(`${ORIGIN}/dashboard`, { body: "cached" });
+    expect((await offline.get("/dashboard")).body).toBe("cached");
+    expect(offline.asked()).toBe(1);
+    const left = loadWorker({ failures: true });
+    await left.get("/dashboard", { signal: { aborted: true } });
+    expect(left.asked()).toBe(1);
+  });
+
+  it("answers a page that did not load with what happened and a way to try again", async () => {
+    const sw = loadWorker({ failures: true });
+    const page = await sw.get("/dashboard/hub", { mode: "navigate" });
+    expect(page.status).toBe(503);
+    expect(page.type).toBe("text/html; charset=utf-8");
+    const shown = new DOMParser().parseFromString(page.body, "text/html");
+    expect(shown.querySelector("h1").textContent).toBe(
+      "This page did not load",
+    );
+    expect(shown.querySelector("button").textContent).toBe("Try again");
+    expect(sw.stored.size).toBe(0);
+    // A script or a picture is no page.
+    expect((await sw.get("/assets/index-abc123.js")).body).toBe("Offline");
   });
 });
 

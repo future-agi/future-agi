@@ -21879,9 +21879,14 @@ export type agentccGatewaysUpdateMcpServerResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysUpdateMcpServerResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
 export type agentccGatewaysUpdateMcpServerResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
 };
 
 export type agentccGatewaysUpdateMcpServerResponseSuccess =
@@ -21890,6 +21895,7 @@ export type agentccGatewaysUpdateMcpServerResponseSuccess =
   };
 export type agentccGatewaysUpdateMcpServerResponseError = (
   | agentccGatewaysUpdateMcpServerResponse400
+  | agentccGatewaysUpdateMcpServerResponse409
   | agentccGatewaysUpdateMcpServerResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -21904,8 +21910,9 @@ export const getAgentccGatewaysUpdateMcpServerUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * With ``add_only`` it only adds: an ID that is in use answers 409 and
+nothing is saved.
+ * @summary Add a server, or replace the one with this ID.
  */
 export const agentccGatewaysUpdateMcpServer = async (
   id: string,
@@ -183004,7 +183011,7 @@ export const getUsageLedgerV1InvoicesListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesList = async (
   params?: UsageLedgerV1InvoicesListParams,
@@ -183096,7 +183103,7 @@ export const getUsageLedgerV1UsageListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const usageLedgerV1UsageList = async (
   params?: UsageLedgerV1UsageListParams,
@@ -183283,7 +183290,7 @@ export const getUsageLedgerV1WorkspacesUsageListUrl = (
 };
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead.
  */
 export const usageLedgerV1WorkspacesUsageList = async (
   workspaceId: string,

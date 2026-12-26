@@ -259,12 +259,12 @@ func (p *Plugin) fitFor(rc *models.RequestContext, st *runState, e *estimate, mo
 	if e.micros <= capMicros {
 		if rc.Request != nil && !hasExplicitOutputCap(rc.Request) &&
 			e.card.Inclusive == nil && e.card.Completion > 0 && e.maxOut > 0 {
-			setMaxTokens(rc.Request, e.maxOut)
+			sendMaxTokens(rc, e.maxOut)
 		}
 		return nil
 	}
 	if out, micros, ok := clampOutput(rc.Request, e, capMicros); ok {
-		setMaxTokens(rc.Request, out)
+		sendMaxTokens(rc, out)
 		rc.SetResponseHeader(HeaderMaxTokensClamped, strconv.Itoa(out))
 		e.micros = micros
 		return nil
@@ -299,7 +299,7 @@ func (p *Plugin) HoldAttempt(_ context.Context, rc *models.RequestContext, kind 
 	}
 	most := est.micros
 	if m.InRun {
-		most = m.AttemptMicros
+		most = m.AttemptMicros - m.ListedFees
 	}
 	if most > 0 {
 		st.estMicros, st.estPriced = max(st.estMicros, most), true
@@ -319,7 +319,7 @@ func (p *Plugin) fitAttempt(rc *models.RequestContext, st *runState, est *estima
 		m.MaxTokens, m.MaxCompletionTokens, m.Clamped = call.MaxTokens, call.MaxCompletionTokens, call.Clamped
 	}
 	if refusal != nil {
-		req.MaxTokens, req.MaxCompletionTokens = m.MaxTokens, m.MaxCompletionTokens
+		rc.SetOutputLimits(m.MaxTokens, m.MaxCompletionTokens)
 		nameClamp(rc, m.Clamped)
 	}
 	return refusal
@@ -396,6 +396,16 @@ func setMaxTokens(req *models.ChatCompletionRequest, n int) {
 		}
 	}
 	req.MaxTokens = &v
+}
+
+// sendMaxTokens is setMaxTokens for the request that is sent.
+func sendMaxTokens(rc *models.RequestContext, n int) {
+	if rc.Request == nil {
+		return
+	}
+	limited := *rc.Request
+	setMaxTokens(&limited, n)
+	rc.SetOutputLimits(limited.MaxTokens, limited.MaxCompletionTokens)
 }
 
 // hasExplicitOutputCap reports whether the request already carries a positive

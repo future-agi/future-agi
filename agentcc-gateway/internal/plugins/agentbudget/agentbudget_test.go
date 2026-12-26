@@ -181,6 +181,11 @@ func TestAgentBudgetSettlesAtBilledOrUpstreamCost(t *testing.T) {
 		{name: "byok lost, then only output at a price of 0", setup: afterALostAttempt(models.Attempt{Billable: true, CompletionTokens: 9}), want: 200},
 		{name: "byok lost, then a cost without a usage", setup: afterALostAttempt(models.Attempt{Billable: true, UpstreamCostMicros: 70}), want: 270},
 		{name: "byok lost, then one that is lost too", setup: afterALostAttempt(models.Attempt{Unanswered: true}), want: 500},
+		{name: "byok lost, with a fee from a list", setup: func(rc *models.RequestContext) {
+			held := &models.CallMaximum{AttemptMicros: 240, ListedFees: 40}
+			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Outcome: models.OutcomeError, Unanswered: true, Pricing: models.NewAttemptPricing(&models.BillingState{Maximum: held})})
+			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Outcome: models.OutcomeSuccess, Billable: true, UpstreamCostMicros: 70})
+		}, want: 270},
 		{name: "byok lost, then an answer that the call did not return", setup: func(rc *models.RequestContext) {
 			afterALostAttempt(models.Attempt{Billable: true})(rc)
 			rc.AddError(fmt.Errorf("refused after the answer"))

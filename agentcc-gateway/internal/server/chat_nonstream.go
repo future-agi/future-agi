@@ -181,6 +181,9 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 					completeOutputInspection(rc)
 					return nil
 				}
+				if refusal := policyRefusal(rc, fbCallErr); refusal != nil {
+					return refusal
+				}
 				if isGatewayToolRequestError(fbCallErr) {
 					return fbCallErr
 				}
@@ -253,6 +256,9 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if chain := messagesChainFrom(ctx); chain != nil && !chain.takes(rc, p) {
 		return nil, routing.SkipHop(prev, models.ReasonPolicy)
 	}
+	if err := h.uncheckedInputRefusal(ctx, rc, p); err != nil {
+		return nil, err
+	}
 	strict := capbudget.RequestAdmission(rc) != nil
 	if strict {
 		// First reject plugin/caller additions; then qualify the exact payload
@@ -295,6 +301,11 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	// and only for the operator's own instance (recordProviderOutcome).
 	h.recordProviderOutcome(ctx, p, time.Since(started), err)
 	stampProvider(err, providerID)
+	if err == nil {
+		if err = heldBackInput(rc); err != nil {
+			resp = nil
+		}
+	}
 	// Record the outcome before post-plugins finalize admission accounting.
 	if attemptCtx.Err() == context.DeadlineExceeded {
 		rc.Flags.Timeout = true
@@ -620,6 +631,9 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 						rc.Metadata["fallback_model"] = resolvedModel
 						completeOutputInspection(rc)
 						return nil
+					}
+					if refusal := policyRefusal(rc, fbCallErr); refusal != nil {
+						return refusal
 					}
 					if isGatewayToolRequestError(fbCallErr) {
 						return fbCallErr

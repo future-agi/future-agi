@@ -40,7 +40,9 @@ import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { replayBlockProps } from "src/utils/replay-block";
 import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
+import BillingDetails from "./BillingDetails";
 import BudgetManager from "./BudgetManager";
+import ContractPriceNote from "./ContractPriceNote";
 import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
@@ -49,6 +51,7 @@ import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
 import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
+import { useInvoiceHistory } from "./useInvoiceHistory";
 import KeptDataNotMeasured from "../UsageSummaryV2/KeptDataNotMeasured";
 
 // Status badge colors
@@ -261,6 +264,7 @@ function CurrentPeriodSummary({ data }) {
           <Typography variant="h4" fontWeight={600}>
             {fCurrency(data.total || 0)}
           </Typography>
+          <ContractPriceNote contract={data.custom_contract} />
         </Box>
       </Stack>
 
@@ -543,6 +547,11 @@ function InvoiceRow({ inv }) {
                   {fCurrency(inv.amount_refunded)} was given back.
                 </Typography>
               )}
+              {inv.payment_id && (
+                <Typography variant="caption" display="block" mb={1}>
+                  Payment ID {inv.payment_id}
+                </Typography>
+              )}
               {isFetching ? (
                 <Skeleton variant="rounded" height={60} />
               ) : detail?.line_items?.length > 0 ? (
@@ -646,6 +655,7 @@ InvoiceRow.propTypes = {
     stripe_pdf_url: PropTypes.string,
     kind: PropTypes.string,
     receipt_url: PropTypes.string,
+    payment_id: PropTypes.string,
     amount_refunded: PropTypes.number,
     disputed: PropTypes.bool,
   }).isRequired,
@@ -657,12 +667,7 @@ function InvoiceHistory() {
     isLoading,
     refetch,
     isRefetching,
-  } = useQuery({
-    queryKey: ["v2-invoices"],
-    queryFn: () => axios.get(endpoints.settings.v2.invoices),
-    select: (res) => res.data?.result ?? {},
-    meta: { errorHandled: true },
-  });
+  } = useInvoiceHistory();
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={200} />;
@@ -1005,6 +1010,11 @@ export default function BillingPageV2() {
       {/* Payment methods */}
       <Box id="billing-payment-methods" mt={4}>
         <PaymentMethods />
+      </Box>
+
+      {/* Billing details */}
+      <Box mt={4}>
+        <BillingDetails />
       </Box>
     </Box>
   );

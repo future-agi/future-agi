@@ -382,6 +382,14 @@ func (p *GuardrailPlugin) runWireRewriter(ctx context.Context, c orgCheck, in *C
 // redactingKeyChecks names the checks of the key's Enforce policies whose
 // action is redact, which rewrite the request.
 func (p *GuardrailPlugin) redactingKeyChecks(ctx context.Context, rc *models.RequestContext) []string {
+	return p.enforcedKeyChecks(ctx, rc, func(c orgCheck) bool {
+		return parseAction(c.check.Action) == ActionRedact && followsFailOpen(c)
+	})
+}
+
+// enforcedKeyChecks names the checks of the key's Enforce policies that run on
+// requests, of those that which selects.
+func (p *GuardrailPlugin) enforcedKeyChecks(ctx context.Context, rc *models.RequestContext, which func(orgCheck) bool) []string {
 	orgID, keyID, cfg := p.selectedConfig(rc)
 	if len(cfg.KeyPoliciesFor(keyID)) == 0 {
 		return nil
@@ -389,8 +397,7 @@ func (p *GuardrailPlugin) redactingKeyChecks(ctx context.Context, rc *models.Req
 	var names []string
 	for _, entry := range p.keyPoliciesForInvocation(ctx, orgID, keyID, cfg).policies {
 		for _, c := range entry.checks {
-			if !strings.EqualFold(entry.policy.Mode, "monitor") && parseAction(c.check.Action) == ActionRedact &&
-				followsFailOpen(c) && selectedCheckStage(rc, c.g) == StagePre {
+			if !strings.EqualFold(entry.policy.Mode, "monitor") && which(c) && selectedCheckStage(rc, c.g) == StagePre {
 				names = append(names, c.name)
 			}
 		}
@@ -798,13 +805,24 @@ func (p *GuardrailPlugin) getKeyPolicyGuardrail(orgID, name, cacheKey string, ch
 	return validateSelectedKeyPolicyCheck(name, p.registry[name], check)
 }
 
+// wireBackedRequest reports whether rewrites to the request returned by
+// requestForChecks reach the wire payload sent upstream: either rc.Request
+// directly, or rc.PassThrough when not shadowed by rc.GuardrailRequest,
+// provided the route is not marked GuardrailInspectionOnly.
+func wireBackedRequest(rc *models.RequestContext) bool {
+	if rc == nil || rc.GuardrailInspectionOnly {
+		return false
+	}
+	return rc.Request != nil || (rc.GuardrailRequest == nil && rc.PassThrough != nil)
+}
+
 func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action) (string, string) {
 	message := cr.Message
 	if action == ActionBlock {
 		return message, "blocked"
 	}
 	if cr.InputRewritten {
-		if cr.WireRewritten && rc != nil && rc.Request != nil && !rc.GuardrailInspectionOnly {
+		if cr.WireRewritten && wireBackedRequest(rc) {
 			return message, "redacted"
 		}
 		return message + passThroughNote, "logged"

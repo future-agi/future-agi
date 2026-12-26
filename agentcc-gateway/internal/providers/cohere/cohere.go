@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -143,6 +144,9 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("cohere: parsing response: %v", err))
 	}
 
+	if err := cohereFailure(cr2.FinishReason, ""); err != nil {
+		return nil, err
+	}
 	return translateResponse(&cr2, model), nil
 }
 
@@ -212,11 +216,13 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- parseCohereError(resp.StatusCode, respBody, p.apiKey)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 		state := newStreamState(model)
+		sent := false
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -236,6 +242,19 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				models.StreamStarted(ctx)
 			}
 			if err != nil {
+				var apiErr *models.APIError
+				if errors.As(err, &apiErr) {
+					if chunk != nil { // its usage
+						select {
+						case chunks <- *chunk:
+						case <-ctx.Done():
+							return
+						}
+					}
+					apiErr.Message = common.RedactProviderText(apiErr.Message, p.apiKey)
+					errs <- apiErr
+					return
+				}
 				slog.Warn("cohere: error parsing stream event",
 					models.ErrorTypeAttr(err),
 					"provider", p.id,
@@ -246,6 +265,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if chunk != nil {
 				select {
 				case chunks <- *chunk:
+					sent = true
 				case <-ctx.Done():
 					return
 				}
@@ -260,6 +280,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if ctx.Err() == nil {
 				errs <- common.ReadError(err, 0, "cohere: stream read")
 			}
+			return
+		}
+		if ctx.Err() == nil && sent {
+			errs <- models.ErrStreamEnded("upstream stream ended before completing")
 		}
 	}()
 

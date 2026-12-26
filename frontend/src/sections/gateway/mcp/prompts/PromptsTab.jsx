@@ -24,6 +24,8 @@ import useCardLayout from "../../components/useCardLayout";
 import { useGetMCPPrompt, useMCPPrompts } from "../hooks/useMCPConfig";
 import { emptyListText } from "../utils";
 import RuntimeNotice from "../runtimeNotice";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
+import AdminReadsOnly from "../components/AdminReadsOnly";
 
 const ROW_HEIGHT = 40;
 
@@ -56,6 +58,7 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
     enabled: !runtimeOff,
   });
   const getPrompt = useGetMCPPrompt();
+  const { canEdit: canRead } = useGatewayAdmin();
   const cards = useCardLayout();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(null);
@@ -80,7 +83,7 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
   }, [getPrompt]);
 
   const handleRenderPrompt = useCallback(() => {
-    if (!open || !gatewayId || runtimeOff) return;
+    if (!open || !gatewayId || runtimeOff || !canRead) return;
     const missing = (open.arguments || [])
       .filter((a) => a.required && !String(argValues[a.name] ?? "").trim())
       .map((a) => a.name);
@@ -100,10 +103,11 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
     }
     getPrompt.mutate({
       gatewayId,
-      name: open.name,
+      // Two servers can list the same name; `ref` names this one.
+      name: open.ref || open.name,
       arguments: payloadArgs,
     });
-  }, [argValues, gatewayId, getPrompt, open, runtimeOff]);
+  }, [argValues, gatewayId, getPrompt, open, runtimeOff, canRead]);
 
   const prompts = useMemo(() => data || [], [data]);
   const shown = useMemo(() => {
@@ -312,12 +316,15 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
                 variant="contained"
                 color="primary"
                 size="small"
-                disabled={runtimeOff || getPrompt.isPending || !gatewayId}
+                disabled={
+                  runtimeOff || !canRead || getPrompt.isPending || !gatewayId
+                }
                 onClick={handleRenderPrompt}
               >
                 {getPrompt.isPending ? "Rendering…" : "Render prompt"}
               </Button>
             </Box>
+            {!canRead && <AdminReadsOnly />}
             {runtimeOff && (
               <Alert severity="info">
                 Rendering prompts requires a connected MCP runtime.

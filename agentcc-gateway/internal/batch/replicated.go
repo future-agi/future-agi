@@ -148,6 +148,7 @@ func newSharedProcessor(handler BatchHandler, store ReplicatedStore, leaseTTL, h
 		lease:      defaultOwnerLease,
 		renewEvery: defaultLeaseRenew,
 		clock:      realClock{},
+		reads:      readTurns{all: make(chan struct{}, largeReads)},
 		replicated: store,
 		replicaID:  "replica-" + strings.TrimPrefix(generateBatchID(), "batch-"),
 		leaseTTL:   leaseTTL,
@@ -293,7 +294,8 @@ func (p *Processor) SubmitWithKeyAs(ctx context.Context, caller Caller, key, tra
 // Only the original submitter (matching owner, key id, and caller kind) whose
 // credentials are currently active may resume the batch. A different submitter,
 // mismatched caller kind, unaccepted record, or unknown batch returns
-// ErrNotFound. A batch is never run without its submitter's identity.
+// ErrNotFound. A batch is never run without its submitter's identity. It holds the
+// room that it has here since its submit, and else none.
 func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceID string) (*Batch, error) {
 	if p.replicated == nil {
 		return nil, ErrNotFound
@@ -322,11 +324,7 @@ func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceI
 		return nil, fmt.Errorf("%w: %s", ErrCallerRefused, reason)
 	}
 	if m.CompletedAt != nil || m.CancelRequested {
-		results, err := p.replicated.Results(ctx, batchID)
-		if err != nil {
-			return nil, err
-		}
-		return p.snapshot(m, results), nil
+		return p.view(ctx, m, true)
 	}
 
 	as := runAs{
@@ -335,24 +333,30 @@ func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceI
 		accepted:  time.Now(),
 		createdNs: m.CreatedAt.UnixNano(),
 	}
-	p.callers.Store(m.ID, as)
+	prev, _ := p.runAsFor(m)
+	as.caller.room = prev.caller.room
+	if old, replaced := p.callers.Swap(m.ID, as); replaced && old.(runAs).createdNs != as.createdNs {
+		old.(runAs).caller.giveRoomBack() // of a batch under the same id that is no longer stored
+	}
 	p.unheldSince.Delete(m.ID)
 	if lease, err := p.replicated.Claim(ctx, m.ID, p.replicaID, p.leaseTTL); err == nil {
 		p.work.Go(func() { p.runShared(lease) })
 	}
-	results, err := p.replicated.Results(ctx, batchID)
-	if err != nil {
-		return nil, err
-	}
-	return p.snapshot(m, results), nil
+	return p.view(ctx, m, true)
 }
 
 func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as runAs, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
+	kept := false // the batch has the room, and its end gives it back
+	defer func() {
+		if !kept {
+			as.caller.giveRoomBack()
+		}
+	}()
 	if owner == "" {
 		return nil, ErrOwnerRequired
 	}
 	if p.replicated == nil {
-		return p.submit(owner, key, as, requests, maxConc)
+		return p.submit(owner, key, as, requests, maxConc, &kept)
 	}
 	if !p.beginWork() {
 		if key != "" {
@@ -372,12 +376,7 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 		}
 		id = keyedBatchID(owner, key)
 	}
-	if maxConc <= 0 {
-		maxConc = 10
-	}
-	if maxConc > len(requests) {
-		maxConc = len(requests)
-	}
+	maxConc = AtOnce(maxConc, len(requests))
 	m := Meta{ID: id, Owner: owner, Status: "processing", Total: len(requests), MaxConc: maxConc, CreatedAt: time.Now(), RequestHash: hash,
 		KeyID: as.caller.KeyID, CallerKind: as.caller.storedKind(), KeyPrint: as.caller.keyPrint}
 	if err := p.replicated.Create(ctx, m, requests, p.maxAge); err != nil {
@@ -391,10 +390,13 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 	// be claimed (confirm), so its own reaper never finds the batch without it.
 	if m.CallerKind != callerKindInternal {
 		as.accepted, as.createdNs = time.Now(), m.CreatedAt.UnixNano()
-		p.callers.Store(m.ID, as)
+		kept = true
+		if old, replaced := p.callers.Swap(m.ID, as); replaced {
+			old.(runAs).caller.giveRoomBack() // of a batch under the same key that never ran
+		}
 	}
 	if err := p.register(m.ID); err != nil {
-		p.callers.Delete(m.ID)
+		p.forgetCaller(m.ID)
 		return p.unconfirmedSubmitFailed(ctx, owner, as.caller.keyPrint, key, hash, m.ID, err)
 	}
 	// Until this succeeds no replica can claim the batch, so a failure anywhere
@@ -404,7 +406,7 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 	if err := p.confirm(m.ID); err != nil {
 		if p.discard(m.ID) {
 			// Ended while never accepted: it never runs, so a resubmit is safe.
-			p.callers.Delete(m.ID)
+			p.forgetCaller(m.ID)
 			return nil, err
 		}
 		// The confirm may have been applied, and the batch may run or have run.
@@ -444,11 +446,11 @@ func (p *Processor) existingKeyedBatch(ctx context.Context, owner, keyPrint, id,
 	if !m.Accepted {
 		return nil, &UnknownOutcomeError{ID: id}
 	}
-	results, err := p.replicated.Results(ctx, id)
+	b, err := p.view(ctx, m, false)
 	if err != nil {
 		return nil, &UnknownOutcomeError{ID: id}
 	}
-	return p.snapshot(m, results), nil
+	return b, nil
 }
 
 // unconfirmedSubmitFailed answers a submit whose create or registration failed,
@@ -538,6 +540,11 @@ func (p *Processor) lookupLocal(owner, id string) (*Batch, error) {
 // scope. Other errors mean the store could not be read. A batch that was never
 // accepted reads as "not_accepted" (see lookupUnaccepted).
 func (p *Processor) Lookup(ctx context.Context, owner, id string) (*Batch, error) {
+	return p.lookup(ctx, owner, id, true)
+}
+
+// lookup is Lookup. Without results it reads the batch's state alone.
+func (p *Processor) lookup(ctx context.Context, owner, id string, withResults bool) (*Batch, error) {
 	if owner == "" {
 		return nil, ErrNotFound
 	}
@@ -554,11 +561,36 @@ func (p *Processor) Lookup(ctx context.Context, owner, id string) (*Batch, error
 	if !m.Accepted {
 		return p.lookupUnaccepted(ctx, m)
 	}
-	results, err := p.replicated.Results(ctx, id)
+	return p.view(ctx, m, withResults)
+}
+
+// view is m's batch as its callers see it. No results are read while it is
+// processing, and without withResults only when m does not count its items, so
+// that nothing else tells whether all of them failed.
+func (p *Processor) view(ctx context.Context, m *Meta, withResults bool) (*Batch, error) {
+	counted := m.Counts.Completed+m.Counts.Failed+m.Counts.Cancelled == m.Total
+	if m.Status == "processing" || !withResults && (counted || m.Status != "completed") {
+		b := p.snapshot(m, nil)
+		b.completed.Store(int32(m.Counts.Completed))
+		b.failed.Store(int32(m.Counts.Failed))
+		b.cancelled.Store(int32(m.Counts.Cancelled))
+		if b.Status == "completed" && m.Total > 0 && m.Counts.Failed == m.Total {
+			b.Status = "failed"
+		}
+		return b, nil
+	}
+	results, err := p.storedResults(ctx, &p.reads, m)
 	if err != nil {
 		return nil, err
 	}
 	return p.snapshot(m, results), nil
+}
+
+// storedResults reads the results of m's batch in steps (readResults).
+func (p *Processor) storedResults(ctx context.Context, turns *readTurns, m *Meta) (map[int]*Result, error) {
+	return readResults(ctx, turns, m.Owner, m.Total, func(ctx context.Context, from, total int) (map[int]*Result, int, error) {
+		return p.replicated.Results(ctx, m.ID, from, total)
+	})
 }
 
 // lookupUnaccepted reads a batch that was not accepted: its submit failed, or
@@ -582,11 +614,7 @@ func (p *Processor) lookupUnaccepted(ctx context.Context, m *Meta) (*Batch, erro
 			return nil, err
 		}
 		if m.Accepted || m.CompletedAt == nil {
-			results, err := p.replicated.Results(ctx, m.ID)
-			if err != nil {
-				return nil, err
-			}
-			return p.snapshot(m, results), nil
+			return p.view(ctx, m, true)
 		}
 	}
 	// Ended without ever being accepted: discarded, so it never runs.
@@ -627,15 +655,7 @@ func (p *Processor) CancelByID(ctx context.Context, owner, id string) (*Batch, e
 	if cancel, ok := p.local.Load(id); ok {
 		cancel.(context.CancelFunc)()
 	}
-	var results map[int]*Result
-	if m.Status == "completed" {
-		// It had finished already. Whether it failed is read from its results, as
-		// Lookup reads it.
-		if results, err = p.replicated.Results(ctx, id); err != nil {
-			return nil, err
-		}
-	}
-	return p.snapshot(m, results), nil
+	return p.view(ctx, m, false)
 }
 
 // snapshot builds a read-only Batch from shared state. Counters follow the
@@ -656,29 +676,17 @@ func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
 		Results:     make([]*Result, m.Total),
 		keyPrint:    m.KeyPrint,
 	}
-	var completed, failed, cancelled int32
 	for i := range b.Results {
-		r, ok := results[i]
-		if !ok {
+		if r, ok := results[i]; ok {
+			b.Results[i] = r
+		} else {
 			b.Results[i] = &Result{Index: i, Status: "pending"}
-			continue
-		}
-		b.Results[i] = r
-		switch r.Status {
-		case "success":
-			completed++
-		case "error":
-			failed++
-		case "cancelled":
-			cancelled++
 		}
 	}
-	if b.Status == "completed" && m.Total > 0 && int(failed) == m.Total {
+	b.tally()
+	if b.Status == "completed" && m.Total > 0 && b.FailedCount() == m.Total {
 		b.Status = "failed"
 	}
-	b.completed.Store(completed)
-	b.failed.Store(failed)
-	b.cancelled.Store(cancelled)
 	return b
 }
 
@@ -728,6 +736,7 @@ func (p *Processor) reapOnce(ctx context.Context) {
 		p.unheldSince.Delete(id)
 		p.work.Go(func() { p.runShared(lease) })
 	}
+	p.giveBackEnded(ctx, unleased)
 	// A batch no longer unleased (claimed, finished or gone) starts over.
 	p.unheldSince.Range(func(id, _ any) bool {
 		if !unleased[id.(string)] {
@@ -765,6 +774,9 @@ func (p *Processor) mayClaim(ctx context.Context, id string) bool {
 // lease: it aborts the calls in flight. Halting only stops new items from being
 // started: the calls already in flight (already paid for) finish and write their
 // results while the lease is still held, and the batch is then handed back.
+//
+// The batch keeps its room when it is handed back, so that it can always go on here. It
+// gives it back when it has ended here or its lease is lost.
 func (p *Processor) runShared(l Lease) {
 	bg := context.Background()
 	runCtx, cancel := context.WithCancel(bg)
@@ -782,7 +794,7 @@ func (p *Processor) runShared(l Lease) {
 		_ = p.replicated.Release(bg, l)
 		return
 	}
-	results, err := p.replicated.Results(bg, l.ID)
+	results, err := p.storedResults(bg, nil, &Meta{ID: l.ID, Total: len(requests)})
 	if err != nil {
 		slog.Warn("batch: could not read results; the batch will be retried", "batch_id", l.ID, "error", err)
 		_ = p.replicated.Release(bg, l)
@@ -801,7 +813,7 @@ func (p *Processor) runShared(l Lease) {
 		return
 	}
 	if m.CompletedAt != nil {
-		p.callers.Delete(l.ID)
+		p.forgetCaller(l.ID)
 		_ = p.replicated.Release(bg, l)
 		return
 	}
@@ -878,7 +890,7 @@ func (p *Processor) runShared(l Lease) {
 
 	if lost.Load() {
 		// The replica that took over finishes the batch, without this caller.
-		p.callers.Delete(l.ID)
+		p.forgetCaller(l.ID)
 		return
 	}
 	if halted.Load() {
@@ -889,7 +901,7 @@ func (p *Processor) runShared(l Lease) {
 		slog.Warn("batch: could not finish the batch; it will be finished by the next replica that claims it", "batch_id", l.ID, "error", err)
 		return
 	}
-	p.callers.Delete(l.ID)
+	p.forgetCaller(l.ID)
 }
 
 // runAsFor is who the items of the batch m run as on this replica, and whether
@@ -919,7 +931,39 @@ func (p *Processor) forgetStaleCallers() {
 	}
 	p.callers.Range(func(id, v any) bool {
 		if time.Since(v.(runAs).accepted) > maxAge {
-			p.callers.Delete(id)
+			p.forgetCaller(id.(string))
+		}
+		return true
+	})
+}
+
+// forgetCaller drops the caller of a batch that this replica runs no more, and gives the
+// batch's room back.
+func (p *Processor) forgetCaller(id string) {
+	if v, ok := p.callers.LoadAndDelete(id); ok {
+		v.(runAs).caller.giveRoomBack()
+	}
+}
+
+// giveBackEnded forgets each batch that holds room here and ended without this replica:
+// another one finished it, it was never accepted, or it is no longer stored, also when a
+// later batch has its id. One that is only leased keeps its room. The lease can be this
+// replica's own from before the store was away, and then the batch goes on here.
+func (p *Processor) giveBackEnded(ctx context.Context, unleased map[string]bool) {
+	p.callers.Range(func(key, v any) bool {
+		id := key.(string)
+		if _, mine := p.local.Load(id); mine || unleased[id] || v.(runAs).caller.room == nil {
+			return true
+		}
+		m, err := p.replicated.Meta(ctx, id)
+		if err == nil && !m.Accepted {
+			_, _ = p.lookupUnaccepted(ctx, m) // ends it when its submit is over; the next pass sees that
+		}
+		if errors.Is(err, ErrNotFound) || err == nil && (m.CompletedAt != nil || m.CreatedAt.UnixNano() != v.(runAs).createdNs) {
+			// A new submit under the same key can have replaced it since.
+			if now, ok := p.callers.Load(id); ok && now.(runAs).createdNs == v.(runAs).createdNs {
+				p.forgetCaller(id)
+			}
 		}
 		return true
 	})
@@ -935,7 +979,7 @@ func (p *Processor) settleWithoutRequests(l Lease) {
 		_ = p.replicated.Release(bg, l) // gone, finished, or unreadable now: nothing to settle
 		return
 	}
-	results, err := p.replicated.Results(bg, l.ID)
+	results, err := p.storedResults(bg, nil, m)
 	if err != nil {
 		_ = p.replicated.Release(bg, l)
 		return
@@ -952,7 +996,9 @@ func (p *Processor) settleWithoutRequests(l Lease) {
 	slog.Warn("batch: the request bodies of an unfinished batch are gone; ending it", "batch_id", l.ID)
 	if err := p.replicated.Finish(bg, l, time.Now(), p.retention); err != nil && !errors.Is(err, ErrLeaseLost) && !errors.Is(err, ErrNotFound) {
 		_ = p.replicated.Release(bg, l)
+		return
 	}
+	p.forgetCaller(l.ID)
 }
 
 // concurrency returns the batch's MaxConc, defaulting when it cannot be read.
@@ -1056,7 +1102,8 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 	}
 
 	row.drop()
-	resp, metadata, err, timedOut := p.callWithinDeadline(models.WithLogRowTaker(withItem(ctx, l.ID, idx), row.take), r, limits)
+	itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, l.ID, idx)), row.take)
+	resp, metadata, err, timedOut := p.callWithinDeadline(itemCtx, r, limits)
 	// The item's request id, billable flag and charge, as processBatch records
 	// them.
 	result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
@@ -1071,7 +1118,9 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 		result.Error = timeoutMessage
 	} else if err != nil {
 		result.Status = "error"
-		result.Error = itemErrorMessage(ctx, err, result.CostKnown, cancelledRunningMessage)
+		// Kept with the batch and served until it expires: no
+		// credential the upstream quoted back.
+		result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, cancelledRunningMessage))
 	} else {
 		result.Status = "success"
 		result.Response = resp
@@ -1192,7 +1241,8 @@ func maxInt(a, b int) int {
 	return b
 }
 
-func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
+// submit is submitWithKey without a replicated store. It sets kept once b runs.
+func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatCompletionRequest, maxConc int, kept *bool) (*Batch, error) {
 	id, hash := generateBatchID(), ""
 	if key != "" {
 		var err error
@@ -1201,12 +1251,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		}
 		id = keyedBatchID(owner, key)
 	}
-	if maxConc <= 0 {
-		maxConc = 10
-	}
-	if maxConc > len(requests) {
-		maxConc = len(requests)
-	}
+	maxConc = AtOnce(maxConc, len(requests))
 
 	// Each item runs as the submitter, and processBatch checks it before each
 	// item starts.
@@ -1285,6 +1330,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		}
 	}
 
+	*kept = true
 	p.launch(ctx, b, requests, p.clock.Now())
 	return b, nil
 }

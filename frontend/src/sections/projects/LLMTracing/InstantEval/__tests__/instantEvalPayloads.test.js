@@ -58,6 +58,33 @@ describe("validateInstantEval", () => {
       }),
     ).toMatch(/at most 10/);
   });
+
+  it("rejects template syntax in the question", () => {
+    expect(
+      validateInstantEval({
+        question: "Did the reply leave a {{customer_name}} placeholder unfilled?",
+        answerType: ANSWER_TYPES.YES_NO,
+      }),
+    ).toBe("A question can't contain {{ }}, {% %} or {# #}.");
+    expect(
+      validateInstantEval({
+        question: "Does the page use {% if user %} blocks?",
+        answerType: ANSWER_TYPES.YES_NO,
+      }),
+    ).toBe("A question can't contain {{ }}, {% %} or {# #}.");
+    expect(
+      validateInstantEval({
+        question: "Is {# this #} a comment?",
+        answerType: ANSWER_TYPES.YES_NO,
+      }),
+    ).toBe("A question can't contain {{ }}, {% %} or {# #}.");
+    expect(
+      validateInstantEval({
+        question: "Did the reply use curly braces like {name}?",
+        answerType: ANSWER_TYPES.YES_NO,
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("cleanCategories", () => {

@@ -1,0 +1,292 @@
+{
+  "about": "Rules, and what the gateway makes of them. Every one in runs blocks this call: model standin-large, one message of role user, metadata team=blue. The ones in mistakes have a part that the gateway passes over; acts says what the whole rule does all the same: never, sometimes or always, and sometimes means that the request decides, not that the rule does what it says. lets_through names the calls that such a rule does not block. The app reads both lists the same way (futureagi/agentcc/guardrail_expression.py): it refuses to save a new rule that never acts, and names every other mistake.",
+  "calls": [
+    {
+      "name": "large",
+      "model": "standin-large"
+    },
+    {
+      "name": "large, 12 messages",
+      "model": "standin-large",
+      "messages": 12
+    },
+    {
+      "name": "small",
+      "model": "standin-small"
+    },
+    {
+      "name": "large, team red",
+      "model": "standin-large",
+      "metadata": {
+        "team": "red"
+      }
+    },
+    {
+      "name": "small, team blue",
+      "model": "standin-small",
+      "metadata": {
+        "team": "blue"
+      }
+    }
+  ],
+  "runs": [
+    "request.model == \"standin-large\"",
+    "request.model == 'standin-large'",
+    "\"standin-large\" == request.model",
+    "(request.model == \"standin-large\"",
+    "request.model === \"standin-large\"",
+    "request.model == \"standin-large",
+    "request.model == \"standin-large\";",
+    "request.model == \"standin-large\" && metadata.team == \"blue\"",
+    "request.model == \"other\" || metadata.team != \"red\"",
+    "request.model in [\"standin-small\", \"standin-large\"]",
+    "request.model in [\"standin-small\",, \"standin-large\"]",
+    "request.model in [\"standin-large\"",
+    "request.model startsWith \"standin-\"",
+    "request.model matches \"^standin-(large|huge)$\"",
+    "lower(request.model) contains \"large\"",
+    "len(request.messages) > 0",
+    "request.messages[0].role == \"user\"",
+    "has(metadata.team)",
+    "!has(metadata.owner)",
+    "metadata.owner == null",
+    "request.field_of_ours != \"x\"",
+    "true",
+    "1 == 1",
+    "request.model matches (\"large$\")",
+    "request.model matches(\"large$\")",
+    "request.model matches ((\"large$\"))",
+    "!(request.model matches (\"small$\"))",
+    "!!(request.model == \"standin-large\")",
+    "request.model != null"
+  ],
+  "mistakes": [
+    {
+      "rule": "request.model ==",
+      "acts": "never",
+      "says": "a value is missing at the end"
+    },
+    {
+      "rule": "request.model == \"standin-large\" && ",
+      "acts": "never",
+      "says": "a value is missing at the end"
+    },
+    {
+      "rule": "== \"standin-large\"",
+      "acts": "never",
+      "says": "a value is missing at character 1"
+    },
+    {
+      "rule": "request.model = \"standin-large\"",
+      "acts": "never",
+      "says": "\"=\" at character 15 is not part of the rule language. Compare with ==."
+    },
+    {
+      "rule": "request.model == “standin-large”",
+      "acts": "never",
+      "says": "\"“\" at character 18 is not part of the rule language. Write a text in straight quotes."
+    },
+    {
+      "rule": "request.model == \"standin-large\" and",
+      "acts": "never",
+      "says": "\"and\" is not expected at character 34. Write && for and."
+    },
+    {
+      "rule": "request.model equals \"standin-large\"",
+      "acts": "never",
+      "says": "\"equals\" is not expected at character 15. Compare with ==."
+    },
+    {
+      "rule": "request.model.startsWith(\"standin-large\")",
+      "acts": "never",
+      "says": "\"(\" is not expected at character 25. A call has one value, such as len(request.messages). contains, startsWith, endsWith and matches stand between two values."
+    },
+    {
+      "rule": "request.model == \"standin-large\")",
+      "acts": "never",
+      "says": "\")\" is not expected at character 33"
+    },
+    {
+      "rule": "size(request.messages) > 0",
+      "acts": "never",
+      "says": "\"size\" at character 1 is no function. There are has, len, lower, upper."
+    },
+    {
+      "rule": "request.model == \"other\" || size(request.messages) > 0",
+      "acts": "sometimes",
+      "says": "\"size\" at character 29 is no function. There are has, len, lower, upper."
+    },
+    {
+      "rule": "model == \"standin-large\"",
+      "acts": "never",
+      "says": "\"model\" at character 1 is no field. A field starts with request, response or metadata, and a text stands in quotes."
+    },
+    {
+      "rule": "request.model == standin",
+      "acts": "never",
+      "says": "\"standin\" at character 18 is no field. A field starts with request, response or metadata, and a text stands in quotes."
+    },
+    {
+      "rule": "request.model in \"standin-large\"",
+      "acts": "never",
+      "says": "\"in\" needs a list at character 18. Write it in square brackets, such as [\"a\", \"b\"]."
+    },
+    {
+      "rule": "metadata.team == 1.2.3",
+      "acts": "sometimes",
+      "says": "1.2.3 at character 18 is no number. Write it as a text in quotes."
+    },
+    {
+      "rule": "request.model matches \"(?=standin)\"",
+      "acts": "never",
+      "says": "at character 23: pattern uses lookaround or a backreference unsupported by Go"
+    },
+    {
+      "rule": "(",
+      "acts": "never",
+      "says": "a value is missing at the end"
+    },
+    {
+      "rule": " ",
+      "acts": "never",
+      "says": "a value is missing at the end"
+    },
+    {
+      "rule": "request.model contains",
+      "acts": "always",
+      "says": "a value is missing at the end"
+    },
+    {
+      "rule": "request.model != standin",
+      "acts": "always",
+      "says": "\"standin\" at character 18 is no field. A field starts with request, response or metadata, and a text stands in quotes."
+    },
+    {
+      "rule": "!size(request.messages)",
+      "acts": "always",
+      "says": "\"size\" at character 2 is no function. There are has, len, lower, upper."
+    },
+    {
+      "rule": "metadata.team ==",
+      "acts": "sometimes",
+      "says": "a value is missing at the end"
+    },
+    {
+      "rule": "metadata.team == \"red\" || size(request.messages) > 9",
+      "acts": "sometimes",
+      "says": "\"size\" at character 27 is no function. There are has, len, lower, upper."
+    },
+    {
+      "rule": "request.model matches (\"(?=standin)\")",
+      "acts": "never",
+      "says": "at character 23: pattern uses lookaround or a backreference unsupported by Go"
+    },
+    {
+      "rule": "request.model == \"standin-large\" && size(request.messages) > 0",
+      "acts": "never",
+      "says": "\"size\" at character 37 is no function. There are has, len, lower, upper."
+    },
+    {
+      "rule": "len(messages) > 10",
+      "acts": "never",
+      "says": "\"messages\" at character 5 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "request.model in [standin-large, standin-small]",
+      "acts": "never",
+      "says": "\"standin\" at character 19 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "lower(model) == \"standin-large\"",
+      "acts": "never",
+      "says": "\"model\" at character 7 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "has(team) && request.model == \"standin-large\"",
+      "acts": "never",
+      "says": "\"team\" at character 5 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "lower(request.model) == standin",
+      "acts": "never",
+      "says": "\"standin\" at character 25 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "len(request.messages) == ten",
+      "acts": "never",
+      "says": "\"ten\" at character 26 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large",
+        "large, 12 messages",
+        "small",
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "len(messages) < 10",
+      "acts": "always",
+      "says": "\"messages\" at character 5 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": []
+    },
+    {
+      "rule": "!has(team)",
+      "acts": "always",
+      "says": "\"team\" at character 6 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": []
+    },
+    {
+      "rule": "metadata.team == red",
+      "acts": "sometimes",
+      "says": "\"red\" at character 18 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large, team red",
+        "small, team blue"
+      ]
+    },
+    {
+      "rule": "metadata.team in [red, blue]",
+      "acts": "sometimes",
+      "says": "\"red\" at character 19 is no field. A field starts with request, response or metadata, and a text stands in quotes.",
+      "lets_through": [
+        "large, team red",
+        "small, team blue"
+      ]
+    }
+  ]
+}
