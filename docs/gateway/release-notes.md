@@ -2137,7 +2137,8 @@ keys.
 - **Some calls cost more than before, some less.** `reasoning_effort` of a chat
   request is now sent to Claude as `output_config.effort`, directly and on Bedrock.
   It was left out before, so every call ran at the model's own level. `xhigh` and
-  `max` make longer and dearer answers, `low` and `minimal` shorter and cheaper ones.
+  `max` usually make longer and dearer answers, `low` and `minimal` shorter and cheaper
+  ones.
   Claude Opus 5.6, Opus 5.5, Sonnet 5.6 and Haiku 5.5 run at `medium` by themselves, so
   `high` costs more there. `high` is what the other models do by themselves.
 - **Who notices:** callers of Claude who set `reasoning_effort`. A request without it
@@ -2155,7 +2156,12 @@ keys.
   effort is not sent to this model at this provider again. After a limit or an overload
   the next try has the same effort.
 - An effort above the model's own takes longer. When an answer does not come in time,
-  the effort is left out for an hour for calls with as little time, and named.
+  the effort is left out for an hour for calls with as little time, and named. So a call
+  whose own time limit just fits today's answers can run out of it once, and once more
+  after each hour.
+- A call that a provider gave up by itself for lack of time goes out once more without
+  such an effort. When the marks of its prompt cache are refused then, it goes out a third
+  time, as before.
 - Claude keeps another prompt cache for another effort. A conversation that is cached
   (`cache_control`) and asks for another level than the model's own is written to the
   cache once more after the update, and read from there after that.

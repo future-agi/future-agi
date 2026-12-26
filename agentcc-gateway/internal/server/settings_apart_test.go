@@ -232,6 +232,7 @@ func TestWhatIsNoRefusalOfASetting(t *testing.T) {
 	for status, text := range map[int]string{
 		http.StatusForbidden: "The security token included in the request is invalid.", http.StatusTooManyRequests: "Too many requests, please wait before trying again.",
 		http.StatusServiceUnavailable: "Service is unavailable, we serve on a best-effort basis.",
+		statusOverloaded:              "Service is offered on a best effort basis; slow down.",
 	} {
 		a := askClaude(t, true, "us.anthropic.claude-opus-5-6", nil, func(bool, string) (int, string, time.Duration) { return status, text, 0 })
 		w := askBridge(a.srv, "/v1/chat/completions", question(markedAndHard, "one"))

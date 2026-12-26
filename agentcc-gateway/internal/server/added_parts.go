@@ -355,9 +355,12 @@ func (forms attemptForms) afterFirst(err error) attemptForms {
 // named is how a provider's error names a setting that the gateway added.
 var named = map[models.Added]*regexp.Regexp{
 	models.AddsMarks:  regexp.MustCompile(`(?i)cache_control|cache ?(point|breakpoint|checkpoint)|prompt.caching`),
-	models.AddsEffort: regexp.MustCompile(`(?i)output_config|reasoning_effort|(^|[^-\w])effort\b`),
+	models.AddsEffort: regexp.MustCompile(`(?i)output_config|reasoning_effort|\beffort\b`),
 	models.AddsSeed:   regexp.MustCompile(`(?i)\bseed\b`),
 }
+
+// bestEffort is how a provider speaks of its service, not of a setting.
+var bestEffort = regexp.MustCompile(`(?i)\bbest[- ]efforts?\b`)
 
 // blamed is the settings among those of the first form that a provider's error names.
 func (forms attemptForms) blamed(err error) (settings models.Added) {
@@ -365,8 +368,9 @@ func (forms attemptForms) blamed(err error) (settings models.Added) {
 	if !errors.As(err, &refusal) {
 		return models.AddsNothing
 	}
+	text := bestEffort.ReplaceAllString(refusal.ProviderParam+" "+refusal.Message, "")
 	for _, one := range forms.eachSetting() {
-		if named[one].MatchString(refusal.ProviderParam + " " + refusal.Message) {
+		if named[one].MatchString(text) {
 			settings |= one
 		}
 	}
