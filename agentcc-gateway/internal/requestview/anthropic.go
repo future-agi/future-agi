@@ -114,8 +114,9 @@ func readAnthropic(d *doc) (*chat, error) {
 			if err != nil {
 				return nil, err
 			}
-			if !r.b.hasTool(mcpToolName(name)) {
-				r.b.tool(mcpToolName(name), "", nil, nil, "")
+			toolName := mcpToolName(name)
+			if !r.b.hasTool(toolName) {
+				r.b.tool(toolName, "", nil, nil, "")
 			}
 		}
 	}
