@@ -18,6 +18,7 @@ for the project. Writes need write access to the workspace (Viewers get
 """
 
 import structlog
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -168,8 +169,9 @@ class TopicAlertLevelView(TopicsLicenseRequired, APIView):
     )
     def get(self, request):
         """What an alert on the topic would judge if it was saved now: the
-        measure as the hourly check reads it, on how many days, or that the
-        topic holds too few sessions to judge."""
+        measure as the hourly check reads it, on how many days and how far from
+        its line it must be, or that the topic holds too few sessions to judge.
+        Without a line, also the goal to start one from."""
         data = request.validated_query_data
         project = scoped_project(request, data["project_id"])
         if project is None:
@@ -181,16 +183,27 @@ class TopicAlertLevelView(TopicsLicenseRequired, APIView):
         topic = Topic.objects.filter(project=project, id=data["topic_id"]).first()
         if topic is None:
             return self._gm.not_found("Topic not found")
+        now = timezone.now()
+        asked = (project, str(topic.id), topic.lens)
         level = alerts.judged_now(
-            project,
-            str(topic.id),
-            topic.lens,
+            *asked,
             kind=data["kind"],
             measure=data["measure"],
             threshold=data["threshold"],
+            now=now,
+        )
+        goal, behind = (
+            (None, None)
+            if data["threshold"]
+            else alerts.level_goal(*asked, data["measure"], level, now)
         )
         return self._gm.success_response(
-            {"value": level.value, "level": alerts.level_row(level)}
+            {
+                "value": level.value,
+                "level": alerts.level_row(level),
+                "goal": goal,
+                "behind": behind,
+            }
         )
 
 

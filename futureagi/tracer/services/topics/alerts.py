@@ -22,6 +22,7 @@ topic monitor.
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
@@ -94,13 +95,19 @@ BASE_WINDOW = (timedelta(days=8), timedelta(days=1))
 MIN_UNITS = 30
 # A level (measure_below, measure_above) is read on the first of these that
 # holds MIN_UNITS units with a reading: a topic of a few sessions a day is
-# judged on more days, never on fewer sessions.
+# judged on more days, never on fewer sessions. A rate goes on to more days
+# while its line lies within what chance moves so many units by.
 LEVEL_WINDOWS = (
     WINDOW,
     timedelta(days=3),
     timedelta(days=7),
     timedelta(days=14),
 )
+# How far a rate must be from its line to be taken for past it, in standard
+# errors of a rate at the line. The check looks every hour and goals lie a few
+# points from today: at 3 a topic where nothing changed is told of about once in
+# two years (its line 3 points off, 15 units a day), at 2 every ten weeks.
+CLEAR_ERRORS = 3.0
 # A count a day (volume_below) is judged on the same days: on the first of them
 # in which a topic at its line would hold MIN_UNITS units. It is told once every
 # look of COUNT_HELD found it under: one quiet night is not the end of a failure.
@@ -394,36 +401,86 @@ class LevelReading(NamedTuple):
     holds too few of them, with how many it holds. ``line`` is what a count is
     held against: the alert's own, less where the project had fewer units.
     ``judged_from`` is when a count can be judged at the earliest, where the
-    project's traffic is too young to say what is usual."""
+    project's traffic is too young to say what is usual. ``margin`` is how far
+    a rate must be from its line to be past it, more than chance moves it."""
 
     value: float | None
     units: int
     span: timedelta
     line: float | None = None
     judged_from: datetime | None = None
+    margin: float | None = None
 
     @property
     def judged(self) -> bool:
         return self.value is not None
 
+    def side(self, line: float) -> int:
+        """1 where the measure is past its line, -1 where it is under it, and 0
+        where chance can bring a rate this far from it either way."""
+        if self.value is None or abs(self.value - line) <= (self.margin or 0):
+            return 0
+        return 1 if self.value > line else -1
+
+
+def chance_margin(measure_id: str, line: float | None, units: int) -> float | None:
+    """How far from ``line`` the rate of ``units`` units must be to be past it
+    (CLEAR_ERRORS); None without a line, and for a measure that is no rate."""
+    if line is None or not is_rate(measure_id):
+        return None
+    share = min(max(float(line), 0.0), 1.0)
+    return CLEAR_ERRORS * math.sqrt(share * (1 - share) / units)
+
 
 def level_reading(
-    project, topic_id: str | None, lens: str, measure_id: str, now
+    project,
+    topic_id: str | None,
+    lens: str,
+    measure_id: str,
+    now,
+    line: float | None = None,
 ) -> LevelReading:
     """The measure on the first of LEVEL_WINDOWS that holds MIN_UNITS units,
-    and as many with a reading of the measure: one vote is no level. The sweep
-    judges this and the alert's row shows it, so the two can't disagree."""
+    and as many with a reading of the measure: one vote is no level. Against a
+    ``line``, a rate is read on the first of them that puts it on one side
+    (``side``), else on the longest. The sweep judges this and the alert's row
+    shows it, so the two can't disagree."""
     units, span = 0, LEVEL_WINDOWS[-1]
+    level = None
     for span in LEVEL_WINDOWS:
         window = (now - span, now)
         units = unit_count(project, topic_id, lens, window)
         if units < MIN_UNITS:
             continue
         value, measured = current_reading(project, topic_id, lens, measure_id, window)
-        if value is not None and measured >= MIN_UNITS:
-            return LevelReading(value, units, span)
-        units = min(units, measured)
-    return LevelReading(None, units, span)
+        if value is None or measured < MIN_UNITS:
+            units = min(units, measured)
+            continue
+        margin = chance_margin(measure_id, line, measured)
+        level = LevelReading(value, units, span, margin=margin)
+        if line is None or margin is None or level.side(line):
+            break
+    return level or LevelReading(None, units, span)
+
+
+def level_goal(
+    project, topic_id: str, lens: str, measure_id: str, level: LevelReading, now
+) -> tuple[float | None, bool | None]:
+    """The goal the pages suggest for a rate and whether the topic is behind
+    (``changes.rate_goal``), from the days that were judged and as many before
+    them: a page of a few sessions sets one that says nothing."""
+    from tracer.services.topics import changes, measures
+
+    if level.value is None or not is_rate(measure_id):
+        return None, None
+    window = (now - level.span, now)
+    average = current_value(project, None, lens, measure_id, window)
+    before, had = current_reading(
+        project, topic_id, lens, measure_id, (window[0] - level.span, window[0])
+    )
+    known = (level.value, before if had >= MIN_UNITS else None, average)
+    higher = measures.higher_is_better(measure_id)
+    return changes.rate_goal(*known, higher), changes.behind(*known, higher)
 
 
 def count_reading(
@@ -514,13 +571,21 @@ def judged_now(
         return count_reading(
             project, config, topic_id or "", lens, float(threshold or 0), now
         )
-    return level_reading(project, topic_id, lens, measure or DEFAULT_MEASURE, now)
+    return level_reading(
+        project,
+        topic_id,
+        lens,
+        measure or DEFAULT_MEASURE,
+        now,
+        float(threshold) if threshold else None,
+    )
 
 
 def level_row(level: LevelReading) -> dict:
     """Whether the topic holds enough units to judge, and on how many days;
-    from when it is judged, where the project's traffic is too young; and what
-    a count is held against now, less than its line on days quiet for all."""
+    from when it is judged, where the project's traffic is too young; what a
+    count is held against now, less than its line on days quiet for all; and
+    how far from its line a rate must be to be past it."""
     ready = level.judged_from
     return {
         "judged": level.judged,
@@ -529,6 +594,7 @@ def level_row(level: LevelReading) -> dict:
         "days": level.span.days,
         "judged_from": None if ready is None else ready.isoformat(),
         "line": None if level.line is None else round(level.line, 2),
+        "margin": None if level.margin is None else round(level.margin, 4),
     }
 
 
@@ -557,13 +623,15 @@ def _live_value(monitor, kind, now) -> float | None:
     return None
 
 
-def fires_now(kind, value: float | None, threshold: float | None) -> bool:
+def fires_now(
+    kind, value: float | None, threshold: float | None, margin: float | None = None
+) -> bool:
     if value is None or threshold is None:
         return False
     if kind in ("measure_below", "volume_below"):
-        return value < threshold
+        return value < threshold - (margin or 0)
     if kind in ("measure_above", "volume_jump"):
-        return value > threshold
+        return value > threshold + (margin or 0)
     if kind == "measure_drop_points":
         return value >= threshold
     return False
@@ -604,6 +672,9 @@ def alert_row(
             live = level = None
     state = _last_state(monitor.logs)
     last_value = state.get("value") if state else None
+    if last_value is None or (level is not None and level.judged):
+        # What `level` was read from, not what the last look an hour ago was.
+        last_value = live
     return {
         "id": str(monitor.id),
         "name": monitor.name,
@@ -619,11 +690,12 @@ def alert_row(
             "slack": bool(monitor.slack_webhook_url),
             "emails": list(monitor.notification_emails or []),
         },
-        "last_value": last_value if last_value is not None else live,
+        "last_value": last_value,
         "fires_now": fires_now(
             kind,
             live,
             level.line if level is not None and level.line is not None else threshold,
+            level.margin if level is not None else None,
         ),
         # Whether the topic holds enough units to judge its level, and on how
         # many days; null for a condition that needs none, or left unread.
@@ -1122,10 +1194,13 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     link = _topic_url(monitor.project_id, lens, topic_id, days=window)
 
     if kind in LEVEL_KINDS:
-        level = level_reading(project, topic_id, lens, measure_id, now)
+        level = level_reading(
+            project, topic_id, lens, measure_id, now, threshold or None
+        )
         value, n, span = level.value, level.units, level.span
         if value is None:
             return None
+        side = level.side(threshold)
         window_start = now - span
         link = _topic_url(monitor.project_id, lens, topic_id, days=(window_start, now))
         over = span_words(span)
@@ -1135,7 +1210,7 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         # a change marked as expected does not mute it (the drop alert and
         # Observe's percentage-change eval monitors skip the step).
         if kind == "measure_below":
-            if not value < threshold:
+            if side >= 0:
                 return None
             # A drop already sent about these same days is not sent again.
             if UserAlertMonitorLog.no_workspace_objects.filter(
@@ -1152,10 +1227,13 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
                 line_words = fmt_value(measure_id, threshold)
                 good = f"{where}: {label} is back below {line_words}"
         else:
+            before = (_last_state(monitor.logs) or {}).get("state")
             state = "above" if value > threshold else "below"
-            previous = _last_state(monitor.logs)
+            if side == 0 and before:
+                # Too near its line to tell: it stays what it was.
+                state = before
             _append(monitor, {"state": state, "value": value, "at": now.isoformat()})
-            if not (previous and previous.get("state") == "below" and state == "above"):
+            if not (before == "below" and state == "above"):
                 return None
             crossed = "is back above" if higher else "rose above"
             headline = f"{where}: {label} {crossed} {fmt_value(measure_id, threshold)}"

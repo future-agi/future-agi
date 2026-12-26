@@ -331,7 +331,7 @@ export default function TopicTrackDrawer({
             size="small"
             value={shown.email}
             onChange={(event) => set({ email: event.target.value })}
-            helperText="Checked every hour. One message per condition per day."
+            helperText="Checked every hour. A rate is past its line once it is further from it than chance moves it. At most one message a day for each condition."
           />
           <TextField
             label="Slack webhook URL"

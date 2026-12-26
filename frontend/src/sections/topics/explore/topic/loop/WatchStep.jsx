@@ -18,12 +18,14 @@ import {
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
 import {
   COUNT_KIND,
+  JUDGED_UNITS,
   capital,
   daysWords,
   emailsOf,
   isEmail,
   lineProblem,
   makerWords,
+  pastLine,
   quietLine,
   tooFewWords,
   watchCondition,
@@ -109,12 +111,35 @@ export default function WatchStep({
   const errors = shows === "errors";
   const targetMeasure = errors ? "error_share" : "resolution_rate";
 
+  // A goal worked out from a page of a few sessions says nothing: it starts
+  // from the one of the days the check reads.
+  const start = useAlertLevel(
+    {
+      projectId,
+      topicId: topic.id,
+      kind: "measure_above",
+      measure: targetMeasure,
+    },
+    {
+      enabled:
+        open &&
+        !filtered &&
+        !shownAlert &&
+        shows === "resolution" &&
+        topic.sessions < JUDGED_UNITS,
+    },
+  );
+  const from = Number.isFinite(start.data?.goal)
+    ? {
+        now: start.data.value,
+        goal: start.data.goal,
+        behind: start.data.behind ?? undefined,
+      }
+    : { now, goal, behind };
   const startThreshold = () => {
     if (counts)
       return String(Math.round(shownAlert?.threshold ?? count?.goal ?? 1));
-    const share =
-      shownAlert?.threshold ??
-      (errors ? 0.05 : watchStart({ now, goal, behind }));
+    const share = shownAlert?.threshold ?? (errors ? 0.05 : watchStart(from));
     return String(Math.round(100 * share));
   };
   const [threshold, setThreshold] = useState(startThreshold);
@@ -123,8 +148,8 @@ export default function WatchStep({
   const startsFrom = [
     shownAlert?.id,
     shownAlert?.threshold,
-    goal,
-    behind,
+    from.goal,
+    from.behind,
     count?.goal,
   ];
   const [startSeen, setStartSeen] = useState(startsFrom);
@@ -156,27 +181,33 @@ export default function WatchStep({
 
   const value = Number(threshold);
   const problem = lineProblem(threshold, counts);
-  // What the check reads of the topic: a saved alert's row says it, and
-  // before that the server is asked, for a count with its line.
-  const line = useDebounce(counts && !problem ? value : null, 300);
+  // What the check reads of the topic for this line: a saved alert's row says
+  // it of its own, and the server is asked about any other.
+  const line = useDebounce(problem ? null : value, 300);
+  const savedLine = shownAlert ? Number(startThreshold()) : null;
+  const another = !shownAlert || (open && line !== null && line !== savedLine);
   const probe = useAlertLevel(
     {
       projectId,
       topicId: topic.id,
       kind: counts ? COUNT_KIND : "measure_above",
       measure: counts ? "topic_volume" : targetMeasure,
-      threshold: counts ? line ?? value : undefined,
+      threshold: counts ? line ?? value : (line ?? value) / 100,
     },
-    { enabled: open && !filtered && !shownAlert && (!counts || line !== null) },
+    { enabled: open && !filtered && another && line !== null },
   );
-  const level = (shownAlert ? shownAlert.level : probe.data?.level) ?? null;
-  const tooFew = level !== null && !level.judged;
+  const read = (another && probe.data) || {
+    value: shownAlert?.last_value,
+    level: shownAlert?.level,
+  };
+  const level = read.level ?? null;
+  // How the line is held is of the line that was asked about alone.
+  const settled = !another || Boolean(probe.data && !probe.isPlaceholderData);
   const judgedOn = level?.judged ? level.days : null;
   // The page's own number stands in until the check's is read, where both
   // are of the same measure.
   const pageNow = shows === pageShows ? (counts ? count?.now : now) : undefined;
-  const reads =
-    (shownAlert ? shownAlert.last_value : probe.data?.value) ?? pageNow;
+  const reads = read.value ?? pageNow;
   const hasNow = Number.isFinite(reads);
 
   const kind = counts
@@ -191,27 +222,32 @@ export default function WatchStep({
     threshold: value,
     units,
   });
-  // On days quiet for every topic a count is held against less than its line.
-  const lineOf = shownAlert ? shownAlert.threshold : line ?? value;
-  const quietWords = (of) => {
-    const now = counts ? quietLine(level, lineOf, of) : null;
-    return now === null
-      ? null
-      : `All ${units.many} are down, so the line counts as ${daily(now)} now.`;
-  };
+  // A count is held against less than its line on days quiet for every topic,
+  // and a rate must pass its line by more than chance moves it.
+  const lineOf = another ? line ?? value : savedLine;
+  const held = settled ? level : null;
+  const quiet = counts ? quietLine(held, lineOf) : null;
+  // The alert that is there waits on its own side, until another is saved.
+  const above = (open ? kind : shownAlert?.kind ?? kind) === "measure_above";
+  const past = counts ? null : pastLine(held, lineOf, above);
+  const outOfReach = past !== null && !past.within;
+  const tooFew = level !== null && (!level.judged || outOfReach);
+  const lineNote = quiet
+    ? `All ${units.many} are down, so the line counts as ${daily(quiet)} now.`
+    : past?.within
+      ? `The alert sends at ${past.percent}% or ${above ? "more" : "less"}: closer to ${lineOf}% could be chance.`
+      : null;
   const watchNote =
     kind === COUNT_KIND
-      ? [
-          quietWords(value),
-          "The alert sends once it stayed under this for a day.",
-        ]
+      ? [lineNote, "The alert sends once it stayed under this for a day."]
           .filter(Boolean)
           .join(" ")
-      : kind === "measure_above"
-        ? errors
-          ? "The alert sends once it is above this."
-          : "The alert sends once it is back above this."
-        : "The alert sends if it drops below this.";
+      : lineNote ??
+        (kind === "measure_above"
+          ? errors
+            ? "The alert sends once it is above this."
+            : "The alert sends once it is back above this."
+          : "The alert sends if it drops below this.");
   const when = judgedOn ? `over ${daysWords(judgedOn)}` : "now";
   const nowText = !hasNow
     ? null
@@ -338,7 +374,12 @@ export default function WatchStep({
         ? `${measureWord}, hourly, over ${daysWords(judgedOn)}`
         : `${measureWord}, hourly`,
   };
-  const few = tooFewWords(units, { counts, level });
+  const few = tooFewWords(units, {
+    counts,
+    level,
+    line: outOfReach ? lineOf : null,
+    above,
+  });
   const savedValue = counts
     ? Math.round(shownAlert?.threshold ?? value)
     : Math.round(100 * (shownAlert?.threshold ?? value / 100));
@@ -353,7 +394,7 @@ export default function WatchStep({
   const lineAt = (percent) => ({
     goal: percent / 100,
     goalLabel:
-      Number.isFinite(goal) && Math.round(100 * goal) === percent
+      Number.isFinite(from.goal) && Math.round(100 * from.goal) === percent
         ? "Goal"
         : "Alert at",
   });
@@ -523,9 +564,9 @@ export default function WatchStep({
           onUndo={undo}
           undoText={`${makerWords(shownAlert?.made_by, user)}This removes it from Alerts. Nobody is told about “${topic.name}” any more.`}
         >
-          {(tooFew || quietWords(savedValue)) && (
+          {(tooFew || lineNote) && (
             <Typography variant="s1" color="text.secondary">
-              {tooFew ? few : quietWords(savedValue)}
+              {tooFew ? few : lineNote}
             </Typography>
           )}
         </CreatedDrawer>

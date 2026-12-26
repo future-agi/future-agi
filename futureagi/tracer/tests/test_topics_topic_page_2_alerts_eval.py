@@ -4,7 +4,8 @@ and the hook in tracer.utils.monitor.
 The hourly Observe sweep hands topic monitors to process_topic_monitor; no
 ClickHouse builder runs for them. A condition fires at most once a day per
 monitor, needs at least 30 units in the window, and measure_above fires only
-on a below → above change. volume_jump compares the last day with the daily
+on a below → above change. A rate is past its line once it is further from it
+than chance moves that many units. volume_jump compares the last day with the daily
 average of the week before and needs 20 units a day there. new_topic names
 topics that appeared since its cursor and moves the cursor on. A hidden,
 merged or missing topic mutes its alert with a log entry. Topics not live is
@@ -271,7 +272,7 @@ def test_measure_above_fires_only_on_the_change_to_above(
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
     store = Store(monkeypatch, value=0.9)
-    watch = monitor_for(observe_project, refunds, "measure_above", 0.87)
+    watch = monitor_for(observe_project, refunds, "measure_above", 0.75)
 
     # First look: above, but nothing to compare with. Only recorded.
     watch = run(watch)
@@ -286,7 +287,74 @@ def test_measure_above_fires_only_on_the_change_to_above(
     store.values["day"] = 0.9
     watch = run(watch, NOW + timedelta(hours=2))
     assert fired(watch) == 1
-    assert "back above 87%" in senders.messages[0]
+    assert "back above 75%" in senders.messages[0]
+
+
+@pytest.mark.parametrize(
+    "kind, near, past",
+    [
+        # Of 100 sessions a rate at 40% lies within 15 points of it by chance.
+        ("measure_above", 0.54, 0.56),
+        ("measure_below", 0.26, 0.24),
+    ],
+)
+def test_a_rate_that_chance_can_bring_past_its_line_is_not_told(
+    observe_project, monkeypatch, senders, kind, near, past
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, value=0.37 if kind == "measure_above" else 0.43)
+    watch = monitor_for(observe_project, refunds, kind, 0.4)
+    watch = run(watch)
+
+    for hour, value in enumerate((0.42, 0.38, near), start=1):
+        store.values["day"] = value
+        watch = run(watch, NOW + timedelta(hours=hour))
+        assert alerts.alert_row(watch, now=Store.now)["fires_now"] is False
+    assert fired(watch) == 0
+
+    store.values["day"] = past
+    watch = run(watch, NOW + timedelta(hours=4))
+    assert fired(watch) == 1
+    row = alerts.alert_row(watch, now=Store.now)
+    assert (row["fires_now"], row["last_value"]) == (True, past)
+    assert row["level"]["margin"] == 0.147
+
+
+def test_a_rate_near_its_line_is_judged_on_more_days(
+    observe_project, monkeypatch, senders
+):
+    """A small change is told too, once enough sessions say it: 45% is past 40%
+    in 1,400 sessions, not in 100. The message names those days."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, value=0.37, **{"3d": 300, "7d": 700, "14d": 1400})
+    watch = monitor_for(observe_project, refunds, "measure_above", 0.4)
+    watch = run(watch)
+    row = alerts.alert_row(watch, now=NOW)
+    assert (row["last_value"], row["level"]["days"]) == (0.37, 14)
+
+    store.values.update({"day": 0.45, "3d": 0.45, "7d": 0.44, "14d": 0.45})
+    run(watch, NOW + timedelta(hours=1))
+    assert fired(watch) == 1
+    assert "back above 40% at 45% over the last 14 days." in senders.messages[0]
+
+
+def test_a_measure_that_is_no_rate_is_held_against_its_line_as_it_is(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=1.21)
+    logs = [{"state": "below", "value": 1.1, "at": NOW.isoformat()}]
+    watch = monitor_for(observe_project, refunds, "measure_above", 1.2, logs=logs)
+    watch.filters = {**watch.filters, "measure": "cost_per_session"}
+    watch.save()
+
+    watch = run(watch)
+
+    assert fired(watch) == 1
+    assert alerts.alert_row(watch, now=NOW)["level"]["margin"] is None
 
 
 def traffic(monkeypatch, daily, usual=None, *, began=NOW - timedelta(days=60)):
@@ -481,8 +549,8 @@ def test_volume_below_is_judged_on_enough_days_or_not_at_all(
 @pytest.mark.parametrize(
     "kind, measure, threshold, was, value, good",
     [
-        ("measure_above", "resolution_rate", 0.55, "below", 0.61, True),
-        ("measure_above", "ended_badly", 0.55, "below", 0.61, False),
+        ("measure_above", "resolution_rate", 0.45, "below", 0.61, True),
+        ("measure_above", "ended_badly", 0.45, "below", 0.61, False),
         ("measure_below", "resolution_rate", 0.85, None, 0.61, False),
     ],
 )
@@ -531,7 +599,7 @@ def test_an_alert_leads_to_its_topic_and_good_news_is_no_alarm(
     assert page in message["blocks"][1]["text"]["text"]
     log = UserAlertMonitorLog.objects.get(alert=watch)
     if good:
-        said = "Refund status: resolution rate is back above 55%"
+        said = "Refund status: resolution rate is back above 45%"
         assert mail.subject == said
         assert header == f":white_check_mark: {said}"
         assert "Good news" in html

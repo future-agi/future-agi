@@ -751,7 +751,7 @@ export function ourAlert(alerts, shows) {
 
 // The hourly check judges on up to 14 days that hold this many units
 // (tracer.services.topics.alerts).
-const JUDGED_UNITS = 30;
+export const JUDGED_UNITS = 30;
 const JUDGED_DAYS = 14;
 
 /** "the last 24 hours", "the last 3 days". */
@@ -759,12 +759,18 @@ export const daysWords = (days) =>
   days > 1 ? `the last ${days} days` : "the last 24 hours";
 
 /**
- * Why an alert stays quiet for now: too few to judge, or no full week yet to
- * compare a count with. `level` is what the check found, `counts` whether it
- * counts units a day.
+ * Why an alert stays quiet for now: too few to judge, no full week yet to
+ * compare a count with, or a `line` (in percent) that no rate of so few can
+ * be told from (`above` or below it). `level` is what the check found,
+ * `counts` whether it counts units a day.
  */
-export function tooFewWords(units, { counts = false, level = null } = {}) {
+export function tooFewWords(
+  units,
+  { counts = false, level = null, line = null, above = true } = {},
+) {
   const many = units?.many || "sessions";
+  if (line !== null)
+    return `${counted(level.units, units)} over ${daysWords(level.days)} are too few to tell a rate ${above ? "above" : "below"} ${line}% from chance. Pick a ${above ? "lower" : "higher"} line, or the alert stays quiet until there are more.`;
   if (counts && level?.judged_from)
     return `A count is judged against a full week of all ${many} before it, and there is none yet. The alert stays quiet until ${shortDay(level.judged_from)}.`;
   if (counts)
@@ -781,12 +787,26 @@ const QUIET = 0.9;
 /**
  * What a count's line of `value` a day is taken for now, or null where it is
  * taken as it is: on days quiet for every topic the check lowers it as much.
- * `level` is what the check found for a line of `of`.
+ * `level` is what the check found for it.
  */
-export function quietLine(level, of, value) {
+export function quietLine(level, value) {
   if (!level?.judged || !Number.isFinite(level.line)) return null;
-  const share = level.line / of;
-  return share <= QUIET ? share * value : null;
+  return level.line <= QUIET * value ? level.line : null;
+}
+
+/**
+ * From which rate on, `{percent, within}` in whole percent, a rate is past a
+ * line of `value` percent, `above` it or below: chance moves the rate of so few
+ * sessions by less than `level.margin`. `within` is false where no rate is that
+ * far from it. Null where the check gives no margin.
+ */
+export function pastLine(level, value, above) {
+  if (!level?.judged || !Number.isFinite(level.margin)) return null;
+  const margin = 100 * level.margin;
+  const percent = above
+    ? Math.floor(value + margin) + 1
+    : Math.ceil(value - margin) - 1;
+  return { percent, within: percent >= 0 && percent <= 100 };
 }
 
 /** Why a line can't be saved, in words, or null for one that can. */

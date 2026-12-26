@@ -538,18 +538,28 @@ def test_what_an_alert_would_judge_is_told_before_it_is_saved(
         "days": 1,
         "judged_from": None,
         "line": None,
+        "margin": None,
     }
-    assert response.json()["result"] == {"value": 0.61, "level": judged}
+    # With no line yet: a goal to start one from, a step on from today.
+    assert response.json()["result"] == {
+        "value": 0.61,
+        "level": judged,
+        "goal": 0.65,
+        "behind": False,
+    }
+    # With one: how far from it 100 sessions must be to be past it.
+    lined = asked(kind="measure_above", threshold=0.85).json()["result"]
+    assert lined["level"] == {**judged, "margin": 0.1071}
+    assert (lined["goal"], lined["behind"]) == (None, None)
+    assert asked(kind="measure_above", threshold=1.4).status_code == 400
     saved = create(auth_client, observe_project, topic_id=str(refunds.id)).json()
-    assert saved["result"]["alert"]["level"] == response.json()["result"]["level"]
+    assert saved["result"]["alert"]["level"] == lined["level"]
 
     monkeypatch.setattr(alerts, "all_units", lambda *args: 100)
     monkeypatch.setattr(alerts, "unit_count", lambda *args: 9)
     counted = asked(kind="volume_below", threshold=2).json()["result"]
-    assert counted == {
-        "value": None,
-        "level": {**judged, "judged": False, "units": 9, "days": 14},
-    }
+    assert counted["value"] is None
+    assert counted["level"] == {**judged, "judged": False, "units": 9, "days": 14}
     # A project whose traffic only began says from when a count is judged.
     began = timezone.now() - timedelta(days=2)
     monkeypatch.setattr(alerts, "traffic_began", lambda *args: began)

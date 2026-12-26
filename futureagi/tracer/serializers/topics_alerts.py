@@ -135,6 +135,9 @@ class TopicAlertLevelSerializer(serializers.Serializer):
     # What a count is held against now: its line, less while the project has
     # fewer units than usual. Null for a measure, or where none is judged.
     line = serializers.FloatField(allow_null=True)
+    # How far from its line a rate must be to be past it: chance moves the rate
+    # of so few units by less. Null for a count, and without a line.
+    margin = serializers.FloatField(allow_null=True)
 
 
 class TopicAlertLevelQuerySerializer(serializers.Serializer):
@@ -144,11 +147,12 @@ class TopicAlertLevelQuerySerializer(serializers.Serializer):
     topic_id = serializers.UUIDField()
     kind = serializers.ChoiceField(choices=JUDGED_KINDS)
     measure = serializers.CharField(max_length=128, default="resolution_rate")
-    # Units a day; a count is judged by its line, a measure is not.
+    # The alert's line: units a day, or a share. Without one (0) the measure is
+    # read by itself, and a goal for it is suggested; a count needs one.
     threshold = serializers.FloatField(required=False, default=0)
 
     def validate(self, attrs):
-        if attrs["kind"] == "volume_below":
+        if attrs["kind"] == "volume_below" or attrs["threshold"]:
             problem = threshold_problem(attrs["kind"], attrs["threshold"])
             if problem:
                 raise serializers.ValidationError({"threshold": problem})
@@ -160,6 +164,11 @@ class TopicAlertNowSerializer(serializers.Serializer):
     # where there are too few units to judge.
     value = serializers.FloatField(allow_null=True)
     level = TopicAlertLevelSerializer()
+    # For a rate asked for without a line: the goal the pages would suggest
+    # from the days the check reads, and whether the topic is behind. Null
+    # otherwise, and where there is none.
+    goal = serializers.FloatField(allow_null=True)
+    behind = serializers.BooleanField(allow_null=True)
 
 
 class TopicAlertNowResponseSerializer(serializers.Serializer):

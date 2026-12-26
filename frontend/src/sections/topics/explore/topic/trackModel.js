@@ -97,7 +97,7 @@ export function trackForm({
 
 /**
  * What the drawer warns before it is saved: no condition picked, or a line
- * the measure is already past, so the alert would fire at once.
+ * the measure is already past, so the alert tells of nothing new.
  */
 export function trackWarning(form, now, higherIsBetter = true) {
   if (!form.useDrop && !form.useUp && !form.useGrow)
@@ -108,7 +108,7 @@ export function trackWarning(form, now, higherIsBetter = true) {
     nowV != null &&
     (higherIsBetter ? form.drop >= nowV : form.drop <= nowV)
   )
-    return `Fires at once: it is ${nowV}% now`;
+    return `It is past this line already: ${nowV}% now`;
   return null;
 }
 

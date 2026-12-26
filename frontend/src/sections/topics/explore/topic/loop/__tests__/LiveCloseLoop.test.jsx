@@ -1342,6 +1342,63 @@ describe("Track", () => {
     ).toBeEnabled();
   });
 
+  it("starts from the goal of the check's days on a page of a few sessions", async () => {
+    // Three sessions said "goal 95%"; the 14 days of the check say 45%.
+    h.level.mockImplementation(({ threshold }) => ({
+      value: 0.41,
+      level: {
+        judged: true,
+        units: 210,
+        days: 14,
+        margin: threshold ? 0.103 : null,
+      },
+      ...(threshold ? {} : { goal: 0.45, behind: true }),
+    }));
+    const few = { ...topic, sessions: 3, outcomes: { resolved: 1 } };
+    mount({ topic: few, goal: 0.95 });
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    expect(within(panel).getByLabelText("Resolution back above (%)")).toHaveValue(
+      45,
+    );
+    expect(panel).toHaveTextContent(
+      "41% resolved over the last 14 days. The alert sends at 56% or more: closer to 45% could be chance.",
+    );
+  });
+
+  it("says from which rate on it sends, whatever line is set", async () => {
+    h.level.mockImplementation(({ threshold }) => ({
+      value: 0.61,
+      level: { judged: true, units: 420, days: 14, margin: 0.07 * threshold },
+    }));
+    mount({ goal: 0.65 });
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    expect(panel).toHaveTextContent(
+      "The alert sends at 70% or more: closer to 65% could be chance.",
+    );
+    fireEvent.change(
+      within(panel).getByLabelText("Resolution back above (%)"),
+      { target: { value: "50" } },
+    );
+    expect(panel).toHaveTextContent("Refund status drops below 50%");
+    expect(panel).toHaveTextContent(
+      "The alert sends at 46% or less: closer to 50% could be chance.",
+    );
+  });
+
+  it("says when no rate of so few sessions can be told from the line", async () => {
+    h.level.mockReturnValue({
+      value: 0.61,
+      level: { judged: true, units: 40, days: 14, margin: 0.103 },
+    });
+    mount({ goal: 0.95 });
+    fireEvent.click(tile("Track"));
+    expect(await drawer("Track")).toHaveTextContent(
+      "40 sessions over the last 14 days are too few to tell a rate above 95% from chance. Pick a lower line, or the alert stays quiet until there are more.",
+    );
+  });
+
   it("starts from what the check reads, not from the page's own days", async () => {
     // The page says 61%; over the 3 days the check judges it is 72%.
     h.level.mockReturnValue({
@@ -1358,7 +1415,8 @@ describe("Track", () => {
       topicId: "t1",
       kind: "measure_above",
       measure: "resolution_rate",
-      threshold: undefined,
+      // How far a rate must be from its line depends on the line.
+      threshold: 0.9,
     });
     expect(panel).toHaveTextContent("Resolution, hourly, over the last 3 days");
     expect(panel).toHaveTextContent("72% resolved over the last 3 days.");
@@ -1668,6 +1726,12 @@ describe("Track", () => {
     fireEvent.click(tile("Track"));
     const view = await screen.findByRole("dialog", { name: /back under 640/ });
     expect(view).toHaveTextContent("so the line counts as 320 now.");
+    // The server is asked about the other line; the saved one's row says its own.
+    expect(h.level).not.toHaveBeenCalled();
+    h.level.mockReturnValue({
+      value: 404,
+      level: { judged: true, units: 5656, days: 14, line: 250 },
+    });
     click(view, "Change alert");
     const panel = await drawer("Track");
     fireEvent.change(
