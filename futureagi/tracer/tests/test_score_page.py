@@ -1234,6 +1234,82 @@ class TestOneScore:
         assert details["headline"] == _head(None)
         assert details["people"] == []
 
+    def test_beside_one_giver_only_the_latest_of_the_others_are_read(
+        self, auth_client, project, category_label, make_reviewer, monkeypatch
+    ):
+        """As many as the page of everybody counts, and the picked one's own."""
+        monkeypatch.setattr(score_analytics, "SCORE_ANALYTICS_MAX_ROWS", 3)
+        asha = make_reviewer("Asha")
+        for hour in range(2):
+            _score(
+                category_label,
+                {"selected": ["fail"]},
+                project=project,
+                created_at=DAY + timedelta(hours=hour),
+                annotator=asha,
+            )
+        for hour in range(4, 10):
+            _score(
+                category_label,
+                {"selected": ["pass" if hour > 6 else "fail"]},
+                project=project,
+                created_at=DAY + timedelta(hours=hour),
+                score_source=ScoreSource.API.value,
+            )
+        with CaptureQueriesContext(connection) as captured:
+            details = _one(
+                auth_client,
+                project,
+                category_label,
+                score_source="human",
+                annotator_id=str(asha.id),
+            )["details"]
+        begin = (DAY + timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S")
+        grouped = [
+            query["sql"]
+            for query in captured
+            if "GROUP BY" in query["sql"] and "model_hub_score" in query["sql"]
+        ]
+        # What everybody gives most, and who the givers are.
+        assert len(grouped) == 2
+        assert all(f'"created_at" >= \'{begin}' in sql for sql in grouped)
+        assert details["headline"] == _head(0.0, "pass")
+        assert [
+            (entry["score_source"], entry["name"], entry["n"])
+            for entry in details["given_by"]
+        ] == [("human", "Asha", 2), ("api", None, 3)]
+
+    def test_the_last_score_of_one_giver_is_looked_for_so_far_back(
+        self, auth_client, project, thumbs_label, monkeypatch
+    ):
+        monkeypatch.setattr(score_details, "MAX_SCORES_TO_LAST", 3)
+        monkeypatch.setattr(score_overview, "MAX_SCORES_TO_LAST", 3)
+        long_ago = DAY - timedelta(days=90)
+        for days, source in enumerate(("imported", "api", "end_user", "api")):
+            _score(
+                thumbs_label,
+                {"value": "up"},
+                project=project,
+                created_at=long_ago + timedelta(days=days),
+                score_source=source,
+            )
+
+        def last(source):
+            """On the page of all scores, and on that of this one."""
+            asked = {"score_source": source} if source else {}
+            return [
+                _result(_overview(auth_client, project, **asked))["last_at"],
+                _one(auth_client, project, thumbs_label, **asked)["details"]["last_at"],
+            ]
+
+        def on(days):
+            return [long_ago + timedelta(days=days)] * 2
+
+        assert [datetime.fromisoformat(at) for at in last("end_user")] == on(2)
+        assert [datetime.fromisoformat(at) for at in last("")] == on(3)
+        # The fourth latest of the project is not looked at.
+        assert last("imported") == [None, None]
+
     def test_no_score_named_no_details(self, auth_client, project, thumbs_label):
         assert _result(_get(auth_client, project))["details"] is None
 

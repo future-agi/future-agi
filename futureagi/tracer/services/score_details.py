@@ -67,6 +67,9 @@ MAX_ITEMS_TO_DATE = 5_000
 # Which other scores share traces with this one is read only where the project
 # has no more scores than this in the window.
 MAX_SCORES_TO_PAIR = 100_000
+# The last score of one giver is looked for among so many of the project's
+# latest: the others in between are read to find it.
+MAX_SCORES_TO_LAST = 1_000_000
 # The trend goes by the week over a longer range than this, and over one of
 # four weeks or more whose days would hold fewer answers than this each: a
 # line through days of one or two answers shows chance, not a trend.
@@ -550,9 +553,9 @@ def givers(
     return entries
 
 
-def given_by(queryset: Any) -> list[dict[str, Any]]:
-    """Who gave the scores of ``queryset`` and how many: each person, then the
-    end users, the API and the rest as one giver each. One grouped read."""
+def counts_by_giver(queryset: Any) -> Counter[tuple[str, str | None]]:
+    """How many of the scores of ``queryset`` each person gave, and the end
+    users, the API and the rest as one giver each. One grouped read."""
     counts: Counter[tuple[str, str | None]] = Counter()
     for source, annotator_id, n in (
         queryset.order_by()
@@ -561,14 +564,14 @@ def given_by(queryset: Any) -> list[dict[str, Any]]:
     ):
         person = source == ScoreSource.HUMAN.value and annotator_id
         counts[source, str(annotator_id) if person else None] += n
-    return named_givers(counts)
+    return counts
 
 
 def named_givers(
     counts: Mapping[tuple[str, str | None], int],
 ) -> list[dict[str, Any]]:
-    """``counts`` by source and person, with the people's names: the choices
-    of whose scores to look at."""
+    """``counts`` by source and person, the people first and with their names:
+    the choices of whose scores to look at."""
     names = user_names(person for _, person in counts if person)
     human = ScoreSource.HUMAN.value
     entries: list[dict[str, Any]] = [
@@ -1107,9 +1110,10 @@ def first_item_at(project: Any, answers: Iterable[Answer]) -> datetime | None:
 
 
 def last_scored_at(queryset: Any, label: Any = None) -> datetime | None:
-    """When the newest score was given, at any time. One index probe for a
-    project (created_at, live rows); for one score one per kind of source, on
-    (source_type, label, created_at)."""
+    """When the newest score of ``queryset`` was given. It walks back in time
+    to it: over the project's live rows, or for one score, per kind of source,
+    on (source_type, label, created_at). Where ``queryset`` leaves some of
+    those out, it has to begin somewhere (``MAX_SCORES_TO_LAST``)."""
     ordered = queryset.order_by("-created_at").values_list("created_at", flat=True)
     last: datetime | None
     if label is None:
@@ -1204,6 +1208,11 @@ def score_report(
             if key not in ("score_source", "annotator_id")
         },
     ).filter(label=label)
+    if narrowed:
+        # Beside one giver's few answers there can be very many of the others:
+        # as many of them count as on the page of everybody.
+        begin = base.latest_rows_begin(everyone, label)
+        everyone = everyone.filter(created_at__gte=begin or start)
     counts = Counter(answer.value for answer in answers)
     follow = None
     if label.type == AnnotationTypeChoices.CATEGORICAL.value:
@@ -1266,6 +1275,13 @@ def score_report(
     ]
     add_comments(differences)
     add_titles(project, [entry["item"] for entry in (*written, *differences)])
+    last_at = None
+    if not answers:
+        # Of everybody it is the first row there is; of one giver not.
+        since = (
+            base.latest_scores_begin(project, MAX_SCORES_TO_LAST) if narrowed else None
+        )
+        last_at = last_scored_at(scores(since, None), label)
     report["details"] = {
         "headline": top,
         "scale": label_scale(label),
@@ -1281,7 +1297,16 @@ def score_report(
         "people": _listed(people),
         "people_total": len(people),
         # The choices of whose answers to look at stay while one is chosen.
-        "given_by": given_by(everyone)
+        "given_by": named_givers(
+            # The picked one counts as on this page, also from before the others.
+            counts_by_giver(everyone)
+            | Counter(
+                {
+                    (entry["score_source"], entry["annotator_id"]): entry["n"]
+                    for entry in people
+                }
+            )
+        )
         if narrowed
         else [
             {key: entry[key] for key in ("score_source", "annotator_id", "name", "n")}
@@ -1294,6 +1319,6 @@ def score_report(
         "written_total": written_total,
         "compare_with": compare_with(label, labels[0], rows, queryset),
         "items_from": first_item_at(project, answers),
-        "last_at": None if answers else last_scored_at(scores(None, None), label),
+        "last_at": last_at,
     }
     return report
