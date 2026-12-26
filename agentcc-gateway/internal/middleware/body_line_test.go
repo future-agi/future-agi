@@ -383,13 +383,13 @@ func TestBodyLineBodyReadBefore(t *testing.T) {
 	})
 }
 
-// Without authentication there is one tenant: first come, first served.
+// Without authentication there is one tenant: of the same size, first come, first served.
 func TestBodyLineWithoutTenants(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newLineCaller(t, 2, 4)
 		nobody := context.WithValue(t.Context(), keyIdentityContextKey{}, "none")
 		for i := range 7 {
-			c.send(nobody, fmt.Sprint("x", i), largeBody*(7-i))
+			c.send(nobody, fmt.Sprint("x", i), largeBody)
 		}
 		c.check("x0 x1", "x6")
 		c.done("x1", "x0", "x2", "x3", "x4", "x5")

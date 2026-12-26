@@ -57,7 +57,7 @@ func TestAnswersWaitWithoutALimit(t *testing.T) {
 	})
 }
 
-// New bodies of a tenant do not go before an answer of it that waits.
+// New bodies of a tenant do not go before an answer of it that waits and is as large.
 func TestAnswerIsNotBehindTheBodiesThatCameLater(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newMixedCaller(t, 1, 1, 100)
@@ -65,10 +65,88 @@ func TestAnswerIsNotBehindTheBodiesThatCameLater(t *testing.T) {
 		c.send(context.WithValue(t.Context(), bodyWaitKey{}, bodyWaitsUntilDeadline), "a1", largeBody)
 		c.answer(t.Context(), "a")("answer", 1<<20)
 		for i := 2; i < 6; i++ {
-			c.send(t.Context(), fmt.Sprint("a", i), largeBody)
+			c.send(t.Context(), fmt.Sprint("a", i), 1<<20)
 		}
 		c.done("a0", "answer", "a2", "a3", "a4", "a5", "a1")
 		c.check("a0 answer a2 a3 a4 a5 a1", "")
+		c.empty()
+	})
+}
+
+// A small one does not wait for all the large ones of its tenant that are older.
+func TestASmallOneGoesBeforeOlderLargeOnes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newMixedCaller(t, 1, 1, 100)
+		for i := range 5 {
+			c.answer(t.Context(), "a")(fmt.Sprint("a", i), 9<<20)
+		}
+		c.send(t.Context(), "abody", 100<<10)
+		c.answer(t.Context(), "a")("asmall", 100<<10)
+		c.done("a0", "abody", "asmall", "a1", "a2", "a3", "a4")
+		c.check("a0 abody asmall a1 a2 a3 a4", "")
+		c.empty()
+	})
+}
+
+// However many small ones come, and however slow they are, the large ones of the tenant
+// get three quarters of the time.
+func TestSmallOnesLeaveTheMostToTheLargeOnes(t *testing.T) {
+	for name, slow := range map[string]time.Duration{"quick": 0, "slow": 200 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newMixedCaller(t, 1, 1, 1000)
+				const large, small = 9 << 20, 100 << 10
+				timeOf := func(size int) time.Duration { return time.Duration(size) * time.Second / bytesPerSecond }
+				c.answer(t.Context(), "a")("a", large)
+				for range 20 {
+					c.answer(t.Context(), "a")("a", large)
+				}
+				for range 1000 {
+					c.send(t.Context(), "asmall", small)
+				}
+				var ofLarge, ofSmall time.Duration
+				for n, left := 0, 21; left > 0; n++ {
+					if c.order()[n] == "a" {
+						time.Sleep(timeOf(large))
+						ofLarge += timeOf(large)
+						left--
+						c.done("a")
+						continue
+					}
+					time.Sleep(max(slow, timeOf(small)))
+					ofSmall += max(slow, timeOf(small))
+					c.done("asmall")
+				}
+				if ofSmall > ofLarge/3+time.Second/2 || ofSmall < ofLarge/6 {
+					t.Errorf("the large ones had %v and the small ones %v, want about a third of it", ofLarge, ofSmall)
+				}
+			})
+		})
+	}
+}
+
+// A large body that has waited for half of its time goes before older and cheaper
+// answers of its tenant, and is not refused.
+func TestALateBodyGoesBeforeOlderAnswers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newMixedCaller(t, 1, 1, 100)
+		c.answer(t.Context(), "a")("a", 1<<20)
+		for range 40 {
+			c.answer(t.Context(), "a")("a", 1<<20)
+		}
+		c.send(t.Context(), "abody", 5<<20)
+		c.send(context.WithValue(t.Context(), bodyWaitKey{}, bodyWaitsUntilDeadline), "apatient", 5<<20)
+		n := 0
+		for ; c.order()[n] == "a" && n < 40; n++ {
+			time.Sleep(time.Second / 2)
+			c.done("a")
+		}
+		if n != 11 || c.order()[n] != "abody" {
+			t.Errorf("after %d answers of half a second: %s, want the body after 11", n, c.order()[n])
+		}
+		for ; n < 43; n++ {
+			c.done(c.order()[n])
+		}
 		c.empty()
 	})
 }

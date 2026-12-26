@@ -17,6 +17,9 @@ const (
 	// bytesPerSecond turns the time of a turn into a cost: one that took longer than
 	// its body is large costs its time.
 	bytesPerSecond = 32 << 20
+	// earlyPrice is what a turn before its age costs a tenant: for each byte of it,
+	// that many bytes of its oldest work come next. So the oldest gets three quarters.
+	earlyPrice = 3
 )
 
 // BodyLine lets a few large request bodies and answers be worked on at once and the
@@ -26,7 +29,9 @@ const (
 // The next turn goes to the tenant whose bodies and answers cost least so far, by
 // their size or by the time they took, so one with many, large or slow ones does not
 // keep the others waiting. A tenant that comes back after a pause starts at the least
-// cost of those that are there: a pause saves no turns. When maxWaiting bodies wait,
+// cost of those that are there: a pause saves no turns. Of one tenant the oldest goes
+// first, but a part of its turns goes to the cheapest, and to a body that has waited for
+// half of its time: so a small one does not wait for all the large ones before it. When maxWaiting bodies wait,
 // a new one takes the place of the newest body of the tenant that has the most there,
 // if its own has at least two fewer.
 type BodyLine struct {
@@ -55,6 +60,7 @@ type lineTenant struct {
 	cost    int64 // of what had its turn
 	here    int   // bodies and answers that wait or have their turn
 	waiting int   // bodies that count for maxWaiting
+	early   int64 // what its turns before their age still owe to its oldest; below 0, what they may take
 	backend bool
 }
 
@@ -73,6 +79,8 @@ type lineWork struct {
 	kind    lineKind
 	age     int64 // arrived, when its body or answer came
 	cost    int64
+	came    time.Time
+	early   bool          // it had its turn before its age
 	called  chan struct{} // closed with its turn, or when it lost its place in the line
 	refused bool
 }
@@ -103,7 +111,8 @@ func (l *BodyLine) Enter(w http.ResponseWriter, r *http.Request, body []byte) (c
 	}
 	key, _, backend := inFlightTenant(r)
 	cost := bodyCost(body)
-	if !l.wait(ctx, key, backend, cost) {
+	b := l.wait(ctx, key, backend, cost)
+	if b == nil {
 		if ctx.Err() != nil {
 			writeGateError(w, r, models.ErrEndedBeforeCall(ctx))
 			return ctx, nil, false
@@ -117,7 +126,7 @@ func (l *BodyLine) Enter(w http.ResponseWriter, r *http.Request, body []byte) (c
 		})
 		return ctx, nil, false
 	}
-	leave = l.turn(key, aBody, cost, l.Hold)
+	leave = l.turn(b, l.Hold)
 	return models.WithBodyLine(ctx, leave), leave, true
 }
 
@@ -126,8 +135,8 @@ func (l *BodyLine) Enter(w http.ResponseWriter, r *http.Request, body []byte) (c
 // step must not wait for anything while it has its turn.
 //
 // An answer is paid for. So it waits without a limit, also after its caller left, and
-// is never refused. Of one tenant the oldest goes first, bodies and answers alike, and
-// a later step is as old as the first: what the gateway has begun, it ends first.
+// is never refused. A later step is as old as the first: what the gateway has begun, it
+// ends first.
 func (l *BodyLine) AnswerTurns(ctx context.Context) func(size int) (leave func()) {
 	key, _, backend := inFlightTenantOf(ctx)
 	var age int64
@@ -140,16 +149,16 @@ func (l *BodyLine) AnswerTurns(ctx context.Context) func(size int) (leave func()
 		a := l.enter(&lineWork{tenant: l.tenant(key, backend), kind: anAnswer, age: age, cost: cost})
 		l.mu.Unlock()
 		<-a.called
-		return l.turn(key, anAnswer, cost, l.AnswerHold)
+		return l.turn(a, l.AnswerHold)
 	}
 }
 
-// turn starts the turn of work with cost, which lets the next in after hold at the
-// latest. leave ends it.
-func (l *BodyLine) turn(key string, kind lineKind, cost int64, hold time.Duration) (leave func()) {
+// turn starts the turn of w, which lets the next in after hold at the latest. leave
+// ends it.
+func (l *BodyLine) turn(w *lineWork, hold time.Duration) (leave func()) {
 	start := time.Now()
 	giveBack := sync.OnceFunc(func() {
-		l.giveBack(key, kind, int64(time.Since(start).Seconds()*bytesPerSecond)-cost)
+		l.giveBack(w, int64(time.Since(start).Seconds()*bytesPerSecond)-w.cost)
 	})
 	late := time.AfterFunc(hold, giveBack)
 	return func() {
@@ -161,9 +170,9 @@ func (l *BodyLine) turn(key string, kind lineKind, cost int64, hold time.Duratio
 // bodyCost is the work that decoding body is expected to be, in bytes.
 func bodyCost(body []byte) int64 { return int64(len(body)) }
 
-// wait reports whether a body of the tenant got its turn. A patient body waits
+// wait returns a body of the tenant that got its turn, or nil. A patient body waits
 // until its own deadline and takes no place in the line from the others.
-func (l *BodyLine) wait(ctx context.Context, key string, backend bool, cost int64) bool {
+func (l *BodyLine) wait(ctx context.Context, key string, backend bool, cost int64) *lineWork {
 	kind := aBody
 	if ctx.Value(bodyWaitKey{}) == bodyWaitsUntilDeadline {
 		kind = aPatientBody
@@ -173,7 +182,7 @@ func (l *BodyLine) wait(ctx context.Context, key string, backend bool, cost int6
 	if kind == aBody && !l.free(kind) && l.lineLength() >= l.maxWaiting && !l.makeRoom(t.waiting) {
 		l.forgetIdle()
 		l.mu.Unlock()
-		return false
+		return nil
 	}
 	b := l.enter(&lineWork{tenant: t, kind: kind, age: l.nextAge(), cost: cost})
 	l.mu.Unlock()
@@ -186,7 +195,7 @@ func (l *BodyLine) wait(ctx context.Context, key string, backend bool, cost int6
 	}
 	select {
 	case <-b.called:
-		return !b.refused
+		return b.served()
 	case <-over:
 	case <-ctx.Done():
 	}
@@ -194,12 +203,20 @@ func (l *BodyLine) wait(ctx context.Context, key string, backend bool, cost int6
 	defer l.mu.Unlock()
 	i := slices.Index(l.waiting, b)
 	if i < 0 {
-		return !b.refused // called just now
+		return b.served() // called just now
 	}
 	l.remove(i)
 	t.here--
 	l.forgetIdle()
-	return false
+	return nil
+}
+
+// served is b with its turn, or nil when it lost its place in the line.
+func (b *lineWork) served() *lineWork {
+	if b.refused {
+		return nil
+	}
+	return b
 }
 
 // nextAge is the age of what comes now; l.mu is held here and below.
@@ -216,7 +233,7 @@ func (l *BodyLine) free(kind lineKind) bool {
 // enter gives w its turn, or its place in the line behind all that is older. While a
 // place is free for a kind, none of it waits.
 func (l *BodyLine) enter(w *lineWork) *lineWork {
-	w.called = make(chan struct{})
+	w.called, w.came = make(chan struct{}), time.Now()
 	w.tenant.here++
 	if l.free(w.kind) {
 		l.call(w)
@@ -318,6 +335,11 @@ func (l *BodyLine) call(b *lineWork) {
 	}
 	l.last = b.tenant
 	b.tenant.cost += b.cost / l.share(b.tenant)
+	if b.early {
+		b.tenant.early += earlyPrice * b.cost
+	} else if b.tenant.early > -b.cost {
+		b.tenant.early = max(b.tenant.early-b.cost, -b.cost)
+	}
 	close(b.called)
 }
 
@@ -336,18 +358,20 @@ func (l *BodyLine) share(t *lineTenant) int64 {
 	return max(others, 1)
 }
 
-// giveBack ends the turn of work of the tenant. more is what it cost past what was
-// expected.
-func (l *BodyLine) giveBack(key string, kind lineKind, more int64) {
+// giveBack ends the turn of w. more is what it cost past what was expected.
+func (l *BodyLine) giveBack(w *lineWork, more int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.taken--
-	if kind != anAnswer {
+	if w.kind != anAnswer {
 		l.bodies--
 	}
-	t := l.tenants[key]
+	t := w.tenant
 	t.here--
 	t.cost += max(more, 0) / l.share(t)
+	if w.early {
+		t.early += earlyPrice * max(more, 0)
+	}
 	for i := l.next(); i >= 0; i = l.next() {
 		l.call(l.remove(i))
 	}
@@ -355,25 +379,51 @@ func (l *BodyLine) giveBack(key string, kind lineKind, more int64) {
 }
 
 // next is what has the next turn, -1 for none: of all that a place is free for, the
-// oldest of the tenant with the least cost, and not of the one that had the last turn
-// when another has the same. A body that waits until its own deadline goes after the
-// others of its tenant.
+// next one of the tenant with the least cost, and not of the one that had the last turn
+// when another has the same.
 func (l *BodyLine) next() int {
-	best := -1
-	for i, b := range l.waiting {
-		if !l.free(b.kind) {
-			continue
-		}
-		if best < 0 {
-			best = i
-			continue
-		}
-		first := l.waiting[best]
-		if b.tenant == first.tenant && first.kind == aPatientBody && b.kind != aPatientBody ||
-			b.tenant.cost < first.tenant.cost ||
-			b.tenant.cost == first.tenant.cost && first.tenant == l.last && b.tenant != l.last {
-			best = i
+	var t *lineTenant
+	for _, b := range l.waiting {
+		if l.free(b.kind) && (t == nil || b.tenant.cost < t.cost ||
+			b.tenant.cost == t.cost && t == l.last && b.tenant != l.last) {
+			t = b.tenant
 		}
 	}
-	return best
+	if t == nil {
+		return -1
+	}
+	return l.nextOf(t)
+}
+
+// nextOf is what of t has the next turn: the oldest, or before its age a body that has
+// waited for half of its time, or else the cheapest. A body that waits until its own
+// deadline goes after the others.
+func (l *BodyLine) nextOf(t *lineTenant) int {
+	oldest, early := -1, -1
+	for i, b := range l.waiting {
+		if b.tenant != t || !l.free(b.kind) {
+			continue
+		}
+		if oldest < 0 || l.waiting[oldest].kind == aPatientBody && b.kind != aPatientBody {
+			oldest, early = i, i
+			continue
+		}
+		if b.kind == aPatientBody && l.waiting[oldest].kind != aPatientBody {
+			continue
+		}
+		first := l.waiting[early]
+		if late, before := l.late(b), l.late(first); late && !before || late == before && !late && b.cost < first.cost {
+			early = i
+		}
+	}
+	if early == oldest || t.early > 0 {
+		return oldest
+	}
+	l.waiting[early].early = true
+	return early
+}
+
+// late reports whether b is a body that has waited for half of its time.
+func (l *BodyLine) late(b *lineWork) bool {
+	return b.kind == aBody && time.Since(b.came) > l.Wait/2
 }
