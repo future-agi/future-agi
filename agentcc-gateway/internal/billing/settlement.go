@@ -6,6 +6,10 @@ import (
 	"strconv"
 )
 
+// MarkLateID begins the Settlement.LateID of a call that is charged by its mark. When a
+// settlement with another LateID had ended the hold, it gets no SettleResult.Late.
+const MarkLateID = "mark-"
+
 // Settlement kinds (managed-settlement-v1 "kind").
 const (
 	KindSpend = "spend"
@@ -34,7 +38,9 @@ type Settlement struct {
 	// ended: a new id for each attempt to settle it. The ledger remembers it: the same
 	// settlement sent again gets its first answer, any other one SettleResult.Late. The
 	// record does not have it.
-	LateID       string `json:"-"`
+	LateID string `json:"-"` // it begins with MarkLateID for a call from finalcost.Marks
+	// Marked: the call may have a mark (finalcost.Mark), which the settlement ends.
+	Marked       bool `json:"marked,omitempty"`
 	Kind         string
 	RequestID    string
 	GenerationID string
@@ -98,9 +104,9 @@ type AttemptSummary struct {
 	Outcome        string `json:"outcome"`
 }
 
-// asVoid is s as a void record: kind void and zero amounts. The hold it
+// AsVoid is s as a void record: kind void and zero amounts. The hold it
 // released is kept in hold_micros.
-func (s Settlement) asVoid() Settlement {
+func (s Settlement) AsVoid() Settlement {
 	s.Kind = KindVoid
 	s.BilledMicros, s.UpstreamMicros, s.MarkupMicros, s.LandedMicros = 0, 0, 0, 0
 	return s

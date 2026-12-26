@@ -109,8 +109,8 @@ func newLateLabOn(t *testing.T, g *managedGateway) *lateLab {
 		Cost:    func(context.Context, finalcost.Record) (int64, error) { return l.cost() },
 		Bookers: []finalcost.Booker{l.budget}, Now: func() time.Time { return l.clock },
 		Payer: func(rc *models.RequestContext) (json.RawMessage, error) { return json.Marshal(rc.RequestID) },
-		Log: func(_ context.Context, payer json.RawMessage, s billing.Settlement) error {
-			if string(payer) == `"req"` {
+		Log: func(_ context.Context, rec finalcost.Record, s billing.Settlement) error {
+			if string(rec.Payer) == `"req"` {
 				l.logged = append(l.logged, s.BilledMicros)
 			}
 			return errors.New("the log is down") // it changes nothing

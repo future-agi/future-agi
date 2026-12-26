@@ -1,8 +1,9 @@
-// Package finalcosttest has a finalcost.Store for tests.
+// Package finalcosttest has a finalcost.Store and a finalcost.Marks for tests.
 package finalcosttest
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"sync"
 	"time"
@@ -117,4 +118,77 @@ func (s *Store) End(_ context.Context, c *finalcost.Claim) error {
 		delete(s.calls, c.HoldID)
 		return nil
 	})
+}
+
+// Marks is a finalcost.Marks in memory.
+type Marks struct {
+	// Before, when set, runs before each Put. Its error is that of a Put that does nothing.
+	Before func(finalcost.Mark) error
+
+	mu    sync.Mutex
+	calls map[string]finalcost.Mark
+	puts  int
+}
+
+var _ finalcost.Marks = (*Marks)(nil)
+
+// Put implements finalcost.Marks.
+func (s *Marks) Put(_ context.Context, m finalcost.Mark) error {
+	if s.Before != nil {
+		if err := s.Before(m); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.puts++
+	if s.calls == nil {
+		s.calls = map[string]finalcost.Mark{}
+	}
+	if s.calls[m.HoldID].Number < m.Number {
+		s.calls[m.HoldID] = m
+	}
+	return nil
+}
+
+// Of is the mark of a call and its record. ok is false when it has none.
+func (s *Marks) Of(hold string) (m finalcost.Mark, rec finalcost.Record, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok = s.calls[hold]
+	_ = json.Unmarshal(m.Record, &rec)
+	return m, rec, ok
+}
+
+// Puts is how many marks were written.
+func (s *Marks) Puts() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.puts
+}
+
+// Drop ends the mark of a call, as its settlement does.
+func (s *Marks) Drop(hold string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.calls, hold)
+}
+
+// Claim implements finalcost.Marks.
+func (s *Marks) Claim(_ context.Context, now, _ time.Time) (*finalcost.Claim, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.calls {
+		if !m.Due.After(now) {
+			c := &finalcost.Claim{}
+			return c, json.Unmarshal(m.Record, &c.Record)
+		}
+	}
+	return nil, nil
+}
+
+// End implements finalcost.Marks.
+func (s *Marks) End(_ context.Context, c *finalcost.Claim) error {
+	s.Drop(c.HoldID)
+	return nil
 }

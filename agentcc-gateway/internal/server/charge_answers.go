@@ -23,8 +23,14 @@ type chargedFlusher struct{ *chargedAnswers }
 
 func (w chargedFlusher) Flush() { w.ResponseWriter.(http.Flusher).Flush() }
 
-// saysCharge wraps w for the answers of rc.
+// saysCharge wraps w for the answers of rc. After a panic the recovery middleware answers
+// beneath it, so a call that is charged later says so on w when the request ends.
 func saysCharge(w http.ResponseWriter, rc *models.RequestContext) http.ResponseWriter {
+	rc.AddFinalizer(func() { // runs after the later ones, so after the credits'
+		if rc.Billing.WaitsForCost {
+			setChargeEvidenceHeaders(w, rc)
+		}
+	})
 	charged := &chargedAnswers{ResponseWriter: w, rc: rc}
 	if _, ok := w.(http.Flusher); ok {
 		return chargedFlusher{charged}

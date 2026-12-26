@@ -13,7 +13,7 @@ func TestSettlementIdempotencyOptionalWireAndDurableJSON(t *testing.T) {
 			for _, dimensional := range []bool{false, true} {
 				rec := Settlement{Kind: kind, RequestID: "req-idem", OrgID: "org-one", IdempotencyKey: key}
 				if kind == KindVoid {
-					rec = rec.asVoid()
+					rec = rec.AsVoid()
 				}
 				if dimensional {
 					rec.Dimensional = &DimensionalReceipt{}

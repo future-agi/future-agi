@@ -42,7 +42,7 @@ func TestLedgerRemembersALateSettlement(t *testing.T) {
 			for _, tc := range []struct {
 				hold, lateID string
 				void         bool
-			}{{"late", "one", false}, {"late-void", "one", true}, {"request", "", false}, {"request-void", "", true}} {
+			}{{"late", "one", false}, {"late-void", "one", true}, {"request", "", false}, {"request-void", "", true}, {"mark", billing.MarkLateID + "one", false}} {
 				if _, err := l.Reserve(bg, "org-l", tc.hold, 100, time.Minute, billing.ReserveNew); err != nil {
 					t.Fatal(err)
 				}
@@ -54,19 +54,20 @@ func TestLedgerRemembersALateSettlement(t *testing.T) {
 				if again := settle(tc.hold, tc.lateID, tc.void); (late && again != first) || (!late && (again.Applied || again.Late)) {
 					t.Errorf("%s sent again: %+v, the first time %+v", tc.hold, again, first)
 				}
-				for _, other := range []string{"two", ""} { // another worker, and the request
+				for _, other := range []string{"two", "", billing.MarkLateID + "two"} { // another worker, the request, and the mark
 					if other == tc.lateID {
 						continue
 					}
-					if res := settle(tc.hold, other, false); res.Applied || res.Late != late {
-						t.Errorf("%s settled by %q too: %+v, want late %v", tc.hold, other, res, late)
+					want := late && (other != billing.MarkLateID+"two" || tc.hold == "mark")
+					if res := settle(tc.hold, other, false); res.Applied || res.Late != want {
+						t.Errorf("%s settled by %q too: %+v, want late %v", tc.hold, other, res, want)
 					}
 				}
 			}
-			if a, err := l.Account(bg, "org-l"); err != nil || a.SpentMicros != 140 || a.HeldMicros != 0 {
+			if a, err := l.Account(bg, "org-l"); err != nil || a.SpentMicros != 210 || a.HeldMicros != 0 {
 				t.Errorf("account %+v, %v", a, err)
 			}
-			if n, err := l.OutboxPending(bg, "org-l"); err != nil || n != 4 {
+			if n, err := l.OutboxPending(bg, "org-l"); err != nil || n != 5 {
 				t.Errorf("%d records, %v; want one for each hold", n, err)
 			}
 			tc.dropAccount()

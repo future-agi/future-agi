@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,14 +34,21 @@ import (
 type FinalCostStore struct {
 	redis   *ManagedCreditStore // for its timeout and its errors
 	keys    []string
-	version int // finalcost.RecordVersion, but in tests
+	marks   []string // the keys of CallMarkStore, for Save
+	version int      // finalcost.RecordVersion, but in tests
 }
 
 var _ finalcost.Store = (*FinalCostStore)(nil)
 
 // NewFinalCostStore returns the store over client. prefix is "" in a gateway.
 func NewFinalCostStore(client *Client, prefix string) *FinalCostStore {
-	base := prefix + "mc:{final_cost}:"
+	s := finalCostStore(client, prefix, "mc:{final_cost}:")
+	s.marks = s.redis.markKeys()
+	return s
+}
+
+func finalCostStore(client *Client, prefix, name string) *FinalCostStore {
+	base := prefix + name
 	return &FinalCostStore{redis: NewManagedCreditStore(client, prefix), keys: []string{base + "due", base + "calls", base + "claims", base + "orgs", base + "saved", base + "pauses"},
 		version: finalcost.RecordVersion}
 }
@@ -48,17 +56,26 @@ func NewFinalCostStore(client *Client, prefix string) *FinalCostStore {
 func finalCostCall(r finalcost.Record) string { return r.OrgID + "\n" + r.HoldID }
 
 // eval runs script, whose reply is an integer.
-func (s *FinalCostStore) eval(ctx context.Context, script *redis.Script, args ...any) (n int64, err error) {
+func (s *FinalCostStore) eval(ctx context.Context, script *redis.Script, args ...any) (int64, error) {
+	return s.evalOn(ctx, script, s.keys, args...)
+}
+
+func (s *FinalCostStore) evalOn(ctx context.Context, script *redis.Script, keys []string, args ...any) (n int64, err error) {
 	err = s.redis.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
-		n, err = script.Run(ctx, rdb, s.keys, args...).Int64()
+		n, err = script.Run(ctx, rdb, keys, args...).Int64()
 		return err
 	})
 	return n, err
 }
 
+// KEYS: those of the store and, from the seventh, those of the marks.
 // ARGV: call, record, due, most calls, most calls of one organization, now.
 var finalCostSave = redis.NewScript(`
-if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then return 1 end
+local function end_mark()
+  redis.call('ZREM', KEYS[7], ARGV[1])
+  for i = 8, #KEYS do redis.call('HDEL', KEYS[i], ARGV[1]) end
+end
+if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then end_mark() return 1 end
 local org = string.match(ARGV[1], '^[^\n]*')
 if tonumber(redis.call('HGET', KEYS[4], org) or 0) >= tonumber(ARGV[5]) then return -1 end
 if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[4]) then return 0 end
@@ -66,6 +83,7 @@ redis.call('HINCRBY', KEYS[4], org, 1)
 redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
 redis.call('HSET', KEYS[5], ARGV[1], ARGV[6])
 redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
+end_mark()
 return 1
 `)
 
@@ -79,7 +97,7 @@ func (s *FinalCostStore) Save(ctx context.Context, rec finalcost.Record, due tim
 	if err != nil {
 		return err
 	}
-	saved, err := s.eval(ctx, finalCostSave, finalCostCall(rec), raw, due.UnixMilli(), limits.Pending, limits.PendingPerOrg, rec.EndedAt.UnixMilli())
+	saved, err := s.evalOn(ctx, finalCostSave, slices.Concat(s.keys, s.marks), finalCostCall(rec), raw, due.UnixMilli(), limits.Pending, limits.PendingPerOrg, rec.EndedAt.UnixMilli())
 	if err == nil && saved < 0 {
 		return finalcost.ErrOrgFull
 	}
@@ -194,6 +212,7 @@ redis.call('ZREM', KEYS[1], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[3], ARGV[1])
 redis.call('HDEL', KEYS[5], ARGV[1])
+if KEYS[7] then redis.call('HDEL', KEYS[7], ARGV[1]) return 1 end -- a mark: it is not counted
 local org = string.match(ARGV[1], '^[^\n]*')
 if redis.call('HINCRBY', KEYS[4], org, -1) <= 0 then redis.call('HDEL', KEYS[4], org) end
 return 1

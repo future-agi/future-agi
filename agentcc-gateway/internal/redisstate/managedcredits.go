@@ -13,6 +13,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 )
 
 // OutboxConsumerGroup is the drain's consumer group on every org's outbox
@@ -189,8 +190,9 @@ func (s *ManagedCreditStore) Void(ctx context.Context, org, holdID string, rec b
 }
 
 // finish runs the settle script for a spend or a void, then adds the org to
-// the outbox discovery set. That SADD is a hint, outside the org's slot and
-// not atomic with the script: a failure is logged, never returned.
+// the outbox discovery set and ends the call's mark. Both are outside the org's
+// slot and not atomic with the script, and neither has to succeed: a failure is
+// logged, never returned.
 func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec billing.Settlement, spend int64) (billing.SettleResult, error) {
 	if err := validOrg(org); err != nil {
 		return billing.SettleResult{}, err
@@ -233,10 +235,11 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 	}
 	res := billing.SettleResult{Account: acct}
 	switch status {
-	case "duplicate":
-		return res, nil
-	case "duplicate_late":
-		res.Late = true
+	case "duplicate", "duplicate_late":
+		res.Late = status == "duplicate_late"
+		if rec.Marked {
+			s.afterFinish(ctx, org, holdID, false, true)
+		}
 		return res, nil
 	case "ok_missing":
 		res.AccountMissing = true
@@ -247,12 +250,27 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 		res.PlatformLossMicros = asInt(reply[6])
 	}
 	res.Applied = true
-	if err := s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
-		return rdb.SAdd(ctx, s.outboxOrgsKey(), org).Err()
-	}); err != nil {
-		slog.Warn("managed credits: outbox discovery hint not written", "org_id", org, "error", err)
-	}
+	s.afterFinish(ctx, org, holdID, true, rec.Marked)
 	return res, nil
+}
+
+// afterFinish does in one round trip what follows the settle script (finish).
+func (s *ManagedCreditStore) afterFinish(ctx context.Context, org, holdID string, applied, marked bool) {
+	if err := s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
+		_, err := rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+			if applied {
+				p.SAdd(ctx, s.outboxOrgsKey(), org)
+			}
+			if marked {
+				p.Eval(ctx, endCallMark, s.markKeys(), finalCostCall(finalcost.Record{OrgID: org, HoldID: holdID}))
+			}
+			return nil
+		})
+		return err
+	}); err != nil {
+		slog.Warn("managed credits: outbox discovery hint not written, or the mark of the call not ended",
+			"org_id", org, "request_id", holdID, "error", err)
+	}
 }
 
 // Grant implements billing.Ledger: GRANT.
@@ -507,7 +525,11 @@ var settleScript = redis.NewScript(luaState + `
 if redis.call('EXISTS', KEYS[6]) == 1 then return redis.error_reply('ownership changed; retry owned settlement') end
 local settled = redis.call('GET', KEYS[4])
 if settled and string.find(settled, '^` + settledLate + `') then
-  if settled ~= ARGV[5] then return state('duplicate_late') end
+  if settled ~= ARGV[5] then
+    local mark = '` + settledLate + `:` + billing.MarkLateID + `'
+    if string.find(ARGV[5], mark, 1, true) == 1 and string.find(settled, mark, 1, true) ~= 1 then return state('duplicate') end
+    return state('duplicate_late')
+  end
   return state(redis.call('EXISTS', KEYS[1]) == 1 and 'ok' or 'ok_missing')
 end
 if settled then return state('duplicate') end

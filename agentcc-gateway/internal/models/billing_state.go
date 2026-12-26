@@ -90,6 +90,7 @@ type BillingState struct {
 	HoldMicros          int64
 	Reserved            bool
 	WaitsForCost        bool  // the call has ended and is settled later (billing/finalcost)
+	Mark                any   `json:"-"` // the credits plugin's, of a call that was sent
 	HoldUnconfirmed     bool  // the ledger may have taken a hold the gateway got no answer for
 	BesideUncovered     bool  // the last hold was refused only because another uncovered call of the org runs
 	InclusiveHoldMicros int64 // current attempt's bound, not the request sum
@@ -214,5 +215,6 @@ func (b BillingState) Clone() BillingState {
 	b.RunBudgetRemainingUSD = cloneFloat(b.RunBudgetRemainingUSD)
 	b.CreditsRemainingMicros = cloneInt64(b.CreditsRemainingMicros)
 	b.UnansweredMicros = cloneInt64(b.UnansweredMicros)
+	b.Mark = nil // the hold is not the clone's
 	return b
 }

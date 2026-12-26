@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -201,7 +202,7 @@ func (l *MemoryLedger) Settle(_ context.Context, org, holdID string, rec Settlem
 
 // Void implements Ledger.
 func (l *MemoryLedger) Void(_ context.Context, org, holdID string, rec Settlement) (SettleResult, error) {
-	return l.finish(org, holdID, rec.asVoid(), 0)
+	return l.finish(org, holdID, rec.AsVoid(), 0)
 }
 
 // finish is SETTLE and VOID: once per hold id, release the hold, add spend
@@ -219,7 +220,8 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 		if late != "" && late == rec.LateID {
 			return SettleResult{Applied: true, AccountMissing: !o.acct.Exists, Account: o.acct}, nil
 		}
-		return SettleResult{Account: o.acct, Late: late != ""}, nil
+		another := strings.HasPrefix(rec.LateID, MarkLateID) && !strings.HasPrefix(late, MarkLateID)
+		return SettleResult{Account: o.acct, Late: late != "" && !another}, nil
 	}
 	if rec.LateID != "" {
 		o.late[holdID] = rec.LateID

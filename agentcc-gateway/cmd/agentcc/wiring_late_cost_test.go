@@ -23,6 +23,7 @@ import (
 	keyscopeplugin "github.com/futureagi/agentcc-gateway/internal/plugins/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/server"
 )
 
@@ -31,7 +32,12 @@ import (
 func TestLateCostsAreWired(t *testing.T) {
 	cfg := config.DefaultConfig()
 	keys := auth.NewKeyStore(cfg.Auth)
-	d := &wiringDeps{cfg: cfg, handlers: &server.Handlers{}, registry: &providers.Registry{}, plugins: []pipeline.Plugin{
+	client, _, err := redisstate.NewResilientClient(redisstate.Config{Address: "127.0.0.1:1", PoolSize: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	d := &wiringDeps{cfg: cfg, redis: client, handlers: &server.Handlers{}, registry: &providers.Registry{}, plugins: []pipeline.Plugin{
 		creditsplugin.New(true, keys), keyscopeplugin.New(keys, ks.NewSpend(nil)),
 		budgetplugin.New(nil, nil, false, nil), agentbudget.New(agentbudget.Deps{}), spendguard.New(nil, nil),
 	}}
@@ -43,6 +49,9 @@ func TestLateCostsAreWired(t *testing.T) {
 	if late.Store == nil || !slices.Equal(late.Lookups, s.CostLookups) || len(late.Lookups) == 0 || late.MaxLookups != s.MaxLookups ||
 		late.Limits != (finalcost.Limits{Pending: s.MaxPending, PendingPerOrg: s.MaxPendingPerOrg}) {
 		t.Errorf("late costs %+v, want the settings %+v", late, s)
+	}
+	if late.Marks == nil || late.Connections != 12 {
+		t.Errorf("marks %v with %d connections, want those of the client, 12", late.Marks, late.Connections)
 	}
 	var names []string
 	for _, b := range late.Bookers {

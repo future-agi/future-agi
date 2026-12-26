@@ -12,7 +12,7 @@ func TestSettlementWorkspaceOptionalOnWireAndDurableJSON(t *testing.T) {
 		for _, kind := range []string{KindSpend, KindVoid} {
 			rec := Settlement{Kind: kind, RequestID: "req-workspace", OrgID: "org-one", WorkspaceID: workspace}
 			if kind == KindVoid {
-				rec = rec.asVoid()
+				rec = rec.AsVoid()
 			}
 			for _, dimensional := range []bool{false, true} {
 				if dimensional {
