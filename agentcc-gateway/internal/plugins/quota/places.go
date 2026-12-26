@@ -2,10 +2,13 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -25,15 +28,25 @@ import (
 //
 // The platform publishes the limit (pauseAtKey) and frees the places (placesKey).
 // An organization without a limit has no such key, and its requests take none.
+//
+// A request takes its place in the read of the pauses that every request does. All
+// other work on places is one step in the background for the whole gateway, so that
+// they cost no request a round trip or a connection more.
 
-// countTime is how long a place stays after its request has ended, for the log to
-// arrive and be counted. A place that nobody frees ends then: its log was lost, or
-// this gateway was killed.
-const countTime = 2 * time.Minute
-
-// placesRetryAfterSec tells a client when to try again while the last places are
-// taken by requests that are not counted yet.
-const placesRetryAfterSec = 10
+const (
+	// placeLife is how long a place stays when nobody renews it: its request has
+	// ended and its log is on the way or lost, or this gateway was killed.
+	placeLife = 2 * time.Minute
+	// placesRenewed is how often the places of running requests are renewed.
+	placesRenewed = 30 * time.Second
+	// placesRest is how long no place is taken after a Redis refused to keep one.
+	placesRest = time.Minute
+	// placesPerScript bounds how long one script holds up the Redis.
+	placesPerScript = 500
+	// placesRetryAfterSec tells a client when to try again while the last places
+	// are taken by requests that are not counted yet.
+	placesRetryAfterSec = 10
+)
 
 // pauseAtKey holds "<requests>|<version>", or "none|<version>" when the limit has
 // just been removed.
@@ -42,49 +55,80 @@ func pauseAtKey(orgID string) string { return fmt.Sprintf("pause_at:%s:gateway_r
 // placesKey is a sorted set: request id, and when its place ends (Unix ms).
 func placesKey(orgID string) string { return fmt.Sprintf("held:%s:gateway_requests", orgID) }
 
-// takePlaceScript answers 0 when the request may start, 1 when the limit is
-// reached by what is counted, 2 when it is reached only with the places taken.
+const (
+	placeTaken       = 1
+	limitUsedUp      = -1 // by what is counted
+	limitPlacesTaken = -2 // only with the places taken
+)
+
+// takePlaceScript answers one of the above, or 0 for a request that needs no place:
+// its organization has no limit, or is paused and refused anyway.
 //
-// KEYS: limit, places, requests counted this month. ARGV: request id, milliseconds
-// until the place ends.
+// KEYS: limit, places, requests counted this month, the two pauses. ARGV: request
+// id, life of the place in ms.
 var takePlaceScript = redis.NewScript(`
 local limit = tonumber(string.match(redis.call('GET', KEYS[1]) or '', '^(%d+)|'))
-if not limit then return 0 end
+if not limit or redis.call('EXISTS', KEYS[4], KEYS[5]) > 0 then return 0 end
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
 if not redis.call('ZSCORE', KEYS[2], ARGV[1]) then
   local counted = tonumber(redis.call('GET', KEYS[3])) or 0
-  if counted >= limit then return 1 end
-  if counted + redis.call('ZCARD', KEYS[2]) >= limit then return 2 end
+  if counted >= limit then return -1 end
+  if counted + redis.call('ZCARD', KEYS[2]) >= limit then return -2 end
 end
 redis.call('ZADD', KEYS[2], now + tonumber(ARGV[2]), ARGV[1])
-if redis.call('PTTL', KEYS[2]) < tonumber(ARGV[2]) then
-  redis.call('PEXPIRE', KEYS[2], ARGV[2])
-end
-return 0
+redis.call('PEXPIRE', KEYS[2], ARGV[2])
+return 1
 `)
 
-// endPlaceScript lets a place that is still taken end in ARGV[2] milliseconds, or
-// frees it when that is 0.
-var endPlaceScript = redis.NewScript(`
-if tonumber(ARGV[2]) == 0 then return redis.call('ZREM', KEYS[1], ARGV[1]) end
-if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end
+// renewPlacesScript renews those of the places that are still taken: one that the
+// platform has freed does not come back. KEYS: places. ARGV: life in ms, request ids.
+var renewPlacesScript = redis.NewScript(`
 local t = redis.call('TIME')
-local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-return redis.call('ZADD', KEYS[1], now + tonumber(ARGV[2]), ARGV[1])
+local ends = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000) + tonumber(ARGV[1])
+for i = 2, #ARGV do redis.call('ZADD', KEYS[1], 'XX', ends, ARGV[i]) end
+return redis.call('PEXPIRE', KEYS[1], ARGV[1])
 `)
+
+type place struct{ orgID, requestID string }
+
+// places are those of this gateway's running requests.
+type places struct {
+	rdb RedisClient
+	// longestCall is the longest a request may run. A place is not renewed after it.
+	longestCall time.Duration
+	timeout     time.Duration
+	restUntil   atomic.Int64 // Unix ns
+	loading     atomic.Bool
+
+	mu sync.Mutex
+	// renewUntil is the zero time for a request that has ended: its place is renewed
+	// once more, so that its log has placeLife to arrive.
+	renewUntil map[place]time.Time
+	freed      map[string][]string
+}
 
 // TakePlaces makes a request count against its organization's limit from its
-// start. longestCall is the longest a request may run. Call it before the first
-// request, and only where request logs are sent to the platform: without them
-// nothing is counted and no place is freed.
-func (p *Plugin) TakePlaces(longestCall time.Duration) { p.longestCall = longestCall }
+// start, until ctx ends. longestCall is the longest a request may run. Call it
+// before the first request, and only where request logs are sent to the platform:
+// without them nothing is counted and no place is freed.
+func (p *Plugin) TakePlaces(ctx context.Context, longestCall time.Duration) {
+	p.places = &places{
+		rdb: p.rdb, longestCall: longestCall, timeout: p.cmdTimeout(),
+		renewUntil: map[place]time.Time{}, freed: map[string][]string{},
+	}
+	p.places.load()
+	go p.places.keep(ctx)
+}
 
-// takesPlace reports whether rc can count against the limit that pauseAt holds.
-func (p *Plugin) takesPlace(rc *models.RequestContext, pauseAt string) bool {
-	return p.longestCall > 0 && pauseAt != "" && !strings.HasPrefix(pauseAt, "none") &&
-		rc.RequestID != "" && !neverCounts(rc)
+// ask adds the taking of a place to the read of a request, nil when rc takes none.
+func (p *places) ask(ctx context.Context, pipe redis.Pipeliner, rc *models.RequestContext, orgID, usageKey string, pauseKeys ...string) *redis.Cmd {
+	if p == nil || rc.RequestID == "" || neverCounts(rc) || time.Now().UnixNano() < p.restUntil.Load() {
+		return nil
+	}
+	keys := append([]string{pauseAtKey(orgID), placesKey(orgID), usageKey}, pauseKeys...)
+	return pipe.EvalSha(ctx, takePlaceScript.Hash(), keys, rc.RequestID, placeLife.Milliseconds())
 }
 
 // neverCounts reports whether rc comes with one of the platform's own keys: of its
@@ -96,27 +140,34 @@ func neverCounts(rc *models.RequestContext) bool {
 		rc.Metadata["key_auth_platform_byok"] == "true"
 }
 
-func (p *Plugin) takePlace(callCtx context.Context, rc *models.RequestContext, orgID, usageKey string) pipeline.PluginResult {
-	left := p.longestCall
-	if deadline, ok := callCtx.Deadline(); ok {
-		left = max(0, min(left, time.Until(deadline)))
+// taken reads the answer to ask. The pauses were read with it and there is none, so
+// a request that got no place is let in: the pause still stops its organization once
+// its requests are counted.
+func (p *places) taken(asked *redis.Cmd, rc *models.RequestContext, orgID string) pipeline.PluginResult {
+	if asked == nil {
+		return pipeline.ResultContinue()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), p.cmdTimeout())
-	defer cancel()
-	answer, err := takePlaceScript.Run(ctx, p.rdb,
-		[]string{pauseAtKey(orgID), placesKey(orgID), usageKey},
-		rc.RequestID, (left + countTime).Milliseconds(),
-	).Int()
-	if err != nil {
-		// The pauses were read a moment ago and there is none. The pause still
-		// stops this organization once its requests are counted.
-		slog.Warn("no place taken for a gateway request; its organization's limit holds once it is counted",
-			"error", err, "org_id", orgID)
+	answer, err := asked.Int()
+	switch {
+	case redis.HasErrorPrefix(err, "NOSCRIPT"): // the Redis was started anew
+		if p.loading.CompareAndSwap(false, true) {
+			go func() {
+				defer p.loading.Store(false)
+				p.load()
+			}()
+		}
+	case err != nil:
+		p.restWhenRefused(err)
 	}
 	switch answer {
-	case 1:
+	case placeTaken:
+		rc.Flags.PlaceTaken = true
+		p.mu.Lock()
+		p.renewUntil[place{orgID, rc.RequestID}] = time.Now().Add(p.longestCall)
+		p.mu.Unlock()
+	case limitUsedUp:
 		return pipeline.ResultError(limitReached())
-	case 2:
+	case limitPlacesTaken:
 		return pipeline.ResultError((&models.APIError{
 			Status: http.StatusTooManyRequests,
 			Type:   models.ErrTypeRateLimit,
@@ -126,32 +177,132 @@ func (p *Plugin) takePlace(callCtx context.Context, rc *models.RequestContext, o
 			RetryAfterSec: placesRetryAfterSec,
 		}).MarkLimitRefusal())
 	}
-	// Also after an error: the script may have run.
-	rc.Flags.PlaceTaken = true
 	return pipeline.ResultContinue()
 }
 
-// endPlace leaves the place of a finished request until its log is counted. It
-// never holds up the answer.
-func (p *Plugin) endPlace(callCtx context.Context, rc *models.RequestContext) {
-	if !rc.Flags.PlaceTaken {
+// end leaves the place of a finished request until its log is counted, or frees it.
+func (p *places) end(callCtx context.Context, rc *models.RequestContext) {
+	if p == nil || !rc.Flags.PlaceTaken {
 		return
 	}
-	rc.Flags.PlaceTaken = false
-	stays := countTime
 	if models.LogRowTaker(callCtx) != nil && len(rc.Errors) > 0 && models.NotDispatched(callCtx) {
 		// The caller can send this request again under a new id and drop the log
 		// of this try (logging.Plugin.ProcessResponse).
-		stays = 0
+		p.giveBack(rc)
+		return
 	}
-	key, id := placesKey(rc.Metadata[tenant.MetadataKeyOrgID]), rc.RequestID
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), p.cmdTimeout())
-		defer cancel()
-		if err := endPlaceScript.Run(ctx, p.rdb, []string{key}, id, stays.Milliseconds()).Err(); err != nil {
-			slog.Warn("the place of a finished gateway request stays until its time limit", "error", err, "request_id", id)
+	rc.Flags.PlaceTaken = false
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.renewUntil[place{rc.Metadata[tenant.MetadataKeyOrgID], rc.RequestID}] = time.Time{}
+}
+
+// giveBack frees the place of a request that will not count.
+func (p *places) giveBack(rc *models.RequestContext) {
+	if p == nil || !rc.Flags.PlaceTaken {
+		return
+	}
+	rc.Flags.PlaceTaken = false
+	pl := place{rc.Metadata[tenant.MetadataKeyOrgID], rc.RequestID}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.renewUntil, pl)
+	p.freed[pl.orgID] = append(p.freed[pl.orgID], pl.requestID)
+}
+
+// keep renews and frees places until ctx ends.
+func (p *places) keep(ctx context.Context) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for renewed := time.Now(); ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
 		}
-	}()
+		p.sendFreed()
+		if time.Since(renewed) >= placesRenewed {
+			renewed = time.Now()
+			p.renew()
+		}
+	}
+}
+
+func (p *places) renew() {
+	now := time.Now()
+	running := map[string][]string{}
+	p.mu.Lock()
+	for pl, until := range p.renewUntil {
+		if until.IsZero() || until.After(now) {
+			running[pl.orgID] = append(running[pl.orgID], pl.requestID)
+		}
+		if !until.After(now) {
+			delete(p.renewUntil, pl)
+		}
+	}
+	p.mu.Unlock()
+	p.send(running, func(ctx context.Context, pipe redis.Pipeliner, key string, ids []any) {
+		pipe.EvalSha(ctx, renewPlacesScript.Hash(), []string{key}, append([]any{placeLife.Milliseconds()}, ids...)...)
+	})
+}
+
+func (p *places) sendFreed() {
+	p.mu.Lock()
+	freed := p.freed
+	p.freed = map[string][]string{}
+	p.mu.Unlock()
+	p.send(freed, func(ctx context.Context, pipe redis.Pipeliner, key string, ids []any) { pipe.ZRem(ctx, key, ids...) })
+}
+
+// send runs one step for the places of each organization, all in one round trip. A
+// step that fails is not repeated: the places end by themselves.
+func (p *places) send(byOrg map[string][]string, step func(context.Context, redis.Pipeliner, string, []any)) {
+	if len(byOrg) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
+	defer cancel()
+	pipe := p.rdb.Pipeline()
+	for orgID, ids := range byOrg {
+		for some := range slices.Chunk(ids, placesPerScript) {
+			args := make([]any, len(some))
+			for i, id := range some {
+				args[i] = id
+			}
+			step(ctx, pipe, placesKey(orgID), args)
+		}
+	}
+	_, err := pipe.Exec(ctx)
+	if redis.HasErrorPrefix(err, "NOSCRIPT") {
+		p.load()
+	} else if err != nil {
+		slog.Warn("places of gateway requests are not renewed or freed; they end by themselves", "error", err)
+	}
+}
+
+func (p *places) load() {
+	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
+	defer cancel()
+	for _, script := range []*redis.Script{takePlaceScript, renewPlacesScript} {
+		if err := script.Load(ctx, p.rdb).Err(); err != nil {
+			p.restWhenRefused(err)
+			return
+		}
+	}
+}
+
+// restWhenRefused takes no places for a while when the Redis refused to keep one: it
+// may only be read, or is a cluster. One line says so, not one for each request.
+func (p *places) restWhenRefused(err error) {
+	var refused redis.Error
+	if !errors.As(err, &refused) {
+		return // it did not answer; the next request asks again
+	}
+	now := time.Now()
+	if until := p.restUntil.Load(); now.UnixNano() >= until && p.restUntil.CompareAndSwap(until, now.Add(placesRest).UnixNano()) {
+		slog.Warn("no places are kept for gateway requests for a while; a limit holds once they are counted",
+			"error", err, "for", placesRest.String())
+	}
 }
 
 func limitReached() *models.APIError {

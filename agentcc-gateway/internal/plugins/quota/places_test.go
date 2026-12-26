@@ -1,9 +1,11 @@
 package quota
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand"
 	"net/http"
 	"os"
@@ -102,8 +104,14 @@ func (pl *platform) placeEndsIn(id string) time.Duration {
 }
 
 func (pl *platform) gateway(longestCall time.Duration) *Plugin {
-	p := New(pl.rdb, true)
-	p.TakePlaces(longestCall)
+	return pl.gatewayOn(pl.rdb, longestCall)
+}
+
+func (pl *platform) gatewayOn(rdb *redis.Client, longestCall time.Duration) *Plugin {
+	ctx, kill := context.WithCancel(context.Background())
+	pl.t.Cleanup(kill)
+	p := New(rdb, true)
+	p.TakePlaces(ctx, longestCall)
 	return p
 }
 
@@ -217,38 +225,69 @@ func TestPlaces_OneRequestTakesOnePlace(t *testing.T) {
 }
 
 func TestPlaces_APlaceEndsByItself(t *testing.T) {
-	within := func(got, want time.Duration) bool { return got > want-5*time.Second && got <= want }
+	whole := func(got time.Duration) bool { return got > placeLife-5*time.Second && got <= placeLife }
+	// As if some of its life had passed.
+	aged := func(pl *platform, id string) {
+		pl.do(func(pipe redis.Pipeliner) {
+			end := time.Now().Add(20 * time.Second).UnixMilli()
+			pipe.ZAdd(context.Background(), placesKey(pl.org), redis.Z{Member: id, Score: float64(end)})
+		})
+	}
 
-	t.Run("after the longest call when the gateway is killed", func(t *testing.T) {
+	t.Run("two minutes after its gateway was killed", func(t *testing.T) {
 		pl := newPlatform(t)
 		pl.publish(9)
-		pl.mustStart(pl.gateway(10*time.Minute), "r")
-		if got := pl.placeEndsIn("r"); !within(got, 10*time.Minute+countTime) {
+		pl.mustStart(pl.gateway(time.Hour), "r")
+		if got := pl.placeEndsIn("r"); !whole(got) {
 			t.Fatalf("the place ends in %s", got)
 		}
-		if ttl := pl.rdb.PTTL(context.Background(), placesKey(pl.org)).Val(); !within(ttl, 10*time.Minute+countTime) {
+		if ttl := pl.rdb.PTTL(context.Background(), placesKey(pl.org)).Val(); !whole(ttl) {
 			t.Fatalf("the key of the places ends in %s", ttl)
 		}
 	})
 
-	t.Run("after the call's own time limit", func(t *testing.T) {
-		pl := newPlatform(t)
-		pl.publish(9)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		pl.gateway(10*time.Minute).ProcessRequest(ctx, pl.request("r"))
-		if got := pl.placeEndsIn("r"); !within(got, time.Minute+countTime) {
-			t.Fatalf("the place ends in %s", got)
-		}
-	})
-
-	t.Run("soon after the call when its log never comes", func(t *testing.T) {
+	t.Run("not while its request runs", func(t *testing.T) {
 		pl := newPlatform(t)
 		pl.publish(9)
 		p := pl.gateway(time.Hour)
-		rc := pl.mustStart(p, "r")
-		p.ProcessResponse(context.Background(), rc)
-		eventually(t, "the place ends after countTime", func() bool { return within(pl.placeEndsIn("r"), countTime) })
+		pl.mustStart(p, "r")
+		for range 3 {
+			aged(pl, "r")
+			p.places.renew()
+			if got := pl.placeEndsIn("r"); !whole(got) {
+				t.Fatalf("the place of a running request ends in %s", got)
+			}
+		}
+	})
+
+	t.Run("after its request when the log never comes", func(t *testing.T) {
+		pl := newPlatform(t)
+		pl.publish(9)
+		p := pl.gateway(time.Hour)
+		p.ProcessResponse(context.Background(), pl.mustStart(p, "r"))
+		aged(pl, "r")
+		p.places.renew() // once more, for the log to arrive
+		if got := pl.placeEndsIn("r"); !whole(got) {
+			t.Fatalf("the place ends in %s", got)
+		}
+		aged(pl, "r")
+		p.places.renew()
+		if got := pl.placeEndsIn("r"); got > 20*time.Second {
+			t.Fatalf("the place of a finished request is renewed again: it ends in %s", got)
+		}
+	})
+
+	t.Run("after the longest call when nobody said that it ended", func(t *testing.T) {
+		pl := newPlatform(t)
+		pl.publish(9)
+		p := pl.gateway(time.Millisecond)
+		pl.mustStart(p, "r")
+		time.Sleep(5 * time.Millisecond)
+		aged(pl, "r")
+		p.places.renew()
+		if got := pl.placeEndsIn("r"); got > 20*time.Second || len(p.places.renewUntil) != 0 {
+			t.Fatalf("the place ends in %s, %d are kept", got, len(p.places.renewUntil))
+		}
 	})
 
 	t.Run("and then another request gets it", func(t *testing.T) {
@@ -264,10 +303,9 @@ func TestPlaces_APlaceEndsByItself(t *testing.T) {
 		pl := newPlatform(t)
 		pl.publish(9)
 		p := pl.gateway(time.Minute)
-		rc := pl.mustStart(p, "r")
+		pl.mustStart(p, "r")
 		pl.count("r")
-		p.ProcessResponse(context.Background(), rc)
-		time.Sleep(50 * time.Millisecond)
+		p.places.renew()
 		if pl.places() != 0 {
 			t.Fatal("a counted request has a place again")
 		}
@@ -302,7 +340,7 @@ func TestPlaces_RequestsThatNeverCountTakeNone(t *testing.T) {
 		"a key that the platform pays for": func(rc *models.RequestContext, _ *Plugin) {
 			rc.Metadata[models.MetadataKeyBilling] = models.BillingPlatformFunded
 		},
-		"a gateway that sends no logs":           func(_ *models.RequestContext, p *Plugin) { p.TakePlaces(0) },
+		"a gateway that sends no logs":           func(_ *models.RequestContext, p *Plugin) { p.places = nil },
 		"another organization that has no limit": func(rc *models.RequestContext, _ *Plugin) { rc.Metadata[tenant.MetadataKeyOrgID] = pl.org + "-other" },
 	} {
 		p := pl.gateway(time.Minute)
@@ -354,67 +392,174 @@ func TestPlaces_WorkOfThePlatformIsNotHeldUpByTheLimit(t *testing.T) {
 	}
 }
 
-// countingHook counts what is sent to Redis, and fails scripts.
-type countingHook struct {
-	fakeRedisHook
-	pipelines, commands *atomic.Int64
+func TestPlaces_ARequestThatTheFreeAllowanceRefusesLeavesNoPlace(t *testing.T) {
+	pl := newPlatform(t)
+	pl.publish(9)
+	quota := "quota:" + pl.org + ":gateway_requests"
+	pl.do(func(pipe redis.Pipeliner) { pipe.Set(context.Background(), quota, "0", time.Minute) })
+	p := pl.gateway(time.Minute)
+
+	if res := p.ProcessRequest(context.Background(), pl.request("r")); res.Error == nil || res.Error.Code != "quota_exceeded" {
+		t.Fatalf("refusal = %+v, want quota_exceeded", res.Error)
+	}
+
+	eventually(t, "the place is free", func() bool { return pl.places() == 0 })
 }
 
-func (h countingHook) ProcessHook(redis.ProcessHook) redis.ProcessHook {
-	return func(_ context.Context, cmd redis.Cmder) error {
-		h.commands.Add(1)
-		h.answer(cmd)
-		return cmd.Err()
+// watched counts what is sent to a real Redis, and can put an error in place of the
+// answer to a script.
+type watched struct {
+	roundTrips, scripts atomic.Int64
+	refusal             atomic.Pointer[string]
+}
+
+type replyError string
+
+func (e replyError) Error() string { return string(e) }
+func (replyError) RedisError()     {}
+
+func (w *watched) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (w *watched) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		w.roundTrips.Add(1)
+		return next(ctx, cmd)
 	}
 }
 
-func (h countingHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
-	inner := h.fakeRedisHook.ProcessPipelineHook(next)
+func (w *watched) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
 	return func(ctx context.Context, cmds []redis.Cmder) error {
-		h.pipelines.Add(1)
-		return inner(ctx, cmds)
+		w.roundTrips.Add(1)
+		err := next(ctx, cmds)
+		for _, cmd := range cmds {
+			if cmd.Name() != "evalsha" {
+				continue
+			}
+			w.scripts.Add(1)
+			if refusal := w.refusal.Load(); refusal != nil {
+				cmd.SetErr(replyError(*refusal))
+			}
+		}
+		return err
 	}
 }
 
-func TestPlaces_OrganizationWithoutALimitCostsNoRoundTripMore(t *testing.T) {
-	for name, store := range map[string]fakeRedisHook{
-		"never had one": {},
-		"has just removed it": {
-			pauseAtKey("org-1"): "none|1766730000000000",
-		},
-		"has a free allowance": {
-			"quota:org-1:gateway_requests":          "100",
-			"usage:org-1:gateway_requests:lifetime": "7",
-		},
+func (pl *platform) watchedGateway() (*Plugin, *watched) {
+	w := &watched{}
+	rdb := redis.NewClient(&redis.Options{Addr: pl.rdb.Options().Addr})
+	pl.t.Cleanup(func() { _ = rdb.Close() })
+	p := pl.gatewayOn(rdb, time.Minute)
+	rdb.AddHook(w)
+	return p, w
+}
+
+func TestPlaces_ARequestCostsOneRoundTripAsBefore(t *testing.T) {
+	for name, limit := range map[string]any{"no limit": nil, "a limit just removed": "none", "a limit far away": 5000000} {
+		pl := newPlatform(t)
+		if limit != nil {
+			pl.publish(limit)
+		}
+		p, w := pl.watchedGateway()
+		for i := range 50 {
+			rc := pl.mustStart(p, fmt.Sprintf("r%d", i))
+			p.ProcessResponse(context.Background(), rc)
+		}
+		if got := w.roundTrips.Load(); got != 50 {
+			t.Errorf("%s: %d round trips for 50 requests", name, got)
+		}
+		p.places.renew()
+		if got := w.roundTrips.Load(); got > 51 {
+			t.Errorf("%s: %d round trips to renew the places of all", name, got-50)
+		}
+	}
+}
+
+func TestPlaces_NothingIsLoggedWhileAllIsWell(t *testing.T) {
+	var logged bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	pl := newPlatform(t)
+	pl.publish(1000)
+	p := pl.gateway(time.Minute)
+	for i := range placesPerScript + 5 {
+		rc := pl.mustStart(p, fmt.Sprintf("r%d", i))
+		switch i % 3 {
+		case 0:
+			p.ProcessResponse(context.Background(), rc)
+		case 1:
+			p.places.giveBack(rc)
+		}
+	}
+
+	p.places.renew()
+	p.places.sendFreed()
+	p.places.renew()
+
+	if logged.Len() > 0 {
+		t.Fatalf("logged: %s", logged.String())
+	}
+}
+
+func TestPlaces_ARedisThatKeepsNoneIsLeftAloneForAWhile(t *testing.T) {
+	for _, refusal := range []string{
+		"NOPERM this user has no permissions to run the 'evalsha' command",
+		"READONLY You can't write against a read only replica.",
+		"CROSSSLOT Keys in request don't hash to the same slot",
 	} {
-		hook := countingHook{fakeRedisHook: store, pipelines: new(atomic.Int64), commands: new(atomic.Int64)}
-		rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
-		rdb.AddHook(hook)
-		p := New(rdb, true)
-		p.TakePlaces(time.Minute)
-		rc := &models.RequestContext{RequestID: "r", Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}}
-
-		if err := p.ProcessRequest(context.Background(), rc).Error; err != nil {
-			t.Errorf("%s: refused: %s", name, err.Message)
+		pl := newPlatform(t)
+		pl.publish(1000)
+		p, w := pl.watchedGateway()
+		w.refusal.Store(&refusal)
+		for i := range 20 {
+			rc := pl.mustStart(p, fmt.Sprintf("r%d", i)) // as before there were places
+			if rc.Flags.PlaceTaken {
+				t.Fatalf("%s: a place counts as taken", refusal)
+			}
 		}
-		p.ProcessResponse(context.Background(), rc)
-		time.Sleep(20 * time.Millisecond)
-
-		if hook.pipelines.Load() != 1 || hook.commands.Load() != 0 {
-			t.Errorf("%s: %d pipelines and %d single commands, want one pipeline", name, hook.pipelines.Load(), hook.commands.Load())
+		if got := w.scripts.Load(); got != 1 {
+			t.Errorf("%s: asked for %d places in the same minute, want 1", refusal, got)
 		}
-		_ = rdb.Close()
+		w.refusal.Store(nil)
+		p.places.restUntil.Store(0) // the minute is over
+		if rc := pl.mustStart(p, "later"); !rc.Flags.PlaceTaken {
+			t.Errorf("%s: no place is taken after the minute", refusal)
+		}
 	}
 }
 
-func TestPlaces_WithoutAPlaceTheRequestIsLetInAsBefore(t *testing.T) {
-	store := fakeRedisHook{pauseAtKey("org-1"): "1|1766730000000000"} // answers GET, refuses scripts
-	p := New(newFakeRedis(t, store), true)
-	p.TakePlaces(time.Minute)
-	rc := &models.RequestContext{RequestID: "r", Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}}
+func TestPlaces_ARedisThatWasStartedAnewGetsTheScriptsAgain(t *testing.T) {
+	pl := newPlatform(t)
+	pl.publish(1000)
+	p := pl.gateway(time.Minute)
+	if err := pl.rdb.ScriptFlush(context.Background()).Err(); err != nil {
+		t.Fatal(err)
+	}
 
-	if err := p.ProcessRequest(context.Background(), rc).Error; err != nil {
-		t.Fatalf("refused, though its organization is not paused: %s", err.Message)
+	n := 0
+	eventually(t, "requests take places again", func() bool {
+		n++
+		return pl.mustStart(p, fmt.Sprintf("r%d", n)).Flags.PlaceTaken
+	})
+}
+
+// The refusals of a pause and of a Redis that does not answer must not depend on the
+// place that is asked for in the same step.
+func TestPlaces_WhatGoesWrongWithAPlaceHidesNoPause(t *testing.T) {
+	pl := newPlatform(t)
+	pl.publish(1000)
+	pause := "pause:" + pl.org + ":gateway_requests"
+	pl.do(func(pipe redis.Pipeliner) { pipe.Set(context.Background(), pause, "1", time.Minute) })
+	p, w := pl.watchedGateway()
+	refusal := "NOPERM no"
+	w.refusal.Store(&refusal)
+
+	wantRefused(t, p.ProcessRequest(context.Background(), pl.request("r")), 0)
+	w.refusal.Store(nil)
+	p.places.restUntil.Store(0)
+	wantRefused(t, p.ProcessRequest(context.Background(), pl.request("r")), 0)
+	if pl.places() != 0 {
+		t.Fatal("a paused organization's request took a place")
 	}
 }
 

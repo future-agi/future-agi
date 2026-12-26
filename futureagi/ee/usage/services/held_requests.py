@@ -14,16 +14,18 @@ An organization without such a limit has no places.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Iterable
 
+import redis
 import structlog
-from redis.exceptions import RedisError
-
-from ee.usage.services import emitter
+from django.conf import settings
 
 logger = structlog.get_logger(__name__)
 
 SCOPE = "gateway_requests"
+# The logs wait for this, and the count of their requests comes after it.
+TIMEOUT_SECONDS = 1
 # The property of a usage event that names the requests whose places it ends.
 EVENT_PROPERTY = "held_requests"
 
@@ -38,19 +40,27 @@ def places_key(org_id: str) -> str:
     return f"held:{org_id}:{SCOPE}"
 
 
+@functools.cache
+def _redis() -> redis.Redis:
+    return redis.Redis.from_url(
+        settings.REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=TIMEOUT_SECONDS,
+        socket_timeout=TIMEOUT_SECONDS,
+    )
+
+
 def settle(org_id: str, *, logged: Iterable[str], counted: Iterable[str]) -> list[str]:
     """Free the places of the logged requests that do not count.
 
     Returns those of the counted ones that hold a place, for ``EVENT_PROPERTY``.
+    Never raises: the requests are counted whatever becomes of their places.
     """
-    ids = [request_id for request_id in dict.fromkeys(logged) if request_id]
-    if not ids:
-        return []
-    key = places_key(org_id)
     try:
-        # The client that gives up on a silent Redis: the logs must not wait for this.
-        client = emitter._get_stream_redis()
-        if not client.exists(key):
+        ids = [request_id for request_id in dict.fromkeys(logged) if request_id]
+        key = places_key(org_id)
+        client = _redis()
+        if not ids or not client.exists(key):
             return []
         with client.pipeline(transaction=False) as pipe:
             for request_id in ids:
@@ -60,8 +70,7 @@ def settle(org_id: str, *, logged: Iterable[str], counted: Iterable[str]) -> lis
         used = held.intersection(counted)
         if held - used:
             client.zrem(key, *(held - used))
-    except (RedisError, OSError):
-        # The places end by themselves, and the requests are counted all the same.
+        return [request_id for request_id in ids if request_id in used]
+    except Exception:  # noqa: BLE001 - the places end by themselves
         logger.warning("held_requests_not_settled", org_id=org_id, exc_info=True)
         return []
-    return [request_id for request_id in ids if request_id in used]

@@ -146,11 +146,27 @@ def test_only_requests_that_hold_a_place_are_named(org, take_in):
 
 
 @pytest.mark.django_db
-def test_requests_are_counted_when_the_places_cannot_be_read(org, take_in):
-    away = redis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=1)
+@pytest.mark.parametrize(
+    "client",
+    [redis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=1), object()],
+    ids=["Redis is away", "an error that nobody thought of"],
+)
+def test_requests_are_counted_whatever_becomes_of_their_places(org, take_in, client):
+    _hold(org, "first")
 
-    with patch.object(emitter, "_get_stream_redis", return_value=away):
+    with patch.object(held_requests, "_redis", return_value=client):
         [event] = take_in(_entry(org, "first"), _entry(org, "second"))
 
     assert event.amount == 2
     assert "held_requests" not in event.properties
+
+
+@pytest.mark.django_db
+def test_a_request_id_that_is_no_text_costs_no_count(org, take_in, request):
+    if "logs stored" in request.node.name:
+        pytest.skip("the database does not store such an id")
+    _hold(org, "first")
+
+    [event] = take_in(_entry(org, "first"), _entry(org, "\ud800"), _entry(org, "third"))
+
+    assert event.amount == 3

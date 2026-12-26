@@ -2,6 +2,7 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -31,8 +32,7 @@ type Plugin struct {
 	rdb     RedisClient
 	enabled bool
 	timeout time.Duration
-	// longestCall is set by TakePlaces; at 0 no request takes a place.
-	longestCall time.Duration
+	places  *places // set by TakePlaces; nil when requests take none
 }
 
 func New(rdb RedisClient, enabled bool) *Plugin {
@@ -83,18 +83,20 @@ func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
 	return credits.Val() != "" || total.Val() != "", nil
 }
 
-// readPauses runs pipe and fails when one of the pauses in it was not read.
-// Exec returns the first error only, which is redis.Nil for a missing key, and
-// hides a connection that broke after it.
+// readPauses runs pipe and fails when one of the pauses in it was not read, and
+// whenever the connection broke. Exec returns the first error only: redis.Nil for a
+// missing key, or what the Redis answered to another command, such as a place that it
+// may not keep. Neither says that a pause was read.
 func readPauses(ctx context.Context, pipe redis.Pipeliner, pauses ...*redis.StringCmd) error {
 	_, err := pipe.Exec(ctx)
+	var answered redis.Error
+	if errors.As(err, &answered) {
+		err = nil
+	}
 	for _, pause := range pauses {
-		if err == nil || err == redis.Nil {
+		if err == nil && pause.Err() != redis.Nil {
 			err = pause.Err()
 		}
-	}
-	if err == redis.Nil {
-		return nil
 	}
 	return err
 }
@@ -108,7 +110,7 @@ func readPauses(ctx context.Context, pipe redis.Pipeliner, pauses ...*redis.Stri
 // blocked by a check gets this 429, which says why the org is refused.
 func (p *Plugin) Priority() int { return 33 }
 
-func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled || p.rdb == nil {
 		return pipeline.ResultContinue()
 	}
@@ -135,7 +137,8 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 	lifetimeCmd := pipe.Get(ctx, lifetimeKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
-	pauseAtCmd := pipe.Get(ctx, pauseAtKey(orgID))
+	// The last one: what goes wrong with it does not hide a pause.
+	placeCmd := p.places.ask(ctx, pipe, rc, orgID, usageKey, pauseKey, totalSpendPauseKey)
 	if err := readPauses(ctx, pipe, pauseCmd, totalSpendPauseCmd); err != nil {
 		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
 		return pipeline.ResultError(&models.APIError{
@@ -162,6 +165,7 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 	// No published limit means no limit. The billing service publishes one with
 	// every usage it counts and lets it expire while an organization is idle, so
 	// a guess here refused paying organizations on their first calls after that.
+	placed := p.places.taken(placeCmd, rc, orgID)
 	if limit, published := readNumber(quotaCmd); published && limit >= 0 {
 		// Prefer the lifetime counter over the monthly key when EE has written it,
 		// so a Developer org's allowance does not reset at the month boundary.
@@ -171,6 +175,7 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 		}
 
 		if current >= limit {
+			p.places.giveBack(rc)
 			return pipeline.ResultError((&models.APIError{
 				Status:  http.StatusTooManyRequests,
 				Type:    models.ErrTypeRateLimit,
@@ -180,10 +185,7 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 		}
 	}
 
-	if p.takesPlace(rc, pauseAtCmd.Val()) {
-		return p.takePlace(callCtx, rc, orgID, usageKey)
-	}
-	return pipeline.ResultContinue()
+	return placed
 }
 
 // readNumber is the whole number a key holds, false when it holds none.
@@ -196,6 +198,6 @@ func readNumber(cmd *redis.StringCmd) (int64, bool) {
 }
 
 func (p *Plugin) ProcessResponse(callCtx context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	p.endPlace(callCtx, rc)
+	p.places.end(callCtx, rc)
 	return pipeline.ResultContinue()
 }
