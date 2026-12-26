@@ -3,7 +3,10 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -52,61 +55,129 @@ const maxWaitingBodies = 128
 // Health probes, /-/ control-plane routes, and requests matched by any exempt
 // predicate are never counted and never shed.
 func MaxInFlightBodyBytes(totalLimit, perOrgLimit, orgMax int64, maxInFlight int, readTimeout time.Duration, exempt ...func(*http.Request) bool) func(http.Handler) http.Handler {
+	return NewBodyBudget(totalLimit, perOrgLimit, orgMax, maxInFlight).Limit(readTimeout, exempt...)
+}
+
+// BodyBudget is the budget of MaxInFlightBodyBytes, for the gateways that also count
+// what outlives its request in it; see RoomForBatch. A nil one counts nothing.
+type BodyBudget struct {
+	tracker *bodyBudgetTracker
+	small   int64
+}
+
+// NewBodyBudget returns the budget that MaxInFlightBodyBytes describes.
+func NewBodyBudget(totalLimit, perOrgLimit, orgMax int64, maxInFlight int) *BodyBudget {
 	if totalLimit <= 0 && perOrgLimit <= 0 {
-		return func(next http.Handler) http.Handler { return next }
+		return nil
 	}
 	tracker := &bodyBudgetTracker{
-		totalLimit:  totalLimit,
-		perOrgLimit: perOrgLimit,
-		orgMax:      orgMax,
-		byOrg:       make(map[string]int64),
-		places:      int(max(min(max(totalLimit, perOrgLimit)>>20, maxWaitingBodies), 1)),
+		totalLimit:   totalLimit,
+		perOrgLimit:  perOrgLimit,
+		orgMax:       orgMax,
+		byOrg:        make(map[string]int64),
+		batchesByOrg: make(map[string]int64),
+		places:       int(max(min(max(totalLimit, perOrgLimit)>>20, maxWaitingBodies), 1)),
 	}
 	if maxInFlight > 0 {
 		tracker.places = max(min(tracker.places, maxInFlight/4), 1)
 	}
-	small := max(totalLimit, perOrgLimit) / 2048
+	return &BodyBudget{tracker: tracker, small: max(totalLimit, perOrgLimit) / 2048}
+}
+
+// Limit is the middleware of MaxInFlightBodyBytes on this budget.
+func (b *BodyBudget) Limit(readTimeout time.Duration, exempt ...func(*http.Request) bool) func(http.Handler) http.Handler {
+	if b == nil {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	tracker, small := b.tracker, b.small
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if inFlightUncounted(r, exempt) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			var org bodyTenant
-			org.key, _, org.backend = inFlightTenant(r)
-			id, _ := KeyIdentity(r.Context())
-			org.hasKey = id.OrgID != "" || id.KeyID != ""
-			if r.ContentLength > small {
+			if r.Method == http.MethodPost && r.URL.Path == batchRoute && b.RefusedBatch(w, r) {
+				return
+			}
+			org := bodyTenantOf(r)
+			room := &bodyRoom{tracker: tracker, org: org, small: small, ofBatch: r.Context().Value(roomOfBatchKey{}) != nil}
+			defer func() { tracker.release(org, room.charged.Load()) }()
+			if r.ContentLength > small && !room.ofBatch {
 				charge := tracker.charge(r.ContentLength, 0)
 				waited, ok := tracker.add(r.Context(), org, charge, 0)
 				if !ok {
 					writeInFlightBodyExceeded(w, r)
 					return
 				}
-				defer tracker.release(org, charge)
+				room.charged.Store(charge)
 				if waited && readTimeout > 0 {
 					// A batch item has no connection, so no deadline to set.
 					_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(readTimeout))
 				}
-				next.ServeHTTP(w, r)
-				return
+			} else if r.ContentLength < 0 && r.Body != nil {
+				r.Body = &inFlightBodyReader{bodyRoom: room, rc: r.Body, ctx: r.Context()}
 			}
-			if r.ContentLength < 0 && r.Body != nil {
-				reader := &inFlightBodyReader{
-					rc:      r.Body,
-					ctx:     r.Context(),
-					tracker: tracker,
-					org:     org,
-					small:   small,
-				}
-				r.Body = reader
-				defer func() {
-					tracker.release(org, reader.charged.Load())
-				}()
-			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), bodyRoomKey{}, room)))
 		})
 	}
+}
+
+// bodyRoom is what one request holds of the budget, until it ends.
+type bodyRoom struct {
+	tracker *bodyBudgetTracker
+	org     bodyTenant
+	small   int64 // a body up to this size is not counted
+	ofBatch bool  // an item of a batch that holds its room, see BatchRoom
+	charged atomic.Int64
+}
+
+type bodyRoomKey struct{}
+
+// RoomForEntries gets the room that the list entries of body need, which r carried
+// and which is in memory: a list of many short entries is a multiple of its text once
+// it is decoded. lists is the route of the API whose lists they are. The entries use
+// the plannedPerByte that the bytes of the body count for first, so a body of normal
+// texts needs no more. The room is part of what r holds, and waits as a body does.
+// When it reports false, the request has its answer.
+func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks func() CallerChecks, body []byte) bool {
+	room, _ := r.Context().Value(bodyRoomKey{}).(*bodyRoom)
+	if room == nil {
+		return true
+	}
+	held := room.charged.Load()
+	count := countEntries(entryLists[lists], body)
+	if memory, _, _, _ := count.memory(RewritingChecks); memory/plannedPerByte-held <= room.small {
+		return true
+	}
+	memory, most, entries, each := count.memory(checks())
+	more := memory/plannedPerByte - held
+	if more <= room.small {
+		return true
+	}
+	if limit := room.tracker.mostOfOneRequest(); held+more > limit {
+		slog.WarnContext(r.Context(), "request body has too many list entries", "list", most.name, "entries", entries, "body_bytes", len(body), "expected_memory_bytes", memory, "limit_bytes", limit*plannedPerByte)
+		message := "The request body has too many list entries"
+		if lists == batchRoute {
+			message = tooManyEntriesOfBatch
+		} else if each > 0 {
+			message = fmt.Sprintf("%s: %d in %q, and at most %d are possible", message, entries, most.name, limit*plannedPerByte/each)
+		}
+		writeGateError(w, r, errTooManyEntries(message))
+		return false
+	}
+	if room.ofBatch {
+		return true
+	}
+	if _, ok := room.tracker.add(r.Context(), room.org, more, held); !ok {
+		writeInFlightBodyExceeded(w, r)
+		return false
+	}
+	room.charged.Add(more)
+	return true
+}
+
+func errTooManyEntries(message string) *models.APIError {
+	return &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest, Code: "too_many_entries", Message: message}
 }
 
 // bodyWait is the context value of a request whose body does not wait as others do.
@@ -171,6 +242,10 @@ type bodyBudgetTracker struct {
 	orgMax      int64
 	places      int            // how many bodies may wait
 	waiting     []*waitingBody // the oldest first
+
+	// What open batches hold, which is a part of total and of byOrg too.
+	batches      int64
+	batchesByOrg map[string]int64
 }
 
 // bodyTenant is whom a body counts for, as inFlightTenant names it.
@@ -179,11 +254,27 @@ type bodyTenant struct {
 	backend, hasKey bool // the platform's own key, any gateway key
 }
 
+func bodyTenantOf(r *http.Request) (org bodyTenant) {
+	org.key, _, org.backend = inFlightTenant(r)
+	id, _ := KeyIdentity(r.Context())
+	org.hasKey = id.OrgID != "" || id.KeyID != ""
+	return org
+}
+
 type waitingBody struct {
 	org     bodyTenant
 	n       int64
+	own     int64         // what its request holds already
 	patient bool          // see BodyWaitsForRoom
 	fits    chan struct{} // closed when release has charged it
+}
+
+// mostOfOneRequest is the most that a request can hold when no other is in progress.
+func (b *bodyBudgetTracker) mostOfOneRequest() int64 {
+	if b.totalLimit <= 0 {
+		return math.MaxInt64
+	}
+	return b.totalLimit + b.totalLimit/4
 }
 
 // charge is what n more bytes of a request that already holds own count as.
@@ -198,29 +289,29 @@ func (b *bodyBudgetTracker) charge(n, own int64) int64 {
 
 // add charges n bytes to org for a request that already holds own, and reports
 // whether it waited and whether they fit. It waits up to bodyBudgetWait for other
-// bodies to finish, unless part of it is in memory already: two half-read bodies
-// would wait for each other. A waiting body holds a MaxInFlight slot and, over
+// bodies to finish. A waiting body holds a MaxInFlight slot and, over
 // HTTP/1, up to 128 KiB in its socket, so only one for each MiB of the limit may
 // wait: an eighth of the limit at most. One org gets half of these places, so that
 // others can wait too.
 func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int64) (waited, ok bool) {
+	patient := ctx.Value(bodyWaitKey{}) == bodyWaitsUntilDeadline
+	w := &waitingBody{org: org, n: n, own: own, patient: patient, fits: make(chan struct{})}
 	b.mu.Lock()
-	if b.tryAdd(org, n, own) {
+	if b.tryAdd(w) {
 		b.mu.Unlock()
 		return false, true
 	}
-	if own > 0 || ctx.Value(bodyWaitKey{}) == bodyNeverWaits {
+	if ctx.Value(bodyWaitKey{}) == bodyNeverWaits {
 		b.mu.Unlock()
 		return false, false
 	}
-	patient := ctx.Value(bodyWaitKey{}) == bodyWaitsUntilDeadline
 	taken, ofOrg := 0, 0
-	for _, w := range b.waiting {
-		if w.patient {
+	for _, o := range b.waiting {
+		if o.patient {
 			continue
 		}
 		taken++
-		if w.org.key == org.key {
+		if o.org.key == org.key {
 			ofOrg++
 		}
 	}
@@ -228,7 +319,6 @@ func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int6
 		b.mu.Unlock()
 		return false, false
 	}
-	w := &waitingBody{org: org, n: n, patient: patient, fits: make(chan struct{})}
 	b.waiting = append(b.waiting, w)
 	b.mu.Unlock()
 
@@ -256,19 +346,58 @@ func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int6
 
 // tryAdd is add without the wait; b.mu is held. Below totalLimit any org may use
 // the budget, up to orgMax. Past it only an org that stays inside its share, or has
-// no other body in progress, may use a quarter more than totalLimit.
-func (b *bodyBudgetTracker) tryAdd(org bodyTenant, n, own int64) bool {
-	if n <= 0 {
+// no other body in progress, may use a quarter more than totalLimit. When all that
+// is charged belongs to bodies that wait for more, any of them may use it: they
+// would wait for each other.
+func (b *bodyBudgetTracker) tryAdd(w *waitingBody) bool {
+	if w.n <= 0 {
 		return true
 	}
-	if b.orgMax > 0 && org.hasKey {
-		most := b.orgMax
-		if org.backend {
-			most = max(most, b.totalLimit/2)
+	if !b.fits(w) && !b.onlyWaitingBodies(w) {
+		return false
+	}
+	b.hold(w.org, w.n)
+	return true
+}
+
+func (b *bodyBudgetTracker) hold(org bodyTenant, n int64) {
+	b.total += n
+	if b.perOrgLimit > 0 {
+		b.byOrg[org.key] += n
+	}
+}
+
+// onlyWaitingBodies says whether w is in memory and no body but those that wait
+// holds a part of the budget, so that w can use the rest of it.
+func (b *bodyBudgetTracker) onlyWaitingBodies(w *waitingBody) bool {
+	if w.own <= 0 || w.own+w.n > b.mostOfOneRequest() {
+		return false
+	}
+	running := b.total - w.own
+	for _, o := range b.waiting {
+		if o != w {
+			running -= o.own
 		}
-		if held := b.byOrg[org.key]; held > own && n > most-held {
-			return false
-		}
+	}
+	return running <= 0
+}
+
+// mostOfOrg is the most that org may hold at any time.
+func (b *bodyBudgetTracker) mostOfOrg(org bodyTenant) int64 {
+	switch {
+	case b.orgMax <= 0 || !org.hasKey:
+		return math.MaxInt64
+	case org.backend:
+		return max(b.orgMax, b.totalLimit/2)
+	default:
+		return b.orgMax
+	}
+}
+
+func (b *bodyBudgetTracker) fits(w *waitingBody) bool {
+	org, n, own := w.org, w.n, w.own
+	if held := b.byOrg[org.key]; held > own && n > b.mostOfOrg(org)-held {
+		return false
 	}
 	if b.totalLimit > 0 && n > b.totalLimit-b.total {
 		if b.perOrgLimit <= 0 || n > b.totalLimit+b.totalLimit/4-b.total {
@@ -281,10 +410,6 @@ func (b *bodyBudgetTracker) tryAdd(org bodyTenant, n, own int64) bool {
 		if held := b.byOrg[org.key]; held > own && n > share-held {
 			return false
 		}
-	}
-	b.total += n
-	if b.perOrgLimit > 0 {
-		b.byOrg[org.key] += n
 	}
 	return true
 }
@@ -309,23 +434,22 @@ func (b *bodyBudgetTracker) release(org bodyTenant, n int64) {
 			b.byOrg[org.key] = rem
 		}
 	}
-	b.waiting = slices.DeleteFunc(b.waiting, func(w *waitingBody) bool {
-		if !b.tryAdd(w.org, w.n, 0) {
-			return false
+	for i := 0; i < len(b.waiting); {
+		w := b.waiting[i]
+		if !b.tryAdd(w) {
+			i++
+			continue
 		}
+		b.waiting = slices.Delete(b.waiting, i, i+1) // tryAdd reads the list
 		close(w.fits)
-		return true
-	})
+	}
 }
 
 type inFlightBodyReader struct {
+	*bodyRoom
 	rc       io.ReadCloser
 	ctx      context.Context
-	tracker  *bodyBudgetTracker
-	org      bodyTenant
-	small    int64 // a body up to this size is not counted
 	read     int64
-	charged  atomic.Int64
 	exceeded atomic.Bool
 }
 
@@ -340,8 +464,12 @@ func (r *inFlightBodyReader) Read(p []byte) (int, error) {
 		if own == 0 {
 			more = r.read
 		}
+		ctx := r.ctx
+		if own > 0 {
+			ctx = WithBodyAlreadyRead(ctx) // two half-read bodies would wait for each other
+		}
 		charge := r.tracker.charge(more, own)
-		if _, ok := r.tracker.add(r.ctx, r.org, charge, own); !ok {
+		if _, ok := r.tracker.add(ctx, r.org, charge, own); !ok {
 			r.exceeded.Store(true)
 			return 0, ErrInFlightBodyBudgetExceeded
 		}

@@ -215,3 +215,22 @@ def test_the_second_yank_is_refused_with_words(world):
     )
     assert (first.status_code, second.status_code) == (200, 409), second.content
     assert second.json()["error"]["message"] == "This version is already yanked."
+
+
+def test_two_lifts_at_once_are_recorded_once(world):
+    """One maintainer presses twice, or two of them press at the same moment."""
+    one, two = session_client(world.maint_a), session_client(world.maint_b)
+    data = {"category": "security issue", "note": "It sends keys away."}
+    blocked = one.post(
+        "/omega-hub/v1/review/blocklist",
+        {**data, "digest": "sha256:" + "a" * 64},
+        format="json",
+    )
+    assert blocked.status_code == 201, blocked.content
+    lift = f"/omega-hub/v1/review/blocklist/{blocked.json()['id']}/lift"
+    first, second = _overlapping(
+        lambda: one.post(lift, {}, format="json"),
+        lambda: two.post(lift, {}, format="json"),
+    )
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert AuditEvent.objects.filter(action="blocklist.lifted").count() == 1

@@ -423,6 +423,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // The part of the card that asked last: its answer stands under its button.
+  const [part, setPart] = useState("source");
+  const begin = (name) => {
+    setPart(name);
+    setError("");
+    setNotice("");
+  };
 
   useEffect(() => {
     setWaitForCiEnabled(Boolean(deployment.waitForCi?.enabled));
@@ -471,13 +478,12 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
 
   const handleConnect = async () => {
     if (typeof api?.connectGithubSource !== "function") return;
+    begin("source");
     if (!repo.trim() || !branch.trim()) {
       setError("Repository (owner/name) and branch are required.");
       return;
     }
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       const res = await api.connectGithubSource(
         deployment.id,
@@ -497,9 +503,8 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
 
   const handleDisconnect = async () => {
     if (typeof api?.disconnectGithubSource !== "function") return;
+    begin("source");
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       await api.disconnectGithubSource(deployment.id);
       setSource({ connected: false });
@@ -515,9 +520,8 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
 
   const handleRotateWebhook = async () => {
     if (typeof api?.rotateGithubWebhookSecret !== "function") return;
+    begin("source");
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       const res = await api.rotateGithubWebhookSecret(deployment.id);
       if (res?.secret || res?.webhook?.secret) {
@@ -533,6 +537,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
 
   const handleSaveWaitForCi = async () => {
     if (typeof api?.updateWaitForCi !== "function") return;
+    begin("ci");
     const mins = Number(waitForCiMinutes);
     if (
       waitForCiEnabled &&
@@ -542,8 +547,6 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
       return;
     }
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       const updated = await api.updateWaitForCi(
         deployment.id,
@@ -568,9 +571,8 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     if (!previewsSetting || typeof api?.updatePreviewSettings !== "function") {
       return;
     }
+    begin("previews");
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
       const updated = await api.updatePreviewSettings(deployment.id, {
         enabled: Boolean(previewsSetting.enabled),
@@ -586,10 +588,19 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     }
   };
 
+  const answerOf = (name) =>
+    part === name ? (
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        testIdPrefix="general-github"
+      />
+    ) : null;
+
   return (
     <SettingsCard
       title="GitHub source, CI gate & pull-request previews"
-      description="Connect a GitHub repository for auto-deploy on push, require passing checks before deploying, and configure PR previews."
+      description="Connect a public GitHub repository for auto-deploy on push, require passing checks before deploying, and configure PR previews."
       testId="settings-general-github"
     >
       {unavailable ? (
@@ -667,6 +678,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
               </>
             ) : null}
           </Box>
+          {answerOf("source")}
           <GithubPushNotice
             deployment={deployment}
             source={source}
@@ -748,6 +760,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
               Save CI gate
             </Button>
           </Box>
+          {answerOf("ci")}
 
           {previewsSetting ? (
             <Box
@@ -822,6 +835,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
                   Save previews
                 </Button>
               </Box>
+              {answerOf("previews")}
               {previewsList.length > 0 ? (
                 <Typography typography="s3" color="text.secondary">
                   Active previews: {previewsList.length}
@@ -831,12 +845,13 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
           ) : null}
         </Box>
       )}
-      <FeedbackBanners
-        error={error}
-        notice={notice}
-        onRefresh={isRead ? undefined : readAgain}
-        testIdPrefix="general-github"
-      />
+      {isRead ? null : (
+        <FeedbackBanners
+          error={error}
+          onRefresh={readAgain}
+          testIdPrefix="general-github"
+        />
+      )}
     </SettingsCard>
   );
 }

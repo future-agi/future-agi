@@ -118,6 +118,7 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     MissingGuardrailCredentials,
     allow_server_removal,
+    changed_mcp_server_error,
     connector_server_removal,
     futureagi_checks,
     ip_acl_error,
@@ -344,6 +345,10 @@ GUARDRAIL_SETTINGS_REFUSED = (
 
 class _ServerNotFound(SettingsRefused):
     """remove-mcp-server names a server the active config does not hold."""
+
+
+class _ServerIdTaken(SettingsRefused):
+    """update-mcp-server is to add a server under an ID that is in use."""
 
 
 # Each AWS credential's names in the encrypted credentials, contract name
@@ -1816,6 +1821,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             shown=shown,
                             actor=request.user,
                         )
+                        if reason := changed_mcp_server_error(value, existing):
+                            raise SettingsRefused(reason)
                         # As remove-mcp-server does.
                         for server_id in sent_servers(existing):
                             if mcp_servers.get(server_id, "") is None:
@@ -3834,20 +3841,32 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMCPServerUpdateResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="update-mcp-server")
     def update_mcp_server(self, request, pk=None):
+        """Add a server, or replace the one with this ID.
+
+        With ``add_only`` it only adds: an ID that is in use answers 409 and
+        nothing is saved.
+        """
         try:
             org = self._current_org(request)
             server_id = request.validated_data.get("server_id")
             server_config = request.validated_data.get("config")
+            add_only = request.validated_data.get("add_only") is True
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
+                if add_only and server_id in (mcp_cfg.get("servers") or {}):
+                    raise _ServerIdTaken(
+                        f'A server with the ID "{server_id}" exists already. '
+                        "Choose another ID, or edit that server."
+                    )
                 if reason := mcp_server_id_error(
                     {"servers": {server_id: server_config}}, stored_mcp=mcp_cfg
                 ):
@@ -3878,12 +3897,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
                 cfg.mcp = {**mcp_cfg, "servers": servers}
 
-            new_config, synced = self._update_mcp_servers(
-                org,
-                updater,
-                user=request.user,
-                desc=f"Update MCP server {server_id}",
-            )
+            try:
+                new_config, synced = self._update_mcp_servers(
+                    org,
+                    updater,
+                    user=request.user,
+                    desc=f"{'Add' if add_only else 'Update'} MCP server {server_id}",
+                )
+            except _ServerIdTaken as taken:
+                return self._gm.custom_error_response(
+                    409, str(taken), code="mcp_server_exists"
+                )
             data = {
                 "server": server_id,
                 "action": "updated",
