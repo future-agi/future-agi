@@ -8056,6 +8056,21 @@ export interface MCPRunStopRequestApi {
   reason?: string;
 }
 
+export interface MCPRunStopResultApi {
+  /** @minLength 1 */
+  org_id: string;
+  /** @minLength 1 */
+  run_id: string;
+  stopped: boolean;
+  stop_reason: string;
+  calls: number;
+  max_calls: number;
+  on_breach: string;
+  paused: boolean;
+  stopped_scopes: string[];
+  scopes_left: string[];
+}
+
 export type RefusalEventApiCode =
   (typeof RefusalEventApiCode)[keyof typeof RefusalEventApiCode];
 
