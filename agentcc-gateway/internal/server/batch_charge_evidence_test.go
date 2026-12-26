@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,10 +119,7 @@ func TestBatchFinalChargeEvidence(t *testing.T) {
 			if b.GetCompletedAt() == nil {
 				t.Fatal("batch did not finish")
 			}
-			data, err := json.Marshal(batchGetResponse(b))
-			if err != nil {
-				t.Fatal(err)
-			}
+			data := batchAnswer(t, b)
 			var got struct {
 				Summary struct {
 					Cost           *float64 `json:"total_cost"`
@@ -169,10 +167,7 @@ func TestBatchCancelledChargePending(t *testing.T) {
 	b := p.Submit([]*models.ChatCompletionRequest{{Model: "one"}, {Model: "two"}}, 1)
 	<-started
 	p.Cancel(b.ID)
-	data, err := json.Marshal(batchGetResponse(b))
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := batchAnswer(t, b)
 	var snapshot struct {
 		Summary struct {
 			Cost *float64 `json:"total_cost"`
@@ -192,9 +187,9 @@ func TestBatchCancelledChargePending(t *testing.T) {
 	if b.GetCompletedAt() == nil {
 		t.Fatal("cancelled batch did not settle")
 	}
-	for _, result := range b.GetResults() {
-		if result.Status == "cancelled" && (!result.CostKnown || result.Cost != 0) {
-			t.Errorf("queued cancellation must be known zero: %+v", result)
+	for _, result := range resultsOf(t, b) {
+		if strings.Contains(result, `"cancelled"`) && !strings.HasSuffix(result, `"cost":0,"cost_known":true}`) {
+			t.Errorf("queued cancellation must be known zero: %s", result)
 		}
 	}
 }
