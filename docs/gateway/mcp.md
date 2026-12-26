@@ -281,8 +281,10 @@ Helm, set them in `config.extraEnv`.
 Calls are recorded even when the log is off, and MCP analytics still shows its
 totals and its recent calls. Stop and Resume for one agent run are on the run's own
 page (AI Gateway > Runs), and on the Call log page. A run without tool calls can be
-stopped too, up to seven days after its last request. The API is
-`/agentcc/mcp/runs/<run scope>/stop/` and `/resume/`.
+stopped too, up to seven days after its last request, once its first request has
+ended and when the organization stores its request logs. The gateway needs Redis for
+it. A stopped run gets 402 `agent_run_stopped` for tool calls and for every call that
+sets a model to work. The API is `/agentcc/mcp/runs/<run scope>/stop/` and `/resume/`.
 
 ### Known issues when a gate ships OFF
 

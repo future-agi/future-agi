@@ -37,6 +37,7 @@ const (
 )
 
 type speechDefaultModelGateway struct {
+	srv     *Server
 	base    string
 	mu      sync.Mutex
 	dialed  []string // upstream paths with their query, in dial order
@@ -130,6 +131,7 @@ func newSpeechRelayGateway(t *testing.T, authOn bool) *speechDefaultModelGateway
 	srv := New(cfg, "", registry, pipeline.NewEngine(plugins...), keyStore, nil, nil, nil, testModelDBPtr(), nil, nil)
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
+	g.srv = srv
 	gw := httptest.NewServer(srv.httpServer.Handler)
 	t.Cleanup(gw.Close)
 	g.base = "ws" + strings.TrimPrefix(gw.URL, "http")

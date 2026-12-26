@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import DatabaseError
+from django.db import DatabaseError, connection
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models import Organization, User
@@ -16,6 +16,7 @@ from agentcc.views.mcp_run_guard import (
     MCPRunGuardView,
     MCPRunResumeView,
     MCPRunStopView,
+    _scopes_in,
 )
 from tfc.constants.levels import Level
 
@@ -316,4 +317,74 @@ def test_a_gateway_without_a_store_for_stops_says_so(error, status, code):
         ):
             response = view.as_view()(request, run_id="run-models")
         assert (response.status_code, response.data["code"]) == (status, code)
+    assert not AuditLog.objects.filter(organization=org).exists()
+
+
+VIEWS = (MCPRunGuardView, MCPRunStopView, MCPRunResumeView)
+
+
+def test_each_budget_scope_of_a_run_is_stopped_by_itself(django_assert_num_queries):
+    org, admin = _make_org_and_user("rg-scopes")
+    for index, scope in enumerate((None, "one", "two")):
+        _log_model_call(org, f"req-{index}", budget_scope=scope)
+    _log_model_call(org, "req-3", agent_run_id="run-beside", budget_scope="two")
+
+    for view in VIEWS:
+        response, client = _call_guard(view, org, admin, "run-models", "run-models")
+        assert response.status_code == 409
+        assert response.data["code"] == "run_scope_ambiguous"
+        assert "tool call" not in response.data["result"]
+        assert response.data["details"] == {
+            "budget_scopes": ["one", "run-models", "two"]
+        }
+        assert client.mock_calls == []
+    for scope in ("one", "run-models", "two"):
+        response, client = _call_guard(MCPRunStopView, org, admin, f"~{scope}", scope)
+        assert response.status_code == 200, response.data
+        assert client.stop_run.call_args.args == (str(org.pk), scope)
+    # The run has calls, but none with its ID for a budget scope.
+    response, _ = _call_guard(MCPRunStopView, org, admin, "~run-beside", "run-beside")
+    assert response.status_code == 404
+
+    logs = AgentccRequestLog.no_workspace_objects.filter(organization=org)
+    with django_assert_num_queries(1):
+        assert _scopes_in(logs, "run-models") == {"one", "run-models", "two"}
+
+
+@pytest.mark.parametrize(
+    "mode, says", [("raw_050", "last seven days"), ("off", "does not store its")]
+)
+def test_an_unknown_run_is_told_what_is_stored(mode, says):
+    org, admin = _make_org_and_user("rg-unknown")
+    with patch(
+        "agentcc.views.mcp_run_guard.resolve_org_log_storage_mode", return_value=mode
+    ):
+        response, client = _call_guard(MCPRunStopView, org, admin, "run-x", "run-x")
+    assert (response.status_code, response.data["code"]) == (404, "not_found")
+    assert says in response.data["result"]
+    assert client.mock_calls == []
+
+
+@pytest.mark.parametrize(
+    "view, says",
+    [
+        (MCPRunGuardView, "The state of the run is not known"),
+        (MCPRunStopView, "The run was not stopped"),
+        (MCPRunResumeView, "The run was not resumed"),
+    ],
+)
+def test_a_look_up_that_takes_too_long_says_that_nothing_happened(settings, view, says):
+    settings.AGENTCC_READ_QUERY_TIMEOUT_SECONDS = 1
+    org, admin = _make_org_and_user("rg-slow")
+
+    def slow(*_args):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_sleep(5)")
+        return {"run-slow"}
+
+    with patch("agentcc.views.mcp_run_guard._run_scopes", side_effect=slow):
+        response, client = _call_guard(view, org, admin, "run-slow", "run-slow")
+    assert (response.status_code, response.data["code"]) == (400, "query_timeout")
+    assert response.data["result"] == f"{says}: the look-up took too long. Try again."
+    assert client.mock_calls == []
     assert not AuditLog.objects.filter(organization=org).exists()

@@ -238,8 +238,28 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   "Run not found" until the run had called a tool, and the run went on. This holds
   for `/agentcc/mcp/runs/<run id or budget scope>/guard/`, `/stop/` and `/resume/`
   and for the Call log page.
+- A stopped run gets 402 `agent_run_stopped` on every API that sets a model to work:
+  chat completions, completions, Messages, Responses, Gemini, embeddings, rerank,
+  images, speech, transcription and translation, OCR, search, decisions, video,
+  speech relays and runs of the Assistants API. Before, only chat, Messages,
+  embeddings, rerank and tool calls were refused. Token counts are not refused: they
+  cost nothing.
+- These APIs read the stop from Redis when a call names a run. Decisions, OCR, search,
+  video, speech relays and Assistants runs did not do that before: while Redis is away,
+  they answer such a call with 503 `budget_state_unavailable`, as chat does, unless the
+  organization sets `budgets.fail_mode` to `open`.
+- The request log names the run and its budget scope for each of these APIs that writes
+  one. Before, it did for chat, embeddings and rerank only, so a run of other calls was
+  not listed.
 - A run that has called no tool is looked for in the request logs of the last seven
-  days. A request stands there a few seconds after it ended.
+  days. A request stands there a few seconds after it ended, so a run cannot be stopped
+  while its first answer is still being written. An organization that does not store
+  request logs can stop only a run that has called a tool. The answer says which it is.
+- The look-up is held to the same time limit as the Logs page. After it, the answer is
+  400 `query_timeout`: "The run was not stopped: the look-up took too long."
+- A run whose calls have several budget scopes answers 409 `run_scope_ambiguous`, as
+  before. The answer names them in `details.budget_scopes`, and the page offers each by
+  itself. In the API, a `~` before a budget scope asks for that very one.
 - The run's own page (AI Gateway > Runs) has Stop run and Resume run, for an Owner or
   Admin, up to seven days after its last request.
 - A gateway without Redis, or whose Redis is away, cannot stop a run. The page and the
@@ -248,9 +268,15 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
 
 Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
 `test_a_model_call_makes_a_run_only_for_its_organization_and_period`,
-`test_a_gateway_without_a_store_for_stops_says_so`, and the flow GW-E2E-083.
+`test_a_gateway_without_a_store_for_stops_says_so`,
+`test_each_budget_scope_of_a_run_is_stopped_by_itself`,
+`test_an_unknown_run_is_told_what_is_stored`,
+`test_a_look_up_that_takes_too_long_says_that_nothing_happened`,
+`TestAStoppedRunGetsNoAnswerOnAnyRoute`, `TestTheLogNamesTheRunOnEveryRoute`.
 
-**Who notices:** Owners and Admins who stop a run. **What to do:** nothing.
+**Who notices:** Owners and Admins who stop a run, and agents that send
+`x-agentcc-run-id` on calls other than chat. **What to do:** nothing.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for

@@ -6,6 +6,7 @@ from uuid import UUID, uuid5
 
 import structlog
 from django.db import DatabaseError, transaction
+from django.db.models import Case, CharField, Q, Value, When
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
@@ -23,7 +24,9 @@ from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
 )
 from agentcc.services.agent_runs import DEFAULT_PERIOD
+from agentcc.services.config_push import resolve_org_log_storage_mode
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.read_time_limit import READ_TIMEOUT_CODE, limit_read_time
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -37,6 +40,21 @@ RUN_GUARD_UNAVAILABLE = "run_guard_unavailable"
 RUN_GUARD_UNAVAILABLE_MESSAGE = (
     "This gateway cannot stop or resume a run right now: the Redis that it keeps "
     "the stops in is not available."
+)
+
+# What did not happen when the look-up of a run was cut off.
+_NOT_DONE = {
+    "get_run_guard": "The state of the run is not known",
+    "stop_run": "The run was not stopped",
+    "resume_run": "The run was not resumed",
+}
+_NOT_FOUND = (
+    "No call of this run is stored: no tool call, and no model call of the last "
+    "seven days that has ended."
+)
+_NOT_FOUND_WITHOUT_LOGS = (
+    "No tool call of this run is stored. This organization does not store its "
+    "request logs, so a run of model calls cannot be found here."
 )
 
 # Same character sets as ValidAgentID and the gateway stop endpoint.
@@ -128,16 +146,14 @@ def _run_target(org_id, run_id):
 
 
 def _scopes_in(calls, run_id):
-    scopes = {
-        scope or run_id
-        for scope in calls.filter(agent_run_id=run_id)
-        .order_by()
-        .values_list("budget_scope", flat=True)
-        .distinct()
-    }
-    if calls.filter(budget_scope=run_id).exists():
-        scopes.add(run_id)
-    return scopes
+    # One pass: neither column of the request logs has an index.
+    scope = Case(
+        When(agent_run_id=run_id, then="budget_scope"),
+        default=Value(run_id),
+        output_field=CharField(),
+    )
+    found = calls.filter(Q(agent_run_id=run_id) | Q(budget_scope=run_id)).order_by()
+    return {scope or run_id for scope in found.values_list(scope, flat=True).distinct()}
 
 
 def _run_scopes(org_id, run_id):
@@ -148,8 +164,8 @@ def _run_scopes(org_id, run_id):
 
     A run that has called no tool stands only in the request logs. They have no
     index on the run, so only the period that the Runs page lists is read. A run
-    without a call for so long has nothing to stop, and a refused call of a
-    stopped run is logged too, so it can be resumed.
+    without a call for so long has nothing to stop, and a stop ends by itself
+    after 24 hours unless the organization keeps its budget scopes longer.
     """
     scopes = _scopes_in(AgentccToolCall.objects.filter(organization_id=org_id), run_id)
     if scopes:
@@ -187,6 +203,11 @@ class _RunGuardView(APIView):
         response["Cache-Control"] = "no-store"
         return response
 
+    @limit_read_time(answer=lambda *_refusal: None)
+    def _find_scopes(self, request, run_id):
+        """The scopes of a run, or None when the look-up took too long."""
+        return _run_scopes(request.organization.pk, run_id)
+
     def _handle(self, request, run_id, command, *, audit_action=None):
         organization = getattr(request, "organization", None)
         if organization is None:
@@ -194,24 +215,36 @@ class _RunGuardView(APIView):
                 403, "Organization context is required."
             )
         org_id = organization.pk
-        # Browsers normalize whole dot segments even when percent-encoded.
-        # These two aliases cannot collide with ValidAgentID values.
-        if run_id in ("~.", "~.."):
-            run_id = run_id[1:]
+        # No ID has a "~". Before one, it asks for that very budget scope, whatever
+        # else the calls of a run with this ID have. Browsers normalize whole dot
+        # segments even when percent-encoded: "~." and "~.." are those two runs.
+        one_scope = run_id.startswith("~") and run_id not in ("~.", "~..")
+        run_id = run_id.removeprefix("~")
         scopes = (
             set()
             if len(run_id) > 128 or "\x00" in run_id
-            else _run_scopes(org_id, run_id)
+            else self._find_scopes(request, run_id)
         )
-        if not scopes:
-            return self._gm.not_found("Run not found in this organization.")
-        if len(scopes) > 1:
+        if scopes is None:
             return self._gm.custom_error_response(
+                400,
+                f"{_NOT_DONE[command]}: the look-up took too long. Try again.",
+                code=READ_TIMEOUT_CODE,
+            )
+        if one_scope:
+            scopes &= {run_id}
+        if not scopes:
+            stored = resolve_org_log_storage_mode(org_id) != "off"
+            return self._gm.not_found(_NOT_FOUND if stored else _NOT_FOUND_WITHOUT_LOGS)
+        if len(scopes) > 1:
+            response = self._gm.custom_error_response(
                 409,
-                "This run ID belongs to more than one budget scope. Use the "
-                "budget scope shown on the tool call to stop or resume the run.",
+                "The calls of this run have more than one budget scope: "
+                f"{', '.join(sorted(scopes))}. Each is stopped and resumed by itself.",
                 code="run_scope_ambiguous",
             )
+            response.data["details"] = {"budget_scopes": sorted(scopes)}
+            return response
         [run_scope] = scopes
         if (
             _RUN_ID_RE.fullmatch(run_id) is None

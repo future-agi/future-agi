@@ -101,8 +101,66 @@ describe("RunGuardControl state", () => {
     routeGuard(httpError(404, { detail: "Not found." }));
     renderMcp(<RunGuardControl runId={RUN} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "No tool call in this organization belongs to run run-7, and no model call of the last 7 days.",
+      "No call of run run-7 is stored.",
     );
+  });
+
+  it("says what the API says of a run that is not stored", async () => {
+    const result = "No tool call of this run is stored. Request logs are off.";
+    routeGuard(httpError(404, { status: false, code: "not_found", result }));
+    renderMcp(<RunGuardControl runId={RUN} />);
+    expect((await screen.findByRole("alert")).textContent).toContain(result);
+    expect(screen.queryByText(/last (7|seven) days/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop run" })).toBeNull();
+  });
+
+  it("offers each budget scope of a run that has several", async () => {
+    const states = { "scope-a": false, [RUN]: false };
+    const name = (url) => /runs\/~(.+)\/[a-z]+\/$/.exec(url)?.[1];
+    const answer = (url) => ({
+      data: { status: true, result: guard({ stopped: states[name(url)] }) },
+    });
+    state.get.mockImplementation(async (url) => {
+      if (url === GUARD_URL)
+        throw httpError(409, {
+          status: false,
+          code: "run_scope_ambiguous",
+          result: "The calls of this run have more than one budget scope.",
+          details: { budget_scopes: Object.keys(states) },
+        });
+      return answer(url);
+    });
+    state.post.mockImplementation(async (url) => {
+      states[name(url)] = url.endsWith("/stop/");
+      return answer(url);
+    });
+    renderMcp(<RunGuardControl runId={RUN} />);
+    const scoped = await screen.findByRole("region", {
+      name: "Run guard: Budget scope scope-a",
+    });
+    const own = screen.getByRole("region", {
+      name: "Run guard: Calls without a budget scope",
+    });
+    expect(await within(scoped).findByText("Running")).toBeInTheDocument();
+    expect(await within(own).findByText("Running")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Stop run" })).toHaveLength(2);
+
+    fireEvent.click(within(scoped).getByRole("button", { name: "Stop run" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Every call with the budget scope scope-a is refused with agent_run_stopped until an Owner or Admin resumes it. This holds for other runs with that scope too.",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
+    expect(await within(scoped).findByText("Stopped")).toBeInTheDocument();
+    expect(state.post.mock.calls.map(([url]) => url)).toEqual([
+      "/agentcc/mcp/runs/~scope-a/stop/",
+    ]);
+    expect(within(own).getByText("Running")).toBeInTheDocument();
+    fireEvent.click(
+      within(scoped).getByRole("button", { name: "Resume run", hidden: true }),
+    );
+    expect(await within(scoped).findByText("Running")).toBeInTheDocument();
   });
 
   it("says plainly that a gateway without Redis cannot stop a run", async () => {
@@ -158,6 +216,9 @@ describe("RunGuardControl for an Owner or Admin", () => {
       name: "Stop this run?",
     });
     expect(state.post).not.toHaveBeenCalled();
+    expect(dialog).toHaveTextContent(
+      "If they have a budget scope, every other run with that scope is stopped too.",
+    );
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
     await waitFor(() => expect(state.post).toHaveBeenCalledTimes(1));
     expect(state.post).toHaveBeenCalledWith(STOP_URL, {});
@@ -245,11 +306,7 @@ describe("RunGuardControl for an Owner or Admin", () => {
       {},
       "Only an Owner or Admin can stop or resume a run. Ask an Owner or Admin of this organization.",
     ],
-    [
-      404,
-      { detail: "Not found." },
-      "No tool call in this organization belongs to run run-7, and no model call of the last 7 days.",
-    ],
+    [404, { detail: "Not found." }, "No call of run run-7 is stored."],
     [
       502,
       {

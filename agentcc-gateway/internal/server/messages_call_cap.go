@@ -51,10 +51,11 @@ func (h *Handlers) messagesCallCap(ctx context.Context, r *http.Request, rc *mod
 		}
 		return nil // no limit to apply: Messages ignores agent context as before
 	}
+	a := &view.Agent
+	rc.NamedRun = namedRunOf(a)
 	if refusal := h.messagesRunCeiling(ctx, view, orgCfg); refusal != nil {
 		return refusal
 	}
-	a := &view.Agent
 	caller := a.MaxCostUSD != nil || a.BudgetRemainingUSD != nil || a.BudgetUSD != nil
 	if native {
 		if caller {
