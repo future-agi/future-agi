@@ -347,11 +347,24 @@ func mapCohereFinishReason(reason string) string {
 		return "stop"
 	case "TOOL_CALL":
 		return "tool_calls"
-	case "ERROR":
-		return "stop"
 	default:
 		return "stop"
 	}
+}
+
+// cohereFailure is the error of an answer that Cohere could not finish: the finish
+// reasons ERROR and TIMEOUT. detail is Cohere's own text, when it gave one.
+func cohereFailure(reason, detail string) error {
+	switch reason {
+	case "ERROR", "TIMEOUT":
+	default:
+		return nil
+	}
+	message := "cohere: the answer ended with " + reason
+	if detail != "" {
+		message += ": " + detail
+	}
+	return models.ErrStreamEnded(message)
 }
 
 func parseCohereError(status int, body []byte, secrets ...string) *models.APIError {

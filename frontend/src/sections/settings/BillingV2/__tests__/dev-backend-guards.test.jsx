@@ -119,7 +119,7 @@ describe("dev backend capability guards for Billing V2", () => {
     expect(state.get).not.toHaveBeenCalled();
   });
 
-  it("hides SpendLimitPanel and Billing details profile editor on real dev builds without v2 spendLimit endpoint", async () => {
+  it("hides SpendLimitPanel, not the billing details, on real dev builds without v2 spendLimit endpoint", async () => {
     setRealBackendForTests(true);
     render(
       <Providers>
@@ -127,9 +127,11 @@ describe("dev backend capability guards for Billing V2", () => {
       </Providers>,
     );
     expect(await screen.findByText("Payment methods")).toBeInTheDocument();
-    expect(screen.queryByTestId("billing-profile-summary")).toBeNull();
+    expect(await screen.findByText("Billing details")).toBeInTheDocument();
     expect(screen.queryByTestId("edit-spend-limit-btn")).toBeNull();
-    expect(screen.queryByText(/AI Gateway credits couldn't be loaded/)).toBeNull();
+    expect(
+      screen.queryByText(/AI Gateway credits couldn't be loaded/),
+    ).toBeNull();
     expect(state.post).not.toHaveBeenCalled();
   });
 

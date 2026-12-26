@@ -194,7 +194,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if callerStoppedStream(ctx, clientWriteFailed) {
 			rc.SetMetadata("stream_outcome", "cancelled")
 		}
-		metered := h.meteredStreamUsage(ctx, rc, streamAttemptID, effectiveUsage, &streamed, upstreamEnded, clientWriteFailed)
+		metered := h.meteredStreamUsage(ctx, rc, streamAttemptID, effectiveUsage, &streamed, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed)
 		rc.Response = &models.ChatCompletionResponse{
 			ID:               streamID,
 			Object:           "chat.completion",

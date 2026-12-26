@@ -164,8 +164,15 @@ curl -s -o /dev/null -w '%{http_code}\n' \
   -H "Authorization: Bearer $OMEGA_OS_API_KEY" https://omega.example.com/os/status
 ```
 
-No command shows whether `OMEGA_EE_INTERNAL_TOKEN` is the same on both sides.
-Compare it by hand.
+Compare `OMEGA_EE_INTERNAL_TOKEN` without showing it. This prints a short code for
+the token that Future AGI has; run the part between the single quotes in Omega EE's
+own container too. The codes are equal when the tokens are, and `e3b0c44298fc`
+means that there is none. On Distributed, write `backend` in place of `app`:
+
+```bash
+docker compose exec -T app \
+  sh -c 'printf %s "$OMEGA_EE_INTERNAL_TOKEN" | tr -d "[:space:]" | sha256sum | cut -c1-12'
+```
 
 | What you see | What to look at |
 | --- | --- |
@@ -175,7 +182,7 @@ Compare it by hand.
 | `route_not_in_manifest` and `"ee":"fail"` | Omega EE answers but refuses the name it is called by: `OMEGA_OS_ALLOWED_HOSTS`. |
 | `route_not_in_manifest` and `"ee":"ok"` with `"manifest":"closed"` | Omega EE has another `host-events-secrets.json`. Copy it again (step 2) and restart Omega EE. |
 | `ee_refused_signature` under `last_errors` | The same. It shows a minute or more after a person was removed; the waiting events are sent once the files are the same. |
-| `misconfigured` from the third command, run exactly as above | Future AGI cannot use the shared secret, mostly because a space or a line break surrounds it in `host-events-secrets.json`. `docker compose logs omega-keys-init` says so. Repair the file, copy it to Omega EE too (step 2), and [start the services on both sides again](README.md#required-settings-env). |
+| `misconfigured` from the third command, run exactly as above | Future AGI cannot use the shared secret, mostly because a space or a line break surrounds it in `host-events-secrets.json`, or because `OMEGA_HOST_EVENTS_KEY_ID` names no key there. `docker compose logs omega-keys-init` says which. Put the name right in `.env`, or repair the file and copy it to Omega EE too (step 2), and [start the services on both sides again](README.md#required-settings-env). |
 | `no_bearer` or `invalid_api_key_headers` | `FI_API_KEY`, `FI_SECRET_KEY` or both are not set in this terminal. |
 | `exchange_refused` | The two values are not a key of this Future AGI: the example words are still there, or the two are swapped. Copy them again from **Keys**. |
 | `omega_key_not_admitted` | That key is not for Omega. Make a new one under **Keys**. |

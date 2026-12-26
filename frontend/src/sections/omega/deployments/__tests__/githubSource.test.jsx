@@ -25,6 +25,8 @@ async function open(source, connect) {
     connectGithubSource: vi.fn(connect),
     getPreviewSettings: vi.fn(async () => ({ enabled: false })),
     listPreviews: vi.fn(async () => []),
+    updateWaitForCi: vi.fn(async () => detailView()),
+    updatePreviewSettings: vi.fn(async () => ({ enabled: false })),
   });
   renderDeployments(<DeploymentEnvSecretsPane deployment={detailView()} />, {
     api,
@@ -112,6 +114,49 @@ describe("a repository in the settings of a deployment", () => {
     const card = screen.getByTestId("settings-general-github");
     await waitFor(() => expect(card).toHaveTextContent(words));
     expect(card).not.toHaveTextContent(code);
+  });
+
+  it("gives each answer under the button that asked for it", async () => {
+    await open({ connected: false }, async () => {
+      throw Object.assign(new Error("failed"), { code: "failed", status: 400 });
+    });
+    const follows = (a, b) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const [connect, ci, previews] = [
+      "github-connect-btn",
+      "wait-for-ci-save",
+      "previews-save-btn",
+    ].map((id) => screen.getByTestId(id));
+
+    await type("github-repo-input", "acme/agent");
+    await press();
+    const refused = await screen.findByTestId("general-github-error");
+    expect([follows(connect, refused), follows(refused, ci)]).toEqual([
+      true,
+      true,
+    ]);
+
+    await userEvent.click(ci);
+    const saved = await screen.findByTestId("general-github-notice");
+    expect(screen.queryByTestId("general-github-error")).toBeNull();
+    expect([follows(ci, saved), follows(saved, previews)]).toEqual([
+      true,
+      true,
+    ]);
+
+    // An answer that is about something else goes, also when nothing is sent.
+    await userEvent.clear(screen.getByTestId("github-repo-input"));
+    await press();
+    expect(screen.getByTestId("general-github-error")).toHaveTextContent(
+      "are required",
+    );
+    expect(screen.queryByTestId("general-github-notice")).toBeNull();
+
+    await userEvent.click(previews);
+    await screen.findByText("Pull-request preview settings saved.");
+    expect(follows(previews, screen.getByTestId("general-github-notice"))).toBe(
+      true,
+    );
   });
 
   it("shows a reason that the server says in words as it is", async () => {
