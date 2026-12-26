@@ -535,12 +535,21 @@ class ScoreSpreadBarSerializer(serializers.Serializer):
     count = serializers.IntegerField()
 
 
+class ScoreSaidSerializer(serializers.Serializer):
+    text = serializers.CharField()
+    n = serializers.IntegerField()
+
+
 class ScoreOverviewRowSerializer(serializers.Serializer):
     label = ScoreAnalyticsLabelSerializer()  # type: ignore[assignment]  # shadows Field.label
     kind = serializers.ChoiceField(choices=["numeric", "categorical", "text"])
     n = serializers.IntegerField()
     headline = ScoreHeadlineSerializer()
-    latest = serializers.CharField(allow_null=True)
+    said_most = ScoreSaidSerializer(
+        allow_null=True,
+        help_text="Of a text score: what was written most often, or the latest "
+        "where nothing was written twice (``n`` is 1).",
+    )
     scale = ScoreScaleSerializer()
     spread = ScoreSpreadBarSerializer(many=True)
     before = ScoreBeforeSerializer(allow_null=True)

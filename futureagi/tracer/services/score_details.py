@@ -512,7 +512,7 @@ def apart_from_others(
 
 
 def givers(
-    label: Any, category: str | None, answers: Iterable[Answer], names: dict[str, str]
+    label: Any, category: str | None, answers: Sequence[Answer], names: dict[str, str]
 ) -> list[dict[str, Any]]:
     """Each person, then the end users, the API and the rest, by how much they
     scored: their own headline and what they scored."""

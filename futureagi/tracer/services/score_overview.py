@@ -41,14 +41,16 @@ OVERVIEW_MAX_FILTERED_ROWS = 1_000_000
 OVERVIEW_BINS = 10
 # Categories drawn in a row; the rest are one "other" bar.
 OVERVIEW_CATEGORIES = 6
-MAX_LATEST_TEXT = 200
+MAX_SAID_TEXT = 200
 
 # ``scores`` is read once and grouped six ways. 'said' counts the traces and
 # sessions by the set of answers each was given, because the answers of one are
 # alike and count together in what is told from chance. A text score has no
 # such sets: each answer is its own, and only how many there are is counted.
 # 'differ' is one row for each thing on which the people who scored it, by their
-# latest answers, did not all store the same value.
+# latest answers, did not all store the same value. 'text' is what was written
+# most often, as the score's own page says it first; of texts that were each
+# written once, the latest.
 _SQL = """
 WITH scores AS MATERIALIZED ({scores}),
 marked AS (
@@ -61,7 +63,14 @@ marked AS (
            CASE source_type
                WHEN 'trace_session' THEN trace_session_id::text
                ELSE coalesce(trace_id::text, observation_span_id) END AS whole
-    FROM scores)
+    FROM scores),
+worded AS (
+    SELECT * FROM (
+        SELECT label_id, in_range, created_at,
+               CASE jsonb_typeof(value) WHEN 'string' THEN value #>> '{}'
+                   WHEN 'object' THEN value ->> 'text' END AS words
+        FROM marked WHERE label_id = ANY(%s::uuid[])) AS texts
+    WHERE words ~ '\\S')
 SELECT 'read' AS part, NULL::uuid AS label_id, NULL::text AS a, NULL::text AS b,
        count(*) AS n, min(created_at) AS at
 FROM marked
@@ -75,7 +84,7 @@ GROUP BY 2, 3, 4
 UNION ALL
 SELECT 'texts', label_id, CASE WHEN in_range THEN 'now' ELSE 'before' END,
        NULL::text, count(*), NULL::timestamptz
-FROM marked WHERE label_id = ANY(%s::uuid[]) GROUP BY 2, 3
+FROM worded GROUP BY 2, 3
 UNION ALL
 SELECT 'giver', label_id, score_source,
        CASE WHEN score_source = %s THEN annotator_id::text END,
@@ -96,9 +105,11 @@ FROM (SELECT DISTINCT ON (label_id, source_type, item, annotator_id)
       ORDER BY label_id, source_type, item, annotator_id, created_at DESC) AS said
 GROUP BY label_id, source_type, item HAVING count(DISTINCT value) > 1
 UNION ALL
-(SELECT DISTINCT ON (label_id) 'text', label_id, NULL::text, value::text, 1, created_at
- FROM marked WHERE in_range AND label_id = ANY(%s::uuid[])
- ORDER BY label_id, created_at DESC)
+(SELECT DISTINCT ON (label_id) 'text', label_id, NULL::text, words, n, at
+ FROM (SELECT label_id, (array_agg(words ORDER BY created_at DESC))[1] AS words,
+              count(*) AS n, max(created_at) AS at
+       FROM worded WHERE in_range GROUP BY label_id, lower(words)) AS repeated
+ ORDER BY label_id, n DESC, at DESC)
 """
 
 
@@ -143,7 +154,6 @@ def _read(queryset: Any, text_label_ids: list[str], start: datetime) -> list[tup
                 text_label_ids,
                 ScoreSource.HUMAN.value,
                 ScoreSource.HUMAN.value,
-                text_label_ids,
                 text_label_ids,
             ],
         )
@@ -204,7 +214,7 @@ def _row(
     traces: Counter[tuple[Any, ...]],
     traces_before: Counter[tuple[Any, ...]],
     givers: list[tuple[str, str | None, int, datetime]],
-    latest: str | None,
+    said_most: dict[str, Any] | None,
     before_complete: bool,
     differing: dict[str, int],
     follow: str | None,
@@ -243,7 +253,7 @@ def _row(
         "kind": kind,
         "n": n,
         "headline": top,
-        "latest": latest,
+        "said_most": said_most,
         "scale": label_scale(label),
         "spread": _spread(label, now),
         "before": earlier,
@@ -337,7 +347,7 @@ def score_overview(
 
     counts: dict[tuple[str, str], Counter[Any]] = defaultdict(Counter)
     given: dict[str, list[tuple[str, str | None, int, datetime]]] = defaultdict(list)
-    latest: dict[str, str] = {}
+    said_most: dict[str, dict[str, Any]] = {}
     differ: Counter[str] = Counter()
     tied: Counter[str] = Counter()
     before_complete = True
@@ -376,9 +386,8 @@ def score_overview(
         elif part == "item":
             report["items"][ITEM_KINDS[a]] = n
         elif part == "text":
-            text = parse_value(by_id[key], json.loads(b))
-            if text is not None:
-                latest[key] = " ".join(text.split())[:MAX_LATEST_TEXT]
+            text = " ".join(b.split())[:MAX_SAID_TEXT]
+            said_most[key] = {"text": text, "n": n}
 
     everyone = (
         _everyone(project, organization, by_id, before_start, start, end, filters)
@@ -401,7 +410,7 @@ def score_overview(
                 now,
                 counts[key, "before"],
                 given[key],
-                latest.get(key),
+                said_most.get(key),
                 before_complete,
                 {"differ": differ[key], "tied": tied[key]},
                 given_most(label, categories.get(key)),

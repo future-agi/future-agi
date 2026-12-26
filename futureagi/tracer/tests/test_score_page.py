@@ -167,10 +167,35 @@ class TestOverview:
         assert rows["stars"]["scale"] == {"min": 1, "max": 5}
         assert [bar["count"] for bar in rows["stars"]["spread"]] == [0, 0, 1, 1, 1]
         assert rows["verdict"]["headline"]["value"] == 0.5
-        assert rows["why"]["latest"] == "the newest"
+        # Nothing was written twice: the latest.
+        assert rows["why"]["said_most"] == {"text": "the newest", "n": 1}
+        assert rows["thumbs"]["said_most"] is None
         assert rows["why"]["headline"] == _head(None)
         assert result["unscored"] == []
         assert result["last_at"] is None
+
+    def test_a_text_score_says_what_its_own_page_says_first(
+        self, auth_client, project, text_label
+    ):
+        texts = ("Too long", "Rude", "too long", "No date", {"other": 1}, "  ")
+        for index, text in enumerate(texts):
+            _score(
+                text_label,
+                text if isinstance(text, dict) else {"text": text},
+                project=project,
+                created_at=DAY + timedelta(hours=index),
+            )
+        # As an import may store it, and one before the range.
+        _score(text_label, "TOO LONG", project=project, created_at=DAY)
+        _score(text_label, {"text": "Rude"}, project=project, created_at=BEFORE)
+        [row] = _result(_overview(auth_client, project))["scores"]
+        page = _one(auth_client, project, text_label)
+        assert row["said_most"] == {"text": "too long", "n": 3}
+        most = page["details"]["said_most"][0]
+        assert (most["text"], most["n"]) == ("too long", 3)
+        # What holds no words is no answer, here and there.
+        assert row["n"] == page["distribution"]["n"] == 5
+        assert row["before"]["n"] == page["details"]["before"]["n"] == 1
 
     def test_a_score_without_an_answer_in_the_range_is_named(
         self, auth_client, project, thumbs_label, star_label
@@ -1108,31 +1133,6 @@ class TestOneScore:
         assert details["people"][0]["items"]["traces"] == 2
         assert details["people_total"] == 3
 
-    def test_a_person_without_a_name_is_their_address(
-        self, auth_client, project, thumbs_label, make_reviewer
-    ):
-        person = make_reviewer("Nameless")
-        User.objects.filter(pk=person.pk).update(name="  ")
-        _score(
-            thumbs_label,
-            {"value": "up"},
-            project=project,
-            created_at=DAY,
-            annotator=person,
-        )
-        [entry] = _one(auth_client, project, thumbs_label)["details"]["people"]
-        assert entry["name"] == person.email
-
-    def test_an_empty_range_says_when_the_last_score_was_given(
-        self, auth_client, project, thumbs_label, numeric_label
-    ):
-        long_ago = DAY - timedelta(days=200)
-        _score(thumbs_label, {"value": "up"}, project=project, created_at=long_ago)
-        _session_score(
-            thumbs_label,
-            {"value": "up"},
-            project=project,
-            at=long_ago + timedelta(days=2),
     def test_who_is_apart_from_the_others_on_the_same_traces(
         self, auth_client, project, star_label, thumbs_label, make_reviewer
     ):
@@ -1179,6 +1179,31 @@ class TestOneScore:
         # One in five the other way can be chance.
         assert apart(thumbs_label) == {"Asha": None, "Ben": None}
 
+    def test_a_person_without_a_name_is_their_address(
+        self, auth_client, project, thumbs_label, make_reviewer
+    ):
+        person = make_reviewer("Nameless")
+        User.objects.filter(pk=person.pk).update(name="  ")
+        _score(
+            thumbs_label,
+            {"value": "up"},
+            project=project,
+            created_at=DAY,
+            annotator=person,
+        )
+        [entry] = _one(auth_client, project, thumbs_label)["details"]["people"]
+        assert entry["name"] == person.email
+
+    def test_an_empty_range_says_when_the_last_score_was_given(
+        self, auth_client, project, thumbs_label, numeric_label
+    ):
+        long_ago = DAY - timedelta(days=200)
+        _score(thumbs_label, {"value": "up"}, project=project, created_at=long_ago)
+        _session_score(
+            thumbs_label,
+            {"value": "up"},
+            project=project,
+            at=long_ago + timedelta(days=2),
         )
         # Another score's answers do not stand in for this one's.
         _score(numeric_label, {"value": 1}, project=project, created_at=DAY)
