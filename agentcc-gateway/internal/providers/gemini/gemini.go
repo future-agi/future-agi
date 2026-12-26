@@ -312,13 +312,31 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 	if err != nil {
 		return models.RouteGemini, nil
 	}
-	return models.RouteGemini, models.GeminiOmittedParams(prepared)
+	drops := models.GeminiOmittedParams(prepared)
+	// The choice of a function leaves the custom tools out of prepared already.
+	if models.HasCustomTool(req.Tools) && !slices.Contains(drops, "custom_tools") {
+		drops = append(drops, "custom_tools")
+	}
+	return models.RouteGemini, drops
 }
 
 func logToolPolicyDrops(req *models.ChatCompletionRequest) {
 	if drops, names := models.GeminiToolPolicyWarning(req); len(drops) != 0 {
 		slog.Warn("gemini drops unenforceable tool settings", "parameters", drops, "tool_names", names)
 	}
+}
+
+// LackedTool is the refusal of a request for its custom tools, which Gemini does not have:
+// one with no other tool, a call of one in the history, or a choice that allows only them.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	if !p.ServesNativeGenAI(req.Model) {
+		return nil
+	}
+	if err := rejectUnsupportedTools(req.Tools, false); err != nil {
+		return common.LackedTool(err)
+	}
+	_, err := prepareToolRequest(req)
+	return common.LackedTool(err)
 }
 
 // prepareToolRequest selects the callable declarations before checking their

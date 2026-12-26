@@ -36,6 +36,13 @@ var toolPolicySupport = common.ToolPolicySupport{
 	NoCustomTools:  true,
 }
 
+// LackedTool is the refusal of a request whose choice allows custom tools only, which
+// Cohere does not have.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	_, err := prepareToolPolicy(req)
+	return common.LackedTool(err)
+}
+
 // prepareToolPolicy validates the request's tool_choice and returns an
 // independent request whose ToolChoice is nil (auto, or none on a model that
 // does not take the field), "none" or "required", and whose Tools hold only

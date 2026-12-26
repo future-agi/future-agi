@@ -87,6 +87,9 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 
 	// 3. Tool calls → tool_use blocks.
 	for _, tc := range msg.ToolCalls {
+		if tc.IsCustom() {
+			return nil, errCustomCall()
+		}
 		name := tc.Function.Name
 		if orig, ok := reverseNames[name]; ok {
 			name = orig
@@ -175,6 +178,9 @@ func (t *Translator) ResponseFromCanonicalWithMapping(
 
 	// Tool calls → tool_use blocks.
 	for _, tc := range msg.ToolCalls {
+		if tc.IsCustom() {
+			return nil, errCustomCall()
+		}
 		name := tc.Function.Name
 		if orig, ok := reverseNames[name]; ok {
 			name = orig
@@ -450,4 +456,10 @@ func dialectUsage(u *models.Usage) ResponseUsage {
 		CacheReadInputTokens:     cacheRead,
 		CacheCreationInputTokens: cacheWrite,
 	}
+}
+
+// errCustomCall is for a provider that answers with a call of a custom tool, which has free
+// text: the input of a tool_use is JSON. A client of this API cannot offer such a tool.
+func errCustomCall() *models.APIError {
+	return models.ErrUpstreamProvider(http.StatusBadGateway, "the provider answered with a call of a custom tool, which the Messages API cannot carry")
 }

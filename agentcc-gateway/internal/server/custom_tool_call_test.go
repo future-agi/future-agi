@@ -303,8 +303,8 @@ func TestAProviderWithoutCustomToolsEndsNoChain(t *testing.T) {
 		"it is the first":                         {[]string{"claude", "serves"}, "", http.StatusOK, "ok", 0, 1},
 		"it is the first, and no failover is set": {[]string{"claude", "serves"}, "", http.StatusOK, "ok", 0, 1},
 		"it is the first, then an outage":         {[]string{"claude", "down"}, "", http.StatusBadGateway, "is down", 1, 0},
-		"it is alone":                             {[]string{"claude"}, "", http.StatusBadRequest, "anthropic has no custom tools", 0, 0},
-		"neither has them":                        {[]string{"claude", "gemini"}, "", http.StatusBadRequest, "anthropic has no custom tools", 0, 0},
+		"it is alone":                             {[]string{"claude"}, "", http.StatusBadRequest, "claude has no custom tools", 0, 0},
+		"neither has them":                        {[]string{"claude", "gemini"}, "", http.StatusBadRequest, "claude has no custom tools", 0, 0},
 		"a call in the history, for Gemini":       {[]string{"down", "gemini", "serves"}, call, http.StatusOK, "ok", 1, 1},
 		"two without them, and another is left":   {[]string{"gemini", "claude", "serves"}, call, http.StatusOK, "ok", 0, 1},
 	} {
@@ -385,6 +385,137 @@ func TestAProviderWithoutCustomToolsEndsNoChain(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// An agent keeps one list of tools and allows a function alone for a turn. Claude gets that
+// function, first in a chain or after an outage.
+func TestClaudeGetsTheFunctionThatIsAllowedBesideACustomTool(t *testing.T) {
+	const tools = `"tools":[{"type":"custom","custom":{"name":"run_code"}},{"type":"function","function":{"name":"lookup"}}],"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"lookup"}}]}}`
+	for _, chain := range [][]string{{"claude"}, {"down", "claude"}} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%v/stream=%t", chain, stream), func(t *testing.T) {
+				var sent atomic.Value
+				down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+				t.Cleanup(down.Close)
+				claude := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodPost {
+						return
+					}
+					body, _ := io.ReadAll(r.Body)
+					sent.Store(string(body))
+					if stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = io.WriteString(w, claudeStream)
+						return
+					}
+					_, _ = io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+				}))
+				t.Cleanup(claude.Close)
+				cfg := config.DefaultConfig()
+				cfg.Providers = map[string]config.ProviderConfig{
+					"down":   {BaseURL: down.URL, APIKey: "k", APIFormat: "openai", Models: []string{"model-down"}},
+					"claude": {BaseURL: claude.URL, APIKey: "k", APIFormat: "anthropic", Models: []string{"model-claude"}},
+				}
+				cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{502, 503}}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				if len(chain) > 1 {
+					cfg.Routing.ModelFallbacks = map[string][]string{"model-down": {"model-claude"}}
+				}
+				_, gateway := adaptiveServer(t, cfg)
+				resp, err := gateway.Client().Post(gateway.URL+"/v1/chat/completions", "application/json",
+					strings.NewReader(fmt.Sprintf(`{"model":"model-%s","stream":%t,"messages":[{"role":"user","content":"go"}],%s}`, chain[0], stream, tools)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				body, _ := io.ReadAll(resp.Body)
+				got, _ := sent.Load().(string)
+				if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "ok") || !strings.Contains(got, `"name":"lookup"`) || strings.Contains(got, "run_code") {
+					t.Errorf("status %d: %s; Claude got %s", resp.StatusCode, body, got)
+				}
+			})
+		}
+	}
+}
+
+// A target that is passed over takes none of the run's attempts, and the log has it as
+// skipped.
+func TestATargetWithoutCustomToolsIsNoAttempt(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		var asked atomic.Int32
+		down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost {
+				asked.Add(1)
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(down.Close)
+		serves := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, chatStream)
+				return
+			}
+			_, _ = io.WriteString(w, chatAnswer)
+		}))
+		t.Cleanup(serves.Close)
+		cfg := config.DefaultConfig()
+		cfg.Providers = map[string]config.ProviderConfig{
+			"a-claude": {BaseURL: down.URL, APIKey: "k", APIFormat: "anthropic", Models: []string{"m"}},
+			"b-claude": {BaseURL: down.URL, APIKey: "k", APIFormat: "anthropic", Models: []string{"m"}},
+			"c-down":   {BaseURL: down.URL, APIKey: "k", APIFormat: "openai", Models: []string{"m"}},
+			"d-serves": {BaseURL: serves.URL, APIKey: "k", APIFormat: "openai", Models: []string{"m"}},
+		}
+		cfg.Routing.DefaultStrategy = "round-robin"
+		cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{502, 503}}
+		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"m": {{Provider: "a-claude"}, {Provider: "b-claude"}, {Provider: "c-down"}, {Provider: "d-serves"}}}
+		_, gateway := adaptiveServer(t, cfg)
+		for range 4 { // each of them is the first once
+			resp, err := gateway.Client().Post(gateway.URL+"/v1/chat/completions", "application/json",
+				strings.NewReader(fmt.Sprintf(`{"model":"m","stream":%t,"messages":[{"role":"user","content":"go"}],"tools":[{"type":"custom","custom":{"name":"run_code"}}]}`, stream)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("stream %t: status %d: %s", stream, resp.StatusCode, body)
+			}
+		}
+		if asked.Load() > 4 {
+			t.Errorf("stream %t: %d calls of targets that serve nothing", stream, asked.Load())
+		}
+	}
+}
+
+// A provider that answers a Messages client with a custom call that nobody offered: the
+// answer cannot carry it, and that is the provider's fault.
+func TestAMessagesClientGetsNoCustomCall(t *testing.T) {
+	message, delta := customCall("run_code", codeInput)
+	for _, stream := range []bool{false, true} {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, `data: {"id":"c","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant",`+delta+`}}]}`+"\n\n"+`data: {"id":"c","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":"c","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":null,`+message+`},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+		}))
+		t.Cleanup(upstream.Close)
+		cfg := config.DefaultConfig()
+		cfg.Providers = map[string]config.ProviderConfig{"own": {BaseURL: upstream.URL, APIKey: "k", APIFormat: "openai", Models: []string{"m"}}}
+		_, gateway := adaptiveServer(t, cfg)
+		resp, err := gateway.Client().Post(gateway.URL+"/v1/messages", "application/json",
+			strings.NewReader(fmt.Sprintf(`{"model":"m","max_tokens":20,"stream":%t,"messages":[{"role":"user","content":"go"}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}]}`, stream)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if strings.Contains(string(body), "print(") || strings.Contains(string(body), "failed to format") || !stream && (resp.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), "which the Messages API cannot carry")) || stream && !strings.Contains(string(body), "event: error") {
+			t.Errorf("stream %t: status %d: %s", stream, resp.StatusCode, body)
 		}
 	}
 }

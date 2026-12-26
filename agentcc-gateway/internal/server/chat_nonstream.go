@@ -257,6 +257,9 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if chain := messagesChainFrom(ctx); chain != nil && !chain.takes(rc, p) {
 		return nil, routing.SkipHop(prev, models.ReasonPolicy)
 	}
+	if err := h.passesOverLackedTool(rc, p, kind, providerID, prev); err != nil {
+		return nil, err
+	}
 	if err := h.uncheckedInputRefusal(ctx, rc, p); err != nil {
 		return nil, err
 	}
@@ -335,17 +338,25 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if unanswered {
 		markDispatchedWithoutUsage(rc, attemptID)
 	}
-	return resp, afterLackedTool(prev, err)
+	return resp, err
 }
 
-// afterLackedTool is err of an attempt after one that ended with prev. A provider that was
-// passed over because it lacks a tool says nothing about the request, so the caller reads
-// what happened before.
-func afterLackedTool(prev, err error) error {
-	if prev != nil && routing.LacksTool(err) {
-		return routing.SkipHop(prev, models.ReasonPolicy)
+// passesOverLackedTool is the error by which a chain leaves p out because it does not have
+// the request's custom tools; nil when p can be asked. It is no attempt: nothing is sent
+// and nothing is said about p's health. The log has it as skipped.
+func (h *Handlers) passesOverLackedTool(rc *models.RequestContext, p providers.Provider, kind models.AttemptKind, providerID string, prev error) error {
+	lacks, ok := p.(interface {
+		LackedTool(*models.ChatCompletionRequest) error
+	})
+	if !ok || !rc.Request.UsesCustomTools() {
+		return nil
 	}
-	return err
+	refusal := lacks.LackedTool(rc.Request)
+	if refusal == nil {
+		return nil
+	}
+	h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, rc.Request.Model)
+	return routing.PassOver(prev, refusal)
 }
 
 // dispatchTrace observes, through net/http's client trace, whether an

@@ -110,6 +110,7 @@ var ErrHopSkipped = errors.New("routing: fallback hop skipped")
 type hopSkipped struct {
 	reason string
 	prev   error
+	free   bool // PassOver: it takes none of the run's attempts
 }
 
 func (e *hopSkipped) Error() string {
@@ -131,6 +132,23 @@ func SkipHop(prev error, reason string) error {
 		prev = before
 	}
 	return &hopSkipped{reason: reason, prev: prev}
+}
+
+// PassOver is the error of a target that is not asked after prev because it lacks a tool
+// of the request (refusal, LacksTool). It says nothing about the request and takes none of
+// the attempts. When it is the first target, the refusal stands until another one answers.
+func PassOver(prev, refusal error) error {
+	if prev == nil {
+		return refusal
+	}
+	skipped := SkipHop(prev, models.ReasonPolicy).(*hopSkipped)
+	skipped.free = true
+	return skipped
+}
+
+func isFree(err error) bool {
+	var s *hopSkipped
+	return errors.As(err, &s) && s.free || !IsHopSkipped(err) && LacksTool(err)
 }
 
 // SkippedHop reports whether err is a refused hop and, if so, why and the
@@ -447,6 +465,9 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 		callErr := f.callTarget(targetCtx, res, kind, prevErr, target, targetModel, call)
 		excluded[target.ProviderID] = true
 
+		if isFree(callErr) {
+			attempt--
+		}
 		if _, before, skipped := SkippedHop(callErr); skipped {
 			recLease.Abandon()
 			extraModelLease.Abandon()

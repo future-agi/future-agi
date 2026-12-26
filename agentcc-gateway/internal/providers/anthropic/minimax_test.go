@@ -1,9 +1,17 @@
 package anthropic
 
 import (
+	"context"
+	"crypto/tls"
 	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -108,4 +116,54 @@ func TestMiniMaxTranslateRequest_PlainTextAndEmptyAssistantThinking(t *testing.T
 			}
 		}
 	})
+}
+
+// MiniMax shares Anthropic's API and not its refusals: it gets the tool as it was sent, also
+// through an organization's own entry, which says what it is by its address only. Another
+// entry's refusal has the entry's name.
+func TestMiniMaxGetsACustomTool(t *testing.T) {
+	const tool = `{"type":"custom","custom":{"name":"run_code"}}`
+	for name, tc := range map[string]struct {
+		cfg     config.ProviderConfig
+		refused bool
+	}{
+		"an entry of type minimax":  {config.ProviderConfig{Type: "minimax", BaseURL: "https://proxy.example.com"}, false},
+		"its address":               {config.ProviderConfig{BaseURL: "https://api.minimax.io/anthropic"}, false},
+		"its address in China":      {config.ProviderConfig{BaseURL: "https://api.minimaxi.com/anthropic"}, false},
+		"a name that looks like it": {config.ProviderConfig{BaseURL: "https://api.minimax.io.example.com"}, true},
+		"Anthropic":                 {config.ProviderConfig{BaseURL: "https://api.anthropic.com"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent string
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				sent = string(body)
+				_, _ = io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+			}))
+			defer upstream.Close()
+			cfg := tc.cfg
+			cfg.APIKey = "synthetic-key"
+			cfg.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, network, upstream.Listener.Addr().String())
+			}
+			provider, err := New("my-entry", cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = provider.Close() }()
+			provider.httpClient.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // the stand-in's own certificate
+			req := &models.ChatCompletionRequest{}
+			if err := json.Unmarshal([]byte(`{"model":"MiniMax-M2","messages":[{"role":"user","content":"go"}],"tools":[`+tool+`]}`), req); err != nil {
+				t.Fatal(err)
+			}
+			_, err = provider.ChatCompletion(context.Background(), req)
+			if tc.refused {
+				if err == nil || sent != "" || !strings.Contains(err.Error(), "my-entry has no custom tools") {
+					t.Errorf("%v, sent %s; want the refusal of my-entry", err, sent)
+				}
+			} else if err != nil || !strings.Contains(sent, tool) {
+				t.Errorf("%v, sent %s; want the tool as it was written", err, sent)
+			}
+		})
+	}
 }

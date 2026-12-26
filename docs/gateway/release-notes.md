@@ -4167,17 +4167,28 @@ and the limits of keys that make such calls; they are used up faster than before
   `x-agentcc-translation-drops` and the metadata of the request in **Logs** say so now:
   `custom_tools_unsupported`. Where the provider refused the request, for a custom tool at
   Anthropic and for a call of one in the history, the gateway refuses it with a 400
-  `unsupported_tool` that says why. MiniMax gets such a tool as it was sent, as before.
+  `unsupported_tool` that says why. MiniMax gets such a tool as it was sent, as before,
+  from an entry in the configuration file and from one of an organization. Only a tool that
+  would be sent counts: when `allowed_tools` names functions only, each of them answers as
+  before.
 - In a chain of models or targets, a provider that would refuse the request for its custom
-  tools is not asked while another one is left. The caller gets that 400 only when there is
-  none, and after an outage the error of the outage.
+  tools is not asked while another one is left, also when the statuses set for a fallback
+  do not name 400. It takes none of the attempts, and **Logs** has it as skipped. The caller
+  gets that 400 only when no other one is left, and after an outage the error of the outage.
+  Two providers of one model without a failover are no chain: the one whose turn it is
+  answers.
+- `/v1/messages` has no custom tools of this form. When a model calls one there all the
+  same, the answer is a 502 that says so.
 
 Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustomTools`,
 `TestAnswerCheck_ACustomCallIsRead`, `TestCustomToolsAreSentLeftOutOrRefused`,
 `TestAListOfAllowedToolsAdmitsACustomTool`, `TestACustomToolGoesOverTheResponsesAPI`,
 `TestACustomCallComesBackFromTheResponsesAPI`,
 `TestCustomToolsFollowTheRouteOfTheModel`,
-`TestAProviderWithoutCustomToolsEndsNoChain`.
+`TestAProviderWithoutCustomToolsEndsNoChain`,
+`TestClaudeGetsTheFunctionThatIsAllowedBesideACustomTool`,
+`TestATargetWithoutCustomToolsIsNoAttempt`, `TestMiniMaxGetsACustomTool`,
+`TestAMessagesClientGetsNoCustomCall`.
 
 **Who notices:** callers with custom tools; and owners of a tool permission: a list that
 forbids a custom tool by its name now holds, and a list that allows only some tools can

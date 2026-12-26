@@ -50,11 +50,12 @@ func TestCustomToolsAreSentLeftOutOrRefused(t *testing.T) {
 		"bedrock, Converse": {"us.amazon.nova-pro-v1:0", "left out", func(id string, c config.ProviderConfig) (providers.Provider, error) { return bedrock.New(id, c) }},
 	} {
 		for what, request := range map[string]struct{ messages, tools, choice string }{
-			"the tool":                    {"", tool, ""},
-			"the tool beside a function":  {"", function + "," + tool, ""},
-			"a call in the history":       {history, tool, ""},
-			"a call, and only a function": {history, function, ""},
-			"only the tool is allowed":    {"", function + "," + tool, `,"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"custom","custom":{"name":"run_code"}}]}}`},
+			"the tool":                     {"", tool, ""},
+			"the tool beside a function":   {"", function + "," + tool, ""},
+			"a call in the history":        {history, tool, ""},
+			"a call, and only a function":  {history, function, ""},
+			"only the function is allowed": {"", tool + "," + function, `,"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"lookup"}}]}}`},
+			"only the tool is allowed":     {"", function + "," + tool, `,"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"custom","custom":{"name":"run_code"}}]}}`},
 		} {
 			for _, stream := range []bool{false, true} {
 				t.Run(name+"/"+what+map[bool]string{true: "/stream"}[stream], func(t *testing.T) {
@@ -85,6 +86,21 @@ func TestCustomToolsAreSentLeftOutOrRefused(t *testing.T) {
 						_, err = provider.ChatCompletion(context.Background(), req)
 					}
 					way := p.way
+					if what == "only the function is allowed" {
+						body := strings.Join(sent, "")
+						if err != nil && !(stream && strings.HasPrefix(name, "bedrock")) || len(sent) != 1 || strings.Contains(body, "Runs code.") || !strings.Contains(body, "lookup") {
+							t.Errorf("%v, sent %q; want the request with the function alone", err, sent)
+						}
+						if way == "left out" {
+							_, drops := provider.(interface {
+								ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
+							}).ChatRouteDrops(req)
+							if !slices.Contains(drops, "custom_tools") {
+								t.Errorf("the answer names %q", drops)
+							}
+						}
+						return
+					}
 					switch {
 					case way == "left out" && (request.messages != "" && name != "cohere" || request.choice != ""), name == "gemini" && !strings.Contains(request.tools, "lookup"):
 						way = "refused"
@@ -131,29 +147,5 @@ func TestACustomToolIsNotGeminisOwn(t *testing.T) {
 	}
 	if err := gemini.RejectUnsupportedTools(req.Tools); err == nil || err.Code != "unsupported_tool" {
 		t.Errorf("%v; want the tool refused", err)
-	}
-}
-
-// MiniMax shares Anthropic's API and not its refusals: it gets the tool as it was sent.
-func TestMiniMaxGetsACustomTool(t *testing.T) {
-	const tool = `{"type":"custom","custom":{"name":"run_code"}}`
-	var sent string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		sent = string(body)
-		_, _ = io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
-	}))
-	defer upstream.Close()
-	provider, err := anthropic.New("minimax", config.ProviderConfig{Type: "minimax", BaseURL: upstream.URL, APIKey: "synthetic-key"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = provider.Close() }()
-	req := &models.ChatCompletionRequest{}
-	if err := json.Unmarshal([]byte(`{"model":"MiniMax-M2","messages":[{"role":"user","content":"go"}],"tools":[`+tool+`]}`), req); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.ChatCompletion(context.Background(), req); err != nil || !strings.Contains(sent, tool) {
-		t.Errorf("%v, sent %s; want the tool as it was written", err, sent)
 	}
 }

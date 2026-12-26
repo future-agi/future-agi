@@ -2,6 +2,7 @@ package common
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -23,8 +24,16 @@ type ToolPolicySupport struct {
 // free text) or with a call of one in its history (RefuseCustomCalls), for a provider that
 // refuses such a tool itself, in words that do not say why. Another provider without such
 // tools gets the request without them, and the answer names them (models.OmittedParams).
+//
+// Only a tool that would be sent counts: allowed_tools can leave the custom ones out.
 func RefuseCustomTools(provider string, req *models.ChatCompletionRequest) error {
-	if slices.ContainsFunc(req.Tools, func(t models.Tool) bool { _, ok := t.Custom(); return ok }) {
+	tools := req.Tools
+	if allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice); err == nil && allowed != nil {
+		if kept, err := allowed.Filter(tools); err == nil {
+			tools = kept
+		}
+	}
+	if models.HasCustomTool(tools) {
 		return ErrNoCustomTools(provider)
 	}
 	return RefuseCustomCalls(provider, req)
@@ -37,6 +46,16 @@ func RefuseCustomCalls(provider string, req *models.ChatCompletionRequest) error
 		return slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom)
 	}) {
 		return ErrNoCustomTools(provider)
+	}
+	return nil
+}
+
+// LackedTool is err when it is ErrNoCustomTools, else nil: any other refusal is the
+// adapter's to make when it is asked.
+func LackedTool(err error) error {
+	var refusal *models.APIError
+	if errors.As(err, &refusal) && refusal.LacksTool() {
+		return refusal
 	}
 	return nil
 }

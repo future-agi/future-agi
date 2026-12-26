@@ -53,7 +53,7 @@ var chatParams = []chatParam{
 		return r.ServiceTier != "" && r.ServiceTier != "auto" && r.ServiceTier != "default"
 	}},
 	{"custom_tools", func(r *ChatCompletionRequest) bool {
-		return slices.ContainsFunc(r.Tools, func(t Tool) bool { _, ok := t.Custom(); return ok })
+		return HasCustomTool(r.Tools)
 	}},
 	{"parallel_tool_calls", func(r *ChatCompletionRequest) bool {
 		return r.ParallelToolCalls != nil && !*r.ParallelToolCalls && len(r.Tools) > 0 && !toolChoiceIsNone(r.ToolChoice)

@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -124,6 +125,18 @@ func marshalAsWritten(v any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// UsesCustomTools reports whether r offers a custom tool or has a call of one in its
+// history.
+func (r *ChatCompletionRequest) UsesCustomTools() bool {
+	return r != nil && (HasCustomTool(r.Tools) ||
+		slices.ContainsFunc(r.Messages, func(m Message) bool { return slices.ContainsFunc(m.ToolCalls, ToolCall.IsCustom) }))
+}
+
+// HasCustomTool reports whether one of tools is a custom one in OpenAI's form.
+func HasCustomTool(tools []Tool) bool {
+	return slices.ContainsFunc(tools, func(t Tool) bool { _, ok := t.Custom(); return ok })
 }
 
 // CustomTool is what a tools entry {"type":"custom","custom":{...}} declares.

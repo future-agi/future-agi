@@ -21,6 +21,10 @@ type toolRef struct {
 	name    string
 	builtin bool
 	custom  bool // a custom tool: a pattern can also name them all, by their type
+	// beside is a function's name in an entry of another type. It is the tool's own name in
+	// one of type builtin_function.
+	beside string
+	own    bool
 }
 
 // matches reports whether a configured pattern covers this tool.
@@ -32,6 +36,9 @@ type toolRef struct {
 // function called "codeExecution" is not covered by a rule about the built-in
 // code_execution, and the reverse.
 func (g *ToolPermGuardrail) matches(tool toolRef) bool {
+	if tool.beside != "" && (tool.own || g.mode == "denylist") && g.matchesAny(tool.beside) {
+		return true
+	}
 	if !tool.builtin {
 		return g.matchesAny(tool.name) || tool.custom && g.matchesAny(models.ToolTypeCustom)
 	}
@@ -129,7 +136,9 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 				Message: "tool permission cannot read the functions this request offers: each needs a name",
 			}
 		}
-		if g.mode != "audit" && slices.ContainsFunc(offered, models.Tool.ContradictsItsType) {
+		if g.mode != "audit" && slices.ContainsFunc(offered, func(t models.Tool) bool {
+			return t.Type == models.ToolTypeCustom && t.ContradictsItsType()
+		}) {
 			return &guardrails.CheckResult{
 				Pass:    false,
 				Score:   1.0,
@@ -141,11 +150,15 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 			// beside it. An entry naming one capability in its type and another
 			// in its function passed a denylist for the first and was sent
 			// anyway, and a bare {"google_search":{}} names no function at all.
-			tools = append(tools, toolRef{
+			ref := toolRef{
 				name:    tool.Capability(),
 				builtin: tool.NamesBuiltinCapability(),
 				custom:  tool.Type == models.ToolTypeCustom,
-			})
+			}
+			if !tool.IsFunction() {
+				ref.beside, ref.own = tool.Function.Name, tool.Type == "builtin_function"
+			}
+			tools = append(tools, ref)
 		}
 	}
 

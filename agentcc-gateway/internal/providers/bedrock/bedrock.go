@@ -105,6 +105,13 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// LackedTool is the refusal of a request for its custom tools, which Bedrock does not have:
+// a call of one in the history, or a choice that allows only them.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	_, err := prepareToolPolicy(req)
+	return common.LackedTool(err)
+}
+
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
 	if err := common.RefuseCustomCalls("bedrock", req); err != nil {
 		return nil, err
