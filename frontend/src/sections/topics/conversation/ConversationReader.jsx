@@ -534,7 +534,7 @@ const Body = React.forwardRef(function Body(
     told,
     setTold,
     kept,
-    startAt: kept.view === view && kept.top !== undefined ? null : startAt,
+    startAt: kept.top !== undefined || kept.carry ? null : startAt,
     say,
   });
   kept.reading = reading;
@@ -1002,10 +1002,20 @@ export default function ConversationReader({
 
   const kept = () => {
     const was = places.current.get(id);
-    // What was open stays open when the drawer goes from two columns to one,
-    // but the place in the words is another.
+    // When the drawer goes from two columns to one, by a zoom or a tablet that
+    // is turned, what was open stays open, and whoever has read on stays at
+    // that turn; else the conversation opens anew in the other layout.
     if (!was || was.wide !== wide) {
-      places.current.set(id, { wide, view: was?.view });
+      const { view, reading, part, still } = was ?? {};
+      const read = still === false && { reading, part };
+      places.current.set(id, {
+        wide,
+        view,
+        ...(read && {
+          reading,
+          carry: { kind: "carry", n: reading, part },
+        }),
+      });
     }
     return places.current.get(id);
   };

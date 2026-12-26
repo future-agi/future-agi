@@ -24,7 +24,10 @@ const turn = (n) => document.querySelector(`#turn-${n}`);
 const turns = () => [...document.querySelectorAll(".turn")];
 const heightOf = (el) => (el.classList.contains("turn") ? 300 : 30);
 const sum = (rows) => rows.reduce((all, el) => all + heightOf(el), 0);
-const isTalk = (el) => Boolean(el.matches?.(".talk"));
+// What scrolls: the words beside the claim, or all of it in one column.
+let width = 960;
+const isTalk = (el) =>
+  Boolean(el.matches?.(width < 900 ? ".sheet" : ".talk"));
 let scrolled = 0;
 
 function rectOf(el) {
@@ -48,7 +51,13 @@ const define = (name, how) => {
 beforeEach(() => {
   scrolled = 0;
   height = HEIGHT;
+  width = 960;
   const all = () => sum([...document.querySelector(".col").children]);
+  define("clientWidth", {
+    get() {
+      return this.matches?.(".reader") ? width : 0;
+    },
+  });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     function rect() {
       return { left: 0, right: 0, width: 0, height: 0, ...rectOf(this) };
@@ -135,7 +144,8 @@ const button = (name) => screen.getByRole("button", { name });
 const press = (name) => fireEvent.click(button(name), { detail: 1 });
 
 describe("a drawer that changes its size", () => {
-  it("puts the break in its place again, until somebody scrolls", async () => {
+  // Gives the drawer another size: `resize(height, width)`.
+  const drawer = () => {
     const seen = [];
     vi.stubGlobal(
       "ResizeObserver",
@@ -151,16 +161,52 @@ describe("a drawer that changes its size", () => {
         disconnect() {}
       },
     );
-    const resize = async (to) => {
+    return async (to, wide = 960) => {
       height = to;
-      const contentRect = { width: 960, height: to };
+      width = wide;
+      const contentRect = { width, height };
       act(() =>
         seen
-          .filter(([el]) => el.matches(".reader"))
+          .filter(([el]) => el.matches(".reader") && el.isConnected)
           .forEach(([, tell]) => tell([{ contentRect }])),
       );
       await rest(50);
     };
+  };
+
+  it("stays at the turn being read when two columns become one, and back", async () => {
+    const resize = drawer();
+    render(ui("a", long(12, 2)));
+    await resize(HEIGHT);
+    fireEvent.click(button(/^Turn 8:/), { detail: 1 });
+    await rest(50);
+    expect(rectOf(turn(8)).top).toBe(14);
+    // A third of it has gone by.
+    await scrollBy(114);
+    scrolled = 0;
+    await resize(HEIGHT, 600);
+    const now = () => document.querySelector("[aria-current]").dataset.go;
+    expect(now()).toBe("8");
+    // Under the bars of one column, less that third.
+    expect(rectOf(turn(8)).top).toBe(100 - 114);
+    scrolled = 0;
+    await resize(HEIGHT);
+    expect(now()).toBe("8");
+    expect(rectOf(turn(8)).top).toBe(14 - 114);
+  });
+
+  it("opens anew in the other layout while nobody has read on", async () => {
+    const resize = drawer();
+    render(ui("a", long(12, 4)));
+    await resize(HEIGHT);
+    await resize(HEIGHT, 600);
+    expect(scrolled).toBe(0);
+    await resize(HEIGHT);
+    expect(rectOf(turn(4)).top).toBe(216 - 48);
+  });
+
+  it("puts the break in its place again, until somebody scrolls", async () => {
+    const resize = drawer();
     render(ui("a", long(6, 3)));
     await resize(HEIGHT);
     // A quarter of the way down, below the bar of 48 px.

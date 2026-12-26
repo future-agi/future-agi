@@ -101,7 +101,9 @@ export default function useReaderPlace({
   const [, draw] = useState(0);
   const now = useRef(reading);
   const pending = useRef(
-    startAt ? { kind: "turn", n: startAt, jump: true } : null,
+    startAt
+      ? { kind: "turn", n: startAt, jump: true }
+      : kept.top === undefined && kept.carry,
   );
   // The turn a jump went to, and the place it ended at: it stays lit until
   // one scrolls on. `first`: nobody has scrolled since the opening.
@@ -196,15 +198,15 @@ export default function useReaderPlace({
     if (wide) return 14;
     return BAR + STUCK + (find(".rail")?.offsetHeight ?? 0) + 16;
   };
+  const upper = () => topOf(isLow() || !wide ? root.current : scroller());
   // Scrolls until `el` stands under the bars, `below` px further down.
   const bring = (el, { jump = false, below = 0 } = {}) => {
     const sc = scroller();
-    const base = topOf(isLow() || !wide ? root.current : sc);
     const top = Math.max(
       0,
       Math.min(
         sc.scrollHeight - sc.clientHeight,
-        sc.scrollTop + topOf(el) - base - headroom() - below,
+        sc.scrollTop + topOf(el) - upper() - headroom() - below,
       ),
     );
     const near = Math.abs(top - sc.scrollTop) < FAR;
@@ -234,7 +236,7 @@ export default function useReaderPlace({
       find(".stuck")?.toggleAttribute("data-on", gone);
     }
     const N = model.turns.length;
-    if (N < 2 || !sc.clientHeight) return;
+    if (!N || !sc.clientHeight) return;
     const still = stillAt(root.current.clientHeight);
     const line = wide
       ? topOf(sc) + (isLow() ? 56 : 40 + Math.min(sc.scrollTop, still - 40))
@@ -248,9 +250,14 @@ export default function useReaderPlace({
     }
     read(n);
     // Where the turn being read stands: with it one finds the place again
-    // when fewer turns are drawn.
+    // when fewer turns are drawn, and in the other layout, where a turn is
+    // higher or lower: how much of it has gone by.
     const turn = turns.find((el) => Number(el.dataset.x) === n);
     kept.at = turn ? topOf(turn) - topOf(sc) : undefined;
+    const by = turn ? upper() + headroom() - topOf(turn) : 0;
+    kept.part = by > 0 ? by / (bottomOf(turn) - topOf(turn) || 1) : 0;
+    const { first, top } = aim.current ?? {};
+    kept.still = Boolean(first) && Math.abs(top - sc.scrollTop) < 4;
   };
 
   // Lays everything around the line at which the break stands. Adding an
@@ -433,6 +440,16 @@ export default function useReaderPlace({
       light(root.current, wait.v);
       return true;
     },
+    // The drawer went from two columns to one, or back: the turn being read
+    // stands under the bars, or as much of it has gone by as before.
+    carry({ n, part }) {
+      const turn = box(n);
+      if (!turn) return true;
+      const gone = part * (bottomOf(turn) - topOf(turn));
+      aim.current = { n, top: bring(turn, { jump: true, below: -gone }) };
+      look();
+      return true;
+    },
     // What is to have the focus was not drawn yet.
     focus(wait) {
       find(wait.focus)?.focus({ preventScroll: true });
@@ -476,13 +493,13 @@ export default function useReaderPlace({
   useLayoutEffect(() => {
     const sc = scroller();
     if (!comesBack.current || !sc) return;
-    const { top, at } = kept;
+    const { top, at, still } = kept;
     if (kept.style) find(".talk > .col")?.setAttribute("style", kept.style);
     sc.scrollTop = top;
     const turn = at === undefined ? null : box(now.current);
     const off = turn ? topOf(turn) - topOf(sc) - at : 0;
     if (off) sc.scrollTop += off;
-    aim.current = { n: now.current, top: sc.scrollTop };
+    aim.current = { n: now.current, top: sc.scrollTop, first: still };
     look();
     // Only when the conversation is opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
