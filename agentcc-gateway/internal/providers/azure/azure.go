@@ -659,7 +659,8 @@ func (p *Provider) refusal(resp *http.Response, body []byte) *models.APIError {
 	return e
 }
 
-func parseProviderError(status int, body []byte, secrets ...string) *models.APIError {
+func parseProviderError(status int, body []byte, secrets ...string) (refusal *models.APIError) {
+	defer func() { refusal.ProviderText = common.ErrorExcerpt(body, 4096, secrets...) }()
 	var errResp models.ErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
 		// Status is what the client gets (an upstream 5xx is a 502);

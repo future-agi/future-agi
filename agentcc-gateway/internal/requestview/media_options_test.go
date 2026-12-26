@@ -22,43 +22,52 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		noise[i] = byte(i * i >> 3)
 	}
 	sample := base64.StdEncoding.EncodeToString(noise)
+	safe := strings.NewReplacer("+", "-", "/", "_").Replace(sample)
+	recording := "data:audio/webm;codecs=opus;base64," + sound
+	samples := []string{sample, sample[:1000], sample + "\n", sample[:1500] + "\r\n" + sample[1500:], safe, recording, "data:audio/wav;base64,QUJD\nQUJD", "data:application/octet-stream;x=1;base64,QUJD"}
 	together := strings.Repeat("sayitslowlynow", 100)
 	for option, want := range map[string][]string{
 		`"output_format":"webp"`: nil, `"size":"1024x1536"`: nil, `"seed":7`: nil, `"moderation":"low"`: nil, `"aspect":"16:9"`: nil, `"x":""`: nil,
 		`"note":"say it slowly"`: {"say it slowly"}, `"note":"alice@example.com"`: {"alice@example.com"}, `"note":"123-45-6789"`: {"123-45-6789"},
 		`"note":"猫"`: {"猫"}, `"note":"AKIA0123456789ABCDEF"`: {"AKIA0123456789ABCDEF"},
-		`"hotwords":["Ada","Ben"]`:                                {"Ada", "Ben"},
-		`"instructions":"Sing"`:                                   {"Sing"},
-		`"x":{"b":[1,{"instructions":"low"}],"a":"low"}`:          {"low"},
-		`"x":{"a name of words":1}`:                               {"a name of words"},
-		`"x":{"silence_duration_ms":1,"top_k":2,"a.b":3}`:         nil,
-		`"x":{"123-45-6789":1,"say-it-slowly-now":2}`:             {"123-45-6789", "say-it-slowly-now"},
-		`"x":{"AKIA0123456789ABCDEF":"low"}`:                      {"AKIA0123456789ABCDEF"},
-		`"say-it-slowly-now":1`:                                   {"say-it-slowly-now"},
-		`"hotwords":[{"word":"Ada","boost":2}]`:                   {"boost", "word", "Ada"},
-		`"x":{"hotwords":{"Ada":{"like":"Eda"}}}`:                 {"Ada", "like", "Eda"},
-		`"voice_sample":"` + sample + `"`:                         {sample},
-		`"voice_sample":["` + sample[:1000] + `"]`:                {sample[:1000]},
-		`"voice_sample":"` + sample[:996] + `"`:                   {sample[:996]},
-		`"voice_sample":"` + sample + `\n"`:                       {sample + "\n"},
-		`"voice_sample":"` + sample + `."`:                        {sample + "."},
-		`"voice_sample":"` + together + `"`:                       {together},
-		`"voice_sample":"` + together + `+1"`:                     {together + "+1"},
-		`"voice_sample":"` + strings.ToUpper(together) + `+1"`:    {strings.ToUpper(together) + "+1"},
-		`"voice_sample":"` + together + `Now1"`:                   {together + "Now1"},
-		`"voice_sample":"` + together + `Now+"`:                   {together + "Now+"},
-		`"instructions":"` + sample + `"`:                         {sample},
-		`"voice_sample":"data:audio/wav;base64,` + sound + `"`:    nil,
-		`"voice_sample":"data:image/png;base64,QUJD"`:             nil,
-		`"voice_sample":"data:audio/wav;base64,QUI"`:              nil,
-		`"voice_sample":"data:audio/wav;base64,say it"`:           {"data:audio/wav;base64,say it"},
-		`"voice_sample":"data:audio/wav;base64,QUJD\nQUJD"`:       {"data:audio/wav;base64,QUJD\nQUJD"},
-		`"voice_sample":"data:audio/wav;base64,"`:                 {"data:audio/wav;base64,"},
-		`"voice_sample":"data:;base64,QUJD"`:                      {"data:;base64,QUJD"},
-		`"voice_sample":"data:text/plain;base64,QUJD"`:            {"data:text/plain;base64,QUJD"},
-		`"voice_sample":"data:audio/wav;x=say it;base64,QUJD"`:    {"data:audio/wav;x=say it;base64,QUJD"},
-		`"instructions":"data:audio/wav;base64,` + sound + `"`:    {"data:audio/wav;base64," + sound},
-		`"negative_prompt":"data:audio/wav;base64,` + sound + `"`: {"data:audio/wav;base64," + sound},
+		`"hotwords":["Ada","Ben"]`:                                        {"Ada", "Ben"},
+		`"instructions":"Sing"`:                                           {"Sing"},
+		`"x":{"b":[1,{"instructions":"low"}],"a":"low"}`:                  {"low"},
+		`"x":{"a name of words":1}`:                                       {"a name of words"},
+		`"x":{"silence_duration_ms":1,"top_k":2,"a.b":3}`:                 nil,
+		`"x":{"123-45-6789":1,"say-it-slowly-now":2}`:                     {"123-45-6789", "say-it-slowly-now"},
+		`"x":{"AKIA0123456789ABCDEF":"low"}`:                              {"AKIA0123456789ABCDEF"},
+		`"say-it-slowly-now":1`:                                           {"say-it-slowly-now"},
+		`"hotwords":[{"word":"Ada","boost":2}]`:                           {"boost", "word", "Ada"},
+		`"x":{"hotwords":{"Ada":{"like":"Eda"}}}`:                         {"Ada", "like", "Eda"},
+		`"voice_sample":"` + sample + `"`:                                 {sample},
+		`"voice_sample":["` + sample[:1000] + `"]`:                        {sample[:1000]},
+		`"voice_sample":"` + sample[:996] + `"`:                           {sample[:996]},
+		`"voice_sample":"` + sample + `\n"`:                               {sample + "\n"},
+		`"voice_sample":"` + sample + `."`:                                {sample + "."},
+		`"voice_sample":"` + sample[:1500] + `\r\n` + sample[1500:] + `"`: {sample[:1500] + "\r\n" + sample[1500:]},
+		`"voice_sample":"` + safe + `"`:                                   {safe},
+		`"voice_sample":"` + safe[:1000] + `/+"`:                          {safe[:1000] + "/+"},
+		`"voice_sample":"` + recording + `"`:                              {recording},
+		`"voice_sample":"data:application/octet-stream;x=1;base64,QUJD"`:  {"data:application/octet-stream;x=1;base64,QUJD"},
+		`"Hotwords":["Ada"],"x":{"Instructions":"low"}`:                   {"Ada", "low"},
+		`"voice_sample":"` + together + `"`:                               {together},
+		`"voice_sample":"` + together + `+1"`:                             {together + "+1"},
+		`"voice_sample":"` + strings.ToUpper(together) + `+1"`:            {strings.ToUpper(together) + "+1"},
+		`"voice_sample":"` + together + `Now1"`:                           {together + "Now1"},
+		`"voice_sample":"` + together + `Now+"`:                           {together + "Now+"},
+		`"instructions":"` + sample + `"`:                                 {sample},
+		`"voice_sample":"data:audio/wav;base64,` + sound + `"`:            nil,
+		`"voice_sample":"data:image/png;base64,QUJD"`:                     nil,
+		`"voice_sample":"data:audio/wav;base64,QUI"`:                      nil,
+		`"voice_sample":"data:audio/wav;base64,say it"`:                   {"data:audio/wav;base64,say it"},
+		`"voice_sample":"data:audio/wav;base64,QUJD\nQUJD"`:               {"data:audio/wav;base64,QUJD\nQUJD"},
+		`"voice_sample":"data:audio/wav;base64,"`:                         {"data:audio/wav;base64,"},
+		`"voice_sample":"data:;base64,QUJD"`:                              {"data:;base64,QUJD"},
+		`"voice_sample":"data:text/plain;base64,QUJD"`:                    {"data:text/plain;base64,QUJD"},
+		`"voice_sample":"data:audio/wav;x=say it;base64,QUJD"`:            {"data:audio/wav;x=say it;base64,QUJD"},
+		`"instructions":"data:audio/wav;base64,` + sound + `"`:            {"data:audio/wav;base64," + sound},
+		`"negative_prompt":"data:audio/wav;base64,` + sound + `"`:         {"data:audio/wav;base64," + sound},
 	} {
 		var picture models.ImageRequest
 		if err := json.Unmarshal([]byte(`{"model":"m","prompt":"a ferry",`+option+`}`), &picture); err != nil {
@@ -71,7 +80,7 @@ func TestSettingsAreNoTexts(t *testing.T) {
 			if !field.Option {
 				t.Errorf("%s is read as what the caller says", field.At)
 			}
-			if want := strings.HasPrefix(option, `"voice_sample"`) && (field.Text == sample || field.Text == sample[:1000]); field.Sample != want {
+			if want := strings.HasPrefix(option, `"voice_sample"`) && slices.Contains(samples, field.Text); field.Sample != want {
 				t.Errorf("%.80s: a sample = %t", option, field.Sample)
 			}
 		}

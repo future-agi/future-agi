@@ -141,19 +141,22 @@ check the numbers that your program sends: they count now for each new key.
   `known_speaker_names[]`, `include[]` and others. Before, they were left out
   without a word.
 - **A provider's refusal of an option with 400 or 422 does not cost a call that it answers
-  without it.** It is asked again: first without the option that it names, if it names one,
-  and then without any. A refusal for the content of a prompt or a picture is not asked
-  again.
+  without it**, when it says that the refusal is about a field. It is asked again: first
+  without the option that it names, if it names one, and then without any. Any other
+  refusal, such as one for the content of a prompt or a picture, is the answer after one
+  call.
 - They stay out for a provider of another API, such as Gemini or Deepgram. The response
   header `x-agentcc-translation-drops` names the fields that were left out.
 - The gateway's own fields, `session_id` and `agent` and `omega` in `metadata`, are not
-  sent on, as on chat. In a form that holds for `metadata[agent][run_id]` too.
+  sent on, as on chat. In a form that holds for `metadata[agent][run_id]` too. Nor are the
+  fields that choose a provider on chat, such as `models` and `provider`, and `extra_body`.
 - Guardrails read the free texts among the options that are sent, such as `instructions`,
   `negative_prompt` and `hotwords`, and rewrite them where the provider reads them. A
   setting such as `webp` or `low` is not read, nor is a picture or a sound as a data
-  address. One as base64 alone is read by every check but PII detection, which would find
-  numbers in it by chance. Rules on the length, the language and the topic of a request
-  judge its prompt or input alone, as before.
+  address. One in another form of base64 is read by every check but PII detection, which
+  would find numbers in it by chance and so does not see one that somebody puts there, and
+  the check on injected instructions. Rules on the length, the language and the topic of a
+  request judge its prompt or input alone, as before.
 - A picture with `stream: true` is answered with the events of the API
   (`image_generation.completed`), made when the whole answer is there. Before, the answer
   was one JSON object, which the client libraries read as a stream without events.

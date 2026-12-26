@@ -1485,6 +1485,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	// known fields; never keep the raw error body in billing records.
 	defer func() {
 		if result != nil {
+			result.ProviderText = common.ErrorExcerpt(body, 4096, secrets...)
 			result.ProviderRejected = status >= 400 && status <= 599
 		}
 		var response models.ChatCompletionResponse

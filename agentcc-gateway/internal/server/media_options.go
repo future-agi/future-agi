@@ -1,9 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,6 +21,7 @@ import (
 // another API all of them do, and leftOut names them.
 func optionsFor(p providers.Provider, options models.MediaOptions, leftOut *[]string) models.MediaOptions {
 	stripOwnFields(options)
+	leaveOutRouting(options, leftOut)
 	if !takesMediaOptions(p) {
 		*leftOut = append(*leftOut, options.Names()...)
 		return nil
@@ -45,11 +48,27 @@ func formOptionsFor(p providers.Provider, options models.FormOptions, leftOut *[
 			}
 		}
 	}
+	leaveOutRouting(options, leftOut)
 	if !takesMediaOptions(p) {
 		*leftOut = append(*leftOut, options.Names()...)
 		return nil
 	}
 	return options
+}
+
+// routingFields tell the gateway which providers and models to use on chat. On these
+// routes it does not read them, and no provider needs to know them. Nor does one know an
+// extra_body: a client that sends it so has meant the fields in it.
+var routingFields = []string{"extra_body", "models", "provider", "route", "plugins", "transforms", "preset", "fallbacks", "providerOptions", "provider_options", "caching"}
+
+// leaveOutRouting takes the routing fields out of options, and names them in leftOut.
+func leaveOutRouting[M ~map[string]V, V any](options M, leftOut *[]string) {
+	for _, name := range slices.Sorted(maps.Keys(options)) {
+		if slices.ContainsFunc(routingFields, func(field string) bool { return strings.EqualFold(field, optionOf(name)) }) {
+			delete(options, name)
+			*leftOut = append(*leftOut, name)
+		}
+	}
 }
 
 // ownFormField is a field of the gateway's own in a form, where a client writes one for
@@ -79,9 +98,9 @@ func takesMediaOptions(p providers.Provider) bool {
 // sendWithOptions makes a picture or sound call with the options that the gateway does
 // not know (names), where p takes them. They are left out, as all of them were before
 // the gateway sent any, on Future AGI credits and for a provider of another API. A
-// provider that refuses the request is asked once more without the one option that it
-// names, when it names one, and then without any. left is what the call did not carry,
-// with leftOut (nameLeftOut).
+// provider that refuses a field of the request is asked once more without the one option
+// that it names, when it names one, and then without any. left is what the call did not
+// carry, with leftOut (nameLeftOut).
 func sendWithOptions[T any](rc *models.RequestContext, p providers.Provider, names, leftOut []string, call func(names []string) (T, error)) (answer T, left []string, err error) {
 	sent := names
 	if !takesMediaOptions(p) || credentialType(rc) == models.CredentialManaged {
@@ -134,12 +153,10 @@ func optionOf(name string) string {
 	return name
 }
 
-// contentCodes are those of a refusal of what the caller wrote, or of the picture that
-// came of it. No other form of the request changes it.
-var contentCodes = []string{"moderation_blocked", "content_policy_violation", "content_filter", "contentFilter", "ResponsibleAIPolicyViolation"}
-
-// refusedRequest reports whether err is a provider's refusal of the request itself, and
-// which option of names it is about, when the provider names one.
+// refusedRequest reports whether err is a provider's refusal of a field of the request,
+// and which option of names it is about, when it names one. Only such a refusal says that
+// the request can be sent again: another one can be of what the caller wrote, or of the
+// picture that came of it, and a provider can charge for each try.
 func refusedRequest(err error, names []string) (refused bool, named string) {
 	var apiErr *models.APIError
 	if !errors.As(err, &apiErr) {
@@ -149,31 +166,54 @@ func refusedRequest(err error, names []string) (refused bool, named string) {
 	if status == 0 {
 		status = apiErr.UpstreamStatus
 	}
-	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity ||
-		slices.ContainsFunc(contentCodes, func(code string) bool { return strings.EqualFold(code, apiErr.Code) }) {
+	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
 		return false, ""
 	}
-	isOption := func(option string) bool {
-		return slices.ContainsFunc(names, func(name string) bool { return optionOf(name) == option })
+	text := cmp.Or(apiErr.ProviderText, apiErr.Message)
+	isOption := func(name string) bool {
+		return slices.ContainsFunc(names, func(sent string) bool { return optionOf(sent) == name })
 	}
-	if apiErr.ProviderParam != "" {
-		if named = optionOf(apiErr.ProviderParam); !isOption(named) {
-			named = ""
+	// "moderation" can be the name of an option, and what refused a picture.
+	other := namedField.ReplaceAllStringFunc(text, func(match string) string {
+		if words := optionWord.FindAllString(match, 2); isOption(words[len(words)-1]) {
+			return " "
 		}
-		return true, named
+		return match
+	})
+	if aboutContent.MatchString(other) {
+		return false, ""
 	}
-	for _, word := range optionWord.FindAllString(apiErr.Message, -1) {
-		if isOption(word) && word != named {
-			if named != "" {
-				return true, "" // two of them: which one is not said
-			}
-			named = word
+	if param := optionOf(apiErr.ProviderParam); isOption(param) {
+		return true, param
+	}
+	aboutField := aboutAField.MatchString(text)
+	for _, at := range optionWord.FindAllStringIndex(text, -1) {
+		word := text[at[0]:at[1]]
+		isQuoted := at[0] > 0 && strings.IndexByte("'\"`", text[at[0]-1]) >= 0 && at[1] < len(text) && strings.IndexByte("'\"`\\[.", text[at[1]]) >= 0
+		if !isOption(word) || word == named || !aboutField && !isQuoted && !strings.Contains(word, "_") && !notTaken.MatchString(text[at[1]:]) {
+			continue
 		}
+		if named != "" {
+			return true, "" // two of them: which one is not said
+		}
+		named = word
 	}
-	return true, named
+	return aboutField || named != "", named
 }
 
-var optionWord = regexp.MustCompile(`[A-Za-z0-9_]+`)
+var (
+	optionWord = regexp.MustCompile(`[A-Za-z0-9_]+`)
+	notTaken   = regexp.MustCompile(`(?i)^ (?:is|are) (?:not |un)(?:supported|recogni[sz]ed|permitted|known|accepted)`)
+	// aboutAField is how providers say that they do not take a field.
+	aboutAField = regexp.MustCompile(`(?i)(?:unknown|unrecognized|unsupported|unexpected|undefined|additional|extra|invalid)[ _](?:[\w'"-]+ ){0,2}(?:param|arg|field|propert|name|key|input|option)` +
+		`|(?:parameter|argument|field|property|properties|input|option|key|name)s?\b[^.{}]{0,60}(?:not|n't) (?:be )?(?:supported|permitted|allowed|recogni[sz]ed|known|accepted|found|valid)|extra_forbidden`)
+	// namedField is a name where an answer names a field: in quotation marks, or behind the
+	// word for it.
+	namedField = regexp.MustCompile("(?i)['\"`][a-z0-9_]+['\"`\\\\\\[.]|(?:(?:parameter|param|argument|field|property|name|key|input|option)s?:? |: )[a-z0-9_]+")
+	// aboutContent is how they say that they do not take what the caller wrote, or what
+	// came of it.
+	aboutContent = regexp.MustCompile(`(?i)moderat|content[ _-]?(?:policy|filter|violation)|safety|guideline|violat|responsible[ _-]?ai|nsfw|harmful|prohibited|user_error`)
+)
 
 // transcriptionOptions is the fields of a transcription's form that the gateway does not
 // know, and whether the caller asked for a stream. leftOut names the fields that go to no

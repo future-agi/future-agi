@@ -32,7 +32,7 @@ func mediaOptionFields(options models.MediaOptions) []Field {
 		dec.UseNumber()
 		if dec.Decode(&value) == nil {
 			whole := &Whole{Write: func() { options[name] = marshal(value) }}
-			fields = freeTexts(fields, whole, name, name, textOptions[name], value, func(rewritten any) { value = rewritten })
+			fields = freeTexts(fields, whole, name, name, textOptions[strings.ToLower(name)], value, func(rewritten any) { value = rewritten })
 		}
 	}
 	return fields
@@ -45,7 +45,7 @@ func formOptionFields(options models.FormOptions) []Field {
 		fields = freeName(fields, "a name", name)
 		option, _, _ := strings.Cut(name, "[")
 		for i, value := range options[name] {
-			fields = freeTexts(fields, nil, name, option, textOptions[option], value, func(rewritten any) { options[name][i] = rewritten.(string) })
+			fields = freeTexts(fields, nil, name, option, textOptions[strings.ToLower(option)], value, func(rewritten any) { options[name][i] = rewritten.(string) })
 		}
 	}
 	return fields
@@ -77,7 +77,7 @@ func freeTexts(fields []Field, whole *Whole, at, name string, all bool, value an
 			} else {
 				fields = freeName(fields, "a name in "+at, key)
 			}
-			fields = freeTexts(fields, whole, at+"."+key, key, all || textOptions[key], value[key], func(v any) { value[key] = v })
+			fields = freeTexts(fields, whole, at+"."+key, key, all || textOptions[strings.ToLower(key)], value[key], func(v any) { value[key] = v })
 		}
 	}
 	return fields
@@ -111,30 +111,39 @@ func isSetting(text string) bool {
 	return digits <= 8 && setting.MatchString(text)
 }
 
-var mediaAddress = regexp.MustCompile(`^data:(?:audio|image)/[A-Za-z0-9.+-]{1,32};base64$`)
+// mediaAddress is the beginning of a data address of a sound or a picture. It can have
+// parameters, such as codecs=opus.
+var mediaAddress = regexp.MustCompile(`^data:(?:(?:audio|image|video)/[A-Za-z0-9.+-]{1,32}|application/octet-stream)((?:;[A-Za-z0-9-]+=[A-Za-z0-9.,+"-]+)*);base64$`)
 
 // isMedia reports whether text is a sound or a picture as a data address, such as a
-// speaker's voice: all of it is base64.
+// speaker's voice: all of it is base64, and it says nothing else.
 func isMedia(text string) bool {
 	head, data, _ := strings.Cut(text, ",")
-	return mediaAddress.MatchString(head) && isBase64(data)
+	address := mediaAddress.FindStringSubmatch(head)
+	return address != nil && address[1] == "" && !strings.ContainsAny(data, "\r\n") && isBase64(data)
 }
 
-// isSample reports whether text is a sound or a picture as base64 alone. No words that are
-// written together have capitals, digits and signs among them for so long.
+// isSample reports whether text is a sound or a picture as base64 alone, or as an address
+// with parameters or lines. No words that are written together have capitals, digits and
+// signs among them for so long.
 func isSample(text string) bool {
-	return len(text) >= 1000 && strings.ContainsAny(text, "+/") && strings.ContainsAny(text, "0123456789") &&
+	if head, data, ok := strings.Cut(text, ","); ok && mediaAddress.MatchString(head) {
+		return isBase64(data)
+	}
+	return len(text) >= 1000 && strings.ContainsAny(text, "+/-_") && strings.ContainsAny(text, "0123456789") &&
 		strings.ToLower(text) != text && strings.ToUpper(text) != text && isBase64(text)
 }
 
+// isBase64 reports whether all of data is base64, of either alphabet, also in lines.
 func isBase64(data string) bool {
-	if data == "" || strings.ContainsAny(data, "\r\n") {
-		return false
+	padding := base64.NoPadding
+	if strings.HasSuffix(strings.TrimRight(data, "\r\n"), "=") {
+		padding = base64.StdPadding
 	}
 	encoding := base64.StdEncoding
-	if !strings.HasSuffix(data, "=") {
-		encoding = base64.RawStdEncoding
+	if strings.ContainsAny(data, "-_") {
+		encoding = base64.URLEncoding
 	}
-	_, err := io.Copy(io.Discard, base64.NewDecoder(encoding, strings.NewReader(data)))
-	return err == nil
+	n, err := io.Copy(io.Discard, base64.NewDecoder(encoding.WithPadding(padding), strings.NewReader(data)))
+	return err == nil && n > 0
 }

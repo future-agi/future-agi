@@ -630,8 +630,9 @@ type Message struct {
 	// checks read (requestview). A provider reads it beside what the caller says, so the
 	// rules on the length, the language and the topic of that do not count it.
 	Option bool `json:"-"`
-	// Sample marks an Option that is a picture or a sound as base64 alone. The check on
-	// personal data passes it over: numbers of persons stand in it by chance.
+	// Sample marks an Option that is a picture or a sound in base64. The checks on personal
+	// data and on injected instructions pass it over: numbers of persons stand in it by
+	// chance, and it is long.
 	Sample bool `json:"-"`
 }
 
