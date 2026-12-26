@@ -353,6 +353,42 @@ describe("DraftSettings", () => {
     expect(post.mock.calls[2][0]).toBe(`${BASE}${IMPORT}/draft/`);
   });
 
+  it("says why none of the picks can be drafted, and offers no Retry", async () => {
+    post.mockResolvedValueOnce({
+      data: {
+        id: IMPORT,
+        cases: [
+          { id: "a", status: "duplicate", reason: "" },
+          { id: "b", status: "duplicate", reason: "" },
+          {
+            id: "c",
+            status: "unavailable",
+            reason: "No retained session or call with this id",
+          },
+        ],
+      },
+    });
+    const { onCreated, onBack } = observe(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "Create 3 drafts" }));
+
+    const alert = await screen.findByTestId("nothing-to-draft");
+    expect(alert).toHaveTextContent("None of these sessions can be drafted.");
+    expect(alert).toHaveTextContent("2: Already in this environment");
+    expect(alert).toHaveTextContent(
+      "1: No retained session or call with this id",
+    );
+    // Drafting is not asked for, only to be refused.
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Create 3 drafts" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Change selection" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
   it("shows a refused create inline, never as a code", async () => {
     post.mockRejectedValueOnce({
       error: "selection_too_large",
