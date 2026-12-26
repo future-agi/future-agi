@@ -84,15 +84,19 @@ class MeView(HubView):
                 }
             )
         bound_org_id = scoped_org_id(request)
+        publishers = publisher_service.publishers_for(user, bound_org_id=bound_org_id)
+        declined = publisher_service.declined_requests(publishers)
         return Response(
             {
                 "user": {"id": str(user.pk), "email": user.email, "name": user.name},
                 "publishers": [
-                    # The count of what is on the Hub: settings show no badge before the first.
-                    {**owned(p), "entryCount": community.listed_entries(p).count()}
-                    for p in publisher_service.publishers_for(
-                        user, bound_org_id=bound_org_id
-                    )
+                    {
+                        **owned(p),
+                        # What is on the Hub: settings show no badge before the first.
+                        "entryCount": community.listed_entries(p).count(),
+                        "verificationDeclinedAt": declined.get(str(p.pk)),
+                    }
+                    for p in publishers
                 ],
                 "isMaintainer": is_maintainer(user, bound_org_id=bound_org_id),
                 "emailVerified": email_verification.is_verified(user),

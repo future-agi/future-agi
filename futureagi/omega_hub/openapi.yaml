@@ -2317,6 +2317,9 @@ components:
             - code
             - message
             - fix
+        field:
+          description: The field of the request that was refused, when it is one.
+          type: string
       required:
         - error
     Disclosure:
@@ -2619,6 +2622,13 @@ components:
                 - "null"
             verificationRequested:
               type: boolean
+            verificationDeclinedAt:
+              description: >-
+                When the last request for the badge was declined; null after a new request or
+                another decision. Only in the answer of /me.
+              type:
+                - string
+                - "null"
             suspended:
               type: boolean
     Submission:

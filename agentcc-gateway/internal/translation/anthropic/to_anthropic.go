@@ -346,7 +346,7 @@ func reverseMapFinishReason(openaiReason string) string {
 	case "tool_calls":
 		return "tool_use"
 	case "content_filter":
-		return "stop_sequence" // closest Anthropic approximation
+		return "refusal"
 	default:
 		if openaiReason == "" {
 			return "end_turn"

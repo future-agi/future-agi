@@ -1285,7 +1285,7 @@ err_dict = {
     ],
     "OMEGA_HUB_BUNDLE_TOO_LARGE": [
         "The upload is larger than 2 MiB.",
-        "Remove large files; omega hub pack shows the bundle size.",
+        "Remove large files and pack the folder again.",
     ],
     "OMEGA_HUB_BODY_TOO_LARGE": [
         "The request body is larger than this Hub endpoint accepts.",
@@ -1305,7 +1305,7 @@ err_dict = {
     ],
     "OMEGA_HUB_BUNDLE_TYPE": [
         "The upload must be a .tar.gz or .zip file.",
-        "Pack the entry with omega hub pack.",
+        "Pack the folder that holds omega.hub.json as .tar.gz or .zip.",
     ],
     "OMEGA_HUB_TOO_MANY_OPEN": [
         "This publisher already has 3 submissions waiting for checks.",

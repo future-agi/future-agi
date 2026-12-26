@@ -1688,6 +1688,8 @@ func TestMapStopReason(t *testing.T) {
 		{"max_tokens", "length"},
 		{"stop_sequence", "stop"},
 		{"tool_use", "tool_calls"},
+		{"refusal", "content_filter"},
+		{"model_context_window_exceeded", "length"},
 		{"", "stop"},
 		{"something_unknown", "stop"},
 	}
