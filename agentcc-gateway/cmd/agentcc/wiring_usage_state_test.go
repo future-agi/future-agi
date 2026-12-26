@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -36,12 +37,12 @@ func usageStateGateway(t *testing.T, address, quotaURL string) *usageStateWatch 
 // lines is how often the log names the setting, while each of times is a load.
 func lines(t *testing.T, watch *usageStateWatch, mark string, times ...time.Time) int {
 	t.Helper()
-	log := captureStartLog(t, func() {
-		for _, now := range times {
-			watch.now = func() time.Time { return now }
-			watch.look(context.Background(), mark)
-		}
-	})
+	var log string
+	watch.warn = func(msg string, args ...any) { log += fmt.Sprintln(append([]any{msg}, args...)...) }
+	for _, now := range times {
+		watch.now = func() time.Time { return now }
+		watch.look(context.Background(), mark)
+	}
 	for _, secret := range []string{quotaTestPassword, "127.0.0.1", "redis://", platformMark, otherMark} {
 		if strings.Contains(log, secret) {
 			t.Errorf("the log carries %q:\n%s", secret, log)
