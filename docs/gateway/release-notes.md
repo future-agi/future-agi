@@ -1956,8 +1956,8 @@ To send a request without a fallback, add the header
 - A client that changes the beginning of its prompt with each call writes the cache each time
   and never reads it, so every call costs more, as it does at Anthropic itself.
 - A write for an hour has its price for `apac.anthropic.claude-haiku-4-5-20251001-v1:0`,
-  `claude-4-opus-20250514` and `claude-4-sonnet-20250514` too, and above 200,000 tokens for
-  Claude Sonnet 4. It counted at the price of five minutes, or of a shorter prompt.
+  `claude-4-opus-20250514` and `claude-4-sonnet-20250514` too. It counted at the price of
+  five minutes.
 - The same marks were left out of a request to Claude that is translated on its way,
   except those of the system text.
 - A model that refuses them gets the request once more as before. After a limit or an
