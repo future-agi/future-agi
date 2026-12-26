@@ -173,7 +173,9 @@ def save_entered_retention(
     if all(value is None for value in days.values()):
         if row is not None:
             row.delete()
-    elif saved_now or any(getattr(row, field) != value for field, value in days.items()):
+    elif saved_now or any(
+        getattr(row, field) != value for field, value in days.items()
+    ):
         AgentccSavedLogRetention.objects.update_or_create(
             organization=org,
             defaults={

@@ -5278,6 +5278,15 @@ export interface GatewayGuardrailPipelineApi {
   mode?: string;
 }
 
+export interface GatewayLogRetentionApi {
+  /** privacy.retention.request_log_days of the settings, or null. */
+  days: number;
+  /** Whether gateway logs older than these days are deleted every night. False for a number that was entered before logs were deleted by it, until somebody saves it again. */
+  deletes: boolean;
+  /** When the oldest gateway log is from. */
+  oldest_log_at: string;
+}
+
 export type GatewayStatusApiDeploymentProfile =
   (typeof GatewayStatusApiDeploymentProfile)[keyof typeof GatewayStatusApiDeploymentProfile];
 
@@ -5356,6 +5365,7 @@ export interface GatewayConfigResultApi {
   providers: GatewayConfigResultApiProviders;
   logging?: GatewayConfigLoggingApi;
   guardrail_pipeline?: GatewayGuardrailPipelineApi;
+  log_retention?: GatewayLogRetentionApi;
   gateway: GatewayStatusApi;
 }
 
