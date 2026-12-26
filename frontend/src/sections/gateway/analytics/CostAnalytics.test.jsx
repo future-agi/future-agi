@@ -33,14 +33,23 @@ describe("Cost group request links", () => {
     ["Billing mode", "billing_mode", "Own key", "byok"],
     ["Application", "application", "checkout & café", "checkout & café"],
     ["Service", "service", "search/API?version=2", "search/API?version=2"],
-    ["API key", "api_key_id", "gw-key-123", "gw-key-123"],
+    ["API key", "api_key_id", "Shop chat", "gw-key-123"],
     ["User", "user_id", "customer/42 & café", "customer/42 & café"],
   ])(
     "opens the exact %s group in the displayed range",
     (label, key, name, expected) => {
       mockUseAnalyticsCost.mockReturnValue({
         isLoading: false,
-        data: { total_cost: "1", breakdown: [{ name, total_cost: "1" }] },
+        data: {
+          total_cost: "1",
+          breakdown: [
+            {
+              name,
+              total_cost: "1",
+              ...(key === "api_key_id" ? { api_key_id: expected } : {}),
+            },
+          ],
+        },
       });
       render(<CostAnalytics start={start} end={end} gatewayId="gw-1" />);
       if (key !== "model")
