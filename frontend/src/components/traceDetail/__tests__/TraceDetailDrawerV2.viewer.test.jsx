@@ -91,6 +91,7 @@ const renderDrawer = () =>
 
 describe("TraceDetailDrawerV2 viewer permissions", () => {
   beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
     mocks.canEdit = false;
     mocks.navigate.mockReset();
     mocks.headerProps.mockClear();
