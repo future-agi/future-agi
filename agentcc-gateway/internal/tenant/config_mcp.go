@@ -343,7 +343,7 @@ func mcpServerSettings(id string, s *MCPServerOrgConfig) MCPServerSettings {
 		Credential:           cred,
 		Auth:                 s.Auth,
 		TrustedAnnotations:   boolOr(s.TrustedAnnotations, false),
-		TimeoutMs:            intOr(s.TimeoutMs, 30000),
+		TimeoutMs:            intOr(s.TimeoutMs, 290_000), // as config.DefaultToolCallTimeout
 		ToolsCacheTTLSeconds: toolsCacheTTLSeconds(s),
 		ForwardHeaders:       s.ForwardHeaders,
 		PropagateDepth:       boolOr(s.PropagateDepth, false),

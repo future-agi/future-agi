@@ -1361,7 +1361,7 @@ guardrails:
 #   k2_apps_enabled: false
 #   endpoint: "/mcp"
 #   max_agent_depth: 5
-#   tool_call_timeout: 30s
+#   tool_call_timeout: 290s            # one call of a tool; a server's own timeout_ms comes first
 #   session_ttl: 30m
 #   separator: "__"                    # server-name__tool-name
 #   servers:

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
@@ -122,7 +123,7 @@ func (s *Server) SetKeyAuth(auth KeyAuthenticator) {
 // NewServer creates a new MCP server handler.
 func NewServer(cfg ServerConfig) *Server {
 	if cfg.ToolCallTimeout <= 0 {
-		cfg.ToolCallTimeout = 30 * time.Second
+		cfg.ToolCallTimeout = config.DefaultToolCallTimeout
 	}
 	if cfg.Separator == "" {
 		cfg.Separator = "_"

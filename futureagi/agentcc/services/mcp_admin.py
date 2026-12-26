@@ -218,8 +218,8 @@ RUN_NOT_SENT_MESSAGE = (
     "tool did not run. Try again in a moment."
 )
 
-# Longer than the gateway's own default for one call (mcp.tool_call_timeout,
-# 30 s), so that the gateway is the one that answers a slow tool.
+# Shorter than the gateway's own default for one call: a person waits for the answer
+# here. A tool that needs longer may still have run (MCP_RUN_UNCONFIRMED_MESSAGE).
 TOOL_RUN_TIMEOUT = 45.0
 # The failures of a request that never left: nothing ran.
 _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)

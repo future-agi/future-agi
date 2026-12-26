@@ -559,6 +559,12 @@ type AssistantsConfig struct {
 	Enabled bool `yaml:"enabled" json:"enabled"`
 }
 
+// DefaultToolCallTimeout is how long one call of a tool may take when nobody set a
+// time: reports, builds and searches need minutes. It ends shortly before the five
+// minutes of server.write_timeout and of many proxies, so that the caller gets the
+// gateway's answer and not a broken connection.
+const DefaultToolCallTimeout = 290 * time.Second
+
 // MCPConfig controls the MCP (Model Context Protocol) gateway.
 type MCPConfig struct {
 	Enabled         bool                         `yaml:"enabled" json:"enabled"`
@@ -2395,7 +2401,7 @@ func loadDefaults() *Config {
 			Enabled:               false,
 			Endpoint:              "/mcp",
 			MaxAgentDepth:         10,
-			ToolCallTimeout:       30 * time.Second,
+			ToolCallTimeout:       DefaultToolCallTimeout,
 			SessionTTL:            30 * time.Minute,
 			Separator:             "_",
 			MaxBodyBytes:          4 << 20,

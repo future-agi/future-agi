@@ -20,7 +20,7 @@ var mcpDefaults = map[string]any{
 	"servers.credential.mode":                "none",
 	"servers.credential.state":               "active",
 	"servers.trusted_annotations":            false,
-	"servers.timeout_ms":                     30000,
+	"servers.timeout_ms":                     290000,
 	"servers.tools_cache_ttl_seconds":        300,
 	"servers.propagate_depth":                false,
 	"servers.enabled":                        true,
@@ -363,7 +363,7 @@ func TestLegacyMCPAuthStillParses(t *testing.T) {
 		}
 	}
 	// A legacy server takes every v2 default.
-	if srv.Era != "auto" || srv.CredentialMode != "none" || !srv.Enabled || srv.TimeoutMs != 30000 {
+	if srv.Era != "auto" || srv.CredentialMode != "none" || !srv.Enabled || srv.TimeoutMs != 290000 {
 		t.Errorf("legacy server defaults = %+v", srv)
 	}
 	if !cfg.MCP.Guardrails.Enabled || cfg.MCP.Guardrails.BlockedTools[0] != "shell" {

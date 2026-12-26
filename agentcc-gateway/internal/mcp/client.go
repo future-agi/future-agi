@@ -1469,7 +1469,8 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 		return nil, err
 	}
 	settings := c.CallSettings()
-	if timeout := firstSet(settings.Timeout, opts.Timeout); timeout > 0 {
+	caller, timeout := ctx, firstSet(settings.Timeout, opts.Timeout)
+	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -1508,6 +1509,9 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 		if errors.As(err, &se) && se.RPC != nil {
 			return nil, &UpstreamError{Code: se.RPC.Code, Message: se.RPC.Message, Data: se.RPC.Data}
 		}
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil && caller.Err() == nil {
+			return nil, &callTimeout{after: timeout, err: err}
+		}
 		return nil, err
 	}
 	if resp.Error != nil {
@@ -1517,6 +1521,31 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 		return nil, fmt.Errorf("%w: %d bytes", ErrResultTooLarge, len(resp.Result))
 	}
 	return resp.Result, nil
+}
+
+// callTimeout is a call that had no answer within its own time limit. The server
+// was told to stop, and need not do so.
+type callTimeout struct {
+	after time.Duration
+	err   error
+}
+
+func (e *callTimeout) Error() string {
+	return fmt.Sprintf("the server gave no answer within %s. The work may still be going on there", inWords(e.after))
+}
+
+func (e *callTimeout) Unwrap() []error { return []error{context.DeadlineExceeded, e.err} }
+
+// inWords is d as a person says it: "90 seconds", "5 minutes".
+func inWords(d time.Duration) string {
+	n, unit := d.Seconds(), "second"
+	if d >= 2*time.Minute && d%time.Minute == 0 {
+		n, unit = d.Minutes(), "minute"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return strconv.FormatFloat(n, 'g', 4, 64) + " " + unit
 }
 
 // firstSet is the first of a and b that is set.
