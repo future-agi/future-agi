@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What a function's schema says reaches Gemini in words that it takes, and the rest is
@@ -31,6 +32,12 @@ func TestGeminiToolSchema(t *testing.T) {
 			`{"$defs":{"a/b":{"anyOf":[{"$ref":"#/$defs/c~0d"}],"description":"~","enum":["x"],"type":"string"},"c~d":{"type":"string"}},"properties":{"a":{"$ref":"#/$defs/a~1b"}},"type":"object"}`, `{"properties":{"a":{}},"type":"object"}`, false},
 		{"the whole schema is a reference", `{"$ref":"#/definitions/args","definitions":{"args":{"type":"object","properties":{"a":{"$ref":"#/definitions/id"}}},"id":{"type":"string"}}}`,
 			`{"$defs":{"id":{"type":"string"}},"properties":{"a":{"$ref":"#/$defs/id"}},"type":"object"}`, `{}`, false},
+		{"the whole schema is an allOf of a reference", `{"allOf":[{"$ref":"#/$defs/P"}],"$defs":{"P":{"type":"object","properties":{"a":{"type":"string"}}}}}`,
+			`{"properties":{"a":{"type":"string"}},"type":"object"}`, `{}`, false},
+		{"the whole schema leads back to itself", `{"$ref":"#/$defs/A","$defs":{"A":{"$ref":"#/$defs/B","title":"x"},"B":{"$ref":"#/$defs/A"}}}`, `{"title":"x"}`, `{}`, true},
+		{"a tuple alone", `{"type":"object","properties":{"a":{"type":"array","items":{},"prefixItems":[{"$ref":"#/$defs/p"}]}},"$defs":{"p":{"type":"string"}}}`,
+			`{"$defs":{"p":{"type":"string"}},"properties":{"a":{"items":{},"prefixItems":[{"$ref":"#/$defs/p"}],"type":"array"}},"type":"object"}`,
+			`{"properties":{"a":{"items":{},"prefixItems":[{"$ref":"#/$defs/p"}],"type":"array"}},"type":"object"}`, false},
 		{"one name in both folders, and a place in the middle", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"},"b":{"$ref":"#/$defs/x/properties/y"}},"$defs":{"x":{"type":"string"}},"definitions":{"x":{"type":"number"}}}`,
 			`{"properties":{"a":{},"b":{}},"type":"object"}`, `{"properties":{"a":{},"b":{}},"type":"object"}`, true},
 		{"a name that only the other folder has, and an anyOf beside a reference", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"},"b":{"$ref":"#/definitions/x"},"c":{"$ref":"#/definitions/x","anyOf":[{"type":"string"}]}},"definitions":{"x":{"type":"number"}}}`,
@@ -113,5 +120,34 @@ func TestALongerToolSchemaIsCounted(t *testing.T) {
 		if string(tools[0].Function.Parameters) != string(short) || string(tools[1].Function.Parameters) != string(want) || string(req.Tools[1].Function.Parameters) != string(grows) {
 			t.Errorf("as before %t: counted %s and %s, the request has %s", asBefore, tools[0].Function.Parameters, tools[1].Function.Parameters, req.Tools[1].Function.Parameters)
 		}
+	}
+}
+
+// The time that a schema takes grows with its length and not faster, whoever wrote it.
+func TestALongToolSchemaTakesLittleTime(t *testing.T) {
+	const many = 20_000
+	var row, chain, one, two strings.Builder
+	for i := range many {
+		fmt.Fprintf(&row, `"d%d":{"$ref":"#/$defs/d%d","k%d":1},`, i, i+1, i)
+		fmt.Fprintf(&chain, `"d%d":{"allOf":[{"$ref":"#/$defs/d%d"}],"description":"x"},`, i, i+1)
+		fmt.Fprintf(&one, `,"a%d"`, i)
+		fmt.Fprintf(&two, `,"b%d"`, i)
+	}
+	for name, schema := range map[string]string{
+		"a row at the root":    `{"$ref":"#/$defs/d0","type":"object","$defs":{` + row.String() + fmt.Sprintf(`"d%d":{"type":"object"}}}`, many),
+		"a row in an argument": `{"type":"object","properties":{"a":{"$ref":"#/$defs/d0"}},"$defs":{` + chain.String() + fmt.Sprintf(`"d%d":{"type":"object"}}}`, many),
+		"what both require":    `{"type":"object","allOf":[{"required":[` + one.String()[1:] + `]}],"required":[` + two.String()[1:] + one.String() + `]}`,
+	} {
+		start := time.Now()
+		if sent, _ := GeminiToolSchema(json.RawMessage(schema), false); len(sent) == 0 || time.Since(start) > 5*time.Second {
+			t.Errorf("%s: %d characters after %s", name, len(sent), time.Since(start))
+		}
+	}
+}
+
+func BenchmarkGeminiToolSchema(b *testing.B) {
+	raw := json.RawMessage(`{"type":"object","properties":{"day":{"$ref":"#/$defs/day","description":"when"},"who":{"type":["string","null"]},"note":{"type":"string","description":"` + strings.Repeat("a word ", 60) + `"}},"$defs":{"day":{"type":"string","enum":["mon","tue","wed"]}},"additionalProperties":false,"required":["day"]}`)
+	for b.Loop() {
+		GeminiToolSchema(raw, false)
 	}
 }

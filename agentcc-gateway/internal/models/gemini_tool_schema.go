@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // GeminiToolSchema is the parameters of a function as they are sent to Gemini in
@@ -36,6 +38,62 @@ func GeminiToolSchema(raw json.RawMessage, before bool) (sent json.RawMessage, m
 	return fuller, stillLost
 }
 
+// ToolWords keeps what GeminiToolSchema made of the functions of one request, by where the
+// client's schema stands in memory. The copies of the request that attempts are made from
+// share it.
+type ToolWords struct {
+	mu   sync.Mutex
+	made map[*byte]geminiForms
+}
+
+type geminiForms struct {
+	of           int // the length of the client's schema
+	plain, sent  json.RawMessage
+	lost, misses bool
+}
+
+// GeminiTool is GeminiToolSchema for a function of the request, in the form that it has.
+func (r *ChatCompletionRequest) GeminiTool(raw json.RawMessage) (sent json.RawMessage, missing bool) {
+	forms := r.geminiForms(raw)
+	if r.ToolsAsBefore {
+		return forms.plain, forms.lost
+	}
+	return forms.sent, forms.misses
+}
+
+// SaysMoreToGemini reports whether a function goes out with more than before.
+func (r *ChatCompletionRequest) SaysMoreToGemini(raw json.RawMessage) bool {
+	forms := r.geminiForms(raw)
+	return !bytes.Equal(forms.plain, forms.sent)
+}
+
+func (r *ChatCompletionRequest) geminiForms(raw json.RawMessage) geminiForms {
+	work := func() geminiForms {
+		forms := geminiForms{of: len(raw)}
+		forms.plain, forms.lost = GeminiToolSchema(raw, true)
+		forms.sent, forms.misses = forms.plain, forms.lost
+		if forms.lost {
+			forms.sent, forms.misses = GeminiToolSchema(raw, false)
+		}
+		return forms
+	}
+	if r.ToolWords == nil || len(raw) == 0 {
+		return work()
+	}
+	r.ToolWords.mu.Lock()
+	defer r.ToolWords.mu.Unlock()
+	forms, known := r.ToolWords.made[&raw[0]]
+	if known && forms.of == len(raw) {
+		return forms
+	}
+	if r.ToolWords.made == nil {
+		r.ToolWords.made = map[*byte]geminiForms{}
+	}
+	forms = work()
+	r.ToolWords.made[&raw[0]] = forms
+	return forms
+}
+
 // WithGeminiToolSchemas is req with the parameters of its functions as Gemini is sent
 // them, where the gateway says something in other words and that is longer than what the
 // client wrote.
@@ -46,11 +104,8 @@ func WithGeminiToolSchemas(req *ChatCompletionRequest) *ChatCompletionRequest {
 	var longer *ChatCompletionRequest
 	for i, t := range req.Tools {
 		raw := t.Function.Parameters
-		if _, lost := withoutUnknownWords(raw); !lost {
-			continue
-		}
-		sent, _, ok := saidOtherwise(raw)
-		if !ok || len(sent) <= len(raw) {
+		sent, _ := req.GeminiTool(raw)
+		if len(sent) <= len(raw) || !req.SaysMoreToGemini(raw) {
 			continue
 		}
 		if longer == nil {
@@ -116,19 +171,39 @@ type geminiWords struct {
 	lost    bool // a reference was taken out
 }
 
+// maxRootSteps is how many references, or an allOf of one, are followed at the root. The
+// makers of schemas write one or two there, and each step copies what the last one had.
+const maxRootSteps = 8
+
 // withoutRootReference is the schema with what it refers to as a whole in its place:
 // Gemini wants an object with the parameters there.
 func (w *geminiWords) withoutRootReference() map[string]any {
 	node := w.root
-	for followed := map[string]bool{}; ; {
+	for range maxRootSteps {
 		target, _ := node["$ref"].(string)
-		definition, found := w.definition(target)
-		if !found || followed[target] {
+		if definition, found := w.definition(target); found {
+			node = w.beside(definition, node, "$ref")
+		} else if one := allOfOne(node); one != nil && one["$ref"] != nil {
+			node = w.beside(one, node, "allOf")
+		} else {
 			return node
 		}
-		followed[target], w.changed = true, true
-		node = w.beside(definition, node, "$ref")
+		w.changed = true
 	}
+	node = maps.Clone(node)
+	delete(node, "$ref")
+	w.lost = true
+	return node
+}
+
+// allOfOne is the schema of an allOf that has one, as Pydantic writes it, or nil.
+func allOfOne(node map[string]any) map[string]any {
+	all, _ := node["allOf"].([]any)
+	if len(all) != 1 {
+		return nil
+	}
+	one, _ := all[0].(map[string]any)
+	return one
 }
 
 // beside is schema and what node says besides key, both in one: the arguments of both, and
@@ -156,9 +231,8 @@ func (w *geminiWords) beside(schema, node map[string]any, key string) map[string
 			}
 		case name == "required":
 			first, _ := other.([]any)
-			second, isList := said.([]any)
-			if isList {
-				said = append(slices.Clone(first), slices.DeleteFunc(slices.Clone(second), func(one any) bool { return slices.Contains(first, one) })...)
+			if second, isList := said.([]any); isList {
+				said = eachOnce(slices.Concat(first, second))
 			}
 		case !reflect.DeepEqual(other, said):
 			w.lost = true
@@ -166,6 +240,20 @@ func (w *geminiWords) beside(schema, node map[string]any, key string) map[string
 		merged[name] = said
 	}
 	return merged
+}
+
+// eachOnce is names without those that stand there before.
+func eachOnce(names []any) []any {
+	known := make(map[string]bool, len(names))
+	return slices.DeleteFunc(names, func(name any) bool {
+		text, isText := name.(string)
+		if !isText {
+			return false
+		}
+		twice := known[text]
+		known[text] = true
+		return twice
+	})
 }
 
 func joined(one, two map[string]any) map[string]any {
@@ -181,11 +269,9 @@ func (w *geminiWords) node(value any) any {
 		return value
 	}
 	node = maps.Clone(node)
-	if all, isList := node["allOf"].([]any); isList && len(all) == 1 {
-		if one, isSchema := all[0].(map[string]any); isSchema {
-			w.changed = true
-			node = w.beside(one, node, "allOf")
-		}
+	if one := allOfOne(node); one != nil {
+		w.changed = true
+		node = w.beside(one, node, "allOf")
 	}
 	reference := w.reference(node)
 	if only, isText := node["const"].(string); isText && node["enum"] == nil {
@@ -367,6 +453,10 @@ func (g *geminiStrip) node(value any) bool {
 				changed = g.node(propertySchema) || changed
 			}
 		}
+		if places, ok := node["prefixItems"].([]any); ok && !g.fuller {
+			// They always went out as they are, and what Gemini does not take there is lost.
+			g.lost = g.lost || slices.ContainsFunc(places, saysMore)
+		}
 		for _, key := range []string{"items", "anyOf", "oneOf", "prefixItems"} {
 			if child, ok := node[key]; ok && (key != "prefixItems" || g.fuller) {
 				changed = g.node(child) || changed
@@ -378,4 +468,15 @@ func (g *geminiStrip) node(value any) bool {
 		}
 	}
 	return changed
+}
+
+// saysMore reports whether a schema has a keyword that Gemini refuses and that says
+// something. It leaves the schema as it is.
+func saysMore(schema any) bool {
+	written, err := json.Marshal(schema)
+	if err != nil {
+		return false
+	}
+	_, lost := withoutUnknownWords(written)
+	return lost
 }

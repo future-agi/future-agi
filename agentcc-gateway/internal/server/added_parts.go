@@ -160,6 +160,9 @@ func (h *Handlers) tellsFirstForm(ctx context.Context, rc *models.RequestContext
 // the first form says more of them: not at an address that nobody knows, nor in the hour
 // after a refusal.
 func (h *Handlers) tellsTools(rc *models.RequestContext) {
+	if rc.Request != nil && rc.Request.ToolWords == nil && len(rc.Request.Tools) > 0 {
+		rc.Request.ToolWords = &models.ToolWords{}
+	}
 	rc.ToolsAt = func(providerID, model string, req *models.ChatCompletionRequest) *models.ChatCompletionRequest {
 		if h.registry == nil {
 			return req

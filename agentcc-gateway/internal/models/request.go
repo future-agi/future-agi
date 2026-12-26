@@ -67,7 +67,10 @@ type ChatCompletionRequest struct {
 	// ToolsAsBefore is the same for the schemas of its functions alone.
 	SchemaAsBefore bool `json:"-"`
 	ToolsAsBefore  bool `json:"-"`
-	AsBefore       bool `json:"-"`
+	// ToolWords keeps how the functions go to Gemini, so that a hold, a note and an
+	// attempt ask it once (gemini_tool_schema.go). nil works, too.
+	ToolWords *ToolWords `json:"-"`
+	AsBefore  bool       `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`

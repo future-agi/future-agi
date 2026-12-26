@@ -290,12 +290,7 @@ func (p *Provider) AddsSchema(req *models.ChatCompletionRequest) bool {
 
 func (p *Provider) AddsToolSchemas(req *models.ChatCompletionRequest) bool {
 	return p.ServesNativeGenAI(req.Model) && slices.ContainsFunc(req.Tools, func(t models.Tool) bool {
-		if !t.IsFunction() || len(t.Function.Parameters) == 0 {
-			return false
-		}
-		sent, _ := models.GeminiToolSchema(t.Function.Parameters, false)
-		before, _ := models.GeminiToolSchema(t.Function.Parameters, true)
-		return !bytes.Equal(sent, before)
+		return t.IsFunction() && len(t.Function.Parameters) > 0 && req.SaysMoreToGemini(t.Function.Parameters)
 	})
 }
 
@@ -389,7 +384,7 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 			tool := &prepared.Tools[i]
 			fn := &tool.Function
 			if tool.IsFunction() && fn.Strict != nil && *fn.Strict && len(fn.Parameters) != 0 {
-				fn.Parameters, _ = models.GeminiToolSchema(fn.Parameters, req.ToolsAsBefore)
+				fn.Parameters, _ = req.GeminiTool(fn.Parameters)
 			}
 		}
 		return &prepared, nil
