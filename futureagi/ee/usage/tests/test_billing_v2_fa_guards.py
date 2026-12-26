@@ -638,7 +638,7 @@ def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee
             f"Stale checkout-ee pin still present in {wf.name}"
         )
         caller_count += text.count("future-agi/future-agi/.github/actions/checkout-ee@")
-    assert caller_count == 8
+    assert caller_count == 9
 
     release_wf = (workflows_dir / "release-images.yml").read_text()
     assert "client_payload[ee_sha]" in release_wf

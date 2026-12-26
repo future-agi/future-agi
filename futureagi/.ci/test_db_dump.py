@@ -1175,7 +1175,7 @@ class BackendWorkflowTest(unittest.TestCase):
         )
         checkout = "uses: future-agi/future-agi/.github/actions/checkout-ee@"
         steps = [step for step in self.workflow.split("\n      - ") if checkout in step]
-        self.assertEqual(len(steps), 3)  # shards, control, cloud suite
+        self.assertEqual(len(steps), 4)  # the pick, shards, control, cloud suite
         for step in steps:
             condition = next(
                 line.strip()
@@ -1184,6 +1184,27 @@ class BackendWorkflowTest(unittest.TestCase):
             )
             self.assertTrue(condition.endswith("env.IS_INTERNAL_RUN == 'true'"))
             self.assertNotIn("||", condition)
+
+    def test_every_job_of_a_run_takes_the_ee_commit_the_changes_job_picked(self):
+        changes = self.workflow.split("\n  changes:\n", 1)[1]
+        changes, rest = changes.split("\n  update-safety:\n", 1)
+        self.assertIn("ee_sha: ${{ steps.ee.outputs.resolved-sha }}\n", changes)
+        pick = changes.split("\n      - ")[-1]  # last: nothing runs beside the package
+        self.assertIn("        id: ee\n", pick)
+        self.assertIn("/checkout-ee@", pick)
+        self.assertIn(
+            "if: steps.overlay.outputs.internal == 'true'"
+            " && steps.filter.outputs.backend == 'true'\n"
+            '        run: echo "IS_INTERNAL_RUN=true" >> "$GITHUB_ENV"\n',
+            changes,
+        )
+        shared = self.shard.split("with: &ee_checkout\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("sha: ${{ needs.changes.outputs.ee_sha }}\n", shared)
+        # Without the pick a job fails; it never takes a branch on its own.
+        self.assertIn('require-sha: "true"', shared)
+        self.assertEqual(rest.count("/checkout-ee@"), 3)
+        self.assertEqual(rest.count("        with: *ee_checkout\n"), 2)
+        self.assertEqual(rest.count("        with: &ee_checkout\n"), 1)
 
     def test_main_bound_queue_uses_target_branch_for_checkout_and_tests(self):
         step = self.workflow.split("      - id: queue\n")[1].split("\n      - ")[0]
