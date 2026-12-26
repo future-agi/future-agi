@@ -269,6 +269,9 @@ class EvidenceImportCase(BaseModel):
     # Where the person put it in the selection.
     position = models.PositiveSmallIntegerField()
     source_id = models.CharField(max_length=320)
+    # Session's trace ids, or the session id of a trace/call, at first read.
+    # Older and unread cases rely on live Observe pairing.
+    paired_source_ids = models.JSONField(null=True, blank=True)
     # Per-case Observe unit ("session", "call", "trace") for mixed Error Feed imports.
     source_unit = models.CharField(max_length=16, blank=True, default="", db_default="")
     # Per-case Error Feed issue ID (keeps EvidenceImport.source_issue exclusive to

@@ -129,6 +129,7 @@ class SourceEvidence:
     expected: str | None = None
     expected_truncated: bool = False
     simulated: bool | None = None
+    session_id: str | None = None
 
 
 def observe_evidence(
@@ -142,22 +143,18 @@ def observe_evidence(
     from tracer.services.clickhouse.v2 import get_reader
 
     project_id = str(project.id)
-    asked = {_canonical(source_id): source_id for source_id in source_ids}
+    asked = {canonical_observe_id(source_id): source_id for source_id in source_ids}
     if not asked:
         return {}
     with get_reader() as reader:
         if source_kind == "session":
             roots = reader.roots_by_session_ids(
-                list(asked.values()), project_id=project_id
+                list(asked.values()), project_id=project_id, first_per_trace=True
             )
         elif source_kind == "call":
-            roots = [
-                root
-                for root in reader.roots_by_trace_ids(
-                    list(asked.values()), project_id=project_id, include_heavy=True
-                )
-                if root.observation_type == "conversation"
-            ]
+            roots = reader.roots_by_trace_ids(
+                list(asked.values()), project_id=project_id, include_heavy=True
+            )
         else:
             roots = list(
                 reader.roots_by_trace_ids(
@@ -184,15 +181,25 @@ def observe_evidence(
                     heavy.get((str(root.trace_id), getattr(root, "id", None)), root)
                     for root in roots
                 ]
-        roots = retained_spans(project_id, roots)
+        # Both readers order live roots by start time and id. Choose before
+        # filtering by kind or retention, so neither can promote a later root.
+        first: dict[tuple[str | None, str], CHSpan] = {}
+        for root in roots:
+            key_id = (
+                root.trace_session_id if source_kind == "session" else None,
+                root.trace_id,
+            )
+            first.setdefault(key_id, root)
+        roots = retained_spans(project_id, first.values())
+        if source_kind == "call":
+            roots = [root for root in roots if root.observation_type == "conversation"]
         activity = _activity(reader, project_id, roots)
 
         by_source: dict[str, dict[str, CHSpan]] = defaultdict(dict)
         for root in roots:
             key = root.trace_session_id if source_kind == "session" else root.trace_id
-            source_id = asked.get(_canonical(key))
+            source_id = asked.get(canonical_observe_id(key))
             if source_id is not None:
-                # Roots come oldest version first; a later version of a root wins.
                 by_source[source_id][str(root.trace_id)] = root
         child_fallback = _child_turn_fallback(reader, project_id, by_source)
         labels = _labels(reader, project, source_kind, by_source)
@@ -211,15 +218,30 @@ def observe_evidence(
     }
 
 
+def session_survivors(session_ids: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Return owners of the ids asked and of every alias in their groups.
+    Unmerged ids resolve to themselves. A failed read must propagate.
+    """
+    from tracer.services.clickhouse.v2 import get_reader
+
+    with get_reader() as reader:
+        groups, aliases = reader.resolve_ids("trace_session_id_remap", session_ids)
+    owners = {raw: survivor for survivor, members in groups.items() for raw in members}
+    if any(not owners.get(raw) for raw in session_ids):
+        raise ValueError("Missing session survivor")
+    return owners, aliases
+
+
 def traces_in_sessions(
-    project_id: str, trace_ids: list[str], session_ids: list[str]
+    project_id: str, trace_ids: list[str], session_ids: list[str] | dict[str, str]
 ) -> set[tuple[str, str]]:
     """Each of ``trace_ids`` the project holds in one of ``session_ids``, with that
     session, both as given: a session is read as every trace in it, so a call or
     trace of the session is part of what a read of the session holds. A session is
     matched through its consolidation (its survivor), as Observe reads one; a trace
     whose root is deleted is left out. Bounded reads of the traces' roots
-    (``trace_units``) and of the sessions' remaps."""
+    (``trace_units``) and of the sessions' remaps. A mapping supplies
+    already resolved survivors for this request."""
     from tracer.services.clickhouse.v2 import get_reader
 
     traces = list(dict.fromkeys(trace_ids))
@@ -233,21 +255,30 @@ def traces_in_sessions(
                     traces[start : start + _TRACE_BATCH], project_id=project_id
                 )
             )
-        survivors = reader.remap_groups("trace_session_id_remap", session_ids)
+        # A restricted read may already have resolved every session in scope.
+        survivors = (
+            session_ids
+            if isinstance(session_ids, dict)
+            else reader.remap_groups("trace_session_id_remap", session_ids)
+        )
     sessions: dict[str, list[str]] = defaultdict(list)
     for session_id in dict.fromkeys(session_ids):
-        canonical = _canonical(session_id)
-        sessions[_canonical(survivors.get(canonical, canonical))].append(session_id)
-    given = {_canonical(trace_id): trace_id for trace_id in traces}
+        canonical = canonical_observe_id(session_id)
+        owner = survivors.get(session_id, survivors.get(canonical, canonical))
+        sessions[canonical_observe_id(owner)].append(session_id)
+    given: dict[str, list[str]] = defaultdict(list)
+    for trace in traces:
+        given[canonical_observe_id(trace)].append(trace)
     return {
-        (given[_canonical(trace_id)], session_id)
+        (original, session_id)
         for trace_id, unit in units.items()
-        if unit.session_id and _canonical(trace_id) in given
-        for session_id in sessions.get(_canonical(unit.session_id), ())
+        if unit.session_id
+        for original in given.get(canonical_observe_id(trace_id), ())
+        for session_id in sessions.get(canonical_observe_id(unit.session_id), ())
     }
 
 
-def _canonical(value: object) -> str:
+def canonical_observe_id(value: object) -> str:
     try:
         return str(UUID(str(value)))
     except (TypeError, ValueError):
@@ -314,6 +345,9 @@ def _evidence(
     return SourceEvidence(
         source_id=source_id,
         trace_ids=tuple(str(root.trace_id) for root in roots),
+        session_id=str(roots[0].trace_session_id)
+        if roots[0].trace_session_id
+        else None,
         started_at=roots[0].start_time,
         ended_at=max(root.end_time or root.start_time for root in roots),
         turns=head_and_tail(turns, MAX_TURNS),
@@ -550,13 +584,13 @@ def _labels(
     their spans: input evidence for a test, never its verdict. Read within the
     project's organization and project only."""
     source_of_trace = {
-        _canonical(trace_id): source_id
+        canonical_observe_id(trace_id): source_id
         for source_id, spans in by_source.items()
         for trace_id in spans
     }
     if not source_of_trace:
         return {}
-    sessions = {_canonical(source_id): source_id for source_id in by_source}
+    sessions = {canonical_observe_id(source_id): source_id for source_id in by_source}
     match = Q(trace_id__in=list(source_of_trace))
     if source_kind == "session":
         match |= Q(trace_session_id__in=list(sessions))
@@ -589,14 +623,14 @@ def _labels(
     )
     labels: dict[str, list[Label]] = defaultdict(list)
     for score in scores:
-        session = sessions.get(_canonical(score.trace_session_id))
+        session = sessions.get(canonical_observe_id(score.trace_session_id))
         source_id: str | None
         target: LabelTarget
         if source_kind == "session" and session is not None:
             source_id, target = session, "session"
         else:
             trace_id = score.trace_id or span_trace.get(str(score.observation_span_id))
-            source_id = source_of_trace.get(_canonical(trace_id))
+            source_id = source_of_trace.get(canonical_observe_id(trace_id))
             target = "span" if score.observation_span_id else "trace"
         if source_id is None:
             continue
