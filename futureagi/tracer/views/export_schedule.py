@@ -130,9 +130,7 @@ def _audit_change(request, schedule, change, changed_fields=None):
 def _validate_schedule_topic(request, project_id, row_type, filters) -> None:
     raw_topic = (filters or {}).get("topic")
     topic = (
-        raw_topic.strip()
-        if isinstance(raw_topic, str) and raw_topic.strip()
-        else None
+        raw_topic.strip() if isinstance(raw_topic, str) and raw_topic.strip() else None
     )
     if not topic or row_type not in EXPORT_TOPIC_MAX_IDS:
         return

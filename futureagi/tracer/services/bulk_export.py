@@ -130,9 +130,7 @@ def read_observe_page(job, cursor):
     options = validate_export_query(job.row_type, job.filters, job.project_id)
     raw_topic = options.pop("topic", None)
     topic = (
-        raw_topic.strip()
-        if isinstance(raw_topic, str) and raw_topic.strip()
-        else None
+        raw_topic.strip() if isinstance(raw_topic, str) and raw_topic.strip() else None
     )
     options.update(
         page_number=0,

@@ -35,9 +35,7 @@ def topic_too_large_message(cap: int) -> str:
     )
 
 
-def effective_window(
-    filters, now: datetime | None = None
-) -> tuple[datetime, datetime]:
+def effective_window(filters, now: datetime | None = None) -> tuple[datetime, datetime]:
     """Intersection of all ``created_at``/``start_time`` date filters, falling
     back to the default 30-day window when none are present."""
     now = now or timezone.now()
@@ -62,9 +60,7 @@ def effective_window(
             if start:
                 starts.append(start)
         elif op in ("less_than", "less_than_or_equal", "lt", "lte", "before"):
-            stop = _parse_time(
-                value[0] if isinstance(value, list) else value, end=True
-            )
+            stop = _parse_time(value[0] if isinstance(value, list) else value, end=True)
             if stop:
                 stops.append(stop)
     if not starts and not stops:
@@ -104,9 +100,7 @@ def resolve_topic_filter(
         raise TopicFilterUnavailable("Project is out of scope.")
     config = TopicConfig.no_workspace_objects.filter(project=project).first()
     unit = getattr(config, "unit", None) or SESSIONS
-    entries, meta = topic_filter_entries(
-        str(project.pk), cleaned, unit, window, limit
-    )
+    entries, meta = topic_filter_entries(str(project.pk), cleaned, unit, window, limit)
     if not entries or not meta:
         raise TopicFilterUnavailable("Topic is unknown or malformed.")
     return entries, meta
