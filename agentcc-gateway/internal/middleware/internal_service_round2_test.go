@@ -213,3 +213,35 @@ func TestInternalServiceWriteFailureIsNotAccepted(t *testing.T) {
 	})).ServeHTTP(serviceBrokenWriter{httptest.NewRecorder()}, serviceTestRequest(serviceTestBearer, "org-one", "managed"))
 	requireServiceOutcome(t, logs, "cancelled")
 }
+
+// The neutral error of a stream still says whether the call was charged, and nothing else
+// of what the gateway knows of it.
+func TestInternalServiceStreamErrorKeepsTheCharge(t *testing.T) {
+	for metadata, want := range map[string]string{
+		`{"charged":true,"own_key":true,"provider":"private"}`: `{"charged":true,"own_key":true}`,
+		`{"charged":false}`:                     `{"charged":false}`,
+		`{"provider":"private","charged":null}`: `{"charged":null}`,
+		`{"charged":"private"}`:                 "",
+		`{"own_key":true,"provider":"private"}`: "",
+		`["private"]`:                           "",
+	} {
+		w := httptest.NewRecorder()
+		serviceTestChain(serviceTestAuth(t, "127.0.0.1:9001", ""), true, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(`data: {"error":{"code":"c","type":"api_error","message":"private","metadata":` + metadata + "}}\n\n"))
+		})).ServeHTTP(w, serviceTestRequest(serviceTestBearer, "org-one", "managed"))
+		var got struct {
+			Error struct {
+				Code     string          `json:"code"`
+				Message  string          `json:"message"`
+				Metadata json.RawMessage `json:"metadata"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(w.Body.String(), "data: ")), &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got.Error.Metadata) != want || got.Error.Code != "c" || strings.Contains(w.Body.String(), "private") {
+			t.Errorf("%s: %s, want %s", metadata, w.Body, want)
+		}
+	}
+}
