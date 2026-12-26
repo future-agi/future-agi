@@ -37,6 +37,7 @@ import logger from "src/utils/logger";
 import DrawerHeader from "./DrawerHeader";
 import DeleteTracesDialog from "./DeleteTracesDialog";
 import { TRACE_DELETE_NOTICE, useCanDeleteTraces } from "./traceDelete";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { TraceCustomDisplayCard } from "src/sections/projects/LLMTracing/TraceCustomDisplaySection";
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
@@ -156,7 +157,12 @@ TraceDetailSpanFilterPanel.propTypes = {
 };
 
 const ACTION_ITEMS = [
-  { id: "dataset", label: "Move to dataset", icon: "solar:database-linear" },
+  {
+    id: "dataset",
+    label: "Move to dataset",
+    icon: "solar:database-linear",
+    write: true,
+  },
   {
     id: "workbench",
     label: "Iterate in prompt workbench",
@@ -167,13 +173,20 @@ const ACTION_ITEMS = [
     id: "playground",
     label: "Iterate in agent playground",
     icon: "solar:gamepad-linear",
+    write: true,
   },
-  { id: "tags", label: "Add Tags", icon: "solar:tag-linear" },
-  { id: "annotate", label: "Annotate", icon: "solar:chat-round-line-linear" },
+  { id: "tags", label: "Add Tags", icon: "solar:tag-linear", write: true },
+  {
+    id: "annotate",
+    label: "Annotate",
+    icon: "solar:chat-round-line-linear",
+    write: true,
+  },
   {
     id: "queue",
     label: "Add to annotation queue",
     icon: "solar:list-plus-linear",
+    write: true,
   },
 ];
 
@@ -597,6 +610,8 @@ const TraceDetailDrawerV2 = ({
 }) => {
   const navigate = useNavigate();
   const canDeleteTraces = useCanDeleteTraces();
+  const { canEdit } = useObserveProjectPermissions();
+  const canWrite = !readOnly && canEdit;
   const [deleteTraceOpen, setDeleteTraceOpen] = useState(false);
   const deletable = Boolean(allowDelete && !readOnly && traceId && projectId);
 
@@ -1170,6 +1185,22 @@ const TraceDetailDrawerV2 = ({
     setSelectedSpanId(spanId);
   }, []);
 
+  const visibleActionItems = useMemo(() => {
+    const span = selectedSpanData ? getSpan(selectedSpanData) : null;
+    const type = (span?.observation_type || "").toLowerCase();
+    const hasPromptTemplate = Boolean(
+      span?.prompt_template_id || span?.promptTemplateId,
+    );
+    return ACTION_ITEMS.filter((item) => {
+      if (item.write && !canWrite) return false;
+      if (item.spanTypes && !item.spanTypes.includes(type)) return false;
+      if (item.id === "workbench" && !canWrite && !hasPromptTemplate) {
+        return false;
+      }
+      return true;
+    });
+  }, [selectedSpanData, canWrite]);
+
   const handleAction = useCallback(
     (actionId, anchorEl) => {
       if (actionId === "_open") {
@@ -1179,6 +1210,23 @@ const TraceDetailDrawerV2 = ({
       setActionsAnchorEl(null);
 
       const span = selectedSpanData ? getSpan(selectedSpanData) : null;
+      if (!canWrite) {
+        if (
+          actionId === "tags" ||
+          actionId === "annotate" ||
+          actionId === "dataset" ||
+          actionId === "queue" ||
+          actionId === "playground"
+        ) {
+          return;
+        }
+        if (
+          actionId === "workbench" &&
+          !(span?.prompt_template_id || span?.promptTemplateId)
+        ) {
+          return;
+        }
+      }
 
       switch (actionId) {
         case "queue":
@@ -1332,6 +1380,7 @@ const TraceDetailDrawerV2 = ({
       traceId,
       actionsAnchorEl,
       queryClient,
+      canWrite,
     ],
   );
 
@@ -1479,7 +1528,7 @@ const TraceDetailDrawerV2 = ({
               enqueueSnackbar("Trace downloaded", { variant: "success" });
             }
           }}
-          onShare={readOnly ? undefined : () => setShareDialogOpen(true)}
+          onShare={canWrite ? () => setShareDialogOpen(true) : undefined}
           onDelete={deletable ? () => setDeleteTraceOpen(true) : undefined}
           canDelete={canDeleteTraces}
           deleteDisabledReason={TRACE_DELETE_NOTICE}
@@ -1852,7 +1901,12 @@ const TraceDetailDrawerV2 = ({
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
-                    onAction={readOnly ? undefined : handleAction}
+                    onAction={
+                      !readOnly && visibleActionItems.length > 0
+                        ? handleAction
+                        : undefined
+                    }
+                    canEdit={canWrite}
                     readOnly={readOnly}
                     onSelectSpan={handleViewSpan}
                     initialEvalFocus={initialEvalFocus}
@@ -2015,7 +2069,12 @@ const TraceDetailDrawerV2 = ({
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
-                    onAction={readOnly ? undefined : handleAction}
+                    onAction={
+                      !readOnly && visibleActionItems.length > 0
+                        ? handleAction
+                        : undefined
+                    }
+                    canEdit={canWrite}
                     readOnly={readOnly}
                     onSelectSpan={handleViewSpan}
                     initialEvalFocus={initialEvalFocus}
@@ -2094,12 +2153,7 @@ const TraceDetailDrawerV2 = ({
             },
           }}
         >
-          {ACTION_ITEMS.filter((item) => {
-            if (!item.spanTypes) return true;
-            const span = selectedSpanData ? getSpan(selectedSpanData) : null;
-            const type = (span?.observation_type || "").toLowerCase();
-            return item.spanTypes.includes(type);
-          }).map((item) => {
+          {visibleActionItems.map((item) => {
             const span = selectedSpanData ? getSpan(selectedSpanData) : null;
             // A saved prompt template opens as is; otherwise the prompt would
             // be seeded from an input that is only a shortened preview.
@@ -2256,7 +2310,7 @@ const TraceDetailDrawerV2 = ({
         />
 
         {/* Add Tags Popover */}
-        {!readOnly && (
+        {canWrite && (
           <AddTagsPopover
             anchorEl={tagsAnchorEl}
             open={Boolean(tagsAnchorEl)}

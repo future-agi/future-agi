@@ -410,8 +410,8 @@ func (brokenBooker) Name() string { return "broken" }
 func (brokenBooker) Booking(*models.RequestContext) (json.RawMessage, error) {
 	return nil, errors.New("damaged")
 }
-func (brokenBooker) Keep(context.Context, json.RawMessage, time.Duration) error { return nil }
-func (brokenBooker) Book(context.Context, json.RawMessage, int64) error         { return nil }
+func (brokenBooker) Keep(context.Context, json.RawMessage, time.Duration) error       { return nil }
+func (brokenBooker) Book(context.Context, string, bool, json.RawMessage, int64) error { return nil }
 
 // stoppedOutcome is what a stopped stream cost, without what differs between two calls.
 type stoppedOutcome struct {

@@ -16,6 +16,7 @@ package keyscope
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"strconv"
 	"sync/atomic"
@@ -163,7 +164,7 @@ func (p *Plugin) Keep(context.Context, json.RawMessage, time.Duration) error { r
 
 // Book implements finalcost.Booker: it adds the cost to the spend of the key's budget
 // as that is now, or, for a key this gateway does not know, as it was at the call.
-func (p *Plugin) Book(_ context.Context, raw json.RawMessage, micros int64) error {
+func (p *Plugin) Book(_ context.Context, id string, again bool, raw json.RawMessage, micros int64) error {
 	var b booking
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return err
@@ -175,7 +176,9 @@ func (p *Plugin) Book(_ context.Context, raw json.RawMessage, micros int64) erro
 			return nil
 		}
 	}
-	p.spend.Record(b.OrgID, b.KeyID, budget, micros, p.now())
+	if !p.spend.RecordLate(id, again, b.OrgID, b.KeyID, budget, micros, p.now()) && again {
+		return errors.New("Redis did not take it")
+	}
 	return nil
 }
 

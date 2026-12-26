@@ -69,8 +69,9 @@ type Booker interface {
 	// Keep lets what the call holds here live for ttl from now, when that is longer.
 	Keep(ctx context.Context, booking json.RawMessage, ttl time.Duration) error
 	// Book counts micros, the call's cost, and releases what it holds here. It is
-	// called at most once for a call.
-	Book(ctx context.Context, booking json.RawMessage, micros int64) error
+	// called with again when another gateway, or this one before, may have counted the call
+	// id. Then only what all gateways share counts it, and only if it has not yet.
+	Book(ctx context.Context, id string, again bool, booking json.RawMessage, micros int64) error
 }
 
 // Claim is a Record that one worker has until its lease ends. Token proves it.

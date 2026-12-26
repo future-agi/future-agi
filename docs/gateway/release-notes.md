@@ -29,6 +29,19 @@ Proof: `TestCallIsMarkedWhileItsProviderWorks`, `TestAnsweredCallWithoutASettlem
 `TestVoidOfAMarkedCallOutlivesItsHoldAndItsGateway`, `TestAChargeByTheMarkIsLogged`,
 `TestStoppedStreamCountsOnEveryBudget`.
 
+### A budget counts a stopped stream once, also after a restart
+
+- A budget counts a stopped stream once, also when a gateway restarts before it has
+  counted it.
+
+**Who notices:** organizations on credits that have budgets. **What to do:** nothing.
+
+Proof: `TestALateCallBookedAgainCountsOnce`, `TestALateCallBookedAgainCountsOnceOnItsKey`,
+`TestALateCallBookedAgainCountsOnceOnItsRun`,
+`TestAGrantKeepsNoLateCallThatRedisHas`,
+`TestALateCallIsBookedForATimeAfterItsSettlement`,
+`TestTheLedgerSaysHowLongAgoACallWasSettled`.
+
 ### A request that a model server refuses keeps its status
 
 - A provider in OpenAI's format can refuse a request in a JSON form of its own:

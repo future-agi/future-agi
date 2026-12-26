@@ -80,7 +80,7 @@ func TestRunCountsAWaitingCallOnce(t *testing.T) {
 					t.Error("Keep does not say that the holds are gone")
 				}
 			}
-			if err := another.Book(bg, booking, tc.micros); err != nil {
+			if err := another.Book(bg, "late", false, booking, tc.micros); err != nil {
 				t.Fatal(err)
 			}
 			if s := peek(t, store, "r"); s.SpentMicros != tc.want || s.HeldMicros != 0 || s.Stopped != tc.stopped {
@@ -107,12 +107,12 @@ func TestOnlyACallThatHoldsInARunHasABooking(t *testing.T) {
 			t.Errorf("%s: booking %s, %v; want none", name, booking, err)
 		}
 	}
-	if p.Keep(bg, []byte("{"), time.Hour) == nil || p.Book(bg, []byte("{"), 5) == nil {
+	if p.Keep(bg, []byte("{"), time.Hour) == nil || p.Book(bg, "late", false, []byte("{"), 5) == nil {
 		t.Error("no error for a booking that cannot be read")
 	}
 	down := testPlugin(redisstate.NewAgentBudgetStore(nil, ""), cardTokens, nil)
 	booking := []byte(`{"org":"o","scope":"r","hold":"h","more":["h2"]}`)
-	if down.Keep(bg, booking, time.Hour) == nil || down.Book(bg, booking, 5) == nil {
+	if down.Keep(bg, booking, time.Hour) == nil || down.Book(bg, "late", false, booking, 5) == nil {
 		t.Error("no error without Redis")
 	}
 }
