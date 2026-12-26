@@ -20,10 +20,18 @@ from agentcc.models import (
 )
 from agentcc.services.cost_pricing import COST_PENDING, is_unpriced, waits_for_cost
 from agentcc.services.key_metadata import (
-    KEY_BILLING_METADATA,
     PLATFORM_FUNDED_BILLING,
     RL_SESSION_METERING_PURPOSE,
 )
+from agentcc.services.metered_requests import (
+    CACHE_MISS,
+    CONDITIONAL_HITS,
+    EXACT_HITS,
+    KEY_BILLING_LOG_METADATA,
+    SEMANTIC_HITS,
+    USAGE_REFUSAL_CODES,
+)
+from agentcc.services.metered_requests import COST_CAME_FIRST as _COST_CAME_FIRST
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
 from agentcc.services.request_metrics import settles_request
 from model_hub.services.credit_ledger_port import (
@@ -49,9 +57,6 @@ MAX_UNPRICED_MODELS_LOGGED = 20
 # request's period; the entry falls back to the per-day key.
 _BUDGET_PERIOD_SKEW = timedelta(days=1)
 
-# Marks a row that holds the late cost of a request whose own entry has not
-# come yet. Only ingestion writes it.
-_COST_CAME_FIRST = "cost_came_first"
 # Internal retention/control metadata keys that callers must never be able to
 # inject via x-agentcc-metadata or request body metadata.
 RESERVED_LOG_METADATA_KEYS = frozenset(
@@ -1128,13 +1133,13 @@ def _classify_cache_hit(entry) -> str:
         .strip()
         .lower()
     )
-    if cache_status in ("hit_semantic", "semantic", "l2", "vector", "semantic_vector"):
+    if cache_status in SEMANTIC_HITS:
         return "hit_semantic"
-    if cache_status in ("hit_conditional", "conditional", "304"):
+    if cache_status in CONDITIONAL_HITS:
         return "hit_conditional"
-    if cache_status in ("hit_exact", "exact", "l1", "prompt", "provider_prompt"):
+    if cache_status in EXACT_HITS:
         return "hit_exact"
-    if cache_status == "miss":
+    if cache_status == CACHE_MISS:
         return "miss"
 
     if not entry.get("cache_hit"):
@@ -1155,7 +1160,7 @@ def _classify_cache_hit(entry) -> str:
         .strip()
         .lower()
     )
-    if cache_kind in ("semantic", "l2", "vector", "semantic_vector"):
+    if cache_kind in SEMANTIC_HITS:
         return "hit_semantic"
     if cache_kind in ("conditional", "304"):
         return "hit_conditional"
@@ -1240,15 +1245,12 @@ def _rl_metering_key_ids(key_ids) -> set[str]:
     )
 
 
-_KEY_BILLING_LOG_METADATA = f"key_{KEY_BILLING_METADATA}"
-
-
 def _is_platform_funded_entry(entry: Any) -> bool:
     """True when the gateway stamped ``key_billing=platform_funded`` from a key."""
     metadata = entry.get("metadata") if isinstance(entry, dict) else None
     if not isinstance(metadata, dict):
         return False
-    return metadata.get(_KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
+    return metadata.get(KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
 
 
 def emit_gateway_log_bytes(
@@ -1606,10 +1608,6 @@ def _ingest_unstored_logs(org, logs):
     return 0
 
 
-# The codes the gateway refuses a request with when the plan's own request
-# allowance is used up or a usage budget has paused requests
-# (plugins/quota/quota.go). It checks both before it calls a provider.
-_USAGE_REFUSAL_CODES = frozenset({"quota_exceeded", "usage_paused"})
 # The origin the gateway stamps on a request that the platform itself sent.
 _INTERNAL_SERVICE_ORIGIN = "fa_internal_service"
 
@@ -1621,7 +1619,7 @@ def _refused_by_usage_limit(entry) -> bool:
     the error has to be the gateway's own.
     """
     return (
-        _text(entry.get("error_code")) in _USAGE_REFUSAL_CODES
+        _text(entry.get("error_code")) in USAGE_REFUSAL_CODES
         and _error_source(entry) == "gateway"
         and _error_category(entry) != "provider"
     )
