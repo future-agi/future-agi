@@ -8,6 +8,7 @@ import { useScoreAnalytics } from "src/api/project/score-analytics";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import DateTimeRangePicker from "src/sections/projects/DateTimeRangePicker";
 import { getDefaultObserveListDateRangeForMode } from "../dateRangeDefaults";
+import { useObserveUrlDateFilter } from "../LLMTracing/useLLMTracingFilters";
 import DistributionPanel from "./DistributionPanel";
 import TrendPanel from "./TrendPanel";
 import AgreementPanel from "./AgreementPanel";
@@ -33,9 +34,14 @@ export default function ScoreAnalyticsView() {
   const { observeId } = useParams();
   const [scoreId, setScoreId] = useUrlState("score", "");
   const [compareId, setCompareId] = useUrlState("compare", "");
-  const [source, setSource] = useState("");
-  const [{ dateFilter, dateOption }, setDate] = useState(() =>
-    getDefaultObserveListDateRangeForMode(false),
+  const [source, setSource, clearSource] = useUrlState("source", "");
+  const defaultDate = useMemo(
+    () => getDefaultObserveListDateRangeForMode(false),
+    [],
+  );
+  const [{ dateFilter, dateOption }, setDate] = useObserveUrlDateFilter(
+    "scoreDateFilter",
+    defaultDate,
   );
   // The labels list arrives with every report; remember it so the pickers
   // stay filled while a new selection loads.
@@ -169,7 +175,9 @@ export default function ScoreAnalyticsView() {
           size="small"
           label="Source"
           value={source}
-          onChange={(event) => setSource(event.target.value)}
+          onChange={(event) =>
+            event.target.value ? setSource(event.target.value) : clearSource()
+          }
           sx={{ minWidth: 160 }}
           SelectProps={{ displayEmpty: true }}
           InputLabelProps={{ shrink: true }}

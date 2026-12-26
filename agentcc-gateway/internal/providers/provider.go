@@ -257,10 +257,10 @@ type AssistantsProvider interface {
 // AnthropicNativeProvider is implemented by providers that support the native Anthropic Messages API.
 type AnthropicNativeProvider interface {
 	// CreateAnthropicMessage sends a raw Anthropic Messages API request.
-	CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// CountAnthropicTokens sends a raw Anthropic count_tokens request.
-	CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// StreamAnthropicMessage sends a streaming Anthropic Messages API request.
 	StreamAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (stream io.ReadCloser, statusCode int, err error)

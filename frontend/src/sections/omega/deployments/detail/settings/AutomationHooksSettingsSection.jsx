@@ -24,7 +24,9 @@ import {
   notificationChoices,
   notificationName,
   nothingToChooseWords,
+  whyNobodyIsTold,
   whyNothing,
+  whyNotOffered,
 } from "../../lib/notificationTargets";
 import { isNotSent } from "../../lib/switchover";
 import {
@@ -861,7 +863,10 @@ function NotificationTarget({
           label={several ? "Members" : label}
           helperText={
             [
-              full && `Up to ${MAX_MEMBERS} members in one rule.`,
+              several &&
+                (full
+                  ? `Up to ${MAX_MEMBERS} members in one rule.`
+                  : "Only members whose email address the server knows are listed."),
               cutOff && "The list ends here; there may be more.",
             ]
               .filter(Boolean)
@@ -1074,6 +1079,17 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                     sx={{ minWidth: 0, overflowWrap: "anywhere" }}
                   >
                     {notificationName(r, targetKinds, choices)}
+                    {whyNobodyIsTold(r, targetKinds) ? (
+                      <Typography
+                        component="span"
+                        typography="s3"
+                        color="error.main"
+                        sx={{ display: "block" }}
+                        data-testid={`notification-not-told-${r.id}`}
+                      >
+                        {whyNobodyIsTold(r, targetKinds)}
+                      </Typography>
+                    ) : null}
                   </Typography>
                   {canManage ? (
                     <DangerButton
@@ -1142,6 +1158,15 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                   disabled={pending}
                 />
               </Box>
+              {whyNotOffered(targetKinds) ? (
+                <Typography
+                  typography="s3"
+                  color="text.secondary"
+                  data-testid="notification-not-offered"
+                >
+                  {whyNotOffered(targetKinds)}
+                </Typography>
+              ) : null}
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                 {NOTIFICATION_EVENTS.map((ev) => (
                   <FormControlLabel

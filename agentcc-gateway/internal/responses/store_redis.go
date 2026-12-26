@@ -232,6 +232,37 @@ func (b *redisBackend) binding(id, orgID string) (string, error) {
 	return binding, err
 }
 
+// continuationMeta returns the provider ID and binding for any live record
+// owned by orgID, including unfinished streams stored without a body.
+func (b *redisBackend) continuationMeta(id, orgID string) (providerID, binding string, found bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+
+	err = b.do("get", func(rdb redis.UniversalClient) error {
+		fields, err := rdb.HGetAll(ctx, b.respKey(orgID, id)).Result()
+		if err != nil {
+			return err
+		}
+		if len(fields) == 0 || fields["deleted"] != "" || fields["org_id"] != orgID {
+			return nil
+		}
+		if fields["body"] != "" {
+			expiresNs, _ := strconv.ParseInt(fields["expires_ns"], 10, 64)
+			if expiresNs > 0 && time.Now().After(time.Unix(0, expiresNs)) {
+				return nil
+			}
+		}
+		providerID = fields["provider"]
+		binding = fields["binding"]
+		found = true
+		return nil
+	})
+	if err != nil {
+		return "", "", false, err
+	}
+	return providerID, binding, found, nil
+}
+
 func (b *redisBackend) get(id, orgID string) (*StoredResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
