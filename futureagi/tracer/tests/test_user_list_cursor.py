@@ -1452,9 +1452,7 @@ def test_enrich_rows_keeps_unevaluated_user_eval_fields_null_and_filters_consist
         patch.object(
             manager,
             "_read_evals",
-            return_value={
-                u1: {"bool_eval_pass_rate": 100.0, "avg_output_float": None}
-            },
+            return_value={u1: {"bool_eval_pass_rate": 100.0, "avg_output_float": None}},
         ),
     ):
         manager._enrich_rows(
