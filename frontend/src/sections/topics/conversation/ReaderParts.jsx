@@ -248,6 +248,12 @@ export function Findable({ text, onFound }) {
 }
 Findable.propTypes = { text: PropTypes.string, onFound: PropTypes.func };
 
+const BESIDE = {
+  popperOptions: {
+    modifiers: [{ name: "flip", options: { fallbackPlacements: ["top"] } }],
+  },
+};
+
 /** A line that is cut shows all its words in its tooltip; one that fits has
  * none. The cut element carries the class `t`. */
 export function CutTip({ children, ...props }) {
@@ -261,7 +267,16 @@ export function CutTip({ children, ...props }) {
     setTitle(cut ? el.textContent : "");
   }, []);
   return (
-    <Tooltip title={title} arrow enterDelay={600} enterNextDelay={600}>
+    <Tooltip
+      title={title}
+      arrow
+      enterDelay={600}
+      enterNextDelay={600}
+      // Beside the drawer, where nothing is read; where there is no room
+      // above the line, never on the words that stand under it.
+      placement="left"
+      PopperProps={BESIDE}
+    >
       {React.cloneElement(children, {
         ...props,
         onMouseEnter: look,
