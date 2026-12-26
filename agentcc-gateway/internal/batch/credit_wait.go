@@ -110,7 +110,7 @@ func (p *places) release(paid bool) {
 	defer p.mu.Unlock()
 	p.running--
 	if paid {
-		p.refusedAt, p.pause, p.over = time.Time{}, 0, false
+		p.refusedAt, p.pause, p.paused, p.over = time.Time{}, 0, false, false
 	}
 	p.answered++
 	if p.answered >= p.need {

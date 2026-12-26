@@ -234,6 +234,7 @@ def platform_key_metadata(
     organization_id,
     *,
     user_id=None,
+    workspace_id=None,
     speech_relay=False,
     byok_relay=False,
 ):
@@ -241,9 +242,9 @@ def platform_key_metadata(
 
     Reserved names are dropped and ``org_id`` is always the key's own
     organization, so a stored value can never point a key at another
-    organization or change what kind of key it is. ``user_id`` is sent only
-    from ``user_id``, the person the platform issues the key for, never from
-    the metadata passed in. The platform's speech marker is sent only when
+    organization or change what kind of key it is. ``user_id`` and
+    ``workspace_id`` are sent only from their explicit server arguments, never
+    from the metadata passed in. The platform's speech marker is sent only when
     ``speech_relay`` says the platform marked the key, never from the
     metadata passed in.
     """
@@ -254,6 +255,8 @@ def platform_key_metadata(
         cleaned["org_id"] = str(organization_id)
     if user_id:
         cleaned["user_id"] = str(user_id)
+    if workspace_id:
+        cleaned["workspace_id"] = str(workspace_id)
     if speech_relay:
         cleaned[PLATFORM_SPEECH_RELAY] = "true"
     if byok_relay:
