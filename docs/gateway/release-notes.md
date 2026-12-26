@@ -1598,15 +1598,19 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
   was refused by Gemini. The gateway now sends such a schema in
   `responseJsonSchema`. A schema that worked before is sent as before.
 - **For whom it works:** OpenAI, Azure OpenAI (from api-version `2024-08-01-preview`),
-  Claude, Gemini and Vertex AI, Amazon Bedrock, Cohere, Mistral, Groq, Cerebras, xAI,
-  OpenRouter, Together and Fireworks, each at its own address, because their pages say
-  that they take a schema there. Any other server, such as one of your own, gets the
-  request as before, byte for byte.
+  Claude, Gemini and Vertex AI, Cohere, Mistral, Groq, Cerebras, xAI, OpenRouter,
+  Together and Fireworks, each at its own address, because their pages say that they
+  take a schema there. Any other server, such as one of your own, gets the request as
+  before, byte for byte.
+- **Not for Amazon Bedrock.** Its pages say that it takes one too, but that a new schema
+  can take it up to 90 seconds, longer than a request usually has. Such a request goes
+  out as before: that of a Messages client without the schema, and the answer names it.
 - **When a provider refuses the schema, the request goes out once more as before.** That
   happens in the same attempt and before any output reached the client, after any error
   but a wrong key, no money, a limit, an overload or the end of the time (401, 402, 403,
   408, 429, 503, 504, 529). Where you have retries for those, the last retry goes out as
-  before too. The client gets the answer or the error of that second call, and the answer
+  before too. A Gemini client has no retries, and gets such an error as the provider
+  gave it. The client gets the answer or the error of that second call, and the answer
   names `response_schema_unsupported` in `x-agentcc-translation-drops` when the schema is
   missing in it. The two calls are one attempt in the log, with one hold and one charge.
 - For an hour (5 minutes after a 500) the same schema is then not tried again with that
@@ -1614,8 +1618,7 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 - **A request can fail that did not before:** when a provider needs more time to prepare
   a new schema than the request has, the answer is the usual 504, also for the others
   that are under way then. After that all requests to this model go out as before for an
-  hour, whatever their schema is. Amazon says that a new schema can take up to
-  90 seconds on Bedrock; the usual limit is 60 seconds. Raise the model's timeout there.
+  hour, whatever their schema is.
 - The schema of a Messages client, and `responseJsonSchema` of a Gemini client, are left
   out and named at once where the provider's pages say that they are not taken: for a
   model that the model database does not know to take one, for one where the organization

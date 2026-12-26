@@ -29,18 +29,6 @@ func AnswerSchema(rf *ResponseFormat) json.RawMessage {
 // and nil is the answer for one with something that Claude does not take.
 // https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
 func ClaudeAnswerSchema(req *ChatCompletionRequest) json.RawMessage {
-	return claudeAnswerSchema(req, claudeSchema{mostOptional: 24})
-}
-
-// BedrockAnswerSchema is ClaudeAnswerSchema for a model on Bedrock, Claude or
-// not. It takes half as many optional fields, and no limit on a text's length,
-// which Anthropic accepts and does not enforce:
-// https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html
-func BedrockAnswerSchema(req *ChatCompletionRequest) json.RawMessage {
-	return claudeAnswerSchema(req, claudeSchema{mostOptional: 12, noLengths: true})
-}
-
-func claudeAnswerSchema(req *ChatCompletionRequest, read claudeSchema) json.RawMessage {
 	if req == nil {
 		return nil
 	}
@@ -48,14 +36,14 @@ func claudeAnswerSchema(req *ChatCompletionRequest, read claudeSchema) json.RawM
 	if raw == nil || req.TranslatedFrom == "" || req.SchemaAsBefore {
 		return raw
 	}
-	read.uses = map[string][]string{"": nil}
+	read := claudeSchema{uses: map[string][]string{"": nil}}
 	schema := ReadSchema(raw)
 	if schema == nil || !read.close(schema, 0) || !read.resolved() {
 		return nil
 	}
 	// The models after 5.5 have no such limits.
 	_, version := claudeVersion(req.Model)
-	if version <= 505 && (read.optional > read.mostOptional || read.unions > 16) {
+	if version <= 505 && (read.optional > 24 || read.unions > 16) {
 		return nil
 	}
 	return schema.JSON()
@@ -63,10 +51,9 @@ func claudeAnswerSchema(req *ChatCompletionRequest, read claudeSchema) json.RawM
 
 // LacksAnswerSchemas reports whether a model takes no schema for its answer
 // although model catalogues say so: they count a tool that is made out of the
-// schema. Claude takes one from 4.5 on, and Nova none, as its cards say:
-// https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html
+// schema. Claude takes one from 4.5 on.
 func LacksAnswerSchemas(model string) bool {
-	if strings.Contains(model, "amazon.nova-") || strings.Contains(model, "claude-3") || strings.Contains(model, "claude-4-") {
+	if strings.Contains(model, "claude-3") || strings.Contains(model, "claude-4-") {
 		return true // the older names have the version before the family
 	}
 	family, version := claudeVersion(model)
@@ -77,8 +64,6 @@ func LacksAnswerSchemas(model string) bool {
 // optional, how many are choices, and which definitions the schema itself ("")
 // and each definition use.
 type claudeSchema struct {
-	mostOptional     int
-	noLengths        bool
 	optional, unions int
 	uses             map[string][]string
 	within           string
@@ -178,8 +163,7 @@ func (l *claudeSchema) close(schema *Value, depth int) bool {
 		case "additionalProperties":
 			closed = string(value.Raw) == "false"
 			ok = ok && closed
-		case "minLength", "maxLength":
-			ok = ok && !l.noLengths
+		case "minLength", "maxLength": // taken, and not enforced
 		case "minItems":
 			ok = ok && (string(value.Raw) == "0" || string(value.Raw) == "1")
 		case "format":

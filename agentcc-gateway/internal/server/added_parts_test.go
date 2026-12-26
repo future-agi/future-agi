@@ -32,7 +32,10 @@ type refusingSchemas struct {
 // they take schemas: their address does not.
 func newSchemaBridge(t *testing.T) *Server {
 	srv, _ := newCachedResponsesBridgeServer(t)
-	srv.handlers.schemas.documented = func(providers.Provider) bool { return true }
+	srv.handlers.schemas.documented = func(p providers.Provider) bool {
+		_, aws := p.(*bedrock.Provider) // the one that is left out by name
+		return !aws
+	}
 	return srv
 }
 
@@ -102,10 +105,6 @@ func TestARefusedSchemaDoesNotFailTheRequest(t *testing.T) {
 		{"anthropic", "claude-haiku-4-5", messagesAnswer, claudeStream, func(c config.ProviderConfig) (providers.Provider, error) { return anthropic.New("anthropic", c) }},
 		{"gemini", "gemini-3.5-flash", geminiAnswer, geminiStream, func(c config.ProviderConfig) (providers.Provider, error) { return gemini.New("gemini", c) }},
 		{"cohere", "command-a-03-2025", cohereAnswer, "", func(c config.ProviderConfig) (providers.Provider, error) { return cohere.New("cohere", c) }},
-		{"converse", "us.anthropic.claude-haiku-4-5-20251001-v1:0", converseAnswer, "", func(c config.ProviderConfig) (providers.Provider, error) {
-			c.AWSRegion, c.AWSAccessKeyID, c.AWSSecretAccessKey = "us-east-1", "test-id", "test-secret"
-			return bedrock.New("bedrock", c)
-		}},
 	} {
 		for _, way := range []struct{ client, path, body, before string }{
 			{"Messages", "/v1/messages", messages(false), ""},

@@ -49,7 +49,7 @@ func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provi
 		earlier.LeftOut = []string{models.AnswerSchemaPart}
 	}
 	forms.schema = schemaSentOf(rc, provider, req)
-	if routing.LastTry(ctx) || !h.schemas.documentedBy(provider) || h.schemas.refused(forms.schema) || translated && !h.takesSchema(rc, provider, req) {
+	if routing.LastTry(ctx) || refusedHere(rc, req) || !h.schemas.documentedBy(provider) || h.schemas.refused(forms.schema) || translated && !h.takesSchema(rc, provider, req) {
 		forms.first = earlier
 		return forms
 	}
@@ -253,6 +253,7 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 	provider := ""
 	if rc != nil {
 		provider = rc.Provider
+		rc.RefusedForms = append(rc.RefusedForms, askedOf(rc, forms.first.Request))
 	}
 	slog.Info("a request went out once more as before, without what the gateway had added", "provider", provider,
 		"model", forms.earlier.Request.Model, "first_status", routing.AttemptStatus(first), "answered", second == nil)
@@ -267,6 +268,15 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 		keep = afterFailure
 	}
 	h.schemas.refuse(sent, keep)
+}
+
+func askedOf(rc *models.RequestContext, req *models.ChatCompletionRequest) string {
+	return rc.Provider + "\x00" + req.Model
+}
+
+// refusedHere reports whether the provider refused a first form in this request already.
+func refusedHere(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
+	return rc != nil && slices.Contains(rc.RefusedForms, askedOf(rc, req))
 }
 
 // tooLong reports whether a refusal speaks of the length of the whole request.
