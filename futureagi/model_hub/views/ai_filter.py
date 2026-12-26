@@ -334,6 +334,24 @@ def _normalize_grounding_search(search_query):
     return value
 
 
+def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
+    """Whether a smart trace row can be answered: typed rows need no values,
+    choice rows carry theirs, other rows only where a value reader exists."""
+    from tracer.services.clickhouse.filter_value_reads import (
+        SYSTEM_FILTER_VALUE_METRICS,
+    )
+
+    ftype = field_schema.get("type") or "string"
+    if ftype in _NUMERIC_FIELD_TYPES or ftype in _DATE_FIELD_TYPES:
+        return True
+    if field_schema.get("choices"):
+        return True
+    category = field_schema.get("category") or "system"
+    if category == "attribute":
+        return True
+    return category == "system" and metric_name in SYSTEM_FILTER_VALUE_METRICS
+
+
 def _fetch_trace_field_values(
     project_ids,
     metric_name,
@@ -1318,6 +1336,16 @@ _NUMBER_OPS_ALWAYS_ALLOWED = {
 
 _NUMERIC_FIELD_TYPES = {"number", "integer", "float"}
 
+_DATE_FIELD_TYPES = {"date", "datetime", "timestamp"}
+_DATE_OPS_ALWAYS_ALLOWED = {
+    "greater_than",
+    "greater_than_or_equal",
+    "less_than",
+    "less_than_or_equal",
+    "between",
+    "not_between",
+}
+
 
 def _ai_schema_identity(field_schema):
     """Return the logical property identity used inside the AI tool loop.
@@ -1372,13 +1400,24 @@ def _validate_smart_filters(parsed_filters, schema, grounded_values_by_field):
         identity = _ai_schema_identity(field_schema)
         native_field = str(field_schema.get("field") or "")
         ftype = field_schema.get("type") or "string"
-        if ftype in _NUMERIC_FIELD_TYPES:
+        if ftype in _DATE_FIELD_TYPES:
+            from tracer.services.clickhouse.query_builders.base import _parse_dt
+
+            if operator not in _DATE_OPS_ALWAYS_ALLOWED:
+                continue
+            bounds = value if isinstance(value, list) else [value]
+            expected_len = 2 if operator in {"between", "not_between"} else 1
+            if len(bounds) != expected_len or not all(
+                isinstance(b, str) and _parse_dt(b) is not None for b in bounds
+            ):
+                continue
+        elif ftype in _NUMERIC_FIELD_TYPES:
             if operator not in _NUMBER_OPS_ALWAYS_ALLOWED:
                 continue
         else:
             if operator not in _STRING_OPS_ALWAYS_ALLOWED:
                 continue
-        if ftype not in _NUMERIC_FIELD_TYPES:
+        if ftype not in _NUMERIC_FIELD_TYPES and ftype not in _DATE_FIELD_TYPES:
             grounded_values = tuple(grounded_values_by_field.get(identity, ()))
             normalized_value = str(value or "").casefold()
             if not grounded_values or not normalized_value:
@@ -1507,7 +1546,7 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
                 entry["v_count"] = len(values)
                 entry["v_searchable"] = True
             continue
-        if entry["t"] not in _NUMERIC_FIELD_TYPES:
+        if entry["t"] not in _NUMERIC_FIELD_TYPES | _DATE_FIELD_TYPES:
             entry["v_searchable"] = True
 
     tools = [
@@ -1585,6 +1624,9 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
         "- number: equal_to, not_equal_to, greater_than, "
         "greater_than_or_equal, less_than, less_than_or_equal, "
         "between, not_between\n"
+        "- datetime: greater_than, greater_than_or_equal, less_than, "
+        "less_than_or_equal, between, not_between "
+        "(ISO 8601 date or datetime; between takes [start, end])\n"
         "Field schema entries: "
         "f=stable property id (use this exact value in tools and submit_filter), "
         "n=native adapter field (display context only; omitted when equal to f), "
@@ -1689,6 +1731,26 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
                                     "error": (
                                         "unknown field_id; pass an exact f value"
                                         " from Available fields"
+                                    )
+                                }
+                            ),
+                        }
+                    )
+                    continue
+                if (
+                    fid not in static_choices_by_field
+                    and (schema_by_id[fid].get("type") or "string")
+                    in _NUMERIC_FIELD_TYPES | _DATE_FIELD_TYPES
+                ):
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps(
+                                {
+                                    "error": (
+                                        "numeric/date field has no value list;"
+                                        " use a range operator"
                                     )
                                 }
                             ),
@@ -1860,6 +1922,12 @@ def _authorize_smart_property_schema(
         except (KeyError, ValueError) as exc:
             raise _grounding_too_broad() from exc
 
+        if (
+            source in {"dataset", "simulation"}
+            and field_schema.get("type") in _DATE_FIELD_TYPES
+        ):
+            field_schema["type"] = "string"
+
         if source == "dataset":
             if kind != "dataset_column" or not dataset_id:
                 raise _grounding_too_broad()
@@ -1929,6 +1997,11 @@ def _authorize_smart_property_schema(
 
         if source not in {"traces", "sessions"} or kind not in trace_kinds:
             raise _grounding_too_broad()
+        if (
+            kind != "system_attribute"
+            and field_schema.get("type") in _DATE_FIELD_TYPES
+        ):
+            continue
         if kind == "system_attribute" and decoded.get("definition_source") in {
             "datasets",
             "dataset_column",
@@ -1979,6 +2052,8 @@ def _authorize_smart_property_schema(
             ]
             if authoritative_choices:
                 field_schema["choices"] = authoritative_choices
+        if not _trace_row_groundable(field_schema, decoded["metric_name"]):
+            continue
         normalized.append(field_schema)
     return normalized
 
@@ -2087,6 +2162,8 @@ class AIFilterView(APIView):
                             workspace=request.workspace,
                             project_ids=project_ids,
                         )
+                        if not schema:
+                            return self._gm.success_response({"filters": []})
                         # Attribute values are read in the workspace's
                         # organization, for their recording verdicts; none
                         # known reads as unknown, which withholds more.
@@ -2112,13 +2189,22 @@ class AIFilterView(APIView):
                         for identity, field_schema in schema_by_identity.items()
                     }
 
+                    def _reader_metric_name(field_schema):
+                        if (field_schema.get("category") or "system") == "system":
+                            prop_id = field_schema.get("property_id")
+                            if prop_id:
+                                return parse_property_registry_id(prop_id)[
+                                    "metric_name"
+                                ]
+                        return field_schema["field"]
+
                     def fetch_values(property_id, *, search_query):
                         field_schema = schema_by_identity.get(property_id)
                         if not field_schema:
                             raise _grounding_too_broad()
                         return _fetch_trace_field_values(
                             project_ids,
-                            field_schema["field"],
+                            _reader_metric_name(field_schema),
                             metric_type_by_id.get(property_id, "system_metric"),
                             search_query=search_query,
                             deadline=grounding_deadline,
@@ -2138,7 +2224,7 @@ class AIFilterView(APIView):
                             if field_schema:
                                 reads.append(
                                     (
-                                        field_schema["field"],
+                                        _reader_metric_name(field_schema),
                                         metric_type_by_id.get(
                                             property_id, "system_metric"
                                         ),
