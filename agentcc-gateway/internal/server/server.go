@@ -1196,6 +1196,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			a2a.WithPipeline(engine, registry),
 			a2a.WithChatCompletionExecutor(a2aExecutor),
 			a2a.WithCaller(handlers.a2aCaller),
+			a2a.WithMaxBodySize(cfg.Server.MaxRequestBodySize),
 		}
 		if stateRedis != nil {
 			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(stateRedis, redisPrefix+"a2a:v1:"))
