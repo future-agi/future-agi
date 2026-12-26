@@ -499,15 +499,36 @@ class TestGetSecretKeysPagination:
         """Filtering by type=user counts and paginates only personal user keys."""
         from accounts.models.user import OrgApiKey
 
-        for key_type in ("system", "coding_agent", "rl_trainer"):
-            OrgApiKey.objects.create(
-                name=f"{key_type}-key",
-                api_key=f"api-{key_type}-{uuid.uuid4().hex[:8]}",
-                secret_key=f"secret-{key_type}-{uuid.uuid4().hex[:8]}",
-                organization=organization,
-                type=key_type,
-                user=user,
-            )
+        OrgApiKey.objects.get_or_create(
+            organization=organization,
+            type="system",
+            deleted=False,
+            defaults={
+                "name": "system-key",
+                "api_key": f"api-system-{uuid.uuid4().hex[:8]}",
+                "secret_key": f"secret-system-{uuid.uuid4().hex[:8]}",
+                "user": user,
+            },
+        )
+        OrgApiKey.objects.create(
+            name="coding_agent-key",
+            api_key=f"api-coding_agent-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-coding_agent-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="coding_agent",
+            user=None,
+            minted_by=user,
+            simulation_environment_id=uuid.uuid4(),
+        )
+        OrgApiKey.objects.create(
+            name="rl_trainer-key",
+            api_key=f"api-rl_trainer-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-rl_trainer-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="rl_trainer",
+            user=None,
+            minted_by=user,
+        )
 
         page0 = auth_client.get(
             f"{SECRET_KEYS_URL}?type=user&current_page_index=0&page_size=2"
