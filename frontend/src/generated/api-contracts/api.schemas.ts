@@ -1157,6 +1157,22 @@ export const InviteResendApiOrgLevel = {
 export interface InviteResendApi {
   invite_id: string;
   org_level?: InviteResendApiOrgLevel;
+  /** The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {"workspace_id": "<uuid>", "level": <int>}. Without it they stay as they are. */
+  workspace_access?: WorkspaceAccessInputApi[];
+  /** False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working. */
+  send_email?: boolean;
+}
+
+export interface InviteResendResultApi {
+  /** @minLength 1 */
+  message: string;
+  /** Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them. */
+  can_send_email?: boolean;
+}
+
+export interface InviteResendResponseApi {
+  status: boolean;
+  result: InviteResendResultApi;
 }
 
 export interface MemberWorkspaceAccessApi {
