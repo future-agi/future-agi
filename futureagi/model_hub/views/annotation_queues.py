@@ -3221,6 +3221,21 @@ def _can_pick_default_queue_labels(queue, request):
     return bool(annotation_queue_effective_roles(queue, user))
 
 
+def _can_skip_on_default_queue(queue, request) -> bool:
+    """Workspace writers (or org admins when no workspace resolves) may skip."""
+    user = request.user
+    workspace = getattr(request, "workspace", None) or queue.workspace
+    if workspace is None:
+        return bool(user.has_global_workspace_access(queue.organization))
+    if not user.can_write_to_workspace(workspace):
+        return False
+    return not (
+        queue.workspace_id
+        and queue.workspace_id != workspace.pk
+        and not user.can_write_to_workspace(queue.workspace)
+    )
+
+
 def _has_queue_role(queue_id, user, *roles):
     normalized_roles = set(roles)
     if not normalized_roles:
@@ -7989,9 +8004,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "This item was sent back to a different annotator."
             )
 
-        if not getattr(
-            item.queue, "is_default", False
-        ) and not _has_explicit_queue_role(
+        if getattr(item.queue, "is_default", False):
+            if not _can_skip_on_default_queue(item.queue, request):
+                return self._gm.forbidden_response(
+                    "You need write access to this workspace to skip items."
+                )
+        elif not _has_explicit_queue_role(
             queue_id,
             request.user,
             AnnotatorRole.ANNOTATOR.value,

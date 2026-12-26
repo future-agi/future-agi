@@ -298,7 +298,7 @@ func (s *Server) getDelegatedBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	b, err := s.batchProcessor.GetFor(batchID, caller.OrgID)
+	b, err := s.batchProcessor.GetForContext(r.Context(), batchID, caller.OrgID)
 	if writeBatchLookupError(w, err) {
 		return
 	}

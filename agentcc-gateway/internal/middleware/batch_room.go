@@ -17,8 +17,8 @@ const batchRoute = "/v1/batches"
 
 const (
 	// batchPart is the part of the budget that the open batches hold at most, and the
-	// part of what one org may hold that its batches do: the rest stays free for calls,
-	// which are over much sooner.
+	// part of what one org may hold that its batches do (capped at batchPart of the
+	// room for all batches): the rest stays free for calls, which are over much sooner.
 	batchPart = 0.5
 	// keptPerByte is the memory that a batch keeps for each byte of its requests, on
 	// top of their list entries.
@@ -141,11 +141,15 @@ func errTooManyBatches() *models.APIError {
 // batch larger than the part of its org, or a text larger than the part of all, runs when
 // no other batch has something of that part.
 func (b *bodyBudgetTracker) batchFits(org bodyTenant, n int64) bool {
-	if b.batches > 0 && n > partForBatches(b.totalLimit)-b.batches {
+	all := partForBatches(b.totalLimit)
+	if b.batches > 0 && n > all-b.batches {
 		return false
 	}
 	held := b.batchesByOrg[org.key]
-	return held <= 0 || n <= partForBatches(b.mostOfOrg(org))-held
+	if held <= 0 || b.orgMax <= 0 || !org.hasKey {
+		return true
+	}
+	return n <= min(partForBatches(b.mostOfOrg(org)), partForBatches(all))-held
 }
 
 // addBatch charges n to a batch of org, and reports whether it fits. What its call holds

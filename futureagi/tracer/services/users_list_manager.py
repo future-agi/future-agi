@@ -1465,11 +1465,11 @@ class UsersListManager:
             end_user_id = str(entry.get("end_user_id", ""))
             eval_row = eval_map.get(end_user_id, {})
             for field in ("bool_eval_pass_rate", "avg_output_float"):
-                raw = eval_row.get(field, 0)
+                raw = eval_row.get(field)
                 self._native_filter_values_by_user.setdefault(end_user_id, {})[
                     field
                 ] = raw
-                entry[field] = round(raw or 0, 2)
+                entry[field] = round(raw, 2) if raw is not None else None
 
     def _enrich_rows(
         self,
