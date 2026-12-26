@@ -5,6 +5,7 @@ import {
   format,
   startOfDay,
   startOfWeek,
+  sub,
 } from "date-fns";
 import { toDate } from "../timeWindowPresets";
 import { number, percent, valueName } from "./scoreText";
@@ -239,10 +240,16 @@ export function trendModel({
  * move them far. */
 export const FEW_ANSWERS = 5;
 
-// The ranges that go some days back from now. The lists start them at this hour
-// of the first day; here they start with that day, so every day drawn is whole
-// and the numbers stay the same until somebody scores.
-const DAYS_BACK = new Set(["7D", "30D", "3M", "6M", "12M"]);
+// The ranges that go some days back from today, which they hold too. The lists
+// start them at this hour of the first day; here they start with that day, so
+// every day drawn is whole and the numbers stay the same until somebody scores.
+const BACK = {
+  "7D": { days: 7 },
+  "30D": { days: 30 },
+  "3M": { months: 3 },
+  "6M": { months: 6 },
+  "12M": { months: 12 },
+};
 
 /** The picker's local "yyyy-MM-dd HH:mm:ss" window as ISO instants; null for
  * one that cannot be read. */
@@ -250,7 +257,11 @@ export function toApiWindow(dateFilter, dateOption) {
   const start = toDate(dateFilter?.[0]);
   const end = toDate(dateFilter?.[1]);
   if (!start || !end) return null;
-  const from = DAYS_BACK.has(dateOption) ? startOfDay(start) : start;
+  // Counted from today: the picker's own start is rounded down to an hour of
+  // the clock in Greenwich, which soon after midnight is in the day before.
+  const from = BACK[dateOption]
+    ? sub(startOfDay(new Date(end - 1)), BACK[dateOption])
+    : start;
   return { start_date: from.toISOString(), end_date: end.toISOString() };
 }
 

@@ -226,6 +226,15 @@ describe("the asked range", () => {
     const picked = ["2026-11-01 14:00:00", "2026-12-02 00:00:00"];
     const from = (option) => toApiWindow(picked, option).start_date;
     expect(from("30D")).toBe(new Date(2026, 10, 1).toISOString());
+    // Ten past midnight the picker's start is an hour of the day before.
+    expect(
+      toApiWindow(["2026-10-31 23:30:00", "2026-12-02 00:00:00"], "30D")
+        .start_date,
+    ).toBe(from("30D"));
+    expect(
+      toApiWindow(["2026-09-01 09:00:00", "2026-12-02 00:00:00"], "3M")
+        .start_date,
+    ).toBe(new Date(2026, 8, 1).toISOString());
     // Picked by hand, the hour is meant.
     expect(from("Custom")).toBe(new Date(2026, 10, 1, 14).toISOString());
   });
