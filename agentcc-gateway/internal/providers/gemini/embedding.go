@@ -60,7 +60,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	model := resolveModelName(req.Model)
 

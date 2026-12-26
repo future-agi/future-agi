@@ -74,7 +74,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc.PassThrough = requestview.Embedding(&req)
 
 	setAuthMetadataFromRequest(rc, r)
-	applyCallerMetadata(rc, r, nil)
+	applyCallerMetadata(rc, r, models.FieldValue(body, "metadata"))
 	readGuardrailPolicyHeader(rc, r)
 
 	// Resolve timeout and apply.

@@ -44,6 +44,22 @@ func (h *Handlers) reserveAdd(rc *models.RequestContext, providerID, model strin
 	return h.billing.ReserveAdd(rc, providerID, model)
 }
 
+// releaseLastAdd gives back the most recent ReserveAdd hold when startAttempt
+// skips a fallback hop before dispatching it.
+func (h *Handlers) releaseLastAdd(rc *models.RequestContext) {
+	if rc == nil || rc.Flags.AdmissionDryRun != nil || !rc.Billing.LastAddPending {
+		return
+	}
+	if releaser, ok := h.billing.(interface {
+		ReleaseLastAdd(*models.RequestContext)
+	}); ok {
+		releaser.ReleaseLastAdd(rc)
+		return
+	}
+	rc.Billing.LastAddPending = false
+	rc.Billing.LastAddMicros = 0
+}
+
 // sealOwnedHop also runs before a BYOK dispatch without charging its call.
 func (h *Handlers) sealOwnedHop(rc *models.RequestContext) bool {
 	if rc.Flags.AdmissionDryRun != nil {

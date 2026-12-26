@@ -252,6 +252,7 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 		// A job whose answer an output check withheld fails with that
 		// guardrail's error, as its synchronous request would.
 		err = pipelineErr(jobRC, err)
+		err = endedModelFailure(jobRC, err)
 		if err == nil && jobRC.Response != nil {
 			// The response checks writeChatResponse makes for a sync request.
 			presentUsageCost(jobRC)
