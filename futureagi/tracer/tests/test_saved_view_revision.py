@@ -685,16 +685,19 @@ def test_policy_owner_demoted_to_viewer(workspace, project, client_for):
     client = client_for(author)
     list_res = client.get(f"{BASE_URL}/?project_id={project.id}")
     assert list_res.status_code == 200
-    row = next(v for v in list_res.data["custom_views"] if v["id"] == str(view.id))
+    row = next(
+        v for v in list_res.data["result"]["custom_views"] if v["id"] == str(view.id)
+    )
     assert row["is_owner"] is True
     assert row["can_edit"] is False
     assert row["can_delete"] is False
 
     detail_res = client.get(_view_url(view))
     assert detail_res.status_code == 200
-    assert detail_res.data["is_owner"] is True
-    assert detail_res.data["can_edit"] is False
-    assert detail_res.data["can_delete"] is False
+    detail = detail_res.data["result"]
+    assert detail["is_owner"] is True
+    assert detail["can_edit"] is False
+    assert detail["can_delete"] is False
 
 
 @pytest.mark.django_db
@@ -747,7 +750,9 @@ def test_sibling_workspace_viewer_owner_cannot_mutate(
         list_res = client.get(f"{BASE_URL}/?project_id={project.id}")
         assert list_res.status_code == 200
         row = next(
-            v for v in list_res.data["custom_views"] if v["id"] == str(record.id)
+            v
+            for v in list_res.data["result"]["custom_views"]
+            if v["id"] == str(record.id)
         )
         assert row["can_edit"] is False
         assert row["can_delete"] is False
