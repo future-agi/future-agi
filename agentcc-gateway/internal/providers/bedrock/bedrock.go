@@ -180,7 +180,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
-	body.answered()
+	body.answer()
 
 	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
@@ -296,7 +296,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 		defer resp.Body.Close()
-		body.answered()
+		body.answer()
 
 		if resp.StatusCode != http.StatusOK {
 			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))

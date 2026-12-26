@@ -457,6 +457,36 @@ func TestAFileThatCannotBeLoadedIsLeftOut(t *testing.T) {
 	}
 }
 
+// The wait is for the files as far as they came, also one that broke off.
+func TestABrokenFileDoesNotMakeACallWaitForAll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, anyRoom := useRooms(t, smallNamedFilesBytes, maxNamedFilesBytes)
+		other := fill(t, anyRoom, maxNamedFilesBytes)
+		defer other.Close()
+		time.AfterFunc(time.Minute, func() { other.Keep((maxNamedFilesBytes - 3_100_000) * memoryOfNamedFiles) })
+		var read atomic.Int64
+		broken := false
+		serveFiles(t, func(*http.Request) io.ReadCloser {
+			file := io.LimitReader(zeros{&read}, 1_500_000)
+			if broken = !broken; !broken {
+				file = io.MultiReader(io.LimitReader(file, 750_000), brokenReader{})
+			}
+			return io.NopCloser(file)
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		start := time.Now()
+		body, err := newInvokeBody(ctx, requestWithFiles(2, "image"))
+		if err != nil || time.Since(start) != time.Minute {
+			t.Fatalf("error %v after %v, want none after one minute", err, time.Since(start))
+		}
+		defer body.close()
+		if got := strings.Count(string(body.data), strings.Repeat("A", 2_000_000)); got != 1 {
+			t.Errorf("the request has %d files, want the one that is whole", got)
+		}
+	})
+}
+
 // While Bedrock works, a call holds its files once. When Bedrock answers, it holds
 // nothing, however long the answer is.
 func TestTheRoomOfFilesIsGivenBack(t *testing.T) {
@@ -499,22 +529,71 @@ func TestABodyIsKeptUntilAllOfItIsSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := string(body.data)
-	half := make([]byte, len(want)/2)
-	if _, err := io.ReadFull(req.Body, half); err != nil {
+	if err := signRequest(req, &Credentials{AccessKeyID: "a", SecretAccessKey: "b"}, "us-east-1", "bedrock"); err != nil {
 		t.Fatal(err)
 	}
-	body.answered()
-	rest, err := io.ReadAll(req.Body)
-	if err != nil || string(half)+string(rest) != want || req.ContentLength != int64(len(want)) {
-		t.Errorf("sent %d of %d bytes, error %v", len(half)+len(rest), len(want), err)
-	}
+	want := string(body.data)
 	again, _ := req.GetBody()
 	if all, _ := io.ReadAll(again); string(all) != want {
 		t.Error("the body cannot be sent again")
 	}
-	body.answered()
-	if _, err := io.ReadAll(again); err == nil || body.data != nil {
-		t.Error("the body is still there after the answer")
+	half := make([]byte, len(want)/2)
+	if _, err := io.ReadFull(req.Body, half); err != nil {
+		t.Fatal(err)
 	}
+	body.answer()
+	rest, err := io.ReadAll(req.Body)
+	if err != nil || string(half)+string(rest) != want || req.ContentLength != int64(len(want)) {
+		t.Errorf("sent %d of %d bytes, error %v", len(half)+len(rest), len(want), err)
+	}
+	if again, _ := req.GetBody(); !gone(body) {
+		t.Error("the body is still there after the answer")
+	} else if _, err := io.ReadAll(again); err == nil {
+		t.Error("a body that is gone is sent as an empty one")
+	}
+}
+
+func gone(b *invokeBody) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.data == nil
+}
+
+// Bedrock can work for minutes. The body is not kept for so long, but it can be sent
+// again on another connection.
+func TestABodyThatWasSentIsNotKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, anyRoom := useRooms(t, smallNamedFilesBytes, maxNamedFilesBytes)
+		var read atomic.Int64
+		serveFiles(t, func(*http.Request) io.ReadCloser { return io.NopCloser(io.LimitReader(zeros{&read}, 1_500_000)) })
+		body, err := newInvokeBody(t.Context(), requestWithFiles(1, "image"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer body.close()
+		req, err := body.request(t.Context(), "http://bedrock.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		send := func(r io.Reader) {
+			t.Helper()
+			if n, err := io.Copy(io.Discard, r); err != nil || n != req.ContentLength {
+				t.Fatalf("sent %d bytes, error %v", n, err)
+			}
+		}
+		send(req.Body)
+		time.Sleep(resendTime - 1)
+		again, _ := req.GetBody()
+		time.Sleep(time.Hour) // a slow connection
+		send(again)
+		time.Sleep(resendTime - 1)
+		if gone(body) {
+			t.Error("the body is gone before it can fail")
+		}
+		time.Sleep(2)
+		synctest.Wait()
+		if !gone(body) || !free(anyRoom, maxNamedFilesBytes*memoryOfNamedFiles) {
+			t.Error("the body is kept while Bedrock works")
+		}
+	})
 }

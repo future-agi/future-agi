@@ -105,6 +105,31 @@ func TestTheCallerThatHoldsTheLeastIsNext(t *testing.T) {
 	})
 }
 
+func TestACallerThatGrowsLetsTheNextOneIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		a, b, a2, b2 := r.Share("a"), r.Share("b"), r.Share("a"), r.Share("b")
+		a.Grow(10)
+		b.Grow(20)
+		second := wait(t, a2, 80)
+		third := wait(t, b2, 30)
+		if second() || third() {
+			t.Fatal("a call did not wait")
+		}
+		if !a.Grow(25) || !third() || second() {
+			t.Error("the call that fits still waits")
+		}
+		a.Close()
+		b.Close()
+		b2.Close()
+		if !second() {
+			t.Error("the last call still waits")
+		}
+		a2.Close()
+		empty(t, r)
+	})
+}
+
 func TestANewCallDoesNotGoBeforeTheLine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := New(100, 0)

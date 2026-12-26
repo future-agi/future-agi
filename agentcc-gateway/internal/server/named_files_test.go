@@ -40,9 +40,8 @@ func (f fileServer) RoundTrip(r *http.Request) (*http.Response, error) {
 		ContentLength: length, Body: io.NopCloser(body), Request: r}, nil
 }
 
-// A file that a chat call names by address is loaded before the call. When the call
-// ends before Bedrock has it, it is not charged, it leaves no mark of a sent call, and
-// it does not count against Bedrock.
+// A file that a chat call names by address is loaded before the call. A call that ends
+// before Bedrock has it is recorded as not sent, and does not count against Bedrock.
 func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 	original := fileClient
 	t.Cleanup(func() { fileClient = original })
@@ -60,11 +59,13 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 		files   fileServer
 		leaves  bool          // the caller leaves during the download
 		timeout time.Duration // of the gateway for the model
+		whole   time.Duration // of the gateway for the request
 		status  int           // 0 for a caller that left
 		refused bool          // Bedrock refuses the connection
 	}{
 		{name: "the caller leaves", files: hanging, leaves: true},
 		{name: "the time of the call ends", files: hanging, timeout: 100 * time.Millisecond, status: http.StatusGatewayTimeout},
+		{name: "the time of the request ends", files: hanging, whole: 100 * time.Millisecond, status: http.StatusGatewayTimeout},
 		{name: "the files are too large", files: tooLarge, status: http.StatusRequestEntityTooLarge},
 		{name: "Bedrock cannot be reached", files: loads, status: http.StatusBadGateway, refused: true},
 	} {
@@ -80,6 +81,10 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 						p.DialContext = func(context.Context, string, string) (net.Conn, error) { return nil, io.ErrClosedPipe }
 					}
 					c.Providers["openrouter"] = p
+					if tc.whole > 0 {
+						c.Server.DefaultRequestTimeout = tc.whole
+					}
+					c.Routing.CircuitBreaker = config.CircuitBreakerConfig{Enabled: true, GateDirectCalls: true, FailureThreshold: 1, Cooldown: time.Hour}
 					if tc.timeout > 0 {
 						c.Routing.ModelTimeouts = map[string]time.Duration{"anthropic/claude-sonnet-5.5": tc.timeout}
 					}
@@ -96,17 +101,16 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 				w := atHoldChat(ctx, g, `{"model":"anthropic/claude-sonnet-5.5","max_tokens":4096,"stream":`+stream+`,"messages":[{"role":"user","content":[`+
 					`{"type":"text","text":"hi"},{"type":"image_url","image_url":{"url":"https://files.example/a.png"}}]}]}`, nil)
 
-				// The time of a call that is not streamed is the request's own.
-				ownTime := tc.timeout > 0 && w.Code == http.StatusRequestTimeout
+				ownTime := tc.timeout+tc.whole > 0 && w.Code == http.StatusRequestTimeout
 				if tc.status != 0 && w.Code != tc.status && !ownTime {
 					t.Errorf("status %d, want %d: %s", w.Code, tc.status, w.Body)
 				}
 				if obs := window.observations(); len(obs) != 1 || obs[0].unreadable != "" || obs[0].settled != 0 {
-					t.Errorf("the spend guard saw %+v, want one call that is not charged", obs)
+					t.Errorf("recorded as %+v, want one call that was not sent", obs)
 				}
 				for _, rec := range g.outbox("org-m") {
 					if rec["kind"] == "spend" {
-						t.Errorf("charged: %v", rec)
+						t.Errorf("recorded as sent: %v", rec)
 					}
 				}
 				acct, err := g.ledger.Account(context.Background(), "org-m")
@@ -116,9 +120,12 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 				if acct.SpentMicros != 0 || acct.HeldMicros != 0 {
 					t.Errorf("account spent=%d held=%d, want neither", acct.SpentMicros, acct.HeldMicros)
 				}
-				failures := 0
+				failures, circuit := 0, routing.StateClosed
 				if tc.refused {
-					failures = 1
+					failures, circuit = 1, routing.StateOpen
+				}
+				if got := g.srv.handlers.healthMonitor.CircuitBreakerRegistry().Get("openrouter").State(); got != circuit {
+					t.Errorf("the circuit is %v, want %v", got, circuit)
 				}
 				if n := g.srv.handlers.healthMonitor.GetHealth("openrouter").ErrorCount; int(n) != failures {
 					t.Errorf("%d failures count for the provider, want %d", n, failures)

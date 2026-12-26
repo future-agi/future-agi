@@ -113,6 +113,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			if chunks != nil {
 				chunk, prefixes, err = waitForManagedStreamStart(ctx, chunks, errs, credentialType(rc) == models.CredentialManaged)
 			}
+			if err != nil && sent.preparing.Load() && ctx.Err() == context.DeadlineExceeded {
+				err = models.ErrEndedBeforeSend(ctx) // as the adapter says a moment later
+			}
 			return err
 		}
 		var err error
@@ -146,9 +149,6 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 					candidateErrCh = saved
 				}
 			}
-		}
-		if err != nil && sent.preparing.Load() && beginCtx.Err() == context.DeadlineExceeded {
-			err = models.ErrEndedBeforeSend(beginCtx) // as the adapter says a moment later
 		}
 		stampProvider(rc, err, providerID)
 		if known == nil {

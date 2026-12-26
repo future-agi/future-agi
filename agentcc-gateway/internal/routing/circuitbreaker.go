@@ -307,8 +307,8 @@ func (cb *CircuitBreaker) readmit(generation uint64) {
 // isFailure checks if an error counts as a circuit breaker failure.
 func (cb *CircuitBreaker) isFailure(err error) bool {
 	// A provider_busy refusal is the gateway's own admission, made before
-	// anything was sent, as any other NotSent error: the provider did not fail.
-	if err == nil || models.IsProviderBusy(err) || models.NotSent(err) {
+	// anything was sent: the provider did not fail.
+	if err == nil || models.IsProviderBusy(err) {
 		return false
 	}
 	var apiErr *models.APIError

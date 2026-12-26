@@ -66,6 +66,7 @@ func (s *Share) Grow(n int64) bool {
 		return false
 	}
 	r.add(s, n-s.held)
+	r.serve() // another caller can be next now
 	return true
 }
 

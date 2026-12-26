@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,13 +21,15 @@ func TestAnErrorFromBeforeTheCallLeavesTheCircuit(t *testing.T) {
 		cb := NewCircuitBreaker("p", config.CircuitBreakerConfig{
 			Enabled: true, FailureThreshold: 2, SuccessThreshold: 1, Cooldown: time.Minute, HalfOpenMaxProbes: 1,
 		}, nil)
+		over, cancel := context.WithTimeout(t.Context(), 0)
+		defer cancel()
 		fail := func(err error) {
 			t.Helper()
-			generation, allowed := cb.Allow()
-			if !allowed {
-				t.Fatalf("the circuit is %v and takes no call", cb.State())
+			ctx := t.Context()
+			if models.NotSent(err) {
+				ctx = over
 			}
-			cb.RecordFailure(generation, err)
+			mustAcquireProbe(t, cb).Complete(ctx, err)
 		}
 		for range 3 {
 			fail(notSent)
@@ -46,8 +49,7 @@ func TestAnErrorFromBeforeTheCallLeavesTheCircuit(t *testing.T) {
 				t.Fatalf("after a probe that was not sent: %v, want half-open", cb.State())
 			}
 		}
-		generation, _ := cb.Allow()
-		cb.RecordSuccess(generation)
+		fail(nil)
 		if cb.State() != StateClosed {
 			t.Fatalf("after a good probe: %v, want closed", cb.State())
 		}

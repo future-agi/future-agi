@@ -29,8 +29,7 @@ const (
 	// is ready to be sent. From then on only the request holds it, once.
 	memoryOfNamedFiles = 5
 
-	// maxNamedFilesMemory is the memory limit above which the rooms grow no more: with
-	// more than this, the processors and not the memory are what files use up.
+	// maxNamedFilesMemory is the memory limit above which the rooms grow no more.
 	maxNamedFilesMemory = 16 << 30
 )
 
@@ -55,6 +54,7 @@ type namedFiles struct {
 	ctx        context.Context
 	small, any *room.Share
 	size       int64 // of the base64 text of the files so far
+	most       int64 // that size at its highest, with files that broke off
 	measures   bool  // the files do not fit: they are read, and not kept
 	waited     bool
 	err        error // why the request cannot be sent, nil when it can
@@ -72,7 +72,7 @@ func (f *namedFiles) again() bool {
 		return false
 	}
 	f.close()
-	need := f.size
+	need := f.most
 	if f.waited { // the files are not what they were
 		need = maxNamedFilesBytes
 	}
@@ -211,6 +211,7 @@ func (n *namedFile) Write(p []byte) (int, error) {
 	if err := n.files.tooLarge(size); err != nil {
 		return 0, err
 	}
+	n.files.most = max(n.files.most, size, n.total)
 	if !n.files.measures && !n.files.fits(size, n.total) {
 		n.files.measures = true
 	}
