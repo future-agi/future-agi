@@ -212,6 +212,7 @@ from tracer.utils.property_registry import (
 )
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 from tracer.utils.workspace_scope import (
+    deleted_project_ids_for_stored_workspace,
     get_request_organization,
     project_queryset_for_request,
     project_queryset_for_stored_workspace,
@@ -470,7 +471,10 @@ def _materialize_dashboard_query_scope(
             project_ids = sorted(
                 str(value) for value in project_queryset.values_list("id", flat=True)
             )
-        if requested_project_ids and len(project_ids) != len(requested_project_ids):
+        missing = set(requested_project_ids) - set(project_ids)
+        if missing and missing - deleted_project_ids_for_stored_workspace(
+            workspace, missing
+        ):
             raise DashboardQueryScopeError(
                 "One or more project_ids do not belong to this workspace"
             )

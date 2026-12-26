@@ -82,6 +82,16 @@ def project_queryset_for_stored_workspace(workspace) -> QuerySet[Project]:
     )
 
 
+def deleted_project_ids_for_stored_workspace(workspace, ids) -> set[str]:
+    """Ids among *ids* that are soft-deleted projects of this stored workspace."""
+    return {
+        str(pk)
+        for pk in Project.no_workspace_objects.filter(
+            stored_workspace_filter(workspace), deleted=True, id__in=ids
+        ).values_list("id", flat=True)
+    }
+
+
 def request_project_scope_q(
     request: Any, project_prefix: str = "project__", *, organization: Any
 ) -> Q:
