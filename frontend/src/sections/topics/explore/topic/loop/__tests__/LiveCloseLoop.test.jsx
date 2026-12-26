@@ -1330,6 +1330,14 @@ describe("Track", () => {
     expect(panel).toHaveTextContent(
       "Tell me when Refund status is back above 88%",
     );
+    expect(within(panel).getByText("Alert at 88%")).toHaveStyle({
+      transform: "translateX(-50%)",
+    });
+    // Near the end of the scale its name stays inside the drawer.
+    fireEvent.change(field, { target: { value: "97" } });
+    expect(within(panel).getByText("Alert at 97%")).toHaveStyle({
+      transform: "translateX(-100%)",
+    });
     const email = within(panel).getByLabelText("Email recipient");
     fireEvent.change(email, { target: { value: "me@example" } });
     expect(panel).toHaveTextContent("Use a full address");

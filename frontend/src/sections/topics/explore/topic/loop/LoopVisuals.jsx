@@ -224,7 +224,13 @@ export function GoalBullet({
                 position: "absolute",
                 top: -8,
                 left: at(goal),
-                transform: "translateX(-50%)",
+                // Beside its line near an end, so a phone's edge cuts none.
+                transform:
+                  goal > 0.9
+                    ? "translateX(-100%)"
+                    : goal < 0.1
+                      ? "none"
+                      : "translateX(-50%)",
                 whiteSpace: "nowrap",
               }}
             >
