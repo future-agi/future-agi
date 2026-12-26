@@ -865,24 +865,27 @@ describe("two scores set against each other", () => {
   });
 
   it.each([
-    [0.8, "Where Quality is high, accuracy is nearly always high too."],
-    [-0.5, "Where Quality is high, accuracy is often low."],
-    [0.05, "A high Quality says little about accuracy."],
+    [0.8, 40, "Where Quality is high, accuracy is nearly always high too."],
+    [-0.5, 40, "Where Quality is high, accuracy is often low."],
+    [0.1, 900, "A high Quality says little about accuracy."],
     [
       null,
+      40,
       "One of the two never changes, so they cannot be set against each other.",
     ],
-  ])("reads a link of %s between two numbers", (spearman, sentence) => {
+    // Chance alone links as many as strongly.
+    [0.3, 40, "Quality and accuracy do not clearly go together."],
+    [
+      -0.6,
+      15,
+      "That is too few to tell whether Quality and accuracy go together.",
+    ],
+    [0.8, 15, "Where Quality is high, accuracy is nearly always high too."],
+  ])("reads a link of %s between %s of two numbers", (link, n, sentence) => {
     const { text } = compareText(
-      {
-        label: label("b"),
-        kind: "numeric",
-        n: 40,
-        spearman,
-        pearson: spearman,
-      },
+      { label: label("b"), kind: "numeric", n, spearman: link, pearson: link },
       "Quality",
     );
-    expect(text).toBe(`40 have both scores. ${sentence}`);
+    expect(text).toBe(`${n} have both scores. ${sentence}`);
   });
 });

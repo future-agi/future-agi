@@ -710,6 +710,10 @@ export function crossedAnswers({ labels, matrix }) {
   };
 }
 
+// What the server asks of every change (score_stats.CLEAR_Z) is asked of a link
+// too: where there is none, chance gives one of about 1 / sqrt(n - 1).
+const CLEAR_Z = 2.576;
+
 /** What two scores of the same things have to do with each other. */
 export function compareText(agreement, name) {
   const other = agreement.label.name;
@@ -729,6 +733,14 @@ export function compareText(agreement, name) {
         hint,
       };
     const strength = Math.abs(link);
+    if (strength * Math.sqrt(n - 1) < CLEAR_Z)
+      return {
+        text:
+          n < ENOUGH_SHARED
+            ? `${both} That is too few to tell whether ${name} and ${other} go together.`
+            : `${both} ${name} and ${other} do not clearly go together.`,
+        hint,
+      };
     const how =
       strength >= 0.7
         ? "nearly always"
