@@ -87,6 +87,7 @@ var ignoredSettings = []unappliedSetting{
 	{"mcp.oauth_adapters", changed(func(c *Config) any { return c.MCP.OAuthAdapters }), "when a user's token is refreshed is fixed"},
 	{"mcp.metrics.tool_labels", func(c *Config) bool { return c.MCP.Metrics.ToolLabels }, "metrics carry no tool label"},
 	{"mcp.shaping", changed(func(c *Config) any { return c.MCP.Shaping }), "a tool result is not shortened; mcp.max_result_bytes limits its size"},
+	{"budgets.hold", changed(func(c *Config) any { return c.Budgets.Hold }), "budget holds use budgets.default_hold_usd; budgets.hold has no effect"},
 }
 
 // changed reports whether get's value is not the default one.

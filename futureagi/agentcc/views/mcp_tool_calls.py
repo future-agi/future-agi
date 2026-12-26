@@ -1,5 +1,8 @@
 from datetime import UTC
 
+from django.db.models import TextField, Value
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Coalesce, NullIf, Trim
 from django.http import JsonResponse, StreamingHttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -117,7 +120,6 @@ class _MCPToolCallView(APIView):
             "run_id": "agent_run_id",
             "agent_id": "agent_id",
             "api_key_id": "api_key_id",
-            "user_id": "user_id",
             "server_id": "server_id",
             "connector_id": "server_id",
             "tool": "tool",
@@ -131,6 +133,22 @@ class _MCPToolCallView(APIView):
                     queryset = queryset.filter(**{field: values[0]})
                 elif values:
                     queryset = queryset.filter(**{f"{field}__in": values})
+
+        user_filter = params.get("user_id")
+        if user_filter:
+            values = [part.strip() for part in user_filter.split(",") if part.strip()]
+            if values:
+                queryset = queryset.annotate(
+                    _eff_user_id=Coalesce(
+                        NullIf(Trim("user_id"), Value("", output_field=TextField())),
+                        Trim(KeyTextTransform("end_user", "evidence")),
+                        output_field=TextField(),
+                    )
+                )
+                if len(values) == 1:
+                    queryset = queryset.filter(_eff_user_id=values[0])
+                else:
+                    queryset = queryset.filter(_eff_user_id__in=values)
 
         if "billing_mode" in params:
             billing_mode = params.get("billing_mode", "").strip()

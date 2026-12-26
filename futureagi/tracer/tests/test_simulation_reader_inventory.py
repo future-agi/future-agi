@@ -2627,6 +2627,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.span_ids_in_several_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
+        "CHSpanReader.cost_by_trace_ids": filed(
+            BY_ID_ALONE,
+            CHILDREN_ERROR_FEED_LATENCY,
+            why=(
+                "error-feed trace cost sums every span of the given traces, "
+                "children included"
+            ),
+        ),
         "CHSpanReader.totals_by_trace_ids": filed(
             BY_ID_ALONE,
             CHILDREN_ERROR_FEED_LATENCY,

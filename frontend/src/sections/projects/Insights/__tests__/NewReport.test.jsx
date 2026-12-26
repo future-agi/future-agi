@@ -258,6 +258,56 @@ describe("NewReport in the Insights hub", () => {
     expect(screen.queryByText(/handed over$/)).toBeNull();
   });
 
+  it("forwards sourceWindow into fixed scope for handed-over users and sessions, and ignores topic window", async () => {
+    const sourceWindow = ["2026-12-16T00:00:00Z", "2026-12-23T00:00:00Z"];
+    const normalized = [
+      "2026-12-16T00:00:00.000Z",
+      "2026-12-23T00:00:00.000Z",
+    ];
+
+    for (const unit of ["users", "sessions"]) {
+      const { unmount } = renderForm({
+        seed: {
+          unit,
+          population: [{ id: unit === "users" ? "U1" : "S1" }],
+          sourceWindow,
+          source: "Weekly",
+        },
+      });
+      const run = await screen.findByRole("button", { name: "Run report" });
+      await waitFor(() => expect(run).toBeEnabled());
+      const before = postsTo("/tracer/insights/runs/").length;
+      fireEvent.click(run);
+      await waitFor(() =>
+        expect(postsTo("/tracer/insights/runs/")).toHaveLength(before + 1),
+      );
+      const [, body] = postsTo("/tracer/insights/runs/").at(-1);
+      expect(body.scope.preset).toBe("fixed");
+      expect(body.scope.window).toEqual(normalized);
+      unmount();
+    }
+
+    renderForm({
+      seed: {
+        unit: "sessions",
+        population: [{ id: "S2" }],
+        window: sourceWindow,
+        dateOption: "Custom",
+        source: "Topics: Refunds",
+      },
+    });
+    const run = await screen.findByRole("button", { name: "Run report" });
+    await waitFor(() => expect(run).toBeEnabled());
+    const before = postsTo("/tracer/insights/runs/").length;
+    fireEvent.click(run);
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/runs/")).toHaveLength(before + 1),
+    );
+    const [, body] = postsTo("/tracer/insights/runs/").at(-1);
+    expect(body.scope.preset).toBe("fixed");
+    expect(body.scope).not.toHaveProperty("window");
+  });
+
   it("picks the sample from one big number and runs with it", async () => {
     renderForm();
     const picker = await screen.findByRole("button", {

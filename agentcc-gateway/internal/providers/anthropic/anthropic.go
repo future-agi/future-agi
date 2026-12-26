@@ -104,8 +104,8 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
@@ -125,7 +125,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	ar, err := p.translateRequest(req)
 	if err != nil {
@@ -198,7 +198,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
 		ar, err := p.translateRequest(req)
 		if err != nil {
@@ -328,7 +328,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
 	if err != nil {
@@ -363,7 +363,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages/count_tokens"), bytes.NewReader(reqBody))
 	if err != nil {
@@ -402,7 +402,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, 0, models.ErrInternal("streaming anthropic request could not be built")
 	}
 
@@ -410,7 +410,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("streaming anthropic request timed out")
 		}
@@ -419,12 +419,12 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 		return nil, resp.StatusCode, NativeError(resp.StatusCode, resp.Header, respBody, p.apiKey)
 	}
 
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, resp.StatusCode, nil
 }
 
 // redactNativeErrorBody is a native pass-through error body with the
