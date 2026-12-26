@@ -272,11 +272,13 @@ func TestASchemaThatTakesAllTheTimeIsTriedOnce(t *testing.T) {
 						t.Fatalf("status %d: %s", w.Code, w.Body)
 					}
 					upstream.wantCalls(t, true)
-					w := askBridge(srv, path, body)
-					if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("x-agentcc-translation-drops"), "response_schema_unsupported") {
-						t.Fatalf("status %d, named %q: %s", w.Code, w.Header().Get("x-agentcc-translation-drops"), w.Body)
+					for _, next := range []string{body, strings.ReplaceAll(body, "city", "town")} { // also another schema
+						w := askBridge(srv, path, next)
+						if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("x-agentcc-translation-drops"), "response_schema_unsupported") {
+							t.Fatalf("status %d, named %q: %s", w.Code, w.Header().Get("x-agentcc-translation-drops"), w.Body)
+						}
+						upstream.wantCalls(t, false)
 					}
-					upstream.wantCalls(t, false)
 				})
 			}
 		}
