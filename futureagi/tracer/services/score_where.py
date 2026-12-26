@@ -212,7 +212,10 @@ def score_where(
             project, organization, start=start, end=end, filters=filters
         )
 
-    start = base.latest_rows_begin(scores(start, end), label) or start
+    live = base.live_scores(
+        project, organization, start=start, end=end, filters=filters
+    )
+    start = base.latest_rows_begin(live, label) or start
     answers = details.answers_of(label, base._label_rows(scores(start, end), label))
     before_start, before_end = details.period_before(start, end)
     try:

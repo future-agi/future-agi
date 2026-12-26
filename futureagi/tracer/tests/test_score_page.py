@@ -1325,6 +1325,27 @@ class TestOneScore:
             for entry in details["given_by"]
         ] == [("human", "Asha", 2), ("api", None, 3)]
 
+    def test_where_the_counting_begins_is_found_without_checking_every_score(
+        self, auth_client, project, organization, workspace, thumbs_label
+    ):
+        """That each is of the organization is asked of those that are read."""
+        _label(
+            organization,
+            workspace,
+            project,
+            "second",
+            AnnotationTypeChoices.THUMBS_UP_DOWN.value,
+        )
+        _score(thumbs_label, {"value": "up"}, project=project, created_at=DAY)
+        for asked in ({}, {"score_source": "human"}):
+            with CaptureQueriesContext(connection) as captured:
+                _one(auth_client, project, thumbs_label, **asked)
+            begins = [query["sql"] for query in captured if "OFFSET" in query["sql"]]
+            # Of this score, of everybody beside the picked giver, and of all
+            # that could be paired.
+            assert len(begins) == 2 + len(asked)
+            assert not any("NOT EXISTS" in sql for sql in begins)
+
     def test_the_last_score_of_one_giver_is_looked_for_so_far_back(
         self, auth_client, project, thumbs_label, monkeypatch
     ):

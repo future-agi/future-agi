@@ -842,13 +842,14 @@ def compare_with(
     labels: Iterable[Any],
     rows: Sequence[Sequence[Any]],
     queryset: Any,
+    live: Any,
 ) -> list[dict[str, Any]]:
     """The scores that can be compared with ``label``, those with the most
     traces and spans in common first and none that shares too few. ``n`` is
     None for all of them where the project has more scores than are paired.
 
     ``queryset`` holds the project's scores in the window, ``rows`` the ones
-    of ``label``."""
+    of ``label``, and ``live`` (``base.live_scores``) says how many there are."""
     others = [
         other
         for other in labels
@@ -857,7 +858,7 @@ def compare_with(
     mine = base.per_item(label, rows) if others else {}
     if not mine:
         return []
-    recent = queryset.order_by("-created_at").values_list("pk")
+    recent = live.order_by("-created_at").values_list("pk")
     if recent[MAX_SCORES_TO_PAIR : MAX_SCORES_TO_PAIR + 1].exists():
         return [{**base.label_summary(other), "n": None} for other in others]
     own = queryset.filter(label=label).order_by()
@@ -1221,8 +1222,15 @@ def score_report(
             project, organization, start=start, end=end, filters=filters
         )
 
+    def live(start: datetime, end: datetime, filters: dict[str, Any]) -> Any:
+        return base.live_scores(
+            project, organization, start=start, end=end, filters=filters
+        )
+
     counted_from = (
-        None if label is None else base.latest_rows_begin(scores(start, end), label)
+        None
+        if label is None
+        else base.latest_rows_begin(live(start, end, filters), label)
     )
     asked_start, start = start, counted_from or start
     report: dict[str, Any] = base.score_analytics(
@@ -1260,22 +1268,19 @@ def score_report(
         category_items(distribution["categories"], answers) if categorical else []
     )
     narrowed = filters.get("score_source") or filters.get("annotator_id")
-    everyone = base.project_scores(
-        project,
-        organization,
-        start=start,
-        end=end,
-        filters={
-            key: value
-            for key, value in filters.items()
-            if key not in ("score_source", "annotator_id")
-        },
-    ).filter(label=label)
+    everyone: Any = None
     if narrowed:
         # Beside one giver's few answers there can be very many of the others:
         # as many of them count as on the page of everybody.
-        begin = base.latest_rows_begin(everyone, label)
-        everyone = everyone.filter(created_at__gte=begin or start)
+        of_all = {
+            key: value
+            for key, value in filters.items()
+            if key not in ("score_source", "annotator_id")
+        }
+        begin = base.latest_rows_begin(live(start, end, of_all), label)
+        everyone = base.project_scores(
+            project, organization, start=begin or start, end=end, filters=of_all
+        ).filter(label=label)
     counts = Counter(answer.value for answer in answers)
     follow = None
     if label.type == AnnotationTypeChoices.CATEGORICAL.value:
@@ -1380,7 +1385,9 @@ def score_report(
         "said_most": said_most(answers) if is_text else [],
         "written": written,
         "written_total": written_total,
-        "compare_with": compare_with(label, labels[0], rows, queryset),
+        "compare_with": compare_with(
+            label, labels[0], rows, queryset, live(start, end, filters)
+        ),
         "items_from": first_item_at(project, answers, ITEMS_FROM_WITHIN_MS),
         "last_at": last_at,
     }

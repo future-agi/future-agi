@@ -421,13 +421,20 @@ def cohen_kappa(a, b):
 def project_scores(project, organization, *, start, end, filters):
     """The project's live Observe scores in [start, end) after the filters.
     With no start and no end, at any time: for a caller that reads one row."""
-    queryset = scores_in_their_own_organization(
-        Score.no_workspace_objects.filter(
-            organization=organization,
-            tracer_project_id=project.id,
-            source_type__in=OBSERVE_SOURCE_TYPES,
-            deleted=False,
-        )
+    return scores_in_their_own_organization(
+        live_scores(project, organization, start=start, end=end, filters=filters)
+    )
+
+
+def live_scores(project, organization, *, start, end, filters):
+    """``project_scores`` before each is checked for the organization of its
+    source. Only to find where a read begins: with the check every score of the
+    range is looked up, without it the index is walked from the latest on."""
+    queryset = Score.no_workspace_objects.filter(
+        organization=organization,
+        tracer_project_id=project.id,
+        source_type__in=OBSERVE_SOURCE_TYPES,
+        deleted=False,
     )
     if start is not None:
         queryset = queryset.filter(created_at__gte=start)
@@ -503,11 +510,11 @@ def _label_rows(queryset, label):
     return rows
 
 
-def latest_rows_begin(queryset, label):
-    """From when on the scores of ``label`` fit into one read; None when all
-    of them do."""
+def latest_rows_begin(live, label):
+    """From when on the scores of ``label`` among ``live`` (``live_scores``)
+    fit into one read; None when all of them do."""
     times = (
-        queryset.filter(label=label)
+        live.filter(label=label)
         .order_by("-created_at")
         .values_list("created_at", flat=True)
     )
