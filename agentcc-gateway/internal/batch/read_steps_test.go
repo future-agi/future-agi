@@ -20,9 +20,9 @@ import (
 // One result a step: every read of a batch with more items is a large one.
 type steppedKeyed struct{ *repMemStore }
 
-func (s steppedKeyed) Results(ctx context.Context, id string, from, total int) (map[int]*Result, int, error) {
+func (s steppedKeyed) Results(ctx context.Context, id string, from, total int) (map[int][]byte, int, error) {
 	all, _, err := s.repMemStore.Results(ctx, id, 0, total)
-	maps.DeleteFunc(all, func(index int, _ *Result) bool { return index != from })
+	maps.DeleteFunc(all, func(index int, _ []byte) bool { return index != from })
 	return all, from + 1, err
 }
 
@@ -30,12 +30,12 @@ type steppedShared struct{ SharedStore }
 
 func (s steppedShared) Load(ctx context.Context, id string) (StoredBatch, bool, error) {
 	stored, found, err := s.SharedStore.Load(ctx, id)
-	all := stored.Results
-	stored.Results = nil
-	stored.ResultsFrom = func(_ context.Context, from, _ int) (map[int][]byte, int, error) {
-		step := maps.Clone(all)
+	all := stored.ResultsFrom
+	stored.ResultsFrom = func(ctx context.Context, from, total int) (map[int][]byte, int, error) {
+		step, _, err := all(ctx, 0, total)
+		step = maps.Clone(step)
 		maps.DeleteFunc(step, func(index int, _ []byte) bool { return index != from })
-		return step, from + 1, nil
+		return step, from + 1, err
 	}
 	return stored, found, err
 }
@@ -65,8 +65,11 @@ func TestTheSummaryFitsTheResultsOfALargeRead(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 		read, err := other.GetFor(b.ID, "org-1")
-		if err != nil || read.Results[2].Status != "success" || read.Summary().Completed != 3 {
-			t.Errorf("read = %+v, %v; want 3 results and a summary of 3 completed", read, err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if results, summary := read.everyResult(); results[2].Status != "success" || summary.Completed != 3 {
+			t.Errorf("read %+v, %+v; want 3 results and a summary of 3 completed", results, summary)
 		}
 	})
 }
@@ -150,13 +153,19 @@ func TestACancelNeedsNoPlaceAmongTheLargeReads(t *testing.T) {
 				if got := ran.Load(); got != 3 {
 					t.Errorf("%d items ran, want the 3 from before the cancel", got)
 				}
-				if _, err := other.GetForKey(t.Context(), b.ID, key); !errors.Is(err, ErrReadsBusy) {
-					t.Errorf("the read of the ended batch: %v, want ErrReadsBusy", err)
+				ended, err := other.GetForKey(t.Context(), b.ID, key)
+				if err != nil {
+					t.Fatal(err)
 				}
 				gone, leaves := context.WithCancel(t.Context())
 				leaves()
-				if _, err := other.GetForKey(gone, b.ID, key); !errors.Is(err, context.Canceled) {
-					t.Errorf("the read of a caller that left: %v, want context.Canceled", err)
+				for ctx, want := range map[context.Context]error{t.Context(): ErrReadsBusy, gone: context.Canceled} {
+					if _, _, err := ended.EachResult(ctx, func([]byte) error {
+						t.Error("a result went out before the read had a place")
+						return nil
+					}); !errors.Is(err, want) {
+						t.Errorf("the read of the ended batch: %v, want %v", err, want)
+					}
 				}
 				read, err := runs.GetForKey(t.Context(), b.ID, key)
 				if err != nil || read.GetStatus() != "cancelled" {
@@ -172,13 +181,13 @@ func TestALargeReadGivesItsPlaceBack(t *testing.T) {
 		broken := errors.New("broken")
 		for name, last := range map[string]error{"after its last step": nil, "after a step that failed": broken} {
 			r := &readTurns{all: make(chan struct{}, largeReads)}
-			_, err := readResults(t.Context(), r, "a", 3, func(_ context.Context, from, _ int) (map[int]int, int, error) {
+			steps := &resultSteps{total: 3, owner: "a", turns: r, read: func(_ context.Context, from, _ int) (map[int][]byte, int, error) {
 				if from == 2 {
 					return nil, 3, last
 				}
 				return nil, from + 1, nil
-			})
-			if !errors.Is(err, last) {
+			}}
+			if _, err := steps.indexes(t.Context()); !errors.Is(err, last) {
 				t.Fatalf("%s: %v", name, err)
 			}
 			takePlaces(t, r, "a", largeReads-1)
@@ -208,19 +217,19 @@ func TestAReadOfResultsEndsWithItsCallerAndAfterItsLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		steps := 0
 		ctx, leaves := context.WithCancel(t.Context())
-		slow := func(context.Context, int, int) (map[int]int, int, error) {
+		slow := &resultSteps{total: 1000, read: func(context.Context, int, int) (map[int][]byte, int, error) {
 			steps++
 			time.Sleep(time.Second)
 			if steps == 3 {
 				leaves()
 			}
 			return nil, steps, nil
-		}
-		if _, err := readResults(ctx, nil, "", 1000, slow); !errors.Is(err, context.Canceled) || steps != 3 {
+		}}
+		if _, err := slow.indexes(ctx); !errors.Is(err, context.Canceled) || steps != 3 {
 			t.Errorf("after the caller left: %d steps, %v; want 3 and context.Canceled", steps, err)
 		}
 		began := time.Now()
-		if _, err := readResults(t.Context(), nil, "", 1000, slow); err == nil || time.Since(began) > resultReadLimit+2*time.Second {
+		if _, err := slow.indexes(t.Context()); err == nil || time.Since(began) > resultReadLimit+2*time.Second {
 			t.Errorf("a read of %s ended with %v; want an error at %s", time.Since(began), err, resultReadLimit)
 		}
 	})

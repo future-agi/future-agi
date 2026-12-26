@@ -248,8 +248,8 @@ func TestDelegated733BatchSubmitAndReadback(t *testing.T) {
 			t.Fatal("batch did not finish")
 		}
 	}
-	if results := b.GetResults(); len(results) != 1 || results[0].Status != "success" {
-		t.Fatalf("batch item: %+v", results)
+	if results := resultsOf(t, b); len(results) != 1 || !strings.Contains(results[0], `"status":"success"`) {
+		t.Fatalf("batch item: %s", results)
 	}
 	for i := 0; i < 2; i++ {
 		r := httptest.NewRequest("POST", "/-/batches/"+b.ID+"/cancel?org_id="+delegated733Org, nil)

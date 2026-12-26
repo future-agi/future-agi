@@ -242,14 +242,6 @@ func decodeRequests(body string) ([]*models.ChatCompletionRequest, error) {
 	return requests, nil
 }
 
-func decodeResult(body string) (*Result, error) {
-	var r Result
-	if err := json.Unmarshal([]byte(body), &r); err != nil {
-		return nil, errDecodeResult
-	}
-	return &r, nil
-}
-
 func (s *RedisStore) Create(ctx context.Context, m Meta, requests []*models.ChatCompletionRequest, maxAge time.Duration) error {
 	body, err := json.Marshal(requests)
 	if err != nil {
@@ -408,24 +400,13 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	return m, nil
 }
 
-func (s *RedisStore) Results(ctx context.Context, id string, from, total int) (map[int]*Result, int, error) {
-	var raw map[int][]byte
-	var next int
-	err := s.do("results", func(rdb redis.UniversalClient) error {
+func (s *RedisStore) Results(ctx context.Context, id string, from, total int) (results map[int][]byte, next int, err error) {
+	err = s.do("results", func(rdb redis.UniversalClient) error {
 		var err error
-		raw, next, err = ReadResults(ctx, rdb, s.key(id, "meta"), s.key(id, "res"), from, total)
+		results, next, err = ReadResults(ctx, rdb, s.key(id, "meta"), s.key(id, "res"), from, total)
 		return err
 	})
-	if err != nil {
-		return nil, 0, err
-	}
-	out := make(map[int]*Result, len(raw))
-	for index, body := range raw {
-		if out[index], err = decodeResult(string(body)); err != nil {
-			return nil, 0, err
-		}
-	}
-	return out, next, nil
+	return results, next, err
 }
 
 func (s *RedisStore) Started(ctx context.Context, id string) (map[int]bool, error) {

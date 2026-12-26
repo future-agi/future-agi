@@ -9,6 +9,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/audit"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2229,26 +2230,27 @@ func (s *Server) getBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if writeBatchLookupError(w, err) {
 		return
 	}
-	writeBatchJSON(w, batchGetResponse(b))
+	writeBatch(w, r, b, nil, writeBatchLookupError)
 }
 
 const batchOwnerLostText = "The gateway that ran this batch stopped before the batch had ended. " +
 	"Items without a result may have run all the same, and have been charged; they are not run again."
 
-// batchGetResponse is get's answer for the batch's own org: identity, state,
+// writeBatch is get's answer for the batch's own org: identity, state, extra,
 // and once it has ended (completed, cancelled, or failed when its owner was
-// lost) its results and summary.
-func batchGetResponse(b *batch.Batch) map[string]interface{} {
+// lost) its results and summary. The results go out as they are read, in the
+// JSON that is stored. refuse answers an error before the first of them; after
+// it the connection ends, so that a part never looks like the whole answer.
+func writeBatch(w http.ResponseWriter, r *http.Request, b *batch.Batch, extra map[string]interface{}, refuse func(http.ResponseWriter, error) bool) {
 	snapshot := b.Snapshot()
 	resp := map[string]interface{}{
 		"batch_id":        snapshot.ID,
 		"org_id":          snapshot.OrgID,
 		"key_id":          snapshot.KeyID,
-		"status":          snapshot.Status,
-		"total":           snapshot.Total,
 		"max_concurrency": snapshot.MaxConc,
 		"created_at":      snapshot.CreatedAt,
 	}
+	maps.Copy(resp, extra)
 	if snapshot.ErrorCode != "" {
 		resp["error_code"] = snapshot.ErrorCode
 	}
@@ -2261,12 +2263,58 @@ func batchGetResponse(b *batch.Batch) map[string]interface{} {
 	if snapshot.ExpiresAt != nil {
 		resp["expires_at"] = snapshot.ExpiresAt
 	}
-
-	if snapshot.Status == "completed" || snapshot.Status == "cancelled" || snapshot.Status == "failed" {
-		resp["results"] = snapshot.Results
-		resp["summary"] = b.Summary()
+	if snapshot.Status != "completed" && snapshot.Status != "cancelled" && snapshot.Status != "failed" {
+		resp["status"], resp["total"] = snapshot.Status, snapshot.Total
+		writeBatchJSON(w, resp)
+		return
 	}
-	return resp
+
+	head, err := json.Marshal(resp) // its keys sort before "results"
+	if err != nil {
+		refuse(w, err)
+		return
+	}
+	head = append(head[:len(head)-1], `,"results":[`...)
+	begun := false
+	// The time of the request is the limit until the first byte. After it the
+	// write deadline is, which is later, as for an answer that is written at once.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	begin := context.AfterFunc(r.Context(), cancel)
+	status, summary, err := b.EachResult(ctx, func(text []byte) error {
+		before := []byte{','}
+		if !begun {
+			w.Header().Set("Content-Type", "application/json")
+			before, begun = head, true
+			begin()
+		}
+		if _, err := w.Write(before); err != nil {
+			return err
+		}
+		_, err := w.Write(text)
+		return err
+	})
+	var tail []byte
+	if err == nil {
+		tail, err = json.Marshal(struct {
+			Status  string        `json:"status"`
+			Summary batch.Summary `json:"summary"`
+			Total   int           `json:"total"`
+		}{status, summary, snapshot.Total})
+	}
+	switch {
+	case err == nil:
+		if !begun {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(head)
+		}
+		_, _ = w.Write(append(append([]byte("],"), tail[1:]...), '\n'))
+	case !begun:
+		refuse(w, err)
+	default:
+		slog.Warn("the results of a batch were not sent to the end", "batch_id", snapshot.ID, "error", err)
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func writeBatchJSON(w http.ResponseWriter, resp map[string]interface{}) {
@@ -2334,7 +2382,7 @@ func writeBatchOutcomeUnknown(w http.ResponseWriter, err error) bool {
 // caller must not take a batch it could not see for gone.
 func writeBatchStateUnavailable(w http.ResponseWriter, message string) {
 	apiErr := models.ErrServiceUnavailable(message)
-	apiErr.Code = "batch_state_unavailable"
+	apiErr.Code, apiErr.RetryAfterSec = "batch_state_unavailable", 5
 	models.WriteError(w, apiErr)
 }
 

@@ -420,7 +420,7 @@ func (p *Processor) submitWithKey(ctx context.Context, owner, key string, as run
 	} else {
 		slog.Warn("batch: could not claim a new batch; the reaper will", "batch_id", m.ID, "error", err)
 	}
-	return p.snapshot(&m, nil), nil
+	return p.snapshot(&m), nil
 }
 
 // existingKeyedBatch answers a keyed submit whose id the store refused to create:
@@ -564,33 +564,34 @@ func (p *Processor) lookup(ctx context.Context, owner, id string, withResults bo
 	return p.view(ctx, m, withResults)
 }
 
-// view is m's batch as its callers see it. No results are read while it is
-// processing, and without withResults only when m does not count its items, so
-// that nothing else tells whether all of them failed.
+// view is m's batch as its callers see it. EachResult reads its results, once
+// it has ended. Without withResults they are read only when m does not count
+// its items, so that nothing else tells whether all of them failed.
 func (p *Processor) view(ctx context.Context, m *Meta, withResults bool) (*Batch, error) {
-	counted := m.Counts.Completed+m.Counts.Failed+m.Counts.Cancelled == m.Total
-	if m.Status == "processing" || !withResults && (counted || m.Status != "completed") {
-		b := p.snapshot(m, nil)
-		b.completed.Store(int32(m.Counts.Completed))
-		b.failed.Store(int32(m.Counts.Failed))
-		b.cancelled.Store(int32(m.Counts.Cancelled))
-		if b.Status == "completed" && m.Total > 0 && m.Counts.Failed == m.Total {
-			b.Status = "failed"
-		}
+	b := p.snapshot(m)
+	if m.Status == "processing" {
 		return b, nil
 	}
-	results, err := p.storedResults(ctx, &p.reads, m)
-	if err != nil {
-		return nil, err
+	b.stored = p.keyedResults(m.ID, m.Total)
+	b.stored.owner, b.stored.turns = m.Owner, &p.reads
+	counted := m.Counts.Completed+m.Counts.Failed+m.Counts.Cancelled == m.Total
+	if !withResults && !counted && m.Status == "completed" {
+		status, sum, err := b.EachResult(ctx, func([]byte) error { return nil })
+		if err != nil {
+			return nil, err
+		}
+		b.Status = status
+		b.count(Counts{Completed: sum.Completed, Failed: sum.Failed, Cancelled: sum.Cancelled})
 	}
-	return p.snapshot(m, results), nil
+	return b, nil
 }
 
-// storedResults reads the results of m's batch in steps (readResults).
-func (p *Processor) storedResults(ctx context.Context, turns *readTurns, m *Meta) (map[int]*Result, error) {
-	return readResults(ctx, turns, m.Owner, m.Total, func(ctx context.Context, from, total int) (map[int]*Result, int, error) {
-		return p.replicated.Results(ctx, m.ID, from, total)
-	})
+// keyedResults reads the results of a batch in the replicated store, without a
+// place among the large reads.
+func (p *Processor) keyedResults(id string, total int) *resultSteps {
+	return &resultSteps{total: total, read: func(ctx context.Context, from, total int) (map[int][]byte, int, error) {
+		return p.replicated.Results(ctx, id, from, total)
+	}}
 }
 
 // lookupUnaccepted reads a batch that was not accepted: its submit failed, or
@@ -604,7 +605,7 @@ func (p *Processor) storedResults(ctx context.Context, turns *readTurns, m *Meta
 func (p *Processor) lookupUnaccepted(ctx context.Context, m *Meta) (*Batch, error) {
 	if m.CompletedAt == nil {
 		if m.CreatedAt.IsZero() || time.Since(m.CreatedAt) < acceptWindow {
-			return p.snapshot(m, nil), nil // its submit may still be accepting it
+			return p.snapshot(m), nil // its submit may still be accepting it
 		}
 		err := p.replicated.Discard(ctx, m.ID, time.Now(), p.retention)
 		if err != nil && !errors.Is(err, ErrNotDiscarded) {
@@ -619,7 +620,7 @@ func (p *Processor) lookupUnaccepted(ctx context.Context, m *Meta) (*Batch, erro
 	}
 	// Ended without ever being accepted: discarded, so it never runs.
 	m.Status = "not_accepted"
-	return p.snapshot(m, nil), nil
+	return p.snapshot(m), nil
 }
 
 // CancelByID cancels owner's batch from any replica and returns its state. A
@@ -658,35 +659,22 @@ func (p *Processor) CancelByID(ctx context.Context, owner, id string) (*Batch, e
 	return p.view(ctx, m, false)
 }
 
-// snapshot builds a read-only Batch from shared state. Counters follow the
-// replica-local ones: completed counts every item that got an answer, success or
-// error; failed counts the errors.
-func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
+// snapshot builds a read-only Batch from shared state, without results.
+func (p *Processor) snapshot(m *Meta) *Batch {
 	b := &Batch{
 		ID:          m.ID,
 		OrgID:       m.Owner,
 		KeyID:       m.KeyID,
 		Owner:       m.Owner,
-		Status:      m.Status,
+		Status:      endStatus(m.Status, m.Counts.Failed, m.Total),
 		Total:       m.Total,
 		MaxConc:     m.MaxConc,
 		CreatedAt:   m.CreatedAt,
 		CompletedAt: m.CompletedAt,
 		ExpiresAt:   m.ExpiresAt,
-		Results:     make([]*Result, m.Total),
 		keyPrint:    m.KeyPrint,
 	}
-	for i := range b.Results {
-		if r, ok := results[i]; ok {
-			b.Results[i] = r
-		} else {
-			b.Results[i] = &Result{Index: i, Status: "pending"}
-		}
-	}
-	b.tally()
-	if b.Status == "completed" && m.Total > 0 && b.FailedCount() == m.Total {
-		b.Status = "failed"
-	}
+	b.count(m.Counts)
 	return b
 }
 
@@ -794,7 +782,7 @@ func (p *Processor) runShared(l Lease) {
 		_ = p.replicated.Release(bg, l)
 		return
 	}
-	results, err := p.storedResults(bg, nil, &Meta{ID: l.ID, Total: len(requests)})
+	results, err := p.keyedResults(l.ID, len(requests)).indexes(bg)
 	if err != nil {
 		slog.Warn("batch: could not read results; the batch will be retried", "batch_id", l.ID, "error", err)
 		_ = p.replicated.Release(bg, l)
@@ -866,7 +854,7 @@ func (p *Processor) runShared(l Lease) {
 	free := newPlaces(maxInt(1, minInt(len(requests), p.concurrency(l.ID))), p.creditWait)
 	var wg sync.WaitGroup
 	for i, req := range requests {
-		if _, done := results[i]; done {
+		if results[i] {
 			continue
 		}
 		if started[i] {
@@ -979,13 +967,13 @@ func (p *Processor) settleWithoutRequests(l Lease) {
 		_ = p.replicated.Release(bg, l) // gone, finished, or unreadable now: nothing to settle
 		return
 	}
-	results, err := p.storedResults(bg, nil, m)
+	results, err := p.keyedResults(l.ID, m.Total).indexes(bg)
 	if err != nil {
 		_ = p.replicated.Release(bg, l)
 		return
 	}
 	for i := 0; i < m.Total; i++ {
-		if _, done := results[i]; done {
+		if results[i] {
 			continue
 		}
 		if err := p.replicated.SetResult(bg, l, i, &Result{Index: i, Status: "error", Error: lostRequestsMessage}, p.maxAge); err != nil {

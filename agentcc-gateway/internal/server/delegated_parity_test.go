@@ -90,8 +90,8 @@ func TestDelegated733TimeoutAndLicenseParity(t *testing.T) {
 								t.Fatal("batch did not finish")
 							}
 						}
-						if results := b.GetResults(); len(results) != 1 || results[0].Status != "success" {
-							t.Fatalf("batch failed: %+v", results)
+						if results := resultsOf(t, b); len(results) != 1 || !strings.Contains(results[0], `"status":"success"`) {
+							t.Fatalf("batch failed: %s", results)
 						}
 						select {
 						case got := <-observed:

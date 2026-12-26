@@ -168,10 +168,7 @@ func (s *Server) getCallerBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if writeCallerBatchLookupError(w, err) {
 		return
 	}
-	resp := batchGetResponse(b)
-	resp["object"] = "batch"
-	resp["id"] = b.ID
-	writeBatchJSON(w, resp)
+	writeBatch(w, r, b, map[string]interface{}{"object": "batch", "id": b.ID}, writeCallerBatchLookupError)
 }
 
 func (s *Server) cancelCallerBatchHandler(w http.ResponseWriter, r *http.Request) {
