@@ -1028,8 +1028,9 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 		return nil
 	}
 	paid := false
+	released := false
 	defer func() {
-		if again == nil {
+		if again == nil && !released {
 			free.release(paid)
 		}
 	}()
@@ -1121,6 +1122,11 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 		return result
 	}
 	paid = metadata[metaCreditPaid] != ""
+	// Hand the place to the next ready item of this batch before writing the
+	// result to the shared store, so a competing batch does not take the freed
+	// credit during result persistence.
+	free.release(paid)
+	released = true
 	if lost.Load() {
 		return nil // another replica holds the batch now; it reports this item interrupted
 	}
