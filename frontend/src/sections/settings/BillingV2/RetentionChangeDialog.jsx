@@ -477,8 +477,9 @@ export default function RetentionChangeDialog({
                 <Alert severity="info" sx={{ mb: 1.25 }}>
                   <Typography typography="s3">
                     The gateway config of your organization stores these logs.
-                    They are not charged. Choose Off to stop storing them. If
-                    you turn storage on here later, it is charged.
+                    They are not part of your bill at the moment. Choose Off to
+                    stop storing them. If you turn storage on here, its price
+                    applies.
                   </Typography>
                 </Alert>
               )}
@@ -541,7 +542,7 @@ export default function RetentionChangeDialog({
                                   sx={TABULAR}
                                 >
                                   {opt.key === modeOfGatewayConfig
-                                    ? "Not charged"
+                                    ? "Not billed at the moment"
                                     : opt.rateLabel}
                                 </Typography>
                               </Stack>

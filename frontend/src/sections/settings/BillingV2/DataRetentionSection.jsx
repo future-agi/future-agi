@@ -97,7 +97,7 @@ function formatRowStatus(row, modeOptions) {
       const [{ label }] = resolveGatewayLogStorageOptions([
         row.mode_of_gateway_config,
       ]);
-      return `${label} · stored, set in the gateway config, not charged`;
+      return `${label} · stored, set in the gateway config`;
     }
     const modeText = logModeLabel(
       row.gateway_log_storage_mode ?? row.log_storage_mode,

@@ -94,11 +94,11 @@ describe("logs that the organization's gateway config stores", () => {
     mockPost.mockResolvedValue({ data: { result: {} } });
   });
 
-  it("says that they are stored, where that is set, and that they are free", async () => {
+  it("says that they are stored, and where that is set", async () => {
     const row = await open({ stored: "raw_050" });
 
     expect(row).toHaveTextContent(
-      "Raw gateway logs · stored, set in the gateway config, not charged",
+      "Raw gateway logs · stored, set in the gateway config",
     );
     expect(screen.getByTestId("retention-row-traces")).not.toHaveTextContent(
       "gateway config",
@@ -114,7 +114,7 @@ describe("logs that the organization's gateway config stores", () => {
     ).toBeInTheDocument();
     const raw = dialog.getByTestId("gateway-log-option-raw_050");
     expect(within(raw).getByRole("radio")).toBeChecked();
-    expect(raw).toHaveTextContent("Not charged");
+    expect(raw).toHaveTextContent("Not billed at the moment");
     expect(raw).not.toHaveTextContent("$0.50");
 
     fireEvent.click(dialog.getByTestId("gateway-log-option-off"));
