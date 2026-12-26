@@ -332,13 +332,14 @@ describe("Provider list row: test connection", () => {
 
     await userEvent.click(btn);
     await waitFor(() =>
-      expect(screen.getByTestId("test-result-openai")).toHaveTextContent(
-        /^Check failed · \d+ms$/,
+      expect(enqueueSnackbar).toHaveBeenLastCalledWith(
+        "OpenAI: Request was throttled. Try again in 30 seconds.",
+        { variant: "warning" },
       ),
     );
-    expect(enqueueSnackbar).toHaveBeenLastCalledWith(
-      "OpenAI: Request was throttled. Try again in 30 seconds.",
-      { variant: "warning" },
+    // The refused test says nothing about the provider: its row stays.
+    expect(screen.getByTestId("test-result-openai")).toHaveTextContent(
+      "Not tested",
     );
   });
 });
