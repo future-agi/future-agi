@@ -484,3 +484,43 @@ func TestChargedAfterTheHoldEnded(t *testing.T) {
 		})
 	}
 }
+
+// Run returns only when the settlement that a worker began has ended and
+// its record is removed. A gateway that stops waits for Run (credits stopLateCosts), so
+// a Run that returns early lets the process end in the middle of a settlement.
+func TestStopWaitsForTheSettlementInProgress(t *testing.T) {
+	store := &queue{calls: map[string]*Claim{}, due: map[string]time.Time{}}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	decided := billing.Settlement{BilledMicros: 90}
+	_ = store.Save(ctx, Record{HoldID: "1", EndedAt: time.Now(), Decided: &decided}, time.Now(), Limits{})
+	began := make(chan struct{})
+	var ended atomic.Bool
+	w := &Worker{
+		Store: store, MaxLookups: 2, Lookups: []time.Duration{time.Minute},
+		Settle: func(context.Context, Record) error {
+			close(began)
+			time.Sleep(300 * time.Millisecond)
+			ended.Store(true)
+			return nil
+		},
+	}
+	done := make(chan struct{})
+	go func() { w.Run(ctx); close(done) }()
+	select {
+	case <-began:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call was not settled")
+	}
+	stop()
+	<-done
+	if !ended.Load() {
+		t.Error("Run returned while a settlement was in progress")
+	}
+	store.mu.Lock()
+	left := len(store.calls)
+	store.mu.Unlock()
+	if left != 0 {
+		t.Errorf("%d records left after the stop, want the settled call removed", left)
+	}
+}
