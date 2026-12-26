@@ -208,7 +208,7 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 			if !send(chunk) {
 				return nil
 			}
-			conv.sent(chunk)
+			conv.answered = conv.answered || chunk.CarriesAnswer()
 		}
 		if conv.done {
 			return nil
@@ -1065,7 +1065,7 @@ type responsesStreamConverter struct {
 	// tool_calls deltas are numbered; keyed by output item ID.
 	toolIndex map[string]int
 	done      bool
-	answered  bool // a part of the answer went out (sent)
+	answered  bool // a part of the answer went out
 	// refused is the error of an item that a chat answer cannot carry. It ends the
 	// stream when the response has told what it used, or after refusedUsageWait.
 	refused *models.APIError
@@ -1084,30 +1084,18 @@ func (c *responsesStreamConverter) chunk(delta models.Delta, finish *string) mod
 	}
 }
 
-// sent notes a chunk that went out: text, or a part of a call, is a part of the answer.
-func (c *responsesStreamConverter) sent(chunk models.StreamChunk) {
-	for _, choice := range chunk.Choices {
-		if text := choice.Delta.Content; text != nil && *text != "" || choice.Delta.CallBytes() > 0 {
-			c.answered = true
-		}
-	}
-}
-
 // refusedUsageWait is how long a stream goes on after an item that a chat answer cannot
 // carry, for the usage that its last event tells.
 var refusedUsageWait = 3 * time.Second
 
 // withUse is err with what the response used until then, which is what the call costs,
 // once the caller got a part of it. A call that failed before that can go to another
-// provider. Without a count the call stays one whose use is not known.
+// provider.
 func (c *responsesStreamConverter) withUse(err *models.APIError, resp *responsesResponse) *models.APIError {
 	if !c.answered || resp == nil {
 		return err
 	}
-	if usage := resp.Usage.toChat(); usage.HasPromptTokens() || usage.HasCompletionTokens() {
-		err.BillingEvidence = &models.ProviderBillingEvidence{Generation: models.GenerationEvidence{ID: resp.ID}, Usage: usage}
-	}
-	return err
+	return err.WithUsage(resp.ID, resp.Usage.toChat())
 }
 
 // convert translates one event. It returns the error a failed response ends
