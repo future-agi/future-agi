@@ -30,7 +30,12 @@ const mocks = vi.hoisted(() => ({
     orgLevel: 3,
     wsLevel: 1,
   },
-  useOrgMembers: vi.fn(() => ({ data: [] })),
+  useOrgMembersInfinite: vi.fn(() => ({
+    data: [],
+    hasNextPage: false,
+    fetchNextPage: vi.fn(),
+    isFetchingNextPage: false,
+  })),
   updateIssueMutate: vi.fn(),
 }));
 
@@ -52,7 +57,7 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
 }));
 
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
-  useOrgMembers: mocks.useOrgMembers,
+  useOrgMembersInfinite: mocks.useOrgMembersInfinite,
 }));
 
 vi.mock("src/api/shared-links", () => ({
@@ -180,7 +185,7 @@ describe("Error Feed viewer role gating", () => {
     expect(screen.getByText("Escalating")).toBeInTheDocument();
     expect(screen.getByText("High")).toBeInTheDocument();
     expect(screen.getByText("owner@acme.test")).toBeInTheDocument();
-    for (const [orgId] of mocks.useOrgMembers.mock.calls) {
+    for (const [orgId] of mocks.useOrgMembersInfinite.mock.calls) {
       expect(orgId).toBeFalsy();
     }
   });
