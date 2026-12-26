@@ -3,6 +3,10 @@ A Future AGI maintainer ended the suspension of {{ handle }}. You can publish ag
 These entries are back as they were:
 {% for ref in restored %}
 - {{ ref }}{% endfor %}
+{% endif %}{% if off %}
+Still off the Hub, because their files are blocked:
+{% for ref in off %}
+- {{ ref }}{% endfor %}
 {% endif %}{% if removed %}
 These entries are still removed:
 {% for ref in removed %}

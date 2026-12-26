@@ -8,8 +8,12 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 	return models.RouteCohere, models.OmittedParams(models.RouteCohere, req)
 }
 
-// AddsParts reports whether a request goes out with more than it did before: a chat
-// client's schema, or pictures (server/added_parts.go).
+// AddsSchema reports whether a chat client's schema goes out, which was left out
+// before, and AddsParts whether pictures do (server/added_parts.go).
+func (p *Provider) AddsSchema(req *models.ChatCompletionRequest) bool {
+	return req.TranslatedFrom == "" && models.CohereAnswerSchema(req) != nil
+}
+
 func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
-	return req.TranslatedFrom == "" && models.CohereAnswerSchema(req) != nil || models.AddsParts(models.RouteCohere, req)
+	return models.AddsParts(models.RouteCohere, req)
 }

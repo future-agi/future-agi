@@ -30,6 +30,8 @@ export default function ReportDialog({ open, onClose, entryRef, version }) {
   // press of a double click can fall beside the box, which is smaller once
   // the report is received: it does not close it before anybody reads that.
   const close = (_, why) => {
+    // On its way: the words would stand here again as if nobody had sent them.
+    if (report.isPending) return;
     if (why === "backdropClick" && Date.now() - received.current < 1000) return;
     if (report.isSuccess) {
       setDetails("");
@@ -109,7 +111,7 @@ export default function ReportDialog({ open, onClose, entryRef, version }) {
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={close} color="inherit">
+        <Button onClick={close} color="inherit" disabled={report.isPending}>
           {report.isSuccess ? "Close" : "Cancel"}
         </Button>
         {!report.isSuccess && (

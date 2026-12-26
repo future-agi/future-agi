@@ -226,8 +226,11 @@ export const usePublisherAction = () =>
 export const useAddBlock = () =>
   useReviewMutation(
     (data) => hubPost(R.blocklist, data),
-    [reviewKeys.blocklist()],
+    [reviewKeys.blocklist(), publicAll],
   );
 
 export const useLiftBlock = () =>
-  useReviewMutation((id) => hubPost(R.liftBlock(id)), [reviewKeys.blocklist()]);
+  useReviewMutation(
+    (id) => hubPost(R.liftBlock(id)),
+    [reviewKeys.blocklist(), publicAll],
+  );

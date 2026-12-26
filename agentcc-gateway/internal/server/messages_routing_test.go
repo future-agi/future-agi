@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -209,26 +210,6 @@ func TestMessagesRoutingProviderFailover(t *testing.T) {
 	}
 }
 
-func TestMessagesRoutingNativeHeadersRefused(t *testing.T) {
-	srv, up := messagesRoutingGateway(t, true, `{"model_fallbacks":{"org-model":["org-model-2"]}}`)
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"org-model","max_tokens":32,"messages":[{"role":"user","content":"hello"}]}`))
-	req.Header.Set("x-api-key", r7CustA)
-	req.Header.Set("anthropic-beta", "synthetic-native-feature")
-	w := httptest.NewRecorder()
-	srv.httpServer.Handler.ServeHTTP(w, req)
-	if w.Code != 400 || len(up.snapshot()) != 0 {
-		t.Fatalf("beta header silently dropped: %d %s, calls %v", w.Code, w.Body, up.snapshot())
-	}
-}
-
-func TestMessagesRoutingNativeOnlyRefusedNotDropped(t *testing.T) {
-	srv, up := messagesRoutingGateway(t, true, `{"model_fallbacks":{"org-model":["org-model-2"]}}`)
-	w := messagesRoutingCall(srv, r7CustA, "org-model", false, `,"thinking":{"type":"enabled","budget_tokens":1024}`)
-	if w.Code != 400 || !strings.Contains(w.Body.String(), "native-only") || len(up.snapshot()) != 0 {
-		t.Fatalf("native-only request silently changed: %d %s, calls %v", w.Code, w.Body, up.snapshot())
-	}
-}
-
 // A chain saved for "org-model" leaves a call for "alpha/org-model" on the
 // pass-through: the provider gets the body as written and the caller its answer,
 // also where the canonical path would change one of them without a word.
@@ -339,6 +320,81 @@ func TestMessagesFallbackNeedsAChainForTheIDAsNamed(t *testing.T) {
 				w := messagesRoutingCall(srv, r7CustA, tt.model, stream, "")
 				if (w.Code == 200) != (tt.calls == 2) || len(up.snapshot()) != tt.calls {
 					t.Fatalf("-> %d %s, calls %v, want %d", w.Code, w.Body, up.snapshot(), tt.calls)
+				}
+			})
+		}
+	}
+}
+
+// The first model's own timeout ends its attempt, not the request: the chain runs
+// after it on /v1/messages as on chat. A call without a chain, one that passes
+// through and one with a time that its caller set end with it, as before.
+func TestMessagesFallbackFollowsTheModelsOwnTimeout(t *testing.T) {
+	const limits = `"model_timeouts":{"org-model":"150ms"}`
+	for _, tt := range []struct {
+		name, format, model, routing string
+		header, extra                string
+		calls                        int
+	}{
+		{"plain name", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
+		{"full name", "anthropic", "alpha/org-model", `{"model_fallbacks":{"alpha/org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
+		{"full name in another case", "anthropic", "Alpha/org-model", `{"model_fallbacks":{"alpha/org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
+		{"a provider of another format", "openai", "alpha/org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", "", 2},
+		{"no chain", "openai", "org-model", `{` + limits + `}`, "", "", 1},
+		{"pass-through", "anthropic", "alpha/org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", "", 1},
+		{"the caller's own time", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]}}`, "150ms", "", 1},
+		{"as written, with a chain", "anthropic", "org-model", `{"model_fallbacks":{"org-model":["org-model-2"]},` + limits + `}`, "", `,"thinking":{"type":"adaptive"}`, 2},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%v", tt.name, stream), func(t *testing.T) {
+				answers := messagesRoutingNative(t)
+				if tt.format == "openai" {
+					answers = r7StartUpstream(t, func(string, int) bool { return false })
+				}
+				up := &r7Upstream{}
+				up.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, _ := io.ReadAll(r.Body)
+					var body struct {
+						Model string `json:"model"`
+					}
+					_ = json.Unmarshal(raw, &body)
+					if r.Method == http.MethodPost {
+						up.mu.Lock()
+						up.calls = append(up.calls, r7Call{Model: body.Model})
+						up.mu.Unlock()
+					}
+					if body.Model == "org-model" { // longer than its timeout, shorter than the gateway's
+						select {
+						case <-r.Context().Done():
+						case <-time.After(2 * time.Second):
+						}
+						return
+					}
+					r.Body = io.NopCloser(strings.NewReader(string(raw)))
+					answers.Config.Handler.ServeHTTP(w, r)
+				}))
+				t.Cleanup(up.Close)
+				srv := r7Gateway(t, map[string]r7Op{"alpha": {up, []string{"org-model", "org-model-2"}}}, func(cfg *config.Config) {
+					p := cfg.Providers["alpha"]
+					p.APIFormat = tt.format
+					cfg.Providers["alpha"] = p
+				})
+				r7Push(t, srv, r7OrgA, `{"providers":{"alpha":{"api_key":"org-alpha-key","api_format":"`+tt.format+`","models":["org-model","org-model-2"],"enabled":true}},"routing":`+tt.routing+`}`)
+				body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}],"max_tokens":32,"stream":%v%s}`, tt.model, stream, tt.extra)
+				req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
+				req.Header.Set("x-api-key", r7CustA)
+				req.Header.Set("Content-Type", "application/json")
+				if tt.header != "" {
+					req.Header.Set("x-agentcc-timeout", tt.header)
+				}
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, req)
+				want := http.StatusOK
+				if tt.calls == 1 {
+					want = http.StatusGatewayTimeout
+				}
+				if w.Code != want || len(up.snapshot()) != tt.calls {
+					t.Fatalf("-> %d %s, calls %v, want %d and %d calls", w.Code, w.Body, up.snapshot(), want, tt.calls)
 				}
 			})
 		}

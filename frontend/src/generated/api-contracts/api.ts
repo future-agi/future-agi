@@ -110449,7 +110449,7 @@ export const getOmegaHubV1SubmissionsWithdrawCreateUrl = (
 
 export const omegaHubV1SubmissionsWithdrawCreate = async (
   submissionId: string,
-  omegaHubV1SubmissionsWithdrawCreateBody?: OmegaHubV1SubmissionsWithdrawCreateBody,
+  omegaHubV1SubmissionsWithdrawCreateBody: OmegaHubV1SubmissionsWithdrawCreateBody,
   options?: RequestInit,
 ): Promise<omegaHubV1SubmissionsWithdrawCreateResponse> => {
   return apiMutator<omegaHubV1SubmissionsWithdrawCreateResponse>(

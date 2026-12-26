@@ -61,6 +61,12 @@ func runUpstream(t *testing.T) *httptest.Server {
 // every poll it answers. A poll's answer carries OpenAI's own headers.
 func runUpstreamAfter(t *testing.T, pending int32, polls *atomic.Int32) *httptest.Server {
 	t.Helper()
+	return runUpstreamWith(t, pending, polls, runDoneJSON)
+}
+
+// runUpstreamWith is runUpstreamAfter with done as the complete run.
+func runUpstreamWith(t *testing.T, pending int32, polls *atomic.Int32, done string) *httptest.Server {
+	t.Helper()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		switch {
@@ -75,13 +81,13 @@ func runUpstreamAfter(t *testing.T, pending int32, polls *atomic.Int32) *httptes
 				io.WriteString(w, runRunningJSON)
 				return
 			}
-			io.WriteString(w, runDoneJSON)
+			io.WriteString(w, done)
 		case strings.Contains(string(body), `"stream":true`):
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			io.WriteString(w, "event: thread.run.created\ndata: "+runQueuedJSON+"\n\n")
 			w.(http.Flusher).Flush()
-			io.WriteString(w, "event: thread.run.completed\ndata: "+runDoneJSON+"\n\nevent: done\ndata: [DONE]\n\n")
+			io.WriteString(w, "event: thread.run.completed\ndata: "+done+"\n\nevent: done\ndata: [DONE]\n\n")
 		case strings.HasSuffix(r.URL.Path, "/runs"):
 			io.WriteString(w, runQueuedJSON)
 		default:
@@ -134,7 +140,12 @@ func newRunGatewayPending(t *testing.T, pending int32) *runGateway {
 func newRunGatewayOn(t *testing.T, pending int32, creatorType, pollerType, pollerOrg string) *runGateway {
 	t.Helper()
 	polls := new(atomic.Int32)
-	up := runUpstreamAfter(t, pending, polls)
+	return newRunGatewayAt(t, runUpstreamAfter(t, pending, polls), polls, creatorType, pollerType, pollerOrg)
+}
+
+// newRunGatewayAt is newRunGatewayOn with up as the provider.
+func newRunGatewayAt(t *testing.T, up *httptest.Server, polls *atomic.Int32, creatorType, pollerType, pollerOrg string) *runGateway {
+	t.Helper()
 	sink := startR7LogSink(t)
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
@@ -635,5 +646,34 @@ func TestAssistantsPollAnswerCarriesNoneOfTheStartersChargeHeaders(t *testing.T)
 	}
 	if runs := g.runEntries(t); len(runs) != 1 {
 		t.Errorf("request log entries with the run's 15 tokens = %d, want 1", len(runs))
+	}
+}
+
+// A run is priced at the counts that it reports: the part of its prompt that came from
+// the provider's cache at the price of that part, and also when it reports no total.
+func TestARunIsPricedAtItsCacheCounts(t *testing.T) {
+	const counts = `"prompt_tokens":100000,"completion_tokens":1000`
+	for name, tc := range map[string]struct {
+		usage string
+		want  int64 // micros
+	}{
+		"nothing cached":        {counts + `,"total_tokens":101000`, 260_000},
+		"a part cached":         {counts + `,"total_tokens":101000,"prompt_token_details":{"cached_tokens":90000}`, 147_500},
+		"no total":              {counts, 260_000},
+		"details in no form":    {counts + `,"total_tokens":101000,"prompt_token_details":[]`, 260_000},
+		"counts in other forms": {`"prompt_tokens":100000.0,"completion_tokens":"1000","total_tokens":101000.0`, 260_000},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(name+"/stream "+strconv.FormatBool(stream), func(t *testing.T) {
+				polls := new(atomic.Int32)
+				up := runUpstreamWith(t, 0, polls, `{"id":"run_1","object":"thread.run","status":"completed","model":"gpt-4o","usage":{`+tc.usage+`}}`)
+				g := newRunGatewayAt(t, up, polls, "byok", "byok", runOrg)
+				g.call(t, http.MethodPost, "/v1/threads/thread_1/runs", runCreatorKey, `{"assistant_id":"asst_1","stream":`+strconv.FormatBool(stream)+`}`)
+				g.call(t, http.MethodGet, "/v1/threads/thread_1/runs/run_1", runPollerKey, "")
+				if spent := auth.USDToMicros(g.spend("key", "creator")); spent != tc.want {
+					t.Errorf("the run cost %d micros, want %d", spent, tc.want)
+				}
+			})
+		}
 	}
 }

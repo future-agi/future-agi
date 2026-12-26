@@ -44,9 +44,9 @@ func TestMessagesRoutingFundedFallbackRefusesControls(t *testing.T) {
 	}
 }
 
-// A picture in a tool result stays in it, on the native path and through
-// canonical routing alike.
-func TestMessagesRoutingToolResultImageKept(t *testing.T) {
+// Native-only tool-result content stays on the lossless native path, with a
+// routing chain too: the canonical path would extract just its text.
+func TestMessagesRoutingToolResultImageGoesOutAsWritten(t *testing.T) {
 	const image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aW1hZ2UtcHJvYmU="}}`
 	for _, stream := range []bool{false, true} {
 		for _, routed := range []bool{false, true} {
@@ -85,16 +85,6 @@ func TestMessagesRoutingToolResultImageKept(t *testing.T) {
 				req.Header.Set("x-api-key", r7CustA)
 				w := httptest.NewRecorder()
 				srv.httpServer.Handler.ServeHTTP(w, req)
-				if routed {
-					if w.Code != http.StatusOK || len(bodies) != 1 {
-						t.Fatalf("routed image: status=%d calls=%d body=%s", w.Code, len(bodies), w.Body)
-					}
-					const want = `{"type":"tool_result","tool_use_id":"call_image","content":[{"type":"text","text":"look at this image"},` + image + `]}`
-					if got := <-bodies; !strings.Contains(got, want) {
-						t.Fatalf("canonical routing lost the image: %s", got)
-					}
-					return
-				}
 				if w.Code != http.StatusOK || len(bodies) != 1 {
 					t.Fatalf("lossless native path changed: status=%d calls=%d body=%s", w.Code, len(bodies), w.Body)
 				}
@@ -113,9 +103,8 @@ func TestMessagesRoutingToolResultCompatibility(t *testing.T) {
 	}{
 		{"string", `"result"`, true},
 		{"text", `[{"type":"text","text":"result"}]`, true},
-		{"image", `[{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, true},
-		{"text_and_image", `[{"type":"text","text":"result"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aW1hZ2U="}}]`, true},
-		{"document", `[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"}}]`, false},
+		{"image", `[{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, false},
+		{"text_and_image", `[{"type":"text","text":"result"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aW1hZ2U="}}]`, false},
 		{"tool_use", `[{"type":"tool_use","id":"nested","name":"capture","input":{}}]`, false},
 		{"tool_result", `[{"type":"tool_result","tool_use_id":"nested","content":"result"}]`, false},
 		{"annotated_text", `[{"type":"text","text":"result","cache_control":{"type":"ephemeral"}}]`, false},

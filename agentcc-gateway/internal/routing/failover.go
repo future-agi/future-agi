@@ -511,9 +511,12 @@ func (f *Failover) callTarget(ctx context.Context, res *FailoverResult, kind mod
 	}
 
 	var started time.Time
+	tries := 0
 	try := func() error {
 		started = time.Now()
-		return call(attemptCtx, target.ProviderID, target.ModelOverride)
+		tryCtx := f.retryer.TryContext(attemptCtx, tries)
+		tries++
+		return call(tryCtx, target.ProviderID, target.ModelOverride)
 	}
 	onTry := func(n int, err error) {
 		k := kind

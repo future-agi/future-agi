@@ -867,7 +867,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 
 	// The text the stream sends, for an output check that reads the answer,
 	// and the usage its last event reports, which prices it.
-	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, responsesStreamDecoder())
+	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newResponsesEvents)
 	if held != nil {
 		answer.holdAll()
 	}
@@ -928,13 +928,20 @@ relay:
 			// provider credentials and every registered value included.
 			ev = redactResponsesStreamEvent(ev, isFailure, providerSecrets...)
 			ev = h.echoKeptResponseEvent(ev, continuation)
-			answer.Write(ev.Raw)
+			answer.read(ev)
 			usage.Write(ev.Raw)
 			ttft.Write(ev.Raw)
 			output.Write(ev.Raw)
 			if isFailure {
 				// Recorded so the request is logged as failed.
-				rc.AddError(responsesUpstreamStreamError(ev.Data()))
+				failure := responsesUpstreamStreamError(ev.Data())
+				rc.AddError(failure)
+				if isTerminal {
+					// response.failed has the output so far, so only its error goes out.
+					held.failedWith(responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(failure)))
+				} else {
+					held.failedWith(ev.Raw)
+				}
 			}
 			switch {
 			case terminal != nil:

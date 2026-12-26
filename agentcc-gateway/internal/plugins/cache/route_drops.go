@@ -17,6 +17,7 @@ const carriageField = "x_agentcc_responses_carriage"
 type carriage struct {
 	Route   models.ChatRoute `json:"route,omitempty"`
 	Before  bool             `json:"before,omitempty"`
+	Schema  bool             `json:"schema_before,omitempty"` // only the schema as before
 	LeftOut []string         `json:"left_out,omitempty"`
 }
 
@@ -35,9 +36,14 @@ func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute, s
 			extra[k] = v
 		}
 	}
-	switch before := sent != nil && sent.Request != nil && sent.Request.AsBefore; {
-	case before || sent != nil && len(sent.LeftOut) > 0:
-		extra[carriageField], _ = json.Marshal(carriage{route, before, sent.LeftOut})
+	var before, schemaBefore bool
+	if sent != nil && sent.Request != nil {
+		before = sent.Request.AsBefore
+		schemaBefore = sent.Request.SchemaAsBefore && !before
+	}
+	switch {
+	case before || schemaBefore || sent != nil && len(sent.LeftOut) > 0:
+		extra[carriageField], _ = json.Marshal(carriage{route, before, schemaBefore, sent.LeftOut})
 	case route == models.RouteResponses:
 		extra[carriageField] = json.RawMessage(`true`)
 	case route != "":
@@ -102,8 +108,8 @@ func restoreCarriage(rc *models.RequestContext, resp *models.ChatCompletionRespo
 	if mark.Before {
 		sent = models.WithoutAddedParts(sent)
 	} else {
-		if slices.Contains(mark.LeftOut, models.AnswerSchemaPart) {
-			sent = models.WithoutSchema(sent)
+		if mark.Schema {
+			sent = models.WithEarlierSchema(sent)
 		}
 		if slices.Contains(mark.LeftOut, models.ResultPicturesPart) {
 			sent = models.WithoutResultPictures(sent)

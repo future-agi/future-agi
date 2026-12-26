@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -44,7 +45,7 @@ func claudeAnswerSchema(req *ChatCompletionRequest, read claudeSchema) json.RawM
 		return nil
 	}
 	raw := AnswerSchema(req.ResponseFormat)
-	if raw == nil || req.TranslatedFrom == "" || req.AsBefore {
+	if raw == nil || req.TranslatedFrom == "" || req.SchemaAsBefore {
 		return raw
 	}
 	read.uses = map[string][]string{"": nil}
@@ -121,7 +122,7 @@ func (l *claudeSchema) close(schema *Value, depth int) bool {
 	var closed bool
 	// The draft that a schema is written in says nothing about the answer.
 	schema.Fields = slices.DeleteFunc(schema.Fields, func(field Member) bool { return field.Name == "$schema" })
-	choice := schema.Field("anyOf") != nil
+	choice := schema.Field("anyOf") != nil || schema.Field("allOf") != nil
 	for _, field := range schema.Fields {
 		value := field.Value
 		ok := !choice || slices.Contains(besideChoice, field.Name)
@@ -166,6 +167,10 @@ func (l *claudeSchema) close(schema *Value, depth int) bool {
 			for _, branch := range value.List {
 				ok = ok && l.close(branch, depth+1)
 			}
+		case "allOf":
+			// One schema is how Pydantic describes a reference. Several would each have
+			// to be closed, and then no object fits them all.
+			ok = ok && value.IsList() && len(value.List) == 1 && l.close(value.List[0], depth+1)
 		case "$ref":
 			target, isText := value.Text()
 			ok = ok && isText
@@ -180,6 +185,9 @@ func (l *claudeSchema) close(schema *Value, depth int) bool {
 		case "format":
 			format, _ := value.Text()
 			ok = ok && slices.Contains(claudeFormats, format)
+		case "pattern":
+			pattern, isText := value.Text()
+			ok = ok && isText && !notInPatterns.MatchString(pattern)
 		default:
 			ok = false
 		}
@@ -208,8 +216,12 @@ func (l *claudeSchema) close(schema *Value, depth int) bool {
 	return true
 }
 
-// besideChoice are the fields that may stand in one schema with anyOf.
-var besideChoice = []string{"anyOf", "title", "description", "default", "$defs", "definitions"}
+// besideChoice are the fields that may stand in one schema with anyOf or allOf.
+var besideChoice = []string{"anyOf", "allOf", "title", "description", "default", "$defs", "definitions"}
+
+// notInPatterns finds what Claude does not take in a pattern: looking around, a
+// reference back to a group, and the edge of a word.
+var notInPatterns = regexp.MustCompile(`\(\?[=!<]|\\[1-9bBk]`)
 
 func isNested(value *Value) bool { return value.IsObject() || value.IsList() }
 
