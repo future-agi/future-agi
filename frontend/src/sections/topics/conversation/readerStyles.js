@@ -586,6 +586,22 @@ const words = {
   },
   "& .turn:hover .quiet, & .turn:focus-within .quiet": { opacity: 1 },
   "& .turn > .no": { lineHeight: "18px" },
+  // One column has no margin beside the number: the time stands under it, or
+  // after it where nothing the user said follows.
+  "&:not([data-wide]) .say > .no .quiet": {
+    // Below the number, moved in where that is narrower than a time.
+    left: "max(-12px, calc(100% - 31px))",
+    right: "auto",
+    top: 26,
+    mr: 0,
+    lineHeight: "14px",
+  },
+  "&:not([data-wide]) .turn > .no .quiet": {
+    left: "100%",
+    right: "auto",
+    ml: 0.75,
+    mr: 0,
+  },
   "& .allrow": {
     position: "relative",
     zIndex: 1,
