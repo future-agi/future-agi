@@ -398,12 +398,23 @@ func inlineFile(part map[string]json.RawMessage) (media string, pdf, text int) {
 	if end < 0 || !fileTail.Match(data[end:]) {
 		return fileMediaType(file), 0, 0
 	}
-	if media = fileMediaType(file); len(file) > longFile {
-		media = fileMediaType(slices.Concat(file[:head[1]], data[end:])) // without the data
-	}
-	isText := strings.HasPrefix(media, "text/") || strings.HasPrefix(media, "application/json") || strings.HasPrefix(media, "application/xml")
 	inURL := head[2] >= 0
+	rawPrefix := 0
+	if !inURL {
+		rawPrefix = escapedDataURLPrefixEnd(data[:min(end, 256)])
+	}
+	meta := file
+	if len(file) > longFile {
+		meta = slices.Concat(file[:head[1]], data[:rawPrefix], data[end:]) // without the data
+	}
+	f := parseFileLabels(meta)
+	media = f.mediaType()
+	isText := strings.HasPrefix(media, "text/") || strings.HasPrefix(media, "application/json") || strings.HasPrefix(media, "application/xml")
 	inBase64 := inURL && bytes.HasSuffix(bytes.ToLower(file[head[2]:head[3]]), []byte(";base64"))
+	if f.Format == "" && isUntypedBase64DataURL(f.FileData) {
+		decoded := (end - rawPrefix + 3) / 4 * 3
+		return media, decoded, decoded
+	}
 	switch {
 	case (media == "" || media == "application/pdf" || media == untyped) && (inBase64 || !inURL) && bytes.HasPrefix(data, []byte("JVBERi")): // "%PDF-"
 		return media, (end + 3) / 4 * 3, 0
@@ -425,12 +436,43 @@ const untyped = "text/plain;untyped"
 // fileMediaType is the media type of a file: audio or video when its data URL, its
 // link or a label names one, else the first of them. The data URL is first,
 // because that is what a provider is sent.
-func fileMediaType(file json.RawMessage) string {
+func parseFileLabels(file json.RawMessage) fileLabels {
 	var f fileLabels
 	if len(file) > longFile || json.Unmarshal(file, &f) != nil {
-		return ""
+		return fileLabels{}
 	}
-	return f.mediaType()
+	return f
+}
+
+func fileMediaType(file json.RawMessage) string {
+	return parseFileLabels(file).mediaType()
+}
+
+func escapedDataURLPrefixEnd(prefix []byte) int {
+	for i := 0; i < len(prefix); i++ {
+		if prefix[i] != '\\' {
+			continue
+		}
+		if i+6 <= len(prefix) && prefix[i+1] == 'u' &&
+			prefix[i+2] == '0' && prefix[i+3] == '0' && prefix[i+4] == '2' &&
+			(prefix[i+5] == 'c' || prefix[i+5] == 'C') {
+			return i + 6
+		}
+		i++ // skip escaped character (including \\)
+	}
+	return 0
+}
+
+func isUntypedBase64DataURL(link string) bool {
+	if !isDataURL(link) {
+		return false
+	}
+	meta, _, ok := strings.Cut(link[len("data:"):], ",")
+	if !ok {
+		return false
+	}
+	mime, _, _ := strings.Cut(meta, ";")
+	return mime == "" && strings.HasSuffix(strings.ToLower(meta), ";base64")
 }
 
 // fileLabels is the fields of a file that can name its media type.
