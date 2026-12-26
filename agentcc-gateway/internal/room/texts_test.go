@@ -1,0 +1,349 @@
+package room
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+const mib = 1 << 20
+
+func emptyTexts(t *testing.T, r *Texts) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.used != 0 || len(r.held) != 0 || len(r.line) != 0 || len(r.picked) != 0 {
+		t.Errorf("after all texts: used %d, held %v, %d wait, %d picked", r.used, r.held, len(r.line), len(r.picked))
+	}
+}
+
+// load is what answers do: they arrive over a line that all share, wait for a CPU with
+// the whole text, and leave the room for texts when they have it.
+type load struct {
+	callers    []string
+	size, most int64
+	known      bool // the size is known before the text arrives
+	cpus       int
+}
+
+// run returns when each answer was done.
+func (l load) run(t *testing.T, r *Texts) (last time.Duration, slowest map[string]time.Duration) {
+	t.Helper()
+	const line, work = 200 * mib, 15 * mib // a second
+	start := time.Now()
+	wire, cpus := make(chan struct{}, 1), make(chan struct{}, l.cpus)
+	type end struct {
+		caller string
+		at     time.Duration
+	}
+	ends := make(chan end)
+	for _, caller := range l.callers {
+		go func() {
+			var text *Text
+			most := l.most
+			if l.known {
+				most = l.size
+			}
+			if r != nil {
+				text = r.Text(caller, most)
+				defer text.Close()
+			}
+			take := func(n int64) {
+				if text == nil {
+					return
+				}
+				if _, err := text.Take(t.Context(), n); err != nil {
+					t.Error(err)
+				}
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				if r.used > r.limit && r.used != text.held {
+					t.Errorf("the texts hold %d of %d MiB", r.used/mib, r.limit/mib)
+				}
+			}
+			if l.known {
+				take(l.size)
+			}
+			for got := int64(0); got < l.size; got += mib {
+				if !l.known {
+					take(mib)
+				}
+				wire <- struct{}{}
+				time.Sleep(time.Second * mib / line)
+				<-wire
+			}
+			if text != nil {
+				text.Arrived(l.size)
+			}
+			cpus <- struct{}{}
+			if text != nil {
+				text.Close()
+			}
+			time.Sleep(time.Duration(l.size) * time.Second / work)
+			<-cpus
+			ends <- end{caller, time.Since(start)}
+		}()
+	}
+	slowest = make(map[string]time.Duration)
+	for range l.callers {
+		e := <-ends
+		last, slowest[e.caller] = max(last, e.at), max(slowest[e.caller], e.at)
+	}
+	return last, slowest
+}
+
+func callers(n int, name string) (all []string) {
+	for range n {
+		all = append(all, name)
+	}
+	return all
+}
+
+// The room must not slow down what the CPU limits.
+func TestTheCPUAlwaysHasATextToWorkOn(t *testing.T) {
+	for _, limit := range []int64{30 * mib, 170 * mib} {
+		for _, size := range []int64{2 * mib, 6 * mib, 9 * mib} {
+			for _, known := range []bool{false, true} {
+				cpus := 1
+				if limit > 30*mib {
+					cpus = 2
+				}
+				t.Run(fmt.Sprintf("room %d, %d MiB, known %t", limit/mib, size/mib, known), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						l := load{callers: callers(200, "a"), size: size, most: 10 * mib, known: known, cpus: cpus}
+						free, _ := l.run(t, nil)
+						r := NewTexts(limit, 10*mib)
+						with, _ := l.run(t, r)
+						t.Logf("without a room %v, with it %v", free, with)
+						if with > free*105/100 {
+							t.Errorf("the room makes 200 answers %v long, without it %v", with, free)
+						}
+						emptyTexts(t, r)
+					})
+				})
+			}
+		}
+	}
+}
+
+func TestOneCallerDoesNotKeepAnotherWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewTexts(30*mib, 10*mib)
+		// The answers of one caller stop in the middle, as many as get room.
+		ctx, cancel := context.WithCancel(t.Context())
+		for range 40 {
+			go func() {
+				s := r.Text("slow", 10*mib)
+				defer s.Close()
+				for range 3 {
+					if _, err := s.Take(ctx, mib); err != nil {
+						return
+					}
+				}
+				<-ctx.Done()
+			}()
+		}
+		synctest.Wait()
+		for i := range 20 {
+			other := r.Text("other", 10*mib)
+			for range 10 {
+				if waited, err := other.Take(t.Context(), mib); err != nil || waited {
+					t.Fatalf("answer %d of the other caller: waited %t, %v", i, waited, err)
+				}
+			}
+			other.Close()
+		}
+		cancel()
+		synctest.Wait()
+		emptyTexts(t, r)
+	})
+}
+
+// 200 large answers of one caller hold the room and want more of it. The small ones of
+// another caller, some at once, do not wait for them.
+func TestSmallTextsOfAnotherCallerDoNotWaitForManyLargeOnes(t *testing.T) {
+	for _, limit := range []int64{30 * mib, 170 * mib} {
+		for _, size := range []int64{200 << 10, mib} {
+			for _, atOnce := range []int{1, 5, 20} {
+				t.Run(fmt.Sprintf("room %d, %d KiB, %d at once", limit/mib, size>>10, atOnce), func(t *testing.T) {
+					t.Parallel()
+					synctest.Test(t, func(t *testing.T) {
+						r := NewTexts(limit, 10*mib)
+						ended := make(chan struct{})
+						go func() {
+							load{callers: callers(200, "a"), size: 9 * mib, most: 10 * mib, cpus: 1}.run(t, r)
+							close(ended)
+						}()
+						time.Sleep(5 * time.Second)
+						var mu sync.Mutex
+						var longest time.Duration
+						n := 0
+						for running := true; running; {
+							for range atOnce {
+								go func() {
+									start := time.Now()
+									s := r.Text("b", 10*mib)
+									defer s.Close()
+									if _, err := s.Take(t.Context(), size); err != nil {
+										t.Error(err)
+									}
+									mu.Lock()
+									longest, n = max(longest, time.Since(start)), n+1
+									mu.Unlock()
+									time.Sleep(20 * time.Millisecond)
+								}()
+							}
+							select {
+							case <-ended:
+								running = false
+							case <-time.After(time.Second):
+							}
+						}
+						synctest.Wait()
+						time.Sleep(time.Minute)
+						t.Logf("%d small ones, the longest wait is %v", n, longest)
+						if longest > 500*time.Millisecond {
+							t.Errorf("a small answer of another caller waited %v", longest)
+						}
+						emptyTexts(t, r)
+					})
+				})
+			}
+		}
+	}
+}
+
+// steady lets n calls of each caller take a small text again and again, until stop.
+func steady(t *testing.T, r *Texts, n int, size int64, callers ...string) (stop func()) {
+	ended := make(chan struct{})
+	for i := range n * len(callers) {
+		go func() {
+			time.Sleep(time.Duration(i) * time.Millisecond) // so that they overlap
+			for {
+				select {
+				case <-ended:
+					return
+				default:
+				}
+				s := r.Text(callers[i%len(callers)], 10*mib)
+				if _, err := s.Take(t.Context(), size); err != nil {
+					t.Error(err)
+				}
+				time.Sleep(20 * time.Millisecond)
+				s.Close()
+			}
+		}()
+	}
+	time.Sleep(time.Second)
+	return func() { close(ended); time.Sleep(time.Minute) }
+}
+
+// Small texts that come all the time do not keep a large one waiting for ever, also
+// not one that needs the whole room and more.
+func TestSmallTextsDoNotStarveALargeOne(t *testing.T) {
+	for _, size := range []int64{9 * mib, 25 * mib, 50 * mib} {
+		for _, known := range []bool{false, true} {
+			for _, small := range [][]string{{"other"}, {"own"}, {"other", "own", "third"}} {
+				t.Run(fmt.Sprintf("%d MiB, known %t, beside %v", size/mib, known, small), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						r := NewTexts(30*mib, 10*mib)
+						stop := steady(t, r, 60, 200<<10, small...)
+						ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+						defer cancel()
+						start := time.Now()
+						large, step := r.Text("own", max(size, 10*mib)), int64(mib)
+						if known {
+							large, step = r.Text("own", size), size
+						}
+						for got := int64(0); got < size; got += step {
+							if _, err := large.Take(ctx, step); err != nil {
+								t.Errorf("after %d MiB: %v", got/mib, err)
+								break
+							}
+						}
+						t.Logf("the large one has its room after %v", time.Since(start))
+						large.Close()
+						stop()
+						emptyTexts(t, r)
+					})
+				})
+			}
+		}
+	}
+}
+
+// Whatever the texts are, all of them arrive, and they never hold more than the room
+// and what one can need more than usual. A deadlock ends the test.
+func TestEveryTextArrives(t *testing.T) {
+	for seed := range uint64(400) {
+		synctest.Test(t, func(t *testing.T) {
+			rnd := rand.New(rand.NewPCG(seed, 1))
+			pick := func(of ...int64) int64 { return of[rnd.IntN(len(of))] }
+			r := NewTexts(pick(30, 40, 170)*mib, 10*mib)
+			names, largest := int(pick(1, 2, 3, 10)), pick(10, 10, 50)*mib
+			var all sync.WaitGroup
+			for range pick(5, 40, 200) {
+				caller, size := fmt.Sprint(rnd.IntN(names)), min(pick(100<<10, mib, 3*mib, 9*mib, 50*mib), largest)
+				known, leaves := rnd.IntN(3) == 0, rnd.IntN(5) == 0
+				begin, piece, work := time.Duration(rnd.IntN(1000)), time.Duration(rnd.IntN(20)), time.Duration(rnd.IntN(300))
+				step := pick(64<<10, mib, 4*mib)
+				all.Go(func() {
+					time.Sleep(begin * time.Millisecond)
+					most := largest
+					if known {
+						most, step = size, size
+					}
+					s := r.Text(caller, most)
+					defer s.Close()
+					ctx := t.Context()
+					if leaves {
+						c, cancel := context.WithTimeout(ctx, work*time.Millisecond)
+						defer cancel()
+						ctx = c
+					}
+					for got := int64(0); got < size; got += step {
+						if _, err := s.Take(ctx, step); err != nil {
+							if !leaves {
+								t.Error(err)
+							}
+							return
+						}
+						r.mu.Lock()
+						if r.used > r.limit+largest-10*mib {
+							t.Errorf("seed %d: the texts hold %d of %d MiB", seed, r.used/mib, r.limit/mib)
+						}
+						r.mu.Unlock()
+						time.Sleep(piece * time.Millisecond)
+					}
+					s.Arrived(size)
+					time.Sleep(work * time.Millisecond)
+				})
+			}
+			all.Wait()
+			emptyTexts(t, r)
+		})
+	}
+}
+
+func TestAWaitForATextEndsWithItsContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewTexts(30*mib, 10*mib)
+		full := r.Text("a", 30*mib)
+		if waited, err := full.Take(t.Context(), 30*mib); waited || err != nil {
+			t.Fatal(waited, err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		late := r.Text("b", 10*mib)
+		if waited, err := late.Take(ctx, mib); !waited || err != context.DeadlineExceeded {
+			t.Errorf("waited %t, %v", waited, err)
+		}
+		late.Close()
+		full.Close()
+		emptyTexts(t, r)
+	})
+}
