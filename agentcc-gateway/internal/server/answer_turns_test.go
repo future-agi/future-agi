@@ -11,24 +11,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
 
-// answerRoute is a route whose large answers are worked on in turn.
-type answerRoute struct{ name, path, body string }
+// answerRoute is a route whose large answers are worked on in turn, in so many steps:
+// count the entries, decode, read what the checks need, encode, and on some routes more.
+type answerRoute struct {
+	name, path, body string
+	steps            int
+}
 
 // answerRoutes are the routes for streamingServer: native, and translated.
 var answerRoutes = []answerRoute{
-	{"chat", "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`},
-	{"chat over Anthropic", "/v1/chat/completions", `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`},
-	{"chat over Google", "/v1/chat/completions", `{"model":"gemini-3.7-flash","messages":[{"role":"user","content":"hi"}]}`},
-	{"responses", "/v1/responses", `{"model":"gpt-4o","input":"hi"}`},
-	{"messages", "/v1/messages", `{"model":"claude-sonnet-5-5","max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`},
-	{"messages, translated", "/v1/messages", `{"model":"gpt-4o","max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`},
-	{"google", "/v1beta/models/gemini-3.7-flash:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`},
-	{"google, translated", "/v1beta/models/gpt-4o:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`},
+	{"chat", "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`, 4},
+	{"chat over Anthropic", "/v1/chat/completions", `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`, 4},
+	{"chat over Google", "/v1/chat/completions", `{"model":"gemini-3.7-flash","messages":[{"role":"user","content":"hi"}]}`, 4},
+	{"responses", "/v1/responses", `{"model":"gpt-4o","input":"hi"}`, 5},
+	{"messages", "/v1/messages", `{"model":"claude-sonnet-5-5","max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`, 4},
+	{"messages, translated", "/v1/messages", `{"model":"gpt-4o","max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`, 4},
+	{"google", "/v1beta/models/gemini-3.7-flash:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, 4},
+	{"google, translated", "/v1beta/models/gpt-4o:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, 4},
 }
 
 func (r answerRoute) request(ctx context.Context) *http.Request {
@@ -98,6 +103,11 @@ func answered(t *testing.T, reply http.Handler) (url string, sent chan struct{})
 	return upstream.URL, sent
 }
 
+// countTurns returns ctx for a request that never waits, and counts its turns in n.
+func countTurns(ctx context.Context, n *atomic.Int32) context.Context {
+	return answer.WithTurns(ctx, func(int) func() { n.Add(1); return func() {} })
+}
+
 func waitFor(t *testing.T, what string, done <-chan struct{}) {
 	t.Helper()
 	select {
@@ -150,11 +160,53 @@ func TestLargeAnswersWaitForTheirTurnOnEveryRoute(t *testing.T) {
 			})
 		}
 	}
-	for path, answer := range otherAnswers { // with a line that is off for bodies
+	for path, reply := range otherAnswers { // with a line that is off for bodies
 		t.Run(path, func(t *testing.T) {
-			url, sent := answered(t, answer)
+			url, sent := answered(t, reply)
 			srv := keepPlaces(newHeldBodyServer(t, url, func(cfg *config.Config) { cfg.Server.MaxWaitingBodies = 0 }))
 			checkTurns(t, srv, otherRequest(path), sent, true)
+		})
+	}
+}
+
+// Every step takes a turn of its own: without one of them the number is lower.
+func TestTheStepsOfALargeAnswer(t *testing.T) {
+	check := func(t *testing.T, srv *Server, request func(ctx context.Context) *http.Request, large bool, want int) {
+		t.Helper()
+		var n atomic.Int32
+		rr := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rr, request(countTurns(t.Context(), &n)))
+		if !large {
+			want = 0
+		}
+		if rr.Code != http.StatusOK || int(n.Load()) != want {
+			t.Errorf("large %v: %d turns, want %d; answer %d %.200s", large, n.Load(), want, rr.Code, rr.Body)
+		}
+	}
+	for reply, large := range map[string]bool{largeAnswer: true, "short": false} {
+		url, _ := answered(t, &dialectUpstream{reply: reply})
+		srv := streamingServer(t, url)
+		for _, route := range answerRoutes {
+			t.Run(route.name, func(t *testing.T) { check(t, srv, route.request, large, route.steps) })
+		}
+		t.Run("messages with a fallback", func(t *testing.T) {
+			host := startMessagesHost(t, func(model string, _ int, stream bool) (int, string) {
+				return http.StatusOK, strings.Replace(chainAnswer(model, stream), `"ok"`, `"`+reply+`"`, 1)
+			})
+			srv := chainGateway(t, host, host, r7StartUpstream(t, nil), `"model_fallbacks":{"org-model":["org-model-2"]}`)
+			check(t, srv, func(ctx context.Context) *http.Request {
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader(fmt.Sprintf(claudeCodeBody, "org-model", false)))
+				req.Header.Set("x-api-key", r7CustA)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("anthropic-version", "2023-06-01")
+				return req
+			}, large, 6)
+		})
+	}
+	for path, want := range map[string]int{"/v1/completions": 4, "/v1/embeddings": 3} {
+		t.Run(path, func(t *testing.T) {
+			url, _ := answered(t, otherAnswers[path])
+			check(t, newHeldBodyServer(t, url, nil), func(ctx context.Context) *http.Request { return otherRequest(path).WithContext(ctx) }, true, want)
 		})
 	}
 }
@@ -208,9 +260,9 @@ func TestNoPlaceIsHeldWhileTheGatewayWaits(t *testing.T) {
 			}
 		})
 	}
-	for path, answer := range otherAnswers {
+	for path, reply := range otherAnswers {
 		t.Run(path, func(t *testing.T) {
-			url, _ := answered(t, answer)
+			url, _ := answered(t, reply)
 			srv := keepPlaces(newHeldBodyServer(t, url, nil))
 			client := &placeProbe{ResponseRecorder: httptest.NewRecorder(), probe: func() { takeEveryPlace(t, srv)() }}
 			srv.httpServer.Handler.ServeHTTP(client, otherRequest(path))
@@ -228,17 +280,21 @@ func TestAnAnswerIsCountedWhenItsCallerLeavesTheLine(t *testing.T) {
 	for _, route := range answerRoutes {
 		t.Run(route.name, func(t *testing.T) {
 			capture := &capturePlugin{}
-			url, sent := answered(t, &dialectUpstream{reply: largeAnswer})
+			url, _ := answered(t, &dialectUpstream{reply: largeAnswer})
 			srv := keepPlaces(streamingServer(t, url, capture))
 			leave := takeEveryPlace(t, srv)
-			ctx, cancel := context.WithCancel(t.Context())
+			asked := make(chan struct{}, 16)
+			turn := srv.bodyLine.AnswerTurns(t.Context())
+			ctx, cancel := context.WithCancel(answer.WithTurns(t.Context(), func(size int) func() {
+				asked <- struct{}{}
+				return turn(size)
+			}))
 			ended := make(chan struct{})
 			go func() {
 				defer close(ended)
 				srv.httpServer.Handler.ServeHTTP(httptest.NewRecorder(), route.request(ctx))
 			}()
-			waitFor(t, "the answer of the provider", sent)
-			time.Sleep(300 * time.Millisecond) // the gateway has read it
+			waitFor(t, "the answer that asks for its turn", asked)
 			cancel()
 			select {
 			case <-ended:

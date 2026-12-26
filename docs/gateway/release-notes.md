@@ -1432,7 +1432,8 @@ wait, and some get this 503.
 
 - The gateway decodes large answers one after another, as many at once as it has
   CPUs. They share the turns with the large request bodies, and organizations take
-  turns. An answer never gets an error because it waits.
+  turns. The gateway refuses no answer because others wait. The wait counts toward the
+  time limit of the call, as the work on the answer does.
 - Streamed answers do not wait. `server.max_waiting_bodies` does not change this.
 
 Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
@@ -1241,7 +1242,7 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 			ID     string `json:"id"`
 			Status string `json:"status"`
 		}
-		if json.Unmarshal(body, &updated) != nil || updated.ID != responseID {
+		if answer.Unmarshal(r.Context(), body, &updated) != nil || updated.ID != responseID {
 			models.WriteError(w, models.ErrUpstreamProvider(http.StatusBadGateway, "Invalid background response from provider"))
 			return
 		}
@@ -1283,7 +1284,9 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 	// redacted (or refreshed from the origin) never returns a credential.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(redactResponsesBody(stored.Body))
+	body := stored.Body
+	answerInTurn(r.Context(), body, func() { body = redactResponsesBody(body) })
+	w.Write(body)
 }
 
 // checkRefreshedAnswer runs the output checks on body, a background

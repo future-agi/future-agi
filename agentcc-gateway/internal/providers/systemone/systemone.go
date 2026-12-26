@@ -222,7 +222,9 @@ func (p *Provider) SystemOne(ctx context.Context, req *models.DecisionRequest) (
 	if len(data) > models.MaxDecisionResponseBytes {
 		return nil, models.DecisionInvalidResponse(vendor)
 	}
-	parsed, ok := models.ParseDecisionResponse(data)
+	var parsed *models.DecisionResponse
+	var ok bool
+	answer.InTurn(ctx, len(data), func() { parsed, ok = models.ParseDecisionResponse(data) })
 	if !ok {
 		return nil, models.DecisionInvalidResponse(vendor)
 	}

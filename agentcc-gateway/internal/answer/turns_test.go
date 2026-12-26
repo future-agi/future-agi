@@ -3,9 +3,12 @@ package answer
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // turnLog is the turns that a request took, with their sizes, and whether it has one now.
@@ -80,5 +83,25 @@ func TestTheWorkRunsAlways(t *testing.T) {
 	}
 	if body, err := Encode(ctx, json.RawMessage("{")); err == nil || len(body) != 0 || log.open != 0 {
 		t.Errorf("Encode = %q, %v, %d open, want an error and no text", body, err, log.open)
+	}
+}
+
+func TestAFailedReadTakesNoTurn(t *testing.T) {
+	var log turnLog
+	broken := errors.New("reset")
+	text := strings.Repeat("x", 1<<20)
+	if _, err := Read(log.with(t.Context()), io.MultiReader(strings.NewReader(text), iotest.ErrReader(broken)), 2<<20); !errors.Is(err, broken) || len(log.sizes) != 0 {
+		t.Errorf("%v, turns %v", err, log.sizes)
+	}
+	if got, err := Read(log.with(t.Context()), strings.NewReader(text), 2<<20); err != nil || len(got) != len(text) || len(log.sizes) != 1 {
+		t.Errorf("%d bytes, %v, turns %v", len(got), err, log.sizes)
+	}
+}
+
+func TestARequestKeepsItsTurns(t *testing.T) {
+	var first, second turnLog
+	InTurn(second.with(first.with(t.Context())), 1<<20, func() {})
+	if len(first.sizes) != 1 || len(second.sizes) != 0 {
+		t.Errorf("turns %v and %v, want them where the request began", first.sizes, second.sizes)
 	}
 }

@@ -19,8 +19,12 @@ type turns struct {
 }
 
 // WithTurns returns ctx for a request whose large answers are worked on in turn.
-// take waits for a turn for a text of size bytes, and leave ends it.
+// take waits for a turn for a text of size bytes, and leave ends it. A request that has
+// turns keeps them.
 func WithTurns(ctx context.Context, take func(size int) (leave func())) context.Context {
+	if _, ok := ctx.Value(turnsKey{}).(*turns); ok {
+		return ctx
+	}
 	return context.WithValue(ctx, turnsKey{}, &turns{take: take})
 }
 
