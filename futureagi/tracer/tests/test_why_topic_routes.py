@@ -326,6 +326,44 @@ def test_a_number_opens_its_strongest_saved_answer_not_its_newest():
     assert ref["explanation_id"] == str(timing.pk)
 
 
+def test_a_group_comparison_never_matches_a_topic_query():
+    """A group comparison of a topic's number reads two groups over the same
+    days: it times no move, so it never answers the topic's lookup."""
+    from tracer.services.why import explain, lookup
+
+    now = timezone.now()
+    topic_id = str(uuid4())
+    request = {
+        "metric": {"type": "topic_measure", "id": "resolution_rate"},
+        "window": {
+            "start": (now - timedelta(days=7)).isoformat(),
+            "end": now.isoformat(),
+        },
+        "scope": {"topic_id": topic_id},
+    }
+    result = {"family": explain.NOISE, "verdict": {"kind": explain.NOISE}}
+    plain = WhyExplanation(id=uuid4(), status=COMPLETED, request=request, result=result)
+    compared = WhyExplanation(
+        id=uuid4(),
+        status=COMPLETED,
+        request={
+            **request,
+            "compare": {"mode": "groups"},
+            "split": {"key": "attr:plan", "a": "free", "b": "pro"},
+        },
+        result=result,
+    )
+    query = {
+        "key": "t",
+        "metric": {"type": "topic_measure", "id": "resolution_rate"},
+        "start": now - timedelta(days=7),
+        "end": now,
+        "new_topic": False,
+    }
+    assert lookup._matches(plain, query, {topic_id}) is True
+    assert lookup._matches(compared, query, {topic_id}) is False
+
+
 @pytest.mark.parametrize(
     "route,options",
     [

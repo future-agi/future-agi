@@ -123,6 +123,124 @@ def test_a_saved_only_miss_reads_no_series_and_never_hides_the_timed_answer(
     assert kept.trips == trips + 1
 
 
+TOPIC_MEASURE = {"type": "topic_measure", "id": "resolution_rate"}
+
+
+@pytest.fixture
+def topic(monkeypatch):
+    """One live topic of the project, with no lens."""
+    topic_id = str(uuid4())
+    monkeypatch.setattr(
+        lookup,
+        "_topics",
+        lambda _project, ids: {
+            i: SimpleNamespace(pk=topic_id, lens=None) for i in ids if i == topic_id
+        },
+    )
+    return topic_id
+
+
+def _topic_run(topic_id, window, result, **asked):
+    return WhyExplanation(
+        id=uuid4(),
+        status=COMPLETED,
+        request={
+            "metric": {**TOPIC_MEASURE, "topic_id": topic_id},
+            "window": {k: v.isoformat() for k, v in window.items()},
+            "scope": {"topic_id": topic_id},
+            **asked,
+        },
+        result=result,
+    )
+
+
+def _groups_run(topic_id, window, result):
+    return _topic_run(
+        topic_id,
+        window,
+        result,
+        compare={"mode": "groups"},
+        split={"key": "attr:plan", "a": "free", "b": "pro"},
+    )
+
+
+def _topic_query(key, topic_id, window, **extra):
+    return {
+        "key": key,
+        "metric": TOPIC_MEASURE,
+        "topic_id": topic_id,
+        **window,
+        **extra,
+    }
+
+
+def test_a_group_comparison_does_not_answer_a_topic_lookup(
+    monkeypatch, timed, topic, window
+):
+    no_gap = _groups_run(
+        topic,
+        window,
+        {
+            "family": explain.NOISE,
+            "verdict": {"kind": explain.NOISE, "headline": "No real gap"},
+        },
+    )
+    monkeypatch.setattr(lookup, "_saved", lambda *_: [no_gap])
+    query = _topic_query("t", topic, window)
+    ref = lookup.lookup(SimpleNamespace(pk=uuid4()), [query])["t"]
+    assert ref["explanation_id"] != str(no_gap.pk)
+    assert ref["cause"] != lookup.NOISE_WORD
+    # The topic's move is answered by its timing instead.
+    assert ref["fits"] == 1 and ref["confidence"] == explain.TIMING_ONLY
+    assert timed == ["t"]
+
+
+def test_a_likely_group_comparison_does_not_outrank_a_timed_explanation(
+    monkeypatch, timed, topic, window
+):
+    gap = _groups_run(
+        topic,
+        window,
+        {
+            "confidence": explain.LIKELY,
+            "verdict": {
+                "kind": explain.CAUSE,
+                "headline": "free on Prompt v2 · 3 of 5 points",
+            },
+            "change": {"onset": {"t": window["start"].isoformat()}},
+        },
+    )
+    timing = _topic_run(
+        topic,
+        window,
+        {"confidence": explain.TIMING_ONLY, "verdict": {"kind": explain.CAUSE}},
+    )
+    # Newest first, as the saved explanations are read.
+    monkeypatch.setattr(lookup, "_saved", lambda *_: [gap, timing])
+    query = _topic_query("t", topic, window)
+    ref = lookup.lookup(SimpleNamespace(pk=uuid4()), [query])["t"]
+    assert ref["explanation_id"] == str(timing.pk)
+    assert timed == []
+
+
+def test_a_saved_only_topic_lookup_skips_a_group_comparison(
+    monkeypatch, timed, topic, window
+):
+    gap = _groups_run(
+        topic,
+        window,
+        {
+            "confidence": explain.LIKELY,
+            "verdict": {"kind": explain.CAUSE, "headline": "free on Prompt v2"},
+        },
+    )
+    monkeypatch.setattr(lookup, "_saved", lambda *_: [gap])
+    query = _topic_query("t", topic, window, saved_only=True)
+    ref = lookup.lookup(SimpleNamespace(pk=uuid4()), [query])["t"]
+    assert ref["clickable"] is False and ref["explanation_id"] is None
+    assert timed == []
+
+
 def test_why_refs_looks_up_moved_rows_in_full_then_held_rows_saved_only(
     monkeypatch, now
 ):
