@@ -208,8 +208,10 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   not have (`\p{Script=Greek}` is written `\p{Greek}`), a group name with another sign
   than letters, digits and `_`, a `\x` without two hex digits, and repetitions inside
   one another that are more than 1000 together.
-- 46 scripts have a Unicode name that the gateway's Go refuses, such as
-  `\p{Old_Persian}`. They are named, too. Write their characters as a range.
+- 46 scripts have a Unicode name that the gateway's Go refuses: `\p{SignWriting}` and
+  those with "_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
+  ([all 46](../../agentcc-gateway/internal/guardrails/expression/testdata/go_patterns.json),
+  under `refused_classes`). They are named, too. Write their characters as a range.
 - In a policy on a key one such pattern stops the whole check, and calls with the key are
   refused while the policy is enforced and the check blocks, unless guardrails fail
   open. The note says so, and a new pattern of this kind is refused there.
