@@ -287,10 +287,11 @@ class TestOverview:
         assert rows["stars"]["change"] == {"delta": 1.0, "clear": False, "better": None}
 
     def test_answers_about_one_trace_are_one_piece_of_evidence(
-        self, auth_client, project, thumbs_label, star_label
+        self, auth_client, project, thumbs_label, star_label, make_reviewer
     ):
         """100 answers are 60 % up after 40 % were: clear on 100 traces, and
         not on 50 where two people each say the same."""
+        people = [make_reviewer("Asha"), make_reviewer("Ben")]
 
         def scored(label, value_of, traces, at):
             for index in range(100):
@@ -300,6 +301,7 @@ class TestOverview:
                     project=project,
                     trace_id=uuid.uuid5(uuid.NAMESPACE_OID, f"{at}{index % traces}"),
                     created_at=at,
+                    annotator=people[index // traces],
                 )
 
         def up_to(limit):
@@ -537,14 +539,24 @@ class TestOverview:
             created_at=DAY,
             score_source=ScoreSource.END_USER.value,
         )
+        # A third answer gives this one a majority.
+        mei = make_reviewer("Mei")
+        _score(
+            thumbs_label,
+            {"value": "up"},
+            project=project,
+            trace_id=both(thumbs_label, {"value": "down"}, {"value": "up"}),
+            created_at=DAY,
+            annotator=mei,
+        )
         rows = {
-            row["label"]["id"]: row["differ"]
+            row["label"]["id"]: (row["differ"], row["tied"])
             for row in _result(_overview(auth_client, project))["scores"]
         }
-        assert rows == {str(thumbs_label.id): 1, str(category_label.id): 1}
+        assert rows == {str(thumbs_label.id): (2, 1), str(category_label.id): (1, 1)}
         for label in (thumbs_label, category_label):
             found = _one(auth_client, project, label)["details"]["reviewers"]
-            assert found["differ"] == rows[str(label.id)]
+            assert (found["differ"], found["tied"]) == rows[str(label.id)]
 
     def test_many_categories_end_in_one_bar(
         self, auth_client, project, organization, workspace
@@ -1131,13 +1143,21 @@ class TestReviewers:
             str(newer),
             str(older),
         ]
-        assert found["differences"][0]["answers"] == [
+        answers = found["differences"][0]["answers"]
+        assert {answer.pop("id") for answer in answers} == {
+            str(pk)
+            for pk in Score.all_objects.filter(trace_id=newer).values_list(
+                "pk", flat=True
+            )
+        }
+        assert answers == [
             {
                 "score_source": "human",
                 "annotator_id": str(people[0].id),
                 "name": "Asha",
                 "value": None,
                 "values": ["down"],
+                "comment": None,
             },
             {
                 "score_source": "human",
@@ -1145,8 +1165,93 @@ class TestReviewers:
                 "name": "Ben",
                 "value": None,
                 "values": ["up"],
+                "comment": None,
             },
         ]
+
+    def test_a_third_answer_gives_a_difference_a_majority(
+        self, auth_client, project, thumbs_label, star_label, make_reviewer
+    ):
+        people = [make_reviewer(name) for name in ("Asha", "Ben", "Mei")]
+        up, down = {"value": "up"}, {"value": "down"}
+        later = DAY + timedelta(hours=5)
+        most = self._both(thumbs_label, project, people, (up, down, down), at=later)
+        tied = self._both(thumbs_label, project, people[:2], (up, down))
+        found = _one(auth_client, project, thumbs_label)["details"]["reviewers"]
+        assert (found["differ"], found["tied"]) == (2, 1)
+        # What another answer would settle comes first, also when it is older.
+        assert [
+            (entry["item"]["trace_id"], entry["majority"])
+            for entry in found["differences"]
+        ] == [
+            (str(tied), None),
+            (str(most), {"value": None, "values": ["down"], "n": 2}),
+        ]
+        stars = [{"rating": rating} for rating in (1, 5, 5)]
+        self._both(star_label, project, people, stars)
+        self._both(star_label, project, people, [{"rating": n} for n in (3, 4, 5)])
+        found = _one(auth_client, project, star_label)["details"]["reviewers"]
+        # Three who all differ have no majority, however near they are.
+        assert [entry["majority"] for entry in found["differences"]] == [
+            None,
+            {"value": 5.0, "values": [], "n": 2},
+        ]
+
+    def test_why_they_differ_comes_with_the_answers(
+        self, auth_client, project, thumbs_label, make_reviewer
+    ):
+        people = [make_reviewer("Asha"), make_reviewer("Ben")]
+        trace_id = self._both(
+            thumbs_label, project, people, ({"value": "up"}, {"value": "down"})
+        )
+        Score.all_objects.filter(trace_id=trace_id, annotator=people[1]).update(
+            notes=" It never says when. "
+        )
+        Score.all_objects.filter(trace_id=trace_id, annotator=people[0]).update(
+            notes="  "
+        )
+        _score(
+            thumbs_label,
+            {"value": "up"},
+            project=project,
+            trace_id=trace_id,
+            created_at=DAY,
+            score_source=ScoreSource.END_USER.value,
+        )
+        details = _one(auth_client, project, thumbs_label)["details"]
+        for part in ("reviewers", "end_users"):
+            [entry] = details[part]["differences"]
+            assert [
+                (answer["name"], answer["comment"]) for answer in entry["answers"]
+            ][:2] == [("Asha", None), ("Ben", "It never says when.")]
+
+    def test_what_an_answer_can_be(
+        self, auth_client, project, thumbs_label, numeric_label, organization, workspace
+    ):
+        many = _label(
+            organization,
+            workspace,
+            project,
+            "problems",
+            AnnotationTypeChoices.CATEGORICAL.value,
+            {**_options("Too long", "Rude"), "multi_choice": True},
+        )
+        many.allow_notes = True
+        many.save()
+
+        def form(label):
+            return _one(auth_client, project, label)["details"]["form"]
+
+        assert form(many) == {
+            # Every option, also those nobody has picked.
+            "choices": ["Too long", "Rude"],
+            "multi_choice": True,
+            "step": None,
+            "allow_notes": True,
+        }
+        plain = {"choices": [], "multi_choice": False, "allow_notes": False}
+        assert form(thumbs_label) == {**plain, "step": None}
+        assert form(numeric_label) == {**plain, "step": 1.0}
 
     def test_numbers_differ_by_how_far_they_are_apart(
         self, auth_client, project, star_label, make_reviewer
@@ -1308,7 +1413,8 @@ class TestReviewers:
         assert found["end_users_mean"] == pytest.approx(14 / 3)
         assert [
             (entry["item"]["trace_id"], entry["gap"]) for entry in found["differences"]
-        ] == [(traces[1], 4.0), (traces[0], 1.5)]
+            # Two of three said the same of the second: that one can wait.
+        ] == [(traces[0], 1.5), (traces[1], 4.0)]
 
     def test_a_trace_and_its_span_are_two_things(
         self, auth_client, project, thumbs_label, make_reviewer

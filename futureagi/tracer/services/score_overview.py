@@ -27,6 +27,7 @@ from tracer.services.score_details import (
     headline,
     label_scale,
     last_scored_at,
+    majority_of,
     named_givers,
     parse_value,
     period_before,
@@ -83,7 +84,7 @@ SELECT 'item', NULL::uuid, source_type, NULL::text, count(DISTINCT item),
        NULL::timestamptz
 FROM marked WHERE in_range GROUP BY 3
 UNION ALL
-SELECT 'differ', label_id, NULL::text, jsonb_agg(DISTINCT value)::text, 1,
+SELECT 'differ', label_id, NULL::text, jsonb_agg(value)::text, 1,
        NULL::timestamptz
 FROM (SELECT DISTINCT ON (label_id, source_type, item, annotator_id)
              label_id, source_type, item, value
@@ -203,7 +204,7 @@ def _row(
     givers: list[tuple[str, str | None, int, datetime]],
     latest: str | None,
     before_complete: bool,
-    differ: int,
+    differing: dict[str, int],
 ) -> dict[str, Any]:
     kind = base.kind_of(label.type)
     now = _answers(traces)
@@ -245,7 +246,7 @@ def _row(
         "before": earlier,
         "change": change,
         "people": len({person for source, person, *_ in givers if person}),
-        "differ": differ,
+        **differing,
         "sources": [
             {"score_source": source, "n": count}
             for source, count in sources.most_common()
@@ -336,6 +337,7 @@ def score_overview(
     given: dict[str, list[tuple[str, str | None, int, datetime]]] = defaultdict(list)
     latest: dict[str, str] = {}
     differ: Counter[str] = Counter()
+    tied: Counter[str] = Counter()
     before_complete = True
     for part, label_id, a, b, n, at in rows:
         key = str(label_id) if label_id else ""
@@ -360,9 +362,15 @@ def score_overview(
         elif part == "differ":
             # One choice can be stored in two ways; the page compares answers.
             label = by_id[key]
-            said = {parse_value(label, value) for value in json.loads(b)}
-            said = {tuple(sorted(v)) if isinstance(v, tuple) else v for v in said}
-            differ[key] += len(said - {None}) > 1
+            answers = [parse_value(label, value) for value in json.loads(b)]
+            said = [
+                tuple(sorted(value)) if isinstance(value, tuple) else value
+                for value in answers
+                if value is not None
+            ]
+            if len(set(said)) > 1:
+                differ[key] += 1
+                tied[key] += majority_of(said) is None
         elif part == "item":
             report["items"][ITEM_KINDS[a]] = n
         elif part == "text":
@@ -386,7 +394,7 @@ def score_overview(
                 given[key],
                 latest.get(key),
                 before_complete,
-                differ[key],
+                {"differ": differ[key], "tied": tied[key]},
             )
         )
         for source, person, n, _ in given[key]:

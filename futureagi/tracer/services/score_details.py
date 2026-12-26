@@ -37,6 +37,7 @@ from django.utils import timezone
 
 from accounts.models.user import User
 from model_hub.models.choices import AnnotationTypeChoices, ScoreSource
+from model_hub.models.score import Score
 from tracer.services import score_analytics as base
 from tracer.services.score_stats import (
     mean_change,
@@ -90,6 +91,7 @@ class Answer:
     session_id: str | None
     annotator_id: str | None
     score_source: str
+    score_id: Any = None
 
     @property
     def item(self) -> tuple[str, str | None, str | None]:
@@ -138,7 +140,7 @@ def parse_value(label: Any, value: Any) -> Any:
 
 def _answer(label: Any, row: Sequence[Any]) -> Answer:
     """One read row; its ``value`` is None when it holds no usable answer."""
-    value, at, trace_id, span_id, source_type, session_id, annotator, source = row
+    value, at, trace_id, span_id, source_type, session_id, annotator, source, pk = row
     return Answer(
         value=parse_value(label, value),
         at=at,
@@ -148,6 +150,7 @@ def _answer(label: Any, row: Sequence[Any]) -> Answer:
         session_id=_text(session_id),
         annotator_id=_text(annotator),
         score_source=source,
+        score_id=pk,
     )
 
 
@@ -516,27 +519,58 @@ def _comparable(answer: Answer) -> Any:
     return answer.value
 
 
+def majority_of(values: Iterable[Any]) -> tuple[Any, int] | None:
+    """The answer more than half of ``values`` are, and how many. None where
+    none is: two people who differ, or three who all do."""
+    counts = Counter(values)
+    [(value, n)] = counts.most_common(1)
+    return (value, n) if 2 * n > counts.total() else None
+
+
+def _majority(given: Sequence[Answer]) -> dict[str, Any] | None:
+    found = majority_of(_comparable(answer) for answer in given)
+    if found is None:
+        return None
+    value, n = found
+    return {
+        "value": value if isinstance(value, float) else None,
+        "values": list(value) if isinstance(value, tuple) else [],
+        "n": n,
+    }
+
+
 def _differences(
     differing: list[tuple[float, float | None, list[Answer]]], names: dict[str, str]
-) -> list[dict[str, Any]]:
-    """The items to look at first: those with the highest first number, then
-    the ones scored last. The second is how far the answers are apart."""
-    differing.sort(
-        key=lambda entry: (entry[0], max(answer.at for answer in entry[2])),
-        reverse=True,
-    )
+) -> dict[str, Any]:
+    """How many items differ, on how many of them no answer has a majority, and
+    the ones to look at first: those without one, then those with the highest
+    first number, then the ones scored last. The second number is how far the
+    answers are apart."""
+    entries = [
+        (
+            _majority(given) is None,
+            first,
+            max(answer.at for answer in given),
+            gap,
+            given,
+        )
+        for first, gap, given in differing
+    ]
+    entries.sort(key=lambda entry: entry[:3], reverse=True)
     human = ScoreSource.HUMAN.value
 
     def order(answer: Answer) -> tuple[bool, str]:
         return answer.score_source != human, names.get(answer.annotator_id or "", "")
 
-    return [
+    listed = [
         {
             "item": _item_ref(given[0]),
-            "at": max(answer.at for answer in given),
+            "at": at,
             "gap": gap,
+            "majority": _majority(given),
             "answers": [
                 {
+                    "id": answer.score_id,
                     "score_source": answer.score_source,
                     "annotator_id": answer.annotator_id
                     if answer.score_source == human
@@ -548,12 +582,56 @@ def _differences(
                     "values": list(answer.value)
                     if isinstance(answer.value, tuple)
                     else [],
+                    "comment": None,
                 }
                 for answer in sorted(given, key=order)
             ],
         }
-        for _, gap, given in differing[:MAX_DIFFERENCES]
+        for _, _, at, gap, given in entries[:MAX_DIFFERENCES]
     ]
+    return {
+        "differ": len(entries),
+        "tied": sum(tied for tied, *_ in entries),
+        "differences": listed,
+    }
+
+
+def add_comments(differences: Iterable[dict[str, Any]]) -> None:
+    """The comment beside each listed answer that has one: why somebody said
+    what others did not. One read by id."""
+    # One answer can be listed twice: among the reviewers and beside a user's.
+    answers: dict[Any, list[dict[str, Any]]] = defaultdict(list)
+    for entry in differences:
+        for answer in entry["answers"]:
+            answers[answer["id"]].append(answer)
+    if not answers:
+        return
+    for score_id, notes in (
+        Score.no_workspace_objects.filter(pk__in=list(answers), notes__regex=r"\S")
+        .order_by()
+        .values_list("pk", "notes")
+    ):
+        for answer in answers[score_id]:
+            answer["comment"] = notes.strip()
+
+
+def answer_form(label: Any) -> dict[str, Any]:
+    """What an answer to this score can be, to ask for one beside a trace."""
+    settings = base.label_settings(label)
+    return {
+        "choices": [
+            str(option["label"])
+            for option in settings.get("options") or []
+            if isinstance(option, dict) and option.get("label") is not None
+        ]
+        if label.type == AnnotationTypeChoices.CATEGORICAL.value
+        else [],
+        "multi_choice": bool(settings.get("multi_choice")),
+        "step": base.stats.finite(settings.get("step_size"))
+        if label.type == AnnotationTypeChoices.NUMERIC.value
+        else None,
+        "allow_notes": bool(label.allow_notes),
+    }
 
 
 def reviewers(
@@ -580,8 +658,7 @@ def reviewers(
             continue
         gap = max(values) - min(values) if numeric else None
         differing.append((gap or 0.0, gap, given))
-    result["differ"] = len(differing)
-    result["differences"] = _differences(differing, names)
+    result.update(_differences(differing, names))
     return result
 
 
@@ -635,7 +712,6 @@ def reviewers_and_end_users(
         "n": len(shared),
         "items": count_items(user for _, user in shared),
         "same": same,
-        "differ": len(differing),
         "reviewers_mean": base.stats.numeric_mean(review_means) if numeric else None,
         "end_users_mean": base.stats.numeric_mean([user.value for _, user in shared])
         if numeric
@@ -646,7 +722,7 @@ def reviewers_and_end_users(
             {"reviewers": list(theirs), "end_user": list(asked), "n": n}
             for (theirs, asked), n in opposed.most_common()
         ],
-        "differences": _differences(differing, names),
+        **_differences(differing, names),
     }
 
 
@@ -1059,21 +1135,18 @@ def score_report(
         written_total = len(noted)
         if with_words is not None and written_total == MAX_WRITTEN:
             written_total = with_words.count()
-    add_titles(
-        project,
-        [
-            entry["item"]
-            for entry in (
-                *written,
-                *(agreement or {}).get("differences", ()),
-                *(against_users or {}).get("differences", ()),
-            )
-        ],
-    )
+    differences = [
+        entry
+        for found in (agreement, against_users)
+        for entry in (found or {}).get("differences", ())
+    ]
+    add_comments(differences)
+    add_titles(project, [entry["item"] for entry in (*written, *differences)])
     narrowed = filters.get("score_source") or filters.get("annotator_id")
     report["details"] = {
         "headline": top,
         "scale": label_scale(label),
+        "form": answer_form(label),
         "items": count_items(answers),
         "before": before,
         "before_window": {"start": before_start, "end": before_end},

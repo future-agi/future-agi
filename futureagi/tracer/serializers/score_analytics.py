@@ -280,20 +280,39 @@ class ScoreGivenBySerializer(serializers.Serializer):
 
 
 class ScoreReviewerAnswerSerializer(serializers.Serializer):
-    """What one person, or the end user, said of a listed item."""
+    """What one person, or the end user, said of a listed item, and why where
+    they wrote it."""
 
+    id = serializers.UUIDField()
     score_source = serializers.CharField()
     annotator_id = serializers.CharField(allow_null=True)
     name = serializers.CharField(allow_null=True)
     value = serializers.FloatField(allow_null=True)
     values = serializers.ListField(child=serializers.CharField())
+    comment = serializers.CharField(allow_null=True)
+
+
+class ScoreMajoritySerializer(serializers.Serializer):
+    """The answer more than half of them gave, and how many did."""
+
+    value = serializers.FloatField(allow_null=True)
+    values = serializers.ListField(child=serializers.CharField())
+    n = serializers.IntegerField()
 
 
 class ScoreDifferenceSerializer(serializers.Serializer):
     item = ScoreItemRefSerializer()
     at = serializers.DateTimeField()
     gap = serializers.FloatField(allow_null=True)
+    majority = ScoreMajoritySerializer(allow_null=True)
     answers = ScoreReviewerAnswerSerializer(many=True)
+
+
+TIED_HELP = (
+    "On how many of the items they differ on no answer was given by more than "
+    "half of them: another answer settles those."
+)
+DIFFERENCES_HELP = "Those without a majority first, then the furthest apart."
 
 
 class ScoreReviewersSerializer(serializers.Serializer):
@@ -314,7 +333,8 @@ class ScoreReviewersSerializer(serializers.Serializer):
     typical_gap = serializers.FloatField(allow_null=True)
     random_gap = serializers.FloatField(allow_null=True)
     differ = serializers.IntegerField()
-    differences = ScoreDifferenceSerializer(many=True)
+    tied = serializers.IntegerField(help_text=TIED_HELP)
+    differences = ScoreDifferenceSerializer(many=True, help_text=DIFFERENCES_HELP)
 
 
 class ScoreOpposedSerializer(serializers.Serializer):
@@ -333,13 +353,14 @@ class ScoreEndUsersSerializer(serializers.Serializer):
         help_text="On how many the reviewers and the end user all said the same."
     )
     differ = serializers.IntegerField()
+    tied = serializers.IntegerField(help_text=TIED_HELP)
     reviewers_mean = serializers.FloatField(allow_null=True)
     end_users_mean = serializers.FloatField(allow_null=True)
     opposed = ScoreOpposedSerializer(
         many=True,
         help_text="Where every reviewer gave one answer and the end user another.",
     )
-    differences = ScoreDifferenceSerializer(many=True)
+    differences = ScoreDifferenceSerializer(many=True, help_text=DIFFERENCES_HELP)
 
 
 class ScoreSaidMostSerializer(serializers.Serializer):
@@ -375,9 +396,21 @@ class ScoreWrittenSerializer(serializers.Serializer):
     item = ScoreItemRefSerializer()
 
 
+class ScoreFormSerializer(serializers.Serializer):
+    """What an answer to the score can be, to ask for one beside a trace."""
+
+    choices = serializers.ListField(
+        child=serializers.CharField(), help_text="The options of a categorical score."
+    )
+    multi_choice = serializers.BooleanField()
+    step = serializers.FloatField(allow_null=True)
+    allow_notes = serializers.BooleanField()
+
+
 class ScoreDetailsSerializer(serializers.Serializer):
     headline = ScoreHeadlineSerializer()
     scale = ScoreScaleSerializer()
+    form = ScoreFormSerializer()
     items = ScoreItemCountsSerializer()
     before = ScoreBeforeSerializer(allow_null=True)
     before_window = ScoreAnalyticsWindowSerializer()
@@ -478,6 +511,7 @@ class ScoreOverviewRowSerializer(serializers.Serializer):
         help_text="On how many traces, spans and sessions the people who "
         "scored them gave different answers."
     )
+    tied = serializers.IntegerField(help_text=TIED_HELP)
     sources = ScoreSourceCountSerializer(many=True)
     last_at = serializers.DateTimeField()
 

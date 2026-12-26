@@ -467,6 +467,7 @@ ROW_FIELDS = (
     "trace_session_id",
     "annotator_id",
     "score_source",
+    "pk",
 )
 
 
