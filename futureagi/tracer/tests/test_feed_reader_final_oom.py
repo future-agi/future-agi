@@ -285,6 +285,47 @@ def test_cost_by_trace_ids_prunes_by_project():
     assert "project_id IN" not in client2.sql
 
 
+def test_totals_by_trace_ids_batches_large_id_lists():
+    class BoundedClient:
+        def __init__(self):
+            self.batches = []
+            self.sqls = []
+
+        def query(self, sql, parameters=None, settings=None):
+            tids = parameters["trace_ids"]
+            assert len(tids) <= _FEED_TRACE_BATCH_SIZE
+            assert parameters["project_ids"] == ("p1",)
+            assert "is_deleted = 0" in sql
+            self.batches.append(tids)
+            self.sqls.append(sql)
+            idx = len(self.batches)
+
+            class Result:
+                result_rows = [(tids[0], idx * 10, idx * 20, idx * 30)]
+
+            return Result()
+
+    client = BoundedClient()
+    unique_ids = [f"trace-{i}" for i in range(2 * _FEED_TRACE_BATCH_SIZE + 1)]
+    trace_ids = [*unique_ids, unique_ids[0]]
+
+    result = _reader_with(client).totals_by_trace_ids(trace_ids, ["p1"])
+
+    assert [len(batch) for batch in client.batches] == [
+        _FEED_TRACE_BATCH_SIZE,
+        _FEED_TRACE_BATCH_SIZE,
+        1,
+    ]
+    seen = [tid for batch in client.batches for tid in batch]
+    assert len(seen) == len(unique_ids)
+    assert set(seen) == set(unique_ids)
+    assert result == {
+        client.batches[0][0]: (10, 20, 30),
+        client.batches[1][0]: (20, 40, 60),
+        client.batches[2][0]: (30, 60, 90),
+    }
+
+
 def test_project_root_count_event_window_prunes_on_start_time():
     client = _RecordingClient()
     _reader_with(client).count_with_filters(
