@@ -19,6 +19,7 @@ import { useAvailableModels } from "../hooks/useAvailableModels";
 import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
 import ModelNameField from "./ModelNameField";
 import { useTyped } from "./typedEntries";
+import { belowZero } from "./valueProblems";
 
 // What each override does on the gateway (modeldb/orgdb, the cost and
 // validation plugins, auto, /v1/models, /v1/capabilities, /v1/count_tokens).
@@ -283,10 +284,11 @@ const ModelDatabaseConfigTab = ({
                     type="number"
                     label="Input per token"
                     value={pricing.input_per_token ?? ""}
+                    error={belowZero(pricing.input_per_token)}
                     onChange={(e) =>
                       updatePricing(modelId, "input_per_token", e.target.value)
                     }
-                    inputProps={{ step: 0.000001 }}
+                    inputProps={{ step: 0.000001, min: 0 }}
                     sx={{ width: 180 }}
                   />
                   <TextField
@@ -294,10 +296,11 @@ const ModelDatabaseConfigTab = ({
                     type="number"
                     label="Output per token"
                     value={pricing.output_per_token ?? ""}
+                    error={belowZero(pricing.output_per_token)}
                     onChange={(e) =>
                       updatePricing(modelId, "output_per_token", e.target.value)
                     }
-                    inputProps={{ step: 0.000001 }}
+                    inputProps={{ step: 0.000001, min: 0 }}
                     sx={{ width: 180 }}
                   />
                   <TextField
@@ -305,6 +308,7 @@ const ModelDatabaseConfigTab = ({
                     type="number"
                     label="Cached input per token"
                     value={pricing.cached_input_per_token ?? ""}
+                    error={belowZero(pricing.cached_input_per_token)}
                     onChange={(e) =>
                       updatePricing(
                         modelId,
@@ -312,7 +316,7 @@ const ModelDatabaseConfigTab = ({
                         e.target.value,
                       )
                     }
-                    inputProps={{ step: 0.000001 }}
+                    inputProps={{ step: 0.000001, min: 0 }}
                     sx={{ width: 180 }}
                   />
                   {/* No batch price fields: the gateway prices no call at

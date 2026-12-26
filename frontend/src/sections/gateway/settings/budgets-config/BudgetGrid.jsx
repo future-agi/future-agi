@@ -87,6 +87,7 @@ export const LimitField = ({
     size="small"
     type="number"
     value={value}
+    error={Number(value) < 0}
     placeholder={placeholder}
     onChange={onChange}
     fullWidth

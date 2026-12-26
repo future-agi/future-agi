@@ -37,6 +37,7 @@ import {
   extractChannels,
 } from "../monitoring/alertingModel";
 import { useTyped } from "./typedEntries";
+import { channelNameProblem } from "./valueProblems";
 
 const CONDITIONS = [
   { value: ">=", label: ">=" },
@@ -64,6 +65,7 @@ const AlertingConfigTab = ({
 
   const [typed, type] = useTyped(editorTyped, onTypedChange);
   const newChannelName = typed.channel ?? "";
+  const nameProblem = channelNameProblem(config, newChannelName);
 
   const update = (key, value) => {
     onChange({ ...config, [key]: value });
@@ -111,7 +113,7 @@ const AlertingConfigTab = ({
 
   // Channel handlers
   const handleAddChannel = () => {
-    if (!newChannelName.trim()) return;
+    if (!newChannelName.trim() || nameProblem) return;
     update("channels", [
       ...channels,
       { name: newChannelName.trim(), type: "webhook", url: "" },
@@ -267,6 +269,8 @@ const AlertingConfigTab = ({
                 size="small"
                 label="Channel name"
                 value={newChannelName}
+                error={Boolean(nameProblem)}
+                helperText={nameProblem}
                 onChange={(e) => type({ channel: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
