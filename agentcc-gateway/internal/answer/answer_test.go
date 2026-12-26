@@ -137,6 +137,7 @@ func TestReadStopsAnAnswerThatNeedsTooMuchMemory(t *testing.T) {
 		{"the answer is a list", `[`, `{}`, `]`},
 		{"numbers after the token ids", `{"prompt_token_ids":[1,2],"choices":[`, `1`, `]}`},
 		{"numbers under a longer name", `{"prompt_token_ids2":[`, `1`, `]}`},
+		{"numbers in a list after a text of that name", `["prompt_token_ids",[`, `1`, `]]`},
 		{"numbers beside a text of that name", `{"a":"prompt_token_ids","choices":[`, `1`, `]}`},
 		{"empty objects deeper", inner, `{}`, `]}}]}`},
 		{"numbers as the parts of a content", `{"id":"x","choices":[{"message":{"content":[`, `1`, `]}}]}`},
@@ -163,18 +164,28 @@ func TestReadStopsAnAnswerThatNeedsTooMuchMemory(t *testing.T) {
 // read has an end too.
 func TestReadStopsAnAnswerOfTooManyLevels(t *testing.T) {
 	nested := func(levels int) string { return strings.Repeat("[", levels) + strings.Repeat("]", levels) }
-	if _, err := Read(strings.NewReader(nested(maxDepth)), tenMiB); err != nil {
-		t.Errorf("%d levels: %v", maxDepth, err)
+	if _, err := Read(strings.NewReader(nested(MaxDepth)), tenMiB); err != nil {
+		t.Errorf("%d levels: %v", MaxDepth, err)
 	}
-	if _, err := Read(strings.NewReader(nested(maxDepth+1)), tenMiB); !errors.Is(err, ErrTooManyEntries) {
-		t.Errorf("%d levels: %v", maxDepth+1, err)
+	if _, err := Read(strings.NewReader(nested(MaxDepth+1)), tenMiB); !errors.Is(err, ErrTooManyEntries) {
+		t.Errorf("%d levels: %v", MaxDepth+1, err)
 	}
 	var v any
-	if err := json.Unmarshal([]byte(nested(maxDepth)), &v); err != nil {
-		t.Errorf("encoding/json refuses %d levels: %v", maxDepth, err)
+	if err := json.Unmarshal([]byte(nested(MaxDepth)), &v); err != nil {
+		t.Errorf("encoding/json refuses %d levels: %v", MaxDepth, err)
 	}
-	if err := json.Unmarshal([]byte(nested(maxDepth+1)), &v); err == nil {
-		t.Errorf("encoding/json reads %d levels", maxDepth+1)
+	if err := json.Unmarshal([]byte(nested(MaxDepth+1)), &v); err == nil {
+		t.Errorf("encoding/json reads %d levels", MaxDepth+1)
+	}
+}
+
+func TestTheScanStaysStopped(t *testing.T) {
+	s := &scan{}
+	if _, err := s.Write([]byte(strings.Repeat("[", MaxDepth+1))); !errors.Is(err, ErrTooManyEntries) {
+		t.Fatalf("got %v", err)
+	}
+	if n, err := s.Write([]byte("]")); n != 0 || !errors.Is(err, ErrTooManyEntries) {
+		t.Errorf("took %d bytes more, %v", n, err)
 	}
 }
 

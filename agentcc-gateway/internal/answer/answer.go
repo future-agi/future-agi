@@ -44,8 +44,8 @@ const promptTokenIDs = "prompt_token_ids"
 // smallEvent is a size below which no text can need MaxMemory.
 const smallEvent = MaxMemory / (topEntryMemory / 2)
 
-// maxDepth is how deep encoding/json reads objects and lists in each other.
-const maxDepth = 10_000
+// MaxDepth is how deep encoding/json reads objects and lists in each other.
+const MaxDepth = 10_000
 
 // Read reads r to its end or to max bytes, whichever comes first, as io.ReadAll
 // of a limited reader does. It stops with ErrTooManyEntries.
@@ -93,6 +93,9 @@ type scan struct {
 }
 
 func (s *scan) Write(p []byte) (int, error) {
+	if s.over() {
+		return 0, ErrTooManyEntries // a reader can go on after the error
+	}
 	for i, c := range p {
 		if s.inString {
 			switch {
@@ -139,17 +142,19 @@ func (s *scan) Write(p []byte) (int, error) {
 				}
 			case opens:
 				if len(s.open) == 1 {
-					s.tokenIDs = c == '[' && string(s.key) == promptTokenIDs
+					s.tokenIDs = c == '[' && s.open[0] == '{' && string(s.key) == promptTokenIDs
 				}
 				s.open = append(s.open, c)
 			}
 		}
-		if s.memory > MaxMemory || len(s.open) > maxDepth {
+		if s.over() {
 			return i, ErrTooManyEntries
 		}
 	}
 	return len(p), nil
 }
+
+func (s *scan) over() bool { return s.memory > MaxMemory || len(s.open) > MaxDepth }
 
 // entry is what the next entry of the innermost list will need.
 func (s *scan) entry(number bool) int64 {

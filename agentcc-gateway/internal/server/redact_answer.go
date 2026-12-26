@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -137,7 +138,7 @@ func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int
 	dec.UseNumber()
 	var walk func(depth int) error
 	walk = func(depth int) error {
-		if depth > maxAnswerDepth {
+		if depth > answer.MaxDepth {
 			return errAnswerSpan
 		}
 		tok, err := dec.Token()
@@ -193,10 +194,6 @@ func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int
 	}
 	return spans, true
 }
-
-// maxAnswerDepth is how deep encoding/json reads objects and lists in each other. A
-// json.Decoder that is asked for tokens has no such limit.
-const maxAnswerDepth = 10_000
 
 // errAnswerSpan reports a value whose bytes could not be located in the body.
 var errAnswerSpan = errors.New("answer value not found in its body")
