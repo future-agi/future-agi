@@ -3,6 +3,8 @@
 // arriving are two facts: a deployment can be traced while its link to Observe
 // is still being made, is broken, or was never set up on this server.
 
+import { isCustomerSafe } from "src/sections/omega/shared/customerSafe";
+
 import { isBusy } from "./format";
 import { holdOf } from "./holdState";
 import { observeLinkState } from "./runMetrics";
@@ -97,6 +99,51 @@ export function traceTargetText(deployment) {
   if (kind === "failing")
     return `Traces do not reach Observe now: ${reason || "the link failed."}`;
   return "This server sends no traces to Observe, so this setting has no effect until an administrator connects it.";
+}
+
+const TEXTS_KEPT_OUT =
+  "What was asked and answered is kept out of this workspace's traces, whatever you choose here. They show the steps, their names, times and token counts.";
+const MASKED_KINDS = {
+  email: "email addresses",
+  phone: "phone numbers",
+  card: "card numbers",
+  "api-key": "API keys",
+  own: "what this server's own rules find",
+};
+
+/** What is replaced in the traces: only the kinds that the server names. */
+function maskedText(kinds) {
+  const known = (Array.isArray(kinds) ? kinds : []).filter(
+    (kind) => MASKED_KINDS[kind],
+  );
+  if (!known.length)
+    return "Personal data that the server finds in traces is replaced before they are sent.";
+  const words = known.map((kind) => MASKED_KINDS[kind]);
+  const last = words.pop();
+  const what = words.length ? `${words.join(", ")} and ${last}` : last;
+  const verb = known.length === 1 && known[0] === "own" ? "is" : "are";
+  const label = known[0] === "own" ? "[masked]" : `[${known[0]}]`;
+  return `In traces, ${what} ${verb} replaced before they are sent, for example with ${label}.`;
+}
+
+/**
+ * What the server lets pass of this workspace's traces, whatever the setting of
+ * the deployment says, and whom to ask for a change, in the server's words:
+ * only the server knows who runs it. Null when there is nothing to say, or an
+ * older server does not say it.
+ */
+export function traceRuleOf(deployment) {
+  const rule = deployment?.observe?.contentRule;
+  const noContent = rule?.content === false;
+  if (!noContent && rule?.masked !== true) return null;
+  const change =
+    typeof rule.change === "string" && isCustomerSafe(rule.change)
+      ? ` ${rule.change}`
+      : "";
+  return {
+    noContent,
+    text: `${noContent ? TEXTS_KEPT_OUT : maskedText(rule.kinds)}${change}`,
+  };
 }
 
 /** -> {state, projectId, projectName, reason} */
