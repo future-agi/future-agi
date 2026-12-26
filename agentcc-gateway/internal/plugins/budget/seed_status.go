@@ -122,11 +122,16 @@ func HoldSummary(held bool, reason string) string {
 
 // SpendSeedMetrics is the metrics registry's collector for the hold:
 // agentcc_budget_spend_seed_failures_total by reason,
+// agentcc_budget_spend_seeded (1 when seeded, 0 while held/unseeded),
 // agentcc_budget_held_seconds, how long the blocking budgets have been held
 // (0 when not held), and agentcc_budget_late_held_orgs, the orgs still held
 // after the seed because their config had not arrived (HoldLateOrg).
 func (p *Plugin) SpendSeedMetrics() []metrics.Family {
 	held := len(p.heldNow()) > 0
+	var seeded float64 = 1
+	if held {
+		seeded = 0
+	}
 	s := &p.seedStatus
 	s.mu.Lock()
 	var heldFor float64
@@ -151,6 +156,11 @@ func (p *Plugin) SpendSeedMetrics() []metrics.Family {
 		return true
 	})
 	return []metrics.Family{failures, {
+		Name:    "agentcc_budget_spend_seeded",
+		Help:    "Whether the start-up spend seed has completed for blocking budgets (1 = seeded, 0 = held/unseeded)",
+		Type:    "gauge",
+		Samples: []metrics.Sample{{Value: seeded}},
+	}, {
 		Name:    "agentcc_budget_held_seconds",
 		Help:    "Seconds the start-up spend seed has held the blocking budgets (503 budget_state_unavailable); 0 when not held",
 		Type:    "gauge",

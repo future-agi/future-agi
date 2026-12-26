@@ -145,7 +145,12 @@ func (o *memOrg) passPlace() {
 	o.waitingNext = ""
 }
 
-// sweep releases up to SweepLimit holds that expired by now, oldest first.
+// maxMemorySettledMarkers bounds per-org settled hold id retention in the
+// in-memory ledger so long-running processes without Redis stay bounded.
+const maxMemorySettledMarkers = 100_000
+
+// sweep releases up to SweepLimit holds that expired by now, oldest first,
+// and evicts expired settled hold markers.
 func (o *memOrg) sweep(now time.Time) {
 	var expired []string
 	for id, at := range o.holdExp {
@@ -159,6 +164,30 @@ func (o *memOrg) sweep(now time.Time) {
 	}
 	for _, id := range expired {
 		o.release(id)
+	}
+	o.sweepSettled(now, maxMemorySettledMarkers)
+}
+
+// sweepSettled drops settled markers whose TTL has passed and trims the oldest
+// remaining markers when the map still exceeds limit.
+func (o *memOrg) sweepSettled(now time.Time, limit int) {
+	for id, at := range o.settled {
+		if !at.After(now) {
+			delete(o.settled, id)
+			delete(o.late, id)
+		}
+	}
+	if limit <= 0 || len(o.settled) <= limit {
+		return
+	}
+	ids := make([]string, 0, len(o.settled))
+	for id := range o.settled {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return o.settled[ids[i]].Before(o.settled[ids[j]]) })
+	for _, id := range ids[:len(ids)-limit] {
+		delete(o.settled, id)
+		delete(o.late, id)
 	}
 }
 
@@ -252,6 +281,9 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 	}
 	o.outbox = append(o.outbox, rec.FieldMap())
 	o.settled[holdID] = now.Add(SettledMarkerTTL)
+	if len(o.settled) > maxMemorySettledMarkers {
+		o.sweepSettled(now, maxMemorySettledMarkers)
+	}
 	l.outboxOrgs[org] = true
 	return SettleResult{Applied: true, AccountMissing: missing, Clamped: clamped, PlatformLossMicros: platformLoss, Account: o.acct}, nil
 }

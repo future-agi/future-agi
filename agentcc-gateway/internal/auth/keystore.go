@@ -694,6 +694,18 @@ func (ks *KeyStore) Get(id string) *APIKey {
 	return ks.byID[id]
 }
 
+// IsActiveForOrg reports whether the key with id exists, is active (not revoked
+// or expired), and belongs to orgID, all checked under the store lock.
+func (ks *KeyStore) IsActiveForOrg(id, orgID string) bool {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	k := ks.byID[id]
+	if k == nil || !k.IsActive() {
+		return false
+	}
+	return k.Metadata["org_id"] == orgID
+}
+
 // List returns all canonical keys. Snapshot each before reading mutable fields.
 func (ks *KeyStore) List() []*APIKey {
 	ks.mu.RLock()

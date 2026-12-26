@@ -290,7 +290,7 @@ func TestAccountPoolQuota_ReservationEstimateNoOverflowAndNoOutputActions(t *tes
 	embedBody := []byte(`{"content":{"parts":[{"text":"embed this sentence"}]}}`)
 	rcEmbed := &models.RequestContext{
 		EndpointType: "genai_embed",
-		PassThrough:  requestview.GeminiEmbedContent(embedBody),
+		PassThrough:  requestview.GeminiEmbedContent(embedBody, model),
 	}
 	gotEmbed, _ := h.estimateAccountPoolReservation(rcEmbed, model)
 	if gotEmbed <= 0 || gotEmbed >= 8192 {

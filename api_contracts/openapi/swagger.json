@@ -3334,7 +3334,7 @@
         "/accounts/organization/invite/resend/": {
             "post": {
                 "operationId": "accounts_organization_invite_resend_create",
-                "description": "POST /accounts/organization/invite/resend/\nResets expiration and resends the invite email.",
+                "description": "POST /accounts/organization/invite/resend/\nResets expiration and resends the invite email. With ``send_email`` false\nno email goes out, and an invite link the members list shows is replaced.",
                 "parameters": [
                     {
                         "name": "data",
@@ -3349,7 +3349,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/RBACMessageResponse"
+                            "$ref": "#/definitions/InviteResendResponse"
                         }
                     },
                     "400": {
@@ -179475,6 +179475,54 @@
                         1
                     ],
                     "x-nullable": true
+                },
+                "workspace_access": {
+                    "description": "The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {\"workspace_id\": \"<uuid>\", \"level\": <int>}. Without it they stay as they are.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WorkspaceAccessInput"
+                    },
+                    "x-nullable": true
+                },
+                "send_email": {
+                    "title": "Send email",
+                    "description": "False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working.",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "InviteResendResult": {
+            "required": [
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "can_send_email": {
+                    "title": "Can send email",
+                    "description": "Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "InviteResendResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/InviteResendResult"
                 }
             }
         },
@@ -189456,11 +189504,13 @@
                 },
                 "require_approval_for_write": {
                     "title": "Require approval for write",
+                    "description": "Whether write and destructive tools need approval. Left out: a bundle that is saved already keeps its rule, a new one asks for approval. False keeps a weaker rule, and is refused for a bundle that has this one, unless approval_policy is {\"mode\": \"none\"}.",
                     "type": "boolean",
                     "x-nullable": true
                 },
                 "approval_policy": {
                     "title": "Approval policy",
+                    "description": "{\"mode\": \"none\"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",
@@ -189487,6 +189537,8 @@
                 "members",
                 "mode",
                 "require_approval_for_write",
+                "closed_tools",
+                "waiting_tools",
                 "version",
                 "gateway_synced"
             ],
@@ -189542,6 +189594,22 @@
                     }
                 },
                 "allowed_groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "closed_tools": {
+                    "description": "Tools that the bundle refuses since this save, to everybody or to somebody. Written as connector/tool, some with a star.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "waiting_tools": {
+                    "description": "Tools that this save put on the bundle's approval list, because the own server of their connector lists them. Written like closed_tools.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -191024,6 +191092,11 @@
                     "type": "integer",
                     "x-nullable": true
                 },
+                "pass_unknown_options": {
+                    "title": "Pass unknown options",
+                    "description": "Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off.",
+                    "type": "boolean"
+                },
                 "has_api_key": {
                     "title": "Has api key",
                     "type": "boolean"
@@ -191296,6 +191369,28 @@
                 }
             }
         },
+        "GatewayBatchCounts": {
+            "required": [
+                "completed",
+                "failed",
+                "cancelled"
+            ],
+            "type": "object",
+            "properties": {
+                "completed": {
+                    "title": "Completed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "cancelled": {
+                    "title": "Cancelled",
+                    "type": "integer"
+                }
+            }
+        },
         "GatewayBatchSummary": {
             "required": [
                 "total_cost",
@@ -191365,6 +191460,9 @@
                     "title": "Created at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "counts": {
+                    "$ref": "#/definitions/GatewayBatchCounts"
                 },
                 "completed_at": {
                     "title": "Completed at",
@@ -191850,6 +191948,11 @@
             "properties": {
                 "approvals": {
                     "title": "Approvals",
+                    "type": "boolean"
+                },
+                "approval_store": {
+                    "title": "Approval store",
+                    "description": "Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say.",
                     "type": "boolean"
                 },
                 "virtual_servers": {

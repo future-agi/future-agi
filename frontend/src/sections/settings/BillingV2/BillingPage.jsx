@@ -48,6 +48,7 @@ import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
 import SpendLimitCard from "./SpendLimitCard";
 import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
+import LatePaymentNotice from "../PricingV3/LatePaymentNotice";
 import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
@@ -924,6 +925,7 @@ export default function BillingPageV2() {
       )}
 
       <PendingCancelNotice overview={billingData} sx={{ mb: 3 }} />
+      <LatePaymentNotice payment={billingData?.late_payment} />
 
       {/* Custom contract & category-scoped monthly credits */}
       {hasCustomContractOrCredits ? (

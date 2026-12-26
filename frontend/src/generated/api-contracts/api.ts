@@ -1372,6 +1372,7 @@ import type {
   InviteCreateApi,
   InviteCreateResponseApi,
   InviteResendApi,
+  InviteResendResponseApi,
   IssuedLicenseResponseApi,
   IterateRequestApi,
   IterateResponseApi,
@@ -7547,7 +7548,7 @@ export const accountsOrganizationInviteCancelDelete = async (
 };
 
 export type accountsOrganizationInviteResendCreateResponse200 = {
-  data: RBACMessageResponseApi;
+  data: InviteResendResponseApi;
   status: 200;
 };
 
@@ -7606,7 +7607,8 @@ export const getAccountsOrganizationInviteResendCreateUrl = () => {
 
 /**
  * POST /accounts/organization/invite/resend/
-Resets expiration and resends the invite email.
+Resets expiration and resends the invite email. With ``send_email`` false
+no email goes out, and an invite link the members list shows is replaced.
  */
 export const accountsOrganizationInviteResendCreate = async (
   inviteResendApi: InviteResendApi,
