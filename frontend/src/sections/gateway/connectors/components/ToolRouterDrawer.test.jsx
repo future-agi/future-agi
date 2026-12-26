@@ -752,7 +752,13 @@ it("counts what the own server of a connector holds, and says what a save closed
       approval: { require: "write", also_tools: ["docs/read"] },
     };
     return {
-      data: { result: { ...stored, closed_tools: ["docs/drop", "slack/*"], waiting_tools: ["docs/read"] } },
+      data: {
+        result: {
+          ...stored,
+          closed_tools: ["docs/drop", "slack/*"],
+          waiting_tools: [1, 2, 3, 4, 5, 6, 7].map((n) => `docs/read${n}`),
+        },
+      },
     };
   });
   renderMcp(
@@ -769,8 +775,11 @@ it("counts what the own server of a connector holds, and says what a save closed
       ]}
       ownServers={{
         docs: {
-          approval: { require: "listed", tools: ["docs/read", "find", "other"] },
-          overrides: { "docs/list": { name: "other" } },
+          approval: {
+            require: "listed",
+            tools: ["docs/read", "find", "List_all_"],
+          },
+          overrides: { "docs/list": { name: "List allé" } },
         },
       }}
     />,
@@ -791,7 +800,7 @@ it("counts what the own server of a connector holds, and says what a save closed
   expect(
     await screen.findByTestId("virtual-mcp-saved-banner"),
   ).toHaveTextContent(
-    /This save closed docs\/drop, slack\/\*: .* lists them: docs\/read\./,
+    /This save closed, for everybody or for some callers: docs\/drop, slack\/\* \(some or all\)\. .* lists them: docs\/read1, .*docs\/read5 and 2 more\./,
   );
 });
 

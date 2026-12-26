@@ -28,7 +28,7 @@ def matches(patterns, names):
 
 
 def seen_by_a_client(name):
-    return re.sub("[^A-Za-z0-9_.-]", "_", name)
+    return re.sub("[^A-Za-z0-9_.-]", "_", name or "")
 
 
 def _names(virtual_server, member, tool):
@@ -41,7 +41,9 @@ def _names(virtual_server, member, tool):
     flat = virtual_server.get("naming") == "flat"
     exposed = seen_by_a_client(tool) if flat else default
     for ref in refs:
-        exposed = _override(virtual_server, ref).get("name") or exposed
+        exposed = (
+            seen_by_a_client(_override(virtual_server, ref).get("name")) or exposed
+        )
     return refs, stable, [*stable, exposed]
 
 

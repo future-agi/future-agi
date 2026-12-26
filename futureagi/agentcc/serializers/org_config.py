@@ -1825,7 +1825,7 @@ def _go_glob(pattern):
     escapes. None for a malformed pattern, which path.Match matches nothing
     with. Python's fnmatch differs (a literal \\, [!...] negation), so it is
     not used for a glob the gateway also reads."""
-    out = []
+    pieces = [""]  # what stands between the stars
     i = 0
     while i < len(pattern):
         char = pattern[i]
@@ -1834,17 +1834,25 @@ def _go_glob(pattern):
             if parsed is None:
                 return None
             regex, i = parsed
-            out.append(regex)
+            pieces[-1] += regex
             continue
         if char == "\\":
             i += 1
             if i == len(pattern):
                 return None
-            out.append(re.escape(pattern[i]))
+            pieces[-1] += re.escape(pattern[i])
+        elif char == "*":
+            pieces.append("")
         else:
-            out.append({"*": "[^/]*", "?": "[^/]"}.get(char) or re.escape(char))
+            pieces[-1] += "[^/]" if char == "?" else re.escape(char)
         i += 1
-    return re.compile("".join(out), re.DOTALL)
+    regex, *others = pieces
+    if others:
+        # A piece is taken where it fits first and stays there, as path.Match does.
+        # Or a pattern of many stars would try every way to share a name out.
+        *between, end = others
+        regex += "".join(f"(?>[^/]*?{piece})" for piece in between) + f"[^/]*{end}"
+    return re.compile(regex, re.DOTALL)
 
 
 def _go_glob_class(pattern, i):

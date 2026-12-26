@@ -66,6 +66,20 @@ function heldCalls(rule) {
 const sameRule = (one, other) =>
   one.require === other.require && heldCalls(one) === heldCalls(other);
 
+// The tools a save closed or holds now, the first few by name. A name with a star
+// stands for tools that it fits, not always for all of them.
+const NAMED = 5;
+function toolNames(names) {
+  const more = names.length - NAMED;
+  const first = names
+    .slice(0, NAMED)
+    .map((name) => (name.includes("*") ? `${name} (some or all)` : name))
+    .join(", ");
+  return more > 0 ? `${first} and ${more} more` : first;
+}
+// A name that an override gives, as a client sees it (vserver.Normalize).
+const seenByAClient = (name) => name?.replace(/[^\w.-]/gu, "_");
+
 const SAMPLE_QUERIES = [
   "Invoke AWS Lambda function and upload object to AWS S3",
   "Send an SMS notification via Twilio",
@@ -307,7 +321,7 @@ export default function ToolRouterDrawer({
           names: [
             ...names,
             upstreamName,
-            own?.overrides?.[`${sid}/${upstreamName}`]?.name,
+            seenByAClient(own?.overrides?.[`${sid}/${upstreamName}`]?.name),
           ],
         },
       });
@@ -964,10 +978,10 @@ export default function ToolRouterDrawer({
                   ? ` ${savedBundle.ruleBrought ? "Its connectors brought an approval rule along" : "It has an approval rule"}, for ${heldCalls(savedBundle.rule)}. ${approvalStoreMissing ? CALLS_REFUSED : "These calls wait for approval."}`
                   : ""}
                 {savedBundle.closedTools.length > 0
-                  ? ` This save closed ${savedBundle.closedTools.join(", ")}: a connector's own server or this bundle hides or denies it.`
+                  ? ` This save closed, for everybody or for some callers: ${toolNames(savedBundle.closedTools)}. A connector's own server or this bundle hides, denies or limits them.`
                   : ""}
                 {savedBundle.waitingTools.length > 0
-                  ? ` From now on these wait for approval, because a connector's own server lists them: ${savedBundle.waitingTools.join(", ")}.`
+                  ? ` This save put on the bundle's approval list, because a connector's own server lists them: ${toolNames(savedBundle.waitingTools)}.`
                   : ""}
                 {savedBundle.gatewayWarning
                   ? ` ${savedBundle.gatewayWarning}`

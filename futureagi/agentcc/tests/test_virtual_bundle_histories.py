@@ -5,9 +5,11 @@ waited for a yes before it, unless the request says so."""
 import copy
 import os
 import random
+import time
 
 import pytest
 
+from agentcc.services import virtual_bundle_rules
 from agentcc.services.virtual_bundle_rules import (
     BundleRequest,
     ConnectorTwice,
@@ -327,6 +329,162 @@ def test_a_save_says_what_it_closed_and_what_waits(
     assert (again.closed, again.waiting) == ([], [])
 
 
+def test_a_connector_that_comes_in_is_closed_in_part():
+    """The bundle's own list, a rule for one caller or a limit of zero, all from the
+    time when bb was in it before, leave tools of bb out that its own server gives."""
+    for left in (
+        {"tools": {"include": ["aa/*", "bb/read"]}},
+        {"access": {"rules": [{"match": {}, "allow": ["aa/*", "bb/read"]}]}},
+        {"access": {"rules": [{**TO_ONE, "deny": [], "allow": ["aa/*", "bb/read"]}]}},
+        {"budgets": {"per_tool": {"bb/*": {"rpm": 0}}}},
+        {"budgets": {"max_tool_calls_per_run": 0}},
+    ):
+        stored = bundle("aa", **left)
+        said = effect(stored, save(stored, {}, ["aa", "bb"]))
+        assert said.closed == ["bb/*"], left
+    # Its own server gives no more than that, or less.
+    for own in (
+        {"tools": {"include": ["bb/read"]}},
+        {"access": {"rules": [{"match": {}, "allow": ["bb/read"]}]}},
+        {"access": {"rules": [{"match": {}, "deny": ["*"]}]}},
+        {"budgets": {"rpm_per_key": 0}},
+    ):
+        stored = bundle("aa", tools={"include": ["aa/*", "bb/read"]})
+        said = effect(stored, save(stored, {"bb": own}, ["aa", "bb"]), {"bb": own})
+        assert said.closed == [], own
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"access": {"rules": [{"match": {}, "allow": ["aa/read"]}]}},
+        {"budgets": {"per_tool": {"aa__dr*": {"max_calls_per_run": 0}}}},
+        {"budgets": {"rpm_per_key": 0}},
+    ],
+)
+def test_what_nobody_could_call_is_not_closed_by_a_save(stored):
+    stored = bundle("aa", **stored)
+    own = {"aa": {"tools": {"exclude": ["aa/drop"]}}}
+    assert effect(stored, save(stored, own), own).closed == []
+
+
+RENAMED = {
+    "aa/drop": "Delete file",
+    "aa/write": "löschen",
+    "aa/read": "a name that is longer than the sixty-four signs a client gets of it",
+}
+
+
+@pytest.mark.parametrize(
+    ("tool", "name"),
+    [
+        ("drop", "Delete_file"),
+        ("drop", "Delete*"),
+        ("write", "l_schen"),
+        ("read", "a_name_that_is_longer_than_the_sixty-four_signs_a_clien_d555698a"),
+        ("read", "a_name_*"),
+    ],
+)
+def test_a_list_uses_the_name_that_a_client_sees(tool, name):
+    renamed = {"overrides": {key: {"name": seen} for key, seen in RENAMED.items()}}
+    stored = bundle(**approval("none"))
+    own = {**renamed, "access": {"rules": [{"match": {}, "deny": [name]}]}}
+    saved = save(stored, {"aa": own})
+    assert decide(saved, {"aa": True}, "aa", tool) == REFUSED
+    assert effect(stored, saved, {"aa": own}).closed[0] == f"aa/{tool}"
+    own = {**renamed, **approval("listed", name)}
+    saved = save(stored, {"aa": own})
+    assert f"aa/{tool}" in saved["approval"]["tools"]
+    assert effect(stored, saved, {"aa": own}).waiting[0] == f"aa/{tool}"
+    # The bundle can rename a tool too.
+    stored = bundle(**renamed, access={"rules": [{"match": {}, "deny": [name]}]})
+    own = {"aa": {"tools": {"exclude": [f"aa/{tool}"]}}}
+    assert effect(stored, save(stored, own), own).closed == []
+
+
+def test_a_name_with_a_sign_no_client_sees_fits_no_renamed_tool():
+    own = {
+        "overrides": {"aa/drop": {"name": "Delete file"}},
+        "access": {"rules": [{"match": {}, "deny": ["Delete file"]}]},
+    }
+    assert "access" not in save(bundle(), {"aa": own})
+
+
+def many(count, name):
+    return [name.format(number) for number in range(count)]
+
+
+@pytest.mark.parametrize(
+    ("own", "stored"),
+    [
+        # Names with many stars, and a tool with a long name.
+        (
+            {"access": {"rules": [{"match": {}, "deny": ["aa/" + "a" * 60]}]}},
+            {"access": {"rules": [{**TO_ONE, "deny": ["aa/" + "*a" * 40 + "*b"]}]}},
+        ),
+        (
+            {"tools": {"exclude": ["aa/" + "*a" * 2000 + "*b"]}},
+            {"tools": {"include": ["aa/" + "*a" * 2000 + "*c", "aa/" + "a" * 4000]}},
+        ),
+        # Lists of thousands.
+        ({"tools": {"exclude": many(5000, "aa/get_{}")}}, {}),
+        (
+            {"tools": {"exclude": many(5000, "aa/get_{}")}},
+            {"tools": {"include": many(5000, "aa/get_{}")}},
+        ),
+        (
+            {"access": {"rules": [{"match": {}, "deny": many(5000, "get_{}")}]}},
+            {"access": {"rules": [{"match": {}, "allow": many(5000, "aa/get_{}")}]}},
+        ),
+        (approval("listed", *many(5000, "aa/get_{}")), {}),
+        (
+            {
+                "overrides": {
+                    f"aa/{name}": {"name": f"my {name}"}
+                    for name in many(5000, "get_{}")
+                },
+                "access": {"rules": [{"match": {}, "deny": many(5000, "my_get_{}")}]},
+            },
+            {},
+        ),
+        (
+            {"budgets": {"per_tool": dict.fromkeys(many(5000, "get_{}"), {"rpm": 0})}},
+            {},
+        ),
+        # A rule for each of thousands of keys.
+        (
+            {"access": {"rules": [{"match": {}, "deny": many(2000, "aa/no_{}")}]}},
+            {
+                "access": {
+                    "rules": [
+                        {"match": {"key_ids": [key]}, "allow": ["aa/*"], "deny": [key]}
+                        for key in many(2000, "aa/get_{}")
+                    ]
+                }
+            },
+        ),
+        # The same with stars.
+        (
+            {"tools": {"exclude": many(5000, "aa/*{}_*x")}},
+            {"tools": {"include": many(5000, "aa/*{}_*y"), "exclude": ["*/no*"]}},
+        ),
+        (
+            {"access": {"rules": [{"match": {}, "deny": many(5000, "*{}_*x")}]}},
+            {"access": {"rules": [{"match": {}, "deny": many(5000, "*{}_*y")}]}},
+        ),
+    ],
+)
+def test_long_lists_and_many_stars_take_no_time(own, stored):
+    stored = bundle(**stored)
+    started = time.perf_counter()
+    for _ in range(2):
+        saved = save(stored, {"aa": own}, ["aa", "bb"], asked=False, take_away=True)
+        effect(stored, saved, {"aa": own})
+        stored = saved
+    # Two saves, on a machine that does other things too.
+    assert time.perf_counter() - started < 10
+
+
 def test_a_new_bundle_closed_nothing():
     own = {"aa": {"tools": {"exclude": ["aa/drop"]}}}
     said = effect(None, save(None, own, ["aa", "bb"]), own)
@@ -485,7 +643,8 @@ class Settings:
         if luck < 0.15:
             stars = ["*", f"*{tool}", "*r*", f"{server[0]}*", f"{server}__*"]
             seen = f"{server}__{seen_by_a_client(tool)}"
-            return chance.choice([tool, *stars, seen, seen, f"{server}_{tool}"])
+            named = ["renamed", "Delete_file", "gr__er", "Delete*", "*_*er"]
+            return chance.choice([tool, *stars, seen, seen, f"{server}_{tool}", *named])
         if luck < 0.85:
             return f"{server}/{tool}"
         return chance.choice([f"{server}/*", f"{server}/r*", f"{server}/*r*"])
@@ -501,7 +660,13 @@ class Settings:
     def overrides(self, servers):
         server, tool = self.chance.choice(servers), self.chance.choice(list(TOOLS))
         setting = self.chance.choice(
-            [{"hidden": True}, {"title": "T"}, {"name": "renamed"}]
+            [
+                {"hidden": True},
+                {"title": "T"},
+                {"name": "renamed"},
+                {"name": "Delete file"},
+                {"name": "größer"},
+            ]
         )
         return {f"{server}/{tool}": setting}
 
@@ -582,6 +747,12 @@ def outcomes(virtual_server, members, trusted):
 def test_random_histories(part):
     seeds = range(part * HISTORIES // 4, (part + 1) * HISTORIES // 4)
     assert sum(map(one_history, seeds)) > len(seeds)
+
+
+def test_random_histories_with_more_stars_than_are_compared(monkeypatch):
+    """The two lists then name more than they have to, and never less."""
+    monkeypatch.setattr(virtual_bundle_rules, "_MOST_STARS", 0)
+    assert sum(map(one_history, range(HISTORIES // 4))) > HISTORIES // 4
 
 
 def one_history(seed):
@@ -710,10 +881,18 @@ def check(before, own, members, named, saved, trusted, said):
                 or min(theirs, there[call]) < was[call]
                 or closed(own[member], server_of(member), tool)
             ), (call, was[call], now, said)
-        # The answer names what it closed, and nothing else. A list can hold a tool by
-        # the name a client sees, and then nothing says which signs were in it.
+        # The answer names what it closed, also of one that comes in: whom its own
+        # server lets call a tool, and the bundle does not. Denied there to somebody
+        # is denied here to everybody, which goes without saying. A list can hold a
+        # tool by the name a client sees, and then nothing says which signs were in it.
         name = [f"{member}/{tool}", f"{member}/{seen_by_a_client(tool)}"]
-        if member in had and now == REFUSED < was[call]:
+        callers = range(len(CALLERS))
+        first = was if member in had else there
+        if member in had:
+            open_before = first[call]
+        else:
+            open_before = min(first[member, tool, number] for number in callers)
+        if had and now == REFUSED < open_before:
             assert matches(effect.closed, name), (call, effect, said)
         kept = (before or {}).get("approval", {}).get("require")
         if member in had and (was[call], now) == (RUNS, WAITS):
@@ -721,10 +900,13 @@ def check(before, own, members, named, saved, trusted, said):
                 assert matches(effect.waiting, name), (call, effect, said)
         if matches(effect.waiting, name):
             assert now <= WAITS, (call, effect, said)
-        if matches(effect.closed, name):
-            callers = range(len(CALLERS))
-            results = [after[member, tool, number] for number in callers]
-            assert REFUSED in results, (call, effect, said)
+        # And nothing else. With a star it stands for some of the tools that fit it.
+        exact = virtual_bundle_rules._MOST_STARS > 0
+        if exact and set(effect.closed).intersection(name):
+            assert any(
+                after[member, tool, number] == REFUSED < first[member, tool, number]
+                for number in callers
+            ), (call, effect, said)
 
 
 def open_to(before, had, coming):

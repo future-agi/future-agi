@@ -1,5 +1,6 @@
 """Unit and integration tests for org-config write safety and guardrail hardening."""
 
+import time
 from unittest.mock import patch
 
 import pytest
@@ -67,6 +68,24 @@ class TestOrgConfigDomainPolicyGlobsAndRefusals:
         assert _is_domain_pattern("*.example.com") is True
         assert _is_domain_pattern("https://example.com") is False
         assert _is_domain_pattern("bad domain") is False
+
+    @pytest.mark.parametrize(
+        ("pattern", "name", "fits"),
+        [
+            ("*a*b", "xaab", True),
+            ("*a*b*", "ab", True),
+            ("a*b", "a/b", False),
+            ("*[ab]?c", "xbbxc", True),
+            ("?*?", "a", False),
+            # A star takes the least that lets the next piece fit, as path.Match does.
+            ("*b*[*/]*", "b*]*/b]b", False),
+            ("*" * 300 + "*a" * 300 + "z", "a" * 200, False),
+        ],
+    )
+    def test_go_glob_shares_a_name_out_once(self, pattern, name, fits):
+        started = time.perf_counter()
+        assert (_go_glob(pattern).fullmatch(name) is not None) is fits
+        assert time.perf_counter() - started < 2
 
     def test_domain_policy_problems_reports_invalid_patterns(self):
         problems = _domain_policy_problems(

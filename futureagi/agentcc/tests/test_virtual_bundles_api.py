@@ -460,6 +460,29 @@ class TestABundleThatIsSavedAgain:
             "users": ["user-1", "group:ws-2"],
         }
 
+    def test_the_list_goes_out_of_every_virtual_server_at_once(self, auth_client, user):
+        """What the release note says to do before the app goes back a version."""
+        rule = {"require": "write", "validity": "once"}
+        held = {"approval": {**rule, "also_tools": ["github/read"]}}
+        self._seed(user.organization, {**self.BUNDLE, **held}, github=held)
+        without = {"approval": {"also_tools": None}}
+        response = auth_client.post(
+            "/agentcc/gateways/default/update-config/",
+            {"mcp": {"virtual_servers": {"desk": without, "github": without}}},
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        config = AgentccOrgConfig.no_workspace_objects.get(
+            organization=user.organization, is_active=True, deleted=False
+        )
+        for virtual_server in config.mcp["virtual_servers"].values():
+            assert virtual_server["approval"] == rule
+        # The rest of the bundle is as it was.
+        assert config.mcp["virtual_servers"]["desk"] == {
+            **self.BUNDLE,
+            "approval": rule,
+        }
+
     @pytest.mark.parametrize("member", ["github", "github@work"])
     def test_what_is_hidden_or_denied_later_is_so_in_the_bundle_too(
         self, auth_client, user, member
