@@ -1806,6 +1806,25 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### PII detection finds phone numbers of other countries, and IBANs with spaces
+
+- The check found phone numbers in the forms of the US only. It finds those of other
+  countries now when they start with `+` and the country code, in the usual groupings:
+  `+34 612 345 678`, `+44 (0)20 7946 0958`, `+49 30 / 1234567`, `+4915123456789`. The page
+  says so.
+- It does not find a number without the `+` or with `00` before it, one of less than nine
+  digits, and nine digits written whole. A long amount with a `+` and spaces between its
+  thousands can have the length of a phone number, and is taken for one then.
+- It found an IBAN only when it was written without spaces. One in groups of four is found
+  too, when its check digits are right.
+
+Proof: `TestNumbersOfOtherCountries`, `TestNoNumberOfTheUSIsLost`.
+
+**Who notices:** organizations that use PII detection with phone numbers or IBANs, or with
+no choice of types. A text with such a number is blocked, masked or logged now, as the
+check says. **What to do:** a company whose check blocks and that sends such numbers on
+purpose chooses the types that the check looks for, or lets it warn.
+
 ### Checks on an answer run to their end
 
 - A check on an answer runs to its end, within its own time limit, also when the

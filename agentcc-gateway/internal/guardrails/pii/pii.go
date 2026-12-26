@@ -348,8 +348,11 @@ func (g *PIIGuardrail) detect(ctx context.Context, text string) []Detection {
 			return detections
 		}
 		matches := d.pattern.FindAllStringIndex(text, -1)
-		if d.entityType == "phone" {
-			matches = validPhoneMatches(text, matches)
+		switch d.entityType {
+		case "phone":
+			matches = withInternationalPhones(text, validPhoneMatches(text, matches))
+		case "iban":
+			matches = append(matches, spacedIBANs(text)...)
 		}
 		for _, m := range matches {
 			detections = append(detections, Detection{
@@ -578,6 +581,7 @@ func defaultPatterns() map[string]string {
 		// Phone: US delimited formats (+1-555-123-4567, (555) 123-4567, 555.123.4567,
 		// 555-123-4567, 555 123 4567) and E.164 +15551234567. Bare 10-digit runs
 		// without separators are excluded to avoid matching UUIDs, git SHAs and IDs.
+		// Numbers of other countries are found by withInternationalPhones.
 		"phone": `(?:\+?1[\s\-.]?)?(?:\([2-9]\d{2}\)[\s\-.]?|[2-9]\d{2}[\s\-.])\d{3}[\s\-.]\d{4}|\+1[2-9]\d{2}\d{3}\d{4}`,
 
 		// SSN: 123-45-6789 or 123 45 6789 (RE2 compatible — excludes 000/666/9xx).
@@ -603,7 +607,8 @@ func defaultPatterns() map[string]string {
 		// US Driver's license: context keyword followed by state letter + digits.
 		"drivers_license": `(?i)(?:driver'?s?\s*(?:license|lic)|DL)[#:\s]+[A-Z]\d{4,12}\b`,
 
-		// IBAN: 2-letter country code + 2 check digits + up to 30 alphanum.
+		// IBAN: 2-letter country code + 2 check digits + up to 30 alphanum. One in
+		// groups of four is found by spacedIBANs.
 		"iban": `\b[A-Z]{2}\d{2}[A-Z0-9]{4,30}\b`,
 
 		// US ZIP code: 5+4 format only (5-digit alone is too common for false positives).
