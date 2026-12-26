@@ -1079,7 +1079,11 @@ func says(value any) bool {
 // resultWithMedia is the content of a tool message with the pictures that the
 // functionResponse carries beside its text, and a drop for each other file.
 func resultWithMedia(text string, files []geminiPart) (json.RawMessage, []string) {
-	parts := []map[string]any{{"type": "text", "text": text}}
+	var parts []map[string]any
+	if text != "" {
+		parts = append(parts, map[string]any{"type": "text", "text": text})
+	}
+	pictures := false
 	var drops []string
 	for _, file := range files {
 		var mimeType, url string
@@ -1096,9 +1100,9 @@ func resultWithMedia(text string, files []geminiPart) (json.RawMessage, []string
 			drops = append(drops, "function_response_file_unsupported")
 			continue
 		}
-		parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}})
+		parts, pictures = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}}), true
 	}
-	if len(parts) == 1 {
+	if !pictures {
 		content, _ := json.Marshal(text)
 		return content, drops
 	}
