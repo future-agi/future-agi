@@ -222,6 +222,7 @@ from agentcc.services.guardrail_sync import (
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
 )
+from agentcc.services.log_mode_offer import refuse_mode_not_offered
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_server_entry_error,
     mcp_managed_servers_write_error,
@@ -4306,6 +4307,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
             require_licence_to_turn_on(active_config, new_config)
+            refuse_mode_not_offered(active_config, new_config)
             require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()
             if on_saved is not None:

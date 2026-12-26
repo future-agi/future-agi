@@ -50,7 +50,7 @@ func realEstimatorReserving(org *tenant.OrgConfig, reserveOutput int) budgetplug
 		in, out, _ := db.GetLimits(model)
 		return in, out
 	}
-	return orgAdmissionEstimator(prices, cost.AdmissionPrice, limits, 10, reserveOutput)
+	return orgAdmissionEstimator(prices, cost.AdmissionPrice, limits, 10, reserveOutput, nil)
 }
 
 func TestOrgAdmissionEstimatorPricesTheWorstCase(t *testing.T) {
@@ -338,7 +338,7 @@ func TestOrgAdmissionEstimatorAfterAMissInThePriceList(t *testing.T) {
 	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
 	cost.SetFallbackModelDB(func() *modeldb.ModelDB { return second })
 	cost.SetStatedCostProviders(func(rc *models.RequestContext) bool { return rc.Provider == "acme" })
-	estimate := orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096)
+	estimate := orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096, nil)
 	for _, tc := range []struct {
 		model, provider string
 		want            budgetplugin.EstimateState
@@ -362,7 +362,7 @@ func TestCallsWithNoPriceLeaveRoomForPaidOnes(t *testing.T) {
 	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
 	cost.SetStatedCostProviders(func(*models.RequestContext) bool { return true })
 	p := burstPlugin(1, false)
-	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096))
+	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096, nil))
 
 	paid := func() *models.RequestContext { return estimateRC("gpt-4o", "openai", models.BillingModeBYOK, "chat") } // $0.01
 	spent := paid()
@@ -391,7 +391,7 @@ func TestAStatedCostIsBookedAndNotHeld(t *testing.T) {
 	cost.SetStatedCostProviders(func(*models.RequestContext) bool { return true })
 	p := burstPlugin(0.505, false)
 	p.SetDefaultHold(0.5) // with it held, no other call has room
-	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096))
+	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096, nil))
 	paid := func() *models.RequestContext { return estimateRC("gpt-4o", "openai", models.BillingModeBYOK, "chat") } // $0.01
 
 	stated := estimateRC("nobody-lists-this", "acme", models.BillingModeBYOK, "chat")
@@ -423,7 +423,7 @@ func TestAListedModelRecordedWithNoCostClosesTheBudget(t *testing.T) {
 	getDB := func() *modeldb.ModelDB { return db }
 	cost := costplugin.New(true, getDB, tenant.NewStore(), nil)
 	p := burstPlugin(0.02, false) // less than two calls of 1,000 output tokens at $12 a million
-	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096))
+	p.SetAdmissionEstimator(orgAdmissionEstimator(server.ModelDBPriceLookup(getDB), cost.AdmissionPrice, nil, 0, 4096, nil))
 	call := func() *models.RequestContext {
 		return estimateRC("gemini-3.1-pro-preview", "vertex_ai", models.BillingModeBYOK, "chat")
 	}
@@ -480,7 +480,7 @@ func TestACallOnCreditsRecordedWithNoCostAddsNothingToTheBudget(t *testing.T) {
 	cost.SetPricer(costplugin.NewPricer(getDB, func() models.PriceLookup { return prices }))
 	p := burstPlugin(0.02, false) // less than two calls of 1,000 output tokens at $15 a million
 	held := false
-	estimate := orgAdmissionEstimator(prices, cost.AdmissionPrice, nil, 0, 4096)
+	estimate := orgAdmissionEstimator(prices, cost.AdmissionPrice, nil, 0, 4096, nil)
 	p.SetAdmissionEstimator(func(ctx context.Context, rc *models.RequestContext, a budgetplugin.Attempt) budgetplugin.CallEstimate {
 		e := estimate(ctx, rc, a)
 		held = held || e.State == budgetplugin.Estimated && e.USD > 0.01

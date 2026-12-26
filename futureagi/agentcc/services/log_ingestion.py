@@ -25,7 +25,7 @@ from agentcc.services.key_metadata import (
     RL_SESSION_METERING_PURPOSE,
 )
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
-from agentcc.services.request_metrics import settles_request
+from agentcc.services.request_metrics import request_id_of, settles_request
 from model_hub.services.credit_ledger_port import (
     CODE_CREDITS_INSUFFICIENT,
     CREDIT_REPEAT_TAG,
@@ -1429,6 +1429,7 @@ def _ingest_org_logs(org, logs):
     _meter_requests(
         org,
         entries=billed_entries,
+        logged=entries,
         stored_bytes=stored_bytes,
         storage_mode=storage_mode,
     )
@@ -1589,6 +1590,7 @@ def _ingest_unstored_logs(org, logs):
     _meter_requests(
         org,
         entries=billed_entries,
+        logged=entries,
         stored_bytes=0,
         storage_mode="off",
     )
@@ -1645,14 +1647,17 @@ def _is_refused_credit_repeat(entry) -> bool:
     )
 
 
-def _meter_requests(org, *, entries, stored_bytes, storage_mode):
+def _meter_requests(org, *, entries, logged, stored_bytes, storage_mode):
     """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes.
+
+    ``logged`` are all new entries of the batch, also those of the platform's own
+    keys: the gateway can keep a place for each (``held_requests``).
 
     The entries were not seen before, by request id. Their events get an id of
     their own, so they are kept while Redis is away (see ``emit``). An entry
     without a request id can come again, and nothing tells.
     """
-    if not entries and stored_bytes <= 0:
+    if not logged and stored_bytes <= 0:
         return
     try:
         try:
@@ -1665,6 +1670,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
 
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services import held_requests
         from ee.usage.services.emitter import emit
 
         def own_id() -> dict[str, Any]:
@@ -1680,14 +1686,21 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
         )
         # A refused try is not a use. Counted, it would push the usage further
         # over the very limit that refused it.
-        regular_requests = sum(
-            1
+        counted = [
+            e
             for e in calls
             if not _is_semantic_cache_hit(e) and not _refused_by_usage_limit(e)
+        ]
+        held = held_requests.settle(
+            str(org.id),
+            logged=map(request_id_of, logged),
+            counted=map(request_id_of, counted),
         )
 
-        if regular_requests > 0:
+        if counted:
             props: dict[str, Any] = {"batch_size": len(entries)}
+            if held:
+                props[held_requests.EVENT_PROPERTY] = held
             if exact_or_cond_hits > 0:
                 props["exact_or_conditional_cache_hits"] = exact_or_cond_hits
             if stored_bytes > 0:
@@ -1696,7 +1709,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
                 UsageEvent(
                     org_id=str(org.id),
                     event_type=BillingEventType.GATEWAY_REQUEST,
-                    amount=regular_requests,
+                    amount=len(counted),
                     properties=props,
                     **own_id(),
                 )

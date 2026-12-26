@@ -142,7 +142,8 @@ var capabilitySwitches = []capabilitySwitch{
 	{"response_schema", "the request asks for a json_schema response format",
 		func(c *tenant.CapabilityOverrideOrg) *bool { return c.ResponseSchema },
 		func(r *models.ChatCompletionRequest) bool {
-			return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_schema"
+			format := r.RequiredFormat()
+			return format != nil && format.Type == "json_schema"
 		}},
 	{"system_messages", "the request sends a system message",
 		func(c *tenant.CapabilityOverrideOrg) *bool { return c.SystemMessages },

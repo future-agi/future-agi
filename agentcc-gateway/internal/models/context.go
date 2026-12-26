@@ -194,6 +194,12 @@ type RequestContext struct {
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
 	// notes from this baseline rather than accumulating stale provider drops.
 	TranslationDrops []string
+	// Sent is what the latest attempt sent (added_parts.go), nil for an attempt
+	// that sent the request as it stands.
+	Sent *SentForms
+	// FailedForms names each provider and model where, in this request, a call with what
+	// the gateway adds failed. Its other tries there go out as before.
+	FailedForms []string
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -438,6 +444,9 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// PlaceTaken is set while the request counts against its organization's
+	// request limit and the platform has not counted it yet (quota plugin).
+	PlaceTaken bool
 	// CacheBypass is set by a handler whose wire response cannot be rebuilt
 	// from a cached entry: the cache key does not cover the option that
 	// shapes it (native /v1/completions echo, best_of and a list of prompts).
@@ -659,6 +668,7 @@ func (rc *RequestContext) Release() {
 	clear(rc.removedSecretFingerprints)
 	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
+	rc.Sent, rc.FailedForms = nil, nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil

@@ -576,6 +576,9 @@ func main() {
 		}
 		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
+		if quotaPlugin != nil {
+			quotaPlugin.TakePlaces(context.Background(), cfg.Server.MaxRequestTimeout)
+		}
 		wiring.events = logFlusher.EnqueueEvent
 		go logFlusher.Run(context.Background())
 		slog.Info("log flusher enabled",
@@ -769,7 +772,7 @@ func main() {
 				in, out, _ := db.GetLimits(model)
 				return in, out
 			},
-			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
+			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens, h.FirstForm))
 	}
 	costPlugin.SetPriceTables(srv.PriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)

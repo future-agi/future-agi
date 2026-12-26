@@ -530,3 +530,26 @@ func TestNativeInspectionPreservesContentLevelFields(t *testing.T) {
 		t.Errorf("view.Extra[gemini_content_extras] = %q; want absent for a request without content-level residual fields", raw)
 	}
 }
+
+// Google gets a Gemini client's own body. The view has the schema in another
+// dialect, so what the rewriting leaves out or changes must be there as well.
+func TestEveryFieldOfAnAnswerSchemaIsInspected(t *testing.T) {
+	for _, field := range []string{
+		`"type":"SECRET"`, `"format":"SECRET"`, `"title":"SECRET"`, `"description":"SECRET"`, `"nullable":"SECRET"`, `"enum":["SECRET"]`,
+		`"type":"INTEGER","enum":["1","SECRET"]`, `"example":"SECRET"`, `"default":"SECRET"`, `"pattern":"SECRET"`, `"minItems":"SECRET"`,
+		`"propertyOrdering":["SECRET"]`, `"property_ordering":["SECRET"]`, `"required":["SECRET"]`, `"properties":{"SECRET":{"type":"STRING"}}`,
+		`"properties":{"a":{"type":"SECRET"}}`, `"properties":{"a":{"type":"OBJECT","propertyOrdering":["SECRET"]}}`,
+		`"items":{"type":"SECRET"}`, `"anyOf":[{"type":"SECRET"}]`, `"any_of":[{"title":"SECRET"}]`, `"x-note":"SECRET"`, `"SECRET":null`,
+	} {
+		for _, place := range []string{"responseSchema", "response_schema", "responseJsonSchema"} {
+			field := strings.ReplaceAll(field, "SECRET", testAWSKey)
+			view, err := gemini.NativeInspectionRequest([]byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"responseMimeType":"application/json","` + place + `":{` + field + `}}}`))
+			if err != nil {
+				t.Fatalf("%s: %v", field, err)
+			}
+			if !strings.Contains(string(mustMarshal(t, view)), testAWSKey) {
+				t.Errorf("%s: %s is sent on and not in the view", place, field)
+			}
+		}
+	}
+}

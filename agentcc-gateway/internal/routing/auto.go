@@ -386,7 +386,7 @@ func requestNeeds(req *models.ChatCompletionRequest) []string {
 	if len(req.Tools) > 0 {
 		needs = append(needs, "tools")
 	}
-	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_schema" {
+	if format := req.RequiredFormat(); format != nil && format.Type == "json_schema" {
 		needs = append(needs, "structured output")
 	}
 	probe := modeldb.CapabilityFlags{FunctionCalling: true, ResponseSchema: true}

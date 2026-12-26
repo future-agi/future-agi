@@ -26,6 +26,9 @@ const (
 	// minAPIVersionMaxCompletionTokens is the first Azure api-version that accepts
 	// max_completion_tokens. Earlier ones reject it.
 	minAPIVersionMaxCompletionTokens = "2024-09-01"
+	// minAPIVersionSchemas is the first that takes the schema of an answer:
+	// https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/structured-outputs
+	minAPIVersionSchemas = "2024-08-01-preview"
 )
 
 // Provider implements the Provider interface for Azure OpenAI.
@@ -101,6 +104,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the deployment every call names for model
 // (providers.UpstreamModelNamer).
 func (p *Provider) UpstreamModelName(model string) string { return resolveDeployment(model) }
@@ -163,6 +169,12 @@ func (p *Provider) normalizeMaxTokens(req *models.ChatCompletionRequest) {
 		req.MaxCompletionTokens = req.MaxTokens
 	}
 	req.MaxTokens = nil
+}
+
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas, for Azure's own
+// hosts and an api-version that has structured outputs.
+func (p *Provider) DocumentsAnswerSchemas() bool {
+	return p.apiVersion >= minAPIVersionSchemas && p.OutputLimitVendor() != ""
 }
 
 // supportsMaxCompletionTokens reports whether an Azure api-version accepts
