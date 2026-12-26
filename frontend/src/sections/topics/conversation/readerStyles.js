@@ -94,8 +94,9 @@ const frame = {
   "& .talk:focus-visible, & .sheet:focus-visible": { outline: "none" },
   "& .sr": {
     position: "absolute",
-    width: 1,
-    height: 1,
+    // In pixels: a bare 1 is 100 % here.
+    width: "1px",
+    height: "1px",
     overflow: "hidden",
     clipPath: "inset(50%)",
     whiteSpace: "nowrap",
