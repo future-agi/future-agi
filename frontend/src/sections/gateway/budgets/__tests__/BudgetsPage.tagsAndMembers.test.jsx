@@ -8,6 +8,7 @@ import { render, screen, within } from "src/utils/test-utils";
 import BudgetRBACSection from "../BudgetRBACSection";
 import { faTestTheme } from "../../__tests__/faTheme";
 import { lastGrid } from "../../providers/__tests__/grid-mock";
+import { formatDateTime } from "../../utils/formatters";
 
 vi.mock(
   "ag-grid-react",
@@ -16,6 +17,7 @@ vi.mock(
 
 const state = vi.hoisted(() => ({
   budgets: null,
+  waiting: [],
   orgLevel: 15,
   asked: null,
   spend: {},
@@ -30,7 +32,11 @@ vi.mock("../../context/useGatewayContext", () => ({
 }));
 vi.mock("../../providers/hooks/useGatewayConfig", () => ({
   useGatewayConfig: () => ({
-    data: { budgets: state.budgets, org_sections_enforced: ["budgets"] },
+    data: {
+      budgets: state.budgets,
+      waiting_tag_budgets: state.waiting,
+      org_sections_enforced: ["budgets"],
+    },
     isLoading: false,
     refetch: vi.fn(),
   }),
@@ -62,7 +68,8 @@ const heightOf = (id) =>
     data: lastGrid.props.rowData.find((one) => one.id === id),
   });
 const WAITS =
-  "Counts every request with this tag since the update. Save it in Org config to let it block them.";
+  "Counts every request with this tag since the update. Let it block them in Org config.";
+const STARTED = "2026-12-26T11:02:00Z";
 
 describe("Budgets page: tags", () => {
   beforeEach(() => {
@@ -73,11 +80,12 @@ describe("Budgets page: tags", () => {
       hard_limit: true,
       tags: {
         "season:winter": { limit: 5, period: "daily" },
-        "season:summer": { limit: 5, period: "daily", request_tags: true },
+        "season:summer": { limit: 5, period: "daily" },
         "season:spring": { limit: 5, period: "daily", hard: false },
-        "season:autumn": { limit: 5, period: "daily", request_tags: true },
+        "season:autumn": { limit: 5, period: "daily" },
       },
     };
+    state.waiting = ["season:winter"];
     state.spend = {
       monthly: { total_spend: 1, tag_spend: {} },
       daily: {
@@ -87,6 +95,7 @@ describe("Budgets page: tags", () => {
           "season:summer": 2,
           "season:spring": 0,
         },
+        tag_spend_since: { "season:autumn": STARTED },
       },
     };
   });
@@ -97,9 +106,11 @@ describe("Budgets page: tags", () => {
     expect(row("tags:season:summer").getByText("$2.00")).toBeInTheDocument();
     expect(row("tags:season:summer").getByText("40% used")).toBeInTheDocument();
     expect(row("tags:season:spring").getByText("0% used")).toBeInTheDocument();
-    // Its spend is not known: no zero.
+    // Its spend is not known: no zero, and from when it is counted.
     expect(
-      row("tags:season:autumn").getByText(/^Counted by the gateway/),
+      row("tags:season:autumn").getByText(
+        `Counted by the gateway since ${formatDateTime(STARTED)}, when it started · limit $5.00`,
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/^Tag spend is the gateway's own count\./),
@@ -110,11 +121,25 @@ describe("Budgets page: tags", () => {
     renderPage();
     expect(row("tags:season:winter").getByText("$6.00")).toBeInTheDocument();
     expect(row("tags:season:winter").getByText(WAITS)).toBeInTheDocument();
+    expect(row("tags:season:winter").getByText("Counts only")).toBeVisible();
+    expect(row("tags:season:summer").getByText("Blocks")).toBeVisible();
     expect(heightOf("tags:season:winter")).toBeGreaterThan(
       heightOf("tags:season:summer"),
     );
-    // Saved since, and one that only warns: nothing to say.
+    // The others wait for nothing.
     expect(screen.getAllByText(WAITS)).toHaveLength(1);
+  });
+
+  it("asks nobody to change it who cannot", () => {
+    state.orgLevel = 3;
+    state.spend = { monthly: { total_spend: 0, organization_spend: 1 } };
+    renderPage();
+    expect(
+      row("tags:season:winter").getByText(
+        /Counts every request with this tag since the update, but does not block them yet\.$/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Let it block them/)).toBeNull();
   });
 });
 
@@ -125,8 +150,9 @@ describe("Budgets page: a member", () => {
       enabled: true,
       org_limit: 25,
       hard_limit: true,
-      tags: { "season:winter": { limit: 5, request_tags: true } },
+      tags: { "season:winter": { limit: 5 } },
     };
+    state.waiting = [];
   });
 
   it("reads the organization's spend where Analytics shows it too, not the own calls", () => {
@@ -137,6 +163,9 @@ describe("Budgets page: a member", () => {
     expect(state.asked).toEqual(["monthly"]);
     expect(row("org_limit").getByText("$26.00")).toBeInTheDocument();
     expect(row("org_limit").getByText("104% used")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Every request in your organization/),
+    ).toBeInTheDocument();
   });
 
   it("reads who sees the spend elsewhere, and never a zero", () => {
@@ -150,5 +179,10 @@ describe("Budgets page: a member", () => {
     expect(row("org_limit").queryByRole("progressbar")).toBeNull();
     expect(screen.queryByText(/% used/)).toBeNull();
     expect(screen.queryByText(/Organization spend for each budget/)).toBeNull();
+    // Nor do the numbers of the last 30 days claim to be the organization's.
+    expect(screen.queryByText(/Every request in your organization/)).toBeNull();
+    expect(
+      screen.getByText(/^Only an Owner or Admin sees the spend of the whole/),
+    ).toBeInTheDocument();
   });
 });

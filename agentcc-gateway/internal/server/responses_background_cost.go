@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -33,6 +34,7 @@ type responsePayer struct {
 	RoutedModel    string            `json:"routed_model,omitempty"`
 	FallbackModel  string            `json:"fallback_model,omitempty"`
 	User           string            `json:"user,omitempty"`
+	Tags           []string          `json:"tags,omitempty"` // a background response's
 	Metadata       map[string]string `json:"metadata"`
 
 	// A stream's only (LateCostPayer).
@@ -84,6 +86,7 @@ func (payer *responsePayer) lateRequest() *models.RequestContext {
 	rc.RoutedModel = payer.RoutedModel
 	rc.FallbackModel = payer.FallbackModel
 	rc.UserID = payer.User
+	rc.SettledTags = payer.Tags
 	for k, v := range payer.Metadata {
 		rc.Metadata[k] = v
 	}
@@ -99,6 +102,7 @@ func backgroundPayer(rc *models.RequestContext) []byte {
 		return nil
 	}
 	payer := payerOf(rc)
+	payer.Tags = budgetplugin.RequestTagKeys(rc)
 	for k, v := range rc.Metadata {
 		if strings.HasPrefix(k, "tag:") {
 			payer.Metadata[k] = v

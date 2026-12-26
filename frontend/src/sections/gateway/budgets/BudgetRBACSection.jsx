@@ -56,6 +56,7 @@ import {
   cleanCost,
   formatCost,
   formatCostUpperBound,
+  formatDateTime,
 } from "../utils/formatters";
 import { overviewCost, val } from "../utils/analyticsHelpers";
 import useCardLayout from "../components/useCardLayout";
@@ -120,12 +121,17 @@ const isOverLimit = (row) =>
   row?.group === "org" &&
   Boolean(overLimitText(row.spend, row.limit));
 
-// A tag budget from before the gateway counted every request with its tag.
-function waitingTagText(row) {
+// A tag budget from before the gateway counted every request with its tag. Only
+// who can save it reads how to change that.
+function waitingTagText(row, canEdit) {
   if (!row?.waitsForSave) return null;
   const verb = row.action === "throttle" ? "throttle" : "block";
-  return `Counts every request with this tag since the update. Save it in Org config to let it ${verb} them.`;
+  return canEdit
+    ? `Counts every request with this tag since the update. Let it ${verb} them in Org config.`
+    : `Counts every request with this tag since the update, but does not ${verb} them yet.`;
 }
+
+const HIDDEN_SPEND = "Only an Owner or Admin sees the spend";
 
 const levelCount = (n) => `${n} ${n === 1 ? "level" : "levels"}`;
 
@@ -140,7 +146,7 @@ const BASE_ROW = ROW_HEIGHT.twoLine;
 const rowHeightOf = (row) =>
   (row?.overriddenBy ? BASE_ROW + 20 : BASE_ROW) +
   (isOverLimit(row) ? OVER_LIMIT_LINE : 0) +
-  (pastLimitText(row) || waitingTagText(row) ? 48 : 0) +
+  (pastLimitText(row) || row?.waitsForSave ? 48 : 0) +
   (row?.amountsWrapped ? AMOUNTS_LINE : 0);
 
 // The organization's budget period (the period a Set budget save counts
@@ -157,6 +163,7 @@ function orgPeriodText(period) {
 // block with a 429, log a warning, or past the limit allow only the set
 // number of requests a minute, counted on each gateway replica.
 function actionChip(row) {
+  if (row.waitsForSave) return { tone: "neutral", label: "Counts only" };
   if (row.action === "block") return { tone: "error", label: "Blocks" };
   if (row.action === "throttle") return { tone: "warning", label: "Throttles" };
   return { tone: "neutral", label: "Warns" };
@@ -312,14 +319,16 @@ AmountsPair.propTypes = {
 function UsedCell({ data, context }) {
   const limitText =
     data.limit > 0 ? formatCostUpperBound(data.limit) : "No limit";
-  const waiting = waitingTagText(data);
+  const waiting = waitingTagText(data, context.canEdit);
   if (
     data.spendHidden ||
     (data.group !== "org" && typeof data.spend !== "number")
   ) {
-    const who = data.spendHidden
-      ? "Only an Owner or Admin sees the spend"
+    // A gateway without a shared store counts from its own start on.
+    const counted = data.countsSince
+      ? `Counted by the gateway since ${formatDateTime(data.countsSince)}, when it started`
       : "Counted by the gateway";
+    const who = data.spendHidden ? HIDDEN_SPEND : counted;
     return (
       <Cell>
         <Typography
@@ -653,6 +662,7 @@ export default function BudgetRBACSection() {
   const [removedLevels, setRemovedLevels] = useState(() => new Set());
 
   const storedBudgets = config?.budgets;
+  const waitingTags = config?.waiting_tag_budgets;
   const rows = useMemo(
     () => budgetRows(storedBudgets).filter((r) => !removedLevels.has(r.level)),
     [storedBudgets, removedLevels],
@@ -703,7 +713,11 @@ export default function BudgetRBACSection() {
             !canEdit &&
             Boolean(read) &&
             typeof spent !== "number",
-          waitsForSave: row.group === "tags" && tagBudgetWaits(row.entry),
+          countsSince:
+            row.group === "tags" ? read?.tag_spend_since?.[row.name] : null,
+          waitsForSave:
+            row.group === "tags" &&
+            tagBudgetWaits(row.name, row.entry, waitingTags),
           spendLoading: row.group === "org" && spend.isLoading && !spent,
           spendFailed: row.group === "org" && spend.isError,
           amountsWrapped: wrappedRows.has(row.id),
@@ -719,8 +733,10 @@ export default function BudgetRBACSection() {
       budgetsOn,
       canEdit,
       wrappedRows,
+      waitingTags,
     ],
   );
+  const spendHidden = gridRows.some((row) => row.spendHidden);
   const showsOrgSpend = gridRows.some(
     (row) => row.group === "org" && !row.spendHidden,
   );
@@ -1007,7 +1023,9 @@ export default function BudgetRBACSection() {
         title={<span id="budgets-month-title">Last 30 days</span>}
         description={
           <>
-            Every request in your organization, from the request logs.
+            {spendHidden
+              ? `${HIDDEN_SPEND} of the whole organization. These are the requests that your workspace reads.`
+              : "Every request in your organization, from the request logs."}{" "}
             Per-request costs are in{" "}
             <Link
               color="text.link"

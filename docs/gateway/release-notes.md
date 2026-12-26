@@ -189,27 +189,44 @@ keep all logs, do nothing or clear the field.
   the metadata `tag:season` = `winter`. Before, it counted only a metadata entry named
   `tag:season`, which no guide described, so such a budget stayed at zero and blocked
   nothing. A request that carries the tag in several ways counts once.
+- The header counts on every route, also on `/v1/messages`, `/v1/responses`, Gemini and
+  speech, which did not read it before. Chat still refuses tags that are not valid. The
+  other routes leave them out and serve the request, as before.
 - **A tag budget from before the update refuses nothing new by itself.** It counts all
   these requests from the update on and shows the spend, but it blocks or throttles
-  them only after somebody has saved it again. Until then it holds what it held before.
-  The Budgets page says so beside it. What was counted since the update counts at once
-  when it is saved. A budget that only warns needs no save.
-- Budgets shows what the gateway counted for each tag. Before, it showed no amount. A
-  spend that the gateway does not know, such as right after a start, is not shown as
-  zero.
+  them only after somebody has changed it and saved, or let it. Until then it holds what
+  it held before, and the Budgets page calls it "Counts only". What was counted since
+  the update counts at once when it is saved. A budget that only warns needs no save.
+  Once saved, a budget stays so until it is removed, also when an older version of the
+  settings is put back.
+- Budgets shows what the gateway counted for each tag. Before, it showed no amount. With
+  Redis that is the count of the whole period; requests that were counted only since the
+  update are in it from the update on. Without Redis a gateway counts in its own memory.
+  When it was started inside the period, the page shows no amount and says from when it
+  counts.
 - A member who opens Budgets no longer reads "0% used" for the organization's budget.
   In the default workspace a member reads the organization's spend, as in Analytics.
   Elsewhere the page says that only an Owner or Admin sees it.
-- `GET /agentcc/spend-summary/` answers a member with `organization_spend` there, and an
-  Owner or Admin with `tag_spend`. On the gateway,
-  `GET /-/orgs/{org_id}/budgets/tags` has the spend of each tag budget.
+- `GET /agentcc/gateways/default/config/` has `waiting_tag_budgets`: the tag budgets that
+  count and do not block yet. `GET /agentcc/spend-summary/` answers an Owner or Admin
+  with `tag_spend` and `tag_spend_since`, and a member of the default workspace with
+  `organization_spend`. On the gateway, `GET /-/orgs/{org_id}/budgets/tags` has the
+  spend of each tag budget.
+- **Going back to the release before is safe.** Which budgets were saved is stored apart
+  from the settings, so the older app and gateway read these as before. There, tag
+  budgets hold what they held before; after the next update they hold as saved.
+  A gateway that is still the older one gets the settings without the mark, and the save
+  says so.
 - Tag budgets in the gateway's own config file (`budgets.tags`) count as before, only a
   metadata entry named `tag:<name>`.
 
 Proof: `TestATagBudgetHoldsEveryRequestWithItsTag`,
+`TestATagInTheHeaderCountsOnEveryRoute`,
 `TestATagBudgetFromBeforeCountsThemAndRefusesWhatItDidBefore`,
-`TestARequestWithATagInSeveralWaysCountsOnce`, `TestAdminReadsWhatATagBudgetCounted`,
+`TestARequestWithATagInSeveralWaysCountsOnce`, `TestTheSpendOfATagIsTheLargerCount`,
+`TestAGatewayWithoutASharedLedgerSaysFromWhenItCounts`,
 `test_only_a_save_of_the_budget_itself_marks_it`,
+`test_an_older_gateway_gets_the_settings_without_the_mark`,
 `test_a_member_reads_the_organizations_spend_where_analytics_shows_it`.
 
 **Who notices:** companies with a budget for a tag. **What to do:** to let a budget from

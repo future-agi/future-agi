@@ -155,7 +155,7 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 				return err
 			}
 		}
-		for _, tagKey := range requestTagKeys(rc) {
+		for _, tagKey := range RequestTagKeys(rc) {
 			if lc := budgets.Tags[tagKey]; lc.HoldsRequestTags() {
 				if err := level(levelTag, LevelRequestTag, tagKey, lc); err != nil {
 					return err

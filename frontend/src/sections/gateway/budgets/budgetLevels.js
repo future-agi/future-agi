@@ -279,14 +279,14 @@ export function spendPeriods(rows, { withTags = false } = {}) {
   return [...new Set(rows.filter(shown).map((r) => r.period))].sort();
 }
 
-// A tag budget from before the gateway counted tags in x-agentcc-tags and in a
-// request's metadata. It counts them, but blocks or throttles by them only
-// after somebody has saved it again (request_tags, set by the server).
-export function tagBudgetWaits(entry) {
+// Whether the tag budget `name` counts every request with its tag, but blocks or
+// throttles by that only after somebody has saved it again. `waiting` is the
+// config read's waiting_tag_budgets. An entry with request_tags is one that is to
+// be saved so (Org config).
+export function tagBudgetWaits(name, entry, waiting) {
   return (
-    isEntry(entry) &&
-    entry.request_tags !== true &&
-    entry.requestTags !== true &&
-    (entryAction(entry) || "block") !== "warn"
+    Array.isArray(waiting) &&
+    waiting.includes(name) &&
+    entry?.request_tags !== true
   );
 }

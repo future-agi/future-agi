@@ -315,7 +315,7 @@ class SpendSummaryView(APIView):
                 elif scope_kind != "org_admin":
                     return self._gm.forbidden_response("Insufficient permissions")
                 elif not window and _has_tag_budgets(org_id):
-                    extra["tag_spend"] = tag_budget_spend(org_id, period)
+                    extra |= tag_budget_spend(org_id, period)
 
             paging = {}
             page_size = request.validated_query_data.get("page_size")

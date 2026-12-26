@@ -19,10 +19,15 @@ import (
 // model that the plugin has a price for.
 func keyBudgetGateway(t *testing.T) (*Server, *auth.KeyStore, *tenant.Store, *budgetplugin.Plugin) {
 	t.Helper()
+	return keyBudgetGatewayAt(t, startHookUpstream(t, 0).URL)
+}
+
+func keyBudgetGatewayAt(t *testing.T, upstream string) (*Server, *auth.KeyStore, *tenant.Store, *budgetplugin.Plugin) {
+	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.Providers["openai"] = config.ProviderConfig{
-		BaseURL: startHookUpstream(t, 0).URL, APIKey: "upstream-test-key", APIFormat: "openai", Models: []string{"gpt-4o"},
+		BaseURL: upstream, APIKey: "upstream-test-key", APIFormat: "openai", Models: []string{"gpt-4o"},
 	}
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -35,6 +40,7 @@ func keyBudgetGateway(t *testing.T) (*Server, *auth.KeyStore, *tenant.Store, *bu
 	srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keys, true), budget), keys, nil, nil, nil, testModelDBPtr(), tenants, nil)
 	releaseTestServer(t, srv)
 	srv.SetBudgetLevelSpend(budget.LevelSpend)
+	srv.SetTagBudgetSpend(budget.TagSpend)
 	srv.ready.Store(true)
 	return srv, keys, tenants, budget
 }

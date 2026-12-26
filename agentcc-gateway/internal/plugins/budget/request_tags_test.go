@@ -2,9 +2,11 @@ package budget
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -135,6 +137,83 @@ func TestCallsInFlightHoldATagBudget(t *testing.T) {
 	}
 	settle(p, running, "1")
 	settle(p, admit(t, p, tagRC(way)), "1")
+}
+
+// Two gateways share the money held for calls in flight, under the counter that
+// the budget is held to.
+func TestCallsInFlightOnAnotherGatewayHoldATagBudget(t *testing.T) {
+	shared := &recordingHolds{fakeSharedHoldBackend: newFakeSharedHoldBackend()}
+	gateway := func() *Plugin {
+		p := New(nil, testPricing(), false, tagStore(&tenant.BudgetLevelConfig{Limit: 1, RequestTags: true}))
+		p.SetRedisBudget(shared)
+		p.SetAdmissionEstimator(fixedEstimate(0.6))
+		return p
+	}
+	one, another := gateway(), gateway()
+	way := newWays["x-agentcc-tags"]
+	running := admit(t, one, tagRC(way))
+	if err := refuse(t, another, tagRC(way)); !strings.Contains(err.Message, "tag 'season:winter' budget") {
+		t.Errorf("a call on another gateway beside it: %s", err.Message)
+	}
+	for key, holds := range shared.holds {
+		if len(holds) > 0 && !strings.Contains(fmt.Sprint(key), LevelRequestTag) {
+			t.Errorf("held under %v", key)
+		}
+	}
+	settle(one, running, "0.1")
+	if n := shared.held(); n != 0 {
+		t.Errorf("%d holds are left", n)
+	}
+	settle(another, admit(t, another, tagRC(way)), "0.1")
+}
+
+func TestTheSpendOfATagIsTheLargerCount(t *testing.T) {
+	p := New(nil, nil, false, tagStore(&tenant.BudgetLevelConfig{Limit: 10}))
+	p.countsSince = time.Time{} // as if it had counted the whole period
+	spend := func() float64 {
+		t.Helper()
+		usd, known, since := p.TagSpend(tagOrg, winterTag, "daily")
+		if !known || !since.IsZero() {
+			t.Fatalf("known %v, since %v", known, since)
+		}
+		return usd
+	}
+	settle(p, admit(t, p, tagRC(firstWay)), "2")
+	settle(p, admit(t, p, tagRC(newWays["x-agentcc-tags"])), "1")
+	if usd := spend(); usd != 3 {
+		t.Errorf("both forms: %v, want 3", usd)
+	}
+	// What the first form alone had counted before the update.
+	p.getOrgHierarchy(tagOrg).getOrCreateCounter(levelTag, winterTag).totalSpend = 8
+	if usd := spend(); usd != 8 {
+		t.Errorf("the first form counted more: %v, want 8 and not the sum", usd)
+	}
+}
+
+func TestAGatewayWithoutASharedLedgerSaysFromWhenItCounts(t *testing.T) {
+	p := New(nil, nil, false, tagStore(&tenant.BudgetLevelConfig{Limit: 10}))
+	settle(p, admit(t, p, tagRC(newWays["x-agentcc-tags"])), "2")
+	if _, known, since := p.TagSpend(tagOrg, winterTag, "daily"); known || !since.Equal(p.countsSince) || since.IsZero() {
+		t.Errorf("started inside the day: known %v, since %v", known, since)
+	}
+	if _, known, _ := p.TagSpend(tagOrg, winterTag, "total"); known {
+		t.Error("a budget that never starts again is known after a start")
+	}
+
+	// The next day it has counted from its beginning on.
+	started := p.countsSince
+	p.now = func() time.Time { return started.Add(24 * time.Hour) }
+	settle(p, admit(t, p, tagRC(newWays["x-agentcc-tags"])), "1")
+	if usd, known, _ := p.TagSpend(tagOrg, winterTag, "daily"); !known || usd != 1 {
+		t.Errorf("the next day: %v, known %v", usd, known)
+	}
+
+	// With a shared ledger the count outlives a start.
+	p.now = time.Now
+	p.SetRedisBudget(&recordingHolds{fakeSharedHoldBackend: newFakeSharedHoldBackend()})
+	if _, known, _ := p.TagSpend(tagOrg, winterTag, "daily"); !known {
+		t.Error("not known with a shared ledger")
+	}
 }
 
 func TestAFallbackModelIsHeldToItsTagBudget(t *testing.T) {

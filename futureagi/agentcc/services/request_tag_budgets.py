@@ -3,19 +3,30 @@
 At first a tag budget knew only requests with a metadata entry ``tag:<name>``. The
 gateway counts a tag in ``x-agentcc-tags`` and in the request's metadata now, too. A
 budget from before counts them as well, but it refuses nothing that it did not refuse
-before, until somebody saves it again. ``request_tags`` on its entry says that somebody
-did (agentcc-gateway internal/plugins/budget/request_tags.go).
+before, until somebody saves it again (AgentccHeldRequestTags). The gateway is told so by
+``request_tags`` on the budget's entry, which is added when the settings are sent and is
+never stored in them (agentcc-gateway internal/plugins/budget/request_tags.go).
 """
 
 from collections.abc import Mapping
 from typing import Any
 
 import structlog
+from django.core.cache import cache
 
 logger = structlog.get_logger(__name__)
 
 REQUEST_TAGS = "request_tags"
 _NAMES = (REQUEST_TAGS, "requestTags")
+# The page waits for the gateway's count, and shows the rest without it.
+READ_SECONDS = 2.0
+
+OLDER_GATEWAY = (
+    "Saved. The gateway is of an older version: it does not count a tag in "
+    "x-agentcc-tags or in a request's metadata yet, so tag budgets hold what they "
+    "held before. Update the gateway."
+)
+_OLDER_GATEWAY_SECONDS = 60 * 60
 
 
 def _tags(budgets: Any) -> Mapping[str, Any]:
@@ -29,52 +40,153 @@ def _parts(entry: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
     return rest, any(entry.get(name) is True for name in _NAMES)
 
 
-def mark_saved_tag_budgets(budgets: Any, before: Any) -> Any:
-    """``budgets`` with ``request_tags`` on each tag budget that somebody saved.
+def _held(org_id: Any) -> set[str]:
+    from agentcc.models import AgentccHeldRequestTags
+
+    tags = (
+        AgentccHeldRequestTags.objects.filter(organization_id=org_id)
+        .values_list("tags", flat=True)
+        .first()
+    )
+    return set(tags or ())
+
+
+def save_tag_budgets(org: Any, budgets: Any, before: Any) -> Any:
+    """``budgets`` as they are stored, and remember which tag budgets somebody saved.
 
     That is one that is new or changed against ``before``, the section of the version
-    that was active, one that is sent with the mark, and one that has it already. The
-    same entry sent back, as a save of something else does, is no save of it. Call it on
-    every route that saves settings, not where an older version is put back.
+    that was active, and one that is sent with ``request_tags``. The same entry sent
+    back, as a save of something else does, is no save of it. One that was saved once
+    stays so until it is removed.
+
+    Call it on every route that saves settings, in the transaction of the save and
+    before the version is checked. Not where an older version is put back.
     """
-    if not _tags(budgets):
+    from agentcc.models import AgentccHeldRequestTags
+
+    if not _tags(budgets) and not _tags(before):
         return budgets
-    stored = _tags(before)
-    marked: dict[str, Any] = {}
-    for name, entry in budgets["tags"].items():
+    stored, held = _tags(before), _held(org.pk)
+    kept: dict[str, Any] = {}
+    saved: set[str] = set()
+    for name, entry in _tags(budgets).items():
         if not isinstance(entry, Mapping):
-            marked[name] = entry
+            kept[name] = entry
             continue
-        rest, saved = _parts(entry)
+        kept[name], asked = _parts(entry)
         was = stored.get(name)
-        if isinstance(was, Mapping):
-            kept, had = _parts(was)
-            saved = saved or had or kept != rest
-        else:
-            saved = True
-        marked[name] = {**rest, REQUEST_TAGS: True} if saved else rest
+        same = isinstance(was, Mapping) and _parts(was)[0] == kept[name]
+        if asked or not same or name in held:
+            saved.add(name)
+    if saved != held:
+        AgentccHeldRequestTags.objects.update_or_create(
+            organization=org, defaults={"tags": sorted(saved)}
+        )
+    return {**budgets, "tags": kept} if kept else budgets
+
+
+def with_request_tags(org_id: Any, budgets: Any) -> Any:
+    """``budgets`` as they are sent to the gateway: with the mark on each that holds."""
+    tags = _tags(budgets)
+    held = _held(org_id) if tags else set()
+    if not held:
+        return budgets
+    marked = {
+        name: {**entry, REQUEST_TAGS: True}
+        if name in held and isinstance(entry, Mapping)
+        else entry
+        for name, entry in tags.items()
+    }
     return {**budgets, "tags": marked}
 
 
-def tag_budget_spend(org_id: Any, period: str) -> dict[str, float]:
+def waiting_tag_budgets(org_id: Any, budgets: Any) -> list[str]:
+    """The tag budgets that count every request with their tag, and would block or
+    throttle by that only after a save. One that only warns has nothing to wait for."""
+    from agentcc.services.config_push import _transform_budgets
+
+    levels = _tags(_transform_budgets(budgets)) if _tags(budgets) else {}
+    if not levels:
+        return []
+    held = _held(org_id)
+    return sorted(
+        name
+        for name, entry in levels.items()
+        if name not in held and isinstance(entry, Mapping) and not _only_warns(entry)
+    )
+
+
+def _only_warns(entry: Mapping[str, Any]) -> bool:
+    """As the gateway reads it (BudgetLevelConfig.LevelAction)."""
+    action = str(entry.get("action") or "").strip().lower()
+    return entry.get("hard") is False if not action else action == "warn"
+
+
+def without_request_tags(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The settings as a gateway of the release before takes them. None when they hold
+    nothing that it does not know."""
+    tags = _tags(payload.get("budgets"))
+    plain = {
+        name: _parts(entry)[0] if isinstance(entry, Mapping) else entry
+        for name, entry in tags.items()
+    }
+    if plain == tags:
+        return None
+    return {**payload, "budgets": {**payload["budgets"], "tags": plain}}
+
+
+def refuses_request_tags(error: Any) -> bool:
+    """Whether a gateway refused the settings for the mark alone."""
+    return getattr(error, "status_code", None) == 400 and REQUEST_TAGS in str(error)
+
+
+def _older_gateway_key(org_id: Any) -> str:
+    return f"agentcc:gateway_without_request_tags:{org_id}"
+
+
+def remember_older_gateway(org_id: Any, older: bool) -> None:
+    """Only the note beside a save depends on it, so a cache that is away is no error."""
+    try:
+        if older:
+            cache.set(_older_gateway_key(org_id), True, _OLDER_GATEWAY_SECONDS)
+        else:
+            cache.delete(_older_gateway_key(org_id))
+    except Exception as error:  # noqa: BLE001 - cache errors vary by backend
+        logger.warning("older_gateway_not_noted", error_class=type(error).__name__)
+
+
+def older_gateway_note(org_id: Any) -> dict[str, str]:
+    """What a save says when the gateway took the settings without the mark."""
+    try:
+        older = cache.get(_older_gateway_key(org_id))
+    except Exception:  # noqa: BLE001 - cache errors vary by backend
+        older = None
+    return {"gateway_warning": OLDER_GATEWAY} if older else {}
+
+
+def tag_budget_spend(org_id: Any, period: str) -> dict[str, dict[str, Any]]:
     """What the gateway counted in ``period`` for each tag budget of the organization.
 
-    A budget whose spend the gateway does not know, or cannot tell, is left out.
+    ``tag_spend`` holds the amounts. ``tag_spend_since`` says for a budget whose spend
+    is not known since when the gateway counts it, where it can say that.
     """
     from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 
+    spend: dict[str, float] = {}
+    since: dict[str, str] = {}
     try:
-        answer = get_gateway_client().get_tag_budgets(org_id)
+        answer = get_gateway_client().get_tag_budgets(org_id, timeout=READ_SECONDS)
     except (GatewayClientError, ValueError) as error:
         # An older gateway has no such answer, and one may be away.
         logger.info("tag_budget_spend_unknown", error_class=type(error).__name__)
-        return {}
+        answer = None
     tags = answer.get("tags") if isinstance(answer, Mapping) else None
-    spend: dict[str, float] = {}
     for name, one in (tags if isinstance(tags, Mapping) else {}).items():
         if not isinstance(one, Mapping) or one.get("period") != period:
             continue
         spent = one.get("spent_usd")
         if isinstance(spent, int | float) and not isinstance(spent, bool):
             spend[str(name)] = float(spent)
-    return spend
+        elif isinstance(one.get("counts_since"), str):
+            since[str(name)] = one["counts_since"]
+    return {"tag_spend": spend, "tag_spend_since": since}

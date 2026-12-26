@@ -16,12 +16,12 @@ const BUDGETS = {
   enabled: true,
   tags: {
     "season:winter": { limit: 5 },
-    "season:summer": { limit: 5, request_tags: true },
+    "season:summer": { limit: 5 },
     "season:spring": { limit: 5, hard: false },
   },
 };
 const WAITS =
-  "Counts every request with this tag since the update, but does not block them yet.";
+  "Counts every request with this tag since the update, but does not block them until it is changed and saved.";
 
 async function openTags() {
   const user = userEvent.setup();
@@ -33,6 +33,7 @@ async function openTags() {
       <BudgetsConfigTab
         budgets={budgets}
         costTracking={{}}
+        waitingTags={["season:winter"]}
         onBudgetsChange={setBudgets}
         onCostTrackingChange={vi.fn()}
       />
@@ -60,19 +61,21 @@ describe("Org config, Budgets: tag budgets from before the update", () => {
     expect(sent()).toEqual({ "season:winter": { request_tags: true } });
   });
 
-  it("takes a changed limit and a new tag as saved", async () => {
+  it("leaves it to the server which budget somebody changed", async () => {
     const { user, sent } = await openTags();
-    fireEvent.change(
-      screen.getAllByRole("spinbutton", { name: "Limit (USD)" })[0],
-      { target: { value: "7" } },
-    );
+    const limit = screen.getAllByRole("spinbutton", { name: "Limit (USD)" })[0];
+    fireEvent.change(limit, { target: { value: "7" } });
     await user.type(screen.getByLabelText("Tag"), "team:support{Enter}");
-
-    expect(screen.queryByText(WAITS)).toBeNull();
     expect(sent()).toEqual({
-      "season:winter": { limit: 7, request_tags: true },
-      "team:support": { limit: 0, request_tags: true },
+      "season:winter": { limit: 7 },
+      "team:support": { limit: 0 },
     });
+    // Until that is saved it does not block.
+    expect(screen.getAllByText(WAITS)).toHaveLength(1);
+
+    // Put back as it was: a save of something else does not start it.
+    fireEvent.change(limit, { target: { value: "5" } });
+    expect(sent()).toEqual({ "team:support": { limit: 0 } });
   });
 
   it("says how a request carries a tag", async () => {

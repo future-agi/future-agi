@@ -8,17 +8,29 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.utils import timezone
 
-from agentcc.models import AgentccOrgConfig, AgentccRequestLog
-from agentcc.services.config_push import _transform_budgets
+from agentcc.models import (
+    AgentccHeldRequestTags,
+    AgentccOrgConfig,
+    AgentccRequestLog,
+)
+from agentcc.services.config_push import _build_payload, push_org_config
 from agentcc.services.gateway_client import GatewayClientError
-from agentcc.services.request_tag_budgets import mark_saved_tag_budgets
+from agentcc.services.org_config_writer import write_config_version
+from agentcc.services.request_tag_budgets import (
+    OLDER_GATEWAY,
+    older_gateway_note,
+    remember_older_gateway,
+    save_tag_budgets,
+    with_request_tags,
+)
 
 UPDATE = "/agentcc/gateways/default/update-config/"
 VERSIONS = "/agentcc/org-configs/"
+READ = "/agentcc/gateways/default/config/"
 SPEND = "/agentcc/spend-summary/"
 TAG = "season:winter"
 OLD = {"limit": 5, "hard": True}
-SAVED = {**OLD, "request_tags": True}
+ASKED = {**OLD, "request_tags": True}
 
 
 def _tags(*entries):
@@ -26,38 +38,61 @@ def _tags(*entries):
     return {"tags": dict(zip(names, entries, strict=False))}
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("sent", "before", "stored"),
+    ("sent", "before", "held", "holds"),
     [
-        (_tags(OLD), {}, _tags(SAVED)),
-        (_tags({**OLD, "limit": 9}), _tags(OLD), _tags({**SAVED, "limit": 9})),
-        (_tags(SAVED), _tags(OLD), _tags(SAVED)),
-        ({"tags": {TAG: {**OLD, "requestTags": True}}}, _tags(OLD), _tags(SAVED)),
-        (_tags(OLD), _tags(SAVED), _tags(SAVED)),
-        (_tags(OLD), _tags(OLD), _tags(OLD)),
-        (_tags(OLD, OLD), _tags(OLD), _tags(OLD, SAVED)),
-        ({"org_limit": 3}, _tags(OLD), {"org_limit": 3}),
-        (None, _tags(OLD), None),
+        (_tags(OLD), {}, [], [TAG]),
+        (_tags({**OLD, "limit": 9}), _tags(OLD), [], [TAG]),
+        (_tags(ASKED), _tags(OLD), [], [TAG]),
+        ({"tags": {TAG: {**OLD, "requestTags": True}}}, _tags(OLD), [], [TAG]),
+        (_tags(OLD), _tags(OLD), [TAG], [TAG]),
+        (_tags(OLD), _tags(OLD), [], []),
+        (_tags(OLD, OLD), _tags(OLD), [], ["season:summer"]),
+        ({"org_limit": 3}, _tags(OLD), [TAG], []),
+        ({"org_limit": 3}, {"org_limit": 2}, [], []),
+        (None, _tags(OLD), [], []),
     ],
     ids=[
         "new",
         "changed",
-        "saved again",
-        "saved again, other name",
-        "an old page sends a saved one without the mark",
+        "asked for",
+        "asked for by its other name",
+        "sent back after it was saved",
         "sent back as it was",
         "a new one beside it",
+        "removed",
         "no tags",
         "no section",
     ],
 )
-def test_which_tag_budgets_somebody_saved(sent, before, stored):
-    assert mark_saved_tag_budgets(sent, before) == stored
+def test_which_tag_budgets_somebody_saved(organization, sent, before, held, holds):
+    if held:
+        AgentccHeldRequestTags.objects.create(organization=organization, tags=held)
+
+    stored = save_tag_budgets(organization, sent, before)
+
+    # The mark stands apart: the release before refuses a budget that has it.
+    assert "request" not in str(stored)
+    assert _held(organization) == holds
+    in_force = with_request_tags(organization.pk, stored)
+    marked = [
+        name
+        for name, entry in ((in_force or {}).get("tags") or {}).items()
+        if entry.get("request_tags") is True
+    ]
+    assert marked == holds
+
+
+def _held(organization):
+    row = AgentccHeldRequestTags.objects.filter(organization=organization).first()
+    return row.tags if row else []
 
 
 @pytest.fixture
 def old_budget(organization):
     with (
+        patch("agentcc.services.config_push._assemble_providers", return_value={}),
         patch("agentcc.views.gateway.push_org_config", return_value=True),
         patch(
             "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
@@ -69,10 +104,20 @@ def old_budget(organization):
         )
 
 
-def _stored(organization):
+def _active(organization):
     return AgentccOrgConfig.no_workspace_objects.get(
         organization=organization, is_active=True
-    ).budgets["tags"]
+    )
+
+
+def _sent(organization):
+    """The tag budgets as the gateway gets them."""
+    payload = _build_payload(str(organization.pk), _active(organization))
+    return payload["budgets"]["tags"]
+
+
+def _waiting(auth_client):
+    return auth_client.get(READ).json()["result"]["waiting_tag_budgets"]
 
 
 def test_only_a_save_of_the_budget_itself_marks_it(
@@ -85,18 +130,121 @@ def test_only_a_save_of_the_budget_itself_marks_it(
     save(UPDATE, budgets={"org_limit": 50})
     save(UPDATE, tool_policy={"enabled": False})
     save(VERSIONS, budgets={"org_limit": 60, **_tags(OLD)})
-    assert _stored(organization) == {TAG: OLD}
+    assert _held(organization) == []
+    assert _waiting(auth_client) == [TAG]
+    assert "request_tags" not in _sent(organization)[TAG]
 
     save(UPDATE, budgets={"tags": {TAG: {"request_tags": True}}})
-    assert _stored(organization) == {TAG: SAVED}
-    # The gateway is told.
-    assert _transform_budgets(_tags(SAVED))["tags"][TAG]["request_tags"] is True
+    assert _active(organization).budgets["tags"] == {TAG: OLD}
+    assert _waiting(auth_client) == []
+    assert _sent(organization)[TAG]["request_tags"] is True
 
+    # An older version neither starts a budget nor stops one.
     auth_client.post(f"{VERSIONS}{old_budget.pk}/activate/")
-    assert _stored(organization) == {TAG: OLD}
+    assert _active(organization).pk == old_budget.pk
+    assert _sent(organization)[TAG]["request_tags"] is True
 
-    save(UPDATE, budgets={"tags": {TAG: {"limit": 7}}})
-    assert _stored(organization) == {TAG: {**SAVED, "limit": 7}}
+    save(UPDATE, budgets={"tags": {TAG: None}})
+    assert _held(organization) == []
+    auth_client.post(f"{VERSIONS}{old_budget.pk}/activate/")
+    assert _waiting(auth_client) == [TAG]
+
+
+@pytest.mark.parametrize("route", ["update-config", "org-configs", "the writer"])
+def test_a_changed_limit_marks_it_on_every_route(
+    auth_client, organization, old_budget, route
+):
+    changed = {TAG: {**OLD, "limit": 7}}
+    if route == "the writer":
+        write_config_version(
+            organization, {"budgets": {"tags": changed}}, push=lambda config: True
+        )
+    else:
+        url = UPDATE if route == "update-config" else VERSIONS
+        reply = auth_client.post(url, {"budgets": {"tags": changed}}, format="json")
+        assert reply.status_code == 200, reply.content
+
+    assert _active(organization).budgets["tags"] == changed
+    assert _sent(organization)[TAG]["request_tags"] is True
+
+
+def test_a_budget_that_only_warns_waits_for_nothing(
+    auth_client, organization, old_budget
+):
+    old_budget.budgets = {
+        "tags": {
+            TAG: {"limit": 5, "hard": False},
+            "season:summer": {"limit": 5, "action": "warn"},
+            "season:spring": {"limit": 5, "action": "throttle"},
+            "season:autumn": {"limit": 5},
+        }
+    }
+    old_budget.save(update_fields=["budgets"])
+    assert _waiting(auth_client) == ["season:autumn", "season:spring"]
+
+
+class _OlderGateway:
+    """Refuses the settings for a name that it does not know, as the release before."""
+
+    def __init__(self, knows=False, error=None):
+        self.knows, self.error, self.sent = knows, error, []
+
+    def set_org_config(self, org_id, payload):
+        self.sent.append(payload["budgets"]["tags"][TAG])
+        if self.error is not None:
+            raise self.error
+        if not self.knows and "request_tags" in self.sent[-1]:
+            raise GatewayClientError(
+                'Gateway returned 400: {"error":{"code":"invalid_config","message":'
+                '"unknown field \\"request_tags\\""}}',
+                status_code=400,
+            )
+        return {"applied": True}
+
+
+def _pushed(organization, gateway):
+    with (
+        patch(
+            "agentcc.services.config_push.get_gateway_client", return_value=gateway
+        ),
+        patch("agentcc.services.config_push._assemble_providers", return_value={}),
+    ):
+        return push_org_config(str(organization.pk), _active(organization))
+
+
+def test_an_older_gateway_gets_the_settings_without_the_mark(organization, old_budget):
+    AgentccHeldRequestTags.objects.create(organization=organization, tags=[TAG])
+
+    older = _OlderGateway()
+    assert _pushed(organization, older) is True
+    assert ["request_tags" in entry for entry in older.sent] == [True, False]
+    assert older_gateway_note(organization.pk) == {"gateway_warning": OLDER_GATEWAY}
+
+    newer = _OlderGateway(knows=True)
+    assert _pushed(organization, newer) is True
+    assert ["request_tags" in entry for entry in newer.sent] == [True]
+    assert older_gateway_note(organization.pk) == {}
+
+    # Refused for something else, or away: nothing is sent a second time.
+    for error in (
+        GatewayClientError("Gateway returned 400: no such model", status_code=400),
+        GatewayClientError("Cannot connect to gateway"),
+    ):
+        away = _OlderGateway(error=error)
+        assert _pushed(organization, away) is False
+        assert len(away.sent) == 1
+
+
+def test_a_save_says_that_the_gateway_is_older(auth_client, organization, old_budget):
+    remember_older_gateway(organization.pk, True)
+    result = auth_client.post(
+        UPDATE, {"budgets": {"org_limit": 5}}, format="json"
+    ).json()["result"]
+    assert (result["gateway_synced"], result["gateway_warning"]) == (
+        True,
+        OLDER_GATEWAY,
+    )
+    remember_older_gateway(organization.pk, False)
 
 
 def _gateway(answer):
@@ -111,15 +259,24 @@ def _gateway(answer):
 
 
 def test_an_admin_reads_what_the_gateway_counted(auth_client, old_budget):
+    started = "2026-12-26T11:02:00Z"
     tags = {
         TAG: {"period": "monthly", "spent_usd": 1.25},
-        "season:summer": {"period": "monthly", "spent_usd": None},
+        "season:summer": {
+            "period": "monthly",
+            "spent_usd": None,
+            "counts_since": started,
+        },
+        "season:autumn": {"period": "monthly", "spent_usd": None},
         "season:spring": {"period": "daily", "spent_usd": 9},
     }
-    with _gateway({"org_id": "x", "tags": tags}):
+    with _gateway({"org_id": "x", "tags": tags}) as factory:
         result = auth_client.get(SPEND, {"period": "monthly"}).json()["result"]
     assert result["tag_spend"] == {TAG: 1.25}
+    assert result["tag_spend_since"] == {"season:summer": started}
     assert "organization_spend" not in result
+    # The rest of the page does not wait for a gateway that is silent.
+    assert factory.return_value.get_tag_budgets.call_args.kwargs == {"timeout": 2.0}
 
     for away in (GatewayClientError("gone", 502), {"unexpected": True}):
         with _gateway(away):

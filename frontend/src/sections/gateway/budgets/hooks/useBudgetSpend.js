@@ -10,7 +10,8 @@ const EMPTY = { total_spend: 0, per_key: {}, per_user: {}, per_model: {} };
 // console session with its own organization only): {period: {total_spend,
 // per_key, ..., organization_spend, tag_spend}}. For an Owner or Admin
 // total_spend is the organization's, from the request logs, and tag_spend what
-// the gateway counted for each tag budget. For a member total_spend has the own
+// the gateway counted for each tag budget (tag_spend_since: from when, where the
+// amount of the whole period is not known). For a member total_spend has the own
 // calls only, and organization_spend is there when Analytics shows it as well.
 export function useBudgetSpend(periods) {
   const results = useQueries({
@@ -25,6 +26,7 @@ export function useBudgetSpend(periods) {
           ...(Object.values(result.orgs || {})[0] || EMPTY),
           organization_spend: result.organization_spend,
           tag_spend: result.tag_spend || {},
+          tag_spend_since: result.tag_spend_since || {},
         };
       },
       staleTime: 30000,

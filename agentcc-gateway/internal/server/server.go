@@ -162,6 +162,9 @@ type Server struct {
 	// budgetLevelSpend reads what a budget level has spent, for GET /v1/key
 	// (key_budget_spend.go); nil on a gateway without the budget plugin.
 	budgetLevelSpend func(orgID, level, key, period string) (usd float64, known bool)
+	// tagBudgetSpend reads what a tag budget has spent, for the Budgets page
+	// (admin_tag_budgets.go).
+	tagBudgetSpend func(orgID, key, period string) (usd float64, known bool, since time.Time)
 
 	// internalInspections records non-HTTP internal execution entrypoints in
 	// the route inspection inventory.

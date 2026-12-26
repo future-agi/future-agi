@@ -518,6 +518,8 @@ function reportSaved(result, successMessage) {
     });
   } else {
     enqueueSnackbar(successMessage, { variant: "success" });
+    // Synced, with something that the gateway cannot do yet.
+    if (result?.gateway_warning) reportConfigWarnings([result.gateway_warning]);
   }
   reportConfigWarnings(result?.warnings);
 }

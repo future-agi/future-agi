@@ -70,6 +70,7 @@ describe("useBudgetSpend (R7-BUDGET)", () => {
           orgs: {},
           organization_spend: 7,
           tag_spend: { "season:winter": 2 },
+          tag_spend_since: { "season:summer": "2026-12-26T11:02:00Z" },
         },
       },
     });
@@ -81,6 +82,7 @@ describe("useBudgetSpend (R7-BUDGET)", () => {
       total_spend: 0,
       organization_spend: 7,
       tag_spend: { "season:winter": 2 },
+      tag_spend_since: { "season:summer": "2026-12-26T11:02:00Z" },
     });
   });
 

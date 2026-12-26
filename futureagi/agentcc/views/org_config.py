@@ -115,7 +115,10 @@ from agentcc.services.outbound_settings import (
     alerting_settings_error,
     guardrail_settings_error,
 )
-from agentcc.services.request_tag_budgets import mark_saved_tag_budgets
+from agentcc.services.request_tag_budgets import (
+    older_gateway_note,
+    save_tag_budgets,
+)
 from agentcc.services.retention import save_entered_retention, without_cleared_days
 from agentcc.services.settings_errors import (
     READ_FAILED,
@@ -621,8 +624,10 @@ class AgentccOrgConfigViewSet(
                     routing=data.get("routing", {}),
                     cache=data.get("cache", {}),
                     rate_limiting=data.get("rate_limiting", {}),
-                    budgets=mark_saved_tag_budgets(
-                        data.get("budgets", {}), active.budgets if active else None
+                    budgets=save_tag_budgets(
+                        org,
+                        data.get("budgets", {}),
+                        active.budgets if active else None,
                     ),
                     cost_tracking=data.get(
                         "cost_tracking", default_cost_tracking_config()
@@ -684,6 +689,7 @@ class AgentccOrgConfigViewSet(
 
             data = AgentccOrgConfigSerializer(config).data
             data["gateway_synced"] = synced
+            data.update(older_gateway_note(org.id))
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)

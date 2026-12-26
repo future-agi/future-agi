@@ -51,6 +51,7 @@ type Plugin struct {
 	redisBudget  RedisBudgetBackend // nil = local-only
 	orgCounters  sync.Map           // orgID -> *orgHierarchyCounters
 	now          func() time.Time   // the clock; time.Now outside tests
+	countsSince  time.Time          // when this gateway began to count
 
 	// estimate is the worst-case cost of a call (SetAdmissionEstimator).
 	estimate    Estimator
@@ -230,6 +231,7 @@ func New(tracker *budgetpkg.Tracker, pricing *PricingLookup, enabled bool, tenan
 		enabled:     enabled,
 		tenantStore: tenantStore,
 		now:         time.Now,
+		countsSince: time.Now().UTC(),
 		defaultHold: config.DefaultBudgetHoldUSD,
 	}
 }
@@ -545,7 +547,7 @@ func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, budgets *tenan
 		level(levelTag, "", tagKey, budgets.Tags[tagKey])
 	}
 	if len(budgets.Tags) > 0 {
-		for _, tagKey := range requestTagKeys(rc) {
+		for _, tagKey := range RequestTagKeys(rc) {
 			if lc := budgets.Tags[tagKey]; lc.HoldsRequestTags() {
 				level(levelTag, LevelRequestTag, tagKey, lc)
 			}
@@ -1048,7 +1050,7 @@ func spendLevels(budgets *tenant.BudgetsConfig, rc *models.RequestContext) []spe
 		for _, tagKey := range id.tagKeys() {
 			record(levelTag, tagKey, budgets.Tags[tagKey])
 		}
-		for _, tagKey := range requestTagKeys(rc) {
+		for _, tagKey := range RequestTagKeys(rc) {
 			record(LevelRequestTag, tagKey, budgets.Tags[tagKey])
 		}
 	}

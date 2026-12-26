@@ -152,6 +152,8 @@ const BudgetsConfigTab = ({
   admissionActive: loadedAdmissionActive = false,
   apiKeys: apiKeysProp,
   gatewayId,
+  // The config read's waiting_tag_budgets.
+  waitingTags = undefined,
   // What is typed and not added yet (typedEntries.js), kept by the editor.
   typed: editorTyped = undefined,
   onTypedChange = undefined,
@@ -428,6 +430,7 @@ const BudgetsConfigTab = ({
                 entries={budgetConfig[scope.levelKey]}
                 onUpdate={(v) => updateBudget(scope.levelKey, v)}
                 apiKeys={scope.levelKey === "keys" ? apiKeys : undefined}
+                waiting={scope.levelKey === "tags" ? waitingTags : undefined}
                 typed={typed}
                 onType={type}
               />

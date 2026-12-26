@@ -60,7 +60,7 @@ func HierarchyScopes(b *tenant.BudgetsConfig, rc *models.RequestContext) []video
 	if len(b.Tags) == 0 {
 		return scopes
 	}
-	for _, key := range requestTagKeys(rc) {
+	for _, key := range RequestTagKeys(rc) {
 		lc := b.Tags[key]
 		if lc != nil && !lc.HoldsRequestTags() {
 			// Counted, and held to nothing (a zero limit).

@@ -20,12 +20,12 @@ const (
 	LevelRequestTag = "request_tag"
 )
 
-// requestTagKeys are the tags a request carries as budget keys, sorted and each
+// RequestTagKeys are the tags a request carries as budget keys, sorted and each
 // once: those of x-agentcc-tags (and providerOptions.gateway.tags) as they are,
 // the caller's own metadata as "name:value", which is how Logs shows both, and
 // metadata named "tag:<name>", the caller's or the key's, as "<name>:value".
-func requestTagKeys(rc *models.RequestContext) []string {
-	keys := append([]string(nil), rc.Agent.Tags...)
+func RequestTagKeys(rc *models.RequestContext) []string {
+	keys := append(append([]string(nil), rc.Agent.Tags...), rc.SettledTags...)
 	for _, name := range rc.CustomMetadataKeys {
 		if value, ok := rc.Metadata[name]; ok && value != "" {
 			keys = append(keys, name+":"+value)

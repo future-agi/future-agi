@@ -27,6 +27,7 @@ from agentcc.models.ee_agent_key_policy import AgentccEEWorkspacePolicy
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.held_request_tags import AgentccHeldRequestTags
 from agentcc.models.hosted_connect import (
     AgentccEndUser,
     AgentccEndUserConnectLink,
@@ -98,6 +99,7 @@ __all__ = [
     "AgentccAccountPoolOAuthConfig",
     "AgentccAccountPoolPolicy",
     "AgentccAccountPoolRecord",
+    "AgentccHeldRequestTags",
     "AgentccProject",
     "AgentccAPIKey",
     "AgentccRequestAttempt",

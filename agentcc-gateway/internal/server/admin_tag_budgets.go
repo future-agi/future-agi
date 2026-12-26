@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 )
 
 // tagBudgetSpend is what one tag budget counted in its current period: every
@@ -14,8 +14,16 @@ import (
 type tagBudgetSpend struct {
 	Period string `json:"period"`
 	// SpentUSD is null while the gateway does not know the spend: right after
-	// a start, and when it cannot read the shared ledger.
+	// a start, when it cannot read the shared ledger, and without one when the
+	// gateway started inside the period.
 	SpentUSD *float64 `json:"spent_usd"`
+	// CountsSince is from when a gateway without a shared ledger counts.
+	CountsSince *time.Time `json:"counts_since,omitempty"`
+}
+
+// SetTagBudgetSpend wires what a tag budget has spent (budget.Plugin.TagSpend).
+func (s *Server) SetTagBudgetSpend(spend func(orgID, key, period string) (usd float64, known bool, since time.Time)) {
+	s.tagBudgetSpend = spend
 }
 
 // adminOrgTagBudgets serves GET /-/orgs/{org_id}/budgets/tags: the spend of each
@@ -38,10 +46,14 @@ func (s *Server) adminOrgTagBudgets(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				one := tagBudgetSpend{Period: cmp.Or(level.Period, org.Budgets.DefaultPeriod, "monthly")}
-				if s.budgetLevelSpend != nil {
-					if usd, known := s.budgetLevelSpend(orgID, budgetplugin.LevelRequestTag, key, one.Period); known {
+				if s.tagBudgetSpend != nil {
+					usd, known, since := s.tagBudgetSpend(orgID, key, one.Period)
+					if known {
 						usd = models.SpendUSD(usd)
 						one.SpentUSD = &usd
+					} else if !since.IsZero() {
+						since = since.Truncate(time.Second)
+						one.CountsSince = &since
 					}
 				}
 				tags[key] = one

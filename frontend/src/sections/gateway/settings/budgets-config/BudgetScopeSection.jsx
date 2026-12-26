@@ -153,7 +153,8 @@ KeyMatch.propTypes = {
 };
 
 // Beside a tag budget from before the gateway counted every request with its
-// tag: what it does, and the way to let it hold them.
+// tag: what it does, and the way to let it hold them. A save that changes the
+// budget lets it as well: the server decides that by comparing.
 const WaitingTag = ({ name, entry, onStart }) => {
   const verb = entryAction(entry) === "throttle" ? "throttle" : "block";
   return (
@@ -165,7 +166,7 @@ const WaitingTag = ({ name, entry, onStart }) => {
       sx={{ mt: 0.5 }}
     >
       <Typography typography="s3" color="text.secondary">
-        {`Counts every request with this tag since the update, but does not ${verb} them yet.`}
+        {`Counts every request with this tag since the update, but does not ${verb} them until it is changed and saved.`}
       </Typography>
       <Button
         size="small"
@@ -198,6 +199,7 @@ const BudgetScopeSection = ({
   addLabel,
   placeholder,
   apiKeys,
+  waiting,
   typed,
   onType,
 }) => {
@@ -216,9 +218,6 @@ const BudgetScopeSection = ({
   const items = entries || {};
   const count = Object.keys(items).length;
   const entryLabel = title.toLowerCase().replace(/budgets$/, "budget");
-  // A tag budget that is new or changed here holds every request with its tag
-  // once it is saved, as the server stores it.
-  const saved = levelKey === "tags" ? { request_tags: true } : {};
 
   const handleAdd = () => {
     const name = newName.trim();
@@ -227,7 +226,7 @@ const BudgetScopeSection = ({
       setDuplicateError(`This ${entryLabel} already exists.`);
       return;
     }
-    const updated = { ...items, [name]: { limit: 0, ...saved } };
+    const updated = { ...items, [name]: { limit: 0 } };
     onUpdate(updated);
     onType({ [field]: "" });
     setDuplicateError("");
@@ -246,7 +245,7 @@ const BudgetScopeSection = ({
 
   const handleEntryChange = (name, field, value) => {
     const updated = { ...items };
-    updated[name] = { ...(updated[name] || {}), ...saved, [field]: value };
+    updated[name] = { ...(updated[name] || {}), [field]: value };
     onUpdate(updated);
   };
 
@@ -386,7 +385,7 @@ const BudgetScopeSection = ({
                         onClick={() => handleRemove(name)}
                       />
                     </Box>
-                    {levelKey === "tags" && tagBudgetWaits(config) && (
+                    {tagBudgetWaits(name, config, waiting) && (
                       <WaitingTag
                         name={name}
                         entry={config}
@@ -438,6 +437,8 @@ BudgetScopeSection.propTypes = {
   addLabel: PropTypes.string.isRequired,
   placeholder: PropTypes.string,
   apiKeys: PropTypes.array,
+  // The tag budgets that wait for a save (tagBudgetWaits).
+  waiting: PropTypes.arrayOf(PropTypes.string),
   typed: PropTypes.object.isRequired,
   onType: PropTypes.func.isRequired,
 };
