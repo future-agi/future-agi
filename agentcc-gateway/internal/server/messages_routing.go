@@ -60,7 +60,7 @@ func messagesToolResultTranslationError(body []byte) *models.APIError {
 			return models.ErrBadRequest("invalid_request", "Invalid Messages content")
 		}
 		for _, block := range blocks {
-			if block.Type == "tool_result" && block.Content != nil && !messagesRoutableContent(block.Content, true) {
+			if block.Type == "tool_result" && block.Content != nil && !messagesResultTranslates(block.Content) {
 				if messagesToolResultHasMedia(block.Content) {
 					return models.ErrBadRequest(anthropicfmt.CodeToolResultMediaUnsupported,
 						"Documents, audio or video inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model, or put the document in a user content block outside tool_result.")
@@ -197,8 +197,9 @@ func messagesString(raw json.RawMessage) bool {
 	return len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &text) == nil
 }
 
-// toolResult restricts nested blocks to the text and the pictures that
-// toolResultBlocks in the canonical translator preserves.
+// toolResult restricts nested blocks to text: a provider that speaks the Messages API
+// is sent anything else in them as the caller wrote it. Top-level images remain
+// routable.
 func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 	if messagesString(raw) {
 		return true
@@ -210,7 +211,7 @@ func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 	for _, block := range blocks {
 		var kind string
 		_ = json.Unmarshal(block["type"], &kind)
-		if toolResult && kind != "text" && kind != "image" {
+		if toolResult && kind != "text" {
 			return false
 		}
 		switch kind {
@@ -229,7 +230,7 @@ func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 				return false
 			}
 		case "tool_result":
-			if !messagesOnlyFields(block, "type tool_use_id content is_error") || !messagesRoutableContent(block["content"], true) {
+			if !messagesOnlyFields(block, "type tool_use_id content") || !messagesRoutableContent(block["content"], true) {
 				return false
 			}
 		default:
@@ -237,6 +238,23 @@ func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 		}
 	}
 	return true
+}
+
+// messagesResultTranslates reports whether the canonical translator preserves the
+// content of a tool result (toolResultBlocks): text and pictures.
+func messagesResultTranslates(raw json.RawMessage) bool {
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	if !messagesString(raw) && json.Unmarshal(raw, &blocks) != nil {
+		return false
+	}
+	for _, block := range blocks {
+		if block.Type != "text" && block.Type != "image" {
+			return false
+		}
+	}
+	return messagesRoutableContent(raw, false)
 }
 
 // messagesNativeHeaders reports whether a Messages request has version or beta

@@ -103,9 +103,8 @@ func TestMessagesRoutingToolResultCompatibility(t *testing.T) {
 	}{
 		{"string", `"result"`, true},
 		{"text", `[{"type":"text","text":"result"}]`, true},
-		{"image", `[{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, true},
-		{"text_and_image", `[{"type":"text","text":"result"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aW1hZ2U="}}]`, true},
-		{"document", `[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"}}]`, false},
+		{"image", `[{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, false},
+		{"text_and_image", `[{"type":"text","text":"result"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aW1hZ2U="}}]`, false},
 		{"tool_use", `[{"type":"tool_use","id":"nested","name":"capture","input":{}}]`, false},
 		{"tool_result", `[{"type":"tool_result","tool_use_id":"nested","content":"result"}]`, false},
 		{"annotated_text", `[{"type":"text","text":"result","cache_control":{"type":"ephemeral"}}]`, false},
