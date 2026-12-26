@@ -370667,6 +370667,46 @@
                                 ],
                                 "additionalProperties": false
                             }
+                        },
+                        "source_type": {
+                            "type": "string",
+                            "enum": [
+                                "trace",
+                                "dataset"
+                            ],
+                            "description": "Where the task reads rows from. Absent on trace tasks."
+                        },
+                        "dataset_id": {
+                            "type": "string",
+                            "description": "Source dataset of a dataset-source task."
+                        },
+                        "dataset_name": {
+                            "type": "string",
+                            "x-nullable": true,
+                            "description": "Source dataset name, saved when the task was made."
+                        },
+                        "dataset_version_id": {
+                            "type": "string",
+                            "x-nullable": true,
+                            "description": "Pinned dataset version. Absent means the latest rows."
+                        },
+                        "row_ids": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            },
+                            "x-nullable": true,
+                            "description": "Selected dataset rows. Absent means every row."
+                        },
+                        "column_mapping": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Eval input key to dataset column."
+                        },
+                        "dataset_progress": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Scoring ledger kept by the dataset-source runner."
                         }
                     },
                     "additionalProperties": false

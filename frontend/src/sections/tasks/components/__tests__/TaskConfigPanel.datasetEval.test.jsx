@@ -79,7 +79,14 @@ vi.mock("src/sections/common/EvalPicker", () => ({
     ) : null,
 }));
 
-function DatasetPanelHarness({ sourceType, project = "", datasetId = "" }) {
+function DatasetPanelHarness({
+  sourceType,
+  project = "",
+  datasetId = "",
+  mode = "create",
+  readOnly = false,
+  evalsDetails = [],
+}) {
   const form = useForm({
     defaultValues: {
       name: "Dataset Task",
@@ -88,17 +95,18 @@ function DatasetPanelHarness({ sourceType, project = "", datasetId = "" }) {
       datasetId,
       rowType: "spans",
       filters: [],
-      evalsDetails: [],
+      evalsDetails,
       samplingRate: 100,
       runType: "historical",
     },
   });
   return (
     <TaskConfigPanel
-      mode="create"
+      mode={mode}
       control={form.control}
       getValues={form.getValues}
       setValue={form.setValue}
+      readOnly={readOnly}
     />
   );
 }
@@ -113,7 +121,9 @@ describe("TaskConfigPanel dataset-mode evaluation creation", () => {
   });
 
   it("posts source_type=dataset without project and stores server-returned name", async () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
       <QueryClientProvider client={qc}>
         <DatasetPanelHarness sourceType="dataset" project="" datasetId="ds-1" />
@@ -121,7 +131,9 @@ describe("TaskConfigPanel dataset-mode evaluation creation", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /add evaluation/i }));
-    fireEvent.click(await screen.findByRole("button", { name: "Save dataset eval" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Save dataset eval" }),
+    );
 
     await waitFor(() => {
       expect(mocks.post).toHaveBeenCalledTimes(1);
@@ -135,7 +147,9 @@ describe("TaskConfigPanel dataset-mode evaluation creation", () => {
   });
 
   it("still posts project in trace mode without source_type", async () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
       <QueryClientProvider client={qc}>
         <DatasetPanelHarness sourceType="trace" project="proj-1" />
@@ -143,7 +157,9 @@ describe("TaskConfigPanel dataset-mode evaluation creation", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /add evaluation/i }));
-    fireEvent.click(await screen.findByRole("button", { name: "Save dataset eval" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Save dataset eval" }),
+    );
 
     await waitFor(() => {
       expect(mocks.post).toHaveBeenCalledTimes(1);
@@ -151,5 +167,33 @@ describe("TaskConfigPanel dataset-mode evaluation creation", () => {
     const [, payload] = mocks.post.mock.calls[0];
     expect(payload.project).toBe("proj-1");
     expect(payload).not.toHaveProperty("source_type");
+  });
+
+  it("shows a saved dataset task read-only: dataset source, no project, no edits", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <DatasetPanelHarness
+          sourceType="dataset"
+          project="proj-1"
+          datasetId="ds-1"
+          mode="edit"
+          readOnly
+          evalsDetails={[{ id: "cfg-1", name: "Toxicity" }]}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Toxicity")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(screen.queryByText("Run evaluations on")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /add evaluation/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /remove evaluation/i }),
+    ).not.toBeInTheDocument();
   });
 });

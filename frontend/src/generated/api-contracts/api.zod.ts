@@ -174916,6 +174916,34 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
             }),
           )
           .optional(),
+        source_type: zod
+          .enum(["trace", "dataset"])
+          .optional()
+          .describe("Where the task reads rows from. Absent on trace tasks."),
+        dataset_id: zod
+          .string()
+          .optional()
+          .describe("Source dataset of a dataset-source task."),
+        dataset_name: zod
+          .string()
+          .optional()
+          .describe("Source dataset name, saved when the task was made."),
+        dataset_version_id: zod
+          .string()
+          .optional()
+          .describe("Pinned dataset version. Absent means the latest rows."),
+        row_ids: zod
+          .array(zod.string())
+          .optional()
+          .describe("Selected dataset rows. Absent means every row."),
+        column_mapping: zod
+          .record(zod.string(), zod.unknown())
+          .optional()
+          .describe("Eval input key to dataset column."),
+        dataset_progress: zod
+          .record(zod.string(), zod.unknown())
+          .optional()
+          .describe("Scoring ledger kept by the dataset-source runner."),
       })
       .nullable(),
     created_at: zod.iso.datetime({ offset: true }),

@@ -27,7 +27,8 @@ export function buildDatasetTaskCreateUrl({
   params.set("source", "dataset");
   if (datasetId) params.set("datasetId", String(datasetId));
   if (datasetName) params.set("datasetName", String(datasetName));
-  if (datasetVersionId) params.set("datasetVersionId", String(datasetVersionId));
+  if (datasetVersionId)
+    params.set("datasetVersionId", String(datasetVersionId));
   if (Array.isArray(rowIds) && rowIds.length > 0) {
     params.set("rowIds", rowIds.map((id) => String(id)).join(","));
   }
@@ -72,6 +73,21 @@ export function parseDatasetSourceParams(searchParams) {
     rowIds: rowIds && rowIds.length > 0 ? rowIds : null,
   };
 }
+
+/**
+ * Keys a dataset-source task stores in `filters_applied` next to the trace
+ * filters (backend DATASET_FILTER_KEYS). They describe the source, never a
+ * trace filter, so they must not become filter chips.
+ */
+export const DATASET_SOURCE_FILTER_KEYS = Object.freeze([
+  "source_type",
+  "dataset_id",
+  "dataset_name",
+  "dataset_version_id",
+  "row_ids",
+  "column_mapping",
+  "dataset_progress",
+]);
 
 /**
  * Extract normalized dataset-source metadata from an EvalTask detail object,

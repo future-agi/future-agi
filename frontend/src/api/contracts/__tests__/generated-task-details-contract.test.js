@@ -7,6 +7,7 @@ import {
   TracerEvalTaskReadResponse,
 } from "src/generated/api-contracts/api.zod";
 import swagger from "../../../../../api_contracts/openapi/swagger.json";
+import { validateContractedResponse } from "../openapi-contract";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const policy = {
@@ -142,6 +143,39 @@ describe("generated task-details contract", () => {
       },
     };
     expect(TracerEvalTaskGetEvalTaskLogsResponse.parse(logs)).toEqual(logs);
+  });
+
+  it("accepts the dataset source a dataset task keeps in filters_applied", () => {
+    const response = payload(null);
+    const datasetScope = {
+      project_id: id,
+      source_type: "dataset",
+      dataset_id: id,
+      dataset_name: "Support Golden Set",
+      dataset_version_id: id,
+      row_ids: ["row-1", "row-2"],
+      column_mapping: { input: "question" },
+      dataset_progress: { scored_row_ids: ["row-1"], total_rows: 2 },
+    };
+    response.result.filters_applied = datasetScope;
+    expect(
+      TracerEvalTaskGetEvalDetailsResponse.parse(response).result
+        .filters_applied,
+    ).toEqual(datasetScope);
+    // The runtime check behind the "Unrecognized keys" console warning.
+    const validateDetails = (data) =>
+      validateContractedResponse({
+        config: {
+          url: `/tracer/eval-task/get_eval_details/?eval_id=${id}`,
+          method: "get",
+        },
+        status: 200,
+        data,
+      });
+    expect(validateDetails(response)).toMatchObject({ ok: true });
+    // Still strict: a key nobody documented is a contract failure.
+    response.result.filters_applied = { ...datasetScope, dataset_owner: "x" };
+    expect(validateDetails(response)).toMatchObject({ ok: false });
   });
 
   it("rejects paginated envelopes and malformed sampling policies", () => {

@@ -14,6 +14,10 @@ import { NULL_OPERATORS } from "src/components/ComplexFilter/common";
 import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
 import { ID_ONLY_FIELDS } from "src/sections/projects/LLMTracing/idFields";
 import { readEvalTaskDetail } from "./task_detail_read";
+import {
+  DATASET_SOURCE_FILTER_KEYS,
+  extractTaskDatasetSource,
+} from "src/sections/tasks/datasetSourceApi";
 
 // Operator categories shared by the task filter wire builders (validation.js,
 // TaskLivePreview) and TaskFilterBar.
@@ -216,6 +220,8 @@ const RESERVED_FILTER_KEYS = new Set([
   "end_date",
   "filters",
   "span_attributes_filters",
+  // A dataset-source task's scope, not trace filters.
+  ...DATASET_SOURCE_FILTER_KEYS,
 ]);
 
 // Legacy → current vocabulary aliases for the system-filter hydration path.
@@ -332,6 +338,17 @@ export const getDefaultTaskValues = (data, observeId) => {
       if (endDateValue) {
         values.endDate = formatDate(new Date(endDateValue));
       }
+    }
+
+    // A dataset-source task opens in the Dataset source mode it was made in.
+    const datasetSource = extractTaskDatasetSource(data);
+    if (datasetSource) {
+      values.sourceType = "dataset";
+      values.datasetId = datasetSource.datasetId;
+      values.datasetName = datasetSource.datasetName;
+      values.datasetVersionId = datasetSource.datasetVersionId;
+      values.rowIds = datasetSource.rowIds;
+      values.columnMapping = datasetSource.columnMapping;
     }
 
     // Without a stored key the task predates the field, so infer.

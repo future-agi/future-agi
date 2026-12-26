@@ -34,6 +34,8 @@ import TaskConfigPanel from "./components/TaskConfigPanel";
 import TaskLivePreview from "./components/TaskLivePreview";
 import TaskUsageTab from "./components/TaskUsageTab";
 import SamplingAuditPanel from "./components/SamplingAuditPanel";
+import DatasetScoringProgress from "./components/DatasetScoringProgress";
+import { extractTaskDatasetSource } from "./datasetSourceApi";
 import { samplingPolicyForApi } from "./components/samplingPolicyForm";
 import { samplingContextError } from "./components/simpleSamplingPolicy";
 import {
@@ -496,6 +498,10 @@ const TaskDetailPage = () => {
   const canPause = status === "running";
   const canResume = isResumableTaskStatus(status);
   const linkedTraceSource = getLinkedTraceSource(taskDetails);
+  // Dataset-source tasks keep their scope in filters_applied. They have no
+  // trace project, row type or time window, and the trace save/re-run path
+  // would drop the dataset scope, so they run from the dataset panel instead.
+  const datasetSource = extractTaskDatasetSource(taskDetails);
 
   // A re-run mid-flight would race the live run.
   const rerunBlockedReason = !canEditTask
@@ -557,49 +563,53 @@ const TaskDetailPage = () => {
           </span>
         </CustomTooltip>
       )}
-      <CustomTooltip
-        show={!!rerunBlockedReason}
-        title={rerunBlockedReason}
-        size="small"
-      >
-        <span>
+      {!datasetSource && (
+        <>
+          <CustomTooltip
+            show={!!rerunBlockedReason}
+            title={rerunBlockedReason}
+            size="small"
+          >
+            <span>
+              <LoadingButton
+                variant="outlined"
+                size="small"
+                onClick={() => openConfirm("rerun")}
+                loading={isUpdating}
+                disabled={!!rerunBlockedReason}
+                startIcon={<Iconify icon="solar:restart-linear" width={13} />}
+              >
+                Re-run
+              </LoadingButton>
+            </span>
+          </CustomTooltip>
+
           <LoadingButton
             variant="outlined"
             size="small"
-            onClick={() => openConfirm("rerun")}
-            loading={isUpdating}
-            disabled={!!rerunBlockedReason}
-            startIcon={<Iconify icon="solar:restart-linear" width={13} />}
+            onClick={popover.onOpen}
+            loading={isDuplicating}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           >
-            Re-run
+            Actions
           </LoadingButton>
-        </span>
-      </CustomTooltip>
 
-      <LoadingButton
-        variant="outlined"
-        size="small"
-        onClick={popover.onOpen}
-        loading={isDuplicating}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
-      >
-        Actions
-      </LoadingButton>
-
-      <CustomPopover
-        open={popover.open}
-        onClose={popover.onClose}
-        arrow="top-right"
-        sx={{ width: 140 }}
-      >
-        <MenuItem
-          onClick={handleOpenDuplicateDialog}
-          disabled={!canEditTask || isDuplicating}
-        >
-          <Iconify icon="solar:copy-linear" width={14} />
-          Duplicate
-        </MenuItem>
-      </CustomPopover>
+          <CustomPopover
+            open={popover.open}
+            onClose={popover.onClose}
+            arrow="top-right"
+            sx={{ width: 140 }}
+          >
+            <MenuItem
+              onClick={handleOpenDuplicateDialog}
+              disabled={!canEditTask || isDuplicating}
+            >
+              <Iconify icon="solar:copy-linear" width={14} />
+              Duplicate
+            </MenuItem>
+          </CustomPopover>
+        </>
+      )}
     </>
   );
 
@@ -616,11 +626,20 @@ const TaskDetailPage = () => {
         <TaskHeader
           mode="edit"
           name={taskDetails.name}
-          projectName={taskDetails.project_name ?? taskDetails.projectName}
+          projectName={
+            datasetSource
+              ? undefined
+              : taskDetails.project_name ?? taskDetails.projectName
+          }
+          datasetName={
+            datasetSource ? datasetSource.datasetName || "Dataset" : undefined
+          }
           status={taskDetails.status}
           actions={headerActions}
           onNameChange={(newName) => renameTask(newName)}
-          selectionSummary={<SavedTaskSelection task={taskDetails} />}
+          selectionSummary={
+            datasetSource ? null : <SavedTaskSelection task={taskDetails} />
+          }
         />
 
         {isError && (
@@ -692,15 +711,25 @@ const TaskDetailPage = () => {
                   initialProjectName={
                     taskDetails.project_name ?? taskDetails.projectName
                   }
+                  readOnly={!!datasetSource}
                 />
               }
               rightPanel={
-                <TaskLivePreview
-                  ref={previewRef}
-                  control={control}
-                  projectId={project}
-                  onTestStateChange={handleTestStateChange}
-                />
+                datasetSource ? (
+                  <DatasetScoringProgress
+                    taskId={taskId}
+                    datasetSource={datasetSource}
+                    disabled={!canEditTask}
+                    onProgressUpdated={reconcileStatus}
+                  />
+                ) : (
+                  <TaskLivePreview
+                    ref={previewRef}
+                    control={control}
+                    projectId={project}
+                    onTestStateChange={handleTestStateChange}
+                  />
+                )
               }
             />
           )}
@@ -727,8 +756,8 @@ const TaskDetailPage = () => {
           )}
         </Box>
 
-        {/* Footer with Test + Save — only on Details tab */}
-        {tab === "details" && (
+        {/* Footer with Test + Save — only on Details tab, trace tasks only */}
+        {tab === "details" && !datasetSource && (
           <Box
             sx={{
               display: "flex",
