@@ -102,18 +102,10 @@ func (r *Retryer) ExecuteObserved(ctx context.Context, fn func() error, onTry fu
 		}
 		return err
 	}
-	overrides, _ := RetryOverridesFromContext(ctx)
-	if overrides.Disabled {
+	plan, retries := r.planIn(ctx)
+	if !retries {
 		return 0, try(0)
 	}
-	if !r.IsEnabled() {
-		if !overrides.AllowEnable || overrides.MaxAttempts == 1 {
-			return 0, try(0)
-		}
-		r = requestConfigRetryer(overrides)
-	}
-
-	plan := r.planFor(overrides)
 	var lastErr error
 	for attempt := 0; attempt <= plan.retries; attempt++ {
 		if attempt > 0 {
@@ -149,6 +141,39 @@ func (r *Retryer) ExecuteObserved(ctx context.Context, fn func() error, onTry fu
 	}
 
 	return plan.retries, lastErr
+}
+
+// planIn is the plan of a call in ctx, whose retry headers tighten r's; retries is
+// false when the call gets one try.
+func (r *Retryer) planIn(ctx context.Context) (plan retryPlan, retries bool) {
+	overrides, _ := RetryOverridesFromContext(ctx)
+	if overrides.Disabled {
+		return retryPlan{}, false
+	}
+	if !r.IsEnabled() {
+		if !overrides.AllowEnable || overrides.MaxAttempts == 1 {
+			return retryPlan{}, false
+		}
+		r = requestConfigRetryer(overrides)
+	}
+	return r.planFor(overrides), true
+}
+
+type lastTryKey struct{}
+
+// TryContext is ctx for try n (0 for the first) of a call that r executes in ctx. It
+// marks the last retry.
+func (r *Retryer) TryContext(ctx context.Context, n int) context.Context {
+	if plan, retries := r.planIn(ctx); n == 0 || !retries || n < plan.retries {
+		return ctx
+	}
+	return context.WithValue(ctx, lastTryKey{}, true)
+}
+
+// LastTry reports whether ctx is that of a call's last retry (TryContext).
+func LastTry(ctx context.Context) bool {
+	last, _ := ctx.Value(lastTryKey{}).(bool)
+	return last
 }
 
 // retryAfterDelay extracts a bounded wait duration from an APIError's

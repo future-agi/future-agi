@@ -15,7 +15,7 @@ func TestGenAISchemaNameOnBedrock(t *testing.T) {
 	schema := `{"type":"object","properties":{"city":{"type":"string"}}}`
 	rf := &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"name":"response","schema":` + schema + `}`)}
 
-	format := buildConverseOutputFormat(rf, models.AnswerSchema(rf))
+	format := buildConverseOutputFormat(rf, models.AnswerSchema(rf), true)
 	if format == nil {
 		t.Fatal("no Converse output format")
 	}

@@ -125,7 +125,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout and context.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, rc.IsStream)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, rc.IsStream || namesAnswerSchema(body))
 	defer cancel()
 
 	// Resolve org config.
@@ -1070,21 +1070,26 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		ttft.begin()
-		rawChunkCh, errCh = h.sendStream(ctx, rc, provider, canonicalReq, func(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
-			return translatedStreamChatCompletion(ctx, provider, req)
-		})
-		if rawChunkCh == nil {
-			return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
-		}
-		recordServedBy(rc, provider)
 		// Keep admission inside Process, before SSE headers and its single
 		// post-plugin pass. GenAI also waits past metadata-only prefixes so a
 		// credential refusal before model output retains the JSON contract.
-		var startErr error
-		var admitted *models.StreamChunk
-		admitted, errCh, startErr = awaitCanonicalStreamStart(ctx, rawChunkCh, errCh)
-		if startErr == nil {
-			first, prefixes, startErr = waitForManagedStreamStart(ctx, rawChunkCh, errCh, false, *admitted)
+		startErr := h.startStream(ctx, ctx, rc, provider, canonicalReq, func(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+			return translatedStreamChatCompletion(ctx, provider, req)
+		}, func(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error) error {
+			rawChunkCh, errCh = chunks, errs
+			if chunks == nil {
+				return nil
+			}
+			recordServedBy(rc, provider)
+			admitted, rest, err := awaitCanonicalStreamStart(ctx, chunks, errs)
+			errCh = rest
+			if err == nil {
+				first, prefixes, err = waitForManagedStreamStart(ctx, chunks, rest, false, *admitted)
+			}
+			return err
+		})
+		if rawChunkCh == nil {
+			return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
 		}
 		if startErr == nil {
 			ttft.record(rc)

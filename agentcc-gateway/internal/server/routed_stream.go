@@ -97,7 +97,17 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// the stream's reader with firstChunkLatency.
 		started := time.Now()
 		markScheduledDispatch(callCtx)
-		candidateChunks, candidateErrCh := h.dispatchStreamChatCompletion(attemptCtx, rc, callProvider, &request)
+		var candidateChunks <-chan models.StreamChunk
+		var candidateErrCh <-chan error
+		var chunk *models.StreamChunk
+		var prefixes []models.StreamChunk
+		err := h.dispatchStreamChatCompletion(beginCtx, attemptCtx, rc, callProvider, &request, func(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error) (err error) {
+			candidateChunks, candidateErrCh = chunks, errs
+			if chunks != nil {
+				chunk, prefixes, err = waitForManagedStreamStart(ctx, chunks, errs, credentialType(rc) == models.CredentialManaged)
+			}
+			return err
+		})
 		if candidateChunks == nil {
 			attemptCancel()
 			err := models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
@@ -106,7 +116,6 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			return err
 		}
 
-		chunk, prefixes, err := waitForManagedStreamStart(beginCtx, candidateChunks, candidateErrCh, credentialType(rc) == models.CredentialManaged)
 		// Only routed failover attempts can switch providers before headers.
 		// On a direct stream, consume any queued terminal error into a saved
 		// channel so buffered output is relayed before the error.
@@ -240,7 +249,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 						}
 						break
 					}
-					err := h.retryLeasedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, fbLease, func(kind models.AttemptKind, previous error) error {
+					err := h.retryLeasedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, fbLease, func(ctx context.Context, kind models.AttemptKind, previous error) error {
 						return openStream(ctx, fbProvider, fbProviderID, fallbackModel, kind, previous, false)
 					})
 					if err == nil {
@@ -358,7 +367,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		if admitErr != nil {
 			return tryModelFallbacks(admitErr)
 		}
-		if err := h.retryLeasedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, directLease, func(kind models.AttemptKind, previous error) error {
+		if err := h.retryLeasedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, directLease, func(ctx context.Context, kind models.AttemptKind, previous error) error {
 			return openStream(ctx, provider, rc.Provider, rc.Model, kind, previous, false)
 		}); err != nil {
 			directHold.Rollback()

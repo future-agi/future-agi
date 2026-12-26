@@ -1312,21 +1312,31 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 - A `json_schema` with `additionalProperties`, `$ref`, `const` or a list of types
   was refused by Gemini. The gateway now sends such a schema in
   `responseJsonSchema`. A schema that worked before is sent as before.
-- What the gateway adds to a request is not the reason that it fails. When a
-  provider refuses a request with such a schema (status 400, 404, 406, 413, 415 or
-  422), the same attempt is made once more in the form in which the gateway sent it
-  before. The client gets the answer or the error of that second call, and the
-  answer names `response_schema_unsupported` in `x-agentcc-translation-drops`. The two calls
-  are one attempt in the log, with one hold and one charge. A model that refused a
-  schema and answered without it is asked without it for an hour, for that schema.
-- To save such calls, the schema of a Messages or Gemini client is left out and named
-  at once where the provider's pages say that it is not taken: for a model that the
-  model database does not know to take one (other than a Gemini client's
-  `responseSchema`, which was always sent), for one where the organization switched
-  Response Schema off, for a schema that is not an object at the top (except to
-  Gemini), beside tools where a provider takes one or the other, and for one with
-  something that Claude refuses, such as `minimum`. For a model of your own that
-  takes schemas, switch Response Schema on in the Model Database.
+- **The worst that can happen to a request is that it goes out as it did before, a
+  little later.** A request with such a schema has two forms: the one with the schema,
+  and the one that the gateway sent before, byte for byte. The second goes out in the
+  same attempt
+  - when the provider refuses the first one, fails on it (also with a 500) or breaks
+    off before any output. A wrong key, a limit and an overload (401, 402, 403, 408,
+    429, 503, 504, 529) stay with your retries and fallbacks, and the last retry goes
+    out as before;
+  - when the provider has not begun to answer after half of the time that the request
+    has, or after 20 seconds for a stream. The second form then has the whole time, so
+    such a request can take that much longer, except when it sets its own limit
+    (`x-agentcc-timeout`).
+- The client gets the answer or the error of that second call, and the answer names
+  `response_schema_unsupported` in `x-agentcc-translation-drops` when the schema is
+  missing in it. The two calls are one attempt in the log, with one hold and one
+  charge. For an hour (5 minutes after a 500) the same schema is then not tried again
+  with that model for your organization.
+- To save such calls, the schema of a Messages client, and `responseJsonSchema` of a
+  Gemini client, are left out and named at once where the provider's pages say that
+  they are not taken: for a model that the model database does not know to take one,
+  for one where the organization switched Response Schema off, for a schema that is
+  not an object at the top (except to Gemini), beside tools where a provider takes one
+  or the other, and for one with something that Claude refuses, such as `minimum`. For
+  a model of your own that takes schemas, switch Response Schema on in the Model
+  Database. The `responseSchema` of a Gemini client went out before and always does.
 - A fallback model gets the schema when it takes one, also when the first model did
   not, and the other way round.
 - Claude wants every object closed. The gateway adds `additionalProperties: false`
@@ -1334,8 +1344,8 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 - Neither API has a mark for OpenAI's strict rules, so the schema goes to OpenAI
   and the providers with its API with `strict: false`. A schema whose objects are
   open is taken as it is.
-- A schema of more than 1 MB or 64 levels is not read. From a Messages or Gemini
-  client it is left out and named; a chat client's goes on as it was sent.
+- A schema of more than 1 MB or 64 levels is not read. That of a Messages client, or in
+  `responseJsonSchema`, is left out and named; any other goes on as it was sent.
 - The checks on a request look at a Gemini client's schema as it was sent.
 - Cohere: an answer in plain JSON mode that the response cache holds from before
   the update is served until it expires.

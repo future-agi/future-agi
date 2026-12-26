@@ -207,7 +207,11 @@ func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models
 	if !ok || d <= 0 {
 		return parentCtx, func() {}, false
 	}
-	ctx, cancel := context.WithTimeout(parentCtx, d)
+	limit := context.WithTimeout
+	if rc != nil && rc.Request != nil && models.AnswerSchema(rc.Request.ResponseFormat) != nil {
+		limit = models.WithStreamLimit // its call can go out in two forms (added_parts.go)
+	}
+	ctx, cancel := limit(parentCtx, d)
 	return ctx, cancel, true
 }
 
