@@ -5,6 +5,7 @@ import {
   attachSnapshotSampleMonitor,
   captureUiReviewScreenshot,
   configureLiveViewViewport,
+  environmentPageUrl,
   FakeGuestScript,
   installLiveViewRoutes,
   LIVE_VIEW_COPY,
@@ -19,7 +20,6 @@ import {
   pollLiveSnapshot,
   runDetailPageUrl,
   seedLiveViewEnvironment,
-  submitEnvironmentRun,
   UI_READY_TIMEOUT_MS,
   waitForLiveRightPaneLoaded,
   waitForTerminalResultsLoaded,
@@ -43,7 +43,7 @@ test(
       userGoal:
         'When Vapi returns HTTP 429, the live page displays the provider pause banner explaining queued calls hold and are not counted against the agent, clears the banner on resume, and finishes without agent failures',
       steps: [
-        'start a Vapi voice run driven by voice_provider_429',
+        'start a Vapi voice run driven by voice_provider_429 from the environment page',
         'verify no pause banner is shown before provider_paused arrives',
         'when provider_paused (429) arrives, verify the pause banner renders provider, status code, retry countdown, and "Not counted against the agent"',
         'wait for provider_resumed and verify the banner clears and all trials finish with zero failed trials attributed to the rate limit',
@@ -76,13 +76,31 @@ test(
         speed: 0.1,
       });
       environmentId = seeded.environmentId;
-      const created = await submitEnvironmentRun(actor.api, seeded);
+      // The run starts in the page, once the app is loaded: the pause is over some twenty seconds
+      // later, which is less than a page can need to load on a busy machine.
+      await page.goto(environmentPageUrl(environmentId));
+      await page.getByRole('button', { name: LIVE_VIEW_COPY.runSimulation }).click({ timeout: UI_READY_TIMEOUT_MS });
+      await page.getByRole('menuitem', { name: LIVE_VIEW_COPY.runHere }).click({ timeout: UI_READY_TIMEOUT_MS });
+      const submitted = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === LIVE_VIEW_PATHS.run(environmentId) &&
+          response.request().method() === 'POST',
+        { timeout: UI_READY_TIMEOUT_MS },
+      );
+      await page
+        .getByRole('button', { name: LIVE_VIEW_COPY.runScenariosButton(seeded.scenarioNames.length) })
+        .click({ timeout: UI_READY_TIMEOUT_MS });
+      const response = await submitted;
+      expect(response.status()).toBe(202);
+      const created = (await response.json()) as RunSubmitConfirmed;
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
       try {
-        await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
+        await expect(page).toHaveURL(new RegExp(runDetailPageUrl(environmentId, runTestId, testExecutionId)), {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
 
         const pausedSnapshot = await pollLiveSnapshot(
           actor.api,

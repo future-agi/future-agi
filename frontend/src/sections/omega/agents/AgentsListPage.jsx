@@ -126,7 +126,7 @@ export default function AgentsListPage() {
         <StatePanel
           testId="agents-empty"
           title="No agents yet."
-          description="Agents appear here when you deploy a project or run one with Omega."
+          description="Agents appear here when you deploy a project."
           action={
             <Button
               size="small"
@@ -151,7 +151,7 @@ export default function AgentsListPage() {
       testId="omega-tab-agents"
       title="Agents"
       badge={agents.length > 0 ? agents.length : null}
-      description="Every agent in this workspace, hosted and local, with its environments and the last day of runs."
+      description="The agents of this workspace, with their environments and the last day of runs."
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <AgentFilters

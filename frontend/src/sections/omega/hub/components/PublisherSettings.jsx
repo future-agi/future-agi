@@ -8,7 +8,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { HANDLE_RE } from "../constants";
-import { formatBytes } from "../lib/format";
+import { formatBytes, formatDate } from "../lib/format";
 import {
   EMAIL_UNVERIFIED,
   useCreatePublisher,
@@ -241,7 +241,21 @@ export function PublisherProfile({ publisher }) {
   useEffect(() => {
     if (editing) firstField.current?.focus();
   }, [editing]);
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const set = (key) => (e) => {
+    if (update.isError) update.reset();
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+  };
+  // The server names the field that it refused, and the message stands there.
+  const wrongField = update.isError ? update.error?.body?.field : null;
+  const wrong = (key, helperText) =>
+    wrongField === key
+      ? {
+          error: true,
+          helperText: NAME_CODES.has(update.error.code)
+            ? problemText(update.error)
+            : update.error.message,
+        }
+      : { helperText };
   const open = () => {
     update.reset();
     avatar.reset();
@@ -455,6 +469,7 @@ export function PublisherProfile({ publisher }) {
             onChange={set("displayName")}
             inputRef={firstField}
             inputProps={{ maxLength: 60 }}
+            {...wrong("displayName")}
           />
           <TextField
             id={`${ids}-website`}
@@ -462,6 +477,7 @@ export function PublisherProfile({ publisher }) {
             label="Website (https)"
             value={form.website}
             onChange={set("website")}
+            {...wrong("website")}
           />
           <TextField
             id={`${ids}-github`}
@@ -469,7 +485,7 @@ export function PublisherProfile({ publisher }) {
             label="GitHub login"
             value={form.githubLogin}
             onChange={set("githubLogin")}
-            helperText="Shown as a link, never as proof"
+            {...wrong("githubLogin", "Shown as a link, never as proof")}
           />
           <TextField
             id={`${ids}-bio`}
@@ -478,10 +494,10 @@ export function PublisherProfile({ publisher }) {
             value={form.bio}
             onChange={set("bio")}
             inputProps={{ maxLength: 160 }}
-            helperText={`${form.bio.length} / 160`}
+            {...wrong("bio", `${form.bio.length} / 160`)}
           />
         </Box>
-        {update.isError && (
+        {update.isError && !wrongField && (
           <Alert severity="error">
             {problemText(
               update.error,
@@ -527,6 +543,11 @@ export function PublisherProfile({ publisher }) {
               Requested. A maintainer will verify or decline it.
               {replaced &&
                 " The new evidence was sent; it is the one they read."}
+            </Typography>
+          )}
+          {publisher.verificationDeclinedAt && (
+            <Typography typography="s1" color="text.secondary">
+              {`Your request was declined on ${formatDate(publisher.verificationDeclinedAt)}. The email says why. You can ask again.`}
             </Typography>
           )}
           {publisher.verificationRequested && !changing ? (

@@ -145,7 +145,7 @@ func r7Worst(t *testing.T, ht *hookOrderTest, maxTokens int) int64 {
 	if err := json.Unmarshal([]byte(r7BudgetBody), &req); err != nil {
 		t.Fatal(err)
 	}
-	cost, ok := admission.SureBound(&req, admission.Hop{Cards: []models.PriceCard{card}, Row: mediabound.ModelRow{ID: "openai/gpt-4o", ContextLength: 128_000}})
+	cost, _, ok := admission.SureBound(&req, admission.Hop{Cards: []models.PriceCard{card}, Row: mediabound.ModelRow{ID: "openai/gpt-4o", ContextLength: 128_000}})
 	if !ok {
 		t.Fatal("no bound for a call with text")
 	}

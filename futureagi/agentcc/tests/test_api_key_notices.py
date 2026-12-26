@@ -5,11 +5,13 @@ key's row as read now, until the gateway confirms it; a notice that fails
 leaves it for the next run.
 """
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
 from django.db.models import F
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agentcc.models import AgentccAPIKey
@@ -67,7 +69,10 @@ def _error(status, code=None):
 
 def test_a_changed_key_is_sent_at_its_version_and_confirmed(organization, workspace):
     key = _confirmed(organization, workspace, "gw-notice-update")
-    _rows().filter(pk=key.pk).update(name="renamed", metadata_enforcement="reject")
+    expires_at = timezone.now() + timedelta(days=1)
+    _rows().filter(pk=key.pk).update(
+        name="renamed", metadata_enforcement="reject", expires_at=expires_at
+    )
     assert _versions(key.pk) == (2, 1)
     client = _client()
 
@@ -79,6 +84,7 @@ def test_a_changed_key_is_sent_at_its_version_and_confirmed(organization, worksp
     assert kwargs["sync_version"] == 2
     assert kwargs["name"] == "renamed"
     assert kwargs["metadata_enforcement"] == "reject"
+    assert kwargs["expires_at"] == expires_at
     assert kwargs["metadata"]["org_id"] == str(organization.id)
     assert "user_id" not in kwargs["metadata"]
     assert summary["acked"] == 1

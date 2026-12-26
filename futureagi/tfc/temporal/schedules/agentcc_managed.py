@@ -6,6 +6,9 @@ Managed-credit and managed-reservation schedules, side by side:
 - the push sweep (every 60 s): ``sweep_unacked_pushes`` re-requests the granted
   push of every account whose gateway ack is behind its version (accounts in
   ``na_managed_off`` are re-tried at most hourly by the ledger itself);
+- the credit budgets (every 60 s): a budget on model credits acts on the spend
+  the drain booked. Its own schedule, because it can send mails, which must
+  never hold up the drain;
 - the R4 gateway reconciler (hourly): ``reconcile.check_gateway`` runs I5, I6
   and I11 for each managed-credit account from one credits-v1 read, records a
   ``ReconciliationRun`` per invariant and stamps the account's
@@ -18,6 +21,8 @@ Managed-credit and managed-reservation schedules, side by side:
 A build without the ledger skips each one with a warning (PLAN 161.1): a build
 that bills must never get there. Auto-reload adds its schedule to this list.
 """
+
+from datetime import UTC, datetime
 
 import structlog
 from django.db.models import F
@@ -64,6 +69,22 @@ def sweep_unacked_pushes_activity():
     except ImportError:
         return _skipped("ee.usage.services.managed_credits")
     return {"swept": sweep_unacked_pushes()}
+
+
+@temporal_activity(time_limit=120, queue="default")
+def evaluate_credit_budgets_activity():
+    """Let budgets on model credits act on the calls settled in the last minutes.
+
+    Settling a call counts no usage event, so only the regular check
+    (``budget-catchup``, every 15 minutes) would look at these budgets, and
+    calls go on being answered and paid for meanwhile.
+    """
+    try:
+        from ee.cloud.billing.budget_enforcement import evaluate_credit_budgets_due
+    except ImportError:
+        return {}  # budgets are enforced on Cloud only, by a package that has this
+
+    return evaluate_credit_budgets_due(f"{datetime.now(tz=UTC):%Y-%m}")
 
 
 @temporal_activity(time_limit=900, queue="default")
@@ -155,6 +176,13 @@ AGENTCC_MANAGED_SCHEDULES: list[ScheduleConfig] = [
             "Re-request the granted push of managed-credit accounts the gateway "
             "has not acknowledged (every 60 s)"
         ),
+    ),
+    ScheduleConfig(
+        schedule_id="agentcc-credit-budgets",
+        activity_name="evaluate_credit_budgets_activity",
+        interval_seconds=60,
+        queue="default",
+        description="Let budgets on model credits act on booked spend (every 60 s)",
     ),
     ScheduleConfig(
         schedule_id="agentcc-settled-entries-publish",

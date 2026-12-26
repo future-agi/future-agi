@@ -1,5 +1,5 @@
 import React from "react";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -90,7 +90,7 @@ function settingsFakeApi(overrides = {}) {
         privateNetworkEnabled: true,
         version: 1,
       },
-      outboundAddresses: { cidrs: ["198.51.100.0/24"] },
+      outboundAddresses: { addresses: ["198.51.100.0/24"] },
     })),
     updateNetworkRestrictions: vi.fn(async (_id, body) => ({
       networkRestrictions: { ...body, version: 2 },
@@ -547,5 +547,63 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     expect(await screen.findByTestId("settings-role-readonly")).toBeInTheDocument();
     expect(screen.queryByTestId("domain-add-btn")).not.toBeInTheDocument();
     expect(screen.getByTestId("maintenance-save")).toBeDisabled();
+  });
+
+  const openNetwork = (answer, save) => {
+    const api = settingsFakeApi({
+      getNetworkRestrictions: vi.fn(async () => answer),
+      ...(save ? { updateNetworkRestrictions: save } : {}),
+    });
+    renderDeployments(
+      <DeploymentEnvSecretsPane deployment={detailView({ liveRevision: 2 })} />,
+      { api, route: `/dashboard/deployments/${ID}/settings?section=domains` },
+    );
+    return api;
+  };
+  const fenced = {
+    networkRestrictions: {
+      inboundAllowlist: ["203.0.113.0/24"],
+      outboundMode: "allowlist",
+      outboundHosts: ["hooks.example.com"],
+      privateNetworkEnabled: true,
+      version: 4,
+    },
+    outboundAddresses: { addresses: ["198.51.100.0/24"] },
+  };
+
+  it("shows a deployment's network limits, the addresses its calls come from, and when each rule holds", async () => {
+    openNetwork(fenced);
+    const card = await screen.findByTestId("settings-network-restrictions");
+    expect(await within(card).findByTestId("network-inbound-cidrs")).toHaveValue("203.0.113.0/24");
+    expect(within(card).getByTestId("network-outbound-hosts")).toHaveValue("hooks.example.com");
+    expect(card).toHaveTextContent("Static egress CIDRs: 198.51.100.0/24");
+    expect(card).toHaveTextContent("Holds at once.");
+    expect(within(card).getAllByText("Holds from the next restart or new version.")).toHaveLength(2);
+  });
+
+  it("says after saving which rules wait for a restart, and nothing of it when only the list of callers changed", async () => {
+    const save = vi.fn(async (_id, body) => ({
+      networkRestrictions: { ...body, version: body.expectedVersion + 1 },
+    }));
+    openNetwork(fenced, save);
+    const callers = await screen.findByTestId("network-inbound-cidrs");
+    await userEvent.type(callers, "{enter}198.51.100.7/32");
+    await userEvent.click(screen.getByTestId("network-restrictions-save"));
+    expect(await screen.findByText("Network restrictions saved.")).toBeInTheDocument();
+    await userEvent.type(screen.getByTestId("network-outbound-hosts"), "{enter}api.example.com");
+    await userEvent.click(screen.getByTestId("network-restrictions-save"));
+    expect(await screen.findByText(/hold from the next restart or new version/)).toBeInTheDocument();
+    expect(save.mock.calls.map(([, body]) => body.expectedVersion)).toEqual([4, 5]);
+  });
+
+  it("offers no list of callers where nothing checks them", async () => {
+    openNetwork({
+      networkRestrictions: { ...fenced.networkRestrictions, inboundAllowlist: [] },
+      notApplied: ["inboundAllowlist"],
+      outboundAddresses: { addresses: [] },
+    });
+    expect(await screen.findByTestId("network-inbound-cidrs")).toBeDisabled();
+    expect(screen.getByText(/nothing checks who calls/)).toBeInTheDocument();
+    expect(screen.getByTestId("network-outbound-hosts")).toBeEnabled();
   });
 });

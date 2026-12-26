@@ -37,13 +37,28 @@ chmod 700 "$KEYS_DIR"
 # do not belong together. Bash itself makes the lock file, because not every
 # machine has `flock`, and `mkdir` lets two win at once on Ubuntu 26.04.
 LOCK="${KEYS_DIR}/.lock"
+# Whether the run that made the lock was killed: it wrote its process number and
+# this machine's name into it. Only a process of the same user can be asked for.
+is_left_behind() {
+  local pid host
+  { read -r pid host < "$LOCK"; } 2>/dev/null || return 1
+  [[ "$pid" =~ ^[0-9]+$ && "$host" == "${HOSTNAME:-}" && ( -O "$LOCK" || "$EUID" == 0 ) ]] || return 1
+  ! kill -0 "$pid" 2>/dev/null
+}
 waited=0
-until (set -C; : > "$LOCK") 2>/dev/null; do
+until (set -C; printf '%s %s\n' "$$" "${HOSTNAME:-}" > "$LOCK") 2>/dev/null; do
+  # One at a time here too: the second would take away the lock of the first.
+  if is_left_behind && (set -C; : > "${LOCK}.old") 2>/dev/null; then
+    if is_left_behind; then rm -f "$LOCK"; fi
+    rm -f "${LOCK}.old"
+    continue
+  fi
   (( waited < 60 )) || fail "another run has been making keys in ${KEYS_DIR} for a minute. If none is running, remove ${LOCK} and try again"
   waited=$((waited + 1))
   sleep 1
 done
-trap 'rm -f "$LOCK"' EXIT
+NEW=""
+trap 'rm -f "$LOCK" ${NEW:+"$NEW"}' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -55,39 +70,70 @@ ISSUER_JWKS="${KEYS_DIR}/issuer.jwks.json"
 if [[ -f "$HOST_EVENTS" && ! -s "$HOST_EVENTS" ]]; then rm -f "$HOST_EVENTS"; fi
 "${SCRIPT_DIR}/init-selfhost.sh" "$HOST_EVENTS" "$KEY_ID" >/dev/null
 
-# Written next to its final name first, so an interrupted run leaves no half key.
+# Puts the file this run wrote in place, unless another run did so first. Each
+# run writes under a name of its own: of one whose shell alone was killed,
+# openssl may still be writing, and a half key never gets the final name.
+put_in_place() { # file
+  if [[ -e "$1" && ! -s "$1" ]]; then rm -f "$1"; fi
+  # A folder on a system without hard links gets the file itself.
+  ln "$NEW" "$1" 2>/dev/null || [[ -s "$1" ]] || mv -f "$NEW" "$1"
+  rm -f "$NEW"
+  NEW=""
+}
 if [[ ! -s "$ISSUER_KEY" ]]; then
   [[ ! -s "$ISSUER_JWKS" ]] || fail "${ISSUER_JWKS} exists without ${ISSUER_KEY}: put the private key back, or remove the JWKS file to make a new pair"
-  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "${ISSUER_KEY}.new" 2>/dev/null \
+  NEW="$(mktemp "${ISSUER_KEY}.new.XXXXXX")"
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$NEW" 2>/dev/null \
     || fail 'openssl could not make an RSA key'
-  mv -f "${ISSUER_KEY}.new" "$ISSUER_KEY"
+  put_in_place "$ISSUER_KEY"
 fi
 
+# Made from the private key that is in place, whichever run made it.
 if [[ ! -s "$ISSUER_JWKS" ]]; then
+  NEW="$(mktemp "${ISSUER_JWKS}.new.XXXXXX")"
   modulus="$(openssl rsa -in "$ISSUER_KEY" -noout -modulus 2>/dev/null)" || fail "${ISSUER_KEY} is not an RSA private key"
   modulus="${modulus#Modulus=}"
   [[ "$modulus" =~ ^([0-9A-Fa-f]{2})+$ ]] || fail "could not read the public half of ${ISSUER_KEY}"
   # The modulus as base64url: hex to bytes, then base64 with the URL alphabet.
   # shellcheck disable=SC2059
   n="$(printf "$(printf '%s' "$modulus" | sed 's/../\\x&/g')" | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
-  printf '{"keys":[{"kty":"RSA","kid":"%s","alg":"RS256","use":"sig","e":"AQAB","n":"%s"}]}\n' "$KEY_ID" "$n" > "${ISSUER_JWKS}.new"
-  mv -f "${ISSUER_JWKS}.new" "$ISSUER_JWKS"
+  printf '{"keys":[{"kty":"RSA","kid":"%s","alg":"RS256","use":"sig","e":"AQAB","n":"%s"}]}\n' "$KEY_ID" "$n" > "$NEW"
+  put_in_place "$ISSUER_JWKS"
 fi
+# What a killed run left: a private key that nobody uses.
+rm -f "$ISSUER_KEY".new* "$ISSUER_JWKS".new*
 
-# The name of the key in a file: the one asked for when it is there, else the first. Never
-# printed when it cannot be a name: then it may be a secret in the wrong place.
-name_in() { # file, field
-  local names name
-  names="$(tr -d '[:space:]' < "$1" | grep -oE "\"$2\":\"[^\"]*\"" | cut -d'"' -f4)" || fail "$1 has no \"$2\""
-  name="${names%%$'\n'*}"
-  if grep -qxF -- "$KEY_ID" <<<"$names"; then name="$KEY_ID"; fi
+# The name of the key in a file: the one asked for when it is there, else the first. Shows names
+# only: a file somebody edited can hold the name and the secret in each other's place.
+name_in() { # file, field, [the length from which it may be no name]
+  local LC_ALL=C key name="" secret="" part
+  local field="\"$2\" *: *\"([^\"]*)\"" value='"secret" *: *"(([^"\]|\\.)*)"'
+  local uuid='^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'
+  while IFS= read -r key; do
+    if [[ ! "$key" =~ $field ]]; then continue; fi
+    part="${BASH_REMATCH[1]}"
+    if [[ -n "$name" && "$part" != "$KEY_ID" ]]; then continue; fi
+    name="$part" secret=""
+    if [[ "$key" =~ $value ]]; then secret="${BASH_REMATCH[1]:-none}"; fi
+  done <<<"$(tr '\n\r\t}' '   \n' < "$1")"
+  [[ -n "$name" ]] || fail "$1 has no \"$2\""
   [[ "$name" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "the \"$2\" in $1 is not a name of 1 to 64 letters, digits, dots, underscores or dashes"
+  # A shared secret has 32 characters or more.
+  if [[ -n "$secret" ]] && (( ${#secret} < 32 )); then
+    fail "the \"secret\" in $1 has fewer than 32 characters. If it is the name of the key, it and the \"$2\" are in each other's place"
+  fi
+  # A long name is one when its key has a secret, unless that one looks like the name.
+  if (( ${#name} >= ${3:-65} )) && [[ "$name" != "$KEY_ID" ]] \
+     && [[ -z "$secret" || "$secret" == "$name" || ( "$secret" =~ $uuid && ! "$name" =~ $uuid ) ]]; then
+    fail "the \"$2\" in $1 is as long as a secret, so it is not shown. If it is a name, run this script again with it as the key-id, and put the lines it prints in .env"
+  fi
   printf '%s' "$name"
 }
-EVENTS_KEY="$(name_in "$HOST_EVENTS" keyId)"
+EVENTS_KEY="$(name_in "$HOST_EVENTS" keyId 32)"
+# This file is public, and other tools give a key there a long name.
 SIGNING_KEY="$(name_in "$ISSUER_JWKS" kid)"
 if [[ -n "${2:-}" && ( "$EVENTS_KEY" != "$2" || "$SIGNING_KEY" != "$2" ) ]]; then
-  printf 'Note: there were keys in %s already. They keep their name, not %s.\n' "$KEYS_DIR" "$2" >&2
+  printf 'Note: there were keys in %s already. They keep their name, not the one you gave.\n' "$KEYS_DIR" >&2
 fi
 
 cat <<LINES

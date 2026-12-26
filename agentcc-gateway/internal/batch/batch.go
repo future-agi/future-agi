@@ -75,6 +75,7 @@ type Processor struct {
 	// unheldSince is when this replica first found each such batch unleased.
 	unheldGrace time.Duration
 	unheldSince sync.Map
+	creditWait  creditWait // defaultCreditWait when zero
 }
 
 // Batch represents a group of requests processed together.
@@ -451,7 +452,7 @@ func (p *Processor) stop(b *Batch, status, code string) {
 }
 
 func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest) {
-	sem := make(chan struct{}, b.MaxConc)
+	free := newPlaces(b.MaxConc, p.creditWait)
 	var wg sync.WaitGroup
 
 	for i, req := range requests {
@@ -459,36 +460,42 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		go func(idx int, r *models.ChatCompletionRequest) {
 			defer wg.Done()
 
-			// Acquire semaphore.
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				b.mu.Lock()
-				b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
-				b.mu.Unlock()
-				b.cancelled.Add(1)
-				return
-			}
-
-			// Check after acquiring capacity, not when the item was enqueued.
-			// A dropped cancel RPC cannot let revoked or expired people keep
-			// starting items. A stale/missing sync is also fail-closed.
-			if ctx.Err() == nil {
-				if reason := p.callerRejection(ctx); reason != "" {
-					p.cancelWithReason(b.ID, string(reason))
+			row := &itemLog{}
+			defer row.end()
+			itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, b.ID, idx)), row.take)
+			var resp *models.ChatCompletionResponse
+			var metadata map[string]string
+			var err error
+			var stop <-chan struct{} // ends the wait of a refused item only
+			for {
+				placed := free.take(ctx, stop)
+				// Check after acquiring capacity, not when the item was enqueued.
+				// A dropped cancel RPC cannot let revoked or expired people keep
+				// starting items. A stale/missing sync is also fail-closed.
+				if placed {
+					if reason := p.callerRejection(ctx); reason != "" {
+						p.cancelWithReason(b.ID, string(reason))
+					}
 				}
+				if ctx.Err() != nil {
+					b.mu.Lock()
+					b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
+					b.mu.Unlock()
+					b.cancelled.Add(1)
+					return
+				}
+				if !placed {
+					break // the gateway stops: the refusal is the result
+				}
+				row.drop()
+				resp, metadata, err = p.handler(itemCtx, r)
+				if metadata[metaCreditHeld] == "" || !free.refused() {
+					defer free.release(metadata[metaCreditPaid] != "")
+					break
+				}
+				row.wait()
+				stop = p.stopCh
 			}
-			if ctx.Err() != nil {
-				b.mu.Lock()
-				b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
-				b.mu.Unlock()
-				b.cancelled.Add(1)
-				return
-			}
-
-			itemCtx := models.WithLogSecretBag(withItem(ctx, b.ID, idx))
-			resp, metadata, err := p.handler(itemCtx, r)
 
 			result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
 			if costStr, ok := metadata["cost"]; ok {
@@ -525,6 +532,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 	}
 
 	wg.Wait()
+	free.logTries(b.ID)
 
 	b.mu.Lock()
 	if b.Status == "processing" {

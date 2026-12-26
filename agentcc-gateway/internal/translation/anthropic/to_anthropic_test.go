@@ -207,7 +207,7 @@ func TestResponseFromCanonical_FinishReasonMapping(t *testing.T) {
 		{"stop", "end_turn"},
 		{"length", "max_tokens"},
 		{"tool_calls", "tool_use"},
-		{"content_filter", "stop_sequence"},
+		{"content_filter", "refusal"},
 		{"", "end_turn"},
 	}
 

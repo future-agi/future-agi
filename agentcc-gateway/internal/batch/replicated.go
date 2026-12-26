@@ -851,7 +851,7 @@ func (p *Processor) runShared(l Lease) {
 	}()
 
 	limits := p.limitsFor(m.CreatedAt)
-	sem := make(chan struct{}, maxInt(1, minInt(len(requests), p.concurrency(l.ID))))
+	free := newPlaces(maxInt(1, minInt(len(requests), p.concurrency(l.ID))), p.creditWait)
 	var wg sync.WaitGroup
 	for i, req := range requests {
 		if _, done := results[i]; done {
@@ -868,10 +868,11 @@ func (p *Processor) runShared(l Lease) {
 		wg.Add(1)
 		go func(idx int, r *models.ChatCompletionRequest) {
 			defer wg.Done()
-			p.runItem(ctx, cancel, l, idx, r, sem, limits, &lost, &halted, halt)
+			p.runItem(ctx, cancel, l, idx, r, free, limits, &lost, &halted, halt)
 		}(i, req)
 	}
 	wg.Wait()
+	free.logTries(l.ID)
 	close(stopHB)
 	<-hbDone
 
@@ -962,33 +963,55 @@ func (p *Processor) concurrency(id string) int {
 	return 10
 }
 
-func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Lease, idx int, r *models.ChatCompletionRequest, sem chan struct{}, limits itemLimits, lost, halted *atomic.Bool, halt func()) {
+func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Lease, idx int, r *models.ChatCompletionRequest, free *places, limits itemLimits, lost, halted *atomic.Bool, halt func()) {
+	row := &itemLog{}
+	defer row.end()
+	refusal := p.tryItem(ctx, cancel, l, idx, r, free, limits, lost, halted, halt, row, nil)
+	for refusal != nil {
+		row.wait()
+		refusal = p.tryItem(ctx, cancel, l, idx, r, free, limits, lost, halted, halt, row, refusal)
+	}
+}
+
+// tryItem runs the item once it has a place. It returns the item's refusal when
+// it is to be tried again (places.refused), else nil. refusal is that of the last
+// try: no other executor runs an item that is marked as started, so when this one
+// starts nothing more, the refusal is the item's result.
+func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Lease, idx int, r *models.ChatCompletionRequest, free *places, limits itemLimits, lost, halted *atomic.Bool, halt func(), row *itemLog, refusal *Result) (again *Result) {
 	bg := context.Background()
-	select {
-	case sem <- struct{}{}:
-		defer func() { <-sem }()
-	case <-ctx.Done():
-		p.writeCancelled(l, idx, lost, halt)
-		return
+	keepRefusal := func() {
+		if refusal != nil {
+			p.writeResult(l, idx, refusal, lost, halt)
+		}
 	}
-	select {
-	case <-p.stopCh:
-		halt() // a slot freed during shutdown; leave it for the next executor
-		return
-	default:
+	if !free.take(ctx, p.stopCh) {
+		if ctx.Err() != nil {
+			p.writeCancelled(l, idx, lost, halt)
+			return nil
+		}
+		halt() // the gateway stops; leave the item for the next executor
+		keepRefusal()
+		return nil
 	}
+	paid := false
+	defer func() {
+		if again == nil {
+			free.release(paid)
+		}
+	}()
 	if lost.Load() || halted.Load() {
-		return // not started: the next executor runs it
+		keepRefusal()
+		return nil // not started: the next executor runs it
 	}
 	if ctx.Err() != nil {
 		p.writeCancelled(l, idx, lost, halt)
-		return
+		return nil
 	}
 	if !limits.unlimited && !time.Now().Before(limits.cutoff) {
 		// Too close to the maximum age to start it: answer it, so the batch can
 		// finish while its results are still stored.
 		p.writeResult(l, idx, &Result{Index: idx, Status: "error", Error: expiredMessage}, lost, halt)
-		return
+		return nil
 	}
 	// As processBatch: the submitter is checked when the item has its slot, not
 	// when it was queued, so a key revoked or a delegation withdrawn since the
@@ -1001,38 +1024,39 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 		if !lost.Load() {
 			p.writeResult(l, idx, &Result{Index: idx, Status: "cancelled", Error: callerRefusedMessage + string(reason)}, lost, halt)
 		}
-		return
+		return nil
 	}
 
 	// Record the item as started before sending it, so no replica ever sends it
 	// again: this atomic claim on (batch id, item index) is what keeps an item to
 	// one upstream call and one charge. The store refuses once the batch is
 	// cancelled, on any replica, so a cancel stops new sends at once and not at
-	// the next heartbeat.
+	// the next heartbeat. An item refused for held credit was not sent and has its
+	// claim already; it asks again for the cancel and the lease.
 	ok, err := p.replicated.MarkStarted(bg, l, idx, p.maxAge)
 	switch {
 	case errors.Is(err, ErrCancelled):
 		cancel()
 		p.writeCancelled(l, idx, lost, halt)
-		return
+		return nil
 	case errors.Is(err, ErrLeaseLost):
 		lost.Store(true)
 		cancel()
-		return
+		return nil
 	case err != nil:
 		// Nothing was sent for this item. Start nothing new; the items already in
 		// flight finish and write their results, and the batch is handed back.
 		slog.Warn("batch: could not record an item as started; handing the batch back after the running items finish", "batch_id", l.ID, "error", err)
 		halt()
-		return
+		keepRefusal()
+		return nil
 	}
-	if !ok {
-		return
+	if !ok && refusal == nil {
+		return nil
 	}
 
-	// The call carries the item's stable request id (ItemRequestID), so its usage
-	// record is the same on every replica.
-	resp, metadata, err, timedOut := p.callWithinDeadline(withItem(ctx, l.ID, idx), r, limits)
+	row.drop()
+	resp, metadata, err, timedOut := p.callWithinDeadline(models.WithLogRowTaker(withItem(ctx, l.ID, idx), row.take), r, limits)
 	// The item's request id, billable flag and charge, as processBatch records
 	// them.
 	result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
@@ -1056,11 +1080,16 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 			result.OutputTokens = resp.Usage.CompletionTokens
 		}
 	}
+	if metadata[metaCreditHeld] != "" && free.refused() {
+		return result
+	}
+	paid = metadata[metaCreditPaid] != ""
 	if lost.Load() {
-		return // another replica holds the batch now; it reports this item interrupted
+		return nil // another replica holds the batch now; it reports this item interrupted
 	}
 	// Written even when halted: the lease is still held and the write is fenced.
 	p.writeResult(l, idx, result, lost, halt)
+	return nil
 }
 
 // itemErrorMessage is the message of an item whose call failed with err. A
