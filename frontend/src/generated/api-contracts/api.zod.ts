@@ -5702,14 +5702,18 @@ export const AgentccAgentKeysAdoptCreateResponse = zod.object({
 });
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const AgentccAgentKeysGrantsListParams = zod.object({
   parent_id: zod.string(),
 });
 
 /**
- * POST mints (the key, once); GET lists the parent's grants.
+ * POST mints (the key, once); GET lists the parent's grants, or only those of
+one deployment (``?deployment=``) or of one exchange
+(``?exchange_idempotency_key=``).
  */
 export const AgentccAgentKeysGrantsCreateParams = zod.object({
   parent_id: zod.string(),
