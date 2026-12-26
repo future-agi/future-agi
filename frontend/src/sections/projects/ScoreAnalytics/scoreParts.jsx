@@ -282,31 +282,41 @@ export function ItemsInText({ links }) {
 }
 ItemsInText.propTypes = { links: PropTypes.array.isRequired };
 
-/** Words with more behind them, on hover, on focus and at a tap. */
+/** Words with more behind them, on hover and on focus. A finger has neither:
+ * a tap writes it out below the words, and another puts it away. */
 export function Hint({ title, children, sx }) {
+  const [isOut, setIsOut] = useState(false);
   if (!title) return children;
   return (
-    <CustomTooltip
-      show
-      describeChild
-      title={title}
-      enterTouchDelay={0}
-      leaveTouchDelay={6000}
-    >
-      <Box
-        component="span"
-        tabIndex={0}
-        sx={{
-          borderBottom: "1px dotted",
-          borderColor: "text.disabled",
-          cursor: "help",
-          ...FOCUS_SX,
-          ...sx,
-        }}
-      >
-        {children}
-      </Box>
-    </CustomTooltip>
+    <>
+      <CustomTooltip show describeChild title={title}>
+        <Box
+          component="span"
+          tabIndex={0}
+          onPointerUp={(event) => {
+            if (event.pointerType === "touch") setIsOut((shown) => !shown);
+          }}
+          sx={{
+            borderBottom: "1px dotted",
+            borderColor: "text.disabled",
+            cursor: "help",
+            ...FOCUS_SX,
+            ...sx,
+          }}
+        >
+          {children}
+        </Box>
+      </CustomTooltip>
+      {isOut && (
+        <Box
+          component="span"
+          role="note"
+          sx={{ display: "block", color: "text.tertiary", mt: 0.25 }}
+        >
+          {title}
+        </Box>
+      )}
+    </>
   );
 }
 Hint.propTypes = {

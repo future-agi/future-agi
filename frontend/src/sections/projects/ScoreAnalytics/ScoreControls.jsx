@@ -128,7 +128,7 @@ export default function ScoreControls({
         setDateFilter={setDate}
         sx={{ height: 28 }}
       />
-      <CustomTooltip show title={DATES_HINT} enterTouchDelay={0}>
+      <CustomTooltip show title={DATES_HINT}>
         <Box
           component="span"
           tabIndex={0}

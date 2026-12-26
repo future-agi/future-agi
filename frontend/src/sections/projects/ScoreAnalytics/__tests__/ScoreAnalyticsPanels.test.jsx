@@ -559,6 +559,28 @@ describe("one score", () => {
     expect(screen.getAllByTestId("score-difference")).toHaveLength(7);
   });
 
+  it("writes out at a tap what a hover would explain", () => {
+    one(thumbsReport({ details: { reviewers: reviewers() } }));
+    const words = screen.getByText(
+      "Far better than chance, with some differences to settle.",
+    );
+    const tap = (pointerType) =>
+      fireEvent(
+        words,
+        Object.assign(new Event("pointerup", { bubbles: true }), {
+          pointerType,
+        }),
+      );
+    tap("mouse");
+    expect(screen.queryByRole("note")).toBeNull();
+    tap("touch");
+    expect(screen.getByRole("note")).toHaveTextContent(
+      /^Krippendorff's alpha 0\.65/,
+    );
+    tap("touch");
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
   it("leads to a queue where nothing was scored twice", () => {
     one(thumbsReport());
     expect(
