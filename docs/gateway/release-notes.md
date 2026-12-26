@@ -7,36 +7,6 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
-### Options of picture and sound calls reach the provider
-
-- `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/speech/stream` and
-  `/v1/audio/transcriptions` send the fields that the gateway does not know to a
-  provider of the OpenAI format, as the caller sent them: `background`,
-  `output_format`, `moderation`, `instructions`, `chunking_strategy`,
-  `known_speaker_names[]`, `include[]` and others. Before, they were left out
-  without a word.
-- **No call that was answered before is refused for them.** When the provider refuses
-  the request with 400 or 422, it is asked once more without the options.
-- They stay out on Future AGI credits and for a provider of another API, such as
-  Gemini or Deepgram. Whenever an option was left out, the response header
-  `x-agentcc-translation-drops` names it.
-- Guardrails read the texts in these options too, such as `instructions`, and rewrite
-  them where the provider reads them. A sound given as a data URL is not read.
-- A picture or a transcript with `stream: true` is answered with the events of the API
-  (`image_generation.completed`, `transcript.text.delta`, `transcript.text.done`, and
-  `transcript.text.segment` for a transcript with speakers), made when the whole answer
-  is there. Before, the answer was one JSON object, which the client libraries read as
-  a stream without events. Pictures on the way (`partial_images`) are left out, and a
-  transcript as text, `srt` or `vtt` is answered as before.
-
-Proof: `TestMediaOptionsReachTheProvider`, `TestAMediaCallIsNotRefusedForItsOptions`,
-`TestAMediaCallThatAsksForAStreamGetsEvents`, `TestMediaOptionsStayOutWhereTheyCannotGo`,
-`TestChecksReadTheTextsOfMediaOptions`.
-
-**Who notices:** programs that send such options: they work now, and an option can
-change what the provider charges on the organization's own key. **What to do:** a
-program that sends `stream: true` and reads the answer as one JSON object leaves
-`stream` out.
 ### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
 - A key can have a guardrail policy that is enforced and has a check that blocks.
@@ -88,6 +58,49 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
 `TestAnEditedKeyReachesTheOtherGatewayWhole`, `TestTheSharedCopyFollowsTheExpiry`.
 
 **Who notices:** owners who change a key's expiry. **What to do:** nothing.
+
+### Options of picture and sound calls reach the provider
+
+- `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/speech/stream` and
+  `/v1/audio/transcriptions` send the fields that the gateway does not know to a
+  provider of the OpenAI format, as the caller sent them: `background`,
+  `output_format`, `moderation`, `instructions`, `chunking_strategy`,
+  `known_speaker_names[]`, `include[]` and others. Before, they were left out
+  without a word.
+- **No provider's refusal of an option costs a call that it answers without it.** When it
+  refuses the request with 400 or 422 and names one option, it is asked once more without
+  that one, and then without any.
+- They stay out on Future AGI credits and for a provider of another API, such as
+  Gemini or Deepgram. The response header `x-agentcc-translation-drops` names every field
+  that was left out.
+- The gateway's own fields, `session_id` and `agent` and `omega` in `metadata`, are not
+  sent on, as on chat.
+- Guardrails read the free texts among the options that are sent, such as `instructions`,
+  `negative_prompt` and `hotwords`, and rewrite them where the provider reads them. A
+  setting such as `webp` or `low` is not read. Rules on the length, the language and the
+  topic of a request judge its prompt or input alone, as before.
+- A picture with `stream: true` is answered with the events of the API
+  (`image_generation.completed`), made when the whole answer is there. Before, the answer
+  was one JSON object, which the client libraries read as a stream without events.
+  Pictures on the way (`partial_images`) are left out.
+- A transcript with `stream: true` is answered with events too (`transcript.text.delta`,
+  `transcript.text.done`, and `transcript.text.segment` for one with speakers) when they
+  carry all of it. One with the times of its words, segments, its language or log
+  probabilities, one as text, `srt` or `vtt`, and each of `whisper-1` is answered whole,
+  as before.
+- `/v1/audio/speech/stream` packs the sound in pieces of its own, so `stream_format` is
+  left out there.
+
+Proof: `TestMediaOptionsReachTheProvider`, `TestAMediaCallIsNotRefusedForItsOptions`,
+`TestAMediaCallThatAsksForAStreamGetsEvents`, `TestATranscriptThatEventsCannotCarryStaysWhole`,
+`TestMediaOptionsStayOutWhereTheyCannotGo`, `TestTheGatewaysOwnFieldsStayHere`,
+`TestChecksReadTheTextsOfMediaOptions`, `TestSettingsAreNoTexts`.
+
+**Who notices:** programs that send such options: they work now, and an option can
+change what the provider charges on the organization's own key. Organizations with
+guardrails: a blocked word in an option such as `instructions` refuses the call. **What to
+do:** a program that sends `stream: true` with a picture and reads the answer as one JSON
+object leaves `stream` out.
 
 ### The key self-check says what the key's budget has spent
 

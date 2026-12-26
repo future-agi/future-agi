@@ -141,19 +141,20 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.Options = optionsFor(provider, req.Options, &req.LeftOut)
+	var left []string // of what the caller asked for
+
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		asked := rc.ImageRequest
-		resp, err := sendWithOptions(rc, provider, asked.Options.Names(), asked.LeftOut, func(with bool) (*models.ImageResponse, error) {
+		resp, notSent, err := sendWithOptions(rc, provider, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.ImageResponse, error) {
 			sent := *asked
-			if !with {
-				sent.Options = nil
-			}
+			sent.Options = asked.Options.Only(names)
 			return ip.CreateImage(ctx, &sent)
 		})
 		if err != nil {
 			return err
 		}
-		rc.ImageResponse = resp
+		rc.ImageResponse, left = resp, notSent
 		// The model sent, which a route may have put in place of the
 		// requested one: x-agentcc-model-used, the request log and the
 		// cost plugin's price (implicitAttempt) all read it.
@@ -171,8 +172,12 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	events := rc.ImageRequest.Stream && len(rc.ImageResponse.Data) > 0
+	if rc.ImageRequest.Stream && !events {
+		nameLeftOut(rc, append(left, "stream")) // there is no picture to tell of
+	}
 	h.setAgentccHeaders(w, rc)
-	if rc.ImageRequest.Stream {
+	if events {
 		writeMediaEvents(w, imageEvents(rc.ImageResponse))
 		return
 	}

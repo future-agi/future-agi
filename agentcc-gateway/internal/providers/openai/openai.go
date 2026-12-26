@@ -1570,6 +1570,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			ProviderStatus:   status,
 			ContentModerated: isModerationMetadata(errResp.Error.Metadata),
 		}
+		if errResp.Error.Param != nil {
+			e.ProviderParam = *errResp.Error.Param
+		}
 		e.RecordRemovedSecrets(errResp.Error.Message, secrets...)
 		e.RecordRemovedSecrets(errResp.Error.Type, secrets...)
 		e.RecordRemovedSecrets(codeStr, secrets...)

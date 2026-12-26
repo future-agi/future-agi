@@ -672,6 +672,9 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 			UpstreamStatus: status,
 			ProviderStatus: status,
 		}
+		if errResp.Error.Param != nil {
+			e.ProviderParam = *errResp.Error.Param
+		}
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)
 		return e

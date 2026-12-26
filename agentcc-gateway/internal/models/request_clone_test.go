@@ -220,6 +220,9 @@ func TestCloneCopiesEveryField(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
+		for i := range want.Messages { // the one field that JSON does not give
+			want.Messages[i].Option = req.Messages[i].Option
+		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, got, want)
 		}

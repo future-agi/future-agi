@@ -15,6 +15,7 @@ type SpeechRequest struct {
 	Speed          *float64 `json:"speed,omitempty"`           // 0.25 to 4.0
 
 	Options MediaOptions `json:"-"` // the fields the gateway does not know
+	LeftOut []string     `json:"-"` // asked for and sent to no provider
 }
 
 // TranscriptionRequest represents an OpenAI-compatible audio transcription request.
@@ -30,6 +31,7 @@ type TranscriptionRequest struct {
 
 	Options FormOptions `json:"-"` // the fields the gateway does not know
 	Stream  bool        `json:"-"` // answered by the gateway, from the whole answer
+	LeftOut []string    `json:"-"` // asked for and sent to no provider
 }
 
 // TranscriptionResponse is a transcription or translation as the upstream
