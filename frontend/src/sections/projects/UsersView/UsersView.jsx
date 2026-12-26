@@ -679,7 +679,6 @@ const UsersView = ({
     const baselineExtraFilters = hydrateStoredFilterList(
       activeViewConfig.extra_filters,
     );
-    const baselineDateOption = baselineDisplay.dateFilter?.dateOption ?? null;
 
     // The `actions` column is an always-present UI column (not user data); its
     // visibility/position must not count toward "modified" (TH-6119).
@@ -688,7 +687,7 @@ const UsersView = ({
     );
 
     if (!filtersContentEqual(extraFilters, baselineExtraFilters)) return true;
-    if ((dateFilter?.dateOption ?? null) !== baselineDateOption) return true;
+    if (!dateFilterEqual(dateFilter, baselineDisplay.dateFilter)) return true;
     if (
       baselineDisplay.cellHeight !== undefined &&
       baselineDisplay.cellHeight !== cellHeight
