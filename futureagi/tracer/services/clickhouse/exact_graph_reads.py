@@ -50,6 +50,7 @@ from tracer.services.clickhouse.query_builders.base import (
     _utc_isoformat,
     exact_datetime_bound_sql,
     exact_datetime_bounds_in_sql,
+    long_window_interval,
 )
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
@@ -397,11 +398,7 @@ def _effective_graph_interval(
 ) -> str:
     """Use bounded weekly output for windows longer than three months."""
 
-    if end_date - start_date > timedelta(
-        days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS
-    ):
-        return "week"
-    return interval
+    return long_window_interval(interval, start_date, end_date)
 
 
 def _annotation_label_ids_for_filters(

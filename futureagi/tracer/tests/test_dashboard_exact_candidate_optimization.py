@@ -333,13 +333,18 @@ def test_public_and_worker_dispatch_latest_sql_and_exact_provenance(worker, grou
     if not worker:
         assert (
             cache.call_args.args[1]["trace_snapshot_semantics"]
-            == "physical-latest-complete-series-v3"
+            == "physical-latest-complete-series-v4"
         )
 
 
 @pytest.mark.parametrize(
     "old_tag",
-    [None, "physical-latest-v1", "physical-latest-complete-series-v2"],
+    [
+        None,
+        "physical-latest-v1",
+        "physical-latest-complete-series-v2",
+        "physical-latest-complete-series-v3",
+    ],
 )
 def test_complete_series_cache_identity_cannot_reuse_or_mutate_old_snapshot(
     old_tag, monkeypatch
@@ -348,7 +353,7 @@ def test_complete_series_cache_identity_cannot_reuse_or_mutate_old_snapshot(
     assert response.status_code == 200
     namespace, identity = probe.call_args.args
     assert namespace == "dashboard-query"
-    assert identity["trace_snapshot_semantics"] == "physical-latest-complete-series-v3"
+    assert identity["trace_snapshot_semantics"] == "physical-latest-complete-series-v4"
     old_identity = deepcopy(identity)
     if old_tag is None:
         old_identity.pop("trace_snapshot_semantics")

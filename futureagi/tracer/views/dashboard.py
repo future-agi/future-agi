@@ -113,6 +113,7 @@ from tracer.services.clickhouse.list_cursor import (
     decode_list_cursor,
     encode_list_cursor,
 )
+from tracer.services.clickhouse.query_builders.base import long_window_interval
 from tracer.services.clickhouse.query_builders.dashboard import (
     DISTRIBUTION_QUERY_MODE,
     GRANULARITY_TO_CH,
@@ -1770,20 +1771,35 @@ def _read_dashboard_snapshot(
     query_config, cache_identity, *, namespace, refresh, schedule_on_miss=True
 ):
     expected = cache_identity.get("eval_snapshot_semantics")
+    requested_granularity = None
+    if cache_identity.get("trace_snapshot_semantics") is not None:
+        raw_gran = (cache_identity.get("query_config") or {}).get("granularity")
+        if raw_gran in {"week", "month"}:
+            requested_granularity = raw_gran
 
     def accepts_version(payload):
-        return (
-            isinstance(payload, dict)
-            and payload.get("eval_snapshot_semantics") == expected
-        )
+        if not isinstance(payload, dict):
+            return False
+        if (
+            expected is not None
+            and payload.get("eval_snapshot_semantics") != expected
+        ):
+            return False
+        if (
+            requested_granularity is not None
+            and payload.get("granularity") != requested_granularity
+        ):
+            return False
+        return True
 
+    needs_guard = expected is not None or requested_granularity is not None
     return read_or_schedule_exact_snapshot(
         namespace,
         cache_identity,
         refresh=refresh,
         pending_payload=_pending_dashboard_payload(query_config),
         schedule_on_miss=schedule_on_miss,
-        accept_snapshot=accepts_version if expected is not None else None,
+        accept_snapshot=accepts_version if needs_guard else None,
     )
 
 
@@ -6970,8 +6986,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             # The worker receives this same identity; no cache TTL is relaxed.
             # v3: eval breakdown labels join on the eval row's recorded
             # project and trace id, so v2 snapshots are not served.
+            # v4: Month on windows over 90 days is no longer coarsened to
+            # weekly buckets, so v3 snapshots are not served.
             cache_identity["trace_snapshot_semantics"] = (
-                "physical-latest-complete-series-v3"
+                "physical-latest-complete-series-v4"
             )
 
         semantics = eval_snapshot_semantics(query_config)
@@ -7070,11 +7088,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 "custom_end": window_end.isoformat(),
             },
         }
-        long_trace_window = window_end - window_start > timedelta(
-            days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS
-        )
-        if trace_metrics and long_trace_window:
-            query_config["granularity"] = "week"
+        if trace_metrics:
+            query_config["granularity"] = long_window_interval(
+                query_config.get("granularity", "day"), window_start, window_end
+            )
 
         ch_client = None
         legacy_analytics = None
