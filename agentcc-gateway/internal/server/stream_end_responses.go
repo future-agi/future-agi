@@ -412,7 +412,7 @@ func holdResponsesTail(held *heldStream, n int) {
 // as endCutAnthropicStream ends a Messages stream.
 func endFailedResponsesStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc *models.RequestContext, apiErr *models.APIError) {
 	if settleHeldStream(held, rc, func(err *models.APIError) []byte {
-		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(err))
+		return responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(err)))
 	}) {
 		return
 	}
@@ -420,7 +420,7 @@ func endFailedResponsesStream(w http.ResponseWriter, flusher http.Flusher, held 
 		// Released: the event follows the answer on the client's writer.
 		w, flusher = held.w, held.flusher
 	}
-	if _, err := w.Write(responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(withErrorClass(apiErr)))); err != nil {
+	if _, err := w.Write(responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(withErrorClass(apiErr))))); err != nil {
 		slog.Warn("error writing the responses stream's error event", "request_id", rc.RequestID, "error", err)
 		return
 	}

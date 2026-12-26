@@ -215,6 +215,31 @@ in the gateway's settings.
   does not list, are sent as they are. Perplexity gets every name as it is, since its
   Agent API knows `perplexity/sonar` and not `sonar`.
 
+### A refused or broken call says whether it was charged
+
+- Every refusal of `/v1/chat/completions`, `/v1/messages` and `/v1/responses`, streamed
+  or not, has the headers `x-agentcc-charge-known`, `x-agentcc-charge-billable` and,
+  when it is known, `x-agentcc-charge`. Before, chat had them, `/v1/messages` only for a
+  request that is not streamed, and `/v1/responses` never. They also stay on a refusal
+  of a call under a guardrail policy of the key.
+- The error event that ends a broken stream says it too, in `error.metadata.charged`:
+  `true`, `false`, or `null` when that is not known. The gateway settles the call before
+  it writes this event, so on chat the event comes a moment later than before.
+- `error.metadata.own_key: true` stands beside it when the call ran on a key or a
+  connected account of the organization's own. We charge nothing for such a call, and
+  the provider may.
+- These are additions. `x-agentcc-dispatched: false` still says that nothing was sent to
+  a provider.
+- An error event of the provider's own that is passed on as it came, such as
+  `response.failed`, does not have the field.
+
+Proof: `TestACallOnCreditsSaysWhetherItWasCharged`,
+`TestACallOnAnOwnKeySaysWhoseKeyItWas`, `TestARefusalBeforeACallSaysThatItIsFree`,
+`TestARefusalUnderAPolicySaysWhetherItWasCharged`.
+
+**Who notices:** programs that ask again after an error. **What to do:** ask again
+without a second charge when `charged` is `false` and `own_key` is not there.
+
 ### Some refusals change their status and code
 
 - A model id in another letter case than the one your provider lists answers 404
