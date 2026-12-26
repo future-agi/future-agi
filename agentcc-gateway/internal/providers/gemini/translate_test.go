@@ -560,7 +560,8 @@ func TestTranslateRequest_NormalizesJSONToolSchemaForGemini(t *testing.T) {
 	gr, _ := translateRequest(req)
 
 	got := string(gr.Tools[0].FunctionDeclarations[0].ParametersJSONSchema)
-	want := string(normalizeToolSchema(params))
+	sent, _ := models.GeminiToolSchema(params, false)
+	want := string(sent)
 	if got != want {
 		t.Errorf("ParametersJSONSchema = %s, want %s", got, want)
 	}

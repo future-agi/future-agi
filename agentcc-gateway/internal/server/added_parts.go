@@ -37,10 +37,15 @@ type attemptForms struct {
 }
 
 // schemaAdder is an adapter that sends the schema of a chat client's own request in
-// another way than before, and partsAdder one that sends more than before of a tool
+// another way than before, toolSchemaAdder one that does so with the schemas of
+// functions, and partsAdder one that sends more than before of a tool
 // result, or of a setting.
 type schemaAdder interface {
 	AddsSchema(*models.ChatCompletionRequest) bool
+}
+
+type toolSchemaAdder interface {
+	AddsToolSchemas(*models.ChatCompletionRequest) bool
 }
 
 type partsAdder interface {
@@ -52,11 +57,13 @@ func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provi
 	forms := attemptForms{}
 	adder, _ := provider.(schemaAdder)
 	translated := req.TranslatedFrom != "" && !models.SameFormat(req.ResponseFormat, req.FormatBefore)
-	if translated || adder != nil && adder.AddsSchema(req) {
+	tools, _ := provider.(toolSchemaAdder)
+	ofTools := tools != nil && tools.AddsToolSchemas(req)
+	if translated || ofTools || adder != nil && adder.AddsSchema(req) {
 		if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
 			earlier.LeftOut = []string{models.AnswerSchemaPart}
 		}
-		schema := schemaSentOf(rc, provider, req)
+		schema := schemaSentOf(rc, provider, req, ofTools)
 		known, taken := h.schemas.known(schema)
 		if known && !taken || translated && !h.takesSchema(rc, provider, req) {
 			first = models.SentForm{Request: models.WithEarlierSchema(req), LeftOut: slices.Clone(earlier.LeftOut)}
@@ -260,8 +267,8 @@ func sentFormsOf(rc *models.RequestContext) *models.SentForms {
 	return sent
 }
 
-// schemaSent is a schema and where it was sent to. Another schema, and another
-// organization's request, is asked for by itself.
+// schemaSent is a schema, or those of the functions too, and where it was sent to.
+// Another schema, and another organization's request, is asked for by itself.
 type schemaSent struct {
 	org      string
 	provider providers.Provider
@@ -270,12 +277,19 @@ type schemaSent struct {
 	schema   [sha256.Size]byte
 }
 
-func schemaSentOf(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) schemaSent {
+func schemaSentOf(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest, ofTools bool) schemaSent {
 	org := ""
 	if rc != nil {
 		org = rc.Metadata["org_id"]
 	}
-	return schemaSent{org, provider, req.Model, len(req.Tools) > 0, sha256.Sum256(models.AnswerSchema(req.ResponseFormat))}
+	hash := sha256.New()
+	hash.Write(models.AnswerSchema(req.ResponseFormat))
+	if ofTools {
+		for _, tool := range req.Tools {
+			hash.Write(tool.Function.Parameters)
+		}
+	}
+	return schemaSent{org, provider, req.Model, len(req.Tools) > 0, [sha256.Size]byte(hash.Sum(nil))}
 }
 
 const (

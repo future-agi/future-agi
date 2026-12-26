@@ -347,3 +347,51 @@ func TestAStreamInTwoFormsHandsOnTheProvidersOwnChannels(t *testing.T) {
 		}
 	}
 }
+
+// The schema of a function reaches Gemini with what a reference and a const say. When
+// that is refused, the function goes out as before, and the next time at once.
+func TestAFunctionsSchemaForGeminiHasTwoForms(t *testing.T) {
+	body := func(question string) string {
+		return `{"model":"gemini-3.5-flash","messages":[{"role":"user","content":"` + question + `"}],"tools":[{"type":"function","function":{"name":"put","parameters":
+			{"type":"object","properties":{"day":{"$ref":"#/$defs/day"}},"$defs":{"day":{"type":"string","enum":["mon","tue"]}}}}}]}`
+	}
+	const fuller, before = `"parametersJsonSchema":{"properties":{"day":{"enum":["mon","tue"],"type":"string"}},"type":"object"}`, `"parametersJsonSchema":{"properties":{"day":{}},"type":"object"}`
+	refuse := false
+	bodies := make(chan string, 10)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies <- string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		if refuse && strings.Contains(string(raw), `"enum"`) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"code":400,"message":"schema too complex","status":"INVALID_ARGUMENT"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, geminiAnswer)
+	}))
+	t.Cleanup(upstream.Close)
+	srv := gatewayTo(t, &schemaServer{Server: upstream}, "gemini-3.5-flash", nil)
+	for _, tc := range []struct {
+		refuse bool
+		want   []string
+		drops  string
+	}{
+		{false, []string{fuller}, ""},
+		{true, []string{fuller, before}, "tool_schema_unsupported"},
+		{true, []string{before}, "tool_schema_unsupported"},
+	} {
+		refuse = tc.refuse
+		w := askBridge(srv, "/v1/chat/completions", body("where "+strings.Repeat("?", len(bodies)+len(tc.want)+len(tc.drops)*map[bool]int{false: 1, true: 2}[len(tc.want) == 1])))
+		if w.Code != http.StatusOK || w.Header().Get("x-agentcc-translation-drops") != tc.drops {
+			t.Fatalf("status %d, named %q, want %q: %s", w.Code, w.Header().Get("x-agentcc-translation-drops"), tc.drops, w.Body)
+		}
+		for i, want := range tc.want {
+			if got := <-bodies; !strings.Contains(got, want) {
+				t.Errorf("call %d: %s\nwant %s", i+1, got, want)
+			}
+		}
+		if len(bodies) != 0 {
+			t.Errorf("%d more calls", len(bodies))
+		}
+	}
+}
