@@ -37,7 +37,7 @@ def test_no_context_navigation_wraps_service_with_wall_capped_analytics():
             return_value=FakeService(),
         ),
         patch(
-            "tracer.services.clickhouse.query_builders.session_analytics."
+            "tracer.services.clickhouse.v2.query_builders.session_analytics."
             "SessionAnalyticsQueryBuilderV2",
             FakeBuilder,
         ),
