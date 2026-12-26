@@ -2376,6 +2376,62 @@ def test_a_change_is_as_real_on_its_page_as_in_the_list(
     assert "got_worse" not in among["topic"]["chips"]
 
 
+def test_the_list_a_change_is_judged_by_is_read_beside_the_topics_series(
+    observe_project, config, monkeypatch
+):
+    """Begun once the topic's row was read, it made a filtered page of a topic
+    that changed wait for it alone. It is read for no topic that held."""
+    from tracer.services.topics import analytics
+
+    code = make_topic(observe_project, "Code Writing")
+    steady = make_topic(observe_project, "Steady")
+    for topic, before, after in ((code, 60, 20), (steady, 40, 40)):
+        for resolved, days_ago in ((before, 9), (after, 1)):
+            add_facts(
+                observe_project,
+                topic,
+                80,
+                days_ago=days_ago,
+                outcome=lambda i, n=resolved: "resolved" if i < n else "unresolved",
+            )
+    ahead, inside = [], []
+    prefetch, listed_q = analytics.prefetch, analytics.listed_q
+
+    def at_once(calls, **kwargs):
+        inside.append(1)
+        try:
+            return prefetch(calls, **kwargs)
+        finally:
+            inside.pop()
+
+    def judged(*args, **kwargs):
+        ahead.append(bool(inside))
+        return listed_q(*args, **kwargs)
+
+    monkeypatch.setattr(analytics, "prefetch", at_once)
+    monkeypatch.setattr(analytics, "listed_q", judged)
+
+    def row(topic) -> dict:
+        ahead.clear()
+        [found] = analytics.topic_rows(
+            observe_project,
+            "want",
+            window=window(),
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            topic_ids=[str(topic.id)],
+            _context={"stamp": f"judged-{topic.id}"},
+        )
+        return found["measure"]
+
+    assert row(code)["significant"] is True
+    # Then once more, from the copies that left.
+    assert ahead == [True, False]
+    assert row(steady)["significant"] is False
+    assert ahead == []
+
+
 @pytest.mark.parametrize("filtered", [False, True])
 def test_a_sub_topics_change_is_judged_with_the_topics_others(
     observe_project, config, monkeypatch, filtered

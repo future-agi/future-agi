@@ -2356,10 +2356,53 @@ def topic_rows(
         counts = _prior_counts(project, lens, _unit(config), prior, every, stamp)
         return int(counts.get("_units") or 0)
 
+    def alone(now: dict, prev: dict) -> tuple[dict[int, float], list[int]]:
+        """``{row: q}`` of the changes that can be tested, judged among each
+        other, and those of them that pass there."""
+        p_values = [_p_value(agg_measure, now.get(i), prev.get(i)) for i in ids]
+        tested = [i for i, p in enumerate(p_values) if p is not None]
+        known = [p for p in p_values if p is not None]
+        q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
+        passes = [
+            index
+            for index in tested
+            if _change(
+                agg_measure, now.get(ids[index]), prev.get(ids[index]), q_values[index]
+            )["significant"]
+        ]
+        return q_values, passes
+
+    def read_listed(now: dict, prev: dict) -> dict[str, float]:
+        """Read by itself (its page), a change is judged as the list judges
+        it, among every topic's, and a sub-topic's among its topic's others
+        (``listed_q``): alone it would be told from chance more easily. Only
+        one that passes alone can pass there, so nothing is read for others."""
+        if not topic_ids or prior is None or not alone(now, prev)[1]:
+            return {}
+        every = (_context or {}).get("list_unit_ids", unit_ids)
+        return listed_q(
+            project,
+            lens,
+            agg_measure,
+            (window, every),
+            (prior, every),
+            parent=topics[0].parent_id if under else None,
+            stamp=stamp,
+        )
+
     if stamp is not None:
         # Kept under the stamp, the grouped reads run at once; each is then
         # read from its copy.
-        prefetch([read_now, read_prev, read_series, read_before])
+        calls: list[Callable[[], object]] = [
+            read_now,
+            read_prev,
+            read_series,
+            read_before,
+        ]
+        if topic_ids and prior is not None:
+            # As soon as the topic's own change is in, beside its series.
+            calls.append(lambda: read_listed(read_now(), read_prev()))
+        prefetch(calls)
     now = read_now()
     prev = read_prev()
     all_before = read_before()
@@ -2384,35 +2427,11 @@ def topic_rows(
         top_cost[1] if spend and top_cost[0] >= COSTS_MOST_SHARE * spend else None
     )
 
-    p_values = [_p_value(agg_measure, now.get(i), prev.get(i)) for i in ids]
-    tested = [i for i, p in enumerate(p_values) if p is not None]
-    known = [p for p in p_values if p is not None]
-    q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
-    if topic_ids and prior is not None:
-        # Read by itself (its page), a change is judged as the list judges it,
-        # among every topic's, and a sub-topic's among its topic's others:
-        # alone it would be told from chance more easily. Only one that passes
-        # alone can pass there.
-        passes = [
-            index
-            for index in tested
-            if _change(
-                agg_measure, now.get(ids[index]), prev.get(ids[index]), q_values[index]
-            )["significant"]
-        ]
-        if passes:
-            every = (_context or {}).get("list_unit_ids", unit_ids)
-            listed = listed_q(
-                project,
-                lens,
-                agg_measure,
-                (window, every),
-                (prior, every),
-                parent=topics[0].parent_id if under else None,
-                stamp=stamp,
-            )
-            for index in passes:
-                q_values[index] = listed.get(ids[index], q_values[index])
+    q_values, passes = alone(now, prev)
+    listed = read_listed(now, prev)
+    if listed:
+        for index in passes:
+            q_values[index] = listed.get(ids[index], q_values[index])
 
     series = read_series()
     seen = first_seen.read(project, lens, ids)
