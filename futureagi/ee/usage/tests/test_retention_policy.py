@@ -600,10 +600,10 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         assert resp_on.data["result"]["gateway_log_storage_mode"] == "raw_050"
         assert resp_on.data["result"]["gateway_log_storage"]["usd_per_gb"] == 0.0
 
-        # Step 3: Preview and switch to observe_100 / store alias -> 200 on Standalone
+        # Step 3: Preview off and switch to the store alias -> 200 on Standalone
         req_prev = factory.post(
             "/usage/v2/retention/preview/",
-            {"gateway_log_storage_mode": "observe_100"},
+            {"gateway_log_storage_mode": "off"},
             format="json",
         )
         force_authenticate(req_prev, user=admin)
@@ -611,7 +611,7 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         assert resp_prev.status_code == 200
         assert (
             resp_prev.data["result"]["gateway_log_storage"]["gateway_log_storage_mode"]
-            == "observe_100"
+            == "off"
         )
 
         req_store = factory.post(
@@ -623,6 +623,55 @@ class TestRetentionPolicyAPIAndTenantIsolation:
         resp_store = RetentionPolicyUpdateView.as_view()(req_store)
         assert resp_store.status_code == 200
         assert resp_store.data["result"]["gateway_log_storage_mode"] == "raw_050"
+
+    @pytest.mark.parametrize(
+        ("view", "path"),
+        [
+            (RetentionPolicyPreviewView, "/usage/v2/retention/preview/"),
+            (RetentionPolicyUpdateView, "/usage/v2/retention/update/"),
+        ],
+    )
+    def test_a_mode_that_does_nothing_more_is_kept_but_no_new_choice(
+        self, retention_env, view, path
+    ):
+        org = _make_org("org-mode", "Mode Org", plan_key="team")
+        admin, mem = _make_user("u-mode", "owner@mode.test", org, level=Level.OWNER)
+        retention_env.memberships["u-mode"] = mem
+
+        def send(**payload):
+            request = APIRequestFactory().post(path, payload, format="json")
+            force_authenticate(request, user=admin)
+            return view.as_view()(request)
+
+        applied = "agentcc.services.config_push.resolve_org_log_storage_mode"
+        with patch(applied, return_value="raw_050"):
+            for name in ("observe_100", "indexed"):
+                refused = send(gateway_log_storage_mode=name)
+                assert refused.status_code == 400
+                assert refused.data["code"] == "mode_not_offered"
+                assert "Raw gateway logs" in refused.data["result"]
+                assert "Nothing was changed." in refused.data["result"]
+        assert retention_env.manager.rows == []
+
+        # Nor is it refused where only the gateway runs with it.
+        with patch(applied, return_value="observe_100"):
+            assert send(gateway_log_storage_mode="observe_100").status_code == 200
+        retention_env.manager.rows.clear()
+
+        # Who has it keeps it, also when a form sends it along with other days.
+        row = retention_env.manager.create(
+            organization=org,
+            data_type="gateway_logs",
+            retention_days=30,
+            gateway_log_storage_mode="observe_100",
+        )
+        for payload in ({}, {"data_type": "gateway_logs", "days": 90}):
+            kept = send(gateway_log_storage_mode="observe_100", **payload)
+            assert kept.status_code == 200, kept.data
+            assert row.gateway_log_storage_mode == "observe_100"
+        assert (
+            get_org_retention_summary(org)["gateway_log_storage_mode"] == "observe_100"
+        )
 
     def test_self_hosted_without_deletion_worker_refuses_all_retention_window_mutations(
         self, retention_env

@@ -140,7 +140,7 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 	managed := isManaged(rc)
 	b.OutputCeiling, m.AttemptMicros, m.ListedFees, m.CostOf = 0, 0, 0, nil
 	if !m.CompareOnly {
-		req.MaxTokens, req.MaxCompletionTokens = m.MaxTokens, m.MaxCompletionTokens
+		rc.SetOutputLimits(m.MaxTokens, m.MaxCompletionTokens)
 	}
 	sent := billing.OutputCap(req, 0)
 	creditsLimit := managed && sent == 0 // credits choose the limit, and name it in the header
@@ -185,7 +185,7 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 	old, current := aboveZero(req.MaxTokens), aboveZero(req.MaxCompletionTokens)
 	noLimit := sent == 0 || old != req.MaxTokens || current != req.MaxCompletionTokens
 	if !m.CompareOnly && (managed || sent > 0) { // else a lower limit goes into the field that the caller used
-		req.MaxTokens, req.MaxCompletionTokens = old, current
+		rc.SetOutputLimits(old, current)
 	}
 	out := sent
 	if noLimit && m.CompareOnly {
@@ -285,7 +285,7 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 			rc.SetResponseHeader(HeaderMaxTokensClamped, strconv.Itoa(out))
 		}
 	case out != sent:
-		setMaxTokens(req, out)
+		sendMaxTokens(rc, out)
 		if out < want {
 			rc.SetResponseHeader(HeaderMaxTokensClamped, strconv.Itoa(out))
 		}

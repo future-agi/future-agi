@@ -65,7 +65,7 @@ func (h *Handlers) checkRoutedRequest(rc *models.RequestContext) *models.APIErro
 func (h *Handlers) rewriteUpstreamRouting(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) {
 	h.observeHook(hookRewriteUpstream, rc)
 	if credentialType(rc) == models.CredentialManaged {
-		h.rewriteManaged(rc, provider, req)
+		rc.Inspection.Amend(models.InspectionInput, func() { h.rewriteManaged(rc, provider, req) })
 		return
 	}
 	if !hasPassThrough(&rc.Routing) && rc.Billing.UpstreamUser == "" {
@@ -102,10 +102,15 @@ func (h *Handlers) rewriteBYOK(rc *models.RequestContext, provider providers.Pro
 	// fields to a BYOK upstream. The caller's own user is not restorable
 	// here (rc.UserID may hold the key owner), so it is dropped.
 	pinned := rc.Billing.UpstreamUser != ""
-	if pinned && req.User == rc.Billing.UpstreamUser {
-		req.User = ""
-	}
-	openai.ClearRouting(req, pinned)
+	rc.Inspection.Amend(models.InspectionInput, func() {
+		if pinned && req.User == rc.Billing.UpstreamUser {
+			req.User = ""
+		}
+		openai.ClearRouting(req, pinned)
+	})
+	// These are the caller's own fields, which no guardrail policy has read, and
+	// plugins can hold any text. So they are not amended: with a policy that can
+	// refuse, the attempt does not come this far (uncheckedInputRefusal).
 	if !hasPassThrough(&rc.Routing) || !h.openRouterTarget(rc, provider) {
 		return
 	}

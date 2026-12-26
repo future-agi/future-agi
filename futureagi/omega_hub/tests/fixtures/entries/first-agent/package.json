@@ -1,5 +1,8 @@
 {
   "name": "omega-hub-first-agent",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@omega/core": "npm:@future-agi/omega-core@^1"
+  }
 }

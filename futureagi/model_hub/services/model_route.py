@@ -21,8 +21,9 @@ Rules kept here:
   request, gets the gateway managed client and runs the access check, then
   admits (a fresh request id), sends one request through the gateway client
   with the identity headers, and maps any failure to a typed refusal. The
-  SDK's retries are disabled. Only an in-progress idempotency refusal may
-  retry once with the same key. An unsent admission is released.
+  SDK's retries are disabled. With the same key, an in-progress idempotency
+  refusal may retry once, and a refusal for credit that other running calls
+  hold may retry after a bounded wait. An unsent admission is released.
 - A managed refusal (not eligible, a gateway refusal, a failure) is final;
   nothing falls back to a provider credential or the deployment's own keys.
   Refusals carry the gateway's ``error.code`` and our own message, never the
@@ -37,12 +38,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import random
 import re
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
@@ -50,6 +53,7 @@ from typing import Any, NamedTuple, Protocol, runtime_checkable
 
 import structlog
 from requests.exceptions import Timeout as RequestsTimeout
+from temporalio import activity
 
 from tfc.utils.error_codes import (
     MANAGED_REFUSAL_CONTRACT,
@@ -102,6 +106,7 @@ MANAGED_MODEL_MODES = frozenset({"chat"})
 ORG_HEADER = "X-Org-Id"
 WORKSPACE_HEADER = "X-Workspace-Id"
 REQUEST_HEADER = "x-agentcc-request-id"
+TAGS_HEADER = "x-agentcc-tags"
 _IDENTITY_HEADER_NAMES = frozenset(
     name.lower()
     for name in (ORG_HEADER, WORKSPACE_HEADER, REQUEST_HEADER, "X-Request-Id")
@@ -450,6 +455,9 @@ class ManagedRouteBinding:
     provider: str
     operation: str
     port: Any = field(compare=False)
+    # Set when bound in a Temporal activity: waits up to the given seconds and
+    # returns True once the activity is cancelled. Usable from its threads.
+    activity_wait: Callable[[float], bool] | None = field(default=None, compare=False)
 
     # The contract's route fields for a managed route.
     mode = MODE_MANAGED
@@ -888,6 +896,19 @@ def is_managed_eligible(
     return model_name in _port_eligibility(port, org_id, ws_id, model_name, None)
 
 
+def _activity_wait() -> Callable[[float], bool] | None:
+    if not activity.in_activity():
+        return None
+    context = copy_context()
+
+    def wait(seconds: float) -> bool:
+        activity.wait_for_cancelled_sync(seconds)
+        return activity.is_cancelled()
+
+    # The activity's own pool threads do not carry its context.
+    return lambda seconds: context.copy().run(wait, seconds)
+
+
 def bind_managed_route(
     *,
     organization_id,
@@ -930,6 +951,7 @@ def bind_managed_route(
         provider=provider or "",
         operation=operation,
         port=port,
+        activity_wait=_activity_wait(),
     )
 
 
@@ -1220,6 +1242,15 @@ def _managed_send_client(client, kwargs, *, deadline_monotonic=None):
     return client
 
 
+def _has_one_idempotency_key(kwargs):
+    keys = [
+        value
+        for name, value in kwargs.get("extra_headers", {}).items()
+        if name.lower() == "idempotency-key"
+    ]
+    return len(keys) == 1 and isinstance(keys[0], str) and bool(keys[0].strip())
+
+
 def _idempotency_retry_delay(exc, kwargs, call):
     """Only exact in-progress/unavailable refusals permit a bounded same-key retry.
 
@@ -1235,14 +1266,9 @@ def _idempotency_retry_delay(exc, kwargs, call):
         }
         or wait is None
         or wait > 1
+        or getattr(call, "gateway_retry_sent", False)
+        or not _has_one_idempotency_key(kwargs)
     ):
-        return None
-    keys = [
-        value
-        for name, value in kwargs.get("extra_headers", {}).items()
-        if name.lower() == "idempotency-key"
-    ]
-    if len(keys) != 1 or not isinstance(keys[0], str) or not keys[0].strip():
         return None
     # Record the raw refusal before waiting. A gateway-metered in-progress
     # execution stays pending if access/deadline/cancellation abandons the retry;
@@ -1257,6 +1283,76 @@ def _idempotency_retry_delay(exc, kwargs, call):
     ):
         return None
     return wait
+
+
+_HELD_CREDIT_REPEATS = 7
+# Outside a background activity a person waits for the answer.
+_HELD_CREDIT_PERSON_WAIT_SECONDS = 10
+
+
+def _held_credit_delay(exc, kwargs, call, waited, *, background):
+    """The next wait of a call that found the credit held, added to ``waited``.
+
+    Other running calls hold it, so it comes back when they end. The gateway
+    released the key and nothing ran: the claim, the hold and the key stay.
+    """
+    from model_hub.services.credit_ledger_port import (
+        CODE_CREDITS_INSUFFICIENT,
+        MAX_BACKOFF_SECONDS,
+        is_in_flight_retry,
+        note_gateway_failure,
+    )
+
+    status, code, body, retry_after = managed_refusal_parts(exc)
+    if (
+        (status, code) != (402, CODE_CREDITS_INSUFFICIENT)
+        or not is_in_flight_retry(body.get("metadata"))
+        or retry_after is None
+        or retry_after > MAX_BACKOFF_SECONDS
+        or len(waited) >= _HELD_CREDIT_REPEATS
+        or not _has_one_idempotency_key(kwargs)
+    ):
+        return None
+    note_gateway_failure(call, exc)
+    if (
+        call.gateway_dispatched is not False
+        or not call.refused_before_upstream
+        or call.output_seen
+        or call.gateway_retry_sent
+    ):
+        return None
+    wait = min(retry_after * 2 ** len(waited), MAX_BACKOFF_SECONDS)
+    spread = wait * random.uniform(1, 1.25)
+    if not background:
+        left = _HELD_CREDIT_PERSON_WAIT_SECONDS - sum(waited)
+        if wait > left:
+            return None
+        spread = min(spread, left)
+    waited.append(spread)
+    return spread
+
+
+def _repeat_delay(binding, exc, kwargs, call, waited):
+    """(seconds to wait, whether for held credit) before the next same-key send."""
+    delay = _idempotency_retry_delay(exc, kwargs, call)
+    if delay is not None:
+        return delay, False
+    background = binding.activity_wait is not None
+    return _held_credit_delay(exc, kwargs, call, waited, background=background), True
+
+
+def _begin_repeat(kwargs, call, *, credit_held):
+    from model_hub.services.credit_ledger_port import CREDIT_REPEAT_TAG
+
+    call.begin_gateway_retry(key_released=credit_held)
+    if not credit_held:
+        return
+    headers = dict(kwargs["extra_headers"])
+    name = next((n for n in headers if n.lower() == TAGS_HEADER), TAGS_HEADER)
+    tags = [tag for tag in headers.get(name, "").split(",") if tag]
+    if CREDIT_REPEAT_TAG not in tags:
+        headers[name] = ",".join([*tags, CREDIT_REPEAT_TAG])
+    kwargs["extra_headers"] = headers
 
 
 def _prepare_dispatch(binding, request, *, is_async, deadline_monotonic=None):
@@ -1342,8 +1438,6 @@ def _prepare_dispatch_before_deadline(binding, request, deadline_monotonic):
     the caller has timed out, release its admission instead of dispatching.
     Copy the managed hold context, but give the worker its own DB connections.
     """
-    from contextvars import copy_context
-
     from django.db import connections
 
     _remaining_dispatch_time(deadline_monotonic)
@@ -1423,7 +1517,8 @@ def _managed_chat_completion_held(
     binding, request: Mapping, *, deadline_monotonic=None
 ):
     """One admission and claim, with SDK retries disabled. Only exact
-    in-progress/unavailable refusals can retry once with the same dispatch key.
+    in-progress/unavailable refusals (once) and refusals for held credit (after
+    a bounded wait) can retry, with the same dispatch key.
     A failure is a typed refusal; streams never replay after output. A caller
     deadline bounds preparation (bounded pool) and the claim follows the final
     deadline check."""
@@ -1462,23 +1557,29 @@ def _managed_chat_completion_held(
         call = require_managed_hold(model_name=route.model_name)
     try:
         mark_gateway_sent(call)
-        try:
-            raw = client.chat.completions.with_raw_response.create(**kwargs)
-        except Exception as exc:
-            wait = _idempotency_retry_delay(exc, kwargs, call)
-            if wait is None or (
-                deadline_monotonic is not None
-                and time.monotonic() + wait >= deadline_monotonic
-            ):
-                raise
-            time.sleep(wait)
-            _before_send(route.port)
-            if deadline_monotonic is not None:
-                client = _managed_send_client(
-                    client, kwargs, deadline_monotonic=deadline_monotonic
-                )
-            call.begin_gateway_retry()
-            raw = client.chat.completions.with_raw_response.create(**kwargs)
+        waited: list[float] = []
+        while True:
+            try:
+                raw = client.chat.completions.with_raw_response.create(**kwargs)
+                break
+            except Exception as exc:
+                wait, credit_held = _repeat_delay(binding, exc, kwargs, call, waited)
+                if wait is None or (
+                    deadline_monotonic is not None
+                    and time.monotonic() + wait >= deadline_monotonic
+                ):
+                    raise
+                if binding.activity_wait is None:
+                    time.sleep(wait)
+                elif binding.activity_wait(wait):
+                    raise
+                _before_send(route.port)
+                if deadline_monotonic is not None:
+                    client = _managed_send_client(
+                        client, kwargs, deadline_monotonic=deadline_monotonic
+                    )
+                    kwargs["timeout"] = _remaining_dispatch_time(deadline_monotonic)
+                _begin_repeat(kwargs, call, credit_held=credit_held)
         note_gateway_response(call, raw)
         if not kwargs.get("stream"):
             note_gateway_billed_cost(call, raw)
@@ -1515,16 +1616,20 @@ async def _managed_chat_completion_async_held(binding, request: Mapping):
     call = require_managed_hold(model_name=route.model_name)
     try:
         await sync_to_async(mark_gateway_sent, thread_sensitive=True)(call)
-        try:
-            raw = await client.chat.completions.with_raw_response.create(**kwargs)
-        except Exception as exc:
-            wait = _idempotency_retry_delay(exc, kwargs, call)
-            if wait is None:
-                raise
-            await asyncio.sleep(wait)
-            await sync_to_async(_before_send, thread_sensitive=True)(route.port)
-            call.begin_gateway_retry()
-            raw = await client.chat.completions.with_raw_response.create(**kwargs)
+        waited: list[float] = []
+        while True:
+            try:
+                raw = await client.chat.completions.with_raw_response.create(**kwargs)
+                break
+            except Exception as exc:
+                wait, credit_held = _repeat_delay(binding, exc, kwargs, call, waited)
+                if wait is None:
+                    raise
+                await asyncio.sleep(wait)
+                if binding.activity_wait is not None and binding.activity_wait(0):
+                    raise
+                await sync_to_async(_before_send, thread_sensitive=True)(route.port)
+                _begin_repeat(kwargs, call, credit_held=credit_held)
         note_gateway_response(call, raw)
         if not kwargs.get("stream"):
             note_gateway_billed_cost(call, raw)
