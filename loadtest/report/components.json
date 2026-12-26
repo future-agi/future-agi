@@ -1,0 +1,212 @@
+{
+  "schema": "fi.loadtest.components.v1",
+  "notes": [
+    "A signal crosses when its value is above its threshold; a null threshold is informational and never saturates.",
+    "source prometheus: a range query over the run window; {{window}} is the rate window. No data is 'not measured', never zero.",
+    "source publication: derived from the otlpbench publications of the run (summed counters, worst percentiles).",
+    "source client: from a load driver that is not part of this tooling yet; reported as 'not measured'.",
+    "Exporter metric names (postgres_exporter, pgbouncer_exporter, redis_exporter, ClickHouse, kafka_exporter) are the exporters' defaults and unconfirmed on staging; collector, gateway and Temporal SDK names are taken from the code."
+  ],
+  "components": [
+    {
+      "id": "api",
+      "name": "API (backend)",
+      "sources": "load client; ingress or load balancer; granian access log. The backend has no Prometheus request endpoint.",
+      "signals": [
+        { "id": "p95_ms", "source": "client", "unit": "ms", "threshold": 1000 },
+        { "id": "error_ratio", "source": "client", "unit": "ratio", "threshold": 0.01 }
+      ]
+    },
+    {
+      "id": "postgres",
+      "name": "Postgres",
+      "sources": "postgres_exporter",
+      "signals": [
+        {
+          "id": "connection_use",
+          "source": "prometheus",
+          "unit": "ratio",
+          "threshold": 0.8,
+          "query": "sum(pg_stat_activity_count) / max(pg_settings_max_connections)"
+        }
+      ]
+    },
+    {
+      "id": "pgbouncer",
+      "name": "PgBouncer",
+      "sources": "pgbouncer_exporter",
+      "signals": [
+        {
+          "id": "clients_waiting",
+          "source": "prometheus",
+          "unit": "connections",
+          "threshold": 0,
+          "query": "sum(pgbouncer_pools_client_waiting_connections)"
+        },
+        {
+          "id": "max_wait_s",
+          "source": "prometheus",
+          "unit": "s",
+          "threshold": 1,
+          "query": "max(pgbouncer_pools_client_maxwait_seconds)"
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "name": "Redis",
+      "sources": "redis_exporter",
+      "signals": [
+        {
+          "id": "client_use",
+          "source": "prometheus",
+          "unit": "ratio",
+          "threshold": 0.8,
+          "query": "max(redis_connected_clients / redis_config_maxclients)"
+        },
+        {
+          "id": "memory_use",
+          "source": "prometheus",
+          "unit": "ratio",
+          "threshold": 0.9,
+          "query": "max(redis_memory_used_bytes / (redis_memory_max_bytes > 0))"
+        }
+      ]
+    },
+    {
+      "id": "clickhouse",
+      "name": "ClickHouse",
+      "sources": "ClickHouse built-in Prometheus endpoint (system.metrics, system.events, system.asynchronous_metrics)",
+      "signals": [
+        {
+          "id": "max_parts_per_partition",
+          "source": "prometheus",
+          "unit": "parts",
+          "threshold": 1000,
+          "query": "max(ClickHouseAsyncMetrics_MaxPartCountForPartition)"
+        },
+        {
+          "id": "failed_inserts_per_s",
+          "source": "prometheus",
+          "unit": "1/s",
+          "threshold": 0,
+          "query": "sum(rate(ClickHouseProfileEvents_FailedInsertQuery[{{window}}]))"
+        }
+      ]
+    },
+    {
+      "id": "temporal",
+      "name": "Temporal (simulation runner)",
+      "sources": "Temporal SDK metrics (worker metricsPort, durations in seconds)",
+      "signals": [
+        {
+          "id": "launch_queue_schedule_to_start_p95_s",
+          "source": "prometheus",
+          "unit": "s",
+          "threshold": 5,
+          "query": "histogram_quantile(0.95, sum by (le) (rate(temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue=\"simulation_runner_launch\"}[{{window}}])))"
+        },
+        {
+          "id": "poll_queue_schedule_to_start_p95_s",
+          "source": "prometheus",
+          "unit": "s",
+          "threshold": 5,
+          "query": "histogram_quantile(0.95, sum by (le) (rate(temporal_activity_schedule_to_start_latency_seconds_bucket{task_queue=\"simulation_runner_poll\"}[{{window}}])))"
+        },
+        {
+          "id": "workflow_task_schedule_to_start_p95_s",
+          "source": "prometheus",
+          "unit": "s",
+          "threshold": 1,
+          "query": "histogram_quantile(0.95, sum by (le) (rate(temporal_workflow_task_schedule_to_start_latency_seconds_bucket[{{window}}])))"
+        }
+      ]
+    },
+    {
+      "id": "collector",
+      "name": "Trace collector (fi-collector)",
+      "sources": "otlpbench publications; collector /metrics",
+      "signals": [
+        { "id": "otlp_request_p95_ms", "source": "publication", "unit": "ms", "threshold": 1000 },
+        { "id": "otlp_request_p99_ms", "source": "publication", "unit": "ms", "threshold": 5000 },
+        { "id": "busy_rejection_ratio", "source": "publication", "unit": "ratio", "threshold": 0.01 },
+        { "id": "request_failure_ratio", "source": "publication", "unit": "ratio", "threshold": 0.01 },
+        { "id": "acknowledged_missing_spans", "source": "publication", "unit": "spans", "threshold": 0 },
+        {
+          "id": "rows_lost_per_s",
+          "source": "prometheus",
+          "unit": "1/s",
+          "threshold": 0,
+          "query": "sum(rate(fi_collector_writer_rows_lost_total[{{window}}]))"
+        },
+        {
+          "id": "auth_refused_per_s",
+          "source": "prometheus",
+          "unit": "1/s",
+          "threshold": null,
+          "note": "401s (missing, invalid or expired keys), kept apart from busy 503s",
+          "query": "sum(rate({__name__=~\"fi_collector_auth_(http|grpc)_refused_.+_total\"}[{{window}}]))"
+        }
+      ]
+    },
+    {
+      "id": "kafka",
+      "name": "Kafka (observed-catalog spool)",
+      "sources": "kafka_exporter; only for a Kafka-mode collector",
+      "signals": [
+        {
+          "id": "consumer_lag",
+          "source": "prometheus",
+          "unit": "messages",
+          "threshold": 100000,
+          "query": "max(sum by (consumergroup) (kafka_consumergroup_lag))"
+        }
+      ]
+    },
+    {
+      "id": "gateway",
+      "name": "LLM gateway (agentcc)",
+      "sources": "load client; gateway /-/metrics",
+      "signals": [
+        {
+          "id": "in_flight_gate_shed_ratio",
+          "source": "client",
+          "unit": "ratio",
+          "threshold": 0.001,
+          "note": "In-flight gate: 503 server_overloaded with Retry-After: 1, before auth, per pod at max(64 x CPU, 512) or AGENTCC_MAX_IN_FLIGHT. The gate exports no counter, so only a client or the ingress sees it."
+        },
+        {
+          "id": "provider_saturated",
+          "source": "prometheus",
+          "unit": "flag",
+          "threshold": 0,
+          "query": "max(agentcc_provider_saturated)"
+        },
+        {
+          "id": "provider_busy_per_s",
+          "source": "prometheus",
+          "unit": "1/s",
+          "threshold": 0,
+          "query": "sum(rate(agentcc_provider_busy_total[{{window}}]))"
+        },
+        {
+          "id": "request_p95_ms",
+          "source": "prometheus",
+          "unit": "ms",
+          "threshold": null,
+          "note": "dominated by the upstream model; informational",
+          "query": "histogram_quantile(0.95, sum by (le) (rate(agentcc_request_duration_ms_bucket[{{window}}])))"
+        }
+      ]
+    },
+    {
+      "id": "hosted_sandboxes",
+      "name": "Hosted sandboxes (env runs)",
+      "sources": "env-run load client",
+      "signals": [
+        { "id": "launch_refusal_ratio", "source": "client", "unit": "ratio", "threshold": 0.01 },
+        { "id": "admission_wait_p95_s", "source": "client", "unit": "s", "threshold": 30 }
+      ]
+    }
+  ]
+}
