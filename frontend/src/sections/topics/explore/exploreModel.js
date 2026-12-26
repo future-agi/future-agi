@@ -118,7 +118,8 @@ function stepTone(item, step, { hib, mode }) {
 
 /**
  * The columns of the "What moved" waterfall, from the server's items and
- * extra: the start anchor, one step per named topic, one for Others (it
+ * extra: the start anchor, one step per named topic or the No problem found
+ * pool (it has no topic, so no key of its own: "np"), one for Others (it
  * already holds every folded topic, so those never get a column of their
  * own), then the end anchor when the server sends one (pull mode has none).
  * Each column runs `from` one level `to` the next, in the step unit, and
@@ -186,11 +187,12 @@ export function waterfall(items, extra = {}, { expand = false } = {}) {
   for (const item of list) {
     const others = item.kind === "others";
     // The anchors and every folded topic have no column of their own.
-    if (!others && (!item.topic_id || folded.has(item.topic_id))) continue;
+    if (!others && (item.kind !== "topic" || folded.has(item.topic_id)))
+      continue;
     const step = Number(item.value);
     if (!Number.isFinite(step)) continue;
     if (!others) {
-      push(item, step, "step", item.topic_id, item.name);
+      push(item, step, "step", item.topic_id ?? "np", item.name);
       continue;
     }
     for (const child of opened)
