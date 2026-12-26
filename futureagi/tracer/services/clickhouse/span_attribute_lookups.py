@@ -710,9 +710,7 @@ def properties_of_traces(
             },
         )
     except Exception as e:
-        logger.warning(
-            "ch_trace_properties_failed", error=str(e), trace_count=len(ids)
-        )
+        logger.warning("ch_trace_properties_failed", error=str(e), trace_count=len(ids))
         raise TraceAttributesUnavailable(TRACE_ATTRIBUTES_READ_FAILED) from e
     logger.info(
         "trace_properties_fetched",

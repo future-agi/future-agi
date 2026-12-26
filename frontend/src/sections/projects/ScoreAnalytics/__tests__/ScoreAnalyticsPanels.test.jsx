@@ -549,7 +549,9 @@ describe("one score", () => {
     fireEvent.keyDown(document.body, { key: "1" });
     expect(saved("score-2").value).toEqual({ value: "up" });
     expect(trace.mock.lastCall[0].traceId).toBe("trace-2");
-    expect(strip()).toHaveTextContent("Saved: thumbs up. Nothing is left open.");
+    expect(strip()).toHaveTextContent(
+      "Saved: thumbs up. Nothing is left open.",
+    );
     expect(
       myAnswer().getByRole("button", { name: "Thumbs up" }),
     ).toHaveAttribute("aria-pressed", "true");
@@ -752,7 +754,9 @@ describe("one score", () => {
   };
 
   it("answers a category of few choices on a session in one press", async () => {
-    const answers = await onSession("c", { choices: ["Yes", "No", "Not sure"] });
+    const answers = await onSession("c", {
+      choices: ["Yes", "No", "Not sure"],
+    });
     fireEvent.click(answers.getByRole("button", { name: "Not sure" }));
     expect(saved("score-1")).toMatchObject({
       sourceType: "trace_session",
@@ -1057,7 +1061,9 @@ describe("one score", () => {
     for (const report of [
       thumbsReport(),
       many({ details: { items: items(0, 0, 90) } }),
-      thumbsReport({ distribution: { label: label("w"), kind: "text", n: 90 } }),
+      thumbsReport({
+        distribution: { label: label("w"), kind: "text", n: 90 },
+      }),
     ]) {
       const { unmount } = one(report);
       expect(screen.queryByRole("region", { name: "Where" })).toBeNull();

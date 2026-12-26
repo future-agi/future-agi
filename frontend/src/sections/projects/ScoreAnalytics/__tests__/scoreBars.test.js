@@ -157,9 +157,9 @@ describe("the trend", () => {
         (slot) => slot.days ?? 7,
       );
     // From Thursday 26 November to the Saturday that is running.
-    expect(
-      days(at(10, 26), at(11, 27), Date.parse(at(11, 26, 9))),
-    ).toEqual([4, 7, 7, 7, 6]);
+    expect(days(at(10, 26), at(11, 27), Date.parse(at(11, 26, 9)))).toEqual([
+      4, 7, 7, 7, 6,
+    ]);
     // From a Monday to a Sunday's end: whole weeks.
     expect(days(at(10, 2), at(10, 16))).toEqual([7, 7]);
     // Days are never cut: each is drawn for itself.

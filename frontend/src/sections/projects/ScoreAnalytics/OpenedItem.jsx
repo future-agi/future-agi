@@ -174,7 +174,11 @@ function Said({ label, form, scale, entry, place, isPlain, name, answers }) {
       <Typography
         role="status"
         component="div"
-        sx={{ ...text12, color: "text.secondary", "&:empty": { display: "none" } }}
+        sx={{
+          ...text12,
+          color: "text.secondary",
+          "&:empty": { display: "none" },
+        }}
       >
         {last && (
           <>

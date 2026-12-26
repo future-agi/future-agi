@@ -834,9 +834,7 @@ class TestOneScore:
     ):
         asha, ben = make_reviewer("Asha"), make_reviewer("Ben")
         self._verdicts(category_label, project, ("pass", 30), annotator=asha)
-        self._verdicts(
-            category_label, project, ("pass", 2), ("fail", 8), annotator=ben
-        )
+        self._verdicts(category_label, project, ("pass", 2), ("fail", 8), annotator=ben)
         own = {"annotator_id": str(ben.id)}
         details = _one(auth_client, project, category_label, **own)["details"]
         assert details["headline"] == _head(0.2, "pass")
@@ -1371,9 +1369,9 @@ class TestReviewers:
         details = _one(auth_client, project, thumbs_label)["details"]
         for part in ("reviewers", "end_users"):
             [entry] = details[part]["differences"]
-            assert [
-                (answer["name"], answer["comment"]) for answer in entry["answers"]
-            ][:2] == [("Asha", None), ("Ben", "It never says when.")]
+            assert [(answer["name"], answer["comment"]) for answer in entry["answers"]][
+                :2
+            ] == [("Asha", None), ("Ben", "It never says when.")]
 
     def test_what_an_answer_can_be(
         self, auth_client, project, thumbs_label, numeric_label, organization, workspace
@@ -1562,7 +1560,8 @@ class TestReviewers:
         assert found["reviewers_mean"] == pytest.approx((3.5 + 1 + 4) / 3)
         assert found["end_users_mean"] == pytest.approx(14 / 3)
         assert [
-            (entry["item"]["trace_id"], entry["gap"]) for entry in found["differences"]
+            (entry["item"]["trace_id"], entry["gap"])
+            for entry in found["differences"]
             # Two of three said the same of the second: that one can wait.
         ] == [(traces[0], 1.5), (traces[1], 4.0)]
 

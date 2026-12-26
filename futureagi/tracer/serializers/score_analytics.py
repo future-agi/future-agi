@@ -528,9 +528,7 @@ class ScoreWhereQuerySerializer(serializers.Serializer):
 
 class ScoreWhereItemsSerializer(serializers.Serializer):
     traces = serializers.IntegerField(help_text="Traces that were scored themselves.")
-    of_spans = serializers.IntegerField(
-        help_text="Traces of which a span was scored."
-    )
+    of_spans = serializers.IntegerField(help_text="Traces of which a span was scored.")
 
 
 class ScoreWhereValueSerializer(serializers.Serializer):

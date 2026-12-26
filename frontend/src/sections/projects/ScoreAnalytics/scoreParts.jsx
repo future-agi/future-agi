@@ -440,8 +440,7 @@ export function ResultLine({ value, all, before, isShare, scale }) {
             ml: "-5px",
             borderRadius: "50%",
             bgcolor: markColor,
-            boxShadow: (theme) =>
-              `0 0 0 2px ${theme.palette.background.paper}`,
+            boxShadow: (theme) => `0 0 0 2px ${theme.palette.background.paper}`,
           }}
         />
       )}
@@ -452,8 +451,7 @@ export function ResultLine({ value, all, before, isShare, scale }) {
             top: 7,
             height: 14,
             bgcolor: "text.primary",
-            boxShadow: (theme) =>
-              `0 0 0 1px ${theme.palette.background.paper}`,
+            boxShadow: (theme) => `0 0 0 1px ${theme.palette.background.paper}`,
           })}
         />
       )}

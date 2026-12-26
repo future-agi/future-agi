@@ -147,7 +147,9 @@ def sort_by(
 
 def _strength(one: dict[str, Any]) -> float:
     """The smaller chance of the two, for what stands out most first."""
-    return min(chance for chance in (one["gap"], one["shift"], 1.0) if chance is not None)
+    return min(
+        chance for chance in (one["gap"], one["shift"], 1.0) if chance is not None
+    )
 
 
 def _grouped(asked: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:

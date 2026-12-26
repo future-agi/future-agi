@@ -41,7 +41,10 @@ function useSessionTraces(sessionId) {
   });
 }
 
-const bare = (id) => String(id ?? "").replace(/-/g, "").toLowerCase();
+const bare = (id) =>
+  String(id ?? "")
+    .replace(/-/g, "")
+    .toLowerCase();
 const isSameId = (a, b) => bare(a) === bare(b);
 
 const findSpan = (entries, id) => {

@@ -113,9 +113,10 @@ def test_what_sorts_the_traces_and_what_does_not(add_span):
 
     found = _read(project_id, traces)
     assert set(found) == {"topic", "llm.model_name"}
-    assert {
-        value.lower(): members for value, members in found["topic"].items()
-    } == {"delivery": frozenset(traces[:4]), "stock": frozenset(traces[4:])}
+    assert {value.lower(): members for value, members in found["topic"].items()} == {
+        "delivery": frozenset(traces[:4]),
+        "stock": frozenset(traces[4:]),
+    }
     assert found["llm.model_name"] == {"small": frozenset(traces)}
 
 

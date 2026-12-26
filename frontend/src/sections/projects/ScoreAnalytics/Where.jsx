@@ -12,12 +12,7 @@ import { Link as RouterLink } from "react-router-dom";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { useScoreWhere } from "src/api/project/score-analytics";
 import { groupLinks } from "./scoreLinks";
-import {
-  OpensItems,
-  ResultLine,
-  TEXT_LINK_SX,
-  hasLine,
-} from "./scoreParts";
+import { OpensItems, ResultLine, TEXT_LINK_SX, hasLine } from "./scoreParts";
 import {
   COUNT_SX,
   LIST_SX,
@@ -210,9 +205,7 @@ function Groups({ entry, report, linksOfGroup }) {
                       ...text12,
                       gridColumn: { xs: "1 / -1", md: "auto" },
                       fontWeight: 500,
-                      color: note.isWorse
-                        ? "status.danger.fg"
-                        : "text.primary",
+                      color: note.isWorse ? "status.danger.fg" : "text.primary",
                     }}
                   >
                     {note.text}
@@ -309,14 +302,13 @@ Where.propTypes = {
 };
 
 /** The links of a group, from what the page is about. */
-export const groupLinksOf =
-  (projectId, label, given, now) => (key, one) =>
-    one
-      ? groupLinks(
-          projectId,
-          label,
-          one.items,
-          { ...given, attribute: { key, value: one.value } },
-          now,
-        )
-      : [];
+export const groupLinksOf = (projectId, label, given, now) => (key, one) =>
+  one
+    ? groupLinks(
+        projectId,
+        label,
+        one.items,
+        { ...given, attribute: { key, value: one.value } },
+        now,
+      )
+    : [];

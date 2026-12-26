@@ -251,9 +251,7 @@ def trend_details(
     traces = [list(by_trace(day).values()) for day in given]
     unusual = [False] * len(given)
     if kind == "numeric":
-        means = [
-            [base.stats.numeric_mean(values) for values in day] for day in traces
-        ]
+        means = [[base.stats.numeric_mean(values) for values in day] for day in traces]
         unusual = unusual_means(
             [[mean for mean in day if mean is not None] for day in means]
         )

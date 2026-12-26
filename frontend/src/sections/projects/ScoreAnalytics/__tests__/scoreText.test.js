@@ -79,7 +79,10 @@ describe("numbers", () => {
     );
     // The seven days before a week whose eighth day is almost over.
     expect(
-      beforeText({ start: "2026-12-11T00:55:00Z", end: "2026-12-19T00:00:00Z" }),
+      beforeText({
+        start: "2026-12-11T00:55:00Z",
+        end: "2026-12-19T00:00:00Z",
+      }),
     ).toBe("the 7 days before");
     expect(lengthText({ start: from, end: "2026-11-02T00:00:00Z" })).toBe(
       "day",
@@ -374,9 +377,7 @@ describe("the answer of one score", () => {
         },
       }),
     );
-    expect(answerTitle(close)).toBe(
-      "Verdict: 30% Missing step, 28% Too long",
-    );
+    expect(answerTitle(close)).toBe("Verdict: 30% Missing step, 28% Too long");
     expect(answerNote(close)).toBe(
       "“Missing step” is not clearly ahead: chance alone could have put “Too long” first.",
     );

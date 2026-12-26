@@ -186,7 +186,8 @@ function Fields({ label, form, scale, draft, setDraft, onEnter }) {
         onChange={(event) =>
           setDraft({
             ...NONE,
-            value: event.target.value === "" ? null : Number(event.target.value),
+            value:
+              event.target.value === "" ? null : Number(event.target.value),
           })
         }
         placeholder={

@@ -227,9 +227,7 @@ export default function OneScore({
             ...line,
             gridTemplateColumns: {
               xs: "minmax(0, 1fr)",
-              md: hasTrend
-                ? "minmax(0, 5fr) minmax(0, 7fr)"
-                : "minmax(0, 1fr)",
+              md: hasTrend ? "minmax(0, 5fr) minmax(0, 7fr)" : "minmax(0, 1fr)",
             },
           }}
         >

@@ -290,9 +290,7 @@ def chance_of_shift(
             )
             for group, mean in zip(groups, means, strict=True)
         ]
-        return _chance(
-            (means[0] - means[1]) - (means[2] - means[3]), math.fsum(errors)
-        )
+        return _chance((means[0] - means[1]) - (means[2] - means[3]), math.fsum(errors))
     except OverflowError:
         return None
 
