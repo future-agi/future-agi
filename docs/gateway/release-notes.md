@@ -7,6 +7,36 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A save of a Virtual MCP bundle changes only what it names
+
+- What a save does not name stays as it is. What a connector's own server hides,
+  denies or lists for approval counts in the bundle from the next save on.
+- The approval rule of a virtual server has a new list, `also_tools`, for
+  `require: write` and `require: destructive`. The tools in it wait for approval
+  beside those that the rule holds, for example one that only reads. A `tools`
+  list beside these two rules has no effect, as before.
+- A name with a star on one connector's own server, such as `*` or `*delete*`, is
+  about the tools of that connector. Before, a save applied it to every connector
+  of the bundle.
+- The answer of a save names in `closed_tools` what this save closed, and the
+  bundle builder says it: tools of the connectors that the bundle had, and a
+  connector that came in but that an access rule of the bundle leaves out.
+- `require_approval_for_write: false` alone does not switch off the rule of a
+  bundle that asks for writes: it is answered 409 `bundle_approval_rule_on`.
+
+Proof: `TestW5ApprovalPolicy`, `test_a_list_that_another_rule_left_has_no_effect`,
+`test_a_save_says_what_it_closed`, `test_random_histories`,
+`test_is_not_dropped_by_a_page_that_does_not_know_it`.
+
+**Who notices:** organizations that use a name with a star on the own server of one
+connector, that hide a tool on a connector's own server while a bundle still shows it,
+or whose programs switch a bundle's approval off. **What to do:** to refuse a tool on
+every connector, write the name on the bundle itself, under Gateway > Connectors & MCP >
+MCP servers & bundles, Virtual servers. A tool that a save hid stays hidden in the
+bundle: to have it back, show it on the connector's own server and take it out of the
+bundle's hidden tools there. A program that switches approval off sends
+`approval_policy: {"mode": "none"}`.
+
 ### A changed gateway key takes effect on every gateway
 
 - Where several gateways, or one with Redis, serve an install, a gateway leaves a copy

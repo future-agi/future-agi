@@ -66,7 +66,6 @@ func TestW5ApprovalListedAccountAliases(t *testing.T) {
 func TestW5ApprovalResolvedTrust(t *testing.T) {
 	cc := w5Call("org")
 	cc.OrgConfig.MCP.VirtualServers["review"].Approval.Require = "destructive"
-	cc.OrgConfig.MCP.VirtualServers["review"].Approval.Tools = nil
 	no := false
 	cc.Tool.Annotations = &ToolAnnotations{DestructiveHint: &no}
 	// The resolved pool, including static servers, is the source of trust.

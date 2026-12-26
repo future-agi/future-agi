@@ -38,14 +38,16 @@ export default function ApprovalPolicyFields({
     setForm(approvalForm(policy));
     setError("");
   }, [policy]);
+  const listField = form.require === "listed" ? "tools" : "alsoTools";
   const decisions = useMemo(() => {
     if (!Array.isArray(toolsPreview)) return null;
+    const names = form[listField]
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
     const draft = {
       require: form.require,
-      tools: form.tools
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean),
+      [form.require === "listed" ? "tools" : "also_tools"]: names,
     };
     return toolsPreview.map((tool) => ({
       tool,
@@ -55,7 +57,7 @@ export default function ApprovalPolicyFields({
         serverTrusted: tool.serverTrusted === true,
       }),
     }));
-  }, [toolsPreview, form.require, form.tools]);
+  }, [toolsPreview, form, listField]);
   const held = (decisions || []).filter((d) => d.decision.requiresApproval);
   const heldReads = held.filter((d) => d.decision.kind === "unreviewed-read");
   const hintsMatter =
@@ -144,9 +146,9 @@ export default function ApprovalPolicyFields({
             helperText="One server/tool pattern per line, for example mock/delete_file."
             multiline
             minRows={form.require === "listed" ? 2 : 1}
-            value={form.tools}
+            value={form[listField]}
             disabled={disabled}
-            onChange={(e) => change("tools", e.target.value)}
+            onChange={(e) => change(listField, e.target.value)}
           />
           <TextField
             select

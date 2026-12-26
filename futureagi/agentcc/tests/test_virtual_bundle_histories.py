@@ -14,6 +14,7 @@ from agentcc.services.virtual_bundle_rules import (
     RuleWouldGo,
     asks_for_writes,
     bundle_after_save,
+    closed_by_save,
 )
 from agentcc.tests.mcp_gateway_model import (
     REFUSED,
@@ -52,7 +53,8 @@ def bundle(*members, **settings):
 
 
 def rule(require, *tools, **more):
-    return {"require": require, **({"tools": list(tools)} if tools else {}), **more}
+    field = "also_tools" if require in ("write", "destructive") else "tools"
+    return {"require": require, **({field: list(tools)} if tools else {}), **more}
 
 
 def approval(require, *tools, **more):
@@ -149,6 +151,96 @@ def test_the_approval_rule(stored, own, members, named, after):
     # The same save again changes nothing.
     named = {} if named else named
     assert save(saved, own, members, **named) == saved
+
+
+@pytest.mark.parametrize("require", ["write", "destructive"])
+def test_a_list_that_another_rule_left_has_no_effect(require):
+    """Pages and saves of before leave such lists, and no gateway heeds them."""
+    left = {"require": require, "tools": ["aa/*"], **ONCE}
+    trusted = {"aa": True}
+    stored = bundle(approval=left)
+    assert decide(stored, trusted, "aa", "read") == RUNS
+    assert save(stored)["approval"] == left
+    # One that counts comes beside it.
+    saved = save(stored, {"aa": approval("listed", "aa/get_x")})
+    assert saved["approval"] == {**left, "also_tools": ["aa/get_x"]}
+    assert decide(saved, trusted, "aa", "read") == RUNS
+    assert decide(saved, trusted, "aa", "get_x") == WAITS
+    # On a connector's own server it holds nothing in the bundle either.
+    saved = save(bundle(**approval("none")), {"aa": {"approval": left}})
+    assert saved["approval"] == {"require": "none"}
+
+
+def test_the_own_tools_of_a_rule_for_writes_come_along():
+    saved = save(
+        bundle(**approval("write", **ONCE)),
+        {"aa": approval("destructive", "aa/get_x", "aa/read")},
+    )
+    assert saved["approval"] == rule("write", "aa/get_x", "aa/read", **ONCE)
+
+
+@pytest.mark.parametrize(
+    ("own", "part", "wanted"),
+    [
+        (
+            {"tools": {"include": ["aa/read"]}},
+            "tools",
+            {"include": ["aa/read", "bb/*"]},
+        ),
+        (
+            {"access": {"rules": [{"match": {}, "allow": ["aa/read"]}]}},
+            "access",
+            {"rules": [{"match": {}, "allow": ["aa/read", "bb/*"]}]},
+        ),
+        (
+            {"budgets": {"rpm_per_key": 3, "per_tool": {"read": {"rpm": 1}}}},
+            "budgets",
+            {"per_tool": {"aa@work/*": {"rpm": 3}, "aa__read": {"rpm": 1}}},
+        ),
+    ],
+)
+def test_a_connector_with_an_account_brings_what_its_server_says(own, part, wanted):
+    saved = save(None, {"aa": own}, ["aa@work", "bb"])
+    assert saved[part] == wanted
+
+
+def test_a_connector_that_comes_later_is_open_like_the_others():
+    """What an earlier save made of a connector's own rule names the connectors
+    of then. A rule somebody wrote on the bundle stays as it is."""
+    for match in ({}, {"key_ids": ["key-2"]}):
+        own = {"bb": {"access": {"rules": [{"match": match, "allow": ["bb/read"]}]}}}
+        first = save(None, own, ["aa", "bb"], asked=False)
+        assert first["access"]["rules"][0]["allow"] == ["bb/read", "aa/*"]
+        saved = save(first, own, ["aa", "bb", "cc"])
+        assert saved["access"]["rules"] == [
+            {"match": match, "allow": ["bb/read", "aa/*", "cc/*"]}
+        ]
+        assert closed_by_save(first, saved) == []
+        # Out again and in again.
+        assert save(save(saved, own, ["aa", "bb"]), own, ["aa", "bb", "cc"]) == saved
+    written = bundle(
+        "aa", "bb", access={"rules": [{"match": {}, "allow": ["aa/read", "bb/*"]}]}
+    )
+    saved = save(written, own, ["aa", "bb", "cc"])
+    assert saved["access"] == written["access"]
+    assert closed_by_save(written, saved) == ["cc/*"]
+
+
+def test_a_save_says_what_it_closed():
+    stored = bundle("aa", tools={"exclude": ["aa/write"]})
+    own = {
+        "aa": {
+            "tools": {"exclude": ["aa/write", "aa/drop"]},
+            "overrides": {"aa/get_x": {"hidden": True}},
+            "access": {"rules": [{"match": {"key_ids": ["key-1"]}, "deny": ["*ad"]}]},
+        },
+        # Hidden there and not here before: it was never open in the bundle.
+        "bb": {"tools": {"exclude": ["bb/drop"]}},
+    }
+    saved = save(stored, own, ["aa", "bb"])
+    assert closed_by_save(stored, saved) == ["aa/drop", "aa/get_x", "aa/*ad"]
+    assert closed_by_save(saved, save(saved, own, ["aa", "bb"])) == []
+    assert closed_by_save(None, save(None, own, ["aa", "bb"])) == []
 
 
 def test_a_rule_for_writes_does_not_go_without_a_word():
@@ -303,7 +395,11 @@ class Settings:
     def approval(self, servers):
         kind = self.chance.choice(["listed", "listed", "write", "destructive", "none"])
         named = kind == "listed" or self.chance.random() < 0.3
-        return rule(kind, *(self.names(servers) if named else []))
+        made = rule(kind, *(self.names(servers) if named else []))
+        if self.chance.random() < 0.3:
+            # Left there by another rule.
+            made.setdefault("tools", self.names(servers))
+        return made
 
     def budgets(self, servers):
         limit = {
@@ -394,7 +490,10 @@ def check(before, own, members, named, saved, trusted, said):
     said_about = [
         m for m in members if before and (m in had or not listed or names(listed, m))
     ]
-    was = outcomes(before, said_about, trusted) if before else {}
+    was = outcomes(before, had, trusted) if before else {}
+    coming = [m for m in said_about if m not in had]
+    if coming:
+        was |= outcomes(open_to(before, had, coming), coming, trusted)
     there = {
         call: result
         for name in members
@@ -433,10 +532,14 @@ def check(before, own, members, named, saved, trusted, said):
             assert now == REFUSED, (call, now, said)
         if named.get("asked") and not TOOLS[tool][0]:
             assert now <= WAITS, (call, now, said)
-        # A tool the own server lists for a yes has one here too.
-        theirs = one_spelling(own[member]).get("approval") or {}
-        if there[call] == WAITS and theirs.get("require") == "listed":
-            assert now <= WAITS, (call, now, said)
+        # A tool the own server holds by name for a yes has one here too.
+        theirs = own[member].get("approval") or {}
+        writes = theirs.get("require") in ("write", "destructive")
+        by_name = theirs.get("also_tools" if writes else "tools")
+        if there[call] == WAITS and by_name:
+            only = rule("listed", *by_name)
+            held = outcomes({**own[member], "approval": only}, [member], trusted)
+            assert held[call] != WAITS or now <= WAITS, (call, now, said)
         # Nothing closes that nobody closed.
         if member in had and now < was[call] and "asked" not in named:
             stored_rule = (before.get("approval") or {}).get("require")
@@ -450,6 +553,19 @@ def check(before, own, members, named, saved, trusted, said):
                 or min(theirs, there[call]) < was[call]
                 or closed(own[member], member, tool)
             ), (call, was[call], now, said)
+
+
+def open_to(before, had, coming):
+    """The bundle, with those that come in open where a rule of it allows all of
+    each connector but one: such a rule can be the one that connector brought. The
+    rules somebody wrote have a test of their own."""
+    bundle = copy.deepcopy(before)
+    for written in (bundle.get("access") or {}).get("rules") or []:
+        allow = written.get("allow") or []
+        parts = [member for member in had if f"{member}/*" not in allow]
+        if allow and not written.get("deny") and len(parts) < 2:
+            allow += [f"{member}/*" for member in coming]
+    return bundle
 
 
 def without_include(own):

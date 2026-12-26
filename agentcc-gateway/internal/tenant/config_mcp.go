@@ -144,9 +144,10 @@ type MCPAccessRuleMatch struct {
 
 // MCPApprovalConfig is a virtual server's approval policy.
 type MCPApprovalConfig struct {
-	Require    string   `json:"require,omitempty"`  // "none" (default), "write", "destructive" or "listed"
-	Tools      []string `json:"tools,omitempty"`    // globs: with "listed" these tools, with the others these too
-	Validity   string   `json:"validity,omitempty"` // "once" (default), "ttl" or "step"
+	Require    string   `json:"require,omitempty"`    // "none" (default), "write", "destructive" or "listed"
+	Tools      []string `json:"tools,omitempty"`      // globs, for require=listed
+	AlsoTools  []string `json:"also_tools,omitempty"` // globs that wait too, for require=write and destructive
+	Validity   string   `json:"validity,omitempty"`   // "once" (default), "ttl" or "step"
 	TTLSeconds *int     `json:"ttl_seconds,omitempty"`
 }
 
@@ -371,9 +372,10 @@ func toolsCacheTTLSeconds(s *MCPServerOrgConfig) int {
 
 // MCPApprovalSettings is a virtual server's approval policy with defaults.
 type MCPApprovalSettings struct {
-	Require    string // "none", "write", "destructive" or "listed"
-	Tools      []string
-	Validity   string // "once", "ttl" or "step"
+	Require    string   // "none", "write", "destructive" or "listed"
+	Tools      []string // for "listed"
+	AlsoTools  []string // for "write" and "destructive"
+	Validity   string   // "once", "ttl" or "step"
 	TTLSeconds int
 }
 
@@ -451,6 +453,7 @@ func mcpVirtualServerSettings(slug string, v *MCPVirtualServerConfig) MCPVirtual
 		out.Approval = MCPApprovalSettings{
 			Require:    stringOr(v.Approval.Require, "none"),
 			Tools:      v.Approval.Tools,
+			AlsoTools:  v.Approval.AlsoTools,
 			Validity:   stringOr(v.Approval.Validity, "once"),
 			TTLSeconds: intOr(v.Approval.TTLSeconds, 900),
 		}

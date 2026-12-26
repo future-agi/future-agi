@@ -24,7 +24,10 @@ import {
   CALLS_REFUSED,
   NO_APPROVAL_STORE,
 } from "../../mcp/approvals/approvalStore";
-import { classifyToolApproval } from "../../mcp/virtual/approvalPolicy";
+import {
+  classifyToolApproval,
+  heldByName,
+} from "../../mcp/virtual/approvalPolicy";
 import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../../providers/hooks/gatewayConfigCache";
 import {
@@ -54,7 +57,7 @@ const holdsWrites = (rule) => rule.require === "write";
 
 // Which calls a saved approval rule holds.
 function heldCalls(rule) {
-  const listed = (rule.tools || []).join(", ");
+  const listed = heldByName(rule).join(", ");
   if (rule.require === "listed") return `selected tools (${listed})`;
   const kind =
     rule.require === "write" ? "write and destructive" : "destructive";
@@ -104,6 +107,7 @@ export default function ToolRouterDrawer({
   gatewayId = null,
   baseUrl,
   apps = null,
+  ownServers = null,
   virtualServersEnabled = undefined,
 }) {
   const queryClient = useQueryClient();
@@ -287,14 +291,33 @@ export default function ToolRouterDrawer({
       if (!sid || !selectedSet.has(sid)) continue;
       const upstreamName = tool?.upstream_name || tool?.name || "";
       const annotations = tool?.annotations || null;
-      const decision = classifyToolApproval({
-        policy: { require: "write", tools: storedRule.tools },
-        tool: {
-          names: [`${sid}/${upstreamName}`, `${sid}__${upstreamName}`],
-          annotations,
+      const names = [`${sid}/${upstreamName}`, `${sid}__${upstreamName}`];
+      const own = ownServers?.[sid];
+      // What the connector's own server holds by name waits in the bundle too.
+      // There a list may name a tool without its server, or by its other name.
+      const heldThere = classifyToolApproval({
+        policy: {
+          require: "listed",
+          tools:
+            (own?.approval?.require || "none") === "none"
+              ? []
+              : heldByName(own.approval),
         },
-        serverTrusted: trustedSet.has(sid),
+        tool: {
+          names: [
+            ...names,
+            upstreamName,
+            own?.overrides?.[`${sid}/${upstreamName}`]?.name,
+          ],
+        },
       });
+      const decision = heldThere.requiresApproval
+        ? heldThere
+        : classifyToolApproval({
+            policy: { require: "write", also_tools: heldByName(storedRule) },
+            tool: { names, annotations },
+            serverTrusted: trustedSet.has(sid),
+          });
       decisions.push({
         id: `${sid}/${upstreamName}`,
         serverId: sid,
@@ -320,7 +343,8 @@ export default function ToolRouterDrawer({
   }, [
     requireWriteApproval,
     approvalStoreMissing,
-    storedRule.tools,
+    storedRule,
+    ownServers,
     selectedApps,
     connectedServers,
     liveToolsQuery.data,
@@ -420,6 +444,7 @@ export default function ToolRouterDrawer({
           (!holdsWrites(savedRule) || !requireWriteApproval)
             ? savedRule
             : null,
+        closedTools: result.closed_tools || [],
         ruleBrought: !sameRule(savedRule, takesRuleAway ? NO_RULE : storedRule),
         version: result.version ?? null,
         gatewaySynced: result.gateway_synced !== false,
@@ -937,6 +962,9 @@ export default function ToolRouterDrawer({
                 {savedBundle.rule
                   ? ` ${savedBundle.ruleBrought ? "Its connectors brought an approval rule along" : "It has an approval rule"}, for ${heldCalls(savedBundle.rule)}. ${approvalStoreMissing ? CALLS_REFUSED : "These calls wait for approval."}`
                   : ""}
+                {savedBundle.closedTools.length > 0
+                  ? ` This save closed ${savedBundle.closedTools.join(", ")}: a connector's own server hides or denies it, or an access rule of this bundle leaves it out.`
+                  : ""}
                 {savedBundle.gatewayWarning
                   ? ` ${savedBundle.gatewayWarning}`
                   : ""}
@@ -1014,5 +1042,7 @@ ToolRouterDrawer.propTypes = {
   gatewayId: PropTypes.string,
   baseUrl: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
   apps: PropTypes.arrayOf(PropTypes.object),
+  // The stored virtual servers of the organization by their id.
+  ownServers: PropTypes.object,
   virtualServersEnabled: PropTypes.bool,
 };

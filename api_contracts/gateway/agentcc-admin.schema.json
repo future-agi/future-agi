@@ -2704,6 +2704,14 @@
         },
         "tools": {
           "type": "array",
+          "description": "The tools that wait under require listed. Ignored under every other one.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "also_tools": {
+          "type": "array",
+          "description": "Tools that wait under require write or destructive beside those the rule holds, for example one that only reads.",
           "items": {
             "type": "string"
           }

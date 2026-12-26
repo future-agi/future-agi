@@ -103,8 +103,9 @@ class TestVirtualBundlesAPI:
         assert body["approval"] == {
             "require": "write",
             "validity": "once",
-            "tools": ["github__create_issue"],
+            "also_tools": ["github__create_issue"],
         }
+        assert body["closed_tools"] == []
         assert body["version"] == 2
         assert body["gateway_synced"] is True
         assert gateway_request.called
@@ -483,7 +484,13 @@ class TestABundleThatIsSavedAgain:
                 },
             },
         )
-        self._save(auth_client, [member])
+        result = self._save(auth_client, [member])
+        assert result["closed_tools"] == [
+            "github/ban",
+            "github/wipe",
+            "github/invite",
+            "github/post",
+        ]
         desk = self._desk(user.organization)
         allowed = self.BUNDLE["access"]["rules"][0]
         wanted = {
@@ -626,3 +633,19 @@ class TestABundleThatIsSavedAgain:
         assert both.json()["code"] == "bundle_connector_twice"
         assert "github@work" in both.json()["message"]
         assert self._desk(user.organization)["members"] == ["github@work"]
+
+    @pytest.mark.parametrize("member", ["gone", "gone@work"])
+    @pytest.mark.parametrize("others", [[], ["slack"]])
+    def test_a_bundle_whose_connectors_are_gone_needs_connected_ones(
+        self, auth_client, user, member, others
+    ):
+        self._seed(user.organization, {**self.BUNDLE, "members": [member]})
+        response = auth_client.post(
+            VIRTUAL_BUNDLES_URL,
+            {"slug": "desk", "connectors": [member, *others]},
+            format="json",
+        )
+        assert response.status_code == 409, response.json()
+        assert response.json()["code"] == "bundle_connector_not_connected"
+        assert member in str(response.json())
+        assert self._desk(user.organization)["members"] == [member]

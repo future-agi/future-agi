@@ -588,7 +588,12 @@ describe.each([
   });
 
   it("does not take a rule for destructive tools for the one for writes", async () => {
-    open({ require: "destructive", tools: ["docs/read"] });
+    open({
+      require: "destructive",
+      also_tools: ["docs/read"],
+      // Left there by another rule, without effect.
+      tools: ["docs/old"],
+    });
     const save = await saveButton();
     expect(ask()).not.toBeChecked();
     expect(screen.getByTestId("bundle-stored-rule")).toHaveTextContent(
@@ -724,6 +729,68 @@ describe.each([
     expect(ask()).toBeChecked();
     expect(ask()).toBeEnabled();
   });
+});
+
+it("counts what the own server of a connector holds, and says what a save closed", async () => {
+  const tool = (name) => ({
+    name,
+    upstream_name: name,
+    server_id: "docs",
+    annotations: { readOnlyHint: true },
+  });
+  let stored = { slug: "enterprise-agent-bundle", members: ["docs"] };
+  axios.get.mockImplementation(async (url) => ({
+    data: {
+      result: url.includes("virtual-bundles")
+        ? { bundles: [stored] }
+        : { tools: ["read", "find", "list", "peek"].map(tool) },
+    },
+  }));
+  axios.post.mockImplementation(async () => {
+    stored = {
+      ...stored,
+      approval: { require: "write", also_tools: ["docs/read"] },
+    };
+    return {
+      data: { result: { ...stored, closed_tools: ["docs/drop", "slack/*"] } },
+    };
+  });
+  renderMcp(
+    <ToolRouterDrawer
+      open
+      onClose={() => {}}
+      gatewayId="default"
+      apps={[
+        {
+          id: "docs",
+          name: "Docs",
+          servers: [{ server_id: "docs", trusted_annotations: true }],
+        },
+      ]}
+      ownServers={{
+        docs: {
+          approval: { require: "listed", tools: ["docs/read", "find", "other"] },
+          overrides: { "docs/list": { name: "other" } },
+        },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: /Virtual MCP/i }));
+  const save = await saveButton();
+  fireEvent.click(
+    screen.getByLabelText(
+      "Require human approval for write and destructive tools",
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("bundle-approval-preview")).toHaveTextContent(
+      "3 of 4 candidate tools will wait for approval",
+    ),
+  );
+  fireEvent.click(save);
+  expect(
+    await screen.findByTestId("virtual-mcp-saved-banner"),
+  ).toHaveTextContent("This save closed docs/drop, slack/*:");
 });
 
 it("holds Save until the saved bundles could be read", async () => {

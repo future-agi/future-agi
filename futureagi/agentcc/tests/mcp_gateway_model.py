@@ -81,10 +81,10 @@ def _needs_a_yes(virtual_server, trusted, member, tool, names):
     rule = approval.get("require") or "none"
     if rule == "none":
         return False
-    if matches(approval.get("tools"), names):
-        return True
     if rule == "listed":
-        return False
+        return matches(approval.get("tools"), names)
+    if matches(approval.get("also_tools"), names):
+        return True
     reads, destroys = TOOLS[tool]
     if destroys or not trusted[member.partition("@")[0]]:
         return True

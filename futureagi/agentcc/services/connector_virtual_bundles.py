@@ -40,6 +40,7 @@ from agentcc.services.virtual_bundle_rules import (
     RuleWouldGo,
     asks_for_writes,
     bundle_after_save,
+    closed_by_save,
     is_new_bundle,
 )
 
@@ -668,7 +669,9 @@ def save_virtual_bundle(
         if not isinstance(had, list):
             had = []
         # A member the bundle has already may be written in another way there,
-        # with the label of an account.
+        # with the label of an account. One whose connectors are all gone has none.
+        if is_new_bundle(existing_vs, servers):
+            had = []
         missing = [m for m in members if m not in servers and m not in had]
         if missing:
             raise VirtualBundleConflictError(
@@ -744,6 +747,7 @@ def save_virtual_bundle(
         "require_approval_for_write": asks_for_writes(saved_vs.get("approval")),
         "approval": dict(saved_vs.get("approval") or {}),
         "allowed_groups": extract_allowed_groups(saved_vs),
+        "closed_tools": closed_by_save(existing_vs, saved_vs),
         "version": new_config.version,
         "gateway_synced": synced,
     }

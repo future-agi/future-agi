@@ -349,15 +349,20 @@ func approvalPolicy(cc *CallContext) (tenant.MCPApprovalSettings, bool, error) {
 	if policy.TTLSeconds <= 0 || int64(policy.TTLSeconds) > int64((time.Duration(1<<63-1)-approvalRetention)/time.Second) {
 		return policy, false, errors.New("invalid approval TTL")
 	}
-	// The tools listed by name wait under every rule: "write" and "destructive"
-	// go by what a tool says about itself, and a list may name one that only reads.
+	// "write" and "destructive" go by what a tool says about itself, so they have a
+	// list of their own for tools that wait beside it. A Tools list there has never
+	// counted, and one that is stored does not begin to.
+	named := policy.AlsoTools
+	if policy.Require == "listed" {
+		named = policy.Tools
+	}
 	names := []string{cc.Tool.ExposedName, cc.Upstream.ServerID + "/" + cc.Tool.UpstreamName, cc.Upstream.ServerID + "__" + cc.Tool.UpstreamName}
 	if view := callViewOf(cc); view != nil && view.tools != nil {
 		if entry, ok := view.tools.Lookup(cc.Tool.ExposedName); ok {
 			names = view.names(entry).all
 		}
 	}
-	listed := vserver.Any(policy.Tools, names...)
+	listed := vserver.Any(named, names...)
 	switch policy.Require {
 	case "listed":
 		return policy, listed, nil

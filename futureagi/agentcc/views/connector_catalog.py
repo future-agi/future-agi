@@ -585,6 +585,14 @@ class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
 
 
 class ConnectorVirtualBundleResultSerializer(ConnectorVirtualBundleSummarySerializer):
+    closed_tools = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=(
+            "Names, some with a star, of what this save closed: tools of the "
+            "connectors the bundle had that it refuses since then, and a "
+            "connector that came in but that an access rule of the bundle closes."
+        ),
+    )
     version = serializers.IntegerField()
     gateway_synced = serializers.BooleanField()
     gateway_warning = serializers.CharField(required=False)

@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 # The approval rules, from the one that holds the fewest calls to the one that
-# holds the most. Beside each of them the gateway also holds the tools in `tools`.
+# holds the most. "listed" holds the tools in `tools`. The two for writes hold those
+# in `also_tools` too; a `tools` list beside them has no effect.
 _RULES = ("none", "listed", "destructive", "write")
 _FOR_WRITES = ("destructive", "write")
 # What the gateway takes for a rule that does not say (MCPApprovalSettings).
@@ -151,6 +152,48 @@ def bundle_after_save(
     return bundle
 
 
+def closed_by_save(stored: Any, bundle: Mapping[str, Any]) -> list[str]:
+    """What a save closed, as names that may have stars: the tools of the
+    connectors the bundle had that it refuses since then, to everybody or to
+    somebody, and each connector that came in but is closed by a rule of it."""
+    before = _one_spelling(_mapping(stored))
+    had = _items(before.get("members"))
+    known = _refused(before)
+    closed = [
+        name
+        for name in _refused(bundle)
+        if name not in known
+        and any(_names_server(_server(member), name) for member in had)
+    ]
+    rules = _items(_mapping(bundle.get("access")).get("rules"))
+    for member in _items(bundle.get("members")) if had else []:
+        server = _server(member)
+        if member not in had and any(
+            allow
+            and not any(
+                _names_server(server, name)
+                or _of_server(server, name, "/")
+                or _of_server(server, name, "__")
+                for name in allow
+            )
+            for allow in (_items(_mapping(rule).get("allow")) for rule in rules)
+        ):
+            closed.append(f"{member}/*")
+    # The same tools in the other spelling are said once.
+    return [
+        name
+        for name in dict.fromkeys(closed)
+        if "/" in name or name.replace("__", "/", 1) not in closed
+    ]
+
+
+def _refused(bundle: Mapping[str, Any]) -> list[str]:
+    rules = _items(_mapping(bundle.get("access")).get("rules"))
+    denied = [name for rule in rules for name in _items(_mapping(rule).get("deny"))]
+    names = [*_items(_mapping(bundle.get("tools")).get("exclude")), *denied]
+    return [name for name in names if isinstance(name, str)]
+
+
 def default_description(members: Iterable[str]) -> str:
     return f"Virtual MCP bundle composing {', '.join(map(str, members))}"
 
@@ -168,13 +211,14 @@ def _approval(save: _Save, request: BundleRequest, *, is_new: bool) -> dict[str,
     if asked and not any(map(asks_for_writes, rules)):
         rules.append({"require": "write"})
     kind = _strongest(rule["require"] for rule in rules)
-    tools = [name for rule in rules for name in _items(rule.get("tools"))]
+    tools = [name for rule in rules for name in _by_name(rule)]
+    left = [] if stored.get("require") == "listed" else _items(stored.get("tools"))
 
     writes: dict[str, str] = {}
     for member in save.members:
         server = _server(member)
         theirs = _rule_of(save.own[server])
-        tools += _held(server, theirs.get("tools"), save.own[server])
+        tools += _held(server, _by_name(theirs), save.own[server])
         if theirs and member in save.coming:
             rules.append(theirs)
             if theirs["require"] != "listed":
@@ -195,9 +239,20 @@ def _approval(save: _Save, request: BundleRequest, *, is_new: bool) -> dict[str,
     rule = {"validity": "once", **rules[0]} if len(rules) == 1 else _how_long(rules)
     rule["require"] = kind
     rule.pop("tools", None)
+    rule.pop("also_tools", None)
     if tools:
-        rule["tools"] = _with([], tools)
+        rule["tools" if kind == "listed" else "also_tools"] = _with([], tools)
+    if left and stored in rules:
+        # It had no effect and has none now.
+        rule["tools"] = left
     return rule
+
+
+def _by_name(rule: Mapping[str, Any]) -> list[Any]:
+    """The tools a rule holds by their name. A list that another rule left there
+    holds nothing."""
+    kind = rule.get("require")
+    return _items(rule.get("tools" if kind == "listed" else "also_tools"))
 
 
 def _rule_of(virtual_server: Mapping[str, Any]) -> dict[str, Any]:
@@ -265,7 +320,10 @@ def _hide_and_deny(save: _Save) -> None:
 
 def _bring_shown_tools(save: _Save, had: list[str]) -> None:
     lists = {
-        member: _shown(member, _mapping(save.own[member].get("tools")).get("include"))
+        member: _shown(
+            _server(member),
+            _mapping(save.own[_server(member)].get("tools")).get("include"),
+        )
         for member in save.coming
     }
     tools = _mapping(save.bundle.get("tools"))
@@ -280,7 +338,7 @@ def _bring_shown_tools(save: _Save, had: list[str]) -> None:
         include = _with([], _for_those(had, include))
     for member, shown in lists.items():
         # The bundle says already which tools of this connector it shows.
-        if not any(_names_server(member, name) for name in stored):
+        if not any(_names_server(_server(member), name) for name in stored):
             include = _with(include, shown or [f"{member}/*"])
     # An empty list would show every tool. This name is no tool's.
     save.bundle["tools"] = {**tools, "include": include or ["/"]}
@@ -289,19 +347,41 @@ def _bring_shown_tools(save: _Save, had: list[str]) -> None:
 def _bring_allowed_tools(save: _Save) -> None:
     access = _mapping(save.bundle.get("access"))
     rules = list(_items(access.get("rules")))
-    before = len(rules)
-    for member in save.coming:
-        for own_rule in _items(_mapping(save.own[member].get("access")).get("rules")):
-            allow = _shown(member, _mapping(own_rule).get("allow"), separators="/_")
+    before = copy.deepcopy(rules)
+    for member in save.members:
+        server = _server(member)
+        for own_rule in _items(_mapping(save.own[server].get("access")).get("rules")):
+            allow = _shown(server, _mapping(own_rule).get("allow"), separators="/_")
             if not allow:
+                continue
+            match = _mapping(_mapping(own_rule).get("match"))
+            if member not in save.coming:
+                # What an earlier save made of this rule named the connectors of
+                # then. One that comes in now is open like them.
+                for rule in map(_mapping_itself, rules):
+                    if rule.get("match") == match and _came_from(rule, allow):
+                        more = (f"{new}/*" for new in save.coming)
+                        rule["allow"] = _with(rule["allow"], more)
                 continue
             # What somebody may use of this one; of the others, everything.
             allow += [f"{other}/*" for other in save.members if other != member]
-            rule = {"match": _mapping(_mapping(own_rule).get("match")), "allow": allow}
+            rule = {"match": match, "allow": allow}
             if rule not in rules:
                 rules.append(rule)
-    if len(rules) > before:
+    if rules != before:
         save.bundle["access"] = {**access, "rules": rules}
+
+
+def _came_from(rule: Mapping[str, Any], allow: list[str]) -> bool:
+    """Whether a rule of the bundle is the one of a connector's own server that
+    allows ``allow``: with it, and with everything of the others."""
+    names = _items(rule.get("allow"))
+    others = [name for name in names if name not in allow]
+    return (
+        not rule.get("deny")
+        and all(name in names for name in allow)
+        and all(isinstance(name, str) and name.endswith("/*") for name in others)
+    )
 
 
 def _bring_limits(save: _Save) -> None:
@@ -309,7 +389,8 @@ def _bring_limits(save: _Save) -> None:
     per_tool = _mapping(budgets.get("per_tool"))
     before = copy.deepcopy(per_tool)
     for member in save.coming:
-        own = _mapping(save.own[member].get("budgets"))
+        server = _server(member)
+        own = _mapping(save.own[server].get("budgets"))
         # A limit of the whole server holds for all tools of this connector
         # together in a run, and for each of them in a minute.
         limits = [
@@ -321,7 +402,7 @@ def _bring_limits(save: _Save) -> None:
                 },
             ),
             *(
-                (_held(member, [name], save.own[member]), _mapping(limit))
+                (_held(server, [name], save.own[server]), _mapping(limit))
                 for name, limit in _mapping(own.get("per_tool")).items()
             ),
         ]

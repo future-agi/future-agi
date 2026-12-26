@@ -21,12 +21,36 @@ describe("approval policy preserves explicit user choice", () => {
   it("round-trips a write policy the gateway already stores", () => {
     const policy = {
       require: "write",
-      tools: [],
+      also_tools: ["mock/read", "mock__get"],
       validity: "once",
       ttl_seconds: 300,
     };
     expect(approvalPatch(approvalForm(policy))).toEqual(policy);
   });
+  it.each(["write", "destructive"])(
+    "does not send a list that %s ignores and the form does not show",
+    (require) => {
+      const left = {
+        require,
+        tools: ["mock/*"],
+        validity: "once",
+        ttl_seconds: 300,
+      };
+      const form = approvalForm(left);
+      expect(form.alsoTools).toBe("");
+      const sent = { require, validity: "once", ttl_seconds: 300 };
+      expect(approvalPatch(form)).toEqual(sent);
+      // The last one taken out of its own list is said.
+      const emptied = {
+        ...approvalForm({ ...left, also_tools: ["mock/read"] }),
+        alsoTools: "",
+      };
+      expect(approvalPatch(emptied)).toEqual({ ...sent, also_tools: [] });
+      expect(() => approvalPatch({ ...form, alsoTools: "read" })).toThrow(
+        "server/tool",
+      );
+    },
+  );
   it.each(["0", "86401", "1.5", "NaN"])("rejects invalid expiry %s", (ttl) => {
     expect(() =>
       approvalPatch({
@@ -110,7 +134,7 @@ describe("classifyToolApproval matches the gateway decision", () => {
     ],
   ])("%s", (_name, require, annotations, serverTrusted, want) => {
     const decision = classifyToolApproval({
-      policy: { require, tools: [require === "listed" ? "mock/*" : "other/*"] },
+      policy: { require, tools: ["mock/*"] },
       tool: { names: ["mock/echo", "mock__echo"], annotations },
       serverTrusted,
     });
@@ -137,7 +161,7 @@ describe("classifyToolApproval matches the gateway decision", () => {
     (require) => {
       const decide = (tools) =>
         classifyToolApproval({
-          policy: { require, tools },
+          policy: { require, tools: ["mock/*"], also_tools: tools },
           tool: { names: ["mock/echo"], annotations: { readOnlyHint: true } },
           serverTrusted: true,
         }).kind;
