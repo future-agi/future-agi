@@ -516,6 +516,30 @@ describe("going through a list", () => {
     ).toBeNull();
   });
 
+  it("reaches the buttons around the rows with Tab, and closes at either end", () => {
+    const many = Array.from({ length: 50 }, (_, k) => `c${k}`);
+    many[25] = ID;
+    mount(refund(), { walk: walkOf(many, ID) });
+    fireEvent.click(screen.getByRole("button", { name: /show the list$/ }));
+    const list = () => screen.queryByRole("group", { name: /^Conversations/ });
+    const tab = (shiftKey) =>
+      fireEvent.keyDown(document.activeElement, { key: "Tab", shiftKey });
+    const line = () => document.activeElement.dataset.line;
+    expect(line()).toBe("25");
+    // On the row Tab is left to the browser, which goes to the next button.
+    expect(tab(false)).toBe(true);
+    expect(tab(true)).toBe(true);
+    const more = within(list()).getByRole("button", { name: "Show 10 more" });
+    more.focus();
+    fireEvent.keyDown(more, { key: "ArrowUp" });
+    expect(line()).toBe("25");
+    fireEvent.click(more, { detail: 0 });
+    // The keyboard goes on at the first of the rows that came.
+    expect(line()).toBe("40");
+    expect(tab(false)).toBe(false);
+    expect(list()).toBeNull();
+  });
+
   it("counts as opened what was in sight for a second", () => {
     vi.useFakeTimers();
     try {

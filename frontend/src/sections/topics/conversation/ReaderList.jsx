@@ -1,4 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import { count, grouped, tidy } from "./readerText";
 import {
@@ -136,11 +142,17 @@ export default function ReaderList({
     register((d) => mover.current(lineRef.current + d));
     return () => register(null);
   }, [register]);
-  useLayoutEffect(() => {
+  const focusLine = useCallback(() => {
     const row = ref.current?.querySelector(`[data-line="${line}"]`);
     row?.focus({ preventScroll: true });
     row?.scrollIntoView?.({ block: "nearest" });
-  }, [line, from, to]);
+  }, [line]);
+  useLayoutEffect(focusLine, [focusLine, from, to]);
+  // More rows: the keyboard goes on at the first of them.
+  const more = (pages1, to1) => {
+    setPages(pages1);
+    setLine(to1);
+  };
 
   const seen = ids.filter((id) => opened.has(id)).length;
   const next =
@@ -150,8 +162,22 @@ export default function ReaderList({
   const usual = usualOutcome(shown.map((_, k) => rowAt(start + k)));
   const onKeyDown = (event) => {
     if (event.key === "Tab") {
+      // From the row to the buttons before and after the rows; leaving at
+      // either end closes the list.
+      const stops = [...ref.current.querySelectorAll("button")].filter(
+        (button) => button.tabIndex >= 0 && !button.disabled,
+      );
+      const last = event.shiftKey ? stops[0] : stops.at(-1);
+      if (document.activeElement !== last) return;
       event.preventDefault();
       onClose({ back: true });
+      return;
+    }
+    // From one of those buttons the arrows lead back to the row.
+    if (!event.target.closest("[data-line]") && /^Arrow/.test(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusLine();
       return;
     }
     const goal = {
@@ -166,12 +192,13 @@ export default function ReaderList({
     move(goal);
   };
   return (
-    // The arrows move between its rows, one Tab stop for all of them.
+    // The arrows move between its rows, one Tab stop for all of them; the
+    // buttons before and after them are stops of their own.
     <div
       className="list"
       ref={ref}
       role="group"
-      aria-label="Conversations of this topic, use the arrow keys"
+      aria-label="Conversations of this topic, use the arrow keys, Tab for the buttons around them"
       onKeyDown={onKeyDown}
     >
       <div className="lh">
@@ -184,7 +211,10 @@ export default function ReaderList({
       </div>
       {start > 0 && (
         <div className="edge">
-          <Press className="text" onClick={() => setPages([from - 1, to])}>
+          <Press
+            className="text"
+            onClick={() => more([from - 1, to], start - 1)}
+          >
             {`Show ${WALK_PAGE} newer`}
           </Press>
         </div>
@@ -209,7 +239,7 @@ export default function ReaderList({
       </ol>
       {end < ids.length && (
         <div className="edge">
-          <Press className="text" onClick={() => setPages([from, to + 1])}>
+          <Press className="text" onClick={() => more([from, to + 1], end)}>
             {`Show ${count(Math.min(WALK_PAGE, ids.length - end), "more", "more")}`}
           </Press>
         </div>
