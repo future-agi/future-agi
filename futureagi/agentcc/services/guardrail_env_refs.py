@@ -147,6 +147,23 @@ def expanded_fields(name, cfg):
     return tuple(sorted(key for key, value in cfg.items() if isinstance(value, str)))
 
 
+def is_expression_check(name: object, cfg: object) -> bool:
+    """Whether the gateway makes an expression check of this entry: it has an
+    ``expression``, and none of the kinds that come before takes it. One that is
+    no text makes no check at all, unless a provider is named."""
+    if not isinstance(cfg, Mapping) or cfg.get("expression") is None:
+        return False
+    known_as = name if isinstance(name, str) else ""
+    if _RULE_TO_REGISTRY.get(known_as, known_as) in GATEWAY_BUILTIN_CHECKS:
+        return False
+    provider = (
+        cfg["provider"] if "provider" in cfg else _RULE_PROVIDER_DEFAULTS.get(known_as)
+    )
+    if provider == "futureagi" or isinstance(cfg.get("url"), str):
+        return False
+    return isinstance(cfg["expression"], str) or not provider
+
+
 def _has_env_reference(value):
     return isinstance(value, str) and "${" in value
 

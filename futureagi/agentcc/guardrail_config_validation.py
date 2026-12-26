@@ -10,6 +10,8 @@ import math
 import re
 from typing import Any
 
+from agentcc.guardrail_expression import expression_error
+
 # Existing org-rule aliases also resolve to these builtins in config_push.
 BUILTIN_CONFIG_ALIASES = {
     "pii-detector": "pii-detection",
@@ -538,6 +540,43 @@ def empty_pattern_error(name, config):
     return None
 
 
+def _parts_that_cannot_run(name, config):
+    """(part, reason) for each rule and pattern of a check that the gateway cannot
+    read. It passes over them, so the check is on and they stop nothing. ``part``
+    holds what was written, so the same part is found again in another version."""
+    if not isinstance(config, dict):
+        return
+    check = canonical_check_name(name)
+    if check == "input-validation":
+        for field in ("deny_patterns", "require_patterns"):
+            patterns = config.get(field)
+            if patterns is None:
+                continue
+            if not _string_array(patterns):
+                yield (
+                    (check, field, repr(patterns)),
+                    f"Check '{name}': {field} must be an array of strings",
+                )
+                continue
+            for index, pattern in enumerate(patterns):
+                if reason := go_pattern_error(pattern):
+                    yield (
+                        (check, field, pattern),
+                        f"Check '{name}': {field}[{index}] cannot run: {reason}",
+                    )
+        return
+    # Imported here: that module imports this one.
+    from agentcc.services.guardrail_env_refs import is_expression_check
+
+    if is_expression_check(name, config) and (
+        reason := expression_error(config["expression"])
+    ):
+        yield (
+            (check, "expression", repr(config["expression"])),
+            f"Check '{name}': its expression cannot run: {reason}",
+        )
+
+
 def _check_rows_error(entries, path, row_error):
     """First ``row_error`` reason in a checks map or a checks/rules list, or None."""
     if isinstance(entries, dict):
@@ -560,9 +599,41 @@ def _check_rows_error(entries, path, row_error):
     return None
 
 
-def guardrails_empty_pattern_error(guardrails, path="guardrails"):
-    """First empty_pattern_error reason in an org guardrails section, or None."""
-    return guardrails_remediation_error(guardrails, path, empty_pattern_error)
+def guardrails_unrunnable_check_error(guardrails, path="guardrails", stored=None):
+    """Reason a save of these guardrails is refused for a check that would never
+    act, or None.
+
+    A rule or pattern that ``stored``, the section or policy this one replaces,
+    has already is let through: a client that sends every check back did not
+    write it, and has to be able to save another change. Reads name it
+    (``guardrails_unrunnable_checks``). Checks turned off are not looked at.
+    """
+    known: set[tuple[Any, ...]] = set()
+
+    def remember(name, config):
+        known.update(part for part, _ in _parts_that_cannot_run(name, config))
+
+    guardrails_remediation_error(stored, path, remember)
+
+    def row_error(name, config):
+        parts = _parts_that_cannot_run(name, config)
+        return empty_pattern_error(name, config) or next(
+            (reason for part, reason in parts if part not in known), None
+        )
+
+    return guardrails_remediation_error(guardrails, path, row_error)
+
+
+def guardrails_unrunnable_checks(guardrails):
+    """What cannot run in the checks that are on, one reason for each rule or
+    pattern. For reads: such a check was saved before saves refused it."""
+    reasons: list[str] = []
+
+    def collect(name, config):
+        reasons.extend(reason for _, reason in _parts_that_cannot_run(name, config))
+
+    guardrails_remediation_error(guardrails, "guardrails", collect)
+    return reasons
 
 
 def guardrails_remediation_error(

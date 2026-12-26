@@ -3,6 +3,7 @@ package expression
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -391,5 +392,40 @@ func TestExpr_BooleanLiteralFalse(t *testing.T) {
 	r := g.Check(context.Background(), makeInput("gpt-4o", nil, nil))
 	if !r.Pass {
 		t.Fatal("literal false should pass")
+	}
+}
+
+// testdata/saved_rules.json is read by the app's tests too: it refuses to save
+// the rules that pass here what they are meant to block, and no other.
+func TestSavedRulesBlockOrAreRefused(t *testing.T) {
+	raw, err := os.ReadFile("testdata/saved_rules.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Runs    []string `json:"runs"`
+		Refused []struct {
+			Rule string `json:"rule"`
+		} `json:"refused"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases.Runs) == 0 || len(cases.Refused) == 0 {
+		t.Fatal("no cases")
+	}
+	input := makeInput("standin-large", []models.Message{msg("user", "hello")}, map[string]string{"team": "blue"})
+	blocks := func(rule string) bool {
+		return !New("saved", map[string]interface{}{"expression": rule}).Check(context.Background(), input).Pass
+	}
+	for _, rule := range cases.Runs {
+		if !blocks(rule) {
+			t.Errorf("%s passes the call, so the app must refuse it", rule)
+		}
+	}
+	for _, refused := range cases.Refused {
+		if blocks(refused.Rule) {
+			t.Errorf("%s blocks the call, so the app must save it", refused.Rule)
+		}
 	}
 }

@@ -7,6 +7,31 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A guardrail rule that cannot run is refused when it is saved
+
+- A check with an `expression` that the gateway cannot read is refused with the
+  place of the mistake, such as "a value is missing at the end". Before, it was
+  saved, shown as on, and blocked nothing.
+- The same holds for `deny_patterns` and `require_patterns` of input validation, and
+  for turning such a check on.
+- This applies to every way of saving: `update-guardrail`, `update-config`,
+  `org-configs` and guardrail policies. `guardrail-configs/validate-cel` answers by
+  the same rule.
+- A rule that runs today is saved as before, also when a closing bracket is missing.
+  An unknown field of `request` is not refused, because a request may have fields of
+  its own.
+- A broken rule or pattern that is stored already stays as it is and does not stop
+  another change: only a new or changed one is refused. The Rules and Policies pages
+  and `guardrail_unrunnable_checks` in the answers name each old one, and the gateway
+  writes a warning with the name of the check when it reads a rule like that.
+
+Proof: `TestSavedRulesBlockOrAreRefused`,
+`test_a_check_that_would_never_act_is_refused`,
+`test_an_old_broken_rule_does_not_block_another_change`.
+
+**Who notices:** programs that save expression rules or patterns. **What to do:**
+correct the rule that the answer names. For old ones, open Guardrails > Rules.
+
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with

@@ -29,8 +29,8 @@ from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
     guardrail_check_config_error,
-    guardrails_empty_pattern_error,
     guardrails_remediation_error,
+    guardrails_unrunnable_check_error,
     redact_action_error,
     redact_check_error,
     restore_guardrail_config_secrets,
@@ -723,6 +723,15 @@ def _require_supported_remediation(entry, name):
     if not isinstance(entry, dict):
         return
     if reason := guardrails_remediation_error({"rules": [{**entry, "name": name}]}):
+        raise SettingsRefused(reason)
+
+
+def _require_check_that_acts(entry, name):
+    """Raise SettingsRefused if a check that is turned on would never act: a rule or
+    a pattern the gateway cannot read. While it was off, no save looked at it."""
+    if reason := guardrails_unrunnable_check_error(
+        {"rules": [{**entry, "name": name}]}
+    ):
         raise SettingsRefused(reason)
 
 
@@ -1746,7 +1755,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         if not reason:
                             reason = guardrails_remediation_error(value)
                         if not reason:
-                            reason = guardrails_empty_pattern_error(submitted)
+                            reason = guardrails_unrunnable_check_error(
+                                submitted, stored=existing
+                            )
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -2450,6 +2461,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         check, f"guardrails.checks.{key}", key, lookups
                     )
                     _require_supported_remediation(check, key)
+                    _require_check_that_acts(check, key)
                     cfg.guardrails = guardrails
                     target_field = "checks"
                     return
@@ -2464,6 +2476,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         rule, f"guardrails.{field}[{index}]", guardrail_name, lookups
                     )
                     _require_supported_remediation(rule, guardrail_name)
+                    _require_check_that_acts(rule, guardrail_name)
                 else:
                     rules.append(
                         {
@@ -2610,7 +2623,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 check_name=guardrail_name,
                 lookups=lookups,
             )
-            reason = reason or guardrails_empty_pattern_error(
+            reason = reason or guardrails_unrunnable_check_error(
                 {"checks": {guardrail_name: guardrail_config}}, "config"
             )
             if reason:

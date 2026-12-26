@@ -1,4 +1,4 @@
-"""Length bounds and linear-time scanning for the validate-cel endpoint."""
+"""Length bounds of the validate-cel endpoint, which reads a rule at once."""
 
 import time
 import uuid
@@ -12,7 +12,6 @@ from agentcc.serializers.contracts import (
     MAX_CEL_EXPRESSION_LENGTH,
     ValidateCELRequestSerializer,
 )
-from agentcc.views.guardrail_config import _scan_cel_syntax, _validate_cel_syntax
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -21,8 +20,8 @@ VALIDATE_CEL_URL = "/agentcc/guardrail-configs/validate-cel/"
 
 
 @pytest.mark.unit
-class TestValidateCELBoundsAndLinearScan:
-    """Serializer and syntax-scanner bounds for CEL validation."""
+class TestValidateCELBounds:
+    """Serializer bounds for CEL validation."""
 
     def test_serializer_accepts_max_length_expression(self) -> None:
         serializer = ValidateCELRequestSerializer(
@@ -46,94 +45,6 @@ class TestValidateCELBoundsAndLinearScan:
         assert not serializer.is_valid()
         assert "expression" in serializer.errors
         assert str(MAX_CEL_EXPRESSION_LENGTH) in str(serializer.errors["expression"])
-
-    @pytest.mark.parametrize(
-        ("expression", "expected_valid", "expected_error"),
-        [
-            pytest.param("1 == 1", True, None, id="comparison"),
-            pytest.param("request.model == 'gpt-4'", True, None, id="field-equality"),
-            pytest.param("foo()", True, None, id="empty-arg-call"),
-            pytest.param("foo(bar)", True, None, id="function-call"),
-            pytest.param("request.text.contains('ok')", True, None, id="method-call"),
-            pytest.param(
-                "()", False, "Empty parentheses without function call", id="bare-parens"
-            ),
-            pytest.param(
-                "() && a",
-                False,
-                "Empty parentheses without function call",
-                id="empty-parens-with-ident",
-            ),
-            pytest.param(
-                "(a == 1",
-                False,
-                "Unbalanced parentheses: missing ')'",
-                id="missing-close-paren",
-            ),
-            pytest.param(
-                "a == 1)",
-                False,
-                "Unbalanced parentheses: unexpected ')'",
-                id="unexpected-close-paren",
-            ),
-            pytest.param(
-                "a &&& b", False, "Invalid operator sequence", id="triple-and"
-            ),
-            pytest.param("a ||| b", False, "Invalid operator sequence", id="triple-or"),
-            pytest.param(
-                "123",
-                False,
-                "Expression must contain at least one comparison, function call, "
-                "or identifier",
-                id="bare-number",
-            ),
-            pytest.param(
-                "   ", False, "Expression must be a non-empty string", id="blank"
-            ),
-            pytest.param(
-                None, False, "Expression must be a non-empty string", id="none"
-            ),
-            pytest.param(
-                "a" * (MAX_CEL_EXPRESSION_LENGTH + 1),
-                False,
-                f"Expression must be at most {MAX_CEL_EXPRESSION_LENGTH} characters",
-                id="over-limit",
-            ),
-        ],
-    )
-    def test_validate_cel_syntax_rules(
-        self,
-        expression: object,
-        expected_valid: bool,
-        expected_error: str | None,
-    ) -> None:
-        valid, error = _validate_cel_syntax(expression)
-        assert (valid, error) == (expected_valid, expected_error)
-
-    @pytest.mark.parametrize(
-        ("expr", "expected_valid", "expected_error"),
-        [
-            pytest.param("a" * 50_000, True, None, id="long-word-run-no-paren"),
-            pytest.param(
-                "()" + "a" * 49_998,
-                False,
-                "Empty parentheses without function call",
-                id="empty-parens-followed-by-long-word-run",
-            ),
-        ],
-    )
-    def test_scan_cel_syntax_runs_in_linear_time(
-        self,
-        expr: str,
-        expected_valid: bool,
-        expected_error: str | None,
-    ) -> None:
-        started = time.perf_counter()
-        valid, error = _scan_cel_syntax(expr)
-        elapsed = time.perf_counter() - started
-
-        assert (valid, error) == (expected_valid, expected_error)
-        assert elapsed < 1.0, f"CEL scan took {elapsed:.3f}s on {len(expr)} chars"
 
 
 @pytest.mark.django_db
@@ -200,12 +111,11 @@ class TestValidateCELEndpointBounds:
     @pytest.mark.parametrize(
         ("expression", "expected_valid"),
         [
-            pytest.param("a" * MAX_CEL_EXPRESSION_LENGTH, True, id="max-word-run"),
             pytest.param(
-                "()" + "a" * (MAX_CEL_EXPRESSION_LENGTH - 2),
-                False,
-                id="max-empty-parens-word-run",
+                "request." + "a" * (MAX_CEL_EXPRESSION_LENGTH - 8), True, id="max-field"
             ),
+            pytest.param("a" * MAX_CEL_EXPRESSION_LENGTH, False, id="max-word-run"),
+            pytest.param("(" * MAX_CEL_EXPRESSION_LENGTH, False, id="max-open-parens"),
         ],
     )
     def test_validate_cel_handles_large_input_within_limit_in_linear_time(

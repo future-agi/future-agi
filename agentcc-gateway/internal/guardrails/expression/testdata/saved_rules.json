@@ -1,0 +1,102 @@
+{
+  "about": "Rules and a call that each of them is meant to block: model standin-large, one message of role user, metadata team=blue. The gateway blocks it by the rules in runs, and passes it by the ones in refused, because it cannot read them. The app refuses to save those, with this text (futureagi/agentcc/guardrail_expression.py).",
+  "runs": [
+    "request.model == \"standin-large\"",
+    "request.model == 'standin-large'",
+    "\"standin-large\" == request.model",
+    "(request.model == \"standin-large\"",
+    "request.model === \"standin-large\"",
+    "request.model == \"standin-large",
+    "request.model == \"standin-large\";",
+    "request.model == \"standin-large\" && metadata.team == \"blue\"",
+    "request.model == \"other\" || metadata.team != \"red\"",
+    "request.model in [\"standin-small\", \"standin-large\"]",
+    "request.model in [\"standin-small\",, \"standin-large\"]",
+    "request.model in [\"standin-large\"",
+    "request.model startsWith \"standin-\"",
+    "request.model matches \"^standin-(large|huge)$\"",
+    "lower(request.model) contains \"large\"",
+    "len(request.messages) > 0",
+    "request.messages[0].role == \"user\"",
+    "has(metadata.team)",
+    "!has(metadata.owner)",
+    "metadata.owner == null",
+    "request.field_of_ours != \"x\"",
+    "true",
+    "1 == 1"
+  ],
+  "refused": [
+    {
+      "rule": "request.model ==",
+      "says": "a value is missing at the end"
+    },
+    {
+      "rule": "request.model == \"standin-large\" && ",
+      "says": "a value is missing at the end"
+    },
+    {
+      "rule": "== \"standin-large\"",
+      "says": "a value is missing at character 1"
+    },
+    {
+      "rule": "(",
+      "says": "a value is missing at the end"
+    },
+    {
+      "rule": "request.model = \"standin-large\"",
+      "says": "\"=\" at character 15 is not part of the rule language. Compare with ==."
+    },
+    {
+      "rule": "request.model == “standin-large”",
+      "says": "\"“\" at character 18 is not part of the rule language. Write a text in straight quotes."
+    },
+    {
+      "rule": "request.model == \"standin-large\" and",
+      "says": "\"and\" is not expected at character 34. Write && for and."
+    },
+    {
+      "rule": "request.model equals \"standin-large\"",
+      "says": "\"equals\" is not expected at character 15. Compare with ==."
+    },
+    {
+      "rule": "request.model.startsWith(\"standin-large\")",
+      "says": "\"(\" is not expected at character 25. A call has one value, such as len(request.messages). contains, startsWith, endsWith and matches stand between two values."
+    },
+    {
+      "rule": "request.model == \"standin-large\")",
+      "says": "\")\" is not expected at character 33"
+    },
+    {
+      "rule": "size(request.messages) > 0",
+      "says": "\"size\" at character 1 is no function. There are has, len, lower, upper."
+    },
+    {
+      "rule": "request.model == \"other\" || size(request.messages) > 0",
+      "says": "\"size\" at character 29 is no function. There are has, len, lower, upper."
+    },
+    {
+      "rule": "model == \"standin-large\"",
+      "says": "\"model\" at character 1 is no field. A field starts with request, response or metadata, and a text stands in quotes."
+    },
+    {
+      "rule": "request.model == standin",
+      "says": "\"standin\" at character 18 is no field. A field starts with request, response or metadata, and a text stands in quotes."
+    },
+    {
+      "rule": "request.model in \"standin-large\"",
+      "says": "\"in\" needs a list at character 18. Write it in square brackets, such as [\"a\", \"b\"]."
+    },
+    {
+      "rule": "metadata.team == 1.2.3",
+      "says": "1.2.3 at character 18 is no number. Write it as a text in quotes."
+    },
+    {
+      "rule": "request.model matches \"(?=standin)\"",
+      "says": "at character 23: pattern uses lookaround or a backreference unsupported by Go"
+    },
+    {
+      "rule": " ",
+      "says": "it is empty"
+    }
+  ]
+}

@@ -13,8 +13,9 @@ from agentcc.guardrail_config_validation import (
     colliding_check_names,
     duplicate_check_identity,
     go_pattern_error,
-    guardrails_empty_pattern_error,
     guardrails_remediation_error,
+    guardrails_unrunnable_check_error,
+    guardrails_unrunnable_checks,
     is_pairs_list_config,
     mask_policy_check_secrets,
     remediation_error,
@@ -222,6 +223,10 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             {"checks": data.get("checks")}, path="checks"
         )
+        # Read-only too: the rules and patterns the gateway passes over.
+        data["guardrail_unrunnable_checks"] = guardrails_unrunnable_checks(
+            {"checks": data.get("checks")}
+        )
         if "checks" in data:
             data["checks"] = mask_policy_check_secrets(data["checks"])
         return data
@@ -344,14 +349,18 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         return attrs
 
     def _validate_submitted_patterns(self, attrs):
-        # Only checks this save sends: a stored empty pattern does not stop a
-        # rename or another change.
+        # Only checks this save sends or changes: a stored one that cannot run
+        # does not stop a rename or another change.
         active = attrs.get(
             "is_active", self.instance.is_active if self.instance else True
         )
         if not active or self._is_org_config_row():
             return
-        reason = guardrails_empty_pattern_error({"checks": attrs["checks"]}, "checks")
+        policy = self.instance
+        stored = {"checks": policy.checks} if policy and policy.is_active else None
+        reason = guardrails_unrunnable_check_error(
+            {"checks": attrs["checks"]}, "checks", stored=stored
+        )
         if reason:
             raise serializers.ValidationError({"checks": reason})
 

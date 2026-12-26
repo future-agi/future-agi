@@ -1,14 +1,12 @@
-import re
-
 import structlog
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
+from agentcc.guardrail_expression import expression_error
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.contracts import (
-    MAX_CEL_EXPRESSION_LENGTH,
     AgentccErrorResponseSerializer,
     PIIEntitiesResponseSerializer,
     TopicCategoriesResponseSerializer,
@@ -143,78 +141,9 @@ class AgentccGuardrailConfigViewSet(
     @action(detail=False, methods=["post"], url_path="validate-cel")
     def validate_cel(self, request):
         """Validate a CEL expression syntax."""
+        # The gateway's own language, by the rule that every save of a check applies.
         expression = request.validated_data["expression"]
-
-        valid, error = _validate_cel_syntax(expression)
+        error = expression_error(expression)
         return self._gm.success_response(
-            {
-                "expression": expression,
-                "valid": valid,
-                "error": error,
-            }
+            {"expression": expression, "valid": error is None, "error": error}
         )
-
-
-_EMPTY_PARENS_CALL_RE = re.compile(r"\w\(\)")
-_DANGLING_OPERATOR_RE = re.compile(r"[&|]{3}")
-_COMPARISON_RE = re.compile(r"[=!<>]=?|in\b|contains|matches|startsWith|endsWith")
-_FUNCTION_CALL_RE = re.compile(r"\w\(")
-_IDENTIFIER_RE = re.compile(r"[a-zA-Z_]")
-
-
-def _scan_cel_syntax(expr: str) -> tuple[bool, str | None]:
-    """Scan a trimmed CEL expression in linear time."""
-    # Check balanced parentheses
-    depth = 0
-    for ch in expr:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-        if depth < 0:
-            return False, "Unbalanced parentheses: unexpected ')'"
-    if depth != 0:
-        return False, "Unbalanced parentheses: missing ')'"
-
-    # Check for empty parentheses (likely a mistake)
-    if "()" in expr and not _EMPTY_PARENS_CALL_RE.search(expr):
-        return False, "Empty parentheses without function call"
-
-    # Check for dangling operators
-    if _DANGLING_OPERATOR_RE.search(expr):
-        return False, "Invalid operator sequence"
-
-    # Basic structure check — must contain at least one comparison or function call
-    has_comparison = bool(_COMPARISON_RE.search(expr))
-    has_function = bool(_FUNCTION_CALL_RE.search(expr))
-    has_identifier = bool(_IDENTIFIER_RE.search(expr))
-
-    if not (has_comparison or has_function or has_identifier):
-        return (
-            False,
-            "Expression must contain at least one comparison, function call, or identifier",
-        )
-
-    return True, None
-
-
-def _validate_cel_syntax(expression: object) -> tuple[bool, str | None]:
-    """
-    Basic CEL expression syntax validation.
-    Checks length bounds, parentheses balancing, operator usage, and basic structure.
-    Returns (valid: bool, error: str or None).
-    """
-    if not isinstance(expression, str):
-        return False, "Expression must be a non-empty string"
-
-    if len(expression) > MAX_CEL_EXPRESSION_LENGTH:
-        return (
-            False,
-            f"Expression must be at most {MAX_CEL_EXPRESSION_LENGTH} characters",
-        )
-
-    expr = expression.strip()
-    if not expr:
-        return False, "Expression must be a non-empty string"
-
-    return _scan_cel_syntax(expr)

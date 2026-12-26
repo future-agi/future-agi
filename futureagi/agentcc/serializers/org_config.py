@@ -27,8 +27,9 @@ from agentcc.guardrail_config_validation import (
     go_pattern_error,
     guardrail_check_collisions,
     guardrail_check_config_error,
-    guardrails_empty_pattern_error,
     guardrails_remediation_error,
+    guardrails_unrunnable_check_error,
+    guardrails_unrunnable_checks,
     mask_guardrail_config_secrets,
     redact_action_error,
     runtime_check_actions,
@@ -1051,6 +1052,10 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             data["guardrails"]
         )
+        # Read-only too: the rules and patterns the gateway passes over.
+        data["guardrail_unrunnable_checks"] = guardrails_unrunnable_checks(
+            data["guardrails"]
+        )
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
@@ -1214,6 +1219,19 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         required=False, default="", allow_blank=True
     )
 
+    def _stored_guardrails(self):
+        """The guardrails of the active version, or None."""
+        organization = self.context.get("organization")
+        if organization is None:
+            return None
+        return (
+            AgentccOrgConfig.no_workspace_objects.filter(
+                organization=organization, is_active=True, deleted=False
+            )
+            .values_list("guardrails", flat=True)
+            .first()
+        )
+
     def validate_guardrails(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("guardrails must be a JSON object")
@@ -1228,7 +1246,11 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(reason)
         if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
-        if reason := guardrails_empty_pattern_error(value):
+        if guardrails_unrunnable_check_error(value) and (
+            reason := guardrails_unrunnable_check_error(
+                value, stored=self._stored_guardrails()
+            )
+        ):
             raise serializers.ValidationError(reason)
         validate_inline_key_policies(
             value, organization=self.context.get("organization"), lookups=lookups
