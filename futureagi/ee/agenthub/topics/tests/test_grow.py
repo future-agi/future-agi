@@ -509,6 +509,32 @@ def test_sorting_into_a_topic_there_was_moves_the_stamp_the_kept_reads_rest_on(
     assert analytics.lens_stamp(project, "want") == after
 
 
+def test_a_night_of_many_steps_drops_the_kept_pages_once(project, refunds, monkeypatch):
+    """After each step, a large project's pages were built again each time."""
+    monkeypatch.setattr(grow, "MAX_UNITS", 50)
+    models(monkeypatch, {"money": "Refunds"}, [])
+    add(project, 150, "money back", E1)
+    told, seen = [], []
+    note_moved, step = analytics.note_moved, grow._step
+
+    def said(project):
+        told.append(len(seen))
+        note_moved(project)
+
+    def one(*args):
+        found = step(*args)
+        seen.append(analytics.lens_stamp(project, "want"))
+        return found
+
+    monkeypatch.setattr(analytics, "note_moved", said)
+    monkeypatch.setattr(grow, "_step", one)
+    before = analytics.lens_stamp(project, "want")
+    assert grow.grow(project.pk, "want") == 0
+    assert set(where(project).values()) == {("Refunds", None)}
+    # Meanwhile the pages keep what they show; then they are told, once.
+    assert seen == [before] * 3 and told == [3]
+
+
 def test_what_no_topic_fits_is_not_asked_about_every_night(
     project, refunds, monkeypatch
 ):

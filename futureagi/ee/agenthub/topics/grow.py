@@ -247,10 +247,6 @@ def grow(
             looked_at += len(pool.facts)
             added += made
             placed += moved
-            if made or moved:
-                # Sessions that go to a topic there was change no topic: the
-                # reads that keep copies are told.
-                analytics.note_moved(project)
             if down:
                 logger.warning(
                     "topics_grow_model_unavailable", project_id=str(project.id)
@@ -264,6 +260,11 @@ def grow(
         )
         if not pool.after:
             break
+    if added or placed:
+        # Sessions that go to a topic there was change no topic: the reads that
+        # keep copies are told, once a night. Told after every step, a large
+        # project's pages were built again from nothing for each of them.
+        analytics.note_moved(project)
     if looked_at:
         logger.info(
             "topics_grown",
