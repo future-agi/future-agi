@@ -8,6 +8,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
+import { refreshAgentLinks } from "./agentLinks";
 
 // Agent detail page data (agent pages contract, sections 2-6).
 
@@ -576,7 +577,7 @@ export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
         queryClient.invalidateQueries({
           queryKey: ["agents", "build-preflight", agentId],
         }),
-        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        refreshAgentLinks(queryClient),
         queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
       ]),
   });
@@ -627,7 +628,7 @@ export function useEnvironmentObservability(
                 queryKey: ["agents", "build-preflight", agentId],
               })
             : null,
-          queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+          refreshAgentLinks(queryClient),
           queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
         ].filter(Boolean),
       ),
