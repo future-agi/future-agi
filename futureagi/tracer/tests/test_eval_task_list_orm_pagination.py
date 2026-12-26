@@ -580,6 +580,41 @@ def test_list_rows_carry_the_saved_sampling_policy(
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/tracer/eval-task/list_eval_tasks/",
+        "/tracer/eval-task/list_eval_tasks_with_project_name/",
+    ],
+)
+def test_runs_of_thousands_of_rows_do_not_stop_the_list(
+    auth_client, project, custom_eval_config, path
+):
+    """An Ask run keeps each row it was handed; the list counts them."""
+    ids = [f"00000000-0000-4000-8000-{n:012d}" for n in range(12_500)]
+    topic = {"lens": "want", "topic_id": ids[0]}
+    _tasks(
+        project,
+        custom_eval_config,
+        [
+            {"name": f"Run {n}", "filters": {"instant_ids": ids, "instant_topic": topic}}
+            for n in range(3)
+        ]
+        + [{"name": "Plain", "filters": {"observation_type": ["llm"]}}],
+    )
+
+    response = auth_client.get(
+        path, _list_params(path, project, page_number=0, page_size=10)
+    )
+
+    assert response.status_code == 200, response.json()
+    rows = {row["name"]: row["filters_applied"] for row in _result(response)["table"]}
+    assert rows["Run 0"] == {"instant_topic": topic, "instant_ids_count": 12_500}
+    assert rows["Plain"] == {"observation_type": ["llm"]}
+
+
+@pytest.mark.integration
+@pytest.mark.api
 def test_list_eval_tasks_source_type_dataset(auth_client, project, custom_eval_config):
     """list_eval_tasks?source_type=dataset returns only non-continuous dataset tasks."""
     _tasks(

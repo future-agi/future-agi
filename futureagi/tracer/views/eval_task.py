@@ -1631,6 +1631,20 @@ def _locked_matching_live_task(validated_data, *, can_see_project):
         offset += _LIVE_TASK_REUSE_BATCH
 
 
+# An Ask run keeps every row it was handed by id (up to a run's whole read).
+_RUN_IDS_KEY = "instant_ids"
+
+
+def _listed_filters(filters):
+    """A task's saved filters as the list shows them: the rows an Ask run was
+    handed are counted, not named. A few such runs would otherwise take a page
+    past what one response may hold, and the list would not load at all."""
+    if not isinstance(filters, dict) or not filters.get(_RUN_IDS_KEY):
+        return filters
+    listed = {key: value for key, value in filters.items() if key != _RUN_IDS_KEY}
+    return {**listed, f"{_RUN_IDS_KEY}_count": len(filters[_RUN_IDS_KEY])}
+
+
 def _serialize_eval_task_list_page(tasks, *, include_project_name):
     datetime_field = DateTimeField()
     result = []
@@ -1642,7 +1656,7 @@ def _serialize_eval_task_list_page(tasks, *, include_project_name):
             "failure_reason": eval_task.visible_failure_reason,
             "run_type": eval_task.run_type,
             "row_type": eval_task.row_type,
-            "filters_applied": eval_task.filters,
+            "filters_applied": _listed_filters(eval_task.filters),
             "created_at": datetime_field.to_representation(eval_task.created_at),
             "evals_applied": [
                 eval_config.name for eval_config in eval_task._list_evals
