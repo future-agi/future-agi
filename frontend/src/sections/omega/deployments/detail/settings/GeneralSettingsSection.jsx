@@ -22,6 +22,7 @@ import {
   holdOf,
   runsWhileStopped,
 } from "../../lib/holdState";
+import { NO_STUDIO_PAGE, opensStudioPage } from "../../lib/reach";
 import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
@@ -288,7 +289,10 @@ function ServingCard({ deployment, canManage, onUpdated }) {
   const holdLabel = HOLD_LABELS[isClosing(deployment) ? "closing" : hold];
   // A new revision needs what a restart needs, so the reason is the same.
   const studioOff = manageAction(deployment, "restart").reason;
-  const showsReason = Boolean(live && canManage && studioOff);
+  const opens = opensStudioPage(deployment);
+  const showsReason = Boolean(
+    live && canManage && studioOff && (opens || studio),
+  );
   const reasonId = useId();
 
   const handleSaveStudio = async (nextStudio) => {
@@ -321,7 +325,11 @@ function ServingCard({ deployment, canManage, onUpdated }) {
   return (
     <SettingsCard
       title="Serving"
-      description="What runs now, and whether people can open Studio at its address."
+      description={
+        opens
+          ? "What runs now, and whether people can open Studio at its address."
+          : "What runs now."
+      }
       testId="settings-general-serving"
     >
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
@@ -350,7 +358,7 @@ function ServingCard({ deployment, canManage, onUpdated }) {
         ) : null}
       </Box>
 
-      {live ? (
+      {live && (opens || studio) ? (
         <FormControlLabel
           control={
             <Switch
@@ -365,6 +373,11 @@ function ServingCard({ deployment, canManage, onUpdated }) {
           }
           label="Expose Studio UI on this deployment (deploys a new revision)"
         />
+      ) : null}
+      {live && !opens && studio ? (
+        <Typography typography="s2" color="text.secondary">
+          {NO_STUDIO_PAGE}
+        </Typography>
       ) : null}
       {showsReason ? (
         <Typography id={reasonId} typography="s2" color="text.secondary">
