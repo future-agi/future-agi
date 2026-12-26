@@ -175,6 +175,8 @@ const ROOM = 950;
 const BLIND = 3200;
 const GLANCE = 700;
 const CRUMB = 360;
+// About eleven lines: more than that before the first quoted words is far.
+const ABOVE = 720;
 const AROUND = 6;
 const WINDOW = 24;
 const FIRST_LINES = 12;
@@ -382,26 +384,41 @@ export function foldTree(tree, { open, named, glance = false }) {
     (sum, u) => sum + (u.kind === "code" ? u.size : u.length),
     0,
   );
-  if (total <= full) return made;
+  // The first quoted words are what one came for: what stands before them and
+  // would push them far down folds, also in a reply that is not long.
+  const at = units.findIndex((u) => u.has);
+  const above = units
+    .slice(0, Math.max(0, at))
+    .reduce((sum, u) => sum + u.size, 0);
+  const short = total <= full;
+  if (short && above <= ABOVE) return made;
 
   let room = blind ? full * 0.7 : ROOM;
+  let upward = above > ABOVE ? ABOVE / 2 : Infinity;
   const keep = (u) => {
     if (!u || u.keep) return;
     u.keep = true;
     room -= u.size;
   };
+  if (short) units.slice(at).forEach(keep);
+  // The line that leads to them stays.
+  if (above > ABOVE && units[at - 1].size <= 200) keep(units[at - 1]);
   keep(units[0]);
   units.filter((u) => u.has).forEach(keep);
   if (units.at(-1).length < 700) keep(units.at(-1));
-  keep(units.find((u) => u.kind === "code"));
+  if (upward === Infinity) keep(units.find((u) => u.kind === "code"));
   const eyes = units.map((u, k) => (u.has ? k : -1)).filter((k) => k >= 0);
   if (!eyes.length) eyes.push(0);
   for (let d = 1; d < units.length && room > 0; d += 1) {
     eyes.forEach((k) => {
       [k + d, k - d].forEach((n) => {
-        if (units[n] && !units[n].keep && room >= units[n].size) {
-          keep(units[n]);
+        const u = units[n];
+        if (!u || u.keep || room < u.size) return;
+        if (n < at) {
+          if (upward < u.size) return;
+          upward -= u.size;
         }
+        keep(u);
       });
     });
   }

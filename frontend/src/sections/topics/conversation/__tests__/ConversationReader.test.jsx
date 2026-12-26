@@ -269,6 +269,35 @@ describe("folding", () => {
     );
   });
 
+  it("folds what stands before the first quoted words, also in a short reply", () => {
+    const errors = Array.from(
+      { length: 5 },
+      (_, k) =>
+        `${k + 1}. Mistake number ${k + 1}: ${"what is wrong with it. ".repeat(6)}`,
+    );
+    const text = `These are the mistakes:\n\n${errors.join("\n")}\n\nThe code:\n\n\`\`\`\nvalue = first(line)\n\`\`\``;
+    const talk = [
+      said(1, "user", "Why does it fail?"),
+      said(1, "agent", text, { broke: true }),
+    ];
+    const quote = (words1) => ({
+      diagnosis: found({ quotes: [{ text: words1, turn: 1 }] }),
+    });
+    const { unmount } = mount(answer(talk, quote("value = first(line)")));
+    const folded = () =>
+      within(words().querySelector(".reply"))
+        .queryAllByRole("button", { expanded: false })
+        .map((one) => one.textContent);
+    // What stands right before them stays.
+    expect(folded()).toEqual(["Items 1 to 4"]);
+    expect(screen.getByText("These are the mistakes:")).toBeVisible();
+    expect(screen.getByText("The code:")).toBeVisible();
+    unmount();
+    // Nothing folds where the quoted words come first.
+    mount(answer(talk, quote("These are the mistakes")));
+    expect(folded()).toEqual([]);
+  });
+
   it("keeps folded words in the page for the browser's own search", () => {
     document.documentElement.onbeforematch = null;
     const { container } = mount(long(12, 3));
