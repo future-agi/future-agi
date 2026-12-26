@@ -12,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/redis/go-redis/v9"
 )
@@ -314,6 +317,40 @@ func TestPlaces_RequestsThatNeverCountTakeNone(t *testing.T) {
 		if pl.places() != 0 {
 			t.Errorf("%s: %d places", name, pl.places())
 		}
+	}
+}
+
+// The platform runs an organization's prompts and evaluations with a key of its own
+// in that organization, on the organization's provider keys.
+func TestPlaces_WorkOfThePlatformIsNotHeldUpByTheLimit(t *testing.T) {
+	pl := newPlatform(t)
+	pl.publish(3)
+	org := map[string]string{"org_id": pl.org}
+	auth := authplugin.New(authpkg.NewKeyStore(config.AuthConfig{Enabled: true, Keys: []config.AuthKeyConfig{
+		{Name: "the platform's", Key: "sk-agentcc-platform", Metadata: map[string]string{"org_id": pl.org, "auth_platform_byok": "true"}},
+		{Name: "the customer's", Key: "sk-agentcc-customer", Metadata: org},
+	}}), true)
+	p := pl.gateway(time.Minute)
+	letIn := func(key string) (n int) {
+		for i := range 30 {
+			rc := models.AcquireRequestContext()
+			rc.RequestID, rc.Model = fmt.Sprintf("%s-%d", key, i), "gpt-4o"
+			rc.Metadata["authorization"] = "Bearer " + key
+			if res := auth.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatal(res.Error)
+			}
+			if p.ProcessRequest(context.Background(), rc).Error == nil {
+				n++
+			}
+		}
+		return n
+	}
+
+	if n := letIn("sk-agentcc-platform"); n != 30 || pl.places() != 0 {
+		t.Errorf("%d of 30 of the platform's requests were let in, with %d places; want all, with none", n, pl.places())
+	}
+	if n := letIn("sk-agentcc-customer"); n != 3 {
+		t.Errorf("%d of 30 of the customer's requests were let in, want the 3 of the limit", n)
 	}
 }
 

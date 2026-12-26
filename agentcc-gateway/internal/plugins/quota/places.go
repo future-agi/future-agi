@@ -82,10 +82,18 @@ return redis.call('ZADD', KEYS[1], now + tonumber(ARGV[2]), ARGV[1])
 func (p *Plugin) TakePlaces(longestCall time.Duration) { p.longestCall = longestCall }
 
 // takesPlace reports whether rc can count against the limit that pauseAt holds.
-// The platform never counts the requests of its own keys.
 func (p *Plugin) takesPlace(rc *models.RequestContext, pauseAt string) bool {
 	return p.longestCall > 0 && pauseAt != "" && !strings.HasPrefix(pauseAt, "none") &&
-		rc.RequestID != "" && rc.Metadata["key_type"] != "internal" && !models.PlatformFunded(rc)
+		rc.RequestID != "" && !neverCounts(rc)
+}
+
+// neverCounts reports whether rc comes with one of the platform's own keys: of its
+// services, of a run that it pays for, or the one with which it runs an
+// organization's prompts and evaluations on that organization's provider keys. The
+// platform counts such work itself, not as gateway requests.
+func neverCounts(rc *models.RequestContext) bool {
+	return rc.Metadata["key_type"] == "internal" || models.PlatformFunded(rc) ||
+		rc.Metadata["key_auth_platform_byok"] == "true"
 }
 
 func (p *Plugin) takePlace(callCtx context.Context, rc *models.RequestContext, orgID, usageKey string) pipeline.PluginResult {
