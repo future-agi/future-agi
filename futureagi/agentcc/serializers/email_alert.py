@@ -30,6 +30,16 @@ SMTP_PASSWORD_REQUIRED = (
 )
 
 
+SMTP_SERVER_MOVED = (
+    "Somebody changed the mail server of this alert meanwhile. Open it again and enter "
+    "the password for the server it shows."
+)
+PROVIDER_MOVED = (
+    "Somebody changed the email provider of this alert meanwhile. Open it again and "
+    "enter the API key for the provider it shows."
+)
+
+
 class AgentccEmailAlertSerializer(serializers.ModelSerializer):
     provider_config = serializers.SerializerMethodField()
     # Whether a Temporal worker is sending event emails, set by the list view
@@ -136,8 +146,24 @@ def _provider_config_errors(provider: str, config: dict) -> list[str]:
     return errors
 
 
+class ShownConnectionSerializer(serializers.Serializer):
+    """Where the emails of an alert went when its form was opened."""
+
+    provider = serializers.CharField()
+    host = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    port = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
 class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
     provider_config = serializers.JSONField(required=False, default=dict)
+    shown_connection = ShownConnectionSerializer(
+        required=False,
+        write_only=True,
+        help_text=(
+            "The saved provider, host and port that a password or an API key in this "
+            "request was typed for. Nothing is saved when they are others by now."
+        ),
+    )
     filters = NotificationFiltersSerializer(required=False)
     cooldown_minutes = serializers.IntegerField(min_value=0, required=False)
 
@@ -150,6 +176,7 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             "thresholds",
             "provider",
             "provider_config",
+            "shown_connection",
             "is_active",
             "cooldown_minutes",
             "filters",
@@ -237,6 +264,8 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         provider = attrs.get(
             "provider", instance.provider if instance is not None else "sendgrid"
         )
+        if instance is not None:
+            _refuse_moved(instance, attrs)
         config = self._config_after_save(instance, provider, attrs)
         errors: dict[str, Any] = {}
         recipients = attrs.get(
@@ -277,7 +306,7 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             and instance.provider == provider
             and instance.encrypted_config
         ):
-            current = CredentialManager.decrypt(bytes(instance.encrypted_config))
+            current = _saved_config(instance)
         if provider == "smtp":
             username = incoming.get("username", current.get("username"))
             if username and not incoming.get("password"):
@@ -298,6 +327,7 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         provider_config = validated_data.pop("provider_config", {})
+        validated_data.pop("shown_connection", None)
         if validated_data.get("provider") == "smtp" and provider_config:
             provider_config = _merge_smtp_provider_config({}, provider_config)
         instance = AgentccEmailAlert.no_workspace_objects.create(**validated_data)
@@ -321,7 +351,9 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             return self._update_locked(current, validated_data)
 
     def _update_locked(self, alert, validated_data):
+        _refuse_moved(alert, validated_data)
         attrs = dict(validated_data)
+        attrs.pop("shown_connection", None)
         config_sent = attrs.pop("provider_config", None) is not None
         provider = attrs.get("provider", alert.provider)
         provider_changed = provider != alert.provider
@@ -331,12 +363,15 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             # Corrected mail settings are tried at once, not after the wait
             # that the failed sends built up (services/alert_dispatcher.py).
             state["retry"] = {}
+            before = _saved_config(alert)
             config = self._config_after_save(alert, provider, validated_data)
             errors = _provider_config_errors(provider, config)
             if errors:
                 raise serializers.ValidationError({"provider_config": errors})
             if config.get(VERIFY_CERTIFICATE) is True:
                 state["certificate_unverified"] = False
+            elif _uses_tls(config) != _uses_tls(before):
+                state["certificate_unverified"] = None  # nobody looked yet
             alert.encrypted_config = CredentialManager.encrypt(config)
             written.add("encrypted_config")
         if provider_changed:
@@ -349,6 +384,33 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         alert.dispatch_state = state
         alert.save(update_fields=written)
         return alert
+
+
+def _saved_config(alert) -> dict:
+    if not alert.encrypted_config:
+        return {}
+    return CredentialManager.decrypt(bytes(alert.encrypted_config))
+
+
+def _refuse_moved(alert, attrs):
+    """Refuse a password or a key that was typed for another server than the alert has by
+    now: joined to that one, it would go to somebody that its owner did not see."""
+    shown = attrs.get("shown_connection")
+    typed = attrs.get("provider_config") or {}
+    if not shown or not any(typed.get(key) for key in CREDENTIAL_KEYS):
+        return
+    moved = shown["provider"] != alert.provider or (
+        alert.provider == "smtp"
+        and _smtp_server(shown) != _smtp_server(_saved_config(alert))
+    )
+    if moved:
+        raise serializers.ValidationError(
+            {
+                "provider_config": PROVIDER_MOVED
+                if typed.get("api_key")
+                else SMTP_SERVER_MOVED
+            }
+        )
 
 
 def _normalize_smtp_host(host) -> str:

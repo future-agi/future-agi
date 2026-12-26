@@ -37,7 +37,9 @@ export function useUpdateEmailAlert() {
       );
       return data;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: QUERY_KEY }),
+    // Also after a refusal: somebody else can have changed the alert, and who opens it
+    // again has to see that.
+    onSettled: () => qc.invalidateQueries({ queryKey: QUERY_KEY }),
   });
 }
 

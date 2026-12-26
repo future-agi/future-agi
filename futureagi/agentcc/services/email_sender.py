@@ -279,7 +279,9 @@ def _send_via_smtp(config, recipients, subject, body, unverified=None):
         if not use_tls:
             return send(None)
         if config.get(VERIFY_CERTIFICATE) is True:
-            return send(ssl.create_default_context())
+            return send(ssl.create_default_context()) | {
+                "certificate_unverified": False
+            }
         # An alert from before the certificate was part of its settings goes on until
         # its connection is changed. The page says so.
         if unverified is False:

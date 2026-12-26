@@ -220,6 +220,27 @@ describe("EmailAlertDialog", () => {
           host: "smtp.other.example",
           password: "a-new-one",
         },
+        // The server that the form was opened with, so that the password goes to no
+        // other one when somebody else moved the alert meanwhile.
+        shown_connection: {
+          provider: "smtp",
+          host: "smtp.example.com",
+          port: 587,
+        },
+      });
+    });
+
+    it("a password, with the server that it was typed for", async () => {
+      const user = await open();
+      await type(user, "Password", "a-new-one");
+      expect(await sent(user)).toEqual({
+        id: "alert-1",
+        provider_config: { password: "a-new-one" },
+        shown_connection: {
+          provider: "smtp",
+          host: "smtp.example.com",
+          port: 587,
+        },
       });
     });
 
@@ -235,6 +256,7 @@ describe("EmailAlertDialog", () => {
           api_key: "a-made-up-key",
           from_email: "alerts@example.com",
         },
+        shown_connection: { provider: "smtp" },
       });
     });
   });
@@ -374,6 +396,9 @@ describe("EmailAlertDialog", () => {
     ).toBeInTheDocument();
 
     await user.click(create);
+    expect(mockCreateMutate.mock.calls[0][0]).not.toHaveProperty(
+      "shown_connection",
+    );
     expect(mockCreateMutate).toHaveBeenCalledWith(
       expect.objectContaining({
         recipients: ["ops@example.com"],

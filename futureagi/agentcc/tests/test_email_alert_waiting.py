@@ -586,3 +586,143 @@ def test_a_mail_server_that_has_the_whole_mail_gets_it_once(
     server.listener.close()
     assert result["success"] is sent and server.mails == int(sent)
     assert result.get("unconfirmed", False) is sent
+
+
+def _stored(alert):
+    alert.refresh_from_db()
+    return alert.provider, CredentialManager.decrypt(bytes(alert.encrypted_config))
+
+
+SHOWN = {"provider": "smtp", "host": "Mail.example.com ", "port": None}
+TYPED = {"password": "typed-for-the-first-one"}
+
+
+@pytest.mark.parametrize("meanwhile", [False, True])
+@pytest.mark.parametrize(
+    "moved", [{"host": "other.example.com"}, {"port": 2525}], ids=["host", "port"]
+)
+def test_a_typed_password_goes_to_no_server_that_the_form_did_not_show(
+    auth_client, smtp_alert, monkeypatch, moved, meanwhile
+):
+    """Somebody else moves the alert while the form is open, or while it is saved."""
+    _, config = _stored(smtp_alert)
+    theirs = config | {"password": "theirs"} | moved
+
+    def somebody_else():
+        AgentccEmailAlert.no_workspace_objects.filter(id=smtp_alert.id).update(
+            encrypted_config=CredentialManager.encrypt(theirs)
+        )
+
+    if meanwhile:
+        _during_the_save(monkeypatch, somebody_else)
+    else:
+        somebody_else()
+        _during_the_save(monkeypatch, lambda: None)
+    saved = _save(
+        auth_client,
+        smtp_alert,
+        name="renamed",
+        provider_config=TYPED,
+        shown_connection=SHOWN,
+    )
+    assert saved.status_code == 400
+    assert "enter the password for the server it shows" in saved.content.decode()
+    assert "typed-for" not in saved.content.decode()
+    assert _stored(smtp_alert) == ("smtp", theirs) and smtp_alert.name == "mail"
+
+
+def test_a_typed_password_is_saved_for_the_server_that_the_form_showed(
+    auth_client, smtp_alert, monkeypatch
+):
+    _during_the_save(monkeypatch, lambda: None)
+    saved = _save(
+        auth_client, smtp_alert, provider_config=TYPED, shown_connection=SHOWN
+    )
+    assert saved.status_code == 200, saved.content
+    assert "shown_connection" not in saved.json()["result"]
+    assert _stored(smtp_alert)[1]["password"] == TYPED["password"]
+    # A request that says nothing of a server, as a script sends it, works as before.
+    again = _save(auth_client, smtp_alert, provider_config={"password": "a-third"})
+    assert again.status_code == 200
+    assert _stored(smtp_alert)[1]["password"] == "a-third"
+    # And without a secret there is nothing to keep from anybody.
+    other = {"provider": "smtp", "host": "elsewhere.example.com", "port": 1}
+    named = _save(auth_client, smtp_alert, name="renamed", shown_connection=other)
+    assert named.status_code == 200, named.content
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_typed_key_goes_to_no_provider_that_the_form_did_not_show(
+    auth_client, alert, whole
+):
+    """``whole``: the person chose a provider too, so the request has all settings."""
+    theirs = {"api_key": "theirs", "from_email": "b@example.com"}
+    AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
+        provider="resend", encrypted_config=CredentialManager.encrypt(theirs)
+    )
+    config = {"api_key": "typed-for-sendgrid"}
+    more = {"provider": "sendgrid"} if whole else {}
+    if whole:
+        config["from_email"] = "a@example.com"
+    shown = {"provider": "sendgrid", "host": None, "port": None}
+    saved = _save(
+        auth_client, alert, provider_config=config, shown_connection=shown, **more
+    )
+    assert saved.status_code == 400
+    assert "enter the API key for the provider it shows" in saved.content.decode()
+    assert _stored(alert) == ("resend", theirs)
+
+
+def test_a_new_alert_takes_no_notice_of_what_a_form_showed(auth_client, monkeypatch):
+    monkeypatch.setattr("tfc.ee_gating.check_ee_can_create", lambda *a, **kw: None)
+    created = auth_client.post(
+        ALERTS_URL,
+        {
+            "name": "new",
+            "recipients": ["ops@example.com"],
+            "events": ["error.occurred"],
+            "provider": "sendgrid",
+            "provider_config": {"api_key": "a-made-up-key", "from_email": "a@b.io"},
+            "shown_connection": {"provider": "smtp"},
+        },
+        format="json",
+    )
+    assert created.status_code == 200, created.content
+
+
+UNVERIFIED = {"certificate_unverified": True}
+
+
+@pytest.mark.parametrize("how", ["an event", "a failure", "a test"])
+def test_an_old_send_says_nothing_of_the_new_mail_server(smtp_alert, how):
+    """Somebody saves another server while an email to the old one is on its way."""
+    alert_dispatcher._record([smtp_alert.id], [_error()])
+    new = {"host": "new.example.com", "from_email": "a@example.com"}
+
+    def on_its_way(*args, **kwargs):
+        AgentccEmailAlert.no_workspace_objects.filter(id=smtp_alert.id).update(
+            encrypted_config=CredentialManager.encrypt(new)
+        )
+        if how == "a failure":
+            return UNVERIFIED | {
+                "success": False,
+                "error": email_sender.SMTP_CONNECT_FAILED,
+            }
+        return UNVERIFIED | {"success": True}
+
+    with patch.object(email_sender, "deliver_email", side_effect=on_its_way):
+        if how == "a test":
+            email_sender.send_test_email(smtp_alert)
+        else:
+            alert_dispatcher.dispatch_pending(org_id=str(smtp_alert.organization_id))
+    smtp_alert.refresh_from_db()
+    assert not smtp_alert.dispatch_state.get("certificate_unverified")
+    if how == "a failure":  # the new server is tried at once
+        assert len(_run(smtp_alert)) == 1
+
+
+def test_a_failed_send_with_the_same_settings_waits(smtp_alert):
+    alert_dispatcher._record([smtp_alert.id], [_error()])
+    refused = {"success": False, "error": email_sender.SMTP_CONNECT_FAILED}
+    assert len(_run(smtp_alert, answer=refused)) == 1
+    assert _run(smtp_alert) == []

@@ -337,6 +337,30 @@ def test_a_changed_connection_needs_a_verified_certificate(
     assert _test(auth_client, alert.id).status_code == 400 and server.mails == 0
 
 
+def test_a_verified_email_ends_the_notice_of_a_checked_alert(
+    auth_client, mail_server, monkeypatch
+):
+    server, path = mail_server()
+    monkeypatch.setenv("SSL_CERT_FILE", path)
+    alert = _create(auth_client)
+    AgentccEmailAlert.no_workspace_objects.filter(id=alert["id"]).update(
+        dispatch_state={"certificate_unverified": True}
+    )
+    assert _shown(auth_client, alert["id"])["certificate_unverified"] is True
+    assert _test(auth_client, alert["id"]).status_code == 200 and server.mails == 1
+    assert _shown(auth_client, alert["id"])["certificate_unverified"] is False
+
+
+def test_an_alert_without_tls_has_no_notice_of_a_certificate(auth_client, organization):
+    alert = _saved_before(organization)
+    AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
+        dispatch_state={"certificate_unverified": True}
+    )
+    page = {"provider_config": {"host": HOST, "use_tls": False}}
+    saved = auth_client.patch(f"{ALERTS_URL}{alert.id}/", page, format="json")
+    assert saved.json()["result"]["certificate_unverified"] is False
+
+
 def test_a_later_edit_does_not_end_the_check(auth_client, mail_server):
     server, _ = mail_server()
     alert = _create(auth_client)

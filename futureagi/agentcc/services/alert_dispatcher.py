@@ -213,16 +213,26 @@ def _locked(alert_id):
     )
 
 
-def _notes(result):
-    """What the result of a send (email_sender._send_via_smtp) says of the mail server."""
+def _same_settings(current, sent):
+    """Whether the mail settings that an email was sent with are still those of the alert."""
+    return current.provider == sent.provider and bytes(
+        current.encrypted_config or b""
+    ) == bytes(sent.encrypted_config or b"")
+
+
+def _notes(current, sent, result):
+    """What the result of a send (email_sender._send_via_smtp) says of the mail server of
+    the alert: nothing when somebody saved other mail settings while it was on its way."""
     unverified = result.get("certificate_unverified")
-    return {} if unverified is None else {"certificate_unverified": bool(unverified)}
+    if unverified is None or not _same_settings(current, sent):
+        return {}
+    return {"certificate_unverified": bool(unverified)}
 
 
 def note_test(alert, result):
     """Keep on the alert what a test email showed. One that works ends the wait after
     failed sends: what waits is tried at once."""
-    notes = _notes(result)
+    notes: dict = {}
     fields = {}
     if result.get("success"):
         notes["unconfirmed"] = bool(result.get("unconfirmed"))
@@ -234,6 +244,7 @@ def note_test(alert, result):
         if current is None:
             return
         state = _state(current)
+        notes |= _notes(current, alert, result)
         if state | notes != state or (fields and current.last_error):
             _write(current.id, dispatch_state=state | notes, **fields)
 
@@ -533,7 +544,7 @@ def _finish(alert, pending, now, result):
                 )
         _write(
             current.id,
-            dispatch_state=state | _notes(result),
+            dispatch_state=state | _notes(current, alert, result),
             last_error="",
             last_error_at=None,
         )
@@ -562,10 +573,12 @@ def _release(alert, pending, previous, failures, now, result):
                 item.get("last_at") or "",
                 item.get("context") or {},
             )
-        notes = _notes(result)
+        notes = _notes(current, alert, result)
         # The send found out that the certificate cannot be verified and needed a second
-        # connection, which failed. The next one needs one, so it does not wait.
-        wait = timedelta(0) if notes else _retry_wait(failures)
+        # connection, which failed. The next one needs one, so it does not wait. Nor does
+        # one with other settings than those that failed.
+        at_once = notes or not _same_settings(current, alert)
+        wait = timedelta(0) if at_once else _retry_wait(failures)
         state["retry"] = {"failures": failures, "at": (now + wait).isoformat()}
         state["unconfirmed"] = False
         _write(

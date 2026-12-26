@@ -320,6 +320,16 @@ const changesOf = (values, alert) => {
   const payload = payloadFor(values, alert);
   const untouched = payloadFor(formValuesFor(alert), alert);
   untouched.thresholds = alert.thresholds || {};
+  if (payload.provider_config.password || payload.provider_config.api_key) {
+    // Typed for the server that this form shows. Somebody else can have moved the alert
+    // to another one meanwhile, and the server keeps the secret from that one.
+    const { host, port } = storedConfigOf(alert);
+    payload.shown_connection = {
+      provider: alert.provider,
+      host: host ?? null,
+      port: port ?? null,
+    };
+  }
   if (payload.provider !== untouched.provider) return payload;
   payload.provider_config = pickBy(
     payload.provider_config,

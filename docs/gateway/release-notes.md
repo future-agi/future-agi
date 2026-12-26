@@ -2823,7 +2823,9 @@ alerts, then use **Send test**.
   email. After a send that failed, or that a restart cut off, it is named again.
 - A mail server or provider that has the whole email and is slow to answer does not get it
   again. The alert and **Send test** say then that it is not confirmed yet.
-- A save writes what was changed. Events that come while an alert is saved are kept.
+- A save writes what was changed. Events that come while an alert is saved are kept. When
+  somebody else moved the alert to another mail server or provider since the form was
+  opened, a password or an API key typed there is not saved, and the page says why.
 - Events that an alert no longer names, and those that waited when it was switched off, are
   not sent.
 - When a mail server cannot be reached, refuses the password or refuses the message, the
