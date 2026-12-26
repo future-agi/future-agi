@@ -482,7 +482,7 @@ class TestKeyScopedPolicyPreservesOrgWideRules:
             ),
         ):
             policy, synced = view._save_and_push(
-                org, lambda: key_policy, old_scope=None, new_scope="key"
+                org, None, lambda: key_policy, old_scope=None, new_scope="key"
             )
 
         assert policy is key_policy

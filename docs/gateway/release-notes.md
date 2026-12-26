@@ -801,6 +801,51 @@ Proof: `TestTranslateRequest_MergesManyToolMessages`,
 **Who notices:** agents that call many tools in one turn with a model on Bedrock.
 **What to do:** nothing.
 
+### Claude Code works with failover, retries, fallbacks and routing strategies
+
+- `/v1/messages` refused a request with beta headers, thinking, cache marks,
+  Anthropic's own tools or a picture in a tool result with 400
+  `messages_routing_translation_unsupported` when the organization had failover,
+  retries, a fallback chain or a routing strategy. Claude Code sends such requests
+  all the time, so none of its calls worked there.
+  The tool runner of Anthropic's SDKs, which sends a beta header, did not work there
+  either.
+- A request like that now goes to the provider as it was written, and the retries,
+  the failover and the fallback chain run around it. Every provider it is tried
+  at gets it unchanged but for the model's name, with that provider's own key. The
+  answer goes back as it came.
+- It is tried only at providers that speak the Messages API. Another provider is left
+  out when the target is chosen, and takes none of the attempts, because the request
+  would lose what makes it special. A plain request is translated as before and can go
+  to any provider.
+- When no provider answers, the caller gets the provider's error with its own
+  status, such as 529. The `error.details.error_code` of Anthropic's API is passed on,
+  also without these settings. The tool runner of Anthropic's SDKs reads it: when a turn
+  goes to an account that does not know the conversation, it sends all of it.
+- An answer with status 200 that the gateway cannot read goes to the caller as it came.
+  It has been run and is paid for, so the call is not sent again.
+- Holds, limits and access rules apply to every hop as on chat, and only the call
+  that was answered is charged. Checks that mask text do so before the first try.
+  A maximum for the call, the caller's or the organization's own
+  (`managed_models.max_call_cost_usd`), cannot be kept for a request that goes out as
+  written: with one of these settings it is refused with 402 before anything is sent.
+
+**Who notices:** people who use Claude Code, or another client of Anthropic's API,
+in an organization with one of these settings. **What to do:** nothing. For a
+fallback, put a second Claude model or a second provider with the Messages API in
+the chain.
+
+Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
+`TestClaudeCodeRequestGetsTheErrorWhenAllFail`,
+`TestClaudeCodeRequestIsChargedForTheCallThatAnswered`,
+`TestClaudeCodeRequestIsSentAsAMaskingCheckLeftIt`,
+`TestClaudeCodeStreamThatItsCallerLeftIsNoFaultOfTheProvider`,
+`TestClaudeCodeRequestsAmongProvidersOfMixedAPIs`,
+`TestClaudeCodeRequestSendsTheRegisteredName`,
+`TestAnAnswerThatCannotBeReadIsNotAskedForAgain`,
+`TestTheProvidersErrorCodeReachesTheClient`,
+`TestClaudeCodeRequestsToTheGatewaysOwnProviders`.
+
 ### Failover and fallback models follow the provider's own status
 
 - With no status list set, a request now also moves to the next provider or
@@ -869,19 +914,23 @@ keys.
   a shorter one of the plain name still ended a chat call or a fallback.
 - `deepseek/deepseek-r1` on OpenRouter is a name of its own. The first part counts
   as a provider only when that provider serves the call.
+- On `/v1/messages` the timeout of the first model ends its attempt only, and the
+  chain runs after it, as on chat. Before, it ended the whole request with 504.
+  A call that goes to an Anthropic provider as written has no chain and ends with
+  it.
 - The shortest limit still ends a call: the provider's own timeout and
   `server.max_request_timeout` stand above a model timeout. Both pages now name
   the shorter one, and do not add a time the gateway cannot read, such as `60`.
 
 Proof: `TestModelTimeoutCoversTheModelNamedWithItsProvider`,
 `TestAttemptRunsToTheTimeoutOfTheModelItWasAskedFor`,
-`TestChatCompletion_OrgModelTimeoutApplies`
+`TestChatCompletion_OrgModelTimeoutApplies`,
+`TestMessagesFallbackFollowsTheModelsOwnTimeout`
 
 **Who notices:** an organization that set a timeout under a model's plain name
 and calls it as `provider/model`: a longer one now gives the call its time, and
 a shorter one ends it sooner, with its retries and a stream that is silent for
-that long. On `/v1/messages` such a timeout ends the whole call, so no fallback
-follows it. **What to do:** nothing, or save another timeout for the whole id.
+that long. **What to do:** nothing, or save another timeout for the whole id.
 
 ### A Gemini client can name every model of the gateway
 
@@ -918,6 +967,12 @@ Proof: `TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`, `TestGenAISlashNameIsH
   the exact name counted. The Fallbacks page offers the plain names and the
   model pages show the ids with the provider, so such a request got the
   provider's error and no other model was tried.
+- The provider in a chain's name counts in any letter case, as in a request: a
+  chain saved for `OpenAI/gpt-4o` runs for `openai/gpt-4o`. The model's name
+  counts as it is written. Before, a chain in another letter case was ignored. It
+  counts now with all that follows: the next model answers when the first one fails, and
+  a plain request over `/v1/messages` is translated, so the provider's request and the
+  answer are no longer byte for byte those of a call that passes through.
 - A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
   is a name of its own, as for model timeouts above.
 - `POST /v1/messages` to an Anthropic provider of your own is different: a call
@@ -934,9 +989,30 @@ Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
 **Who notices:** an organization with a chain that calls the model as
 `provider/model`: when that provider fails, the next model answers and its
 price applies. That holds for a request with `provider.allow_fallbacks: false`
-too: it limits the providers of a model, not the chain. **What to do:** nothing.
+too: it limits the providers of a model, not the chain. **What to do:** look for chains
+that were saved with the provider in another letter case and never ran; delete those
+that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
+
+### Tokens from a provider's prompt cache are counted and told
+
+- **Some calls cost more than before.** Amazon Bedrock's Converse API counts the
+  tokens that it read from its prompt cache or wrote to it apart from the other
+  input. The gateway took the other input for all of it, so these tokens were
+  missing from the answer's usage, from the request log and from the price,
+  although Amazon bills them. They are now counted in the prompt tokens and told
+  apart: reads at the price for cache reads, writes at the price for cache
+  writes, one-hour writes included.
+- Who notices: calls to models on Bedrock that are not Claude's, with or without a
+  region in front of the name, when they cache long prompts by themselves, as
+  OpenAI's models there do. Claude caches only what is marked for it, and the gateway sends no
+  marks over Converse yet; Amazon Nova does not report its own caching. The
+  InvokeModel route was right before. Past calls are not charged again.
+- Cohere's `cached_tokens` are told as `cached_tokens` of the prompt. They cost
+  the price for cache reads when the model has one, and the ordinary one if not.
+- A Gemini client whose request is served by another provider now sees the cached
+  part of its prompt as `cachedContentTokenCount`.
 
 ### The maximum price of a call holds for its retries and fallbacks
 
@@ -1175,6 +1251,56 @@ Proof: `TestKeyPolicyRedactReachesPassThroughUpstream`,
 requests. **What to do:** use `redact` only where a refusal is right for audio,
 documents and realtime sessions. Turn `fail_open` on where a failed check must not
 stop a request.
+
+### `secret-detection` redacts descriptions of tools and schemas
+
+- When `secret-detection` rewrites a request (the action `redact`, or a `remediation`
+  of its own), it also rewrites the descriptions of function tools and of their
+  parameters. This is for chat completions, Messages, Responses and Gemini requests. On
+  chat completions it rewrites the descriptions of the response schema too.
+- The description of a custom tool of a chat request goes on as it was sent, and the log
+  names it.
+- It also reads the names, enum values, defaults and other values of tools, the response
+  schema of each of these APIs, `stop`, image links and `metadata`. A secret there goes on
+  as it was sent, since a rewrite would change what the request means. The log names the
+  place, such as `tool 3, parameter enum`, and never holds the value. The number counts
+  the tools in their order, without a function that has no name. Each Gemini declaration
+  counts on its own.
+- A few texts of a Responses or Gemini input go on as they were sent too, such as the
+  `reason` of an MCP approval response and the code of a Gemini `executableCode` part.
+  The log says `another field`.
+- A secret in one of these places does not refuse a request. With a `remediation` of its
+  own and the action `block`, the check refuses a request only for a secret in its
+  messages. Secrets in the messages and secrets elsewhere have a score each.
+- A description that cannot be written into a request passed through to the provider goes
+  on as it was sent, and the log names the tool.
+- The log says when the tools and other fields were not read completely.
+- The check looks for the fixed text of a pattern before it runs the pattern. A long
+  message takes less time to check, and the same secrets are found. A rewrite of a
+  request with many tools takes a little longer, since the check reads the tools too.
+
+Proof: `TestSecretDetection_RewritesDescriptionsAndRecordsTheRest`,
+`TestSecretDetection_OnlyARewriteReadsSentFields`,
+`TestSecretDetection_RecordsATextThatARewriteDoesNotReach`,
+`TestSecretDetection_APlaceDoesNotCountForTheMessages`,
+`TestSecretDetection_APolicyBeforeDoesNotHideATextThatIsLeft`,
+`TestSecretDetection_ToolsThatDoNotFitIntoTheTime`,
+`TestSecretDetection_MessagesThatDoNotFitIntoTheTime`,
+`TestSecretsRewrite_ReturnsBeforeItsDeadline`,
+`TestSecretsRewrite_GivesUpASearch`,
+`TestSecretsRewrite_LeavesOneSearchBehind`,
+`TestSecretDetection_ASearchThatDoesNotEndInTime`,
+`TestSecretDetection_ACheckThatDoesNotComeBackInTime`,
+`TestSettledMessages`,
+`TestSecretDetection_AKeyPolicyConfirmsTextsApartFromDescriptions`,
+`TestApplyChecks_WritesDescriptions`,
+`TestApplyChecks_NamesTheDescriptionsItCannotWrite`,
+`TestDefaultPatterns_NoMatchWithoutANeed`,
+`TestSecretsCheck_TheSearchForANeedChangesNoResult`.
+
+**Who notices:** organizations whose `secret-detection` rewrites requests. More requests
+have a guardrail record. **What to do:** use the action `block` with no `remediation`
+where a secret in the name or a value of a tool must stop a request.
 
 ### A check of a key policy that masks does so on every chat request
 
@@ -2824,6 +2950,23 @@ Proof: `TestOrgConfigHistory`, `ConfigHistoryDrawer.test.jsx`,
 into use before this release shows only who saved it: that was not kept. **What
 to do:** nothing.
 
+### The config history names who changed a version through a policy
+
+- A guardrail policy changes the checks of the version in use, without a new version.
+  **Config history** now shows when that happened last, and by whom. Before, the version
+  still named only the person who had saved it.
+- A version that a routing policy saves names the person who changed the policy. It named
+  nobody.
+- `GET /agentcc/org-configs/` returns `last_guardrail_change` (`at`, `by`) with each
+  version, by the same rule for names as `last_activation`. The same fact is kept in the
+  audit log as `gateway_settings.guardrails_changed`.
+
+Proof: `test_a_guardrail_policy_names_who_changed_the_version_in_use`,
+`test_a_routing_policy_names_who_saved_its_version`, `ConfigHistoryDrawer.test.jsx`.
+
+**Who notices:** everyone who opens the history. Changes from before this release are not
+named: that was not kept. **What to do:** nothing.
+
 ### Response cache: a stored answer goes only to a request that asks the same
 
 - The exact cache compares the whole request. It had left out some settings,
@@ -2977,7 +3120,8 @@ to its true amount, also in budgets. **What to do:** nothing.
 - A response is read again, and continued with `previous_response_id`, at the resource
   that made it and with the same key.
 - A resource without this API answers for itself: 404 with Azure's words.
-- When Azure refuses such a request for its rate, `Retry-After` says how long to wait.
+- When Azure refuses a request for its rate or its load, `Retry-After` says how long to
+  wait: for these requests and for every other one to an Azure entry.
 
 - In a routing strategy with a failover, an Azure target that cannot serve the call at
   all is passed over, whatever statuses the failover names: the resource has no such API,
@@ -2992,7 +3136,7 @@ deployment that should not serve this API can be left out of these targets.
 
 Proof: `TestAzureEntryServesTheResponsesAPI`,
 `TestAzureResponseIsReadAndContinuedWhereItWasMade`,
-`TestAzureRefusalOfAResponseSaysHowLongToWait`,
+`TestAzureRefusalOfAResponseSaysHowLongToWait`, `TestAzureTellsHowLongToWait`,
 `TestResponsesPassAnAzureTargetOverThatCannotServeThem`,
 `TestAnAzureTargetThatIsPassedOverCostsNothing`.
 
@@ -4736,6 +4880,47 @@ Proof: `TestOrgHoldWithALostAnswerEndsWithItsCall`,
 
 **Who notices:** organizations on Future AGI credits, after a Redis fault.
 **What to do:** nothing.
+
+### One call that the balance does not cover runs at a time
+
+When the free balance of an organization on Future AGI credits does not cover the
+most that a call can cost, the call still runs, on its estimate. Many such calls
+could run at the same time, and together they could cost far more than the balance.
+
+- An organization now has one such call at a time. A second one waits for up to half
+  a second. When the first one still runs then, it gets the `402` that callers
+  already get while credit is held in flight: code
+  `managed_credits_insufficient`, `limit_source` `agentcc_in_flight`, `remedy_hint`
+  `retry` and `Retry-After: 2`. Its `required_usd` is the most that the call can
+  cost.
+- The place is free when the call ends: with an answer, an error, a timeout, a
+  caller that leaves, or a normal stop of the gateway.
+- A call that is alone runs as before. So does each call that the balance covers.
+- A retry or a fallback that the balance does not cover does not wait. It is not sent
+  while another such call runs. The caller then gets the error of the attempt before it.
+- An item of a batch that gets this `402` ends as an error. The batch does not send
+  it again. On a small balance that happens more often than before.
+- After a crash of the gateway, the place stays taken until the hold ends, at most
+  15 minutes (`managed.hold_ttl`). On a small balance nearly every call can be one
+  that the balance does not cover, so all of them can get the `402` in that time.
+- While gateways of the version before still run beside new ones, theirs are not
+  counted.
+- Models on `managed.catalogue_families`, prepaid keys and MCP tools keep their own
+  holds. They do not wait, and no call waits for them. One exception: a call that
+  the balance did not cover and that then goes on to such a model keeps the place
+  until it is settled, at most 15 minutes after its last attempt that the balance
+  did not cover (`managed.hold_ttl`).
+
+Proof: `TestOneUncoveredCallRunsAtATime`, `TestParallelCallsRunOneUncovered`,
+`TestUncoveredCallGivesItsPlaceBack`, `TestUncoveredHopWaitsForAnotherCall`,
+`TestEveryEndOfAnUncoveredCallGivesItsPlaceBack`,
+`TestNextCallAtOnceIsNotRefusedForTheLastOne`,
+`TestShutdownGivesThePlaceOfAnUncoveredStreamBack`.
+
+**Who notices:** organizations on Future AGI credits with a small balance and
+several calls at the same time, mostly with long prompts or files.
+**What to do:** send the call again after `Retry-After`, as for every `402` with
+`remedy_hint` `retry`.
 
 ### A credit hold covers the most that a call can cost
 

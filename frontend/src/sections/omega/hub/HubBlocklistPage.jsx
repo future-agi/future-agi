@@ -49,7 +49,17 @@ export default function HubBlocklistPage() {
           </TextField>
           <TextField size="small" label="Private note" value={note} onChange={(e) => setNote(e.target.value)} sx={{ gridColumn: "1 / -1" }} />
         </Box>
+        <Typography typography="s2" color="text.secondary">
+          A version on the Hub that has these files comes off it at once, and its publisher gets an email. When the block is lifted, it is back.
+        </Typography>
         {add.isError && <Alert severity="error">{add.error.message}</Alert>}
+        {add.isSuccess && (
+          <Alert severity="success" data-testid="hub-blocked">
+            {add.data?.takenOff?.length
+              ? `Blocked. Off the Hub now: ${add.data.takenOff.join(", ")}.`
+              : "Blocked. No version on the Hub has these files."}
+          </Alert>
+        )}
         <Box>
           <Button
             size="small"
@@ -100,7 +110,7 @@ export default function HubBlocklistPage() {
         content={
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
             <Typography typography="s2" sx={{ overflowWrap: "anywhere" }}>
-              {`${lifting ? blockName(lifting) : ""} may be installed and run again. A version that a restore left off the Hub because of this block comes back. To stop it once more, block it again.`}
+              {`${lifting ? blockName(lifting) : ""} may be installed and run again. A version that is off the Hub only because of this block comes back. To stop it once more, block it again.`}
             </Typography>
             {lift.isError && (
               <Alert severity="error">{problemText(lift.error, `The block was not lifted. ${NO_ANSWER}`)}</Alert>

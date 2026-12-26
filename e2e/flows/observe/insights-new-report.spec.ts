@@ -73,8 +73,8 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       'seed three traces with session.id in two sessions in a minted project',
       'sign in through the sign-in page',
       'open Tracing from the sidebar and click the project\'s row, which opens its Traces view',
+      'hold every sessions check from here on (the real request is delayed, then continued; nothing is stubbed)',
       'choose Find patterns in the Traces view\'s Evaluate menu (a New report on Traces, in the Insights hub\'s Reports), then the rail\'s New report (a fresh form)',
-      'hold the form\'s sessions check (the real request is delayed, then continued; nothing is stubbed)',
       'click the already-selected Sessions unit',
       'see the estimate go out for sessions while the check is still held, and Run report kept off with the license reason',
       'release the check: Run report stays off with the same reason',
@@ -157,6 +157,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
   const events: string[] = [];
   const starts: string[] = [];
   const held: Route[] = [];
+  let holding = true; // until release; a check that is sent after it goes through
   let recording = false; // from the New report click: the Insights page counts traces on its own before it
   let sessionsCounted: ReturnType<typeof page.waitForResponse> | undefined;
   const isCheck = (req: Request) => {
@@ -172,6 +173,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
   });
   page.on('response', res => { if (isCheck(res.request())) events.push('check-answered'); });
   const release = async () => {
+    holding = false;
     for (const route of held.splice(0)) {
       events.push('check-released');
       await route.continue();
@@ -197,6 +199,14 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
 
     await test.step('UI: Find patterns opens the hub\'s Reports on Traces, and the rail\'s New report opens a fresh form', async () => {
       await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
+      // Hold the check from here on; only the one-row whole-project check is held. The form that Find
+      // patterns opens sends it too, and an answer to that one is an answer for the fresh form as well
+      // (insightsApi.js useHasSessions: one query per project, fresh for five minutes).
+      // journey: delays the app's own sessions check and then continues it unchanged (no answer is faked), so the click can land while it is still loading
+      await page.route(`**${SESSION_LIST}**`, route => {
+        if (!holding || !isCheck(route.request())) return route.continue();
+        held.push(route);
+      });
       // From the Traces view, Find patterns hands the view over: a New report
       // on Traces, already chosen (LLMTracingView.jsx openInsights), which
       // counts traces at once. Let that count land before recording.
@@ -213,13 +223,6 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       await ui(page.getByRole('link', { name: 'Back to Traces', exact: true }))
         .toHaveAttribute('href', new RegExp(`^/dashboard/observe/${projectId}/llm-tracing\\?`));
       await tracesCounted;
-      // Hold the check from here on; only the one-row whole-project check is held.
-      // journey: delays the app's own sessions check and then continues it unchanged (no answer is faked), so the click can land while it is still loading
-      await page.route(`**${SESSION_LIST}**`, route => {
-        if (!isCheck(route.request())) return route.continue();
-        events.push('check-held');
-        held.push(route);
-      });
       recording = true;
       // NewReport.jsx unitSettling: Sessions, the default, is counted at once, beside the
       // check rather than after it, so the count is awaited from the click on.
@@ -245,8 +248,8 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       if (!sessionsCounted) throw new Error('the sessions count was not awaited from the New report click');
       const response = await sessionsCounted;
       expect(response.ok()).toBe(true);
-      // Both went out with the form and the check is still held: nothing answered or released.
-      expect([...events].sort()).toEqual(['check-held', 'estimate:sessions']);
+      // The count is answered and the check is still held: nothing answered or released.
+      expect(events).toEqual(['estimate:sessions']);
       await ui(sessions).toHaveAttribute('aria-pressed', 'true');
       await ui(reason).toHaveText(reasonText);
       await ui(estimateLine).toHaveText(BLOCKED_ESTIMATE);
@@ -256,8 +259,9 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     });
 
     await test.step('backend check 2: the estimate went out for sessions before the check was released, with the setup refusal', async () => {
-      expect([...events].sort()).toEqual(['check-held', 'estimate:sessions']);
-      expect(held).toHaveLength(1);
+      expect(events).toEqual(['estimate:sessions']);
+      // One of the first form too, when the app gave it up for the fresh form's.
+      expect(held.length).toBeGreaterThan(0);
       expect(estimate.request().postDataJSON()).toMatchObject({ project_id: projectId, unit: 'sessions' });
       const body = await estimate.json() as Envelope<CountResult>;
       await testInfo.attach('estimate', { contentType: 'application/json', body: JSON.stringify(body) });

@@ -10,13 +10,16 @@ import (
 // usage and in the older one.
 func TestAStreamEndsWithAnyUsage(t *testing.T) {
 	const none = -1
-	for usage, want := range map[string][2]int{
-		`{"tokens":{"input_tokens":10.0,"output_tokens":5.0}}`:                                {10, 5},
-		`{"tokens":{"input_tokens":"10","output_tokens":[]}}`:                                 {10, none},
-		`{"tokens":[],"billed_units":{"input_tokens":9.0,"output_tokens":4}}`:                 {9, 4},
-		`{"tokens":{"output_tokens":5},"billed_units":{"input_tokens":9,"search_units":1.0}}`: {9, 5},
-		`{"tokens":null}`: {none, none},
-		`"none"`:          {none, none},
+	for usage, want := range map[string][3]int{ // input, output, and how much of the input was cached
+		`{"tokens":{"input_tokens":10.0,"output_tokens":5.0}}`:                                {10, 5, 0},
+		`{"tokens":{"input_tokens":"10","output_tokens":[]}}`:                                 {10, none, 0},
+		`{"tokens":[],"billed_units":{"input_tokens":9.0,"output_tokens":4}}`:                 {9, 4, 0},
+		`{"tokens":{"output_tokens":5},"billed_units":{"input_tokens":9,"search_units":1.0}}`: {9, 5, 0},
+		`{"tokens":{"input_tokens":300,"output_tokens":5},"cached_tokens":200.0}`:             {300, 5, 200},
+		`{"tokens":{"input_tokens":300.0,"output_tokens":5},"cached_tokens":"200"}`:           {300, 5, 200},
+		`{"tokens":{"input_tokens":300,"output_tokens":5},"cached_tokens":[]}`:                {300, 5, 0},
+		`{"tokens":null}`: {none, none, 0},
+		`"none"`:          {none, none, 0},
 	} {
 		for _, event := range []string{
 			`{"type":"message-end","finish_reason":"COMPLETE","usage":` + usage + `}`,
@@ -27,7 +30,7 @@ func TestAStreamEndsWithAnyUsage(t *testing.T) {
 				t.Errorf("%s: done %t, %v: %+v", event, done, err, chunk)
 				continue
 			}
-			got := [2]int{none, none}
+			got := [3]int{none, none, chunk.Usage.CachedTokens()}
 			if chunk.Usage.HasPromptTokens() {
 				got[0] = chunk.Usage.PromptTokens
 			}

@@ -91,6 +91,10 @@ type APIError struct {
 	// UpstreamStatus; retry and circuit breaker lists never read it. Never
 	// written to the client.
 	ProviderStatus int
+	// DetailCode is error.details.error_code of an Anthropic error, by which its SDKs
+	// know what to do next: send the whole conversation when a thread is not known.
+	// It is written to a Messages client only.
+	DetailCode string `json:"-"`
 	// ContentModerated is set when the provider's error says, outside its
 	// code and message, that its moderation flagged the input. Failover
 	// reads it. Never written to the client.

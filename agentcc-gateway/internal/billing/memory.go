@@ -30,6 +30,9 @@ type memOrg struct {
 	outbox     []map[string]string
 	owned      map[string]*OwnedRequest
 	quarantine map[string]bool
+	uncovered  string // the hold id of the last uncovered call, which may have ended
+
+	uncoveredUntil time.Time // ends its place when the hold has no expiry
 }
 
 // NewMemoryLedger returns an empty in-memory ledger.
@@ -80,16 +83,34 @@ func (l *MemoryLedger) Reserve(_ context.Context, org, holdID string, micros int
 	}
 	o.sweep(now)
 	micros = max(micros, 0)
+	mode, uncovered := mode.Split()
 	if _, held := o.holds[holdID]; held && mode != ReserveAdd {
 		return ReserveResult{Status: ReserveOK, Account: o.acct}, nil
 	}
 	status := decideReserve(o.acct, micros, l.overdraftMicros)
+	if status == ReserveOK && uncovered {
+		if o.uncovered != holdID && o.uncoveredRuns(now) {
+			return ReserveResult{Status: ReserveOneAtATime, Account: o.acct}, nil
+		}
+		o.uncovered, o.uncoveredUntil = holdID, now.Add(ttl)
+	}
 	if status == ReserveOK {
 		o.holds[holdID] += micros
 		o.holdExp[holdID] = now.Add(ttl)
 		o.acct.HeldMicros += micros
 	}
 	return ReserveResult{Status: status, Account: o.acct}, nil
+}
+
+// uncoveredRuns reports whether the last uncovered call still holds. A dispatched
+// owned hold has no expiry, so the place ends with the uncovered hold before it.
+func (o *memOrg) uncoveredRuns(now time.Time) bool {
+	_, held := o.holds[o.uncovered]
+	until, expires := o.holdExp[o.uncovered]
+	if !expires {
+		until = o.uncoveredUntil
+	}
+	return held && until.After(now)
 }
 
 // sweep releases up to SweepLimit holds that expired by now, oldest first.
@@ -248,6 +269,6 @@ func (l *MemoryLedger) DropAccount(org string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if o := l.orgs[org]; o != nil {
-		o.acct = Account{}
+		o.acct, o.uncovered = Account{}, ""
 	}
 }
