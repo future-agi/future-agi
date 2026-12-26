@@ -135,6 +135,8 @@ def _q_matches(row: _FakeRow, node) -> bool:
         return fval is not None and fval > value
     if op_name == "isnull":
         return (fval is None) is value
+    if field_name == "project" and op_name == "deleted":
+        return getattr(row, "project_deleted", False) == value
     raise NotImplementedError(op_name)
 
 
