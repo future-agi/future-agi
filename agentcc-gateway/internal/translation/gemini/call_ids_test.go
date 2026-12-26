@@ -120,6 +120,8 @@ func TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn(t *testing.T) {
 			map[string]string{"first": "1", "third": "3", "fourth": "4"}},
 		"one result twice, first without an id": {turns(call("a", "search", "first"), result("", "search", "1"), call("", "search", "second"), result("", "search", "2")+","+result("a", "search", "again")),
 			map[string]string{"first": "1", "second": "2", "": "again"}},
+		"both calls get a result by their id later": {turns(call("a", "search", "first"), `{"text":"Again."}`, call("b", "search", "second"), result("", "search", "2")+","+result("a", "search", "1")+","+result("b", "search", "again")),
+			map[string]string{"first": "1", "second": "2", "": "again"}},
 		"a result that names no function comes later": {turns(call("a", "search", "first")+","+call("b", "search", "second"), result("z", "search", "2")+","+result("a", "", "1")),
 			map[string]string{"first": "1", "second": "2"}},
 		"a function that was never called": {turns(call("x", "search", "first"), result("x", "other", "0")+","+result("x", "search", "1")),
