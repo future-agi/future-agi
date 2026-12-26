@@ -117,3 +117,115 @@ def test_vault_sent_tokens_header_rename_rejects_non_api_key_credential():
         mcp_credentials.vault_sent_tokens(
             org, sent, stored, sent=sent, shown=shown, actor=user
         )
+
+
+@pytest.mark.django_db
+def test_vault_sent_tokens_keeps_legacy_api_key_when_header_unchanged():
+    suffix = uuid.uuid4().hex[:8]
+    org = Organization.objects.create(name=f"MCP Legacy Org {suffix}")
+    user = User.objects.create_user(
+        email=f"legacy-{suffix}@example.com", password="pw", organization=org
+    )
+    url = "https://mcp.example.test/sse"
+    stored = {
+        "servers": {
+            "srv-legacy": {
+                "url": url,
+                "auth": {
+                    "type": "api_key",
+                    "header": "X-Tool-Key",
+                    "key": "synthetic-api-key-value-0002",
+                },
+            }
+        }
+    }
+    sent = {
+        "servers": {
+            "srv-legacy": {
+                "url": url,
+                "auth": {
+                    "type": "api_key",
+                    "header": "X-Tool-Key",
+                    "key": MCP_CREDENTIAL_PLACEHOLDER,
+                },
+            }
+        }
+    }
+    value = {
+        "servers": {
+            "srv-legacy": {
+                "url": url,
+                "auth": {
+                    "type": "api_key",
+                    "header": "X-Tool-Key",
+                    "key": "synthetic-api-key-value-0002",
+                },
+            }
+        }
+    }
+
+    result = mcp_credentials.vault_sent_tokens(
+        org, value, stored, sent=sent, shown=sent, actor=user
+    )
+
+    assert result["servers"]["srv-legacy"] == stored["servers"]["srv-legacy"]
+    assert mcp_credentials.active_shared(org.pk, "srv-legacy") is None
+
+
+@pytest.mark.django_db
+def test_vault_sent_tokens_migrates_legacy_api_key_on_header_rename():
+    suffix = uuid.uuid4().hex[:8]
+    org = Organization.objects.create(name=f"MCP Legacy Rename Org {suffix}")
+    user = User.objects.create_user(
+        email=f"legacy-rename-{suffix}@example.com", password="pw", organization=org
+    )
+    url = "https://mcp.example.test/sse"
+    stored = {
+        "servers": {
+            "srv-legacy-rename": {
+                "url": url,
+                "auth": {
+                    "type": "api_key",
+                    "header": "X-Old-Key",
+                    "key": "synthetic-api-key-value-0002",
+                },
+            }
+        }
+    }
+    sent = {
+        "servers": {
+            "srv-legacy-rename": {
+                "url": url,
+                "auth": {
+                    "type": "api_key",
+                    "header": "X-New-Key",
+                    "key": MCP_CREDENTIAL_PLACEHOLDER,
+                },
+            }
+        }
+    }
+    value = {
+        "servers": {
+            "srv-legacy-rename": {
+                "url": url,
+                "auth": {
+                    "type": "api_key",
+                    "header": "X-New-Key",
+                    "key": "synthetic-api-key-value-0002",
+                },
+            }
+        }
+    }
+
+    result = mcp_credentials.vault_sent_tokens(
+        org, value, stored, sent=sent, shown=sent, actor=user
+    )
+
+    updated = mcp_credentials.active_shared(org.pk, "srv-legacy-rename")
+    assert updated is not None
+    assert updated.header_name == "X-New-Key"
+    assert decrypt_token(updated.encrypted_secret) == "synthetic-api-key-value-0002"
+    assert "auth" not in result["servers"]["srv-legacy-rename"]
+    assert result["servers"]["srv-legacy-rename"]["credential"]["credential_id"] == str(
+        updated.pk
+    )

@@ -1885,9 +1885,17 @@ def vault_sent_tokens(
         )
         new = _sent_secret(entry.get("auth"))
         header = _sent_header(entry.get("auth")) if new is None else None
-        if new is None and not header:
-            continue
         old = held.get(server_id) or {}
+        if new is None:
+            if not header:
+                continue
+            old_auth = old.get("auth")
+            if (
+                isinstance(old_auth, dict)
+                and old_auth.get("type") == Kind.API_KEY
+                and old_auth.get("header") == header
+            ):
+                continue
         credential, old_credential = entry.get("credential"), old.get("credential")
         mode = credential.get("mode") if isinstance(credential, dict) else None
         if new is _REMOVE and (
