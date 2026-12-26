@@ -212,6 +212,11 @@ class ManagedToolSettingsView(APIView):
             )
         except OrgConfigRejected as exc:
             raise ValidationError({"config": [str(exc)]}) from exc
+        except usage.GatewayPushError as exc:
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         return Response(
             usage.settings_for(org, workspace),
             status=status.HTTP_200_OK,
