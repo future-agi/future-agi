@@ -1320,6 +1320,15 @@ To decode a large body is work for the CPU. The gateway decodes only a few at on
 
 `server.max_waiting_bodies: 0`, or a negative value, turns this off. The room for bodies and their list entries stays: it belongs to `server.max_in_flight_body_bytes`. The environment variable `AGENTCC_MAX_WAITING_BODIES` overrides the config file.
 
+### Large answers take turns
+
+To decode, check and encode a large answer is work for the CPU too. The gateway works on as many large answers at once as it has CPUs. The others wait for their turn, in one line with the large request bodies.
+
+- The gateway refuses no answer because others wait, and an answer takes none of the places of `server.max_waiting_bodies`. That setting does not turn these turns off. The wait counts toward the time limit of the call, as the work on the answer does.
+- Bodies and answers of an organization count together, and organizations take turns. Within one organization, the oldest gets about three quarters of the work. The rest goes to a request body that has waited for half of its time, and then to the smallest.
+- The gateway gives the turn back while it waits for a guardrail, for the provider or for the caller that reads the answer.
+- Streamed answers do not wait.
+
 ### CAT-2 catalogue activation
 
 CAT-2 is **off by default**. To opt a gateway into the exact image-priced

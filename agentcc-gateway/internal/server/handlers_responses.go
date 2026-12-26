@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
@@ -533,7 +534,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			return err
 		}
 		if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
-			if rej := inspectedResponsesBodyRejection(body); rej != nil {
+			var rej *models.APIError
+			answerInTurn(callCtx, body, func() { rej = inspectedResponsesBodyRejection(body) })
+			if rej != nil {
 				return rej
 			}
 		}
@@ -544,24 +547,28 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		recordServedBy(callRC, targetRP)
 		h.pinPromptCacheProvider(callRC, callRC.Model, callRC.Provider)
 
-		// The response's usage prices it (the cost plugin).
-		model, usage := responsesUsage(body)
-		if model != "" {
-			callRC.ResolvedModel = model
-		}
-		callRC.Response = &models.ChatCompletionResponse{Model: callRC.ResolvedModel, Usage: usage}
-		callRC.GuardrailResponse = assistantText(responsesOutputText(body))
-		setNativeOutputProjection(callRC, "responses", body)
+		answerInTurn(callCtx, body, func() {
+			// The response's usage prices it (the cost plugin).
+			model, usage := responsesUsage(body)
+			if model != "" {
+				callRC.ResolvedModel = model
+			}
+			callRC.Response = &models.ChatCompletionResponse{Model: callRC.ResolvedModel, Usage: usage}
+			callRC.GuardrailResponse = assistantText(responsesOutputText(body))
+			setNativeOutputProjection(callRC, "responses", body)
+		})
 		// An output check reads the answer the client gets, not only its
 		// usage; one it cannot read is refused when a check would block.
 		if callRC.Flags.AnswerReaders != 0 {
-			if answer, err := openai.ResponsesAnswer(body); err == nil {
-				giveChecksTheAnswer(callRC, answer)
+			var answer *models.ChatCompletionResponse
+			answerInTurn(callCtx, body, func() { answer, err = openai.ResponsesAnswer(body) })
+			if err == nil {
+				giveChecksTheAnswer(callCtx, callRC, answer)
 			} else {
 				markAnswerUnreadable(callRC)
 			}
 		} else {
-			completeOutputInspection(callRC)
+			inspectOutput(callCtx, callRC)
 		}
 		if refusal := validateNativeResponse(callCtx, req, callRC.Routing.ComputerUse, body); refusal != nil {
 			return refusal
@@ -653,7 +660,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			var bgCheck struct {
 				Background *bool `json:"background"`
 			}
-			if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
+			var err error
+			answerInTurn(ctx, respBody, func() { err = json.Unmarshal(respBody, &bgCheck) })
+			if err == nil && bgCheck.Background != nil && !*bgCheck.Background {
 				backgroundFallback = true
 			}
 			continuation.payer = backgroundPayer(rc)
@@ -661,10 +670,12 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// A failed response's error is the upstream's text, and a 200 body
 		// that is not a response is the upstream's error: it is stored and
 		// served with its URL credentials removed.
-		respBody = h.echoKeptResponse(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), continuation)
+		answerInTurn(ctx, respBody, func() {
+			respBody = h.echoKeptResponse(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), continuation)
+		})
 		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false) == nil
 		if !stored {
-			respBody = setResponseStore(respBody, false)
+			answerInTurn(ctx, respBody, func() { respBody = setResponseStore(respBody, false) })
 		}
 		return nil
 	}
@@ -684,7 +695,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		h.setAgentccHeaders(w, rc)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(rc.Response)
+		writeAnswer(ctx, w, rc.Response)
 		return
 	}
 
@@ -696,7 +707,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	if !committed {
 		// The commit runs only for a response no plugin recorded an error
 		// on; one served without it is still redacted, and not stored.
-		respBody = setResponseStore(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), false)
+		answerInTurn(ctx, respBody, func() {
+			respBody = setResponseStore(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), false)
+		})
 	}
 	if !stored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
@@ -876,7 +889,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		h.setAgentccHeaders(w, rc)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(rc.Response)
+		writeAnswer(ctx, w, rc.Response)
 		return
 	}
 
@@ -1240,7 +1253,7 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 			ID     string `json:"id"`
 			Status string `json:"status"`
 		}
-		if json.Unmarshal(body, &updated) != nil || updated.ID != responseID {
+		if answer.Unmarshal(r.Context(), body, &updated) != nil || updated.ID != responseID {
 			models.WriteError(w, models.ErrUpstreamProvider(http.StatusBadGateway, "Invalid background response from provider"))
 			return
 		}
@@ -1282,7 +1295,9 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 	// redacted (or refreshed from the origin) never returns a credential.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(redactResponsesBody(stored.Body))
+	body := stored.Body
+	answerInTurn(r.Context(), body, func() { body = redactResponsesBody(body) })
+	w.Write(body)
 }
 
 // checkRefreshedAnswer runs the output checks on body, a background
@@ -1312,9 +1327,12 @@ func (h *Handlers) checkRefreshedAnswer(r *http.Request, orgID string, body []by
 	if apiErr := h.engine.RunRequestPlugins(r.Context(), rc, "auth"); apiErr != nil {
 		return apiErr
 	}
-	if answer, err := openai.ResponsesAnswer(body); err == nil {
+	var answer *models.ChatCompletionResponse
+	var err error
+	answerInTurn(r.Context(), body, func() { answer, err = openai.ResponsesAnswer(body) })
+	if err == nil {
 		rc.Response = answer
-		completeOutputInspection(rc)
+		inspectOutput(r.Context(), rc)
 	} else {
 		rc.Response = &models.ChatCompletionResponse{}
 		markAnswerUnreadable(rc)

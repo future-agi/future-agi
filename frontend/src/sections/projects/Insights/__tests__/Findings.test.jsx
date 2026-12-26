@@ -169,4 +169,36 @@ describe("Findings outside the hub", () => {
       screen.getByText(/3 findings checked against the report's statistics/),
     ).toBeInTheDocument();
   });
+
+  it.each([true, false])(
+    "says findings could not be verified when empty after v2 rejection (inHub=%s)",
+    (inHub) => {
+      renderFindings({
+        inHub,
+        engine: V2,
+        data: {
+          findings: [],
+          verification: { status: "failed" },
+          unverified: [{ headline: "Held back" }],
+        },
+      });
+      expect(
+        screen.getByText(
+          /findings could not be verified and were held back\. The categories below are complete\./i,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/found nothing it could state/i)).toBeNull();
+    },
+  );
+
+  it("keeps the empty-run message when an empty summary passed verification", () => {
+    renderFindings({
+      inHub: true,
+      engine: V2,
+      data: { findings: [], verification: { status: "verified" } },
+    });
+    expect(
+      screen.getByText(/The summary found nothing it could state with numbers/),
+    ).toBeInTheDocument();
+  });
 });

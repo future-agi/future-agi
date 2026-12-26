@@ -1,4 +1,10 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -34,6 +40,8 @@ import {
 } from "./hooks/useGatewayConfig";
 import {
   formatProviderTestError,
+  formatTestTime,
+  isProviderTestLimit,
   summarizeProviderRowTestResult,
   useTestProviderCredential,
 } from "./hooks/useTestProviderCredential";
@@ -173,6 +181,7 @@ function StatusCell({ data, context }) {
           component="span"
           data-testid={`test-result-${data.name}`}
           title={testResult.detail}
+          sx={{ display: "flex", maxWidth: "100%" }}
         >
           <GatewayStatusChip
             tone={testResult.ok ? "healthy" : "error"}
@@ -250,6 +259,7 @@ function ActionsCell({ data, context }) {
 
   return (
     <Box
+      data-row-controls=""
       sx={{ display: "flex", alignItems: "center", height: "100%", gap: 0.5 }}
     >
       {canWrite ? (
@@ -374,15 +384,17 @@ export default function ProviderList({
       } catch (err) {
         const ms = Math.max(1, Math.round(performance.now() - started));
         const detail = formatProviderTestError(err);
-        setTestResults((prev) => ({
-          ...prev,
-          [row.name]: {
-            ok: false,
-            ms,
-            label: `Check failed · ${ms}ms`,
-            detail,
-          },
-        }));
+        // Over the limit nothing was tested, so the row keeps what it says.
+        if (!isProviderTestLimit(err))
+          setTestResults((prev) => ({
+            ...prev,
+            [row.name]: {
+              ok: false,
+              ms,
+              label: `Check failed · ${formatTestTime(ms)}`,
+              detail,
+            },
+          }));
         enqueueSnackbar(`${row.displayName}: ${detail}`, {
           variant: "warning",
         });
@@ -510,6 +522,16 @@ export default function ProviderList({
     ],
   );
 
+  // The table keeps its drawn cells when only its context changes, so a running
+  // test and its result are drawn here.
+  const gridApi = useRef(null);
+  useEffect(() => {
+    gridApi.current?.refreshCells?.({
+      columns: ["status", "actions"],
+      force: true,
+    });
+  }, [gridContext]);
+
   const confirmRemove = () => {
     const target = removeTarget;
     const close = () => {
@@ -583,7 +605,13 @@ export default function ProviderList({
                 if (fromControl(event)) return;
                 setOpenId(event.data.id);
               }}
+              // More of the page follows below, so the list grows with its rows.
+              height="auto"
+              domLayout="autoHeight"
               rowHeight={ROW_HEIGHT.twoLine}
+              onGridReady={(event) => {
+                gridApi.current = event.api;
+              }}
               onGridSizeChanged={measureOverflow}
               onFirstDataRendered={measureOverflow}
               scrollCue

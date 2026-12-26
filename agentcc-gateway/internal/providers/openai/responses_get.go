@@ -37,7 +37,7 @@ func (p *Provider) GetResponse(ctx context.Context, responseID string) ([]byte, 
 	defer resp.Body.Close()
 
 	const maxBodyBytes = 10 * 1024 * 1024
-	body, err := answer.Read(resp.Body, maxBodyBytes+1)
+	body, err := answer.Read(ctx, resp.Body, maxBodyBytes+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading response retrieval body")
 	}

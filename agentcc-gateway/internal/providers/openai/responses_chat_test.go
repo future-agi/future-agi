@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
@@ -302,6 +303,19 @@ const completedResponse = `{"id":"resp_1","object":"response","created_at":17615
  {"id":"fc_1","type":"function_call","status":"completed","call_id":"call_2","name":"get_weather","arguments":"{\"city\":\"Paris\"}"}
 ],
 "usage":{"input_tokens":120,"input_tokens_details":{"cached_tokens":64},"output_tokens":40,"output_tokens_details":{"reasoning_tokens":16},"total_tokens":160}}`
+
+// A large answer takes a turn to be counted, and one to be decoded.
+func TestALargeAnswerOverResponsesIsDecodedInTurn(t *testing.T) {
+	ts := fakeOpenAI(t, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, strings.Replace(completedResponse, "Let me check.", strings.Repeat("long ", 20_000), 1))
+	})
+	defer ts.Close()
+	turns := 0
+	ctx := answer.WithTurns(t.Context(), func(int) func() { turns++; return func() {} })
+	if _, err := newTestProvider(t, ts.URL).ChatCompletionViaResponses(ctx, toolTurnRequest("gpt-5.6-terra")); err != nil || turns != 2 {
+		t.Errorf("%d turns, %v, want 2", turns, err)
+	}
+}
 
 func TestChatCompletionViaResponses(t *testing.T) {
 	var sent map[string]any

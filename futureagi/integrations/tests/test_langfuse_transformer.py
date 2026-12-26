@@ -662,3 +662,83 @@ class TestGuessProvider:
     )
     def test_guess_provider(self, model, expected):
         assert _guess_provider(model) == expected
+
+
+@pytest.mark.unit
+class TestObservationCostExtraction:
+    def test_cost_details_without_total_sums_numeric_components(self, transformer):
+        trace = {
+            "observations": [
+                {
+                    "id": "gen-a",
+                    "type": "GENERATION",
+                    "model": "gpt-4o",
+                    "usageDetails": {"input": 1000, "output": 500},
+                    "costDetails": {"input": 0.0025, "output": 0.005},
+                }
+            ]
+        }
+        obs_list = transformer.transform_observations(trace, TRACE_ID, PROJECT_ID)
+        assert obs_list[0]["cost"] == pytest.approx(0.0075)
+        assert "fi.cost.kind" not in obs_list[0]["eval_attributes"]
+
+    def test_legacy_usage_total_cost_is_used(self, transformer):
+        trace = {
+            "observations": [
+                {
+                    "id": "gen-b",
+                    "type": "GENERATION",
+                    "model": "gpt-4o",
+                    "usage": {
+                        "input": 1000,
+                        "output": 500,
+                        "inputCost": 0.0025,
+                        "outputCost": 0.005,
+                        "totalCost": 0.0075,
+                    },
+                    "usageDetails": {
+                        "input": 1000,
+                        "output": 500,
+                        "inputCost": 0.0025,
+                        "outputCost": 0.005,
+                        "totalCost": 0.0075,
+                    },
+                }
+            ]
+        }
+        obs_list = transformer.transform_observations(trace, TRACE_ID, PROJECT_ID)
+        assert obs_list[0]["cost"] == pytest.approx(0.0075)
+
+    def test_legacy_usage_input_and_output_cost_summed_without_total(self, transformer):
+        trace = {
+            "observations": [
+                {
+                    "id": "gen-b2",
+                    "type": "GENERATION",
+                    "model": "gpt-4o",
+                    "usageDetails": {
+                        "input": 1000,
+                        "output": 500,
+                        "inputCost": 0.0025,
+                        "outputCost": 0.005,
+                    },
+                }
+            ]
+        }
+        obs_list = transformer.transform_observations(trace, TRACE_ID, PROJECT_ID)
+        assert obs_list[0]["cost"] == pytest.approx(0.0075)
+
+    def test_tokens_only_generation_prices_from_tokens(self, transformer):
+        trace = {
+            "observations": [
+                {
+                    "id": "gen-c",
+                    "type": "GENERATION",
+                    "model": "gpt-4o",
+                    "usageDetails": {"input": 1000, "output": 500},
+                }
+            ]
+        }
+        obs_list = transformer.transform_observations(trace, TRACE_ID, PROJECT_ID)
+        assert obs_list[0]["cost"] > 0
+        assert obs_list[0]["eval_attributes"]["fi.cost.kind"] == "estimated"

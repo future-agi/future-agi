@@ -44,7 +44,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		// Short-circuited (e.g., cache hit) - return as JSON even if stream was requested.
-		h.writeChatResponse(w, rc, false, nil)
+		h.writeChatResponse(ctx, w, rc, false, nil)
 		return
 	}
 

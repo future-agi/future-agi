@@ -303,7 +303,7 @@ func (p *Provider) createResponse(ctx context.Context, place *place, body []byte
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	return p.readResponse(resp)
+	return p.readResponse(ctx, resp)
 }
 
 func (p *Provider) streamResponse(ctx context.Context, place *place, body []byte) (io.ReadCloser, int, error) {
