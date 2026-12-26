@@ -478,6 +478,18 @@ def _is_json_container(text: str) -> bool:
     return isinstance(parsed, (dict, list))
 
 
+def _json_text(value) -> str:
+    """``value`` as JSON a person can read: text in any language stays as it
+    was written, not as ``\\uXXXX`` codes. Half of a surrogate pair is no
+    character and can't be stored, so text that holds one keeps its codes."""
+    text = json.dumps(value, default=str, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(value, default=str)
+    return text
+
+
 def _serialize_cell_value(value, *, data_type=None, field_name=None):
     """Serialize a value for storage in a Cell's TextField."""
     from tracer.services.dataset_bulk import unwrap_single_key_text_envelope
@@ -487,16 +499,16 @@ def _serialize_cell_value(value, *, data_type=None, field_name=None):
     if data_type == "json":
         if value == "":
             return None
-        if isinstance(value, (dict, list, bool, int, float)):
-            return json.dumps(value, default=str)
-        if isinstance(value, str):
-            if field_name not in ("input", "output") and _is_json_container(value):
-                return value
-            return json.dumps(value)
-        return json.dumps(value, default=str)
+        if (
+            isinstance(value, str)
+            and field_name not in ("input", "output")
+            and _is_json_container(value)
+        ):
+            return value
+        return _json_text(value)
     value = unwrap_single_key_text_envelope(value)
     if isinstance(value, (dict, list)):
-        return json.dumps(value, default=str)
+        return _json_text(value)
     return str(value)
 
 
