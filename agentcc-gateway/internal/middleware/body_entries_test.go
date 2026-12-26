@@ -316,6 +316,31 @@ func TestAnEntryCountsForWhatItsCheckNeeds(t *testing.T) {
 		{"/v1/messages/count_tokens", `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, NoChecks, 388},
 		{"/v1/responses", `{"input":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, ReadingChecks, 451},
 		{assistantsAPI, `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, ReadingChecks, 415},
+		// Entries with almost no text, measured on the whole gateway.
+		{"/v1/chat/completions", `{"messages":[`, `[]`, `]}`, NoChecks, 582},
+		{"/v1/chat/completions", `{"messages":[`, `{}`, `]}`, NoChecks, 417},
+		{"/v1/chat/completions", `{"messages":[`, `[]`, `]}`, ReadingChecks, 629},
+		{"/v1/chat/completions", `{"messages":[{"content":[`, `[]`, `]}]}`, NoChecks, 202},
+		{"/v1/chat/completions", `{"messages":[{"content":[`, `{"a":1}`, `]}]}`, NoChecks, 293},
+		{"/v1/chat/completions", `{"messages":[{"content":[`, `""`, `]}]}`, ReadingChecks, 195},
+		{"/v1/chat/completions", `{"messages":[{"tool_calls":[`, `{}`, `]}]}`, ReadingChecks, 344},
+		{"/v1/completions", `{"prompt":[`, `""`, `]}`, NoChecks, 763},
+		{"/v1/embeddings", `{"input":[`, `""`, `]}`, ReadingChecks, 1095},
+		{"/v1/count_tokens", `{"messages":[`, `null`, `]}`, NoChecks, 836},
+		{"/v1/count_tokens", `{"messages":[{"content":[`, `{"a":1}`, `]}]}`, NoChecks, 243},
+		{"/v1/count_tokens", `{"messages":[{"content":[`, `""`, `]}]}`, NoChecks, 145},
+		{GenAIRoot, `{"contents":[`, `{"a":1}`, `]}`, ReadingChecks, 741},
+		{GenAIRoot, `{"contents":[{"parts":[`, `{"a":1}`, `]}]}`, NoChecks, 640},
+		{GenAIRoot, `{"tools":[`, `{"a":1}`, `]}`, NoChecks, 1086},
+		{GenAIRoot, `{"tools":[{"functionDeclarations":[`, `{"a":1}`, `]}]}`, ReadingChecks, 880},
+		// A list that has no weight of its own.
+		{GenAIRoot, `{"safetySettings":[`, `1`, `]}`, NoChecks, 82},
+		{GenAIRoot, `{"safetySettings":[`, `{}`, `]}`, NoChecks, 101},
+		{"/v1/messages", `{"system":[`, `1`, `]}`, NoChecks, 74},
+		{"/v1/messages", `{"system":[`, `""`, `]}`, NoChecks, 101},
+		{"/v1/messages", `{"mcp_servers":[`, `{}`, `]}`, NoChecks, 97},
+		{"/v1/responses", `{"tools":[`, `1`, `]}`, NoChecks, 75},
+		{"/v1/responses", `{"tools":[`, `[]`, `]}`, NoChecks, 95},
 		// null is an empty text there.
 		{"/v1/rerank", `{"documents":[`, `null`, `]}`, ReadingChecks, 409},
 		{"/v1/search", `{"query":[`, `null`, `]}`, ReadingChecks, 409},
@@ -471,7 +496,7 @@ func TestEntriesWaitForRoom(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			send, budget := entriesHandler(t, entriesLimit)
 			request := func() *http.Request {
-				r := entriesRequest(entriesBody(60_000))
+				r := entriesRequest(entriesBody(28_000))
 				if chunked {
 					r.ContentLength = -1
 				}
@@ -509,7 +534,7 @@ func TestBodiesThatWaitForEntriesDoNotBlockEachOther(t *testing.T) {
 	running := send(entriesRequest(`{"messages":[{"content":"` + strings.Repeat("a", entriesLimit*8/10) + `"}]}`))
 	var calls []*entriesCall
 	for i := range 2 {
-		calls = append(calls, send(entriesRequest(entriesBody(90_000)))) // 118 % of the limit
+		calls = append(calls, send(entriesRequest(entriesBody(42_000)))) // 118 % of the limit
 		close(calls[i].end)
 		untilWaiting(t, budget(), i+1)
 	}
@@ -562,7 +587,7 @@ func TestTooManyEntries(t *testing.T) {
 
 // The same body needs more room when the checks of its caller read or rewrite it.
 func TestChecksOfTheCallerNeedRoom(t *testing.T) {
-	body := entriesBody(60_000)
+	body := entriesBody(43_000)
 	for checks, want := range map[CallerChecks]bool{NoChecks: true, RewritingChecks: false} {
 		h := MaxInFlightBodyBytes(entriesLimit, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if got := RoomForEntries(w, r, r.URL.Path, func() CallerChecks { return checks }, []byte(body)); got != want {
@@ -576,14 +601,14 @@ func TestChecksOfTheCallerNeedRoom(t *testing.T) {
 // A body that was read before the limit gets the answer at once.
 func TestEntriesOfAReadBodyDoNotWait(t *testing.T) {
 	send, budget := entriesHandler(t, entriesLimit)
-	running := send(entriesRequest(entriesBody(60_000)))
+	running := send(entriesRequest(entriesBody(28_000)))
 	defer close(running.end)
 	for end := time.Now().Add(10 * time.Second); heldBy(budget()) < entriesLimit/4; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the first body got no room")
 		}
 	}
-	r := entriesRequest(entriesBody(60_000))
+	r := entriesRequest(entriesBody(28_000))
 	send(r.WithContext(WithBodyAlreadyRead(r.Context()))).wants(t, http.StatusServiceUnavailable)
 }
 

@@ -101,6 +101,7 @@ func normalLargeBodies(t *testing.T) map[string]struct{ route, body string } {
 	return map[string]struct{ route, body string }{
 		"128 tools with large schemas":      {"/v1/chat/completions", chat("tools", tools)},
 		"a deep response schema":            {"/v1/chat/completions", chat("response_format", map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "n", "schema": schema(5, 5)}})},
+		"a chat with 10000 short messages":  {"/v1/chat/completions", `{"messages":[` + strings.TrimSuffix(strings.Repeat(`{"role":"user","content":"`+strings.Repeat("word ", 40)+`"},`, 10000), ",") + `]}`},
 		"128 tools with 100 fields each":    {"/v1/chat/completions", chat("tools", wide)},
 		"an object schema with 1000 fields": {"/v1/chat/completions", chat("response_format", schema(1, manyKeys))},
 		"metadata with 500 keys":            {"/v1/chat/completions", chat("metadata", numbers(500))},

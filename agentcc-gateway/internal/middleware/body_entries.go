@@ -44,26 +44,26 @@ const (
 	// but its own fields is known of it.
 	objectMemory = 240
 	// numberMemory is what a number in a list costs there.
-	numberMemory = 40
+	numberMemory = 82
 	// leastMemory is what an object or a text in any list costs.
-	leastMemory = 60
+	leastMemory = 101
 )
 
 func always(n int64) [3]int64 { return [3]int64{n, n, n} }
 
 var (
-	chatContent = entryList{name: "content", object: [3]int64{120, 120, 390}, str: [3]int64{110, 120, 470}}
+	chatContent = entryList{name: "content", object: [3]int64{250, 250, 390}, str: [3]int64{195, 195, 470}}
 	stopTexts   = entryList{name: "stop", object: always(340), str: always(340)}
 	chatLists   = []entryList{
-		{name: "messages", object: [3]int64{275, 440, 540}},
-		{name: "tools", object: [3]int64{290, 290, 435}},
-		{name: "tool_calls", object: always(290)},
+		{name: "messages", object: [3]int64{585, 630, 630}},
+		{name: "tools", object: [3]int64{345, 345, 435}},
+		{name: "tool_calls", object: always(345)},
 		chatContent,
 		stopTexts,
 	}
 
 	// embedded are texts that become a chat request each for the checks.
-	embedded = [3]int64{500, 705, 1575}
+	embedded = [3]int64{500, 1095, 1575}
 	// readTexts are the same on a route whose body a limit of tokens per minute reads.
 	readTexts = [3]int64{720, 720, 1575}
 	// partTexts are the texts in a content part of a type that the gateway does not know.
@@ -91,23 +91,23 @@ var (
 			{name: "input", object: always(320), str: embedded, number: always(320)},
 		},
 		"/v1/completions": {
-			{name: "prompt", object: always(510), str: [3]int64{510, 510, 1575}, number: always(320)},
+			{name: "prompt", object: always(510), str: [3]int64{765, 765, 1575}, number: always(320)},
 			stopTexts,
 		},
 		GenAIRoot: {
-			{name: "parts", object: [3]int64{480, 480, 810}, decoded: true},
-			{name: "contents", object: [3]int64{450, 450, 1000}, decoded: true},
-			{name: "tools", object: [3]int64{700, 700, 900}, decoded: true},
-			{name: "functionDeclarations", object: [3]int64{620, 620, 900}, decoded: true},
-			{name: "function_declarations", object: [3]int64{620, 620, 900}, decoded: true},
+			{name: "parts", object: [3]int64{595, 595, 810}, decoded: true},
+			{name: "contents", object: [3]int64{695, 695, 1000}, decoded: true},
+			{name: "tools", object: always(1040), decoded: true},
+			{name: "functionDeclarations", object: [3]int64{835, 835, 900}, decoded: true},
+			{name: "function_declarations", object: [3]int64{835, 835, 900}, decoded: true},
 			{name: "stopSequences", object: always(340), str: always(340)},
 			{name: "stop_sequences", object: always(340), str: always(340)},
 		},
 		// It counts the tokens itself, and no check reads it.
 		"/v1/count_tokens": {
-			{name: "messages", object: always(600)},
+			{name: "messages", object: always(840)},
 			{name: "tool_calls", object: always(130)},
-			{name: "content", object: always(100), str: always(90)},
+			{name: "content", object: always(195), str: always(145)},
 		},
 		"/v1/messages/count_tokens": {
 			{name: "messages", object: [3]int64{690, 690, 1260}},
