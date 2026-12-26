@@ -755,9 +755,9 @@ def _annotate_managed_provider_readiness(
     without mutating cached catalog entries."""
     if not managed_catalog.is_managed_vendor_provider(provider):
         result = dict(provider)
-        cred = _effective_provider_credential_card(provider)
-        if cred is not None:
-            result["credential"] = cred
+        card = _effective_provider_credential_card(provider)
+        if card is not None:
+            result["credential"] = card
         return result
 
     problem = managed_catalog.managed_provider_readiness_problem(
