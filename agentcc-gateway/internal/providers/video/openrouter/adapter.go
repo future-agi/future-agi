@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	video "github.com/futureagi/agentcc-gateway/internal/providers/video"
 	"github.com/futureagi/agentcc-gateway/internal/video/capability"
@@ -216,7 +217,7 @@ func (a *Adapter) Fetch(ctx context.Context, ref video.ProviderRef, idx int) (io
 		return nil, video.FetchMeta{}, classified
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+		body, _ := answer.Read(resp.Body, maxResponseBytes)
 		resp.Body.Close()
 		cancel()
 		return nil, video.FetchMeta{}, upstreamError(resp, body, false)

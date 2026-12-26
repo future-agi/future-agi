@@ -116,7 +116,7 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 			p.retireLocked(old, false)
 			start[e] = nil
 		case old.spec().fp == sp.fp:
-			old.sp.Store(&sp)
+			old.takeSpec(sp)
 			old.dropPendingUnless(sp.fp)
 			next[id] = old
 		case !old.connected():

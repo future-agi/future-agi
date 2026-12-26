@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -191,6 +192,9 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 		data, ok := strings.CutPrefix(scanner.Text(), "data: ")
 		if !ok {
 			continue
+		}
+		if err := answer.Check(data); err != nil {
+			return common.ReadError(err, 0, "responses stream read")
 		}
 		var ev responsesStreamEvent
 		if err := json.Unmarshal([]byte(data), &ev); err != nil {

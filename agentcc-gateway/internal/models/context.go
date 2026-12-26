@@ -181,6 +181,9 @@ type RequestContext struct {
 	// UnbuiltPrimary is the provider the request was routed to, when the
 	// gateway could not set it up and a model fallback took its place.
 	UnbuiltPrimary *UnbuiltProvider
+	// UnbuiltHops are the providers of the fallback models that it could not set
+	// up either, since the last attempt on record.
+	UnbuiltHops []*UnbuiltProvider
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
@@ -370,6 +373,7 @@ type RequestContext struct {
 	// v2 request state. Each is written by the lane
 	// that owns its domain, deep-copied by Snapshot and cleared by Release.
 	Agent    AgentContext    // the caller's agent identity
+	NamedRun NamedRun        // the caller's run where Agent is left empty
 	Routing  RoutingOptions  // the caller's routing fields
 	Billing  BillingState    // how the request is billed
 	Evidence RoutingEvidence // what routing decided
@@ -663,6 +667,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
 	clear(rc.removedSecretFingerprints)
@@ -718,6 +723,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
 	rc.ProviderUsage = nil
@@ -729,7 +735,7 @@ func (rc *RequestContext) Release() {
 	rc.CallerExtras = nil
 	rc.CallerExtrasDropped = 0
 	rc.CredentialSource = ""
-	rc.Agent = AgentContext{}
+	rc.Agent, rc.NamedRun = AgentContext{}, NamedRun{}
 	rc.SettledTags = nil
 	rc.Routing = RoutingOptions{}
 	rc.Billing = BillingState{}
@@ -814,7 +820,7 @@ func (rc *RequestContext) Snapshot() *TraceSnapshot {
 // fields its own way (the request log).
 func (rc *RequestContext) SnapshotV2() RequestV2 {
 	return RequestV2{
-		Agent:              rc.Agent.Clone(),
+		Agent:              rc.loggedAgent(),
 		Routing:            rc.Routing.Clone(),
 		Billing:            rc.Billing.Clone(),
 		Evidence:           rc.Evidence,
@@ -921,7 +927,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	// The v2 state the handler resolved before admitting the job: the job's
 	// pipeline bills, routes and stores content by it exactly as the request
 	// would have. Attempts, finalizers and response headers are the job's own.
-	cp.Agent = rc.Agent.Clone()
+	cp.Agent, cp.NamedRun = rc.Agent.Clone(), rc.NamedRun
 	cp.SettledTags = slices.Clone(rc.SettledTags)
 	cp.Routing = rc.Routing.Clone()
 	cp.Billing = rc.Billing.Clone()

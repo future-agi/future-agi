@@ -11605,7 +11605,7 @@
                     {
                         "name": "cache_savings",
                         "in": "query",
-                        "description": "Add what the answers served from the cache had cost.",
+                        "description": "Answer only what the answers served from the cache had cost, without the other figures.",
                         "required": false,
                         "type": "boolean"
                     }
