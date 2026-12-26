@@ -23,6 +23,7 @@ type audioSecondsCapturePlugin struct {
 	audioSeconds string
 	costUSD      string
 	characters   string
+	cost         string
 	billing      string // set before the call, when it is not empty
 }
 
@@ -42,6 +43,7 @@ func (p *audioSecondsCapturePlugin) ProcessResponse(_ context.Context, rc *model
 	p.audioSeconds = rc.Metadata["audio_seconds"]
 	p.costUSD = rc.Metadata["cost_usd"]
 	p.characters = rc.Metadata["input_characters"]
+	p.cost = rc.Metadata["cost"]
 	return pipeline.PluginResult{}
 }
 

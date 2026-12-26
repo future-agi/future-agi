@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/topic"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/validation"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
@@ -114,6 +117,7 @@ func mediaServerAtOpenAI(t *testing.T, vendor *mediaVendor) (*Server, *audioSeco
 	t.Cleanup(upstream.Close)
 	return newOpenAIAudioTestServer(t, vendor.ServeHTTP, func(entry *config.ProviderConfig) {
 		entry.BaseURL, entry.SkipTLS = "https://api.openai.com", true
+		entry.Models = append(entry.Models, "gpt-image-2")
 		entry.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return new(net.Dialer).DialContext(ctx, network, upstream.Listener.Addr().String())
 		}
@@ -564,6 +568,22 @@ func TestSpeechRecordsTheInstructionsThatWereSent(t *testing.T) {
 	}
 	if got := (&models.SpeechRequest{Input: "hi"}).Characters(); got != 2 {
 		t.Errorf("without instructions: %d characters", got)
+	}
+}
+
+// A picture that is asked for without a size or a quality is recorded at the tokens in the
+// provider's answer, and the client gets them too.
+func TestAPictureHasACostWithoutASize(t *testing.T) {
+	vendor := &mediaVendor{answers: `{"created":7,"data":[{"b64_json":"cGlj"}],"usage":{"input_tokens":14,"output_tokens":1056,"total_tokens":1070,"output_tokens_details":{"image_tokens":1056,"text_tokens":0}}}`}
+	srv, seen := mediaServerAtOpenAI(t, vendor)
+	w := sendMedia(t, srv, "/v1/images/generations", map[string]any{"model": "gpt-image-2", "prompt": "a ferry"})
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"output_tokens_details":{"image_tokens":1056,"text_tokens":0}`) {
+		t.Fatalf("%d: %s", w.Code, w.Body)
+	}
+	db := testModelDBPtr().Load()
+	want, ok := db.ImageTokenCost("gpt-image-2", modeldb.ImageTokens{TextIn: 14, ImageOut: 1056})
+	if got, err := strconv.ParseFloat(seen.cost, 64); !ok || err != nil || math.Abs(got-want) > 1e-6 {
+		t.Errorf("recorded at %q, want %f", seen.cost, want)
 	}
 }
 

@@ -19,7 +19,7 @@ const (
 	// the request holds (images, characters, search units, a query).
 	WholeCall
 	// AfterTheCall: the call has a price, and only its answer tells the units
-	// (seconds, pages) or the price itself (a cost the provider states).
+	// (seconds, pages, tokens of a picture) or the price itself (a cost the provider states).
 	AfterTheCall
 )
 
@@ -160,6 +160,13 @@ func (p *Plugin) admissionUnits(rc *models.RequestContext, a *models.Attempt) (p
 		rc.OCRResponse = &models.OCRResponse{}
 	}
 	usd, _, ok, unit := p.priceEndpoint(rc, a)
+	if !ok && rc.EndpointType == "image" {
+		// The table has no price for this size and quality, but the model can have one for
+		// the tokens that the answer reports.
+		rc.ImageResponse = &models.ImageResponse{Usage: &models.ImageUsage{OutputTokens: 1}}
+		usd, _, ok, unit = p.priceEndpoint(rc, a)
+		unknown = true
+	}
 	switch {
 	case !unit || !ok:
 		return Admission{}, unit
