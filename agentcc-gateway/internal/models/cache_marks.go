@@ -69,6 +69,23 @@ func (r *ChatCompletionRequest) AsksHourWrite() bool {
 	return r.someMark(func(mark CacheMark, _ string) bool { return mark.TTL == "1h" })
 }
 
+// AtCost is req as its cost counts on route: without its marks when they ask for an hour
+// and route is sent none.
+func AtCost(route ChatRoute, req *ChatCompletionRequest) *ChatCompletionRequest {
+	if !req.AsksHourWrite() || TakesCacheMarks(route, req) && (route != RouteBedrock || bedrockTTL(req.Model, "1h") != "") {
+		return req
+	}
+	without := *req
+	without.Messages, without.Tools = slices.Clone(req.Messages), slices.Clone(req.Tools)
+	for i := range without.Messages {
+		without.Messages[i].CacheMarks = nil
+	}
+	for i := range without.Tools {
+		without.Tools[i].CacheMark = nil
+	}
+	return &without
+}
+
 // someMark reports whether some mark beside the messages is as is says. role is that
 // of its message, or "" for one on a tool.
 func (r *ChatCompletionRequest) someMark(is func(mark CacheMark, role string) bool) bool {

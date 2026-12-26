@@ -2,6 +2,8 @@ package modeldb
 
 import (
 	"math"
+	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -38,6 +40,30 @@ func TestClaudeRowsPriceBothCacheWriteLifetimes(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Every Claude that keeps a prompt for an hour, at Anthropic, Bedrock, Vertex AI and Azure,
+// has a price for that: twice the input, also above 200,000 tokens.
+func TestEveryClaudeThatKeepsAnHourHasItsPrice(t *testing.T) {
+	t.Parallel()
+	keeps := regexp.MustCompile(`claude-(opus|sonnet|haiku|fable|mythos)-(4-[5-9]|[5-9])|claude-(4-(opus|sonnet)|(opus|sonnet)-4)\b`)
+	fiveMinutesOnly := regexp.MustCompile(`anthropic\.claude-(opus|sonnet)-4(-1)?-2025`) // on Bedrock
+	checked := 0
+	for id, m := range BundledModels {
+		if !slices.Contains([]string{"anthropic", "bedrock", "azure", "vertex_ai-anthropic_models"}, m.Provider) || !keeps.MatchString(id) || fiveMinutesOnly.MatchString(id) || m.Pricing.InputPerToken == 0 {
+			continue
+		}
+		checked++
+		for _, tokens := range []int{10_000, 250_000} {
+			got := m.Pricing.Calculate(tokens, 0, CostOptions{WriteTokens: tokens, HourWriteTokens: tokens}) / m.Pricing.Calculate(tokens, 0, CostOptions{})
+			if math.Abs(got-2) > 1e-9 {
+				t.Errorf("%s (%s), %d tokens: a 1-hour write costs %.3f times the input, want 2", id, m.Provider, tokens, got)
+			}
+		}
+	}
+	if checked < 50 {
+		t.Errorf("only %d models looked at", checked)
 	}
 }
 

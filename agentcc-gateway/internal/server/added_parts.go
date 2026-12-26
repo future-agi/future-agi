@@ -130,7 +130,13 @@ func (h *Handlers) tellsFirstForm(ctx context.Context, rc *models.RequestContext
 		// the two answers differ, the whole request is held.
 		form := h.formsAt(ctx, rc, hop{providerID, false}, provider, &asked).first.Request
 		if other := h.formsAt(ctx, rc, hop{providerID, true}, provider, &asked).first.Request; !sameParts(form, other) {
-			return &asked
+			form = &asked
+		}
+		if p, ok := provider.(interface {
+			ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
+		}); ok && form.AsksHourWrite() {
+			route, _ := p.ChatRouteDrops(form)
+			form = models.AtCost(route, form)
 		}
 		return form
 	}

@@ -1887,8 +1887,15 @@ To send a request without a fallback, add the header
 - They go to Claude, over InvokeModel and Converse, and to Nova, which takes none on a
   tool, at the place where the client put them: in the system text, on a tool, a text, a
   picture, a tool call or a tool result. A mark on the whole request goes to its last
-  message. `"ttl": "1h"` is kept for Claude from 4.5 on; the others keep five minutes. The hold
-  of a managed price counts with the hour.
+  message. `"ttl": "1h"` is kept for Claude from 4.5 on; the others keep five minutes. A hold
+  counts the price of an hour where an hour is sent.
+- So do the marks that a client of chat completions writes into the parts of its messages
+  (`cache_control`), which were left out for Bedrock too. Its first calls can cost more as well.
+- A client that changes the beginning of its prompt with each call writes the cache each time
+  and never reads it, so every call costs more, as it does at Anthropic itself.
+- A write for an hour has its price for `apac.anthropic.claude-haiku-4-5-20251001-v1:0`,
+  `claude-4-opus-20250514` and `claude-4-sonnet-20250514` too, and above 200,000 tokens for
+  Claude Sonnet 4. It counted at the price of five minutes, or of a shorter prompt.
 - The same marks were left out of a request to Claude that is translated on its way,
   except those of the system text.
 - A model that refuses them gets the request once more as before.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
 	openaiprov "github.com/futureagi/agentcc-gateway/internal/providers/openai"
@@ -119,5 +121,38 @@ func TestCacheMarksReachBedrock(t *testing.T) {
 				t.Errorf("sent %s\nwant the second as the last", sent)
 			}
 		})
+	}
+}
+
+// An hour in the cache is dearer than five minutes, so a hold counts it where it is sent
+// and nowhere else.
+func TestAnHourThatIsNotSentIsNotHeld(t *testing.T) {
+	aws, err := bedrock.New("aws", config.ProviderConfig{BaseURL: "http://127.0.0.1:1", AWSRegion: "us-east-1", AWSAccessKeyID: "test-id", AWSSecretAccessKey: "test-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFormsFor(t)
+	f.registry.RegisterProvider("aws", aws, nil)
+	f.registry.RegisterProvider("own", mustOpenAI(t), nil)
+	f.handlers.tellsFirstForm(t.Context(), f.rc)
+	for _, tc := range []struct {
+		provider, model string
+		held            bool
+	}{
+		{"aws", "anthropic.claude-haiku-4-5-20251001-v1:0", true},
+		{"aws", "us.anthropic.claude-sonnet-4-20250514-v1:0", false},
+		{"aws", "us.amazon.nova-pro-v1:0", false},
+		{"own", "gpt-4o", false},
+	} {
+		hour := models.CacheMark{End: true, TTL: "1h"}
+		f.rc.Model, f.rc.Request = tc.model, &models.ChatCompletionRequest{Model: tc.model, TranslatedFrom: "anthropic",
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`), CacheMarks: []models.CacheMark{hour}}},
+			Tools:    []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f"}, CacheMark: &hour}}}
+		if got := f.rc.FirstForm(tc.provider, tc.model).AsksHourWrite(); got != tc.held {
+			t.Errorf("%s at %s: the hour is held = %t", tc.model, tc.provider, got)
+		}
+		if !f.rc.Request.AsksHourWrite() || f.rc.Request.Tools[0].CacheMark == nil {
+			t.Errorf("%s: the request itself has lost its marks", tc.model)
+		}
 	}
 }
