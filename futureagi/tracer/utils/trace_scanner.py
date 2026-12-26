@@ -12,6 +12,11 @@ from typing import List
 import structlog
 
 from agentic_eval.core.embeddings.serving_client import serving_available
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 
 # Activity-aware stub: used inside Temporal trace-scanner activities.
 from tfc.ee_stub import _ee_activity_stub as _ee_stub
@@ -202,6 +207,14 @@ def _emit_scanner_billing(
             return
 
         credits = BillingConfig.get().calculate_ai_credits(cost_usd)
+        # The traces belong to the id: a scan that is tried again leaves out what
+        # is already stored, so it can be a scan of other traces.
+        event_id = activity_event_id(
+            scheduled_activity(),
+            "trace_scanner",
+            project_id,
+            *sorted(str(result.trace_id) for result in results),
+        )
         emit(
             UsageEvent(
                 org_id=str(project.organization.id),
@@ -216,6 +229,7 @@ def _emit_scanner_billing(
                     "model": scanner.model_config.model_name,
                     **token_usage_properties(getattr(scanner, "token_usage", {})),
                 },
+                **usage_event_id_kwargs(event_id),
             )
         )
     except Exception:

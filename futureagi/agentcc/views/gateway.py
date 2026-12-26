@@ -152,6 +152,7 @@ from agentcc.serializers.provider_credential import (
     not_finite_error,
     nul_character_error,
     out_of_range_error,
+    passes_unknown_options,
     saved_credentials,
     sends_new_aws_key_id,
     stated_api_path_prefix,
@@ -162,6 +163,12 @@ from agentcc.services import mcp_admin
 from agentcc.services.alert_channels import (
     edit_alert_channel,
     send_stored_channel_test,
+)
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    approval_store,
+    refused_switch_on,
 )
 from agentcc.services.budget_validation import (
     budget_keys_validation_error,
@@ -1405,6 +1412,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "conn_pool_size": cred.conn_pool_size,
                     "has_api_key": has_api_key,
                 }
+                if passes_unknown_options(cred.extra_config):
+                    entry["pass_unknown_options"] = True
                 if is_admin_or_owner and has_api_key:
                     entry["key_hint"] = public_key_hint(cred)
                 providers_map[cred.provider_name] = entry
@@ -1645,6 +1654,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 if field in config_patch:
                     refuse_control_characters(field, config_patch[field])
                     refuse_ciphertext(field, config_patch[field])
+            if refused_switch_on(org, config_patch.get("mcp")):
+                return self._gm.custom_error_response(
+                    409, NO_STORE_MESSAGE, code=NO_STORE_CODE
+                )
 
             def _deep_merge(base, patch):
                 """Recursively merge patch into base. None values = delete."""
@@ -3707,6 +3720,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             },
         }
         caps = probe_gateway_runtime_capabilities()
+        # Approvals are part of MCP: a gateway with MCP off, down or too old to
+        # say has none, so it is not asked for their store.
+        if caps.get("mcp_enabled") is True:
+            store = approval_store()
+            if store is not None:
+                payload["features"]["approval_store"] = store
         profile = caps.get("deployment_profile")
         if profile:
             payload["deployment_profile"] = profile

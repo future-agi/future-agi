@@ -13,6 +13,7 @@ from django.db import OperationalError, connection
 import model_hub.utils.eval_cell_status as eval_cell_status
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
+from evaluations.tests.activity_usage_support import ids_by_run
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.develop_optimisation import OptimizationDataset
@@ -968,3 +969,39 @@ def test_failed_row_whose_terminal_write_fails_twice_still_fails_the_metric(
         (str(rerun.metric.id), 0, 2),
         (str(healthy.id), 2, 0),
     ]
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("how", ["selected rows", "the whole column"])
+def test_a_cell_keeps_its_usage_event_id_when_its_task_runs_again(rerun, how):
+    """The rows run in threads that do not see the activity."""
+    events = []
+
+    def evaluate(self, row, mappings):
+        evaluator = SimpleNamespace(cost={"total_cost": 0.01}, token_usage={})
+        self._emit_cell_usage(evaluator, None, row)
+        return result_for_row(self, row, mappings)
+
+    def work():
+        if how == "selected rows":
+            run_selected(rerun, rows=rerun.rows)
+            return
+        runner = EvaluationRunner(
+            user_eval_metric_id=rerun.metric.id,
+            is_only_eval=True,
+            source="dataset_evaluation",
+            source_id=rerun.metric.template.id,
+        )
+        runner.run_prompt()
+
+    with (
+        patch.object(EvaluationRunner, "_process_eval_result", evaluate),
+        patch("model_hub.views.eval_runner.get_mixpanel_properties", return_value={}),
+        patch("model_hub.views.eval_runner.track_mixpanel_event"),
+        patch("ee.usage.services.emitter.emit", events.append),
+    ):
+        ids = ids_by_run(work, events)
+    assert ids.first_try == ids.second_try
+    every = ids.first_try | ids.scheduled_once_more | ids.new_run
+    assert None not in every and len(every) == 3 * len(rerun.rows)
+    assert ids.outside == {None}

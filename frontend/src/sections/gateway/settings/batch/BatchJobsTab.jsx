@@ -604,6 +604,10 @@ const keptTimeIsOver = (error, batch) =>
 const readFailure = (error, batch) =>
   keptTimeIsOver(error, batch) ? "Expired" : "Read failed";
 
+// How many requests have ended: a gateway that says so tells it while the job
+// runs too, the summary comes with the end.
+const jobCounts = (batch) => batch?.summary ?? batch?.counts;
+
 const useJobStatus = (gatewayId, job) => {
   const { data, isLoading, error, dataUpdatedAt, errorUpdatedAt, refetch } =
     useBatchStatus(gatewayId, job.batch_id, {
@@ -614,8 +618,8 @@ const useJobStatus = (gatewayId, job) => {
   const batchStatus = error
     ? readFailure(error, data)
     : status?.status || (isLoading ? "Loading" : "Not reported");
-  const completed =
-    (status?.summary?.completed ?? 0) + (status?.summary?.failed ?? 0);
+  const counts = jobCounts(status);
+  const completed = (counts?.completed ?? 0) + (counts?.failed ?? 0);
   const total = status?.total ?? job.total;
   const progress = total > 0 ? (completed / total) * 100 : 0;
   return { batchStatus, checkedAt, total, progress, refetch };
@@ -855,6 +859,7 @@ const BatchDetailDialog = ({
   };
 
   const summary = batch?.summary;
+  const counts = jobCounts(batch);
   const results = Array.isArray(batch?.results) ? batch.results : [];
   const isTerminal = ["completed", "failed", "cancelled"].includes(
     batch?.status,
@@ -873,7 +878,7 @@ const BatchDetailDialog = ({
     readError ||
     batch?.status === "failed";
   const hasProgress =
-    batch?.total > 0 && summary?.completed != null && summary?.failed != null;
+    batch?.total > 0 && counts?.completed != null && counts?.failed != null;
   // The gateway gives no reason of its own when each request ended in an error.
   const allFailed = batch?.total > 0 && summary?.failed === batch.total;
 
@@ -987,17 +992,17 @@ const BatchDetailDialog = ({
                 {
                   key: "completed",
                   label: "Completed",
-                  value: summary?.completed ?? "Not reported",
+                  value: counts?.completed ?? "Not reported",
                 },
                 {
                   key: "failed",
                   label: "Failed",
-                  value: summary?.failed ?? "Not reported",
+                  value: counts?.failed ?? "Not reported",
                 },
                 {
                   key: "cancelled",
                   label: "Cancelled",
-                  value: summary?.cancelled ?? "Not reported",
+                  value: counts?.cancelled ?? "Not reported",
                 },
                 {
                   key: "cost",
@@ -1033,7 +1038,7 @@ const BatchDetailDialog = ({
                 variant={hasProgress ? "determinate" : "indeterminate"}
                 value={
                   hasProgress
-                    ? ((summary.completed + summary.failed) / batch.total) * 100
+                    ? ((counts.completed + counts.failed) / batch.total) * 100
                     : 0
                 }
               />
