@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,64 +64,70 @@ func TestCacheMarksReachBedrock(t *testing.T) {
 			`{"toolResult":{"toolUseId":"t2","content":[{"text":"two"}]}},` + point + `]`,
 			`{"image":{"format":"png","source":{"bytes":"iVBORw0KGgo="}}},` + point + `]`,
 		}, 6, ""},
-		{"a Claude that keeps five minutes only", "us.anthropic.claude-sonnet-4-20250514-v1:0", converseAnswer, aws, []string{
-			`{"toolSpec":{"name":"find","inputSchema":{"json":{"type":"object"}}}},` + point + `]`,
-			`{"text":"The rules."},` + point,
-		}, 6, "cache_control"},
+		{"a Claude that is not in Amazon's table", "us.anthropic.claude-sonnet-4-20250514-v1:0", converseAnswer, aws, []string{`"system":[{"text":"You help.The rules."}]`}, 0, "cache_control"},
+		{"a Nova that is not", "us.amazon.nova-premier-v1:0", converseAnswer, aws, []string{`"system":[{"text":"You help.The rules."}]`}, 0, "cache_control"},
 		{"Nova", "us.amazon.nova-pro-v1:0", converseAnswer, aws, []string{`{"text":"The rules."},` + point}, 5, "cache_control"},
 		{"another model on Bedrock", "us.meta.llama4-maverick-17b-instruct-v1:0", converseAnswer, aws, []string{`"system":[{"text":"You help.The rules."}]`}, 0, "cache_control"},
 		{"OpenAI", "gpt-4o", chatAnswer, openai, []string{`"content":"A long document. What is in it?"`}, 1, "cache_control"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var sent []string
-			refuses := false
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				raw, _ := io.ReadAll(r.Body)
-				sent = append(sent, string(raw))
-				w.Header().Set("Content-Type", "application/json")
-				if refuses && (strings.Contains(string(raw), "cachePoint") || strings.Contains(string(raw), "cache_control")) {
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = io.WriteString(w, `{"message":"this model has no prompt cache"}`)
+		for status, text := range map[int]string{http.StatusForbidden: noCacheHere, http.StatusBadRequest: "malformed input"} {
+			t.Run(fmt.Sprintf("%s, a refusal is a %d", tc.name, status), func(t *testing.T) {
+				var sent []string
+				refuses := false
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, _ := io.ReadAll(r.Body)
+					sent = append(sent, string(raw))
+					w.Header().Set("Content-Type", "application/json")
+					if refuses && (strings.Contains(string(raw), "cachePoint") || strings.Contains(string(raw), "cache_control")) {
+						w.WriteHeader(status)
+						_, _ = fmt.Fprintf(w, `{"message":%q}`, text)
+						return
+					}
+					_, _ = io.WriteString(w, tc.answer)
+				}))
+				t.Cleanup(upstream.Close)
+				p, err := tc.open(upstream.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv, _ := newCachedResponsesBridgeServer(t)
+				srv.registry.RegisterProvider(p.ID(), p, []string{tc.model})
+				body := strings.Replace(markedBody, "MODEL", tc.model, 1)
+				w := askBridge(srv, "/v1/messages", body)
+				if w.Code != http.StatusOK || len(sent) != 1 || w.Header().Get("x-agentcc-translation-drops") != tc.drops {
+					t.Fatalf("status %d after %d calls, named %q, want %q: %s", w.Code, len(sent), w.Header().Get("x-agentcc-translation-drops"), tc.drops, w.Body)
+				}
+				for _, want := range tc.sent {
+					if !strings.Contains(sent[0], want) {
+						t.Errorf("sent %s\nwant %s", sent[0], want)
+					}
+				}
+				if got := strings.Count(sent[0], "cachePoint") + strings.Count(sent[0], "cache_control"); got != tc.marks {
+					t.Errorf("%d marks, want %d: %s", got, tc.marks, sent[0])
+				}
+				if tc.marks < 2 {
 					return
 				}
-				_, _ = io.WriteString(w, tc.answer)
-			}))
-			t.Cleanup(upstream.Close)
-			p, err := tc.open(upstream.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
-			srv, _ := newCachedResponsesBridgeServer(t)
-			srv.registry.RegisterProvider(p.ID(), p, []string{tc.model})
-			body := strings.Replace(markedBody, "MODEL", tc.model, 1)
-			w := askBridge(srv, "/v1/messages", body)
-			if w.Code != http.StatusOK || len(sent) != 1 || w.Header().Get("x-agentcc-translation-drops") != tc.drops {
-				t.Fatalf("status %d after %d calls, named %q, want %q: %s", w.Code, len(sent), w.Header().Get("x-agentcc-translation-drops"), tc.drops, w.Body)
-			}
-			for _, want := range tc.sent {
-				if !strings.Contains(sent[0], want) {
-					t.Errorf("sent %s\nwant %s", sent[0], want)
+				// A model that has no cache after all gets the request as before.
+				refuses, sent = true, nil
+				w = askBridge(srv, "/v1/messages", strings.Replace(body, "And now?", "And then?", 1))
+				if w.Code != http.StatusOK || len(sent) != 2 || w.Header().Get("x-agentcc-translation-drops") != "cache_control" {
+					t.Fatalf("refused: status %d after %d calls, named %q: %s", w.Code, len(sent), w.Header().Get("x-agentcc-translation-drops"), w.Body)
 				}
-			}
-			if got := strings.Count(sent[0], "cachePoint") + strings.Count(sent[0], "cache_control"); got != tc.marks {
-				t.Errorf("%d marks, want %d: %s", got, tc.marks, sent[0])
-			}
-			if tc.marks < 2 {
-				return
-			}
-			// A model that has no cache after all gets the request as before.
-			refuses, sent = true, nil
-			w = askBridge(srv, "/v1/messages", strings.Replace(body, "And now?", "And then?", 1))
-			if w.Code != http.StatusOK || len(sent) != 2 || w.Header().Get("x-agentcc-translation-drops") != "cache_control" {
-				t.Fatalf("refused: status %d after %d calls, named %q: %s", w.Code, len(sent), w.Header().Get("x-agentcc-translation-drops"), w.Body)
-			}
-			plain := strings.NewReplacer(`,"cache_control":{"type":"ephemeral","ttl":"1h"}`, "", `,"cache_control":{"type":"ephemeral"}`, "", "And now?", "And before?").Replace(body)
-			second := strings.Replace(sent[1], "And then?", "And before?", 1)
-			askBridge(srv, "/v1/messages", plain)
-			if len(sent) != 3 || second != sent[2] {
-				t.Errorf("sent %s\nwant the second as the last", sent)
-			}
-		})
+				plain := strings.NewReplacer(`,"cache_control":{"type":"ephemeral","ttl":"1h"}`, "", `,"cache_control":{"type":"ephemeral"}`, "", "And now?", "And before?").Replace(body)
+				second := strings.Replace(sent[1], "And then?", "And before?", 1)
+				askBridge(srv, "/v1/messages", plain)
+				if len(sent) != 3 || second != sent[2] {
+					t.Errorf("sent %s\nwant the second as the last", sent)
+				}
+				// It is remembered: the next request goes out without them at once.
+				sent = nil
+				w = askBridge(srv, "/v1/messages", strings.Replace(body, "And now?", "And at last?", 1))
+				if w.Code != http.StatusOK || len(sent) != 1 || w.Header().Get("x-agentcc-translation-drops") != "cache_control" {
+					t.Errorf("after a refusal: status %d after %d calls, named %q", w.Code, len(sent), w.Header().Get("x-agentcc-translation-drops"))
+				}
+			})
+		}
 	}
 }
 

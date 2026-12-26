@@ -18,10 +18,18 @@ import (
 
 // WithoutAddedParts is req in the earlier form. req is not changed.
 func WithoutAddedParts(req *ChatCompletionRequest) *ChatCompletionRequest {
-	return WithoutOtherParts(WithEarlierSchema(req))
+	return WithoutSettings(WithoutOtherParts(WithEarlierSchema(req)), AddsSettings)
 }
 
-// WithoutOtherParts is req without any part that the gateway adds, but for its schema.
+// WithoutSettings is req without these of the settings that the gateway adds: the marks
+// for a prompt cache, an effort, a seed.
+func WithoutSettings(req *ChatCompletionRequest, settings Added) *ChatCompletionRequest {
+	before := *req
+	before.SettingsAsBefore |= settings & AddsSettings
+	return &before
+}
+
+// WithoutOtherParts is req without the parts that the gateway adds to its messages.
 func WithoutOtherParts(req *ChatCompletionRequest) *ChatCompletionRequest {
 	before := *req
 	before.AsBefore = true

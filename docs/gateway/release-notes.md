@@ -2071,6 +2071,34 @@ not apply to a request that sends its own `models`: such a caller sets
 `on_status_codes` in `x-agentcc-config`. Check the request log for refused
 keys.
 
+### A chat request's effort reaches Claude
+
+- **Some calls cost more than before, some less.** `reasoning_effort` of a chat
+  request is now sent to Claude as `output_config.effort`, directly and on Bedrock.
+  It was left out before, so every call ran at the model's own level. `xhigh` and
+  `max` make longer and dearer answers, `low` and `minimal` shorter and cheaper ones.
+  Claude Opus 5.6, Opus 5.5, Sonnet 5.6 and Haiku 5.5 run at `medium` by themselves, so
+  `high` costs more there. `high` is what the other models do by themselves.
+- **Who notices:** callers of Claude who set `reasoning_effort`. A request without it
+  is sent as before. `max_tokens` is the limit as before, and the hold of a managed
+  call is taken from it. **What to do:** leave the field out, or set `medium`, where a
+  call should cost no more than today on Opus 5.6, Opus 5.5, Sonnet 5.6 and Haiku 5.5.
+- It goes to the models that have an effort: Opus 4.5 and later, Sonnet 4.6 and
+  later, Haiku 5.5 and later, Fable and Mythos. On Bedrock Opus 4.5 is left out.
+  For another model, for `none`, and for a level that the model does not have,
+  nothing is sent and the answer names `reasoning_effort_unsupported`.
+- On a Bedrock inference profile, a request with a `json_schema` keeps the schema
+  and is not sent the effort; the answer names it.
+- When a provider refuses a request that has an effort, it is sent once more without
+  it, as before, and the answer names `reasoning_effort_unsupported`. For an hour the same
+  effort is not sent to this model at this provider again. After a limit or an overload
+  the next try has the same effort.
+- An effort above the model's own takes longer. When an answer does not come in time,
+  the effort is left out for an hour for calls with as little time, and named.
+- Claude keeps another prompt cache for another effort. A conversation that is cached
+  (`cache_control`) and asks for another level than the model's own is written to the
+  cache once more after the update, and read from there after that.
+
 ### A model timeout covers the model named with its provider
 
 - A timeout saved for `gpt-4o` (Fallbacks or Org config > Routing, or
@@ -2180,10 +2208,13 @@ To send a request without a fallback, add the header
   left out without a word, so every call paid the full price for the whole conversation.
   Now they are sent: Bedrock charges more for what it writes to its cache, and little for
   what it reads from there. The log and the charge count both as Bedrock reports them.
-- They go to Claude, over InvokeModel and Converse, and to Nova, which takes none on a
-  tool, at the place where the client put them: in the system text, on a tool, a text, a
+- They go to the models in Amazon's table of prompt caching: Claude Opus and Haiku from
+  4.5, Sonnet from 4.6, Fable and Mythos, over InvokeModel and Converse, and Nova Pro,
+  Lite, Micro and 2 Lite, which take none on a tool. Any other model, also an older
+  Claude, gets its requests as before, and the answer names `cache_control`.
+- They stand at the place where the client put them: in the system text, on a tool, a text, a
   picture, a tool call or a tool result. A mark on the whole request goes to its last
-  message. `"ttl": "1h"` is kept for Claude from 4.5 on; the others keep five minutes. A hold
+  message. `"ttl": "1h"` goes to Claude; Nova keeps five minutes. A hold
   counts the price of an hour where an hour is sent.
 - So do the marks that a client of chat completions writes into the parts of its messages
   (`cache_control`), which were left out for Bedrock too. Its first calls can cost more as well.
@@ -2194,8 +2225,9 @@ To send a request without a fallback, add the header
   five minutes.
 - The same marks were left out of a request to Claude that is translated on its way,
   except those of the system text.
-- A model that refuses them gets the request once more as before. After a limit or an
-  overload the next try has them.
+- A model that refuses them, also with HTTP 403, gets the request once more as before,
+  and for an hour at once. After a limit, an overload or a lack of time the next try has
+  them.
 - `x-agentcc-translation-drops` names `cache_control` when a provider has no such marks,
   such as OpenAI, which keeps prompts by itself. A mark on the whole request was named
   `cache_control_unsupported` there.
@@ -10749,7 +10781,8 @@ neither served nor named is dropped, as before.
   `presence_penalty`, `frequency_penalty`, `logit_bias`, `logprobs`,
   `top_logprobs`, `user`, `service_tier`, a `response_format` of type
   `json_object` (only `json_schema` is sent) and a request for extended
-  thinking (`thinking`, `thinking_budget` or `reasoning_effort`); on Gemini,
+  thinking (`thinking`, `thinking_budget`, and `reasoning_effort` for a model
+  without effort); on Gemini,
   `n`, `presence_penalty`, `frequency_penalty`, `logit_bias`,
   `logprobs`, `top_logprobs`, `user` and `service_tier` (`seed`, `json_object`,
   `json_schema`, `thinking_budget` and `reasoning_effort` are sent).

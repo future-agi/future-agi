@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -51,16 +52,31 @@ func (m Message) BlockMark(call int) *CacheMark {
 }
 
 // TakesCacheMarks reports whether route sends the marks of req: Claude's own API does,
-// and on Bedrock Claude and Nova, but not the earlier form of an attempt
+// and Bedrock for a model with a cache, but not the earlier form of an attempt
 // (added_parts.go).
 func TakesCacheMarks(route ChatRoute, req *ChatCompletionRequest) bool {
 	switch route {
 	case RouteMessages, RouteMiniMax:
-		return !req.AsBefore
+		return req.SettingsAsBefore&AddsMarks == 0
 	case RouteBedrock:
-		return !req.AsBefore && BedrockTakesResultStatus(strings.ToLower(req.Model))
+		return req.SettingsAsBefore&AddsMarks == 0 && bedrockKeeps(req.Model)
 	}
 	return false
+}
+
+// bedrockKeeps reports whether the model is in Amazon's table of those with cache
+// checkpoints (the page above), or a newer Claude. Bedrock refuses a mark for others.
+func bedrockKeeps(model string) bool {
+	switch family, version := claudeVersion(model); family {
+	case "opus", "haiku":
+		return version >= 405
+	case "sonnet":
+		return version >= 406
+	case "fable", "mythos":
+		return true
+	}
+	return slices.ContainsFunc([]string{"amazon.nova-pro", "amazon.nova-lite", "amazon.nova-micro", "amazon.nova-2-lite"},
+		func(nova string) bool { return strings.Contains(strings.ToLower(model), nova) })
 }
 
 // AsksHourWrite reports whether a mark asks for an hour in the cache, which costs more
@@ -108,6 +124,29 @@ func addsCacheMarks(route ChatRoute, req *ChatCompletionRequest) bool {
 	return req.someMark(func(mark CacheMark, role string) bool { return role != "system" || mark.TTL != "" })
 }
 
+// SettingText is what a setting of req asks for, so that a refusal of it holds for those
+// that ask for the same: an effort's level, and of cache marks which blocks have one and
+// for how long, not where they stand, for that moves on with each turn of a conversation.
+func (r *ChatCompletionRequest) SettingText(setting Added) string {
+	if setting == AddsEffort {
+		return ClaudeEffort(r)
+	}
+	var text strings.Builder
+	if setting != AddsMarks {
+		return ""
+	}
+	r.someMark(func(mark CacheMark, role string) bool {
+		fmt.Fprintln(&text, role, mark.TTL, mark.Call > 0)
+		return false
+	})
+	for _, m := range r.Messages { // a chat client's own
+		if own := bytes.Count(m.Content, cacheControl); own > 0 {
+			fmt.Fprintln(&text, m.Role, own, bytes.Contains(m.Content, []byte(`"1h"`)))
+		}
+	}
+	return text.String()
+}
+
 // hasCacheMarks reports whether req has a mark, a chat client's own on a part of a
 // content included.
 func hasCacheMarks(req *ChatCompletionRequest) bool {
@@ -139,12 +178,11 @@ func BedrockToolMark(req *ChatCompletionRequest, tool Tool) json.RawMessage {
 	return mark.Control()
 }
 
-// bedrockTTL is the time of a mark for Bedrock: an hour for a Claude from 4.5 on, and
-// "" for the usual five minutes. Bedrock can refuse any other where it is written.
+// bedrockTTL is the time of a mark for a model that has a cache on Bedrock: an hour for a
+// Claude, and "" for the usual five minutes. Bedrock can refuse any other where it is
+// written.
 func bedrockTTL(model, ttl string) string {
-	family, version := claudeVersion(model)
-	older := family == "" || family[0] <= '9' // its version stands before the family
-	if ttl == "1h" && !older && version >= 405 {
+	if ttl == "1h" && BedrockTakesToolMark(model) {
 		return ttl
 	}
 	return ""

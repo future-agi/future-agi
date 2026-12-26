@@ -69,36 +69,46 @@ func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 	return messages
 }
 
-// Added is the most that the first form of an attempt has and the earlier one has not
-// (added_parts.go).
+// Added is what the first form of an attempt has and the earlier one has not
+// (added_parts.go). The response cache stores it, so a number keeps its meaning.
 type Added int
 
 const (
-	AddsNothing Added = iota
-	AddsSetting       // a setting with which the answer does not take longer
-	AddsWork          // a setting with which it can
-	AddsPart          // something in a message
+	AddsPart   Added = 1 << iota // something in a message
+	AddsMarks                    // the marks for a prompt cache
+	AddsEffort                   // an effort
+	AddsSeed                     // a seed
+	AddsWork                     // an effort with which an answer can take longer
+
+	AddsNothing  Added = 0
+	AddsSettings       = AddsMarks | AddsEffort | AddsSeed
 )
 
+// settingOf is the setting behind each name in someSent. A schema has a rule of its own.
+var settingOf = map[string]Added{"reasoning_effort": AddsEffort, "seed": AddsSeed}
+
 // AddsParts says what req goes out with on route, in its messages or as a setting, that
-// the gateway used to leave out. A schema has a rule of its own.
+// the gateway used to leave out.
 func AddsParts(route ChatRoute, req *ChatCompletionRequest) Added {
-	before := WithoutAddedParts(req)
+	before, added := WithoutAddedParts(req), AddsNothing
 	same := func(a, b Message) bool { return a.IsError == b.IsError && bytes.Equal(a.Content, b.Content) }
 	plain := *req // a cache mark in a message is a setting
 	plain.Messages = withoutCacheMarks(req.Messages)
 	if !slices.EqualFunc(MessagesFor(route, &plain), MessagesFor(route, WithoutAddedParts(&plain)), same) {
-		return AddsPart
+		added |= AddsPart
 	}
 	if addsCacheMarks(route, req) {
-		return AddsSetting
+		added |= AddsMarks
 	}
 	for name, sent := range someSent[route] {
-		if name != "json_schema" && sent(req) && !sent(before) {
-			return AddsSetting
+		if sent(req) && !sent(before) {
+			added |= settingOf[name]
 		}
 	}
-	return AddsNothing
+	if added&AddsEffort != 0 && claudeWorksLonger(req) {
+		added |= AddsWork
+	}
+	return added
 }
 
 // ResultPicturesPart names the pictures in the function responses of a Gemini

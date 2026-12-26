@@ -59,8 +59,9 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 		// (TestCacheKeyOfATranslatedSchema).
 		"FormatBefore": leftOut(&models.ResponseFormat{Type: "json_object"}),
 		// Set on an attempt's own copy.
-		"SchemaAsBefore": leftOut(true),
-		"AsBefore":       leftOut(true),
+		"SchemaAsBefore":   leftOut(true),
+		"AsBefore":         leftOut(true),
+		"SettingsAsBefore": leftOut(models.AddsSettings),
 	}
 
 	base := BuildCacheKey(cache.NoOrgScope, "default", makeReq("gpt-4o", "hello"))

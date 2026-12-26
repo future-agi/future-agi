@@ -67,6 +67,7 @@ func (r bedrockRequest) MarshalJSON() ([]byte, error) {
 }
 
 type bedrockOutputConfig struct {
+	Effort string               `json:"effort,omitempty"`
 	Format *bedrockOutputFormat `json:"format,omitempty"`
 }
 
@@ -328,6 +329,12 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 				Schema: schema,
 			},
 		}
+	}
+	if effort := models.BedrockClaudeEffort(req); effort != "" {
+		if br.OutputConfig == nil {
+			br.OutputConfig = &bedrockOutputConfig{}
+		}
+		br.OutputConfig.Effort = effort
 	}
 
 	return br, modelID

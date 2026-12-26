@@ -61,11 +61,12 @@ type ChatCompletionRequest struct {
 	// FormatBefore is the response format that a translated request went out with
 	// before the gateway carried the schema of its answer over (added_parts.go).
 	FormatBefore *ResponseFormat `json:"-"`
-	// SchemaAsBefore and AsBefore mark the earlier form of an attempt: every adapter
-	// sends the schema of its answer, and everything else, as it did before the gateway
-	// added anything to a client's request (added_parts.go).
-	SchemaAsBefore bool `json:"-"`
-	AsBefore       bool `json:"-"`
+	// These mark the earlier form of an attempt: every adapter sends the schema of its
+	// answer, its messages, and these of its settings as it did before the gateway added
+	// anything to a client's request (added_parts.go).
+	SchemaAsBefore   bool  `json:"-"`
+	AsBefore         bool  `json:"-"`
+	SettingsAsBefore Added `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`
