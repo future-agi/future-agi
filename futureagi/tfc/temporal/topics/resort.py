@@ -18,9 +18,10 @@ picked up by another pass:
    sessions were. One nothing can seed finishes at once, with the reason.
 3. Sessions move only towards what changed; every other session stays where
    it is:
-   - a topic being sorted takes the sessions nearer to it than to the topic
-     that holds them (any session of a topic with no centroid, and any in
-     Other, when close enough);
+   - a topic being sorted takes the sessions that belong in it more than in
+     any other topic: by the model's word, else those nearer to it than to
+     the topic that holds them (any session of a topic with no centroid, and
+     any in Other, when close enough);
    - a topic split into others gives its sessions only to its parts: a part
      made from a subtopic takes exactly that subtopic's sessions (with or
      without vectors), any other part the ones nearest it; the rest stay
@@ -41,8 +42,11 @@ picked up by another pass:
    has finished; then it is hidden. When a part could not sort it stays
    shown, and when every part was removed it is whole again.
 
-Nothing here calls a model, so there is no model gate; Topics' licence and
-switch are checked again first.
+Which of the sessions a change may move belong to what changed is asked of the
+fast model (``ee.agenthub.topics.claim``) for a project read with a model, and
+goes by their vectors otherwise, or where the model can't be reached. Its cost
+is not billed: Topics bills per unit read. Topics' licence and switch are
+checked again first.
 """
 
 from __future__ import annotations
@@ -288,8 +292,8 @@ def _count(facts) -> int:
 
 
 def _lens_facts(store, project, unit: str, lens: str, model: str, window) -> list:
-    """The window's units with a vector for ``lens`` from ``model``, newest
-    first, at most MAX_FACTS."""
+    """The window's units with a vector for ``lens`` from ``model`` (``vec``)
+    and their answer in it (``said``), newest first, at most MAX_FACTS."""
     facts = store.facts(project, unit=unit, window=window)
     if hasattr(facts, "filter"):
         from django.db.models.fields.json import KeyTransform
@@ -297,7 +301,10 @@ def _lens_facts(store, project, unit: str, lens: str, model: str, window) -> lis
         facts = (
             facts.filter(embed_model=model, embeddings__has_key=lens)
             .defer("embeddings", "lens_readings", "quotes", "attrs", "evals")
-            .annotate(vec=KeyTransform(lens, "embeddings"))
+            .annotate(
+                vec=KeyTransform(lens, "embeddings"),
+                said=KeyTransform(lens, "lens_readings"),
+            )
             .order_by("-started_at")
         )
         return list(facts[:MAX_FACTS])
@@ -782,6 +789,88 @@ def _held_count(store, project, lens: str, window, topic_ids) -> int:
     return max(len(list(rows)), 1)
 
 
+def _placed(store, project, lens: str, facts) -> dict[str, tuple]:
+    """{unit id: (the topic that holds it, who put it there)} of the facts
+    that are sorted, BATCH at a time: the lens may hold many times the
+    sessions a pass looks at."""
+    found = {}
+    for start in range(0, len(facts), BATCH):
+        unit_ids = {str(fact.unit_id) for fact in facts[start : start + BATCH]}
+        rows = store.assignments(project, lens, unit_ids=unit_ids)
+        if hasattr(rows, "only"):
+            rows = rows.only("unit_id", "topic_id", "assigned_by")
+        for row in rows:
+            held = str(row.topic_id) if row.topic_id else None
+            found[str(row.unit_id)] = (held, row.assigned_by)
+    return found
+
+
+def _claims(store, project, config, lens: str, facts, rules: _Rules, p: _Pass) -> dict:
+    """{unit id: the topic the model says takes it, None when it stays}
+    (``ee.agenthub.topics.claim``) of the sessions the change may move. {}
+    where the project reads without a model, or it can't be asked; a session
+    left out goes by its vector."""
+    from ee.agenthub.insights.llm import Spend
+    from ee.agenthub.topics import assign, choose, claim, drain, summarise
+
+    if config.basic_only or drain._gate_denied(project.organization_id):
+        return {}
+    lenses = summarise.resolve_lenses(drain.lens_specs(config.lenses, [lens]))
+    if not lenses or lenses[0]["mode"] == "list":
+        return {}
+    placed = _placed(store, project, lens, facts)
+    offered: dict[str | None, tuple[frozenset, np.ndarray]] = {}
+    sessions = []
+    for fact in facts:
+        reading = getattr(fact, "said", None)
+        held, by = placed.get(str(fact.unit_id), (None, ""))
+        if not isinstance(reading, dict) or by == HUMAN:
+            continue
+        if held not in offered:
+            takers = [r for r in rules.claimers(held) if str(r.topic_id) != held]
+            offered[held] = (
+                frozenset(str(r.topic_id) for r in takers),
+                np.asarray([r.vector for r in takers], dtype=float),
+            )
+        ids, vectors = offered[held]
+        answer = str(reading.get("answer") or "")
+        vector = _unit(_fact_vector(fact, lens))
+        if (
+            not ids
+            or vector is None
+            or not assign.takes_part(lens, answer, fact.failure_present)
+        ):
+            continue
+        sessions.append(
+            claim.Session(
+                unit_id=str(fact.unit_id),
+                statement=choose.statement(reading),
+                takers=ids,
+                nearness=float((vectors @ vector).max()),
+                may_stay=held not in rules.sources and held not in rules.excluded,
+            )
+        )
+    if not sessions:
+        return {}
+    spend = Spend()
+    claimed: dict = claim.claims(
+        choose.question_of(lenses[0]),
+        assign.topic_choices(project, lens),
+        assign._parents(project, lens),
+        sessions,
+        spend=spend,
+        going=lambda: p.final or _current_version(project, lens) == p.version,
+    )
+    logger.info(
+        "topics_resort_asked",
+        project_id=str(project.pk),
+        lens=lens,
+        sessions=len(sessions),
+        cost_usd=round(spend.cost_usd, 6),
+    )
+    return claimed
+
+
 def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
     """Writes the centroids and moves the window's units the change asks to
     move (``_Rules``); returns how many moved to another topic.
@@ -832,6 +921,8 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
         else []
     )
     rules = _Rules(p.topics, rows, p.sorting, p.by_sub)
+    parent_of = {str(t.id): str(t.parent_id) for t in p.topics if t.parent_id}
+    claimed = _claims(store, project, config, lens, facts, rules, p)
     noting = {str(topic.id) for topic in p.sorting if _adds(topic)}
     sorting_ids = sorted(str(topic.id) for topic in p.sorting)
     moved = 0
@@ -876,7 +967,26 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                 ]
                 if not claimers:
                     continue
-                index = [i for i, h in enumerate(held_by) if h == held]
+                index = []
+                for i, h in enumerate(held_by):
+                    if h != held:
+                        continue
+                    unit_id = str(batch[i].unit_id)
+                    if unit_id not in claimed:
+                        index.append(i)
+                        continue
+                    # What the model said; a topic gone since takes nothing.
+                    taker = claimed[unit_id]
+                    row = rules.row_of.get(taker or "")
+                    if taker and not {taker, parent_of.get(taker)} & gone:
+                        near = (
+                            round(1.0 - float(matrix[i] @ np.asarray(row.vector)), 6)
+                            if row is not None and len(row.vector) == matrix.shape[1]
+                            else None
+                        )
+                        found[i] = (taker, near)
+                if not index:
+                    continue
                 for i, hit in zip(
                     index, assign.nearest(matrix[index], claimers, sim), strict=True
                 ):
@@ -890,8 +1000,11 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                     members[held] += 1
                     continue
                 hit, distance = found.get(i, (None, None))
+                # A session is in a topic, and in one of its subtopics.
+                hit_sub = str(hit) if hit and str(hit) in parent_of else None
+                hit = parent_of[hit_sub] if hit_sub else hit
                 if hit and str(hit) != held and room.get(str(hit), 1) <= 0:
-                    hit = None
+                    hit = hit_sub = None
                 topic_id = str(hit) if hit else held
                 if topic_id == held and not hit:
                     distance = getattr(current, "distance", None)
@@ -912,7 +1025,7 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                         if keeps_sub
                         and current is not None
                         and getattr(current, "sub_topic_id", None)
-                        else None
+                        else hit_sub
                     ),
                     distance=distance,
                     assigned_by="centroid",

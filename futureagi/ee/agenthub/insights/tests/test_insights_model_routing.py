@@ -501,3 +501,34 @@ def test_two_calls_that_learn_it_together_warn_once(own_model, monkeypatch):
 
     assert warnings.count("insight_model_refused_temperature") == 1
     assert model in llm._NO_TEMPERATURE
+
+
+@pytest.mark.parametrize(
+    ("reply", "read"),
+    [
+        ('{"a": {"b": 1}}', {"a": {"b": 1}}),
+        # A whole answer with a bracket too many, as small models write it.
+        ('{"a": {"b": 1}}}', {"a": {"b": 1}}),
+        ('```json\n{"a": 1}\n}\n```', {"a": 1}),
+        ('Here it is: {"a": 1}\nAnything else?', {"a": 1}),
+        ("[1, 2]]", [1, 2]),
+    ],
+)
+def test_a_reply_is_read_past_stray_closing_brackets(reply, read):
+    assert llm.parse_json(reply) == read
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        # Closed early: the first object is only part of the answer.
+        '{"lenses": {"want": 1}}, "outcome": "resolved"}',
+        '{"a": 1} {"a": 2}',
+        '{"a": {"b": 1}',
+        '{"a": "cut o',
+        "no answer",
+    ],
+)
+def test_a_reply_that_is_partial_or_double_is_refused(reply):
+    with pytest.raises(ValueError):
+        llm.parse_json(reply)

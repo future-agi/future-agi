@@ -1621,7 +1621,7 @@ def _fact_totals(
     elif agg_measure:
         annotations.update(measures.aggregates(agg_measure, ""))
     if lens == "short":
-        annotations["_clean"] = count_if(Q(lens_readings__short__answer=""))
+        annotations["_clean"] = count_if(measures.no_problem_q())
         # Falls short's topics hold only units that fell short, so their
         # own rates are no baseline: a silent failure is read against
         # every unit of the window.

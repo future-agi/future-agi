@@ -524,7 +524,7 @@ export function legendMarks({
       label: "Recent",
       mark: "hollow",
       color: colors.context,
-      tip: "New since the nightly refresh: placed next to its group within about 10 minutes, exact spot after the nightly refresh",
+      tip: "New since the nightly refresh: placed next to its group within about 15 minutes, exact spot after the nightly refresh",
     });
   if (
     scale.kind !== "ramp" &&

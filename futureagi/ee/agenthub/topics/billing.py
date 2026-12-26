@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 import structlog
 from django.db import transaction
 from django.db.models import Sum
+from django.db.models.functions import Coalesce
 
 from ee.agenthub.insights import billing as insights_billing
 from ee.agenthub.insights.llm import FAST, THINKING
@@ -31,9 +32,15 @@ SOURCE = insights_billing.TOPICS_SOURCE
 CreditCheckUnavailable = insights_billing.CreditCheckUnavailable
 
 # Tokens one session read takes with the three built-in lenses, for
-# estimates (the charge is always the actual cost): a session clipped as
-# Insights clips it, and a reply under the summary's output budget.
-READ_TOKENS = (3_400, 900)
+# estimates (the charge is always the actual cost): what real chats took on
+# average, read whole, with the thinking before the reply.
+READ_TOKENS = (3_600, 1_400)
+# The same for a session as long as Insights sends (``units.SESSION_CHARS``),
+# with the reply the longest chats took: the most the caps count one as
+# (``_own_read_price``).
+LONG_READ_TOKENS = (10_600, 2_000)
+# How far back a project's own sessions say what its next ones take.
+OWN_COST_DAYS = 7
 # A reading model's tier, and how much more it writes than the fast one.
 READING_MODELS = {
     "fast": (FAST, 1.0),
@@ -48,6 +55,12 @@ _COUNTED_STATUSES = ("live", "paused_credits", "backfilling")
 PAUSED = "paused_credits"
 LIVE = "live"
 CREDITS = "credits"
+# Tokens sorting one session into the topics of the three built-in lenses takes
+# (``choose``), on the fast model whatever model reads: measured with Claude
+# Haiku 5.5 on real chats, a third of which fell short, with 23 to 38 topics a
+# lens and five sessions a question. One alone takes three times as much, 25
+# together less than half.
+SORT_TOKENS = (1_200, 320)
 
 
 def _now() -> datetime:
@@ -63,15 +76,41 @@ def tier_of(reading_model) -> str:
     return READING_MODELS[_reading_model(reading_model)][0]
 
 
-def tokens_of(reading_model) -> tuple[int, int]:
-    """The tokens one session read takes on a reading model."""
+def tokens_of(reading_model, read=READ_TOKENS) -> tuple[int, int]:
+    """The tokens one session read takes on a reading model, given what it
+    takes on the fast one (``read``)."""
     factor = READING_MODELS[_reading_model(reading_model)][1]
-    return READ_TOKENS[0], int(READ_TOKENS[1] * factor)
+    return read[0], int(read[1] * factor)
 
 
-def _read_price(reading_model) -> float:
+def _read_price(reading_model, read=READ_TOKENS) -> float:
     """One session read on ``reading_model``, in USD (an estimate)."""
-    return insights_billing.price(tier_of(reading_model), tokens_of(reading_model))
+    return insights_billing.price(
+        tier_of(reading_model), tokens_of(reading_model, read)
+    )
+
+
+def _own_read_price(project, reading_model) -> float:
+    """One of the project's sessions read on ``reading_model`` and sorted, in
+    USD, for the caps: the usual estimate or, where its sessions took more
+    than that this month and in the last OWN_COST_DAYS, what they did take
+    (both are charged as one), as long ones do. Never more than the longest
+    that is sent takes, so what an earlier reading model cost holds nothing
+    back for long."""
+    from tracer.models.topics import TopicCreditEntry
+
+    usual = _read_price(reading_model) + _sort_price()
+    now = _now()
+    spent = TopicCreditEntry.objects.filter(
+        project_id=project.pk,
+        occurred_at__gte=max(_month_start(now), now - timedelta(days=OWN_COST_DAYS)),
+    ).aggregate(credits=Sum("credits"), units=Sum("units"))
+    expected = insights_billing.credits((spent["units"] or 0) * usual)
+    if expected <= 0:
+        return usual
+    own = usual * float(spent["credits"]) / expected
+    longest = _read_price(reading_model, LONG_READ_TOKENS) + _sort_price()
+    return min(max(usual, own), longest)
 
 
 def applies(organization) -> bool:
@@ -79,13 +118,18 @@ def applies(organization) -> bool:
     return organization is not None and insights_billing.applies()
 
 
+def _sort_price() -> float:
+    """One session sorted into its topics, in USD (an estimate)."""
+    return insights_billing.price(FAST, SORT_TOKENS)
+
+
 def price_per_1k(reading_model) -> float | None:
-    """About what 1,000 sessions cost to read on ``reading_model``, in
-    credits; None where nothing is billed or the price is unknown. An
-    estimate: the charge is the actual model cost."""
+    """About what 1,000 sessions cost to read on ``reading_model`` and to
+    sort, in credits; None where nothing is billed or the price is unknown.
+    An estimate: the charge is the actual model cost."""
     if not insights_billing.applies():
         return None
-    usd = 1000 * _read_price(reading_model)
+    usd = 1000 * (_read_price(reading_model) + _sort_price())
     credits = insights_billing.credits(usd)
     return round(credits, 1) if credits > 0 else None
 
@@ -190,7 +234,7 @@ def cap_reached(organization, project, *, n_units: int = BATCH) -> bool:
     used = month_to_date(project) if cap is not None else 0.0
     if cap is not None and used >= float(cap) - 1e-9:
         return True
-    estimate = max(1, n_units) * _read_price(reading_model)
+    estimate = max(1, n_units) * _own_read_price(project, reading_model)
     if estimate <= 0:
         raise CreditCheckUnavailable("No price for this reader")
     refused = insights_billing.check(organization, estimate, cap=cap, used=used)
@@ -245,7 +289,8 @@ def pause_for_credits(config) -> None:
 def resume_if_allowed(config) -> bool:
     """Resumes a project paused for credits once the caps allow a batch
     again (a raised cap, a new month). Stays paused when billing can't
-    answer. Returns whether it resumed."""
+    answer. A first sort that was paused does not go on, so it ends here
+    (``enabled_at``). Returns whether it resumed."""
     if getattr(config, "status", None) != PAUSED:
         return False
     if getattr(config, "paused_reason", "") != CREDITS:
@@ -264,8 +309,12 @@ def resume_if_allowed(config) -> bool:
             "topics_resume_credit_check_unavailable", project_id=str(project.id)
         )
         return False
+    now = _now()
     resumed = TopicConfig._base_manager.filter(pk=config.pk, status=PAUSED).update(
-        status=LIVE, paused_reason="", updated_at=_now()
+        status=LIVE,
+        paused_reason="",
+        enabled_at=Coalesce("enabled_at", now),
+        updated_at=now,
     )
     if resumed:
         logger.info("topics_resumed_after_credits", project_id=str(project.id))

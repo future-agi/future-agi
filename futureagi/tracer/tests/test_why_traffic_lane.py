@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tracer.models.project import Project
+from tracer.models.topics import TopicConfig
 from tracer.services.why import events, lanes
 from tracer.services.why.collectors import traffic
 from tracer.tests._topics import live, topic
@@ -244,6 +245,20 @@ def test_a_window_inside_the_first_sort_has_no_new_requests(observe_project):
     live(observe_project, enabled_at=START)
     topic(observe_project, "Cancel subscription", first_seen_at=START)
     assert collect(observe_project) == (traffic.FROM_TOPICS, [])
+
+
+@pytest.mark.django_db
+def test_a_first_sort_that_has_not_ended_counts_from_when_it_began(observe_project):
+    """The settings may be much older: Topics turned on again after what it
+    made was erased."""
+    config = live(observe_project, backfill_progress={"started_at": START.isoformat()})
+    TopicConfig.objects.filter(pk=config.pk).update(created_at=ENABLED)
+    topic(observe_project, "Refund status", first_seen_at=START + timedelta(hours=1))
+    topic(observe_project, "Cancel subscription", first_seen_at=NEW_DAY)
+
+    _, found = collect(observe_project)
+
+    assert [event["label"] for event in found] == ["Cancel subscription"]
 
 
 @pytest.mark.django_db

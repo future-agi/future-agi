@@ -242,14 +242,17 @@ def _example_cards(project, unit: str, facts: list) -> list[dict]:
             cards.append(example_card(fact))
             continue
         turns = transcript.parse_turns(
-            text["content"], unit=unit, broke_turn=fact.broke_turn
+            text["content"], unit=unit, broke_turn=fact.broke_turn, quotes=fact.quotes
         )
-        ask, reply, _ = transcript.ask_and_reply(turns)
+        call = transcript.holds_call(text["content"])
+        ask, reply, _ = transcript.ask_and_reply(turns, call=call)
         cards.append(
             example_card(
                 fact,
                 ask=ask or None,
-                reply=reply or None,
+                # A call whose quotes hold no reply shows none, never one of
+                # them, such as the caller's words, in its place.
+                reply=reply if call else reply or None,
                 tool_failed=transcript.tool_failed(turns),
             )
         )
@@ -471,7 +474,10 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         turns: list[dict] = []
         if not missing:
             turns = transcript.parse_turns(
-                text["content"], unit=unit, broke_turn=fact.broke_turn if fact else None
+                text["content"],
+                unit=unit,
+                broke_turn=fact.broke_turn if fact else None,
+                quotes=fact.quotes if fact else None,
             )
         reading = _reading(fact) if fact and missing else None
         started_at = fact.started_at if fact else text.get("time")

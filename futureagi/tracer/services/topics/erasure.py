@@ -6,18 +6,31 @@ facts read from the listed sessions or traces (tombstoned ones included),
 their topic assignments and map points (``store.erase_units``), and the
 quotes and root-cause evidence that cite them. The ``topics_erase`` command
 runs it, as no general customer-erasure entry point exists.
+
+A session is read once, and turning Topics off keeps what was read, so a
+project's stored readings and topics stay as they were made.
+``erase_project`` removes them all while Topics is off: turned on again, the
+project is read from the start.
 """
 
 from __future__ import annotations
 
+from datetime import timedelta
 from uuid import UUID
 
 import structlog
 from django.db import transaction
+from django.utils import timezone
 
 logger = structlog.get_logger(__name__)
 
 CHUNK = 200
+# The days a start reads of a project (tfc.temporal.topics.enable.WINDOW_DAYS).
+READ_AGAIN_DAYS = 30
+# The sessions a start needs AI credits for before it finds the topics, and then
+# before each batch (enable.SAMPLE_SIZE and enable.BATCH).
+FIRST_SAMPLE = 500
+BATCH = 50
 _REVIEW_KEYS = ("session_id", "unit_id")
 _EVIDENCE_KEYS = ("unit_id",)
 
@@ -153,4 +166,147 @@ def erase_for_request(project_id, unit_ids) -> int:
     with transaction.atomic():
         erased = store.erase_units(str(project_id), sorted(ids))
         erased += scrub_quotes(project_id, ids)
+    return erased
+
+
+class TopicsOn(ValueError):
+    """Topics is on for the project, so its readings are still being made."""
+
+
+def _lock_off(project_id) -> None:
+    """Locks the project, then its Topics settings, for the caller's
+    transaction. TopicsOn unless Topics is off: a start waits for the lock,
+    and a reading still on its way is not stored once Topics is off."""
+    from tracer.models.project import Project
+    from tracer.models.topics import TopicConfig, TopicConfigStatus
+
+    list(
+        Project._base_manager.select_for_update(no_key=True)
+        .filter(pk=project_id)
+        .values_list("pk", flat=True)
+    )
+    config = (
+        TopicConfig._base_manager.select_for_update()
+        .filter(project_id=project_id)
+        .first()
+    )
+    if config is not None and (
+        config.enabled or config.status != TopicConfigStatus.OFF
+    ):
+        raise TopicsOn("Topics is on for this project.")
+
+
+class NotReadAgain(ValueError):
+    """Turning Topics on again would not read back what would be erased."""
+
+
+def _credits_short(project_id, sessions: int) -> bool:
+    """Whether the AI credits left do not cover this many sessions, asked as
+    a start asks it (``cap_reached``): also when billing can't answer. False
+    where nothing is billed."""
+    try:
+        from ee.agenthub.topics import billing
+    except ImportError:
+        return False
+    from tracer.models.project import Project
+
+    project = Project._base_manager.select_related("organization").get(pk=project_id)
+    try:
+        return bool(
+            billing.cap_reached(project.organization, project, n_units=sessions)
+        )
+    except Exception:  # noqa: BLE001 - unknown is not enough to erase on
+        logger.exception("topics_erasure_cap_unread", project_id=str(project_id))
+        return True
+
+
+def _check_read_again(project_id) -> None:
+    """NotReadAgain unless a start would read about as many of the project's
+    last 30 days as Topics holds of them: a start reads at most
+    BACKFILL_MAX_UNITS sessions, however many came in day by day, and stops
+    for good where the AI credits left do not cover its first sample or the
+    next batch."""
+    from tracer.models.topics import TopicConfig, TopicSessionFact
+    from tracer.services.topics.setup_preview import BACKFILL_MAX_UNITS
+
+    since = timezone.now() - timedelta(days=READ_AGAIN_DAYS)
+    held = TopicSessionFact._base_manager.filter(
+        project_id=project_id, deleted=False, started_at__gte=since
+    ).count()
+    if held > BACKFILL_MAX_UNITS:
+        raise NotReadAgain(
+            f"Topics holds {held:,} readings of the last {READ_AGAIN_DAYS} days, "
+            f"and turning it on reads at most {BACKFILL_MAX_UNITS:,} sessions, the "
+            "newest week first. The rest would not be read again."
+        )
+    config = TopicConfig._base_manager.filter(project_id=project_id).first()
+    if not held or (config and config.basic_only):
+        return
+    needed = max(FIRST_SAMPLE, held + BATCH)
+    if _credits_short(project_id, needed):
+        raise NotReadAgain(
+            f"Topics holds {held:,} readings of the last {READ_AGAIN_DAYS} days, "
+            f"and reading them again needs AI credits for {needed:,} sessions. "
+            "There are fewer left, or they could not be checked."
+        )
+
+
+def erase_project(project_id, *, accept_loss: bool = False) -> int:
+    """Removes for good all that Topics made of the project: its readings,
+    tombstoned ones included, their places on the maps, its topics and the
+    suggestions for new ones. Topics must be off (TopicsOn otherwise). Turned
+    on again, it finds the topics anew and reads the last 30 days from the
+    start, up to BACKFILL_MAX_UNITS sessions; where that would leave out what
+    Topics holds of them, nothing is erased (NotReadAgain) unless
+    ``accept_loss``. The project's settings, the list of changes people made
+    and what was billed stay. The readings go CHUNK at a time, so an erasure
+    that was cut short is run again. Returns the rows removed."""
+    from tracer.models.topics import (
+        Topic,
+        TopicAssignment,
+        TopicCentroid,
+        TopicConfig,
+        TopicMapLayout,
+        TopicMapPoint,
+        TopicReviewItem,
+        TopicSessionFact,
+        TopicTaxonomyVersion,
+    )
+
+    if not accept_loss:
+        with transaction.atomic():
+            _lock_off(project_id)
+        # Asked outside the lock: billing may be slow to answer.
+        _check_read_again(project_id)
+    erased = 0
+    facts = TopicSessionFact._base_manager.filter(project_id=project_id)
+    # Oldest first, as the index on a project's starts gives them: their ids
+    # are random, so in id order each batch would pass every other project's
+    # readings again, under the lock.
+    oldest = facts.order_by("started_at", "pk").values_list("pk", flat=True)
+    while True:
+        with transaction.atomic():
+            _lock_off(project_id)
+            ids = list(oldest[:CHUNK])
+            for read_from in (TopicMapPoint, TopicAssignment):
+                erased += read_from._base_manager.filter(fact_id__in=ids).delete()[0]
+            erased += facts.filter(pk__in=ids).only("pk").delete()[0]
+        if len(ids) < CHUNK:
+            break
+    with transaction.atomic():
+        _lock_off(project_id)
+        for model in (
+            TopicMapLayout,
+            TopicCentroid,
+            TopicReviewItem,
+            Topic,
+            TopicTaxonomyVersion,
+        ):
+            erased += model._base_manager.filter(project_id=project_id).delete()[0]
+        # Nothing is left that was made with this embedding model, so the next
+        # start takes the best one there is, also where this one is gone. The end
+        # of that start is the first sort's: what it finds is no new traffic.
+        TopicConfig._base_manager.filter(project_id=project_id).update(
+            embed_model="", enabled_at=None
+        )
     return erased

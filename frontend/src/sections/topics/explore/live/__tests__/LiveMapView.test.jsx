@@ -327,6 +327,10 @@ describe("live conversation map", () => {
     const how = screen.getByRole("dialog", { name: "How this map is made" });
     expect(within(how).getAllByRole("listitem")).toHaveLength(7);
     expect(how).toHaveTextContent("Each dot ≈ 90 sessions");
+    // As long as a new session may take to be sorted.
+    expect(how).toHaveTextContent(
+      /next to their group within about 15 minutes/,
+    );
     fireEvent.click(
       within(how).getByRole("button", { name: "Group settings" }),
     );

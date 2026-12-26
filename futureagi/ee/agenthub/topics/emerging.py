@@ -3,8 +3,9 @@
 The units of the last 7 days that fit no topic of a lens (its "Other" pool)
 are clustered. A cluster becomes a ``TopicReviewItem`` for a person to add,
 merge or ignore when it is large enough (at least max(20, 1% of the week's
-units)) and it grew against the 7 days before: an exact conditional binomial
-test of this week's count against last week's (the Poisson rate test), with
+units that the lens's question applies to, ``assign.taking_part``)) and it
+grew against the 7 days before: an exact conditional binomial test of this
+week's count against last week's (the Poisson rate test), with
 Benjamini-Hochberg q below 0.1 across the lens's clusters.
 
 A suggestion a person ignored keeps its centroid and holds back any group
@@ -31,7 +32,8 @@ import numpy as np
 import structlog
 from django.utils import timezone
 
-from ee.agenthub.topics import embed
+from ee.agenthub.topics import assign, embed
+from ee.agenthub.topics.naming import is_leftover
 from tracer.services.topics import store
 
 logger = structlog.get_logger(__name__)
@@ -51,7 +53,6 @@ QUOTES_KEPT = 2
 QUOTE_CHARS = 200
 KEYWORDS = 3
 LANGUAGE_CHARS = 40
-MIXED = "mixed"
 OPEN_STATUSES = ("active", "candidate")
 _WORD = re.compile(r"[a-z0-9][a-z0-9'-]*", re.I)
 _STOP = frozenset(
@@ -102,6 +103,8 @@ def _pool(project, lens: str, window, model: str) -> tuple[list, float]:
         fact__embed_model=model,
         fact__embeddings__has_key=lens,
     )
+    # "No shortfall" is an answer thousands give, and no group of theirs.
+    rows = assign.taking_part(rows, lens)
     total = rows.count()
     if not total:
         return [], 1.0
@@ -111,16 +114,22 @@ def _pool(project, lens: str, window, model: str) -> tuple[list, float]:
             "order_hash", "unit_id"
         )[:MAX_POOL]
     kept = []
+    seen = 0
     for row in rows.iterator(chunk_size=500):
         fact = row.fact
         if fact is None:
+            continue
+        seen += 1
+        reading = (fact.lens_readings or {}).get(lens) or {}
+        answer = str(reading.get("answer") or "")
+        if not assign.takes_part(lens, answer, bool(fact.failure_present)):
             continue
         vector = _unit((fact.embeddings or {}).get(lens))
         if vector is not None:
             kept.append((fact, vector))
     if not kept:
         return [], 1.0
-    return kept, max(1.0, total / len(kept))
+    return kept, max(1.0, total / seen)
 
 
 def binomial_p(k1: int, k0: int) -> float:
@@ -334,7 +343,9 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     now = timezone.now()
     week = (now - WEEK, now)
     prior = (now - 2 * WEEK, now - WEEK)
-    week_total = store.assignments(project, lens, window=week).count()
+    rows = store.assignments(project, lens, window=week)
+    unsorted = assign.taking_part(rows.filter(topic__isnull=True), lens)
+    week_total = rows.filter(topic__isnull=False).count() + unsorted.count()
     threshold = max(MIN_GROUP, math.ceil(MIN_SHARE * week_total))
     basic = bool(getattr(config, "basic_only", False))
     model_allowed = model_allowed and not basic
@@ -456,7 +467,7 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
         context = context_for(lens, config, ordered)
         name, description = _name(inside, outside, context, model_allowed)
         name = " ".join(str(name or "").split())[:255]
-        if not name or name.lower() == MIXED:
+        if not name or is_leftover(name):
             continue
         item = TopicReviewItem.objects.create(
             project=project,

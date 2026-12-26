@@ -123,25 +123,26 @@ def ask_fingerprint(report_module, unit, monkeypatch) -> str:
 # prompts since then ask for the design's number-first finding headlines
 # (summary.HEADLINE_RULE) and for each highlight's card title of six words
 # at most (summary.SHORT_TITLE_WORDS), the two changes made to them on
-# purpose.
+# purpose. The reading prompts since then say whose cut a note marks, what
+# shows a mistake, and that a sentiment is taken from the user's own words.
 GOLDEN = {
     "traces": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "a49457ecbd2792d8",
-        "read_system": "bb3f5ed9815891d0",
-        "read_prompt": "22a89ee3a986d777",
+        "read_system": "bdb949ae905ac254",
+        "read_prompt": "9119535ba1322725",
     },
     "sessions": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "de53853fb88ab428",
-        "read_system": "d1f63c38b4425b0b",
-        "read_prompt": "68430021c780d32d",
+        "read_system": "e9260227e5fb96ee",
+        "read_prompt": "4310ecf047c35e7a",
     },
     "users": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "fee4d5a497adf19a",
-        "read_system": "c73d725f08f1a340",
-        "read_prompt": "22a89ee3a986d777",
+        "read_system": "ddd9613cf1f27a65",
+        "read_prompt": "9119535ba1322725",
     },
 }
 

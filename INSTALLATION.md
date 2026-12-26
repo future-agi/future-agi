@@ -2143,6 +2143,32 @@ busy the first time, and respects an explicit versioning-off setting. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
 
+**Reading a project's sessions again for Topics.** Topics reads a session once.
+Sessions read before an upgrade keep the reading they have, and turning Topics
+off and on keeps the readings and the topics. To have a project read from the
+start, turn Topics off for it, run the command below, and turn Topics on again
+(in Standalone, use `app` in place of `backend`). It removes every reading and
+every topic of that project for good, the topics people added or renamed
+included; its Topics settings stay, and so do its sessions and traces. The new
+topics are other topics even where a name is the same: a link, an alert or a
+saved explanation about an old one no longer finds it. Reading the last 30 days
+again uses AI credits as the first time did.
+
+Turning Topics on reads at most 20,000 sessions of the last 30 days, the newest
+week first, and nothing older. A project that took in more than that day by day
+gets only those back, and a start whose AI credits run out does not read the
+rest later. So the command counts the readings of the last 30 days first, and
+checks that the credits left cover them, and 500 sessions at least: with more
+than 20,000 readings, or too few credits to read them again, it says so and
+erases nothing. Add `--accept-loss` to erase all the same.
+
+```bash
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py topics_erase --organization <organization-id> --project <project-id> --scope project
+```
+
+On Helm:
+`kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py topics_erase --organization <organization-id> --project <project-id> --scope project`.
+
 **Agent provider keys.** Simulation agents now store their Vapi, Retell or
 Bland API key encrypted with `INTEGRATION_ENCRYPTION_KEY`. Keys saved before
 this release stay readable as they are. Once every service runs the new

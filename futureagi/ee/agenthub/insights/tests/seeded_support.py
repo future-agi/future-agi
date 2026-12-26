@@ -335,6 +335,15 @@ def _step(
     }
 
 
+def call_input(transcript: list[dict]) -> str:
+    """A recorded call's trace input as the exporter of imported calls sends
+    it to the collector."""
+    from simulate.services.sim_collector_emit import _otlp_attributes
+
+    sent = {"input.value": {"transcript": transcript}}
+    return _otlp_attributes(sent)["input.value"]
+
+
 class FakeReader:
     """The span readers ``units`` uses, over the seeded sessions."""
 

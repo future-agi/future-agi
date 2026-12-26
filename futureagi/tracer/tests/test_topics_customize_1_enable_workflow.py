@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
-import tracer.services.topics  # noqa: F401 - the store fixture patches it
+import tracer.services.topics.same  # noqa: F401 - the store fixture patches its store
 from tfc.temporal.topics import enable
 from tracer.models import topics as topic_models
 from tracer.models.topics import (
@@ -31,7 +31,7 @@ from tracer.models.topics import (
     TopicTaxonomyVersion,
 )
 from tracer.services import instant_eval_rows as rows
-from tracer.services.topics import session_source
+from tracer.services.topics import session_source, unread
 
 pytestmark = pytest.mark.django_db
 
@@ -64,6 +64,8 @@ class FakeFacts(list):
 
 
 class FakeStore:
+    canonical_unit_id = staticmethod(str)
+
     def lock_for_write(self, project, config):
         return config
 
@@ -104,7 +106,7 @@ def _reading(unit_id, want):
         "outcome": "resolved",
         "sentiment": 4,
         "failure_present": False,
-        "failure_mode": "none",
+        "failure_mode": "None.",
         "language": "English",
         "evidence": [{"quote": "where is it", "supports": "want"}],
         "signals": {"reasked": True},
@@ -236,6 +238,8 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
     assert fact.embeddings == {"want": [1.0, 0.0]}
     assert fact.reading_mode == "basic"
     assert fact.signals["reasked"] == 1
+    # No failure, however the reading says so.
+    assert fact.failure_mode == ""
     assert fact.quotes == [{"quote": "where is it", "turn": 0}]
     # Assigned by centroid in version 1: u1 into Tracking, u2 into Orders.
     by_unit = {unit_id: (topic_id, kw) for _, unit_id, topic_id, kw in store.assigned}
@@ -246,6 +250,82 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
     assert by_unit["u2"][1]["sub_topic_id"] is None
     assert all(kw["assigned_by"] == "centroid" for _, _, _, kw in store.assigned)
     assert all(kw["taxonomy_version"] == 1 for _, _, _, kw in store.assigned)
+
+
+@needs_buildout
+def test_only_the_units_read_count_as_done(observe_project, config, store, monkeypatch):
+    """Three were drawn and one could not be read: the sort starts from two,
+    and its pages bring the third back."""
+    found = FakeDiscover()
+    found.discover = lambda _project_id, **_kwargs: {**FOUND, "sampled": 3}
+    monkeypatch.setattr(enable, "_discover", lambda: found)
+
+    result = enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
+    )
+
+    assert result == {"topics": 2, "sampled": 2}
+    config.refresh_from_db()
+    assert unread.noted(config.backfill_progress) == {}
+
+
+@needs_buildout
+def test_the_first_sample_is_charged_once_for_each_start(
+    observe_project, config, store, monkeypatch
+):
+    """Erased and turned on again, a project may be sampled alike. A retry
+    within one start keeps its id."""
+    from ee.agenthub.topics import drain
+    from tracer.services.topics import erasure
+
+    charged = []
+    module = type(sys)("ee.agenthub.topics.billing")
+    module.cap_reached = lambda organization, project, n_units: False
+    module.charge_units = lambda *args: charged.append(args[-1])
+    monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", module)
+    monkeypatch.setattr(drain, "_gate_denied", lambda organization_id: False)
+    read = {
+        unit_id: {**reading, "reading_mode": "model"}
+        for unit_id, reading in FOUND["readings"].items()
+    }
+    found = FakeDiscover()
+    found.discover = lambda _project_id, **_kwargs: {**FOUND, "readings": read}
+    monkeypatch.setattr(enable, "_discover", lambda: found)
+    saved = TopicConfig.objects.filter(pk=config.pk)
+
+    began = ["2026-12-20T09:00:00+00:00", "2026-12-20T15:00:00+00:00"]
+    for started_at in (*began, began[1]):
+        saved.update(enabled=False, status=TopicConfigStatus.OFF)
+        erasure.erase_project(observe_project.id, accept_loss=True)
+        saved.update(
+            enabled=True,
+            status=TopicConfigStatus.BACKFILLING,
+            backfill_progress={"started_at": started_at},
+        )
+        enable.run_enable_discover({"project_id": str(observe_project.id)})
+
+    first, again, retried = charged
+    assert first != again
+    assert again == retried
+
+
+@needs_buildout
+def test_a_sweeps_first_units_that_were_not_read_are_noted(
+    observe_project, config, store, monkeypatch
+):
+    """The sweep goes on after the units it handed over, so the one that
+    could not be read is tried again from the note."""
+    found = FakeDiscover()
+    monkeypatch.setattr(enable, "_discover", lambda: found)
+    monkeypatch.setattr(enable, "_launch_layouts", lambda *_args: None)
+
+    result = enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "initial_ids": ["u1", "u2", "u3"]}
+    )
+
+    assert result["sampled"] == FOUND["sampled"]
+    config.refresh_from_db()
+    assert set(unread.noted(config.backfill_progress)) == {"u3"}
 
 
 @needs_buildout
@@ -879,6 +959,22 @@ def test_progress_pauses_when_credits_run_out(observe_project, config, monkeypat
     assert config.backfill_progress["total"] == 100
     if hasattr(config, "paused_reason"):
         assert config.paused_reason == "credits"
+
+
+def test_a_unit_whose_reading_failed_is_not_counted_as_done(observe_project, config):
+    step = {"project_id": str(observe_project.id), "total": 80, "lens": None}
+    now = timezone.now()
+    unread.settle(config, failed=["a", "b"], through=[], now=now)
+
+    enable.run_progress({**step, "done": 50})
+    config.refresh_from_db()
+    assert config.backfill_progress["done"] == 48
+
+    # Read after all: done.
+    unread.settle(config, failed=[], through=["a", "b"], now=now)
+    enable.run_progress({**step, "done": 50})
+    config.refresh_from_db()
+    assert config.backfill_progress["done"] == 50
 
 
 def test_progress_of_a_new_lens(observe_project, config):
