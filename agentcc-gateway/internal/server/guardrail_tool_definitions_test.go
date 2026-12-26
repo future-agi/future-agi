@@ -219,7 +219,6 @@ func (p definitionPlace) send(t *testing.T, g *rf17Gateway, text string) (sent s
 // as it is, and the log says where the secret is, never what it is.
 func TestSecretDetection_RewritesDescriptionsAndRecordsTheRest(t *testing.T) {
 	for _, p := range slices.Concat(chatDefinitionPlaces, nativeDefinitionPlaces, geminiSchemaPlaces) {
-		native := !strings.HasPrefix(p.path, "/v1/chat")
 		for _, m := range definitionModes {
 			for _, where := range []string{"rule", "organization", "key policy"} {
 				if p.refused(where, m.action) {
@@ -237,11 +236,8 @@ func TestSecretDetection_RewritesDescriptionsAndRecordsTheRest(t *testing.T) {
 					entry := g.entry(t)
 					record := fmt.Sprint(entry["guardrail_results"])
 					outcome := map[bool]string{true: "redacted", false: "logged"}[p.sent == ""]
-					switch {
-					case p.sent != "" && m.action == "warn":
+					if p.sent != "" && m.action == "warn" {
 						outcome = "warned"
-					case native && where != "key policy":
-						outcome = "logged" // as of a message's rewrite on these routes
 					}
 					if fmt.Sprint(entry["guardrail_triggered"]) != "true" || !strings.Contains(record, "outcome:"+outcome) || p.sent != "" && !strings.Contains(record, "(1 found); sent unchanged: "+p.sent) {
 						t.Errorf("record %s, want outcome %s and the place %q", record, outcome, p.sent)
