@@ -74,7 +74,7 @@ function Points({ projectId, points, xName, yName, at }) {
           )}, ${yName} ${number(point.y, null, scaleOf(y0, y1))}`;
           const id = point.trace_id || point.span_id;
           return (
-            <CustomTooltip key={id} title={words}>
+            <CustomTooltip key={id} show title={words}>
               <Box
                 component={href ? RouterLink : "span"}
                 {...(href && { to: href })}
@@ -198,7 +198,7 @@ function Cells({ projectId, label, agreement, at }) {
                             count ? 0.06 + (count / top) * 0.34 : 0,
                           ),
                           outline: isPicked ? "2px solid" : "none",
-                          outlineColor: "primary.main",
+                          outlineColor: markColor,
                           outlineOffset: -2,
                           ...(count && FOCUS_SX),
                         }}

@@ -98,7 +98,7 @@ function Controls({
         setDateFilter={setDate}
         sx={{ height: 28 }}
       />
-      <CustomTooltip title="Dates here are when a score was given, not when its trace ran. The filters of the Trace list do not apply.">
+      <CustomTooltip show title="Dates here are when a score was given, not when its trace ran. The filters of the Trace list do not apply.">
         <Box
           component="span"
           tabIndex={0}
@@ -253,6 +253,7 @@ function ScoresPage({ observeId }) {
         <NoScoresHere
           source={source}
           lastAt={overview.last_at}
+          countedFrom={overview.counted_from}
           dateFilter={dateFilter}
           onRange={setRange}
           onClearSource={clearSource}

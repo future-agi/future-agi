@@ -13,7 +13,7 @@ import { markColor, quietMarkColor } from "./scoreColors";
 export const FOCUS_SX = {
   "&:focus-visible": {
     outline: "2px solid",
-    outlineColor: "primary.main",
+    outlineColor: (theme) => theme.palette.border.focus,
     outlineOffset: -2,
   },
 };
@@ -51,7 +51,7 @@ const TYPE_ICONS = {
 export function ScoreTypeIcon({ type }) {
   const [icon, name] = TYPE_ICONS[type] || TYPE_ICONS.text;
   return (
-    <CustomTooltip title={name}>
+    <CustomTooltip show title={name}>
       <Box
         component="span"
         role="img"
@@ -85,7 +85,7 @@ export function OpensItems({ links, label, title, sx, children, ...other }) {
   const tip = title ?? `Opens ${opens}`;
   if (links.length === 1)
     return (
-      <CustomTooltip title={tip}>
+      <CustomTooltip show title={tip} placement="top">
         <Box
           component={RouterLink}
           to={links[0].href}
@@ -99,7 +99,7 @@ export function OpensItems({ links, label, title, sx, children, ...other }) {
     );
   return (
     <>
-      <CustomTooltip title={anchor ? "" : tip}>
+      <CustomTooltip show title={anchor ? "" : tip} placement="top">
         <Box
           component="button"
           type="button"
@@ -154,7 +154,7 @@ ItemsInText.propTypes = { links: PropTypes.array.isRequired };
 export function Hint({ title, children, sx }) {
   if (!title) return children;
   return (
-    <CustomTooltip title={title}>
+    <CustomTooltip show describeChild title={title}>
       <Box
         component="span"
         tabIndex={0}

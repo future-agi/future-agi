@@ -265,9 +265,29 @@ describe("Annotation scores", () => {
   it("offers everyone's scores where the chosen source gave none", () => {
     hook.list = ok(overview([], { n: 0 }));
     renderView(`${PAGE}?source=api`);
+    expect(
+      screen.getByText("No scores from the API in this range"),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /everyone/i }));
     expect(address().has("source")).toBe(false);
     expect(lastAll().params).not.toHaveProperty("score_source");
+  });
+
+  it("does not call a range empty that was only looked through in part", () => {
+    hook.list = ok(
+      overview([], {
+        n: 0,
+        counted_from: new Date(2026, 10, 14, 9, 12).toISOString(),
+        last_at: "2026-11-10T08:00:00Z",
+      }),
+    );
+    renderView(`${PAGE}?source=human`);
+    expect(
+      screen.getByText("No scores from people since 14 November, 09:12"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The last one was given on 10 November 2026."),
+    ).toBeInTheDocument();
   });
 
   it("names the one score that has none in this range", () => {

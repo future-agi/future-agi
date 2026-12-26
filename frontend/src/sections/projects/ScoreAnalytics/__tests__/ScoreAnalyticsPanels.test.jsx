@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithRouter } from "src/utils/test-utils";
 import CompareScores from "../CompareScores";
 import OneScore from "../OneScore";
@@ -141,6 +141,21 @@ describe("one score", () => {
     });
   });
 
+  it("says more on hover: a bar what it opens, a day its numbers", async () => {
+    one(thumbsReport());
+    const tip = async (element, words) => {
+      fireEvent.mouseOver(element);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(words);
+      fireEvent.mouseLeave(element);
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    };
+    await tip(screen.getAllByTestId("score-bar")[1], "Opens 1 trace");
+    await tip(
+      screen.getAllByTestId("score-day").find((day) => day.tagName === "A"),
+      /100% thumbs up, 3 answers\s*Opens 3 traces/,
+    );
+  });
+
   it("offers the lists where one bar counts traces, spans and sessions", () => {
     const report = starReport([3, 0, 0, 0, 1]);
     report.distribution.bucket_items[0] = items(2, 1);
@@ -201,7 +216,7 @@ describe("one score", () => {
     expect(filterOf(users)).not.toHaveProperty("annotator_id");
   });
 
-  it("lists where two people differ, side by side, five and then all", () => {
+  it("lists where two people differ, side by side, five and then all", async () => {
     const difference = (index) => ({
       item: {
         source_type: "trace",
@@ -240,6 +255,10 @@ describe("one score", () => {
     );
     // The measure's name is in the hint alone.
     expect(screen.queryByText(/Krippendorff|kappa/i)).toBeNull();
+    fireEvent.mouseOver(screen.getByText("They mostly agree."));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Krippendorff's alpha 0\.65/,
+    );
     const rows = screen.getAllByTestId("score-difference");
     expect(rows).toHaveLength(5);
     expect(rows[1]).toHaveAttribute(

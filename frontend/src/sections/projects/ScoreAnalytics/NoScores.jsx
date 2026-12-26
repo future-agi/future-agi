@@ -7,7 +7,7 @@ import EmptyState from "src/components/empty-state";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
 import { formatDate } from "src/utils/report-utils";
-import { SOURCE_LABELS } from "./scoreText";
+import { giversText } from "./scoreText";
 
 // Nothing to show: no scores yet, none in the range, or none from the picked
 // giver. Each says which it is and leads on.
@@ -91,23 +91,31 @@ function rangeWithScores(lastAt, dateFilter) {
   return [formatDate(start), formatDate(new Date(last.getTime() + 1000))];
 }
 
-/** Scores exist, only not here. */
+/** Scores exist, only not here. In a range of very many scores only the latest
+ * are looked through, from `countedFrom` on. */
 export function NoScoresHere({
   name,
   source,
   lastAt,
+  countedFrom,
   dateFilter,
   onRange,
   onClearSource,
 }) {
-  const who = source ? ` from ${SOURCE_LABELS[source]?.toLowerCase?.()}` : "";
+  const [giver] = source
+    ? giversText({ sources: [{ score_source: source }] }, true)
+    : [];
   const what = name ? `No ${name} scores` : "No scores";
+  const who = giver ? ` from ${giver}` : "";
+  const when = countedFrom
+    ? `since ${format(new Date(countedFrom), "d MMMM, HH:mm")}`
+    : "in this range";
   const range = lastAt ? rangeWithScores(lastAt, dateFilter) : null;
   return (
     <EmptyState
       variant="no-results"
       icon="solar:calendar-linear"
-      title={`${what}${who.replace(" from api", " from the API")} in this range`}
+      title={`${what}${who} ${when}`}
       description={
         lastAt
           ? `The last one was given on ${format(new Date(lastAt), "d MMMM yyyy")}.`
@@ -141,6 +149,7 @@ NoScoresHere.propTypes = {
   name: PropTypes.string,
   source: PropTypes.string,
   lastAt: PropTypes.string,
+  countedFrom: PropTypes.string,
   dateFilter: PropTypes.array,
   onRange: PropTypes.func,
   onClearSource: PropTypes.func,

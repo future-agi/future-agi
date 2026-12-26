@@ -157,7 +157,7 @@ function ScoreRow({ row, href, comparison, now }) {
           gridRow: { xs: 4, md: "auto" },
         }}
       >
-        <CustomTooltip title={change.hint}>
+        <CustomTooltip show describeChild title={change.hint}>
           <Typography
             component="span"
             sx={{ ...text12, ...TONES[change.tone] }}
@@ -186,6 +186,8 @@ function ScoreRow({ row, href, comparison, now }) {
       </Typography>
       <Box role="cell" sx={{ minWidth: 0, ...HIDE_ON_PHONE }}>
         <CustomTooltip
+          show
+          describeChild
           title={list(
             row.sources.map(
               (entry) =>
@@ -234,7 +236,7 @@ export function OverviewLead({ overview }) {
       sx={{
         fontSize: 13,
         lineHeight: "20px",
-        maxWidth: "76ch",
+        maxWidth: "100ch",
         textWrap: "pretty",
         color: "text.secondary",
       }}
@@ -292,6 +294,8 @@ export default function ScoresOverview({ overview, scoreHref, now }) {
           <HeadCell>Spread</HeadCell>
           <HeadCell>
             <CustomTooltip
+              show
+              describeChild
               title={`Against ${beforeText(comparison.beforeWindow)}`}
             >
               <span>Change</span>
