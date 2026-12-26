@@ -493,6 +493,60 @@ class TestGetSecretKeysPagination:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    def test_type_filter_paginates_user_keys_without_non_user_displacement(
+        self, auth_client, seeded_keys, user, organization
+    ):
+        """Filtering by type=user counts and paginates only personal user keys."""
+        from accounts.models.user import OrgApiKey
+
+        for key_type in ("system", "coding_agent", "rl_trainer"):
+            OrgApiKey.objects.create(
+                name=f"{key_type}-key",
+                api_key=f"api-{key_type}-{uuid.uuid4().hex[:8]}",
+                secret_key=f"secret-{key_type}-{uuid.uuid4().hex[:8]}",
+                organization=organization,
+                type=key_type,
+                user=user,
+            )
+
+        page0 = auth_client.get(
+            f"{SECRET_KEYS_URL}?type=user&current_page_index=0&page_size=2"
+        )
+        page1 = auth_client.get(
+            f"{SECRET_KEYS_URL}?type=user&current_page_index=1&page_size=2"
+        )
+
+        assert page0.status_code == status.HTTP_200_OK
+        assert page1.status_code == status.HTTP_200_OK
+        assert _metadata(page0)["total_rows"] == len(seeded_keys)
+        assert _metadata(page0)["total_pages"] == 2
+        assert len(_rows(page0)) == 2
+        assert len(_rows(page1)) == 1
+        all_rows = _rows(page0) + _rows(page1)
+        assert all(row["type"] == "user" for row in all_rows)
+        assert {row["key_name"] for row in all_rows} == set(SEEDED_NAMES)
+
+    @pytest.mark.parametrize("excluded_type", ["ingest", "platform_emit"])
+    def test_type_filter_never_exposes_excluded_platform_types(
+        self, auth_client, user, organization, excluded_type
+    ):
+        """Excluded platform key types remain hidden even when requested explicitly."""
+        from accounts.models.user import OrgApiKey
+
+        OrgApiKey.objects.create(
+            name=f"{excluded_type}-hidden",
+            api_key=f"api-{excluded_type}-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-{excluded_type}-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type=excluded_type,
+            user=user,
+        )
+
+        response = auth_client.get(f"{SECRET_KEYS_URL}?type={excluded_type}")
+        assert response.status_code == status.HTTP_200_OK
+        assert _rows(response) == []
+        assert _metadata(response)["total_rows"] == 0
+
 
 @pytest.mark.integration
 @pytest.mark.api
