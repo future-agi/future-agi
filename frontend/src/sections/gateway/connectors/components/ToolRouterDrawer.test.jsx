@@ -752,7 +752,7 @@ it("counts what the own server of a connector holds, and says what a save closed
       approval: { require: "write", also_tools: ["docs/read"] },
     };
     return {
-      data: { result: { ...stored, closed_tools: ["docs/drop", "slack/*"] } },
+      data: { result: { ...stored, closed_tools: ["docs/drop", "slack/*"], waiting_tools: ["docs/read"] } },
     };
   });
   renderMcp(
@@ -790,7 +790,9 @@ it("counts what the own server of a connector holds, and says what a save closed
   fireEvent.click(save);
   expect(
     await screen.findByTestId("virtual-mcp-saved-banner"),
-  ).toHaveTextContent("This save closed docs/drop, slack/*:");
+  ).toHaveTextContent(
+    /This save closed docs\/drop, slack\/\*: .* lists them: docs\/read\./,
+  );
 });
 
 it("holds Save until the saved bundles could be read", async () => {

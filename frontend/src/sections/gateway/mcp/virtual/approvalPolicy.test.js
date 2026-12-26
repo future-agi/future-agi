@@ -3,6 +3,7 @@ import {
   approvalForm,
   approvalPatch,
   classifyToolApproval,
+  heldByName,
 } from "./approvalPolicy";
 
 describe("approval policy preserves explicit user choice", () => {
@@ -26,6 +27,13 @@ describe("approval policy preserves explicit user choice", () => {
       ttl_seconds: 300,
     };
     expect(approvalPatch(approvalForm(policy))).toEqual(policy);
+  });
+  it("reads the list in the other spelling of the settings API", () => {
+    const stored = { require: "write", alsoTools: ["mock/read"] };
+    expect(approvalPatch(approvalForm(stored)).also_tools).toEqual([
+      "mock/read",
+    ]);
+    expect(heldByName(stored)).toEqual(["mock/read"]);
   });
   it.each(["write", "destructive"])(
     "does not send a list that %s ignores and the form does not show",

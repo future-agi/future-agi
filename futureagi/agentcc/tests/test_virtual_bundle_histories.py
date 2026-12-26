@@ -14,7 +14,7 @@ from agentcc.services.virtual_bundle_rules import (
     RuleWouldGo,
     asks_for_writes,
     bundle_after_save,
-    closed_by_save,
+    effect_of_save,
 )
 from agentcc.tests.mcp_gateway_model import (
     REFUSED,
@@ -22,6 +22,8 @@ from agentcc.tests.mcp_gateway_model import (
     TOOLS,
     WAITS,
     decide,
+    matches,
+    seen_by_a_client,
 )
 
 pytestmark = pytest.mark.unit
@@ -195,7 +197,7 @@ def test_the_own_tools_of_a_rule_for_writes_come_along():
         (
             {"budgets": {"rpm_per_key": 3, "per_tool": {"read": {"rpm": 1}}}},
             "budgets",
-            {"per_tool": {"aa@work/*": {"rpm": 3}, "aa__read": {"rpm": 1}}},
+            {"per_tool": {"aa@work/*": {"rpm": 3}, "aa/read": {"rpm": 1}}},
         ),
     ],
 )
@@ -215,7 +217,7 @@ def test_a_connector_that_comes_later_is_open_like_the_others():
         assert saved["access"]["rules"] == [
             {"match": match, "allow": ["bb/read", "aa/*", "cc/*"]}
         ]
-        assert closed_by_save(first, saved) == []
+        assert effect(first, saved, own).closed == []
         # Out again and in again.
         assert save(save(saved, own, ["aa", "bb"]), own, ["aa", "bb", "cc"]) == saved
     # The second one is bb's own word for word, and says nothing of aa.
@@ -224,24 +226,150 @@ def test_a_connector_that_comes_later_is_open_like_the_others():
         written = bundle("aa", "bb", access={"rules": rules})
         saved = save(written, own, ["aa", "bb", "cc"])
         assert saved["access"] == written["access"]
-        assert closed_by_save(written, saved) == ["cc/*"]
+        assert effect(written, saved, own).closed == ["cc/*"]
 
 
-def test_a_save_says_what_it_closed():
-    stored = bundle("aa", tools={"exclude": ["aa/write"]})
-    own = {
-        "aa": {
-            "tools": {"exclude": ["aa/write", "aa/drop"]},
-            "overrides": {"aa/get_x": {"hidden": True}},
-            "access": {"rules": [{"match": {"key_ids": ["key-1"]}, "deny": ["*ad"]}]},
-        },
-        # Hidden there and not here before: it was never open in the bundle.
-        "bb": {"tools": {"exclude": ["bb/drop"]}},
+def effect(before, saved, own=None):
+    return effect_of_save(before, saved, own or {})
+
+
+@pytest.mark.parametrize("match", [{}, {"key_ids": ["key-2"]}])
+def test_a_rule_somebody_wrote_does_not_open_by_a_swap_or_a_return(match):
+    """In the words of the connector's own rule it closes every other connector. Which
+    ones the bundle has says so, not which ones the save names."""
+    rules = [{"match": match, "allow": ["aa/read"]}]
+    own = {"aa": {"access": {"rules": rules}}}
+    written = bundle("aa", "bb", access={"rules": rules})
+    swapped = save(written, own, ["aa", "cc"])
+    assert swapped["access"] == written["access"]
+    assert effect(written, swapped, own).closed == ["cc/*"]
+    alone = save(written, own, ["aa"])
+    back = save(alone, own, ["aa", "bb"])
+    assert back["access"] == written["access"]
+    assert effect(alone, back, own).closed == ["bb/*"]
+
+
+ALLOWS = {"allow": ["aa/read", "bb/*"], "match": {}}
+TO_ONE = {"match": {"key_ids": ["key-2"]}, "deny": ["aa/write"]}
+
+
+@pytest.mark.parametrize(
+    ("stored", "own", "members", "closed", "waiting"),
+    [
+        # Hiding goes by server/tool alone, there and here.
+        ({}, {"tools": {"exclude": ["aa__drop", "drop"]}}, ["aa"], [], []),
+        ({}, {"tools": {"exclude": ["*drop"]}}, ["aa"], ["aa/*drop"], []),
+        ({}, {"overrides": {"aa/read": {"hidden": True}}}, ["aa"], ["aa/read"], []),
+        # A deny rule goes by the names a client sees too.
+        ({}, {"access": {"rules": [{"deny": ["aa__drop"]}]}}, ["aa"], ["aa/drop"], []),
+        ({}, {"access": {"rules": [{"deny": ["aa_drop"]}]}}, ["aa"], ["aa/drop"], []),
+        (
+            {"tools": {"include": ["aa/go:now"]}},
+            {"access": {"rules": [{"deny": ["aa__go_now"]}]}},
+            ["aa"],
+            ["aa/go_now"],
+            [],
+        ),
+        # Without its server such a name fits no tool, there and here.
+        ({}, {"access": {"rules": [{"deny": ["go:now"]}]}}, ["aa"], [], []),
+        # Denied to one before, to everybody now.
+        (
+            {"access": {"rules": [TO_ONE]}},
+            {"access": {"rules": [{"deny": ["aa/write"]}]}},
+            ["aa"],
+            ["aa/write"],
+            [],
+        ),
+        # It was closed already.
+        (
+            {"tools": {"exclude": ["aa/*"]}},
+            {"tools": {"exclude": ["aa/drop"]}},
+            ["aa"],
+            [],
+            [],
+        ),
+        (
+            {"tools": {"include": ["aa/read"]}},
+            {"tools": {"exclude": ["aa/drop"]}},
+            ["aa"],
+            [],
+            [],
+        ),
+        # What the bundle still says about one that comes back.
+        ({"tools": {"exclude": ["bb/*"]}}, {}, ["aa", "bb"], ["bb/*"], []),
+        (
+            {"access": {"rules": [{"match": {}, "deny": ["bb/drop"]}]}},
+            {},
+            ["aa", "bb"],
+            ["bb/drop"],
+            [],
+        ),
+        ({"access": {"rules": [ALLOWS]}}, {}, ["aa", "cc"], ["cc/*"], []),
+        # The own server lists a tool that ran.
+        ({}, approval("listed", "aa/get_x"), ["aa"], [], ["aa/get_x"]),
+        (
+            approval("write", "aa/*"),
+            approval("listed", "aa/get_x"),
+            ["aa"],
+            [],
+            [],
+        ),
+    ],
+)
+def test_a_save_says_what_it_closed_and_what_waits(
+    stored, own, members, closed, waiting
+):
+    stored = bundle("aa", **stored)
+    saved = save(stored, {"aa": own}, members)
+    said = effect(stored, saved, {"aa": own})
+    assert (said.closed, said.waiting) == (closed, waiting)
+    again = effect(saved, save(saved, {"aa": own}, members), {"aa": own})
+    assert (again.closed, again.waiting) == ([], [])
+
+
+def test_a_new_bundle_closed_nothing():
+    own = {"aa": {"tools": {"exclude": ["aa/drop"]}}}
+    said = effect(None, save(None, own, ["aa", "bb"]), own)
+    assert (said.closed, said.waiting) == ([], [])
+
+
+@pytest.mark.parametrize("member", ["aa", "aa@work"])
+@pytest.mark.parametrize("tool", list(TOOLS))
+@pytest.mark.parametrize("form", ["aa/{}", "aa_{}", "aa__{}", "a*{}"])
+def test_what_an_own_server_denies_or_holds_is_so_with_an_account_too(
+    member, tool, form
+):
+    name = form.format(seen_by_a_client(tool) if "__" in form else tool)
+    trusted = {"aa": True}
+    for settings, result in (
+        ({"access": {"rules": [{"match": {}, "deny": [name]}]}}, REFUSED),
+        (approval("listed", name), WAITS),
+        ({"budgets": {"per_tool": {name: {"rpm": 0}}}}, REFUSED),
+    ):
+        assert decide({"members": ["aa"], **settings}, trusted, "aa", tool) == result
+        saved = save(None, {"aa": settings}, [member], asked=False)
+        assert decide(saved, trusted, member, tool) == result
+
+
+@pytest.mark.parametrize("spelled", ["also_tools", "alsoTools"])
+def test_a_list_in_the_other_spelling_of_the_contract_stays(spelled):
+    rule = {"require": "write", spelled: ["aa/read"], **ONCE}
+    saved = save(bundle(approval=rule), {"aa": approval("listed", "aa/get_x")})
+    assert saved["approval"]["also_tools"] == ["aa/read", "aa/get_x"]
+    assert "alsoTools" not in saved["approval"]
+    saved = save(None, {"aa": {"approval": rule}}, asked=False)
+    assert saved["approval"]["also_tools"] == ["aa/read"]
+
+
+def test_every_spelling_of_the_contract_is_known():
+    limits = {
+        "maxToolUSDPerRun": 1,
+        "maxToolCallsPerRun": 2,
+        "max_tool_calls_per_run": 3,
     }
-    saved = save(stored, own, ["aa", "bb"])
-    assert closed_by_save(stored, saved) == ["aa/drop", "aa/get_x", "aa/*ad"]
-    assert closed_by_save(saved, save(saved, own, ["aa", "bb"])) == []
-    assert closed_by_save(None, save(None, own, ["aa", "bb"])) == []
+    saved = save(bundle(budgets=limits, cacheScope="private"))
+    assert saved["budgets"] == {"max_tool_usd_per_run": 1, "max_tool_calls_per_run": 3}
+    assert saved["cache_scope"] == "private"
 
 
 def test_a_rule_for_writes_does_not_go_without_a_word():
@@ -354,9 +482,10 @@ class Settings:
     def name(self, servers):
         chance, server = self.chance, self.chance.choice(servers)
         tool, luck = chance.choice(list(TOOLS)), chance.random()
-        if luck < 0.1:
+        if luck < 0.15:
             stars = ["*", f"*{tool}", "*r*", f"{server[0]}*", f"{server}__*"]
-            return chance.choice([tool, *stars, f"{server}__{tool}"])
+            seen = f"{server}__{seen_by_a_client(tool)}"
+            return chance.choice([tool, *stars, seen, seen, f"{server}_{tool}"])
         if luck < 0.85:
             return f"{server}/{tool}"
         return chance.choice([f"{server}/*", f"{server}/r*", f"{server}/*r*"])
@@ -400,6 +529,8 @@ class Settings:
         if self.chance.random() < 0.3:
             # Left there by another rule.
             made.setdefault("tools", self.names(servers))
+        if "also_tools" in made and self.chance.random() < 0.3:
+            made["alsoTools"] = made.pop("also_tools")
         return made
 
     def budgets(self, servers):
@@ -422,11 +553,19 @@ class Settings:
 
 def one_spelling(virtual_server):
     """As the gateway reads it."""
-    budgets = virtual_server.get("budgets") or {}
-    if "perTool" not in budgets:
-        return virtual_server
-    budgets = {"per_tool": budgets["perTool"], **budgets}
-    return {**virtual_server, "budgets": budgets}
+    seen = dict(virtual_server)
+    for part, other, name in (
+        ("budgets", "perTool", "per_tool"),
+        ("approval", "alsoTools", "also_tools"),
+    ):
+        settings = seen.get(part) or {}
+        if other in settings:
+            seen[part] = {name: settings[other], **settings}
+    return seen
+
+
+def server_of(member):
+    return member.split("@")[0]
 
 
 def outcomes(virtual_server, members, trusted):
@@ -454,8 +593,14 @@ def one_history(seed):
     for name in SERVERS:
         settings.change(own[name], [name])
     stored, saves = None, 0
+    # Some connectors stand in the bundle with the label of an account.
+    called = {n: f"{n}@work" if chance.random() < 0.25 else n for n in SERVERS}
     for _ in range(chance.randint(2, 6)):
-        members = list(stored["members"]) if stored else chance.sample(SERVERS, 2)
+        members = (
+            list(stored["members"])
+            if stored
+            else [called[name] for name in chance.sample(SERVERS, 2)]
+        )
         if stored:
             for name in SERVERS:
                 if chance.random() < 0.3:
@@ -463,7 +608,7 @@ def one_history(seed):
             if chance.random() < 0.4:
                 settings.change(stored, members)
             turn = chance.random()
-            missing = [name for name in SERVERS if name not in members]
+            missing = [name for name in called.values() if name not in members]
             if turn < 0.3 and missing:
                 members.append(missing[0])
             elif turn < 0.45 and len(members) > 1:
@@ -482,8 +627,19 @@ def one_history(seed):
     return saves
 
 
+def at_its_server(settings, member, trusted):
+    """What the own server of ``member`` does with each call."""
+    server = server_of(member)
+    return {
+        (member, tool, number): result
+        for (_, tool, number), result in outcomes(settings, [server], trusted).items()
+    }
+
+
 def check(before, own, members, named, saved, trusted, said):
     after = outcomes(saved, members, trusted)
+    effect = effect_of_save(before, saved, own)
+    own = {member: own[server_of(member)] for member in members}
     had = [m for m in members if before and m in before["members"]]
     # What the stored bundle says about each connector, also about one that was in
     # it once: its list of shown tools may leave out the others only.
@@ -498,13 +654,13 @@ def check(before, own, members, named, saved, trusted, said):
     there = {
         call: result
         for name in members
-        for call, result in outcomes(own[name], [name], trusted).items()
+        for call, result in at_its_server(own[name], name, trusted).items()
     }
     named_here = {
         (member, tool, number): decide(
             one_spelling({**own[member], "tools": without_include(own[member])}),
             trusted,
-            member,
+            server_of(member),
             tool,
             caller,
         )
@@ -529,7 +685,7 @@ def check(before, own, members, named, saved, trusted, said):
                 now,
                 said,
             )
-        if closed(own[member], member, tool):
+        if closed(own[member], server_of(member), tool):
             assert now == REFUSED, (call, now, said)
         if named.get("asked") and not TOOLS[tool][0]:
             assert now <= WAITS, (call, now, said)
@@ -539,7 +695,7 @@ def check(before, own, members, named, saved, trusted, said):
         by_name = theirs.get("also_tools" if writes else "tools")
         if there[call] == WAITS and by_name:
             only = rule("listed", *by_name)
-            held = outcomes({**own[member], "approval": only}, [member], trusted)
+            held = at_its_server({**own[member], "approval": only}, member, trusted)
             assert held[call] != WAITS or now <= WAITS, (call, now, said)
         # Nothing closes that nobody closed.
         if member in had and now < was[call] and "asked" not in named:
@@ -548,23 +704,38 @@ def check(before, own, members, named, saved, trusted, said):
             # A name without its server has no effect there. In the bundle it has:
             # the safe side.
             bare = {**own[member], "naming": "flat"}
-            theirs = outcomes(bare, [member], trusted)[call]
+            theirs = at_its_server(bare, member, trusted)[call]
             assert (
                 raised
                 or min(theirs, there[call]) < was[call]
-                or closed(own[member], member, tool)
+                or closed(own[member], server_of(member), tool)
             ), (call, was[call], now, said)
+        # The answer names what it closed, and nothing else. A list can hold a tool by
+        # the name a client sees, and then nothing says which signs were in it.
+        name = [f"{member}/{tool}", f"{member}/{seen_by_a_client(tool)}"]
+        if member in had and now == REFUSED < was[call]:
+            assert matches(effect.closed, name), (call, effect, said)
+        kept = (before or {}).get("approval", {}).get("require")
+        if member in had and (was[call], now) == (RUNS, WAITS):
+            if kept == saved["approval"]["require"]:
+                assert matches(effect.waiting, name), (call, effect, said)
+        if matches(effect.waiting, name):
+            assert now <= WAITS, (call, effect, said)
+        if matches(effect.closed, name):
+            callers = range(len(CALLERS))
+            results = [after[member, tool, number] for number in callers]
+            assert REFUSED in results, (call, effect, said)
 
 
 def open_to(before, had, coming):
-    """The bundle, with those that come in open where a rule of it allows all of
-    each connector but one: such a rule can be the one that connector brought. The
-    rules somebody wrote have a test of their own."""
+    """The bundle, with those that come in open where a rule of it allows one of its
+    connectors in part and each other one whole: such a rule can be the one that
+    connector brought. The rules somebody wrote have tests of their own."""
     bundle = copy.deepcopy(before)
     for written in (bundle.get("access") or {}).get("rules") or []:
         allow = written.get("allow") or []
         parts = [member for member in had if f"{member}/*" not in allow]
-        if allow and not written.get("deny") and len(parts) < 2:
+        if allow and not written.get("deny") and len(parts) < 2 <= len(had):
             allow += [f"{member}/*" for member in coming]
     return bundle
 
@@ -573,8 +744,10 @@ def without_include(own):
     return {"exclude": (own.get("tools") or {}).get("exclude")}
 
 
-def names(patterns, server):
-    return any(name.startswith((f"{server}/", f"{server}__")) for name in patterns)
+def names(patterns, member):
+    server = server_of(member)
+    begins = (f"{server}/", f"{server}__", f"{server}@")
+    return any(name.startswith(begins) for name in patterns)
 
 
 def closed(own, member, tool):

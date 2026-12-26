@@ -4022,24 +4022,36 @@ settled as before, and respect `max_cost_usd_per_call`.
 - A name with a star on one connector's own server, such as `*` or `*delete*`, is
   about the tools of that connector. Before, a save applied it to every connector
   of the bundle.
-- The answer of a save names in `closed_tools` what this save closed, and the
-  bundle builder says it: tools of the connectors that the bundle had, and a
-  connector that came in but that an access rule of the bundle leaves out.
+- What a connector's own server denies or lists for approval holds for the same
+  connector with an account too, whichever form of the tool's name the list uses.
+- The answer of a save has two new lists, and the bundle builder says what is in
+  them: `closed_tools`, the tools that the bundle refuses since that save, and
+  `waiting_tools`, the tools that it put on the bundle's approval list.
 - `require_approval_for_write: false` alone does not switch off the rule of a
   bundle that asks for writes: it is answered 409 `bundle_approval_rule_on`.
 
 Proof: `TestW5ApprovalPolicy`, `test_a_list_that_another_rule_left_has_no_effect`,
-`test_a_save_says_what_it_closed`, `test_random_histories`,
+`test_a_save_says_what_it_closed_and_what_waits`, `test_random_histories`,
+`test_what_an_own_server_denies_or_holds_is_so_with_an_account_too`,
 `test_is_not_dropped_by_a_page_that_does_not_know_it`.
 
 **Who notices:** organizations that use a name with a star on the own server of one
 connector, that hide a tool on a connector's own server while a bundle still shows it,
-or whose programs switch a bundle's approval off. **What to do:** to refuse a tool on
-every connector, write the name on the bundle itself, under Gateway > Connectors & MCP >
-MCP servers & bundles, Virtual servers. A tool that a save hid stays hidden in the
-bundle: to have it back, show it on the connector's own server and take it out of the
-bundle's hidden tools there. A program that switches approval off sends
+that list a tool for approval there which runs in a bundle until now, or whose programs
+switch a bundle's approval off. **What to do:** to refuse a tool on every connector,
+write the name on the bundle itself, under Gateway > Connectors & MCP > MCP servers &
+bundles, Virtual servers. A tool that a save hid stays hidden in the bundle: to have it
+back, show it on the connector's own server and take it out of the bundle's hidden
+tools there. A program that switches approval off sends
 `approval_policy: {"mode": "none"}`.
+
+**Update the app and the gateway together, and go back with both together.** An older
+gateway refuses the push of a configuration that has `also_tools`, takes the rest at
+its next regular load, and lets the tools in that list run without a yes. An older app
+refuses such a configuration as a whole: the model calls of that organization are
+answered 503, and its gateway settings cannot be saved, until each bundle that has the
+list is saved again there. Before going back, look for `also_tools` under
+`mcp.virtual_servers` in the organization's configuration.
 
 ### A virtual bundle, the managed tools switch or a guardrail policy sync no longer loses a config save made at the same moment
 

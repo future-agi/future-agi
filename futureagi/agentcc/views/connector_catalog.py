@@ -588,9 +588,15 @@ class ConnectorVirtualBundleResultSerializer(ConnectorVirtualBundleSummarySerial
     closed_tools = serializers.ListField(
         child=serializers.CharField(),
         help_text=(
-            "Names, some with a star, of what this save closed: tools of the "
-            "connectors the bundle had that it refuses since then, and a "
-            "connector that came in but that an access rule of the bundle closes."
+            "Tools that the bundle refuses since this save, to everybody or to "
+            "somebody. Written as connector/tool, some with a star."
+        ),
+    )
+    waiting_tools = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=(
+            "Tools that this save put on the bundle's approval list, because the own "
+            "server of their connector lists them. Written like closed_tools."
         ),
     )
     version = serializers.IntegerField()

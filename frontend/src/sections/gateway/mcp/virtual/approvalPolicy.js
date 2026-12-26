@@ -2,8 +2,10 @@ import { globMatch } from "./virtualServers";
 
 // The tools a rule holds by name. Beside "write" and "destructive" they have a
 // field of their own: the gateway ignores a tools list that was left there.
+// The settings API takes and stores that field in two spellings.
+const alsoTools = (policy) => policy?.also_tools ?? policy?.alsoTools;
 export const heldByName = (policy) =>
-  (policy?.require === "listed" ? policy.tools : policy?.also_tools) || [];
+  (policy?.require === "listed" ? policy.tools : alsoTools(policy)) || [];
 
 const patternsOf = (text) => [
   ...new Set(
@@ -18,8 +20,8 @@ export function approvalForm(policy) {
   return {
     require: policy?.require || "none",
     tools: (policy?.tools || []).join("\n"),
-    alsoTools: (policy?.also_tools || []).join("\n"),
-    alsoStored: Boolean(policy?.also_tools?.length),
+    alsoTools: (alsoTools(policy) || []).join("\n"),
+    alsoStored: Boolean(alsoTools(policy)?.length),
     validity: policy?.validity || "once",
     ttl: String(policy?.ttl_seconds ?? 300),
   };

@@ -103,9 +103,9 @@ class TestVirtualBundlesAPI:
         assert body["approval"] == {
             "require": "write",
             "validity": "once",
-            "also_tools": ["github__create_issue"],
+            "also_tools": ["github/create_issue", "github__create_issue"],
         }
-        assert body["closed_tools"] == []
+        assert (body["closed_tools"], body["waiting_tools"]) == ([], [])
         assert body["version"] == 2
         assert body["gateway_synced"] is True
         assert gateway_request.called
@@ -118,7 +118,8 @@ class TestVirtualBundlesAPI:
         stored_vs = active.mcp["virtual_servers"]["ops-bundle"]
         assert stored_vs["id"] == body["virtual_server_id"]
         assert stored_vs["members"] == ["github", "linear"]
-        assert stored_vs["tools"] == {"exclude": ["github__delete_repo"]}
+        # Hidden without its server on the own server, where it hides nothing.
+        assert "tools" not in stored_vs
         assert stored_vs["approval"]["require"] == "write"
         assert active.mcp["enabled"] is True
 
@@ -485,12 +486,8 @@ class TestABundleThatIsSavedAgain:
             },
         )
         result = self._save(auth_client, [member])
-        assert result["closed_tools"] == [
-            "github/ban",
-            "github/wipe",
-            "github/invite",
-            "github/post",
-        ]
+        names = ("ban", "wipe", "invite", "post")
+        assert result["closed_tools"] == [f"{member}/{name}" for name in names]
         desk = self._desk(user.organization)
         allowed = self.BUNDLE["access"]["rules"][0]
         wanted = {

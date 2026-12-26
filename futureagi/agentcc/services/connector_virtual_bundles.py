@@ -40,7 +40,7 @@ from agentcc.services.virtual_bundle_rules import (
     RuleWouldGo,
     asks_for_writes,
     bundle_after_save,
-    closed_by_save,
+    effect_of_save,
     is_new_bundle,
 )
 
@@ -736,6 +736,7 @@ def save_virtual_bundle(
     synced = bool(push_org_config(str(org.id), new_config))
 
     saved_vs = (new_config.mcp or {}).get("virtual_servers", {}).get(clean_slug, {})
+    effect = effect_of_save(existing_vs, saved_vs, vservers)
     result: dict[str, Any] = {
         "slug": clean_slug,
         "virtual_server_id": saved_vs.get("id") or vs_id,
@@ -747,7 +748,8 @@ def save_virtual_bundle(
         "require_approval_for_write": asks_for_writes(saved_vs.get("approval")),
         "approval": dict(saved_vs.get("approval") or {}),
         "allowed_groups": extract_allowed_groups(saved_vs),
-        "closed_tools": closed_by_save(existing_vs, saved_vs),
+        "closed_tools": effect.closed,
+        "waiting_tools": effect.waiting,
         "version": new_config.version,
         "gateway_synced": synced,
     }

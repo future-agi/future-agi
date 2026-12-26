@@ -445,6 +445,7 @@ export default function ToolRouterDrawer({
             ? savedRule
             : null,
         closedTools: result.closed_tools || [],
+        waitingTools: result.waiting_tools || [],
         ruleBrought: !sameRule(savedRule, takesRuleAway ? NO_RULE : storedRule),
         version: result.version ?? null,
         gatewaySynced: result.gateway_synced !== false,
@@ -963,7 +964,10 @@ export default function ToolRouterDrawer({
                   ? ` ${savedBundle.ruleBrought ? "Its connectors brought an approval rule along" : "It has an approval rule"}, for ${heldCalls(savedBundle.rule)}. ${approvalStoreMissing ? CALLS_REFUSED : "These calls wait for approval."}`
                   : ""}
                 {savedBundle.closedTools.length > 0
-                  ? ` This save closed ${savedBundle.closedTools.join(", ")}: a connector's own server hides or denies it, or an access rule of this bundle leaves it out.`
+                  ? ` This save closed ${savedBundle.closedTools.join(", ")}: a connector's own server or this bundle hides or denies it.`
+                  : ""}
+                {savedBundle.waitingTools.length > 0
+                  ? ` From now on these wait for approval, because a connector's own server lists them: ${savedBundle.waitingTools.join(", ")}.`
                   : ""}
                 {savedBundle.gatewayWarning
                   ? ` ${savedBundle.gatewayWarning}`

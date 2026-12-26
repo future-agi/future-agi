@@ -375,7 +375,7 @@ class TestTheRuleOfABundle:
                 {"require": "listed", "tools": ["set", "stock/get"]},
                 {
                     "require": "listed",
-                    "tools": ["stock__set", "stock/get"],
+                    "tools": ["stock/set", "stock/get"],
                     "validity": "once",
                 },
             ),

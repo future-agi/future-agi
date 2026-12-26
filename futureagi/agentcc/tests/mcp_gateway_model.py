@@ -14,6 +14,8 @@ TOOLS = {
     "get_x": (True, None),
     "write": (False, False),
     "drop": (False, True),
+    # A sign that the name a client sees does not have.
+    "go:now": (True, None),
 }
 
 
@@ -25,14 +27,19 @@ def matches(patterns, names):
     )
 
 
+def seen_by_a_client(name):
+    return re.sub("[^A-Za-z0-9_.-]", "_", name)
+
+
 def _names(virtual_server, member, tool):
     """The forms include and exclude match, those an allow list matches, and
     those every other list does."""
     server, _, account = member.partition("@")
     refs = [f"{member}/{tool}"] + ([f"{server}/{tool}"] if account else [])
-    default = f"{server}_{account}__{tool}" if account else f"{server}__{tool}"
-    stable = [*refs, f"{server}__{tool}", default]
-    exposed = tool if virtual_server.get("naming") == "flat" else default
+    default = seen_by_a_client(f"{member.replace('@', '_')}__{tool}")
+    stable = [*refs, f"{server}_{tool}", default]
+    flat = virtual_server.get("naming") == "flat"
+    exposed = seen_by_a_client(tool) if flat else default
     for ref in refs:
         exposed = _override(virtual_server, ref).get("name") or exposed
     return refs, stable, [*stable, exposed]
