@@ -1133,6 +1133,52 @@ class TestOneScore:
             {"value": "up"},
             project=project,
             at=long_ago + timedelta(days=2),
+    def test_who_is_apart_from_the_others_on_the_same_traces(
+        self, auth_client, project, star_label, thumbs_label, make_reviewer
+    ):
+        people = [make_reviewer(name) for name in ("Asha", "Ben", "Mei")]
+
+        def scored(label, index, answers):
+            trace_id = uuid.uuid4()
+            for person, value in zip(people, answers, strict=False):
+                _score(
+                    label,
+                    value,
+                    project=project,
+                    trace_id=trace_id,
+                    created_at=DAY + timedelta(minutes=index),
+                    annotator=person,
+                )
+
+        for index in range(24):
+            good = 4 + index % 2
+            # Ben is a star or two below, Mei now and then one off either way.
+            scored(
+                star_label,
+                index,
+                [
+                    {"rating": stars}
+                    for stars in (good, good - 1 - index % 3 // 2, good + index % 4 - 1)
+                    if stars <= 5
+                ],
+            )
+            scored(
+                thumbs_label,
+                index,
+                [{"value": "up"}, {"value": "down" if index % 5 == 0 else "up"}],
+            )
+
+        def apart(label):
+            people = _one(auth_client, project, label)["details"]["people"]
+            return {entry["name"]: entry["apart"] for entry in people}
+
+        found = apart(star_label)
+        assert found["Ben"]["n"] == 24
+        assert found["Ben"]["delta"] < -1
+        assert found["Mei"] is None
+        # One in five the other way can be chance.
+        assert apart(thumbs_label) == {"Asha": None, "Ben": None}
+
         )
         # Another score's answers do not stand in for this one's.
         _score(numeric_label, {"value": 1}, project=project, created_at=DAY)

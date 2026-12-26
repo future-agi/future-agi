@@ -219,6 +219,25 @@ def unusual_means(days: Sequence[Sequence[float]]) -> list[bool]:
     return flags
 
 
+def is_apart(gaps: Sequence[float], tried: int) -> bool:
+    """Whether one person's answers are further from those of others on the same
+    things than chance explains. ``gaps`` holds the difference on each thing,
+    ``tried`` is how many people this is asked of at once: with ten, one of ten
+    unlikely gaps is likely."""
+    n = len(gaps)
+    if n < MIN_ANSWERS_TO_COMPARE:
+        return False
+    try:
+        mean = math.fsum(gaps) / n
+        variance = math.fsum((gap - mean) ** 2 for gap in gaps) / (n - 1)
+    except OverflowError:
+        return False
+    if variance <= 0:
+        return mean != 0
+    z = abs(mean) / math.sqrt(variance / n)
+    return math.erfc(z / math.sqrt(2)) * tried <= math.erfc(CLEAR_Z / math.sqrt(2))
+
+
 def _expected_all_same(counts: Sequence[int], answers: int) -> float:
     """The chance that ``answers`` answers drawn without replacement from a
     pool with these counts are all the same."""

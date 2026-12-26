@@ -41,6 +41,7 @@ from model_hub.models.score import Score
 from tracer.services import score_analytics as base
 from tracer.services.score_stats import (
     is_ahead,
+    is_apart,
     mean_change,
     moments,
     repeats,
@@ -478,6 +479,38 @@ def _person_of(answer: Answer) -> tuple[str, str | None]:
     return (answer.score_source, None)
 
 
+def apart_from_others(
+    label: Any, category: str | None, answers: Iterable[Answer]
+) -> dict[str, dict[str, Any]]:
+    """The people whose answers are further from those of the others on the
+    same things than chance explains: on how many, and by how much. What they
+    were given to score is no reason then, and an average over everyone
+    depends on how much of it is theirs."""
+    kind = base.kind_of(label.type)
+    if kind == "text" or (kind == "categorical" and category is None):
+        return {}
+
+    def number(answer: Answer) -> float:
+        value = answer.value
+        return value if kind == "numeric" else float(category in value)
+
+    gaps: dict[str, list[float]] = defaultdict(list)
+    for by_person in _latest_by_person(answers).values():
+        if len(by_person) < 2:
+            continue
+        numbers = {person: number(answer) for person, answer in by_person.items()}
+        for person, own in numbers.items():
+            others = [value for other, value in numbers.items() if other != person]
+            mean = base.stats.numeric_mean(others)
+            if mean is not None and math.isfinite(own - mean):
+                gaps[person].append(own - mean)
+    return {
+        person: {"n": len(found), "delta": math.fsum(found) / len(found)}
+        for person, found in gaps.items()
+        if is_apart(found, len(gaps))
+    }
+
+
 def givers(
     label: Any, category: str | None, answers: Iterable[Answer], names: dict[str, str]
 ) -> list[dict[str, Any]]:
@@ -486,6 +519,7 @@ def givers(
     grouped: dict[tuple[str, str | None], list[Answer]] = defaultdict(list)
     for answer in answers:
         grouped[_person_of(answer)].append(answer)
+    apart = apart_from_others(label, category, answers)
     kind = base.kind_of(label.type)
     entries: list[dict[str, Any]] = []
     for (source, annotator_id), given in grouped.items():
@@ -501,6 +535,7 @@ def givers(
                 "name": names.get(annotator_id) if annotator_id else None,
                 "n": len(given),
                 "value": value,
+                "apart": apart.get(annotator_id or ""),
                 "items": count_items(given),
                 "last_at": max(answer.at for answer in given),
             }

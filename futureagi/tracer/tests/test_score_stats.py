@@ -6,6 +6,7 @@ import pytest
 
 from tracer.services.score_stats import (
     is_ahead,
+    is_apart,
     mean_change,
     mean_gap,
     moments,
@@ -124,6 +125,23 @@ class TestAhead:
         assert is_ahead(75, 45, 0) is True
         assert is_ahead(75, 45, 44) is True
         assert is_ahead(48, 42, 40) is False
+
+
+class TestApart:
+    def test_a_gap_that_stays_is_not_chance(self):
+        assert is_apart([-1.0, -0.5, -1.0, -0.8] * 6, 4) is True
+        assert is_apart([-1.0, 1.0, 0.5, -0.8] * 6, 4) is False
+        # Always the same distance, and never any.
+        assert is_apart([-1.0] * 20, 4) is True
+        assert is_apart([0.0] * 20, 4) is False
+
+    def test_few_shared_things_say_nothing(self):
+        assert is_apart([-2.0] * 19, 1) is False
+
+    def test_the_more_people_the_larger_it_has_to_be(self):
+        gaps = [-1.0, 1.0, -1.0, 0.0, -1.0, 0.5, -0.5] * 8
+        assert is_apart(gaps, 1) is True
+        assert is_apart(gaps, 40) is False
 
 
 class TestRepeats:

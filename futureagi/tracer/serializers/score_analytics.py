@@ -276,6 +276,15 @@ class ScoreAnalyticsAgreementSerializer(serializers.Serializer):
     )
 
 
+class ScoreApartSerializer(serializers.Serializer):
+    n = serializers.IntegerField(
+        help_text="How many items this person and others have scored."
+    )
+    delta = serializers.FloatField(
+        help_text="How far this person's answers are from the others' on these."
+    )
+
+
 class ScoreGiverSerializer(serializers.Serializer):
     """One person, or all end users, API calls or imports together."""
 
@@ -284,6 +293,11 @@ class ScoreGiverSerializer(serializers.Serializer):
     name = serializers.CharField(allow_null=True)
     n = serializers.IntegerField()
     value = serializers.FloatField(allow_null=True)
+    apart = ScoreApartSerializer(
+        allow_null=True,
+        help_text="Set for a person whose answers are further from the others' "
+        "on the same items than chance would explain.",
+    )
     items = ScoreItemCountsSerializer()
     last_at = serializers.DateTimeField()
 
