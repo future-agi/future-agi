@@ -9,6 +9,7 @@ import SessionsView from "../Sessions-view";
 // hides the strip until they change, and they come back on the next visit.
 
 const harness = vi.hoisted(() => ({
+  user: { id: "user-a" },
   toolbar: [],
   chips: [],
   compareGraph: [],
@@ -29,7 +30,7 @@ vi.mock("notistack", async (importOriginal) => ({
   enqueueSnackbar: harness.toast,
 }));
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Admin", user: {} }),
+  useAuthContext: () => ({ role: "Admin", user: harness.user }),
 }));
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
 vi.mock("react-router", async (importOriginal) => ({
@@ -134,7 +135,7 @@ vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   useGetSavedViews: () => ({ data: { custom_views: [] } }),
 }));
 
-const KEY = "observe-sessions-filters-project-1";
+const KEY = "observe-sessions-filters-user-a-workspace-1-project-1";
 const COST = {
   column_id: "total_cost",
   filter_config: {
@@ -314,5 +315,62 @@ describe("Sessions saved-view compare persistence", () => {
       expect(lastCompareGraph().compareExtraFilters).toEqual([]),
     );
     expect(lastCompareGraph().compareDateFilter.dateOption).not.toBe("Custom");
+  });
+
+  it("isolates saved filters and display layout across users and ignores ownerless legacy keys", async () => {
+    localStorage.setItem(
+      "observe-sessions-filters-project-1",
+      JSON.stringify({ extra_filters: [COST] }),
+    );
+    localStorage.setItem(
+      "observe-sessions-filters-user-a-workspace-1-project-1",
+      JSON.stringify({ extra_filters: [COST] }),
+    );
+    localStorage.setItem(
+      "observe-sessions-display-project-1",
+      JSON.stringify({ visibleColumns: { first_message: false } }),
+    );
+    localStorage.setItem(
+      "observe-sessions-display-user-a-workspace-1-project-1",
+      JSON.stringify({ visibleColumns: { first_message: false } }),
+    );
+
+    harness.user = { id: "user-b" };
+    try {
+      renderView();
+      await waitFor(() => expect(harness.chips.length).toBeGreaterThan(0));
+      expect(harness.chips.at(-1).filters).toEqual([]);
+
+      act(() => lastToolbar().onApplyExtraFilters([COST]));
+      await waitFor(() => expect(harness.chips.at(-1).onSave).toBeDefined());
+      act(() => harness.chips.at(-1).onSave());
+
+      expect(
+        JSON.parse(
+          localStorage.getItem(
+            "observe-sessions-filters-user-b-workspace-1-project-1",
+          ),
+        ),
+      ).toEqual({ extra_filters: [COST] });
+      expect(
+        localStorage.getItem(
+          "observe-sessions-display-user-b-workspace-1-project-1",
+        ),
+      ).not.toBeNull();
+    } finally {
+      harness.user = { id: "user-a" };
+    }
+  });
+
+  it("does not write a literal null storage key before user identity resolves", async () => {
+    harness.user = {};
+    try {
+      renderView();
+      await waitFor(() => expect(harness.chips.length).toBeGreaterThan(0));
+      expect(harness.chips.at(-1).onSave).toBeUndefined();
+      expect(localStorage.getItem("null")).toBeNull();
+    } finally {
+      harness.user = { id: "user-a" };
+    }
   });
 });
