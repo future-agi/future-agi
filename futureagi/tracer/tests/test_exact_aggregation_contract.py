@@ -7380,8 +7380,7 @@ def test_exact_session_graph_combines_native_session_and_aggregate_filters():
     assert "argMax(rs.input, rs.start_time) AS last_message" in query
     assert (
         "positionUTF8(lowerUTF8(toString(first_message)), "
-        "lowerUTF8(toString(%(session_having_3)s))) > 0"
-        in query
+        "lowerUTF8(toString(%(session_having_3)s))) > 0" in query
     )
     assert "(last_message IS NOT NULL AND last_message != '')" in query
     assert "span_attr_str['first_message']" not in query
