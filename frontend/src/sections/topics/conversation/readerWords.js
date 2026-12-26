@@ -248,21 +248,28 @@ const scored = (one) => {
   return `${one.name} ${one.label || "gave no result"}`;
 };
 
-/** What the evals gave: `{text, unnoticed}` or null. `unnoticed`: it broke,
- * by the reading, and every eval that judges passed. */
+/** What the evals gave: `{unnoticed, text}` or null. `unnoticed`: it broke,
+ * by the reading, and every eval that judges passed: said once, in front of
+ * their names. */
 export function evalsOf(diagnosis) {
   const evals = diagnosis?.evals ?? [];
   if (!evals.length) return null;
-  const text = `${evals.map(scored).join(", ")}.`;
   const judges = evals.filter((one) => typeof one.passed === "boolean");
-  const unnoticed =
+  const missed =
     isRead(diagnosis) &&
     diagnosis.failure_present &&
     judges.length > 0 &&
     judges.every((one) => one.passed);
+  if (!missed || judges.length < evals.length) {
+    return {
+      unnoticed: missed ? "No eval failed it." : "",
+      text: `${evals.map(scored).join(", ")}.`,
+    };
+  }
+  const all = { 1: "Its one eval", 2: "Both evals" }[evals.length];
   return {
-    text: unnoticed ? `${text} No eval failed it.` : text,
-    unnoticed,
+    unnoticed: `${all ?? `All ${evals.length} evals`} passed.`,
+    text: `${evals.map((one) => one.name).join(", ")}.`,
   };
 }
 

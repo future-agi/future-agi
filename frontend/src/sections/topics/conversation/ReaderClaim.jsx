@@ -157,11 +157,12 @@ export function Facts({ full = false, inPlace = false }) {
       <Ending full={full || inPlace} button={!inPlace} />
       {model.evals && !inPlace && (
         <Row label="Evals">
-          {model.evals.unnoticed ? (
-            <strong>{model.evals.text}</strong>
-          ) : (
-            model.evals.text
+          {model.evals.unnoticed && (
+            <>
+              <strong>{model.evals.unnoticed}</strong>{" "}
+            </>
           )}
+          {model.evals.text}
         </Row>
       )}
     </dl>

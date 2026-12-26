@@ -131,13 +131,26 @@ describe("what the reader says of a conversation", () => {
       { name: "Tone", passed: true, score: null, label: "" },
       { name: "Match", passed: null, score: 67.512, label: "" },
     ];
-    expect(read(refund({ diagnosis: found({ evals }) })).evals).toEqual({
-      text: "Tone passed, Match score 67.51. No eval failed it.",
-      unnoticed: true,
+    const gave = (list) =>
+      read(refund({ diagnosis: found({ evals: list }) })).evals;
+    expect(gave(evals)).toEqual({
+      text: "Tone passed, Match score 67.51.",
+      unnoticed: "No eval failed it.",
     });
-    const failed = [{ ...evals[0], passed: false }];
-    const noticed = read(refund({ diagnosis: found({ evals: failed }) }));
-    expect(noticed.evals).toEqual({ text: "Tone failed.", unnoticed: false });
+    // Every one of them judges: that they passed is said once.
+    const named = (name) => ({ ...evals[0], name });
+    expect(gave([named("Tone"), named("Task completion")])).toEqual({
+      text: "Tone, Task completion.",
+      unnoticed: "Both evals passed.",
+    });
+    expect(gave([named("Tone")]).unnoticed).toBe("Its one eval passed.");
+    expect(gave("abc".split("").map(named)).unnoticed).toBe(
+      "All 3 evals passed.",
+    );
+    expect(gave([{ ...evals[0], passed: false }])).toEqual({
+      text: "Tone failed.",
+      unnoticed: "",
+    });
   });
 
   it("puts an eval that failed where the reading finds nothing in the title", () => {
