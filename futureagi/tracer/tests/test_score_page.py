@@ -228,6 +228,28 @@ class TestOverview:
         assert result["n"] == 0
         assert datetime.fromisoformat(result["last_at"]) == long_ago
 
+    def test_a_deleted_score_name_leads_to_no_range(
+        self, auth_client, project, thumbs_label, star_label
+    ):
+        """Its answers stay stored, and no range shows them."""
+        _score(
+            star_label,
+            {"rating": 3},
+            project=project,
+            created_at=DAY - timedelta(days=30),
+        )
+        star_label.deleted = True
+        star_label.save()
+        assert Score.no_workspace_objects.filter(label=star_label).count() == 1
+        result = _result(_overview(auth_client, project))
+        assert [label["name"] for label in result["unscored"]] == ["thumbs"]
+        assert result["last_at"] is None
+        # One of a name that is listed does, also where it is the older one.
+        long_ago = DAY - timedelta(days=90)
+        _score(thumbs_label, {"value": "up"}, project=project, created_at=long_ago)
+        result = _result(_overview(auth_client, project))
+        assert datetime.fromisoformat(result["last_at"]) == long_ago
+
     def test_a_project_without_scores(self, auth_client, project):
         result = _result(_overview(auth_client, project))
         assert (result["n"], result["scores"], result["unscored"]) == (0, [], [])

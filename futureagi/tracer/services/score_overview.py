@@ -431,9 +431,10 @@ def score_overview(
         {"score_source": source, "n": n} for source, n in sources.most_common()
     ]
     if not report["scores"]:
+        # A deleted label keeps its scores, and no range shows those.
         report["last_at"] = last_scored_at(
             base.project_scores(
                 project, organization, start=None, end=None, filters=filters
-            )
+            ).filter(label_id__in=list(by_id))
         )
     return report

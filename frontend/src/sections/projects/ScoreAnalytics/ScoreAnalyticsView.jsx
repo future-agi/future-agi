@@ -287,10 +287,12 @@ function ScoresPage({ observeId }) {
     isOne && data?.distribution?.label?.id === scoreId ? data : null;
   const overview = !isOne && data?.scores ? data : null;
   const isNarrowed = Boolean(source || person);
+  // Of more names than are listed, one left out can have been given.
   const isNew =
     overview !== null &&
     !overview.scores.length &&
     !overview.last_at &&
+    !overview.labels_truncated &&
     !isNarrowed;
   const givers =
     (report ? report.details?.given_by : overview?.given_by) ??

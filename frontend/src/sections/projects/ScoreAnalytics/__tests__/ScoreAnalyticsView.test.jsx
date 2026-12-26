@@ -490,6 +490,13 @@ describe("Annotation scores", () => {
     expect(address().has("scoreDateFilter")).toBe(true);
   });
 
+  it("does not call a project new whose names are not all listed", () => {
+    hook.list = ok(overview([], { n: 0, labels_truncated: true }));
+    renderView();
+    expect(screen.getByText("No scores in this range")).toBeInTheDocument();
+    expect(screen.queryByText("No scores in this project yet")).toBeNull();
+  });
+
   it("offers everyone's scores where the chosen source gave none", () => {
     hook.list = ok(overview([], { n: 0 }));
     renderView(`${PAGE}?source=api`);
