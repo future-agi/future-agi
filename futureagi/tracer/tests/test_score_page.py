@@ -8,6 +8,7 @@ written answers, and the range that holds scores when the asked one does not.
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from django.db import connection
@@ -634,6 +635,20 @@ class TestOneScore:
             ("2026-11-09", 1),
         ]
 
+    @pytest.mark.parametrize(
+        ("days", "n", "step"),
+        [
+            (30, 149, "week"),  # fewer than five a day
+            (30, 150, "day"),
+            (27, 1, "day"),  # not four weeks to draw
+            (93, 465, "day"),
+            (94, 100_000, "week"),
+        ],
+    )
+    def test_days_with_few_answers_are_drawn_by_the_week(self, days, n, step):
+        end = datetime(2026, 11, 30, tzinfo=UTC)
+        assert score_details.trend_step(end - timedelta(days=days), end, n) == step
+
     def test_the_period_before_and_the_change(
         self, auth_client, project, thumbs_label  # noqa: F811
     ):
@@ -1022,7 +1037,7 @@ class TestWritten:
 
 
 class TestTitles:
-    def _reader(self, monkeypatch, spans=(), error=None):
+    def _reader(self, monkeypatch, spans=(), error=None, sessions=()):
         calls = []
 
         class Reader:
@@ -1038,12 +1053,16 @@ class TestTitles:
                     raise error
                 return list(spans)
 
+            def root_ids_by_session_ids(self, session_ids, **kwargs):
+                calls.append((session_ids, kwargs))
+                return list(sessions)
+
         monkeypatch.undo()
         monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
         return calls
 
-    def _ref(self, trace_id):
-        return {"trace_id": trace_id, "title": None}
+    def _ref(self, trace_id, session_id=None):
+        return {"trace_id": trace_id, "session_id": session_id, "title": None}
 
     def test_the_message_a_trace_began_with(self, project, monkeypatch):  # noqa: F811
         class Span:
@@ -1066,6 +1085,43 @@ class TestTitles:
         [(trace_ids, kwargs)] = calls
         assert trace_ids == ["t1", "t2", "t3"]
         assert kwargs["project_id"] == str(project.id)
+
+    def test_the_message_a_session_began_with(self, project, monkeypatch):  # noqa: F811
+        def root(session, trace):
+            return SimpleNamespace(trace_session_id=session, trace_id=trace)
+
+        spans = [
+            SimpleNamespace(trace_id=trace, name="support.reply", input=text)
+            for trace, text in (("t1", "Do you deliver to Porto?"), ("t9", "Hello"))
+        ]
+        # The reader's order: by session, its oldest trace first.
+        sessions = [root("s1", "t1"), root("s1", "t2"), root("s2", "t9")]
+        calls = self._reader(monkeypatch, spans, sessions=sessions)
+        refs = [self._ref(None, "s2"), self._ref(None, "s1"), self._ref("t9")]
+        score_details.add_titles(project, refs)
+        assert [ref["title"] for ref in refs] == [
+            "Hello",
+            "Do you deliver to Porto?",
+            "Hello",
+        ]
+        [(session_ids, first), (trace_ids, _)] = calls
+        assert session_ids == ["s1", "s2"]
+        assert first["project_id"] == str(project.id)
+        assert trace_ids == ["t1", "t9"]
+
+    def test_sessions_of_very_many_traces_keep_their_ids(
+        self, project, monkeypatch  # noqa: F811
+    ):
+        sessions = [
+            SimpleNamespace(trace_session_id="s1", trace_id=trace)
+            for trace in ("t1", "t2")
+        ]
+        calls = self._reader(monkeypatch, sessions=sessions)
+        refs = [self._ref(None, "s1")]
+        monkeypatch.setattr(score_details, "MAX_SESSION_TRACES", 1)
+        score_details.add_titles(project, refs)
+        assert refs[0]["title"] is None
+        assert calls[0][1]["limit"] == 2
 
     def test_the_page_stands_without_titles(self, project, monkeypatch):  # noqa: F811
         self._reader(monkeypatch, error=RuntimeError("clickhouse is away"))

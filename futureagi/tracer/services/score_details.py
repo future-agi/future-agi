@@ -40,8 +40,14 @@ MAX_PEOPLE = 50
 MAX_DIFFERENCES = 50
 MAX_WRITTEN = 20
 MAX_TITLE_LENGTH = 160
-# Two answers in a range of fewer days than this are drawn by the day.
+# Listed sessions are named by their first trace, found among at most so many.
+MAX_SESSION_TRACES = 5_000
+# The trend goes by the week over a longer range than this, and over one of
+# four weeks or more whose days would hold fewer answers than this each: a
+# line through days of one or two answers shows chance, not a trend.
 WEEKLY_FROM_DAYS = 93
+WEEKLY_WHEN_FEW_FROM_DAYS = 28
+FEW_ANSWERS_A_DAY = 5
 
 ITEM_KINDS = {
     "trace": "traces",
@@ -154,8 +160,11 @@ def category_items(
     return [count_items(grouped.get(entry["value"], ())) for entry in categories]
 
 
-def trend_step(start: datetime, end: datetime) -> str:
-    return "week" if end - start > timedelta(days=WEEKLY_FROM_DAYS) else "day"
+def trend_step(start: datetime, end: datetime, n: int) -> str:
+    """Whether ``n`` answers are drawn by the day or by the week."""
+    days = (end - start) / timedelta(days=1)
+    few = days >= WEEKLY_WHEN_FEW_FROM_DAYS and n < days * FEW_ANSWERS_A_DAY
+    return "week" if few or days > WEEKLY_FROM_DAYS else "day"
 
 
 def day_grouper(tz: tzinfo, step: str) -> Callable[[datetime], date]:
@@ -462,19 +471,43 @@ def _title(span: Any) -> str | None:
     return text or None
 
 
+def _first_traces(
+    reader: Any, project: Any, session_ids: Sequence[str]
+) -> dict[str, str]:
+    """The trace each session began with, by ids alone; none of them when the
+    sessions hold more traces than one read covers."""
+    if not session_ids:
+        return {}
+    roots = reader.root_ids_by_session_ids(
+        session_ids, project_id=str(project.id), limit=MAX_SESSION_TRACES + 1
+    )
+    if len(roots) > MAX_SESSION_TRACES:
+        return {}
+    first: dict[str, str] = {}
+    for root in roots:  # oldest first inside a session
+        first.setdefault(str(root.trace_session_id), str(root.trace_id))
+    return first
+
+
 def add_titles(project: Any, refs: Sequence[dict[str, Any]]) -> None:
-    """What each listed trace was about: the message it began with, as the
-    trace list shows it, else its name. One bounded read by id inside the
-    project; the page stands without it when it fails."""
-    trace_ids = sorted({ref["trace_id"] for ref in refs if ref["trace_id"]})
-    if not trace_ids:
+    """What each listed trace, span or session was about: the message the
+    trace (a session's first one) began with, as the lists show it, else its
+    name. Bounded reads by id inside the project; the page stands without them
+    when they fail."""
+    trace_ids = {ref["trace_id"] for ref in refs if ref["trace_id"]}
+    session_ids = sorted(
+        {ref["session_id"] for ref in refs if ref["session_id"] and not ref["trace_id"]}
+    )
+    if not trace_ids and not session_ids:
         return
     from tracer.services.clickhouse.v2 import get_reader
 
     try:
         with get_reader() as reader:
+            first = _first_traces(reader, project, session_ids)
+            trace_ids.update(first.values())
             roots = reader.roots_by_trace_ids(
-                trace_ids,
+                sorted(trace_ids),
                 include_heavy=False,
                 project_id=str(project.id),
                 dedup_via_limit_by=True,
@@ -483,7 +516,7 @@ def add_titles(project: Any, refs: Sequence[dict[str, Any]]) -> None:
         logger.warning(
             "score_titles_unavailable",
             project_id=str(project.id),
-            count=len(trace_ids),
+            count=len(refs),
             exc_info=True,
         )
         return
@@ -491,7 +524,7 @@ def add_titles(project: Any, refs: Sequence[dict[str, Any]]) -> None:
     for span in roots:
         titles.setdefault(str(span.trace_id), _title(span))
     for ref in refs:
-        ref["title"] = titles.get(ref["trace_id"])
+        ref["title"] = titles.get(ref["trace_id"] or first.get(ref["session_id"]))
 
 
 # ── the last score, when the range holds none ───────────────────────────────
@@ -528,8 +561,6 @@ def score_report(
 ) -> dict[str, Any]:
     """``score_analytics`` with the details above for the score in ``label``."""
     filters = filters or {}
-    step = trend_step(start, end)
-    day_of = day_grouper(tz, step)
     rows: list[Any] = []
     report = base.score_analytics(
         project,
@@ -540,9 +571,10 @@ def score_report(
         compare_label=compare_label,
         filters=filters,
         bins=bins,
-        day_of=day_of,
+        days_of=lambda n: day_grouper(tz, trend_step(start, end, n)),
         rows_out=rows,
     )
+    step = trend_step(start, end, len(rows))
     report.update(trend_step=step, details=None)
     if label is None:
         return report
@@ -560,7 +592,7 @@ def score_report(
     trend_details(
         report["trend"],
         answers,
-        day_of=day_of,
+        day_of=day_grouper(tz, step),
         tz=tz,
         step=step,
         start=start,

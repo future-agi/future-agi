@@ -697,11 +697,13 @@ def score_analytics(
     compare_label=None,
     filters=None,
     bins=DEFAULT_BINS,
-    day_of=utc_day,
+    days_of=None,
     rows_out=None,
 ):
-    """``rows_out``, a list, is filled with the rows read for ``label``, for a
-    caller that says more about them (``score_details``)."""
+    """For a caller that says more about the scores (``score_details``):
+    ``days_of``, given how many rows there are, returns what day an instant
+    counts for (UTC's without it), and ``rows_out``, a list, is filled with
+    the rows read for ``label``."""
     filters = filters or {}
     labels, labels_truncated = project_labels(project, organization)
     report = {
@@ -720,7 +722,9 @@ def score_analytics(
     rows = _label_rows(queryset, label)
     if rows_out is not None:
         rows_out.extend(rows)
-    report["distribution"], report["trend"] = distribution(label, rows, bins, day_of)
+    report["distribution"], report["trend"] = distribution(
+        label, rows, bins, days_of(len(rows)) if days_of else utc_day
+    )
     if compare_label is not None:
         report["agreement"] = agreement(
             label, rows, compare_label, _label_rows(queryset, compare_label)
