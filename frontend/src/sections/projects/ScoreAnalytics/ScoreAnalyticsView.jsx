@@ -13,7 +13,7 @@ import {
   useNavigationType,
   useParams,
 } from "react-router-dom";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Stack } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import ErrorState from "src/components/error-state";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -38,7 +38,7 @@ import {
 import OneScore from "./OneScore";
 import OpenedItem from "./OpenedItem";
 import ScoreControls, { ScoreCrumb } from "./ScoreControls";
-import { SHOWN_PARAM } from "./ScorePart";
+import { CountedSince, SHOWN_PARAM } from "./ScorePart";
 import ScoresOverview, {
   OverviewLead,
   OverviewLoading,
@@ -327,22 +327,7 @@ function ScoresPage({ observeId }) {
   } else if (isOne && report) {
     body = report.distribution.n ? (
       <>
-        {report.counted_from && (
-          <Typography
-            role="note"
-            sx={{
-              fontSize: 12,
-              lineHeight: "18px",
-              color: "text.secondary",
-              mb: 1.5,
-            }}
-          >
-            This range holds more answers than one page counts. The numbers
-            cover those given since{" "}
-            {new Date(report.counted_from).toLocaleString()}. Pick a shorter
-            range for all of them.
-          </Typography>
-        )}
+        <CountedSince at={report.counted_from} />
         <OneScore
           projectId={observeId}
           report={report}
@@ -477,6 +462,9 @@ function ScoresPage({ observeId }) {
       {annotated && (
         <OpenedItem
           projectId={observeId}
+          // Asked to give one score: that one stands above the trace too.
+          label={report?.distribution.label}
+          scale={report?.details?.scale}
           opened={annotated}
           onMove={() => {}}
           onClose={() => setAnnotated(null)}

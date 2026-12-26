@@ -282,11 +282,17 @@ export function ItemsInText({ links }) {
 }
 ItemsInText.propTypes = { links: PropTypes.array.isRequired };
 
-/** Words with more behind them, on hover and on focus. */
+/** Words with more behind them, on hover, on focus and at a tap. */
 export function Hint({ title, children, sx }) {
   if (!title) return children;
   return (
-    <CustomTooltip show describeChild title={title}>
+    <CustomTooltip
+      show
+      describeChild
+      title={title}
+      enterTouchDelay={0}
+      leaveTouchDelay={6000}
+    >
       <Box
         component="span"
         tabIndex={0}

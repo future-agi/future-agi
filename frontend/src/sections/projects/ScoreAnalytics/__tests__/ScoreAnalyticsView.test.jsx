@@ -65,9 +65,9 @@ vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
   default: () => ({ canEdit: hook.canEdit }),
 }));
 vi.mock("../OpenedItem", () => ({
-  default: ({ opened }) => {
+  default: ({ opened, label: score }) => {
     hook.opened = opened;
-    return <div role="dialog" />;
+    return <div role="dialog">{score?.name}</div>;
   },
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -439,7 +439,7 @@ describe("Annotation scores", () => {
     expect(screen.queryByRole("button", { name: /Annotate/ })).toBeNull();
   });
 
-  it("offers ways to give a score nobody has given, with its own id", () => {
+  it("offers ways to give a score nobody has given, with its own id", async () => {
     hook.report = ok(
       starReport([0, 0, 0, 0, 0], { details: { last_at: null } }),
     );
@@ -447,12 +447,13 @@ describe("Annotation scores", () => {
     expect(
       screen.getByText("Nobody has given Quality yet"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Annotate the newest trace" }),
-    ).toBeInTheDocument();
     expect(screen.getByText(/"label_id": "s"/)).toHaveTextContent(
       /"value": \{"rating": 4\}/,
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Annotate the newest trace" }),
+    );
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Quality");
   });
 
   it("offers the range that has scores where this one has none", () => {

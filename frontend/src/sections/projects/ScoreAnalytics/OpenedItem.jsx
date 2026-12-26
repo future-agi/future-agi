@@ -29,6 +29,9 @@ const SOURCE_ID = {
 
 const text12 = { fontSize: 12, lineHeight: "18px" };
 
+const isOnePress = (label) =>
+  label?.type === "thumbs_up_down" || label?.type === "star";
+
 /** The two kinds of score that one press answers. */
 function OwnAnswer({ label, stars, value, onAnswer, isSaving }) {
   const isThumbs = label.type === "thumbs_up_down";
@@ -107,7 +110,7 @@ function Said({
   );
   const own =
     answers.find((answer) => answer.annotator_id === user?.id) ?? mine;
-  const onePress = ["thumbs_up_down", "star"].includes(label.type);
+  const onePress = isOnePress(label);
   const answer = (choice) =>
     mutate(
       {
@@ -316,7 +319,8 @@ export default function OpenedItem({
           hasNext={Boolean(onNext)}
           refreshParentGrid={onSaved}
           notice={said}
-          initialAnnotate={opened.annotate}
+          // Thumbs and stars are given above the trace: no form is needed.
+          initialAnnotate={Boolean(opened.annotate) && !isOnePress(label)}
         />
       )}
     </Suspense>

@@ -13,6 +13,7 @@ import {
   ScoreTypeIcon,
   TEXT_LINK_SX,
 } from "./scoreParts";
+import { CountedSince } from "./ScorePart";
 import {
   SOURCE_LABELS,
   agoText,
@@ -404,16 +405,7 @@ export default function ScoresOverview({ overview, scoreHref, now }) {
   };
   return (
     <>
-      {overview.counted_from && (
-        <Typography
-          role="note"
-          sx={{ ...text12, color: "text.secondary", mb: 1.5 }}
-        >
-          This range holds more answers than one page counts. The numbers cover
-          those given since {new Date(overview.counted_from).toLocaleString()}.
-          Pick a shorter range for all of them.
-        </Typography>
-      )}
+      <CountedSince at={overview.counted_from} />
       <Frame against={`Against ${beforeText(comparison.beforeWindow)}`}>
         <Box
           component="ul"

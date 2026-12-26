@@ -1,6 +1,7 @@
 import React, { useCallback } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Typography } from "@mui/material";
+import { format } from "date-fns";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 
 // The frame of a part of one score's page, and its lists that show a few and
@@ -76,6 +77,22 @@ ShowMore.propTypes = {
   children: PropTypes.node,
   disabled: PropTypes.bool,
 };
+
+/** A range of more answers than are read at once: from when on they count. */
+export function CountedSince({ at }) {
+  if (!at) return null;
+  return (
+    <Typography
+      role="note"
+      sx={{ ...text12, color: "text.secondary", mb: 1.5 }}
+    >
+      This range holds more answers than one page counts. The numbers cover
+      those given since {format(new Date(at), "d MMM yyyy, HH:mm")}. Pick a
+      shorter range for all of them.
+    </Typography>
+  );
+}
+CountedSince.propTypes = { at: PropTypes.string };
 
 /** The address keeps which lists show all, so coming back finds them so. */
 export const SHOWN_PARAM = "shown";
