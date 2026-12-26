@@ -19,6 +19,7 @@ import {
   MAX_LENGTH,
   NAME_HELP,
   REVIEW_STATUSES,
+  STATUS_HELP,
   TRANSPORTS,
   URL_HELP,
   VERSION_HELP,
@@ -164,7 +165,11 @@ export default function RegistryEntryDialog({ open, entry, onClose }) {
               </MenuItem>
             ))}
           </TextField>
-          <TextField select label="Status" {...fieldProps("review_status")}>
+          <TextField
+            select
+            label="Status"
+            {...fieldProps("review_status", STATUS_HELP)}
+          >
             {REVIEW_STATUSES.map((option) => (
               <MenuItem key={option.value} value={option.value}>
                 {option.label}

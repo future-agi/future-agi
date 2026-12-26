@@ -32,6 +32,9 @@ export const TRANSPORTS = [
   { value: "sse", label: "SSE" },
 ];
 
+export const STATUS_HELP =
+  "Teams see approved entries. A rejected server still works where it is added.";
+
 export const REVIEW_STATUSES = [
   { value: "approved", label: "Approved", role: "success" },
   { value: "pending", label: "Pending review", role: "neutral" },

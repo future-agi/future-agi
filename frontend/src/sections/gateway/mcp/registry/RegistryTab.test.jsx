@@ -191,6 +191,50 @@ afterEach(() => {
   window.matchMedia = originalMatchMedia;
 });
 
+describe("RegistryTab words", () => {
+  const BLOCKS_NOTHING =
+    /This list blocks nothing: to block a server, use Gateway settings > Deny rules\./;
+  const sourceFilter = () => screen.queryByRole("combobox", { name: /Source/ });
+
+  it("says that the list blocks no server, also beside the status", async () => {
+    renderMcp(<RegistryTab gatewayId="gw-1" />);
+    expect(await screen.findByText(BLOCKS_NOTHING)).toBeInTheDocument();
+    expect(screen.queryByText(/may use/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Add entry" }));
+    expect(
+      await screen.findByText(
+        "Teams see approved entries. A rejected server still works where it is added.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("does not tell a member of rules that they cannot change", async () => {
+    org.level = 1;
+    renderMcp(<RegistryTab gatewayId="gw-1" />);
+    await waitFor(() => rowOf("io.github.acme/weather"));
+    expect(screen.queryByText(BLOCKS_NOTHING)).toBeNull();
+    expect(
+      screen.getByText("MCP servers your organization recommends."),
+    ).toBeInTheDocument();
+  });
+
+  it("names the official registry only where the page has an entry of it", async () => {
+    const { unmount } = renderMcp(<RegistryTab gatewayId="gw-1" />);
+    await waitFor(() => rowOf("io.modelcontextprotocol/everything"));
+    expect(sourceFilter()).not.toBeNull();
+    expect(
+      screen.getByText(/the official registry are read-only/),
+    ).toBeVisible();
+    unmount();
+
+    api.rows = [ORG_ENTRY, PENDING_ENTRY];
+    renderMcp(<RegistryTab gatewayId="gw-1" />);
+    await waitFor(() => rowOf("io.github.acme/weather"));
+    expect(sourceFilter()).toBeNull();
+    expect(screen.queryByText(/official registry/i)).toBeNull();
+  });
+});
+
 describe("RegistryTab list", () => {
   it("lists the registry's entries with their source, status and URL", async () => {
     renderMcp(<RegistryTab gatewayId="gw-1" />);
