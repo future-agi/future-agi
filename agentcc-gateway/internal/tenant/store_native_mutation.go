@@ -15,7 +15,7 @@ type nativeMutation struct {
 	edits     map[string]nativeReplacement
 	hashes    map[string][32]byte
 	notify    []string
-	changed   []string // legacy changed-fetch callbacks ONLY
+	changed   []string // legacy changed-fetch callbacks (MergeFetched, addFetched) ONLY
 	fetchedAt uint64
 }
 
@@ -41,27 +41,36 @@ func (s *Store) preflightPushLocked() error {
 	return nil
 }
 func (s *Store) setNative(life *tenantLifecycle, org string, cfg *OrgConfig) (bool, error) {
+	return s.putNative(life, org, cfg, nil, func() bool {
+		cur, ok := s.configs[org]
+		return ok && cur.present && isStaleConfigPush(cur.data(), cfg)
+	})
+}
+
+// putNative stores the config of org unless keep, asked under the locks, says
+// to leave what is there. changed is who the onChange callback is told of.
+func (s *Store) putNative(life *tenantLifecycle, org string, cfg *OrgConfig, changed []string, keep func() bool) (bool, error) {
 	drafts, err := prepareNativeBatch(map[string]*OrgConfig{org: cfg}, true)
 	if err != nil {
 		return false, err
 	}
-	stale := false
+	kept := false
 	err = s.publishNative(life, func() (*nativeMutation, error) {
 		if err := s.preflightPushLocked(); err != nil {
 			return nil, err
 		}
-		if cur, ok := s.configs[org]; ok && cur.present && isStaleConfigPush(cur.data(), cfg) {
-			stale = true
+		if keep() {
+			kept = true
 			return nil, nil
 		}
 		m := newNativeMutation("set")
 		d := drafts[org]
 		m.edits[org] = nativeReplacement{entry: replacement(d.image), fresh: true}
 		m.hashes[org] = d.hash
-		m.notify = []string{org}
+		m.notify, m.changed = []string{org}, changed
 		return m, nil
 	})
-	return err == nil && !stale, err
+	return err == nil && !kept, err
 }
 func (s *Store) deleteNative(life *tenantLifecycle, org string) error {
 	return s.publishNative(life, func() (*nativeMutation, error) {

@@ -3,6 +3,7 @@ package tenant
 import (
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -10,102 +11,141 @@ import (
 // config of: whether they have none, or theirs is only not here yet. Keys and
 // configs come from the control plane in two lists, and a call needs both.
 type settingsState struct {
+	// open is false once every organization without a config here is known to
+	// have none, as on most gateways most of the time. Every call reads it.
+	open atomic.Bool
+
 	mu sync.RWMutex
-	// awaited: the configs come from the control plane, so an organization
-	// without one is known only once a load has said so (AwaitSettings).
-	awaited bool
-	// repeated: loads go on after the first one.
-	repeated bool
+	// endpoint and adminToken ask the control plane for one organization
+	// (askSettings). An empty endpoint: nothing is awaited (AwaitSettings).
+	endpoint   string
+	adminToken string
 	// loadedFrom is when the last applied load began, and took how long it ran.
 	loadedFrom time.Time
 	took       time.Duration
-	// unread are the organizations that load named without a config this
-	// gateway could read.
+	// unread are the organizations that the control plane has settings of, but
+	// could not build, or this gateway could not read.
 	unread map[string]struct{}
-	// met are the organizations that a key brought here after the last load began,
-	// and since when they can have been there (MeetOrg).
+	// met are the organizations that a key brought here since the last load began.
 	met map[string]time.Time
 	// told are those the log has named since the last load. Before the first one it
 	// says it once for all of them, under "".
 	told map[string]struct{}
+	// asks are the questions under way for one organization each, closed at
+	// their end, and slots bounds how many run at a time.
+	asks  map[string]chan struct{}
+	slots chan struct{}
+	// unpaged: the control plane did not answer for one organization alone, so
+	// until the next load nobody asks it again.
+	unpaged bool
 	// wanted asks the periodic sync for a load before its next tick, and askedAt
 	// is when it last began one for that.
 	wanted  chan struct{}
 	askedAt time.Time
 }
 
-// AwaitSettings makes SettingsKnown wait for the control plane's loads.
-// repeated says that they go on after the first one. Call it before the first
-// request and the first sync. A store it is never called on has all it gets.
-func (s *Store) AwaitSettings(repeated bool) {
-	s.settings.mu.Lock()
-	defer s.settings.mu.Unlock()
-	s.settings.awaited, s.settings.repeated = true, repeated
-	s.settings.met = map[string]time.Time{}
-	s.settings.told = map[string]struct{}{}
-	s.settings.wanted = make(chan struct{}, 1)
+// AwaitSettings makes SettingsReady wait for what the control plane at baseURL
+// says. Call it before the first request and the first sync, on a gateway whose
+// loads repeat. A store it is never called on has all it gets.
+func (s *Store) AwaitSettings(baseURL, adminToken string) {
+	st := &s.settings
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.endpoint, st.adminToken = baseURL+orgConfigsPath, adminToken
+	st.unread, st.told = map[string]struct{}{}, map[string]struct{}{}
+	st.met = map[string]time.Time{}
+	st.asks, st.slots = map[string]chan struct{}{}, make(chan struct{}, settingsQuestions)
+	st.wanted = make(chan struct{}, 1)
+	st.open.Store(true)
 }
 
-// SettingsKnown reports whether this gateway knows the settings of orgID. "It
-// has none" is known too, from a load that began after the organization was
-// here. A config that is held counts until another one replaces it, however long
-// the control plane is away. An empty orgID has no settings to wait for.
-func (s *Store) SettingsKnown(orgID string) bool {
-	if s == nil || orgID == "" {
+// SettingsReady reports whether this gateway knows the settings of orgID, for a
+// call that needs them. "It has none" is known too, from an answer that was
+// asked for after the organization was here. A config that is held counts until
+// another one replaces it, however long the control plane is away. An empty
+// orgID has no settings to wait for.
+//
+// For an organization that is new to a running gateway it asks for that one
+// alone, and holds the call for settingsHold at most. The first load after a
+// start holds no call: it can take long.
+func (s *Store) SettingsReady(orgID string) bool {
+	if s == nil || orgID == "" || !s.settings.open.Load() {
 		return true
 	}
+	known, isNew := s.settingsOf(orgID)
+	if isNew {
+		timer := time.NewTimer(settingsHold)
+		select {
+		case <-s.askSettings(orgID):
+		case <-timer.C:
+		}
+		timer.Stop()
+		known, _ = s.settingsOf(orgID)
+	}
+	if !known {
+		s.tellWaiting(orgID)
+	}
+	return known
+}
+
+// settingsOf reports whether the settings of orgID are known, and if not,
+// whether it is because the organization is newer than the last load.
+func (s *Store) settingsOf(orgID string) (known, isNew bool) {
 	s.mu.RLock()
 	entry := s.configs[orgID]
 	s.mu.RUnlock()
 	if entry != nil && entry.present {
-		return true
+		return true, false
 	}
 	st := &s.settings
 	st.mu.RLock()
-	awaited := st.awaited
-	_, unread := st.unread[orgID]
-	met, isNew := st.met[orgID]
-	early := isNew && st.loadedFrom.Before(met)
-	loaded, line := s.orgConfigsLoaded.Load(), orgID
+	defer st.mu.RUnlock()
+	if !st.open.Load() {
+		return true, false
+	}
+	if _, unread := st.unread[orgID]; unread || !s.orgConfigsLoaded.Load() {
+		return false, false
+	}
+	_, isNew = st.met[orgID]
+	return !isNew, isNew
+}
+
+// tellWaiting logs, once until the next load, that calls of orgID are refused.
+func (s *Store) tellWaiting(orgID string) {
+	st := &s.settings
+	line := orgID
+	loaded := s.orgConfigsLoaded.Load()
 	if !loaded {
 		line = ""
 	}
+	st.mu.Lock()
 	_, told := st.told[line]
-	st.mu.RUnlock()
-	if !awaited || (loaded && !unread && !early) {
-		return true
+	st.told[line] = struct{}{}
+	_, unread := st.unread[orgID]
+	st.mu.Unlock()
+	switch {
+	case told:
+	case !loaded:
+		slog.Warn("the settings of the organizations are not loaded yet, calls with their keys are answered 503 until they are")
+	case unread:
+		slog.Warn("the saved settings of an organization cannot be used: the control plane could not build them, or this gateway could not read them. Its calls are answered 503 until the settings are corrected and saved",
+			"org_id", orgID)
+	default:
+		slog.Warn("the control plane has not said yet what settings a new organization has, its calls are answered 503 until it does",
+			"org_id", orgID)
 	}
-	if early {
-		select {
-		case st.wanted <- struct{}{}:
-		default:
-		}
-	}
-	if !told {
-		st.mu.Lock()
-		_, told = st.told[line]
-		st.told[line] = struct{}{}
-		st.mu.Unlock()
-		switch {
-		case told:
-		case !loaded:
-			slog.Warn("the settings of the organizations are not loaded yet, calls with their keys are answered 503 until they are")
-		default:
-			slog.Warn("the settings of an organization are not loaded, its calls are answered 503 until they are",
-				"org_id", orgID, "unreadable", unread)
-		}
-	}
-	return false
 }
 
 // MeetOrg notes that a key brought orgID to this gateway, and since when the
 // organization can have been there: a load that began before says nothing of it.
+// An id that is not one of the control plane's (idBefore) has no settings there.
 func (s *Store) MeetOrg(orgID string, since time.Time) {
 	st := &s.settings
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.awaited && st.repeated && since.After(st.loadedFrom) {
+	if _, ok := idBefore(orgID); ok && st.endpoint != "" && since.After(st.loadedFrom) {
 		st.met[orgID] = since
+		st.open.Store(true)
 	}
 }
 
@@ -115,17 +155,23 @@ func (s *Store) settingsLoaded(from time.Time, unread map[string]struct{}) {
 	st := &s.settings
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.loadedFrom, st.took, st.unread = from, time.Since(from), unread
+	st.loadedFrom, st.took, st.unread, st.unpaged = from, time.Since(from), unread, false
 	clear(st.told)
 	for orgID, met := range st.met {
 		if !from.Before(met) {
 			delete(st.met, orgID)
 		}
 	}
+	st.openLocked()
 }
 
-// settingsWanted is ready when a call waits for a load (SettingsKnown). nil,
-// so never ready, on a store that awaits none.
+// openLocked sets open after a load or an answer. Callers hold mu.
+func (st *settingsState) openLocked() {
+	st.open.Store(st.endpoint != "" && len(st.unread)+len(st.met) > 0)
+}
+
+// settingsWanted is ready when a call waits for a load (askSettings). nil, so
+// never ready, on a store that awaits none.
 func (s *Store) settingsWanted() <-chan struct{} {
 	s.settings.mu.RLock()
 	defer s.settings.mu.RUnlock()

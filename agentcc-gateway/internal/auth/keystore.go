@@ -872,7 +872,7 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	ks.markAddedLocked(key)
 
 	key.MetadataEnforcement = metadataEnforcementOrOff(enforcementMode)
-	ks.noteOrgLocked(key.Metadata["org_id"])
+	ks.meetOrgLocked(key.Metadata["org_id"], ks.now())
 	ks.byHash[hash] = key
 	ks.byID[id] = key
 
@@ -1494,7 +1494,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		key.mintedAt = ks.now()
 		ks.markAddedLocked(key)
 
-		ks.noteOrgLocked(key.Metadata["org_id"])
+		ks.meetOrgLocked(key.Metadata["org_id"], ks.now())
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
 		ks.indexPrevLocked(key)

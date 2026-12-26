@@ -142,9 +142,10 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 
 	// Per-org ACL check (runs even if global ACL is disabled — org can have its own).
 	// Every request of an organization's key comes through here, so this is also
-	// where it waits for the organization's settings.
+	// where it waits for the organization's settings. The wait is short, and does
+	// not end when the caller goes away.
 	if p.tenantStore != nil && orgID != "" {
-		if !p.tenantStore.SettingsKnown(orgID) {
+		if !p.tenantStore.SettingsReady(orgID) {
 			return errSettingsNotLoaded()
 		}
 		orgCfg := p.tenantStore.Get(orgID)

@@ -38,6 +38,8 @@ const (
 	// Redis it writes usage pauses to (futureagi agentcc/services/usage_state.py).
 	// An older one, or one that counts no usage, does not send it.
 	usageStateHeader = "X-Agentcc-Usage-State-Mark"
+	// orgConfigsPath is the bulk endpoint, on the control plane's base URL.
+	orgConfigsPath = "/agentcc/org-configs/bulk/"
 )
 
 // Variables so tests can shorten them.
@@ -84,10 +86,10 @@ type passingError struct{ error }
 
 func (e passingError) Unwrap() error { return e.error }
 
-// fetchOrgConfigPage fetches the page of orgs after afterID (the first page
-// when empty) and returns it with its size in bytes.
-func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID string) (*orgConfigPage, int, error) {
-	pageURL := endpoint + "?limit=" + strconv.Itoa(orgSyncPageLimit)
+// fetchOrgConfigPage fetches the page of up to limit orgs after afterID (the
+// first page when empty) and returns it with its size in bytes.
+func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID string, limit int) (*orgConfigPage, int, error) {
+	pageURL := endpoint + "?limit=" + strconv.Itoa(limit)
 	if afterID != "" {
 		pageURL += "&after_id=" + url.QueryEscape(afterID)
 	}
@@ -143,7 +145,7 @@ func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID strin
 // caller's own schedule.
 func fetchOrgConfigPageRetrying(ctx context.Context, endpoint, adminToken, afterID string, n int) (*orgConfigPage, int, error) {
 	for retry := 0; ; retry++ {
-		page, size, err := fetchOrgConfigPage(ctx, endpoint, adminToken, afterID)
+		page, size, err := fetchOrgConfigPage(ctx, endpoint, adminToken, afterID, orgSyncPageLimit)
 		var passing passingError
 		if !errors.As(err, &passing) || n == 1 || retry == orgSyncPageRetries || ctx.Err() != nil {
 			return page, size, err
@@ -182,7 +184,7 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 	ctx, cancel := context.WithTimeout(ctx, orgSyncLoadTimeout)
 	defer cancel()
 
-	endpoint := baseURL + "/agentcc/org-configs/bulk/"
+	endpoint := baseURL + orgConfigsPath
 	start := time.Now()
 	// Pushes numbered after this may not be in a page (MergeFetched), so it is
 	// taken before the first one is asked for.

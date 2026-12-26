@@ -17,6 +17,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
+const (
+	newListedOrg = "5b0c3f0e-8d4a-4a56-9d0f-2f6f2a7f1c10"
+	newPlainOrg  = "5b0c3f0e-8d4a-4a56-9d0f-2f6f2a7f1c11"
+)
+
 // keyRoutes are routes that take an organization's key. Some never run the
 // pipeline and call no provider.
 var keyRoutes = []struct{ method, path string }{
@@ -42,8 +47,16 @@ var keyRoutes = []struct{ method, path string }{
 // the settings not. The load brings one organization an address list, which holds
 // on each of these routes, and says nothing of the other.
 func TestAKeyIsTakenOnlyWithItsOrganizationsSettings(t *testing.T) {
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"status": true, "result": {"org-listed": {"ip_acl": {"enabled": true, "allow": ["203.0.113.7"]}}}}`))
+	const listed = `{"ip_acl": {"enabled": true, "allow": ["203.0.113.7"]}}`
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		result := `"org-listed": ` + listed
+		if r.URL.Query().Get("limit") == "1" { // the question for one new organization
+			result = ""
+			if r.URL.Query().Get("after_id") < newListedOrg {
+				result = `"` + newListedOrg + `": ` + listed
+			}
+		}
+		_, _ = w.Write([]byte(`{"status": true, "result": {` + result + `}}`))
 	}))
 	defer app.Close()
 
@@ -56,7 +69,8 @@ func TestAKeyIsTakenOnlyWithItsOrganizationsSettings(t *testing.T) {
 	}
 	ks := auth.NewKeyStore(cfg.Auth, true)
 	store := tenant.NewStore()
-	store.AwaitSettings(true)
+	store.AwaitSettings(app.URL, "")
+	ks.SetOnNewOrg(store.MeetOrg)
 	engine := pipeline.NewEngine(ipaclplugin.New(config.IPACLConfig{}, store), authplugin.New(ks, true))
 	srv := New(cfg, "", registry, engine, ks, nil, nil, nil, testModelDBPtr(), store, nil)
 	releaseTestServer(t, srv)
@@ -107,5 +121,15 @@ func TestAKeyIsTakenOnlyWithItsOrganizationsSettings(t *testing.T) {
 	}
 	if w := do(http.MethodGet, "/v1/models", keyOf("org-plain")); w.Code != http.StatusOK {
 		t.Errorf("/v1/models of an organization without settings = %d %s, want 200", w.Code, w.Body.String())
+	}
+
+	// Two organizations come to the running gateway, and no load runs. Their first
+	// calls find the one's address list, and that the other has no settings.
+	for org, want := range map[string]int{newListedOrg: http.StatusForbidden, newPlainOrg: http.StatusOK} {
+		ks.LoadFromHashes([]auth.SyncedKey{{ID: "key-" + org, Name: org, KeyHash: auth.HashKey(keyOf(org)),
+			Metadata: map[string]string{"org_id": org, "user_id": "user-1"}}})
+		if w := do(http.MethodGet, "/v1/models", keyOf(org)); w.Code != want {
+			t.Errorf("the first call of an organization new to the gateway (%s) = %d %s, want %d", org, w.Code, w.Body.String(), want)
+		}
 	}
 }

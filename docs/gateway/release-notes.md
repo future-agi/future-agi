@@ -2100,22 +2100,30 @@ Elsewhere, set it when you run one gateway, or give the gateways Redis.
   with `Retry-After` until the settings of the organization have arrived too, on every
   route that takes a key. Before, a model call could get 404 `model_not_found` or 403
   for a moment.
-- The same holds for an organization whose settings the gateway could not read, and on a
-  running gateway for an organization that is new to it: its first call asks for the
-  settings at once, and waits a few seconds at most as a rule.
+- On a running gateway, the first call of an organization that is new to it asks the
+  control plane for the settings of this one organization, and waits up to 2 seconds for
+  them. As a rule that takes some hundredths of a second. Only then it gets the same 503.
+- An organization whose saved settings cannot be used, because the control plane cannot
+  build them or this gateway cannot read them, gets this 503 on every call after a
+  start. Before, it was served as if it had no settings.
 - An organization without any settings is served as before. A running gateway that loses
   the control plane goes on with the settings it has.
-- A key that the control plane creates at this gateway works at once, as before.
 
-Proof: `TestAKeyIsTakenOnlyWithItsOrganizationsSettings`, `TestSettingsKnown`,
+Proof: `TestAKeyIsTakenOnlyWithItsOrganizationsSettings`, `TestSettingsReady`,
+`TestAnOrganizationNewToARunningGateway`, `TestTheFirstKeyListAfterTheSettings`,
+`TestACallIsHeldForANewOrganization`,
+`TestTheAnswerForOneOrganizationBesideOtherWriters`,
 `TestThePeriodicSyncWaitsForBothLists`,
-`TestAnOrganizationNewToARunningGatewayWaitsForItsSettings`,
-`TestAWaitingCallBringsTheNextLoadForward`.
+`TestAControlPlaneThatDoesNotAnswerForOne`.
 
-**Who notices:** callers of an install that starts again, for example after an update.
+**Who notices:** callers of an install that starts again, for example after an update,
+and organizations with settings that cannot be used.
 **What to do:** nothing with a client that follows `Retry-After`. If one organization
-goes on getting `gateway_starting`, look in the gateway's log: it names an organization
-whose settings it could not read.
+goes on getting `gateway_starting`, look in the gateway's log for "the saved settings of
+an organization cannot be used": the line has the organization's id. The control plane's
+log says why under `org_config_unbuilt`. Correct that setting and save it: the gateway
+that takes the save serves the organization at once, the others after their next load,
+within a minute.
 
 ### A gateway loads the org configs in pages, and is ready after the first load
 
