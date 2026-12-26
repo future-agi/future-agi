@@ -270,6 +270,24 @@ def _call_with_strict(
     return fn(*args, **kwargs)
 
 
+def _an_older_plan_stands_in(sub, state: Mapping[str, Any]) -> bool:
+    """Whether ``state`` names the stored older plan of an organization that holds a new
+    one. ``state_for`` answers so, without a mark, where the payment provider is not set
+    up, as in a worker that lacks its settings."""
+    if state.get("is_v2_subscription") or not getattr(
+        sub, "stripe_subscription_id", None
+    ):
+        return False
+    from ee.usage.models.usage import PlanEntitlement
+
+    return PlanEntitlement.objects.filter(
+        organization_id=sub.organization_id,
+        feature="pricing_v2_subscription",
+        value_bool=True,
+        deleted=False,
+    ).exists()
+
+
 def resolve_org_plan_config(
     organization, *, strict: bool = False
 ) -> PlanRetentionConfig:
@@ -351,7 +369,10 @@ def resolve_org_plan_config(
             if (
                 strict
                 and isinstance(v2_state, dict)
-                and v2_state.get("state_unverified")
+                and (
+                    v2_state.get("state_unverified")
+                    or _an_older_plan_stands_in(v2_sub, v2_state)
+                )
             ):
                 # state_for() swallows billing errors and maps the legacy plan.
                 raise LookupError("cloud v2 plan state unverified")
@@ -1561,6 +1582,56 @@ def _resolve_active_contract_retention_days(
     return None
 
 
+def contract_retention_days(org_id: str, data_type: str) -> int:
+    """Days for which the organization's contract keeps ``data_type``: the agreed ones,
+    else those that the contract's own plan includes, as the retention page says. 0
+    without a contract.
+
+    The days of the plan outlast the contract by the grace of every shortening, so that
+    a late renewal costs no data. For agreed days that grace is held in the entitlement
+    rows. Raises when the contract cannot be read: somebody deletes by the answer.
+    """
+    canonical = normalize_retention_data_type(data_type)
+    if canonical not in CANONICAL_RETENTION_DATA_TYPES:
+        return 0
+    try:
+        from ee.usage.models.custom_billing import (
+            ContractStatusChoices,
+            OrganizationBillingContract,
+        )
+    except ImportError:
+        return 0
+    contract = (
+        OrganizationBillingContract.objects.using("default")
+        .filter(organization_id=org_id, deleted=False)
+        .exclude(status=ContractStatusChoices.PENDING_PAYMENT)
+        .first()
+    )
+    if contract is None:
+        return 0
+    today = timezone.now().date()
+    end = contract.contract_end_date
+    is_over = end is not None and end < today
+    runs = contract.status == ContractStatusChoices.ACTIVE and not is_over
+
+    extra = contract.extra_limits if isinstance(contract.extra_limits, dict) else {}
+    per_type = extra.get("retention_days")
+    agreed = (
+        (per_type.get(canonical) if isinstance(per_type, dict) else None)
+        or contract.observe_retention_days
+        or extra.get("observe_retention_days")
+    )
+    if agreed is not None and int(agreed) > 0:
+        return int(agreed) if runs else 0
+    # Nothing says when a contract without a last day was stopped. It was saved then.
+    ended_on = end if is_over else contract.updated_at.date()
+    if not runs and today > ended_on + timedelta(days=SHORTENING_GRACE_DAYS):
+        return 0
+    return PLAN_RETENTION_CONFIGS[
+        PLAN_TO_RETENTION_TIER[contract.plan_key]
+    ].included_days
+
+
 def get_effective_retention_days(
     org_id: str, data_type: str, *, strict: bool = False
 ) -> int | None:
@@ -1630,12 +1701,14 @@ def resolve_entitlement_retention_days(
     """Return the one ``PlanEntitlement``-backed retention window for an org.
 
     Precedence: active billing contract, then the newest explicit per-org
-    override (``-1`` means no cap), then the ``grandfathered`` row only when it
-    is longer than the plan's included days. ``None`` means the entitlements
-    impose no window, so the plan default and saved policies apply. It is always
-    ``None`` where saved windows are not enforced. The ``grandfathered`` row counts on
-    Cloud only: migration 0044 wrote it, with 30 days, for every organization without
-    a paid plan on self-hosted installs too, and nobody chose it there.
+    override (``-1`` means no cap) and never fewer days than the contract gives,
+    because a smaller plan before the contract can have left that row, then the
+    ``grandfathered`` row only when it is longer than the plan's included days.
+    ``None`` means the entitlements impose no window, so the plan default and saved
+    policies apply. It is always ``None`` where saved windows are not enforced. The
+    ``grandfathered`` row counts on Cloud only: migration 0044 wrote it, with 30 days,
+    for every organization without a paid plan on self-hosted installs too, and nobody
+    chose it there.
 
     ``override_rows`` carries the org's ``(plan, value_int)`` rows for the
     stream, newest first; when omitted they are read from the database.
@@ -1674,7 +1747,9 @@ def resolve_entitlement_retention_days(
         None,
     )
     if explicit_days is not None:
-        return explicit_days if explicit_days > 0 else None
+        if explicit_days <= 0:
+            return None
+        return max(explicit_days, contract_retention_days(org_id, canonical))
     if not _runs_cloud() or not any(
         plan == GRANDFATHERED_PLAN for plan, _ in override_rows
     ):
