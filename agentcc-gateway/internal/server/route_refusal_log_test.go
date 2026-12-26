@@ -16,15 +16,18 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	loggingplugin "github.com/futureagi/agentcc-gateway/internal/plugins/logging"
+	prometheusplugin "github.com/futureagi/agentcc-gateway/internal/plugins/prometheus"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -34,6 +37,8 @@ const (
 	rrlKey      = "sk-agentcc-rrl-org-key-0123456789abcdef"
 	rrlGroupKey = "sk-agentcc-rrl-group-key-0123456789abcd"
 	rrlBadKey   = "sk-agentcc-rrl-not-a-key-0123456789abcd"
+	rrlModelKey = "sk-agentcc-rrl-model-key-0123456789abcd"
+	rrlExpKey   = "sk-agentcc-rrl-expired-key-0123456789ab"
 )
 
 // rrlGateway is a gateway with the auth and logging plugins, its request log
@@ -45,6 +50,14 @@ const (
 // log and returns every entry the webhook received.
 func rrlGateway(t *testing.T) (srv *Server, up *plUpstream, entries func() []map[string]any) {
 	t.Helper()
+	srv, up, entries, _ = rrlGatewayWithMetrics(t)
+	return srv, up, entries
+}
+
+// rrlGatewayWithMetrics is rrlGateway with the prometheus plugin too,
+// counting into the registry it returns.
+func rrlGatewayWithMetrics(t *testing.T) (srv *Server, up *plUpstream, entries func() []map[string]any, reg *metrics.Registry) {
+	t.Helper()
 	up = newPLUpstream(t)
 	sink := startR7LogSink(t)
 	cfg := config.DefaultConfig()
@@ -53,6 +66,8 @@ func rrlGateway(t *testing.T) (srv *Server, up *plUpstream, entries func() []map
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{Name: "rrl", Key: rrlKey, Owner: "t", KeyType: "byok", Metadata: map[string]string{"org_id": rrlOrg}},
 		{Name: "rrl-groups", Key: rrlGroupKey, Owner: "t", KeyType: "byok", Metadata: map[string]string{"org_id": rrlOrg, "access_groups": "small"}},
+		{Name: "rrl-models", Key: rrlModelKey, Owner: "t", KeyType: "byok", Models: []string{"other-model"}, Metadata: map[string]string{"org_id": rrlOrg}},
+		{Name: "rrl-expired", Key: rrlExpKey, Owner: "t", KeyType: "byok", ExpiresAt: "2020-01-01T00:00:00Z", Models: []string{"other-model"}, Metadata: map[string]string{"org_id": rrlOrg}},
 	}
 	cfg.Routing.AccessGroups = config.AccessGroupsConfig{"small": {Models: []string{"other-model"}}}
 	off := false
@@ -74,7 +89,8 @@ func rrlGateway(t *testing.T) (srv *Server, up *plUpstream, entries func() []map
 	flusher := loggingplugin.NewLogFlusher(sink.URL, "", time.Hour, 100)
 	logPlugin := loggingplugin.New(config.RequestLoggingConfig{Enabled: true, IncludeBodies: true}, tenants)
 	logPlugin.SetFlusher(flusher)
-	srv = New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keyStore, true), logPlugin), keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	reg = metrics.NewRegistry()
+	srv = New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keyStore, true), logPlugin, prometheusplugin.New(reg, true)), keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	entries = func() []map[string]any {
@@ -85,7 +101,7 @@ func rrlGateway(t *testing.T) (srv *Server, up *plUpstream, entries func() []map
 		defer sink.mu.Unlock()
 		return append([]map[string]any(nil), sink.entries...)
 	}
-	return srv, up, entries
+	return srv, up, entries, reg
 }
 
 // rrlRequest is one request to an endpoint: its path, content type and body.
@@ -337,5 +353,95 @@ func TestRouteRefusalLogLeavesLockedServedRowsAlone(t *testing.T) {
 		t.Fatalf("served row has no request_body")
 	} else if b, err := json.Marshal(raw); err != nil || json.Unmarshal(b, &body) != nil {
 		t.Fatalf("served row request_body unreadable: %v", raw)
+	}
+}
+
+// TH-15424: a key that authenticates but asks for a model outside its
+// allowed_models is refused by the auth plugin itself (403
+// model_not_permitted). That refusal is a policy refusal of a known key, so
+// it gets one row naming the key and its org, which Django needs to ingest
+// it (key_org_id) and to fire error.occurred.
+func TestRouteRefusalModelNotPermittedGetsOneRow(t *testing.T) {
+	for _, req := range []rrlRequest{
+		rrlJSON("chat", "/v1/chat/completions", plChatBody),
+		rrlJSON("chat stream", "/v1/chat/completions", `{"model":"m-chat","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+		rrlJSON("embeddings", "/v1/embeddings", `{"model":"m-chat","input":"hi"}`),
+		rrlJSON("messages", "/v1/messages", `{"model":"m-chat","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+	} {
+		t.Run(req.name, func(t *testing.T) {
+			srv, up, entries := rrlGateway(t)
+			w := rrlDo(srv, req, rrlModelKey, "")
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("-> %d %s, want 403", w.Code, w.Body.String())
+			}
+			if calls := up.snapshot(); len(calls) != 0 {
+				t.Fatalf("upstream calls = %q, want none", calls)
+			}
+			wantCode := "model_not_permitted"
+			if strings.HasPrefix(req.path, "/v1/messages") {
+				wantCode = ""
+			}
+			row := rrlOneRefusalRow(t, w, entries(), wantCode)
+			if row["auth_key_id"] == "" || row["model"] != "m-chat" {
+				t.Errorf("row auth_key_id = %v, model = %v; want the key's id and the requested model", row["auth_key_id"], row["model"])
+			}
+			meta, _ := row["metadata"].(map[string]any)
+			if meta["key_org_id"] != rrlOrg {
+				t.Errorf("row metadata key_org_id = %v, want %q (metadata %v)", meta["key_org_id"], rrlOrg, meta)
+			}
+			if meta["auth_key_id"] != row["auth_key_id"] {
+				t.Errorf("row metadata auth_key_id = %v, want %v", meta["auth_key_id"], row["auth_key_id"])
+			}
+		})
+	}
+}
+
+// A key past its expires_at does not authenticate, whatever its model list:
+// 401 and no row, even for a model the key could not use anyway.
+func TestRouteRefusalExpiredKeyGetsNoRow(t *testing.T) {
+	srv, up, entries := rrlGateway(t)
+	w := rrlDo(srv, rrlJSON("chat", "/v1/chat/completions", plChatBody), rrlExpKey, "")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("-> %d %s, want 401", w.Code, w.Body.String())
+	}
+	if calls := up.snapshot(); len(calls) != 0 {
+		t.Fatalf("upstream calls = %q, want none", calls)
+	}
+	if rows := entries(); len(rows) != 0 {
+		t.Fatalf("%d request-log rows for an expired key, want none: %v", len(rows), rows)
+	}
+}
+
+// A route-stage refusal that gets a row is counted in the request metrics
+// too: agentcc_requests_total with status "error" and agentcc_errors_total,
+// for the model asked for. One that gets no row (a key that does not
+// authenticate) is not counted either.
+func TestRouteRefusalIsCountedInMetrics(t *testing.T) {
+	// The provider label is whatever the route stage had chosen when it
+	// refused: none for a missing locked provider, the model's for a key
+	// refused it.
+	requests := regexp.MustCompile(`(?m)^agentcc_requests_total\{model="m-chat",provider="[^"]*",status="error"\} 1$`)
+	errors := regexp.MustCompile(`(?m)^agentcc_errors_total\{model="m-chat",provider="[^"]*"\} 1$`)
+	for _, tc := range []struct {
+		name, key, lock string
+		counted         bool
+	}{
+		{"model not permitted", rrlModelKey, "", true},
+		{"lock to a missing provider", rrlKey, "nope", true},
+		{"unauthenticated", rrlBadKey, "nope", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, _, reg := rrlGatewayWithMetrics(t)
+			w := rrlDo(srv, rrlJSON("chat", "/v1/chat/completions", plChatBody), tc.key, tc.lock)
+			if w.Code < 400 {
+				t.Fatalf("-> %d %s, want a refusal", w.Code, w.Body.String())
+			}
+			out := reg.Render()
+			for _, re := range []*regexp.Regexp{requests, errors} {
+				if got := re.MatchString(out); got != tc.counted {
+					t.Errorf("metrics match %s = %v, want %v; metrics:\n%s", re, got, tc.counted, out)
+				}
+			}
+		})
 	}
 }

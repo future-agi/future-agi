@@ -418,6 +418,12 @@ type RequestFlags struct {
 	// Its request-log row records the refusal and carries no request or
 	// response body.
 	RouteRefused bool
+	// KeyAuthenticated is set by the auth plugin once the request's key is
+	// known to be a live key (found, not revoked, not expired, active) and
+	// its identity is written to Metadata, before the key's own policy
+	// checks (allowed_models, allowed_ips, allowed_providers). A refusal
+	// with it set is a policy refusal of a known key, not a failed login.
+	KeyAuthenticated bool
 	// AnswerReaders is which output checks will read the request's answer,
 	// set by the guardrail plugin before the provider call. When it is not
 	// zero, a handler that would otherwise give the post-plugins only the
