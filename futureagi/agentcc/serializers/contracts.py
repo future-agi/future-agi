@@ -233,6 +233,14 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     logging = GatewayConfigLoggingSerializer(required=False)
     guardrail_pipeline = GatewayGuardrailPipelineSerializer(required=False)
     log_retention = GatewayLogRetentionSerializer(required=False)
+    waiting_tag_budgets = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=(
+            "The tag budgets of budgets.tags that count every request with their tag, "
+            "but block or throttle by that only after somebody has saved them again."
+        ),
+    )
     gateway = GatewayStatusSerializer()
 
 
@@ -1031,6 +1039,30 @@ class SpendSummaryResultSerializer(serializers.Serializer):
         required=False, help_text="As in the query, when it was sent."
     )
     orgs = serializers.DictField(child=SpendSummaryOrgSerializer())
+    organization_spend = serializers.FloatField(
+        required=False,
+        help_text=(
+            "What the whole organization spent. Sent to a member who reads the "
+            "organization's requests in Analytics; orgs has the member's own only."
+        ),
+    )
+    tag_spend = serializers.DictField(
+        child=serializers.FloatField(),
+        required=False,
+        help_text=(
+            "What the gateway counted for each tag budget of the organization over "
+            "this period, by its tag. Sent to an Owner or Admin whose organization "
+            "has one. A budget whose spend is not known is left out."
+        ),
+    )
+    tag_spend_since = serializers.DictField(
+        child=serializers.DateTimeField(),
+        required=False,
+        help_text=(
+            "For a tag budget whose spend is not known: since when the gateway counts "
+            "it. A gateway without a shared store counts from its own start on."
+        ),
+    )
     next_cursor = serializers.CharField(
         required=False,
         allow_blank=True,

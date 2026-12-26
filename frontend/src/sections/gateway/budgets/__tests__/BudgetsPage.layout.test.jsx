@@ -227,7 +227,7 @@ describe("Budgets page layout", () => {
       within(orgNote).getByRole("button", { name: "About budget spend" }),
     ).toBeInTheDocument();
     const otherNote = within(section).getByText(
-      /this page shows organization spend only/i,
+      /spend is counted by the gateway and is not shown here/i,
     );
     expect(follows(grid, orgNote)).toBe(true);
     expect(follows(grid, otherNote)).toBe(true);

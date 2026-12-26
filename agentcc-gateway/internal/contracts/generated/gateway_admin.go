@@ -528,6 +528,7 @@ type BudgetLevelConfig struct {
 	IncludeByok     *bool              `json:"include_byok,omitempty"`
 	AlertThresholds []float64          `json:"alert_thresholds,omitempty"`
 	ThrottleRPM     *int               `json:"throttle_rpm,omitempty"`
+	RequestTags     *bool              `json:"request_tags,omitempty"`
 }
 
 type AdmissionCapIdentity = string

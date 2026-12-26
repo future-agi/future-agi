@@ -254,6 +254,7 @@ export function budgetRows(budgets) {
         id: `${key}:${name}`,
         level: `${key}:${name}`,
         group: key,
+        name,
         label: `${label} ${name}`,
         limit: Number(entry.limit ?? 0),
         period: levelPeriod(b, entry),
@@ -271,9 +272,21 @@ export function budgetRows(budgets) {
   return rows;
 }
 
-// The periods whose org spend the Budgets page reads, sorted, once each.
-export function orgSpendPeriods(rows) {
-  return [
-    ...new Set(rows.filter((r) => r.group === "org").map((r) => r.period)),
-  ].sort();
+// The periods whose spend the Budgets page reads, sorted, once each: those of
+// the organization's own levels, and of the tags where they are shown too.
+export function spendPeriods(rows, { withTags = false } = {}) {
+  const shown = (r) => r.group === "org" || (withTags && r.group === "tags");
+  return [...new Set(rows.filter(shown).map((r) => r.period))].sort();
+}
+
+// Whether the tag budget `name` counts every request with its tag, but blocks or
+// throttles by that only after somebody has saved it again. `waiting` is the
+// config read's waiting_tag_budgets. An entry with request_tags is one that is to
+// be saved so (Org config).
+export function tagBudgetWaits(name, entry, waiting) {
+  return (
+    Array.isArray(waiting) &&
+    waiting.includes(name) &&
+    entry?.request_tags !== true
+  );
 }

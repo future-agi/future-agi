@@ -162,6 +162,9 @@ type Server struct {
 	// budgetLevelSpend reads what a budget level has spent, for GET /v1/key
 	// (key_budget_spend.go); nil on a gateway without the budget plugin.
 	budgetLevelSpend func(orgID, level, key, period string) (usd float64, known bool)
+	// tagBudgetSpend reads what a tag budget has spent, for the Budgets page
+	// (admin_tag_budgets.go).
+	tagBudgetSpend func(orgID, key, period string) (usd float64, known bool, since time.Time)
 
 	// internalInspections records non-HTTP internal execution entrypoints in
 	// the route inspection inventory.
@@ -1058,6 +1061,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		adminRouter.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/ratelimits/usage", s.adminOrgRateLimitUsage)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/budgets/tags", s.adminOrgTagBudgets)
 		runGuards := newAdminRunGuardHandlers(orgHandlers, redisClient, cfg.Redis.Prefix)
 		adminRouter.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))

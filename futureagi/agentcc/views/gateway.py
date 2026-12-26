@@ -271,6 +271,11 @@ from agentcc.services.provider_key_hint import (
     with_key_hint,
 )
 from agentcc.services.provider_label import MANAGED
+from agentcc.services.request_tag_budgets import (
+    older_gateway_note,
+    save_tag_budgets,
+    waiting_tag_budgets,
+)
 from agentcc.services.retention import (
     log_retention_state,
     save_entered_retention,
@@ -1530,6 +1535,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 result["log_retention"] = log_retention_state(
                     org, org_config.privacy if org_config is not None else None
                 )
+                result["waiting_tag_budgets"] = waiting_tag_budgets(
+                    org.id, org_config.budgets if org_config is not None else None
+                )
             if gateway_node_batch is not None:
                 result["batch"] = gateway_node_batch
             gateway_info: dict[str, Any] = {"status": gateway_status}
@@ -1883,6 +1891,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 on_saved=_saved,
             )
             data = {"version": new_config.version, "gateway_synced": synced}
+            data |= older_gateway_note(org.id)
             if "guardrails" in config_patch:
                 data |= _guardrail_notes_of(new_config)
             if not synced:
@@ -4284,7 +4293,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
             # A copy, so an updater that edits routing in place still compares.
             stored_routing = copy.deepcopy(new_config.routing)
+            stored_budgets = copy.deepcopy(new_config.budgets)
             updater_fn(new_config)
+            new_config.budgets = save_tag_budgets(
+                org, new_config.budgets, stored_budgets
+            )
             refuse_new_routing_secrets(new_config.routing, stored_routing)
             if ui_policy_created and ui_policy is not None:
                 ui_policy.refresh_from_db(fields=["checks", "encrypted_check_configs"])

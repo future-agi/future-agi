@@ -55,7 +55,20 @@ func HierarchyScopes(b *tenant.BudgetsConfig, rc *models.RequestContext) []video
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		add("tag", key, b.Tags[key])
+		add(levelTag, key, b.Tags[key])
+	}
+	if len(b.Tags) == 0 {
+		return scopes
+	}
+	for _, key := range RequestTagKeys(rc) {
+		lc := b.Tags[key]
+		if lc != nil && !lc.HoldsRequestTags() {
+			// Counted, and held to nothing (a zero limit).
+			counted := *lc
+			counted.Limit, counted.PerModel = 0, nil
+			lc = &counted
+		}
+		add(LevelRequestTag, key, lc)
 	}
 	return scopes
 }

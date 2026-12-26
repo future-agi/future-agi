@@ -363,6 +363,10 @@ type RequestContext struct {
 	// is called. Provider names the routing provider either way.
 	CredentialSource string
 
+	// SettledTags are the tags of the request that this one settles
+	// (Flags.SettlesRequest), as budget keys: a tag budget counts its cost.
+	SettledTags []string
+
 	// v2 request state. Each is written by the lane
 	// that owns its domain, deep-copied by Snapshot and cleared by Release.
 	Agent    AgentContext    // the caller's agent identity
@@ -726,6 +730,7 @@ func (rc *RequestContext) Release() {
 	rc.CallerExtrasDropped = 0
 	rc.CredentialSource = ""
 	rc.Agent = AgentContext{}
+	rc.SettledTags = nil
 	rc.Routing = RoutingOptions{}
 	rc.Billing = BillingState{}
 	rc.Evidence = RoutingEvidence{}
@@ -917,6 +922,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	// pipeline bills, routes and stores content by it exactly as the request
 	// would have. Attempts, finalizers and response headers are the job's own.
 	cp.Agent = rc.Agent.Clone()
+	cp.SettledTags = slices.Clone(rc.SettledTags)
 	cp.Routing = rc.Routing.Clone()
 	cp.Billing = rc.Billing.Clone()
 	cp.Evidence = rc.Evidence
