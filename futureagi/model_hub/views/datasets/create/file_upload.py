@@ -25,6 +25,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from evaluations.usage_step import single_run_event_id
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -230,6 +231,7 @@ def upload_file_to_minio(file_obj, object_key, org_id=None):
                 ):
                     emit(
                         UsageEvent(
+                            event_id=single_run_event_id(),
                             org_id=str(org_id),
                             event_type=BillingEventType.OBSERVE_ADD,
                             amount=len(file_content),

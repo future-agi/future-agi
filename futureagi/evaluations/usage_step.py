@@ -6,6 +6,7 @@ step is billed once.
 """
 
 from typing import Any, TypedDict
+from uuid import uuid4
 
 import structlog
 
@@ -133,3 +134,16 @@ def activity_event_id(
 def usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:
     """Return UsageEvent kwargs carrying event_id only when deterministic id is known."""
     return {"event_id": event_id} if event_id else {}
+
+
+def single_run_event_id() -> str:
+    """The usage event id of work that nothing runs a second time, such as a chat
+    turn: a new one.
+
+    ``emit`` keeps an event while Redis is away only when it was given an id,
+    because work that runs again would report the same usage under another one
+    and be billed twice. So never use it for what a task does, nor a thread that
+    a task starts, nor for a call that a client sends again by itself when the
+    answer does not come in time, as the SDK and the gateway do with a check.
+    """
+    return str(uuid4())

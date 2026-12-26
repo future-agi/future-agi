@@ -34,6 +34,7 @@ from ee.agenthub.cluster_rca.types import (
     RcaStepStartEvent,
     RcaSynthesisEvent,
 )
+from evaluations.usage_step import single_run_event_id
 
 logger = structlog.get_logger(__name__)
 
@@ -313,6 +314,7 @@ def _bill_cost_from_thread(
         credits = BillingConfig.get().calculate_ai_credits(cost_usd)
         emit(
             UsageEvent(
+                event_id=single_run_event_id(),
                 org_id=str(org_id),
                 event_type=BillingEventType.FALCON_AI_CHAT,
                 amount=credits,
