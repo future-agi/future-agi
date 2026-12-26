@@ -107,7 +107,13 @@ CHIP_LABELS = {
     "tool_name": "Tool",
     "language": "Language",
 }
-_SKIPPED_KEYS = frozenset({"user_id"})
+# Whose it is and which it is are shown elsewhere, or not at all; and what a
+# tracing library says of its own spans says nothing of the conversation.
+_SKIPPED_KEYS = frozenset({"user_id", "user.id", "session.id"})
+_SKIPPED_PREFIX = "gen_ai."
+
+# What the user did, as a reading notes it, in the order a person reads it.
+SIGNALS = ("reasked", "corrected", "asked_human", "left_mid")
 
 LINK_FILTER_PARAM = "observeLinkFilter"
 DAY = timedelta(days=1)
@@ -177,6 +183,7 @@ def chips_for(attrs: dict | None, limit: int = 6) -> list[dict]:
         if key not in CHIP_KEYS
         and key not in _SKIPPED_KEYS
         and isinstance(key, str)
+        and not key.startswith(_SKIPPED_PREFIX)
         and not reserved_value_key(key)
     )
     chips = []
