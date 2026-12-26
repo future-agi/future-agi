@@ -1,5 +1,9 @@
+from collections.abc import Mapping
+from enum import StrEnum
 from functools import wraps
 from inspect import Parameter, iscoroutinefunction, signature
+from itertools import islice
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -23,6 +27,15 @@ logger = structlog.get_logger(__name__)
 DEFAULT_ERROR_STATUS_CODE = "default"
 RUNTIME_REQUEST_VALIDATION_EXTENSION = "x-runtime-request-validation"
 RUNTIME_RESPONSE_VALIDATION_EXTENSION = "x-runtime-response-validation"
+VALIDATION_FAILURE_LOG_EVENT = "api_request_validation_failed"
+MAX_LOGGED_VALIDATION_FIELDS = 20
+MAX_LOGGED_FIELD_NAME_LENGTH = 64
+MAX_LOGGED_ROUTE_LENGTH = 200
+
+
+class ValidationSource(StrEnum):
+    QUERY = "query"
+    BODY = "body"
 
 
 def hide_swagger_schema_for_actions(*action_names):
@@ -201,6 +214,41 @@ def _query_params_without_framework_params(query_params, framework_query_params)
     for key in framework_owned:
         filtered.pop(key, None)
     return filtered
+
+
+def _validation_route(request: Any, view_func: Any) -> str:
+    resolver_match = getattr(request, "resolver_match", None)
+    route = getattr(resolver_match, "route", None) or getattr(
+        resolver_match, "url_name", None
+    )
+    if route:
+        return str(route)[:MAX_LOGGED_ROUTE_LENGTH]
+    view_name = getattr(view_func, "__qualname__", None) or getattr(
+        view_func, "__name__", "unknown"
+    )
+    return str(view_name)[:MAX_LOGGED_ROUTE_LENGTH]
+
+
+def _failing_field_names(errors: Mapping[Any, Any]) -> list[str]:
+    return [
+        str(field)[:MAX_LOGGED_FIELD_NAME_LENGTH]
+        for field in islice(errors, MAX_LOGGED_VALIDATION_FIELDS)
+    ]
+
+
+def _log_validation_failure(
+    request: Any,
+    view_func: Any,
+    errors: Mapping[Any, Any],
+    source: ValidationSource,
+) -> None:
+    logger.warning(
+        VALIDATION_FAILURE_LOG_EVENT,
+        route=_validation_route(request, view_func),
+        source=source.value,
+        fields=_failing_field_names(errors),
+        field_count=len(errors),
+    )
 
 
 def _validate_response(view_name, serializer, response, strict):
@@ -407,6 +455,12 @@ def validated_request(
                     context=context,
                 )
                 if not is_valid:
+                    source = (
+                        ValidationSource.BODY
+                        if read_post and request.method.upper() == "POST"
+                        else ValidationSource.QUERY
+                    )
+                    _log_validation_failure(request, view_func, errors, source)
                     request._pre_auth_validation_error = True
                     raw_req = getattr(request, "_request", None)
                     if raw_req is not None:
@@ -431,6 +485,9 @@ def validated_request(
                 )
                 if not is_valid:
                     if strict_request_validation:
+                        _log_validation_failure(
+                            request, view_func, errors, ValidationSource.BODY
+                        )
                         request._pre_auth_validation_error = True
                         raw_req = getattr(request, "_request", None)
                         if raw_req is not None:
@@ -577,6 +634,9 @@ def validated_api_request(
                     context=context,
                 )
                 if not is_valid:
+                    _log_validation_failure(
+                        request, view_func, errors, ValidationSource.QUERY
+                    )
                     request._pre_auth_validation_error = True
                     raw_req = getattr(request, "_request", None)
                     if raw_req is not None:
@@ -601,6 +661,9 @@ def validated_api_request(
                 )
                 if not is_valid:
                     if strict_request_validation:
+                        _log_validation_failure(
+                            request, view_func, errors, ValidationSource.BODY
+                        )
                         request._pre_auth_validation_error = True
                         raw_req = getattr(request, "_request", None)
                         if raw_req is not None:
