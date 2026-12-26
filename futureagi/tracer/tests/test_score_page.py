@@ -1040,8 +1040,9 @@ class TestOneScore:
                 created_at=DAY + timedelta(minutes=index),
                 annotator=people[index % 3],
             )
-        # Score names, the range, the period before, comments and people.
-        assert few == queries() == 5
+        # Score names, whether one read covers the range, the range, the period
+        # before, comments and people.
+        assert few == queries() == 6
 
 
 # ── do they agree ───────────────────────────────────────────────────────────

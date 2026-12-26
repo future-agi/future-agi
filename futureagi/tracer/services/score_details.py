@@ -403,7 +403,7 @@ def named_givers(
     of whose scores to look at."""
     names = user_names(person for _, person in counts if person)
     human = ScoreSource.HUMAN.value
-    entries = [
+    entries: list[dict[str, Any]] = [
         {
             "score_source": source,
             "annotator_id": person,
@@ -911,36 +911,27 @@ def score_report(
             project, organization, start=start, end=end, filters=filters
         )
 
-    def counted(start: datetime) -> dict[str, Any]:
-        rows.clear()
-        result: dict[str, Any] = base.score_analytics(
-            project,
-            organization,
-            start=start,
-            end=end,
-            label=label,
-            compare_label=compare_label,
-            filters=filters,
-            bins=bins,
-            days_of=lambda n: day_grouper(tz, trend_step(start, end, n)),
-            rows_out=rows,
-            labels=labels,
-        )
-        return result
-
-    counted_from = None
-    try:
-        report = counted(start)
-    except base.ScoreAnalyticsReadBoundExceeded:
-        counted_from = base.latest_rows_begin(scores(start, end), label)
-        # None: it is the score compared with that has too many.
-        if counted_from is None:
-            raise
-        start = counted_from
-        report = counted(start)
-        # Too many given at one instant: there is no later one to count from.
-        if not rows:
-            raise
+    counted_from = (
+        None if label is None else base.latest_rows_begin(scores(start, end), label)
+    )
+    asked_start, start = start, counted_from or start
+    report: dict[str, Any] = base.score_analytics(
+        project,
+        organization,
+        start=start,
+        end=end,
+        label=label,
+        compare_label=compare_label,
+        filters=filters,
+        bins=bins,
+        days_of=lambda n: day_grouper(tz, trend_step(start, end, n)),
+        rows_out=rows,
+        labels=labels,
+    )
+    if counted_from is not None and not rows:
+        # Too many given at one instant: there is no later one to count from,
+        # and this read says so.
+        base._label_rows(scores(asked_start, end), label)
     step = trend_step(start, end, len(rows))
     report.update(trend_step=step, counted_from=counted_from, details=None)
     if label is None:
