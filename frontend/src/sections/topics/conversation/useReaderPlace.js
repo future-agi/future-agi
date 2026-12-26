@@ -344,8 +344,10 @@ export default function useReaderPlace({
       const reply = turn.querySelector(".here") ?? turn.querySelector(".reply");
       arrive(wait.at === "reply" && reply ? reply : turn, wait.n, wait);
       const x = model.turns[wait.n - 1];
-      say(turnName(model, x));
       const goal = wait.focus ? find(wait.focus) : turn;
+      // A line or a turn that takes the focus says its own name: only where
+      // the focus stays is the place said here.
+      if (goal === document.activeElement) say(turnName(model, x));
       if (goal) goal.focus({ preventScroll: true });
       else pending.current = { kind: "focus", focus: wait.focus };
       return true;
@@ -401,8 +403,12 @@ export default function useReaderPlace({
       root.current
         .querySelectorAll(`.q[data-v="${wait.v}"]`)
         .forEach((one) => flash(one));
-      const who = { user: "User", agent: "Agent", tool: "Tool" }[role];
-      say(`Turn ${noOf(model, n)}, ${who}: ${tidy(e.q)}`);
+      // The line of the turns the arrows are on has these words in its name,
+      // a letter in the words has not.
+      if (!wait.focus) {
+        const who = { user: "User", agent: "Agent", tool: "Tool" }[role];
+        say(`Turn ${noOf(model, n)}, ${who}: ${tidy(e.q)}`);
+      }
       return true;
     },
     // From the words back to the claim. In one column it may have scrolled

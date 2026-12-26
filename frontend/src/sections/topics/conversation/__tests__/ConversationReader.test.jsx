@@ -454,6 +454,25 @@ describe("going through a list", () => {
     expect(words()).toHaveFocus();
   });
 
+  it("says nothing twice: a line the arrows go to names itself", () => {
+    const { again, container } = mount(refund(), {
+      walk: walkOf(ids, ID, rows),
+    });
+    const live = container.querySelector("[aria-live]");
+    const line = screen.getByRole("button", { name: /^Turn 1, broke/ });
+    line.focus();
+    fireEvent.keyDown(line, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement, { key: "ArrowDown" });
+    expect(live).toBeEmptyDOMElement();
+    // A letter in the words has no words in its name.
+    fireEvent.click(screen.getByRole("button", { name: /^Quote A, Agent/ }));
+    expect(live).toHaveTextContent("Turn 1, Agent: Your refund is done.");
+    fireEvent.click(screen.getByRole("button", { name: /show the list$/ }));
+    fireEvent.keyDown(document.activeElement, { key: "ArrowDown" });
+    again(refund({ unit_id: "b" }), { id: "b", walk: walkOf(ids, "b", rows) });
+    expect(live).toHaveTextContent("Turn 1, Agent: Your refund is done.");
+  });
+
   it("finds a conversation again as it was left", () => {
     const { again } = mount(refund(), { walk: walkOf(ids, ID, rows) });
     fireEvent.click(

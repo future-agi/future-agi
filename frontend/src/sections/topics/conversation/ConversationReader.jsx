@@ -986,7 +986,11 @@ export default function ConversationReader({
     () => (ready ? readConversation(data, { labels }) : null),
     [ready, data, labels],
   );
-  const say = useCallback((words) => setLive(words), []);
+  // The same words again are said again only when they differ somewhere.
+  const say = useCallback(
+    (words) => setLive((was) => (was === words ? `${words}\u00a0` : words)),
+    [],
+  );
 
   const kept = () => {
     const was = places.current.get(id);
@@ -999,6 +1003,7 @@ export default function ConversationReader({
   };
 
   const { index = null, total = 0 } = walk ?? {};
+  const passing = useRef(false);
   useEffect(() => {
     if (!model || first.current === id) return;
     // The dialog says the first one itself, when it opens.
@@ -1010,11 +1015,13 @@ export default function ConversationReader({
     const place =
       index >= 0 && index !== null ? `${index + 1} of ${total}: ` : "";
     first.current = null;
-    setLive(`${place}${model.title}. ${model.why}${missing}`);
+    // In the list its row has the focus and says as much.
+    if (!passing.current) {
+      setLive(`${place}${model.title}. ${model.why}${missing}`);
+    }
   }, [model, id, index, total]);
 
   // Passing a conversation on the way through the list does not open it.
-  const passing = useRef(false);
   const seen = useCallback(() => {
     if (ready) onOpened?.(id);
   }, [ready, onOpened, id]);
