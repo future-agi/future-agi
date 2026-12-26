@@ -69,6 +69,7 @@ from agentcc.services.config_push import (
     validate_org_config,
 )
 from agentcc.services.config_sync_receipts import collect_sync_warnings
+from agentcc.services.config_values import reject_changed_bad_values
 from agentcc.services.guardrail_sync import (
     UI_GUARDRAILS_POLICY_NAME,
     ActiveVersionConflictError,
@@ -648,6 +649,7 @@ class AgentccOrgConfigViewSet(
                 # Fail closed: a version the gateway contract rejects must not
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
+                reject_changed_bad_values(config, active)
                 require_licence_to_turn_on(
                     active,
                     config,

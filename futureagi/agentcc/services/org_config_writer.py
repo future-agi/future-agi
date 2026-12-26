@@ -38,6 +38,7 @@ from agentcc.services.cap_activation import stamp_cap_activation
 from agentcc.services.cap_ledger_status import require_cap_ledger_for_activation
 from agentcc.services.cap_revision import cap_patch_under_lock
 from agentcc.services.config_sync_receipts import collect_sync_warnings
+from agentcc.services.config_values import reject_changed_bad_values
 from agentcc.services.guardrail_env_refs import (
     reject_pushed_futureagi_missing_eval_ids,
     reject_pushed_guardrail_env_references,
@@ -357,6 +358,7 @@ def write_config_version_with(
         guardrail_urls.reject_changed_bad_alerting_urls(
             config.alerting, _stored_section(active, "alerting")
         )
+        reject_changed_bad_values(config, active)
         if active is not None:
             AgentccOrgConfig.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False

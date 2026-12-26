@@ -192,7 +192,7 @@ describe("Saving the org alert threshold", () => {
     ]);
   });
 
-  it("keeps the invalid entry across tabs and clears it on reopening", () => {
+  it("keeps the invalid entry across tabs and clears it on reopening", async () => {
     const { setOpen, onClose } = renderEditor();
     change(alertInput(), "150");
     fireEvent.click(screen.getByRole("tab", { name: "Routing" }));
@@ -207,10 +207,13 @@ describe("Saving the org alert threshold", () => {
     expect(alertInput()).toBeInvalid();
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // The entry is an edit: it is thrown away only after a yes.
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(onClose).toHaveBeenCalledOnce();
     setOpen(false);
     setOpen(true);
-    expect(alertInput()).toHaveValue(80);
+    await waitFor(() => expect(alertInput()).toHaveValue(80));
     expect(save()).toBeEnabled();
   });
 });

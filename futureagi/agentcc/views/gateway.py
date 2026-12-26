@@ -187,6 +187,7 @@ from agentcc.services.config_push import (
     validate_org_config,
 )
 from agentcc.services.config_sync_receipts import collect_sync_warnings
+from agentcc.services.config_values import reject_changed_bad_values
 from agentcc.services.connector_virtual_bundles import virtual_servers_enabled
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
@@ -4292,6 +4293,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # Fail closed: a version the gateway contract rejects must not
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
+            reject_changed_bad_values(new_config, active_config)
             require_licence_to_turn_on(active_config, new_config)
             require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()

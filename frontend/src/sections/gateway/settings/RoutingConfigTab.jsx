@@ -31,6 +31,7 @@ import {
   ROUTING_STRATEGY_CHOICES,
   routingStrategyChoice,
 } from "../fallbacks/fallbackSwitches";
+import { RETRY_DEFAULTS } from "../fallbacks/retryDefaults";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { storedRoutingOnly } from "./routingNotApplied";
 import { isModelTimeout, lowerTimeoutLimits } from "./modelTimeoutLimits";
@@ -1090,7 +1091,11 @@ const RoutingConfigTab = ({
                   size="small"
                   type="number"
                   label="Max retries"
-                  value={retryConfig.max_retries ?? retryConfig.maxRetries ?? 3}
+                  value={
+                    retryConfig.max_retries ??
+                    retryConfig.maxRetries ??
+                    RETRY_DEFAULTS.maxRetries
+                  }
                   onChange={(e) =>
                     handleNestedChange(
                       "retry",
@@ -1107,7 +1112,7 @@ const RoutingConfigTab = ({
                   value={
                     retryConfig.initial_delay ??
                     retryConfig.initialDelay ??
-                    "500ms"
+                    RETRY_DEFAULTS.initialDelay
                   }
                   onChange={(e) =>
                     handleNestedChange("retry", "initial_delay", e.target.value)
@@ -1118,7 +1123,11 @@ const RoutingConfigTab = ({
                 <TextField
                   size="small"
                   label="Max delay"
-                  value={retryConfig.max_delay ?? retryConfig.maxDelay ?? "30s"}
+                  value={
+                    retryConfig.max_delay ??
+                    retryConfig.maxDelay ??
+                    RETRY_DEFAULTS.maxDelay
+                  }
                   onChange={(e) =>
                     handleNestedChange("retry", "max_delay", e.target.value)
                   }
@@ -1129,7 +1138,7 @@ const RoutingConfigTab = ({
                   size="small"
                   type="number"
                   label="Multiplier"
-                  value={retryConfig.multiplier ?? 2.0}
+                  value={retryConfig.multiplier ?? RETRY_DEFAULTS.multiplier}
                   onChange={(e) =>
                     handleNestedChange(
                       "retry",

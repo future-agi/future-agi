@@ -80,6 +80,7 @@ import {
   unfinishedEntry,
   withTypedEntries,
 } from "./typedEntries";
+import { valueProblem } from "./valueProblems";
 
 // The sections the editor edits, each with the camelCase name an older payload
 // may carry. Providers are not among them: they are managed on the Providers
@@ -244,6 +245,7 @@ const ScopedOrgConfigEditor = ({
   // until the dialog has closed.
   const [logDeletion, setLogDeletion] = useState(null);
   const [asksLogDeletion, setAsksLogDeletion] = useState(false);
+  const [asksToClose, setAsksToClose] = useState(false);
   const [changeNote, setChangeNote] = useState("");
   const savedSnapshot = useRef(null);
   const active = useRef(false);
@@ -310,6 +312,7 @@ const ScopedOrgConfigEditor = ({
       setCacheThresholdEntry(null);
       setStartsLogDeletion(false);
       setTyped(NOTHING_TYPED);
+      setChangeNote("");
       setSavedVersion(
         useRetained
           ? retained.version
@@ -451,10 +454,9 @@ const ScopedOrgConfigEditor = ({
 
   // An entry typed into a list and not added is saved with the rest.
   const entered = withTypedEntries(draft, typed);
-  const unfinished = unfinishedEntry(
-    { ...draft, budgets: budgetsForSave },
-    typed,
-  );
+  const unfinished =
+    unfinishedEntry({ ...draft, budgets: budgetsForSave }, typed) ??
+    valueProblem({ ...entered, budgets: budgetsForSave }, saved);
   const toSave = {
     ...entered,
     // A pending budgets on/off edit is ignored while admission caps are active.
@@ -563,6 +565,7 @@ const ScopedOrgConfigEditor = ({
                 }
               : sections;
           setStartsLogDeletion(false);
+          setChangeNote(""); // it belongs to the version just saved
           const stored = withRevision(toSave);
           // Budgets and guardrails unchanged since Save are stored as saved,
           // including an ignored enabled edit; later edits are kept.
@@ -628,9 +631,16 @@ const ScopedOrgConfigEditor = ({
   const closeBlocked = admissionSaving || isSaving || applyBusy;
   const focusDraftNotice = () =>
     document.getElementById(draftNoticeId)?.focus();
+  const hasEdits =
+    canEdit &&
+    (dirty ||
+      Boolean(unfinished) ||
+      budgetAlert.invalidEntry ||
+      cacheThresholdInvalid);
   const handleClose = () => {
     if (closeBlocked) return;
     if (draftOpen) focusDraftNotice();
+    else if (hasEdits) setAsksToClose(true);
     else onClose();
   };
   const handleTabChange = (_, next) => {
@@ -1054,6 +1064,19 @@ const ScopedOrgConfigEditor = ({
           </Button>
         )}
       </DialogActions>
+      <ConfirmDialog
+        open={asksToClose}
+        title="Discard your changes?"
+        message="What you changed in this window and did not save is lost."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        confirmColor="error"
+        onClose={() => setAsksToClose(false)}
+        onConfirm={() => {
+          setAsksToClose(false);
+          onClose();
+        }}
+      />
       <ConfirmDialog
         open={asksLogDeletion}
         title={`Delete gateway logs older than ${logDeletion?.days} days?`}
