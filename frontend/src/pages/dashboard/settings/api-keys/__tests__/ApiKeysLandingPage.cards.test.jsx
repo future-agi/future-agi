@@ -409,4 +409,42 @@ describe("Settings > API keys at desktop width", () => {
     expect(clearedParams).not.toHaveProperty("sort_field");
     expect(clearedParams).not.toHaveProperty("sort_order");
   });
+
+  it("requests type=user and reports total_rows without dropping into empty state on later pages", async () => {
+    setViewport(1440);
+    await renderKeys();
+
+    expect(state.get).toHaveBeenCalledWith(
+      "/accounts/key/get_secret_keys/",
+      expect.objectContaining({
+        params: expect.objectContaining({
+          type: "user",
+          current_page_index: 0,
+          page_size: 10,
+        }),
+      }),
+    );
+
+    const pageSuccess = vi.fn();
+    state.get.mockResolvedValueOnce({
+      data: {
+        status: true,
+        result: {
+          table: [],
+          metadata: { total_rows: 2 },
+        },
+      },
+    });
+    await state.grid.serverSideDatasource.getRows({
+      request: { startRow: 10, endRow: 20 },
+      success: pageSuccess,
+      fail: vi.fn(),
+    });
+
+    expect(pageSuccess).toHaveBeenCalledWith({
+      rowData: [],
+      rowCount: 2,
+    });
+    expect(screen.getByRole("grid", { name: "API keys" })).toBeInTheDocument();
+  });
 });
