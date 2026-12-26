@@ -100,8 +100,8 @@ describe("the list behind a number", () => {
               filter_value: "down",
             },
           ],
-          scored_from: "2026-11-01T00:00:00.000Z",
-          scored_to: "2026-12-01T00:00:00.000Z",
+          scored_from: RANGE.from,
+          scored_to: RANGE.to,
           score_source: "end_user",
         },
       },
@@ -113,6 +113,20 @@ describe("the list behind a number", () => {
     );
     expect(to - Date.parse(RANGE.to)).toBe(1000);
     expect(Math.round((to - from) / 86400000)).toBe(365);
+  });
+
+  it("begins and ends at the very instant the server counted from and to", () => {
+    // Of a score given very often only the latest count: from just after the
+    // first one that was left out.
+    const from = "2026-11-14T09:12:00.123457Z";
+    const to = "2026-11-20T18:29:59.999999Z";
+    const { filter } = read(
+      itemsHref("p1", label("t"), traces, { from, to }, NOW),
+    );
+    expect(filter.filter_config.filter_value).toMatchObject({
+      scored_from: from,
+      scored_to: to,
+    });
   });
 
   it("survives the reading of the list as it was sent", () => {

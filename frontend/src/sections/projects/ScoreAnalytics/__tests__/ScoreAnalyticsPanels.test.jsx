@@ -312,8 +312,8 @@ describe("one score", () => {
       answer: [
         { filter_type: "thumbs", filter_op: "equals", filter_value: "down" },
       ],
-      scored_from: "2026-11-01T00:00:00.000Z",
-      scored_to: "2026-12-01T00:00:00.000Z",
+      scored_from: "2026-11-01T00:00:00Z",
+      scored_to: "2026-12-01T00:00:00Z",
       score_source: "end_user",
     });
   });
@@ -376,7 +376,7 @@ describe("one score", () => {
       .filter((day) => day.tagName === "A");
     expect(days).toHaveLength(2);
     expect(filterOf(days[0])).toMatchObject({
-      scored_from: "2026-11-03T00:00:00.000Z",
+      scored_from: "2026-11-03T00:00:00Z",
       scored_to: "2026-11-04T00:00:00.000Z",
     });
     expect(days[0].getAttribute("aria-label")).toMatch(

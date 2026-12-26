@@ -86,8 +86,10 @@ export function scoreFilterItem(label, kind, given, count) {
     : label.name;
   const value = { source_type: kind.source };
   if (given.answer) value.answer = given.answer;
-  if (given.from) value.scored_from = new Date(given.from).toISOString();
-  if (given.to) value.scored_to = new Date(given.to).toISOString();
+  // As the server wrote them, to the microsecond: a Date holds none, and one
+  // score more or less would be listed.
+  if (given.from) value.scored_from = given.from;
+  if (given.to) value.scored_to = given.to;
   if (given.source) value.score_source = given.source;
   if (given.person !== undefined) value.annotator_id = given.person?.id ?? null;
   return {
