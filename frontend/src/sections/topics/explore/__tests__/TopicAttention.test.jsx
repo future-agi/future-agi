@@ -1069,9 +1069,9 @@ describe("a side card's action and the row it marks", () => {
     const { onFix } = renderCards({ onFixPlan });
     const button = screen.getByRole("button", { name: "Simulate fix" });
     fireEvent.mouseOver(button);
-    // One run count, as the topic's Simulate fix step has.
+    // What the topic's Build tests step does with an environment.
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Replays up to 50 sessions in Simulate",
+      "Adds up to 50 sessions as tests in your environment, to try a fix on",
     );
     fireEvent.click(button);
     expect(onFix).toHaveBeenCalledWith(refund);

@@ -264,7 +264,10 @@ describe("Build tests, as an environment", () => {
   it("takes the first 50 that went wrong, by an id Simulate knows", () => {
     const uuid = (n) =>
       `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
-    const wrong = ["not-an-id", ...Array.from({ length: 60 }, (_, n) => uuid(n))];
+    const wrong = [
+      "not-an-id",
+      ...Array.from({ length: 60 }, (_, n) => uuid(n)),
+    ];
     expect(testIds(wrong)).toHaveLength(50);
     expect(testIds(wrong)[0]).toBe(uuid(0));
     expect(testIds(undefined)).toEqual([]);

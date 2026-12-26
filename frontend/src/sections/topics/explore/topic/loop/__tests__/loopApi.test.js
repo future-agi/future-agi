@@ -44,9 +44,9 @@ describe("what the loop made", () => {
   it("is read again while rows or drafts come in, never after a failure", () => {
     expect(loopPoll({ data: { dataset: { filling: true } } })).toBe(2500);
     expect(loopPoll({ data: { tests: [{ drafting: 3 }] } })).toBe(20000);
-    expect(
-      loopPoll({ data: { dataset: { filling: false }, tests: [] } }),
-    ).toBe(false);
+    expect(loopPoll({ data: { dataset: { filling: false }, tests: [] } })).toBe(
+      false,
+    );
     expect(
       loopPoll({ error: new Error("x"), data: { dataset: { filling: true } } }),
     ).toBe(false);

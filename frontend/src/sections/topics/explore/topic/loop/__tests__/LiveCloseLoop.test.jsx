@@ -571,7 +571,9 @@ describe("Create eval", () => {
     expect(preview).toHaveTextContent("PassWas RO-1 refunded?");
     expect(within(panel).getByText("about 60 credits")).toBeVisible();
     // It answers every new session: the project's 1,200 over 7 days.
-    expect(within(panel).getByText("Runs on ~171 sessions a day")).toBeVisible();
+    expect(
+      within(panel).getByText("Runs on ~171 sessions a day"),
+    ).toBeVisible();
   });
 
   it("asks the topic's question of its sessions, saves a live eval and toasts the way to it", async () => {
@@ -623,7 +625,9 @@ describe("Create eval", () => {
     const { panel, create } = await openEval();
     await waitFor(() => expect(create).toBeEnabled());
     fireEvent.click(create);
-    expect(await within(panel).findByText(/nothing is read twice/)).toBeVisible();
+    expect(
+      await within(panel).findByText(/nothing is read twice/),
+    ).toBeVisible();
     await waitFor(() => expect(create).toBeEnabled());
     fireEvent.click(create);
     await waitFor(() => expect(h.create).toHaveBeenCalledTimes(2));
@@ -794,9 +798,7 @@ describe("Build tests", () => {
         ids: h.cases.data.ids,
         unit: "sessions",
       });
-      expect(lastToast()[0]).toBe(
-        `Dataset built: 4 sessions in “${DATASET}”.`,
-      );
+      expect(lastToast()[0]).toBe(`Dataset built: 4 sessions in “${DATASET}”.`);
       expect(h.refresh).toHaveBeenCalled();
     });
 
@@ -808,7 +810,9 @@ describe("Build tests", () => {
       expect(within(panel).getByText("Only where")).toBeVisible();
       click(panel, "Build dataset");
       await waitFor(() => expect(h.createDataset).toHaveBeenCalledTimes(1));
-      expect(h.createDataset.mock.calls[0][0].filters).toMatch(/^Status .*ERROR/);
+      expect(h.createDataset.mock.calls[0][0].filters).toMatch(
+        /^Status .*ERROR/,
+      );
     });
 
     it("says so when somebody else just built it", async () => {
@@ -894,7 +898,9 @@ describe("Build tests", () => {
       environments(ENV, { ...ENV, id: "env-2", name: "Staging env" });
       const panel = await openTests();
       fireEvent.mouseDown(within(panel).getByLabelText("Goes to"));
-      fireEvent.click(await screen.findByRole("option", { name: "Staging env" }));
+      fireEvent.click(
+        await screen.findByRole("option", { name: "Staging env" }),
+      );
       click(panel, "Add to environment");
       expect(where()).toMatch(/environments\/env-2\?tab=scenarios/);
     });
@@ -910,6 +916,23 @@ describe("Build tests", () => {
         "Support env · 28 tests · 12 drafts to review",
       );
       click(panel, "Review drafts");
+      expect(where()).toBe(
+        "/dashboard/simulate/environments/env-1?tab=scenarios&import=imp-1",
+      );
+    });
+
+    it("says when nothing came of the ones sent before, and why", async () => {
+      h.made = { tests: [{ ...SENT, sent: 50 }] };
+      const panel = await openTests();
+      expect(tile("Build tests")).toHaveTextContent("Dataset or environment");
+      expect(panel).toHaveTextContent(
+        "50 sessions to Support env, none a test now.",
+      );
+      // They can be sent again.
+      expect(
+        within(panel).getByRole("button", { name: "Add to environment" }),
+      ).toBeEnabled();
+      click(panel, "See why");
       expect(where()).toBe(
         "/dashboard/simulate/environments/env-1?tab=scenarios&import=imp-1",
       );
@@ -971,13 +994,16 @@ describe("Build tests", () => {
       ["building", "is being built. You can leave"],
       ["needs_input", "waits for an answer from you"],
       ["failed", "stopped, so it takes no sessions yet"],
-    ])("says where one that is %s stands, and opens it", async (status, said) => {
-      environments({ ...ENV, status, versioned: false });
-      const panel = await openTests({}, "/topic?action=simulate");
-      expect(panel).toHaveTextContent(said);
-      click(panel, "Open environment");
-      expect(where()).toBe("/dashboard/simulate/environments/env-1");
-    });
+    ])(
+      "says where one that is %s stands, and opens it",
+      async (status, said) => {
+        environments({ ...ENV, status, versioned: false });
+        const panel = await openTests({}, "/topic?action=simulate");
+        expect(panel).toHaveTextContent(said);
+        click(panel, "Open environment");
+        expect(where()).toBe("/dashboard/simulate/environments/env-1");
+      },
+    );
 
     it("says why where this installation runs none, and keeps the dataset", async () => {
       h.runner = {

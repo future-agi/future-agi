@@ -394,6 +394,10 @@ export function useEnvironmentChoice({
 
   // Ready: the sessions go in.
   const { unclear } = caseCounts(topic, lens);
+  // Sent before, and nothing is left of it there: the review says why.
+  const lost = (tests ?? []).filter(
+    (one) => one.sent > 0 && testTotals([one]).inside === 0,
+  );
   return {
     dialogs,
     loading: cases.isLoading,
@@ -411,6 +415,26 @@ export function useEnvironmentChoice({
       ...(target.agent?.name && ready.length === 1
         ? [{ label: "Runs", value: target.agent.name }]
         : []),
+      ...lost.map((one) => ({
+        label: "Sent before",
+        key: `lost-${one.environment_id}`,
+        value: (
+          <>
+            {`${counted(one.sent, units)} to ${one.environment_name}, none a test now. `}
+            <Link
+              component="button"
+              type="button"
+              variant="s1"
+              color="text.primary"
+              underline="always"
+              onClick={() => openIn(reviewPath(one), one.environment_id)}
+              sx={{ verticalAlign: "baseline" }}
+            >
+              See why
+            </Link>
+          </>
+        ),
+      })),
       ...result,
       { label: "Credits", value: "None now; used when the tests are drafted" },
     ],
