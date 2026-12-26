@@ -572,7 +572,61 @@ def test_user_eval_empty_owned_config_set_cannot_read_other_project(monkeypatch)
         "GROUP BY ut.end_user_id", 1
     )[0]
     assert "AND 0 = 1" in eval_cte
-    assert "coalesce(ue.bool_eval_pass_rate, 0)" in sql
+    assert "coalesce(ue." not in sql
+    assert "ue.bool_eval_pass_rate AS bool_eval_pass_rate" in sql
+
+
+def test_user_eval_graph_keeps_unevaluated_users_null_for_filters(monkeypatch):
+    monkeypatch.setattr(
+        exact.CustomEvalConfig.no_workspace_objects,
+        "filter",
+        lambda **kwargs: SimpleNamespace(values_list=lambda *a, **k: [CONFIG]),
+    )
+    eq_sql, _, _ = exact._user_aggregate_source_sql(
+        project_id=PROJECT,
+        filters=eval_filters(value=0),
+        start_date=END - timedelta(days=7),
+        end_date=END,
+        include_trace_ids=False,
+        all_snapshot_users=True,
+        started=exact.monotonic(),
+    )
+    assert "coalesce(ue." not in eq_sql
+    assert "ue.bool_eval_pass_rate AS bool_eval_pass_rate" in eq_sql
+    assert "ue.avg_output_float AS avg_output_float" in eq_sql
+
+    null_filters = [
+        {
+            "column_id": "eval_score",
+            "filter_config": {
+                "filter_type": "number",
+                "filter_op": "is_null",
+                "filter_value": None,
+            },
+        }
+    ]
+    null_sql, _, _ = exact._user_aggregate_source_sql(
+        project_id=PROJECT,
+        filters=null_filters,
+        start_date=END - timedelta(days=7),
+        end_date=END,
+        include_trace_ids=False,
+        all_snapshot_users=True,
+        started=exact.monotonic(),
+    )
+    assert "coalesce(ue." not in null_sql
+    assert "isNull(bool_eval_pass_rate)" in null_sql
+
+    no_eval_sql, _, _ = exact._user_aggregate_source_sql(
+        project_id=PROJECT,
+        filters=[],
+        start_date=END - timedelta(days=7),
+        end_date=END,
+        include_trace_ids=False,
+        all_snapshot_users=True,
+        started=exact.monotonic(),
+    )
+    assert "toFloat64(0) AS bool_eval_pass_rate" in no_eval_sql
 
 
 def test_user_eval_ownership_outage_fails_before_any_graph_query(monkeypatch):

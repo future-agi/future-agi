@@ -1428,6 +1428,77 @@ def test_omitted_projection_hydrates_legacy_metrics_and_evals_without_attributes
     assert row["bool_eval_pass_rate"] == 0.75
 
 
+def test_enrich_rows_keeps_unevaluated_user_eval_fields_null_and_filters_consistently():
+    now = datetime(2026, 3, 25, 12, 0, tzinfo=UTC)
+    org_id = str(uuid.uuid4())
+    project_id = str(uuid.uuid4())
+    u1 = "00000000-0000-0000-0000-000000000101"
+    u2 = "00000000-0000-0000-0000-000000000102"
+    rows = [
+        {"end_user_id": u1, "num_sessions": 1},
+        {"end_user_id": u2, "num_sessions": 1},
+    ]
+    manager = UsersListManager(
+        organization_id=org_id,
+        allowed_project_ids=[project_id],
+        project_id=project_id,
+        requested_columns=["user_id", "eval_score"],
+    )
+    builder = MagicMock()
+
+    with (
+        patch.object(manager, "_read_page_metrics", return_value={}),
+        patch.object(manager, "_read_span_attributes"),
+        patch.object(
+            manager,
+            "_read_evals",
+            return_value={
+                u1: {"bool_eval_pass_rate": 100.0, "avg_output_float": None}
+            },
+        ),
+    ):
+        manager._enrich_rows(
+            rows,
+            builder,
+            ReadDeadline.start(10_000),
+            start_date=now - timedelta(days=1),
+            end_date=now,
+        )
+
+    assert rows[0]["bool_eval_pass_rate"] == 100.0
+    assert rows[0]["avg_output_float"] is None
+    assert rows[1]["bool_eval_pass_rate"] is None
+    assert rows[1]["avg_output_float"] is None
+
+    for op, value, expected in (
+        ("equals", 0, False),
+        ("less_than", 10, False),
+        ("not_equals", 50, False),
+        ("is_null", None, True),
+    ):
+        filter_manager = UsersListManager(
+            organization_id=org_id,
+            allowed_project_ids=[project_id],
+            project_id=project_id,
+            requested_columns=["user_id", "eval_score"],
+            filters=[
+                {
+                    "column_id": "eval_score",
+                    "filter_config": {
+                        "filter_type": "number",
+                        "filter_op": op,
+                        "filter_value": value,
+                    },
+                }
+            ],
+        )
+        filter_manager._apply_evals(
+            [dict(rows[1])],
+            {u1: {"bool_eval_pass_rate": 100.0, "avg_output_float": None}},
+        )
+        assert filter_manager._row_matches_filters(rows[1]) is expected
+
+
 @pytest.mark.parametrize(
     ("query_params", "validated_columns", "expected"),
     (
