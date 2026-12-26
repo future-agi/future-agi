@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "src/utils/test-utils";
 import SingleSignOnNotice from "../SingleSignOnNotice";
@@ -20,15 +20,19 @@ const providers = (...results) => ({ data: { result: { results } } });
 describe("SingleSignOnNotice", () => {
   beforeEach(() => {
     mockGet.mockReset();
+    vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 26, 23, 30));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-  it("says that nobody can sign in with it once the pack has ended", async () => {
+  it("names the last day of single sign-on", async () => {
     mockGet.mockResolvedValue(providers({ is_enabled: true }));
     show();
 
     const notice = await screen.findByTestId("single-sign-on-ends");
     expect(notice).toHaveTextContent(
-      "Single sign-on is on for your organization. Once the pack has ended, nobody can sign in with it any more",
+      "Single sign-on is on for your organization. It alone goes on until January 8, 2027. After that day nobody can sign in with it any more",
     );
     expect(
       screen.getByRole("link", { name: "support@futureagi.com" }),
@@ -52,7 +56,7 @@ describe("SingleSignOnNotice", () => {
     show();
 
     expect(await screen.findByTestId("single-sign-on-ends")).toHaveTextContent(
-      "If your organization uses single sign-on: Once the pack has ended",
+      "If your organization uses single sign-on, it alone goes on until January 8, 2027.",
     );
   });
 });

@@ -1,0 +1,28 @@
+{% extends "billing/base_billing.html" %}
+{% block title %}Single sign-on ends — Future AGI{% endblock %}
+{% block preheader %}Your Security Pack has ended. Single sign-on goes on until {{ last_day|date:"F j, Y" }}.{% endblock %}
+{% block txid %}◦ BILLING / SECURITY PACK{% endblock %}
+{% block content %}
+<h1 class="hx" style="font-family:'Inter',sans-serif; font-size:26px; line-height:1.2; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:0 0 14px 0;">
+  Single sign-on goes on until {{ last_day|date:"F j, Y" }}
+</h1>
+<p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#c7c7cc; margin:0 0 16px 0;">
+  Your Security Pack has ended, and what came with it is off. Single sign-on stays on until that day, so that nobody in your organization is locked out. After it, nobody can sign in with it any more.
+</p>
+
+<div class="log" style="background-color:#0a0a0a; border:1px solid #27272a; border-radius:10px; padding:20px 22px; margin:22px 0; font-family:'Inter',sans-serif; color:#c7c7cc;">
+  <p class="log-hdr" style="margin:0 0 12px 0; font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:600; letter-spacing:0.14em; text-transform:uppercase; color:#a1a1aa;">
+    <span style="display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:10px; vertical-align:middle; background:#f59e0b; box-shadow:0 0 8px rgba(245,158,11,0.45);"></span>Before that day<span style="color:#71717a; font-weight:500; margin-left:6px;">· One of these</span>
+  </p>
+  <p style="margin:0 0 10px 0; font-family:'Inter',sans-serif; font-size:14px; line-height:1.6; color:#c7c7cc;">
+    Write to <a href="mailto:support@futureagi.com" style="color:#fafafa;">support@futureagi.com</a> to have single sign-on switched off. Then everybody can set a password with "Forgot password" on the sign-in page. While single sign-on is on, "Forgot password" does not work.
+  </p>
+  <p style="margin:0; font-family:'Inter',sans-serif; font-size:14px; line-height:1.6; color:#c7c7cc;">
+    Or add the Security Pack again, and everything stays as it is.
+  </p>
+</div>
+
+<div style="margin: 8px 0 0 0;">
+  {% include "billing/_button.html" with url=base_url|add:"/dashboard/settings/pricing" text="Open Plans & Pricing" variant="warn" %}
+</div>
+{% endblock %}
