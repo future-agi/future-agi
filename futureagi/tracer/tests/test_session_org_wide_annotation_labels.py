@@ -189,7 +189,7 @@ def test_build_score_column_config_scopes_org_wide_annotators_to_project():
     assert len(configs) == 1
     assert configs[0]["id"] == str(org_label.id)
     assert configs[0]["group_by"] == "Annotation Metrics"
-    annotator_ids = {a["id"] for a in configs[0]["annotators"]}
+    annotator_ids = set(configs[0]["annotators"].keys())
     assert annotator_ids == {str(user_a.id)}
 
 
