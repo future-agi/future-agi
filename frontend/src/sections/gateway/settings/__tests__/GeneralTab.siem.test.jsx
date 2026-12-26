@@ -114,7 +114,20 @@ describe("Settings > General: SIEM export", () => {
     expect(panel()).toHaveTextContent(
       "Add a destination under Connectors & MCP when MCP is enabled",
     );
+    expect(panel()).toHaveTextContent(
+      "They leave when the operator runs python manage.py agentcc_siem_deliver regularly.",
+    );
     expect(panel()).not.toHaveTextContent("AGENTCC_SIEM_EXPORT_ENABLED");
+  });
+
+  it("asks nobody to run a command on a hosted gateway", () => {
+    status.value = {
+      data: { features: { siem_export: true } },
+      isLoading: false,
+    };
+    renderPanel({ hosted: true });
+    expect(within(panel()).getByText("On")).toBeInTheDocument();
+    expect(panel()).not.toHaveTextContent("agentcc_siem_deliver");
   });
 
   it("says Off and names the switch on self-hosted gateways", () => {

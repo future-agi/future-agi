@@ -99,6 +99,20 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### The tool pages say what is wrong and what is missing
+
+- "Test connection" of an MCP server answered some failures with a code only, such as
+  "The server did not connect: egress_refused." Each of the gateway's codes has a
+  sentence now that says what to do, for example that the server wants a token.
+- With SIEM export switched off, the SIEM export drawer said that it could not be loaded.
+  It says now that export is off, and where the switch is.
+- With export switched on, the General page and the drawer say that deliveries leave when
+  the operator runs `agentcc_siem_deliver`. This has not changed; the pages did not say it.
+
+Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx`.
+
+**Who notices:** Owners and Admins on the pages of tool servers. **What to do:** nothing.
+
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
