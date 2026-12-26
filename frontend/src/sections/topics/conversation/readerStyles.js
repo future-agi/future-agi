@@ -340,6 +340,18 @@ const claim = {
     "& li": { display: "flex", gap: 0.75 },
     "& svg, & .iconify": { flex: "none", mt: "2px", color: strongIcon },
   },
+  // None of the quotes is in the text: that comes first, and the claim steps
+  // back.
+  "& .none": {
+    mt: 0.75,
+    display: "flex",
+    gap: 0.75,
+    fontWeight: 500,
+    "& svg, & .iconify": { flex: "none", mt: "2px", color: strongIcon },
+  },
+  "&[data-unfounded]": {
+    "& .claim h2, & .why, & .st": { color: "text.secondary" },
+  },
   "& dl": { mt: 1.5, display: "grid", gap: 0.75 },
   "& dt, & dd": { display: "inline" },
   "& dt": { fontWeight: 500, marginInlineEnd: "2px" },

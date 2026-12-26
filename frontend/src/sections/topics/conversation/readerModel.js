@@ -285,6 +285,13 @@ export function readConversation(data, { labels } = {}) {
   model.lost = model.brokeAt
     ? model.ev.filter((v) => !v.msg && v.turn === brokeTurn)
     : [];
+  // None of its quotes is there: then the page knows of nothing that bears
+  // the claim out, and says so before it.
+  model.unfounded =
+    failed &&
+    msgs.length > 0 &&
+    model.ev.length > 0 &&
+    model.ev.every((v) => !v.msg);
   // Where the reading quotes what the user said after the break, the reply
   // to that is the best witness.
   model.answer =

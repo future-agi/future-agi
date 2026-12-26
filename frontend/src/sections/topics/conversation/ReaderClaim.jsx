@@ -97,6 +97,23 @@ export function Misfits() {
   );
 }
 
+/** Said before the sentence, for it changes what the sentence is worth: none
+ * of the reading's quotes stands in the conversation. */
+export function Unfounded() {
+  const { model } = useReader();
+  if (!model.unfounded) return null;
+  const n = model.ev.length;
+  const quotes = { 1: "Its one quote is not", 2: "Neither of its two quotes is" };
+  return (
+    <p className="none">
+      <Iconify icon="solar:danger-circle-linear" width={14} />
+      <span>
+        {`${quotes[n] ?? `None of its ${n} quotes is`} in this ${model.one}.`}
+      </span>
+    </p>
+  );
+}
+
 const Row = ({ label, children }) => (
   <div>
     <dt>{label}</dt> <dd dir="auto">{children}</dd>
@@ -596,6 +613,7 @@ export function Claim({ reading, full, actions, moved }) {
         <h2 id="reader-title" dir="auto">
           {model.title}
         </h2>
+        <Unfounded />
         <Sentence id="reader-why" letters={!listed} />
         <State id="reader-state" />
         <Misfits />
@@ -737,6 +755,7 @@ export function Stuck({ told }) {
       </Press>
       {told && (
         <div className="told">
+          <Unfounded />
           <Sentence />
           <Misfits />
           <Facts inPlace />

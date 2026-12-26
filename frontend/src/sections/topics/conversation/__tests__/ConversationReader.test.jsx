@@ -103,6 +103,31 @@ describe("a conversation that broke", () => {
     );
   });
 
+  it("says before the sentence that none of its quotes is there", () => {
+    const quotes = [
+      { text: "All of these need a paid account.", turn: 1 },
+      { text: "You have to pay again", turn: 2 },
+    ];
+    const { container, unmount } = mount(
+      refund({ diagnosis: found({ quotes }) }),
+    );
+    const none = screen.getByText("Neither of its two quotes is in this session.");
+    const why = container.querySelector(".claim .why");
+    expect(
+      none.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(container.querySelector("[data-unfounded]")).not.toBeNull();
+    expect(container.querySelector(".here.off")).not.toBeNull();
+    unmount();
+    // One that is there is enough to let the claim stand.
+    mount(
+      refund({
+        diagnosis: found({ quotes: [quotes[0], found().quotes[0]] }),
+      }),
+    );
+    expect(document.querySelector("[data-unfounded]")).toBeNull();
+  });
+
   it("lists every turn in the user's own words, the quote under its turn", () => {
     mount(refund());
     const list = screen.getByRole("navigation", { name: /^Turns/ });

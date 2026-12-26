@@ -1280,6 +1280,7 @@ export default function ConversationReader({
       data-wide={wide ? "" : undefined}
       data-tight={tight ? "" : undefined}
       data-one={model && model.turns.length < 2 ? "" : undefined}
+      data-unfounded={model?.unfounded ? "" : undefined}
       sx={readerSx}
       onClick={onClick}
       onMouseOver={onPoint}
