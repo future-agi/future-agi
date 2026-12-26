@@ -10,15 +10,15 @@ func TestMemoryLedger_ReleaseAddFreesSkippedFallbackHoldForNextFallback(t *testi
 	ctx := context.Background()
 	l := NewMemoryLedger()
 	const (
-		org            = "org-fallback-release"
-		holdID         = "req-fallback-release"
-		balanceMicros  = 151_000 // $0.151
-		primaryMicros  = 43_000  // $0.043
-		fb1Micros      = 108_000 // $0.108
-		fb2Micros      = 600     // $0.0006
-		settledMicros  = 600
+		org           = "org-fallback-release"
+		holdID        = "req-fallback-release"
+		balanceMicros = 151_000 // $0.151
+		primaryMicros = 43_000  // $0.043
+		fb1Micros     = 108_000 // $0.108
+		fb2Micros     = 600     // $0.0006
+		settledMicros = 600
 	)
-	if _, err := l.Grant(ctx, org, GrantPush{GrantedMicros: balanceMicros, Version: 1}); err != nil {
+	if _, err := l.Grant(ctx, org, GrantPush{GrantedTotalMicros: balanceMicros, Version: 1}); err != nil {
 		t.Fatalf("Grant: %v", err)
 	}
 

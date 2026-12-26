@@ -12,9 +12,9 @@ type refuseBudgetPlugin struct {
 	refuseModel string
 }
 
-func (p *refuseBudgetPlugin) Name() string     { return "test-budget" }
-func (p *refuseBudgetPlugin) Priority() int    { return 1 }
-func (p *refuseBudgetPlugin) Enabled() bool    { return true }
+func (p *refuseBudgetPlugin) Name() string  { return "test-budget" }
+func (p *refuseBudgetPlugin) Priority() int { return 1 }
+func (p *refuseBudgetPlugin) Enabled() bool { return true }
 func (p *refuseBudgetPlugin) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
 	return pipeline.ResultContinue()
 }
@@ -47,8 +47,7 @@ func (b *recordingReleaseBilling) ReleaseLastAdd(rc *models.RequestContext) {
 }
 
 func TestStartAttempt_ReleasesSkippedFallbackHoldWhenBudgetRefuses(t *testing.T) {
-	eng := pipeline.NewEngine()
-	eng.Register(&refuseBudgetPlugin{refuseModel: "expensive-fallback"})
+	eng := pipeline.NewEngine(&refuseBudgetPlugin{refuseModel: "expensive-fallback"})
 
 	bill := &recordingReleaseBilling{}
 	h := &Handlers{engine: eng}

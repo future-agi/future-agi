@@ -20,7 +20,7 @@ func TestManagedCreditStore_ReleaseAddFreesSkippedFallbackHoldForNextFallback(t 
 		fb2Micros     = 600     // $0.0006
 		settledMicros = 600
 	)
-	if _, err := s.Grant(ctx, org, billing.GrantPush{GrantedMicros: balanceMicros, Version: 1}); err != nil {
+	if _, err := s.Grant(ctx, org, billing.GrantPush{GrantedTotalMicros: balanceMicros, Version: 1}); err != nil {
 		t.Fatalf("Grant: %v", err)
 	}
 
