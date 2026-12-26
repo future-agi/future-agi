@@ -181,6 +181,9 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 					completeOutputInspection(rc)
 					return nil
 				}
+				if refusal := policyRefusal(rc, fbCallErr); refusal != nil {
+					return refusal
+				}
 				if isGatewayToolRequestError(fbCallErr) {
 					return fbCallErr
 				}
@@ -629,6 +632,9 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 						rc.Metadata["fallback_model"] = resolvedModel
 						completeOutputInspection(rc)
 						return nil
+					}
+					if refusal := policyRefusal(rc, fbCallErr); refusal != nil {
+						return refusal
 					}
 					if isGatewayToolRequestError(fbCallErr) {
 						return fbCallErr
