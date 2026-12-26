@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -221,11 +222,6 @@ def test_non_openrouter_provider_still_uses_model_listing_probe():
             "/beta",
             "https://openrouter.ai/api/v1/key",
         ),
-        (
-            "https://proxy.example.com:8443/custom",
-            "/v2",
-            "https://proxy.example.com:8443/api/v1/key",
-        ),
     ],
 )
 def test_openrouter_test_probes_fixed_key_path_with_non_default_prefix(
@@ -290,6 +286,15 @@ def _call_fetch_models(
         return view.fetch_models(request)
 
 
+def _saved_row(cred: SimpleNamespace):
+    cred.models_list = []
+    rows = MagicMock()
+    rows.filter.return_value.first.return_value = cred
+    return patch.object(
+        AgentccProviderCredentialViewSet, "get_queryset", return_value=rows
+    )
+
+
 def _openrouter_session(key_status: int | Exception) -> MagicMock:
     """OpenRouter's public model list, and its answer about the key itself."""
 
@@ -351,9 +356,16 @@ def test_a_typed_openrouter_key_with_no_refusal_still_lists_models(answer):
 def test_an_own_address_named_openrouter_is_not_asked_about_the_key():
     """Another server may answer an unknown path with 401 for a key that works."""
     session = _openrouter_session(401)
-    response = _call_fetch_models(
-        {**_RAW_OPENROUTER_LOOKUP, "base_url": "https://llm.example.com/team"}, session
-    )
+    with _saved_row(_make_stub_cred(base_url="https://llm.example.com/team")):
+        response = _call_fetch_models(
+            {
+                **_RAW_OPENROUTER_LOOKUP,
+                "provider_name": "openrouter",
+                "base_url": "https://llm.example.com/team",
+            },
+            session,
+            organization=MagicMock(pk=1),
+        )
 
     assert response.status_code == 200
     assert response.data["result"] == {"models": ["openai/gpt-4o-mini"]}
@@ -362,16 +374,28 @@ def test_an_own_address_named_openrouter_is_not_asked_about_the_key():
     ]
 
 
+def test_the_connection_test_of_an_own_address_named_openrouter_lists_its_models():
+    session = _openrouter_session(401)
+    cred = _make_stub_cred(base_url="https://llm.example.com/team")
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+    ):
+        response = _call_test_action(cred)
+
+    assert response.data["result"]["outcome"] == "connected"
+    assert [call.args[0] for call in session.get.call_args_list] == [
+        "https://llm.example.com/team/v1/models"
+    ]
+
+
 def test_a_saved_key_is_not_checked_when_its_own_models_are_listed():
     session = _openrouter_session(401)
-    cred = _make_stub_cred()
-    cred.models_list = []
-    rows = MagicMock()
-    rows.filter.return_value.first.return_value = cred
     with (
-        patch.object(
-            AgentccProviderCredentialViewSet, "get_queryset", return_value=rows
-        ),
+        _saved_row(_make_stub_cred()),
         patch("agentcc.views.provider_credential.record_discovery_result"),
     ):
         response = _call_fetch_models(
@@ -396,8 +420,8 @@ _RAW_HUGGING_FACE_LOOKUP = {
 _PLAIN_GET = "agentcc.views.provider_credential.http_requests.get"
 
 
-def _hugging_face_answer(answer: int | Exception):
-    """Hugging Face's answer about the key itself, at its fixed address."""
+def _key_check_answer(answer: int | Exception):
+    """The provider's answer about the key itself, at its fixed address."""
     if isinstance(answer, Exception):
         return patch(_PLAIN_GET, side_effect=answer)
     raw = http_requests.Response()
@@ -407,7 +431,7 @@ def _hugging_face_answer(answer: int | Exception):
 
 def test_a_typed_key_hugging_face_rejects_lists_no_models():
     session = _openrouter_session(200)
-    with capture_logs() as logs, _hugging_face_answer(401) as asked:
+    with capture_logs() as logs, _key_check_answer(401) as asked:
         response = _call_fetch_models(_RAW_HUGGING_FACE_LOOKUP, session)
 
     assert response.status_code == 502
@@ -425,7 +449,7 @@ def test_a_typed_key_hugging_face_rejects_lists_no_models():
     ids=["accepted", "redirect", "blocked", "too-many", "server-error", "timeout"],
 )
 def test_a_typed_hugging_face_key_with_no_refusal_still_lists_models(answer):
-    with _hugging_face_answer(answer):
+    with _key_check_answer(answer):
         response = _call_fetch_models(
             _RAW_HUGGING_FACE_LOOKUP, _openrouter_session(200)
         )
@@ -440,7 +464,7 @@ def test_the_connection_test_asks_hugging_face_about_the_key(answer, outcome):
         provider_name="huggingface", base_url="https://router.huggingface.co"
     )
     with (
-        _hugging_face_answer(answer),
+        _key_check_answer(answer),
         patch("agentcc.views.provider_credential.ensure_public_http_url"),
         patch(
             "agentcc.views.provider_credential.build_ssrf_safe_session",
@@ -450,6 +474,92 @@ def test_the_connection_test_asks_hugging_face_about_the_key(answer, outcome):
         response = _call_test_action(cred)
 
     assert response.data["result"]["outcome"] == outcome
+
+
+def test_a_key_check_without_an_answer_does_not_hold_the_models_back():
+    """The limits of requests count for each address of a host, so the call
+    itself can take several times as long."""
+    end = threading.Event()
+
+    def silent(*_args, **_kwargs):
+        end.wait(30)
+        raise http_requests.ConnectTimeout("no answer")
+
+    try:
+        with (
+            patch(_PLAIN_GET, side_effect=silent),
+            patch("agentcc.views.provider_credential._KEY_CHECK_SECONDS", 0.05),
+        ):
+            response = _call_fetch_models(
+                _RAW_HUGGING_FACE_LOOKUP, _openrouter_session(200)
+            )
+        assert not end.is_set()
+    finally:
+        end.set()
+
+    assert response.status_code == 200
+    assert response.data["result"] == {"models": ["openai/gpt-4o-mini"]}
+
+
+# The address and the empty prefix of the product's own preset.
+_RAW_PERPLEXITY_LOOKUP = {
+    "api_key": TEST_KEY,
+    "base_url": "https://api.perplexity.ai",
+    "api_format": "openai",
+    "api_path_prefix": "",
+}
+
+
+def _perplexity_session() -> MagicMock:
+    """Perplexity has no model list under the address of its chat calls."""
+    raw = http_requests.Response()
+    raw.status_code = 404
+    session = MagicMock()
+    session.get.return_value = raw
+    return session
+
+
+def test_a_typed_key_perplexity_rejects_is_called_refused():
+    session = _perplexity_session()
+    with _key_check_answer(401) as asked:
+        response = _call_fetch_models(_RAW_PERPLEXITY_LOOKUP, session)
+
+    assert response.status_code == 502
+    assert response.data["code"] == "provider_auth_rejected"
+    assert asked.call_args.args == ("https://api.perplexity.ai/v1/models",)
+    session.get.assert_not_called()
+
+
+@pytest.mark.parametrize("answer", [200, 403, 500], ids=["accepted", "scope", "error"])
+def test_a_perplexity_key_with_no_refusal_reads_as_before(answer):
+    with _key_check_answer(answer):
+        response = _call_fetch_models(_RAW_PERPLEXITY_LOOKUP, _perplexity_session())
+
+    assert response.status_code == 502
+    assert response.data["code"] != "provider_auth_rejected"
+    assert "Model list not found" in json.dumps(response.data)
+
+
+@pytest.mark.parametrize("answer,outcome", [(200, "connected"), (401, "refused")])
+def test_the_connection_test_asks_perplexity_about_the_key(answer, outcome):
+    session = _perplexity_session()
+    cred = _make_stub_cred(
+        provider_name="perplexity",
+        base_url="https://api.perplexity.ai",
+        extra_config={"api_path_prefix": ""},
+    )
+    with (
+        _key_check_answer(answer),
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+    ):
+        response = _call_test_action(cred)
+
+    assert response.data["result"]["outcome"] == outcome
+    session.get.assert_not_called()
 
 
 def _xai_session(body: dict[str, object]) -> MagicMock:

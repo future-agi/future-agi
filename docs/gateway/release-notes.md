@@ -249,13 +249,23 @@ server's details. **What to do:** nothing.
 - When a saved key is replaced on the Providers page, Save waits up to 10 seconds
   for the provider's answer about the new one.
 - A provider that is only named `openrouter`, with an address of its own, is no
-  longer asked about a new key at OpenRouter's path.
+  longer asked about a new key at OpenRouter's path, in the connection test
+  neither. A company's own server can answer that path with 401 for a right key.
+- A wrong Perplexity key is reported as refused. Its connection test says
+  "Connected" for a right key. Before, it said "Provider model endpoint was not
+  found" for every key.
+- Settings, AI providers now checks a Hugging Face or Perplexity key too. A wrong
+  one is refused. Before, it was saved unchecked.
+- Where a network drops the traffic to `huggingface.co` or `api.perplexity.ai`,
+  the check of a typed key ends after 3 seconds in all.
 
 Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
 `test_the_connection_test_asks_hugging_face_about_the_key`,
 `test_a_400_of_xai_is_a_refusal_only_when_it_names_the_key`,
 `test_an_own_address_named_openrouter_is_not_asked_about_the_key`,
-`AddProviderDialog.refusedKey.test.jsx`.
+`test_the_connection_test_asks_perplexity_about_the_key`,
+`test_the_key_is_checked_where_the_provider_checks_keys`,
+`AddProviderDialog.refusedKey.test.jsx`, GW-E2E-082.
 
 **Who notices:** admins who add or replace a provider key. **What to do:** where
 the backend may only reach listed hosts, allow `huggingface.co` beside

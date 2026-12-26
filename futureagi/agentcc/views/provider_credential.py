@@ -81,6 +81,10 @@ from model_hub.services.gateway_provider_keys import (
     clear_discovery_result,
     record_discovery_result,
 )
+from model_hub.utils.provider_key_probe import (
+    answer_within,
+    key_rejected_as_bad_request,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -100,8 +104,17 @@ _DEEPGRAM_BASE_URL = "https://api.deepgram.com"
 _OPENROUTER_HOST = "openrouter.ai"
 _OPENROUTER_BASE_URL = "https://openrouter.ai/api"
 _OPENROUTER_KEY_PATH = "/api/v1/key"
-_HUGGING_FACE_ROUTER_HOST = "router.huggingface.co"
-_HUGGING_FACE_KEY_URL = "https://huggingface.co/api/whoami-v2"
+_PERPLEXITY_HOST = "api.perplexity.ai"
+# Where to ask about a key, by the host of its provider, when the model list at
+# the provider's address says nothing about the key: Hugging Face lists its
+# models for any key, and Perplexity's list is not under the address that its
+# chat calls use.
+_KEY_CHECK_URLS = {
+    "router.huggingface.co": "https://huggingface.co/api/whoami-v2",
+    _PERPLEXITY_HOST: "https://api.perplexity.ai/v1/models",
+}
+# In all, also where a network drops the traffic to one of these addresses.
+_KEY_CHECK_SECONDS = 3
 
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
@@ -133,12 +146,6 @@ def _validate_header_api_key(api_key: object) -> None:
     ):
         raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
 
-
-# Google answers an invalid key with 400 and the reason API_KEY_INVALID, not
-# with 401 or 403.
-_GOOGLE_KEY_REJECTED_REASONS = frozenset({"API_KEY_INVALID"})
-# xAI answers 400 too, with its reason as the text of ``error``.
-_XAI_KEY_REJECTED = "incorrect api key provided"
 
 PROVIDER_REDIRECT_MESSAGE = (
     "Models could not be loaded because the provider returned an HTTP 3xx response, "
@@ -217,11 +224,7 @@ def _provider_test_error_outcome(exc):
         return "error", str(exc), "invalid"
 
     if isinstance(exc, http_requests.exceptions.HTTPError):
-        if status_code in (401, 403) or (
-            status_code == 400
-            and response is not None
-            and _key_rejected_as_bad_request(response)
-        ):
+        if status_code in (401, 403) or key_rejected_as_bad_request(response):
             return (
                 "refused",
                 "Provider rejected the credential. Check its permissions or rotate it, then retry.",
@@ -316,30 +319,6 @@ class ProviderTestOrgThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": org.pk}
 
 
-def _key_rejected_as_bad_request(response):
-    """Whether a 400 gives the key itself as the reason, as Google and xAI do.
-
-    Only the fields that name the reason are read; the body is neither logged
-    nor returned.
-    """
-    try:
-        body = response.json()
-    except (ValueError, RecursionError):
-        # A malformed or deeply nested body is not a key rejection, and this
-        # runs inside the caller's error handler, so it must not raise.
-        return False
-    error = body.get("error") if isinstance(body, dict) else None
-    if isinstance(error, str):
-        return error.lower().startswith(_XAI_KEY_REJECTED)
-    details = error.get("details") if isinstance(error, dict) else None
-    reasons = {
-        str(item["reason"])
-        for item in (details if isinstance(details, list) else [])
-        if isinstance(item, dict) and item.get("reason")
-    }
-    return bool(_GOOGLE_KEY_REJECTED_REASONS & reasons)
-
-
 def _url_host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower() if url else ""
 
@@ -350,10 +329,15 @@ def _is_openrouter_host(base_url: str) -> bool:
 
 
 def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
-    """Return True when the credential targets OpenRouter."""
-    if (provider_name or "").strip().lower() == "openrouter":
-        return True
-    return _is_openrouter_host(base_url)
+    """Return True when the credential targets OpenRouter.
+
+    A saved address decides. The name does so only without one: a company's own
+    server can have that name, and it may refuse OpenRouter's key path for a
+    key that works.
+    """
+    if base_url:
+        return _is_openrouter_host(base_url)
+    return (provider_name or "").strip().lower() == "openrouter"
 
 
 def _openrouter_key_url(base_url: str, api_path_prefix: str | None = None) -> str:
@@ -1155,9 +1139,7 @@ class AgentccProviderCredentialViewSet(
                         "code": "provider_authentication_failed",
                     }
                 )
-            if status in (401, 403) or (
-                status == 400 and _key_rejected_as_bad_request(response)
-            ):
+            if status in (401, 403) or key_rejected_as_bad_request(response):
                 return self._gm.custom_error_response(
                     502,
                     "Provider denied model lookup. Check the API key and permissions.",
@@ -1241,6 +1223,8 @@ class AgentccProviderCredentialViewSet(
                     api_path_prefix,
                     refuse_redirects=True,
                 )
+            elif _url_host(base_url) == _PERPLEXITY_HOST:
+                self._probe_key(_KEY_CHECK_URLS[_PERPLEXITY_HOST], api_key)
             else:
                 self._refuse_key_of_public_listing(base_url, api_key)
                 self._fetch_models_from_provider(
@@ -1276,23 +1260,25 @@ class AgentccProviderCredentialViewSet(
             return outcome(*_provider_test_error_outcome(e))
 
     def _refuse_key_of_public_listing(self, base_url: str, api_key: str) -> None:
-        """Raise the refusal of a key whose provider lists its models to anybody.
+        """Raise the refusal of a key whose model listing says nothing about it.
 
-        OpenRouter and Hugging Face do, so listing models says nothing about
-        the key. Only their own hosts are asked: another address under the same
-        provider name may answer such a path in any way. Any other failure of
-        this check is no verdict on the key: the listing goes on and reports
-        its own error.
+        OpenRouter and Hugging Face list their models for any key, and
+        Perplexity's list is elsewhere. Only their own hosts are asked: another
+        address under the same provider name may answer such a path in any way.
+        Any other failure of this check is no verdict on the key: the listing
+        goes on and reports its own error.
         """
         refusals: tuple[int, ...] = (401, 403)
+        check_url = _KEY_CHECK_URLS.get(_url_host(base_url))
         try:
             if _is_openrouter_host(base_url):
                 self._probe_openrouter_key(base_url, api_key)
-            elif _url_host(base_url) == _HUGGING_FACE_ROUTER_HOST:
-                # Not the router's own host, so a network may block it: only
-                # Hugging Face itself says 401 here.
+            elif check_url:
+                # Not the address of the model calls, so a network may block
+                # it, and a key may not be allowed to use it: only a 401 is
+                # about the key.
                 refusals = (401,)
-                self._probe_key(_HUGGING_FACE_KEY_URL, api_key)
+                self._probe_key(check_url, api_key, within=_KEY_CHECK_SECONDS)
         except http_requests.HTTPError as e:
             if getattr(e.response, "status_code", None) in refusals:
                 raise
@@ -1322,11 +1308,13 @@ class AgentccProviderCredentialViewSet(
         *,
         base_url: str = "",
         refuse_redirects: bool = True,
+        within: float | None = None,
     ) -> None:
         """Ask a provider about a key and raise its refusal.
 
         ``base_url`` is the saved or typed address that ``url`` was built from,
         which has to pass the address checks; empty for a fixed address.
+        ``within`` limits the whole call, in seconds.
         """
         _validate_header_api_key(api_key)
         timeout = (3.05, 15)
@@ -1344,12 +1332,15 @@ class AgentccProviderCredentialViewSet(
         else:
             http_get = http_requests.get
 
-        response = http_get(
-            url,
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=timeout,
-            allow_redirects=not refuse_redirects,
-        )
+        options: dict[str, Any] = {
+            "headers": {"Authorization": f"Bearer {api_key}"},
+            "timeout": timeout,
+            "allow_redirects": not refuse_redirects,
+        }
+        if within is None:
+            response = http_get(url, **options)
+        else:
+            response = answer_within(within, http_get, url, **options)
         if refuse_redirects:
             _refuse_provider_redirect(response)
         response.raise_for_status()

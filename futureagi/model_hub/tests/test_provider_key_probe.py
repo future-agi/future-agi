@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -120,3 +121,64 @@ def test_validate_provider_api_key_honors_env_disable_and_google_header(
     assert "AIza-header-only" not in args[0]
     assert kwargs["params"] is None
     assert kwargs["headers"] == {"x-goog-api-key": "AIza-header-only"}
+
+
+_GET = "model_hub.utils.provider_key_probe.requests.get"
+
+
+@pytest.mark.parametrize(
+    "provider,url",
+    [
+        ("huggingface", "https://huggingface.co/api/whoami-v2"),
+        ("perplexity", "https://api.perplexity.ai/v1/models"),
+    ],
+)
+def test_the_key_is_checked_where_the_provider_checks_keys(settings, provider, url):
+    settings.VALIDATE_PROVIDER_KEYS_ON_SAVE = True
+    with patch(_GET, return_value=SimpleNamespace(status_code=401)) as asked:
+        with pytest.raises(ProviderKeyValidationError, match=KEY_REJECTED_MESSAGE):
+            validate_provider_api_key(provider, "a-wrong-key")
+    assert asked.call_args.args == (url,)
+
+    with patch(_GET, return_value=SimpleNamespace(status_code=200)):
+        assert validate_provider_api_key(provider, "a-key") == "verified"
+
+    # A key may work for model calls and not be allowed to ask here.
+    with patch(_GET, return_value=SimpleNamespace(status_code=403)):
+        assert validate_provider_api_key(provider, "a-key") == "not_verified"
+
+
+def test_a_400_of_xai_refuses_the_key_only_when_it_names_the_key(settings):
+    settings.VALIDATE_PROVIDER_KEYS_ON_SAVE = True
+    answer = MagicMock(status_code=400)
+    answer.json.return_value = {
+        "code": "invalid-argument",
+        "error": "Incorrect API key provided. You can obtain an API key from "
+        "https://console.x.ai.",
+    }
+    with patch(_GET, return_value=answer):
+        with pytest.raises(ProviderKeyValidationError, match=KEY_REJECTED_MESSAGE):
+            validate_provider_api_key("xai", "a-wrong-key")
+
+    answer.json.return_value = {"error": "The model list is not available."}
+    with patch(_GET, return_value=answer):
+        assert validate_provider_api_key("xai", "a-key") == "not_verified"
+
+
+def test_a_provider_that_does_not_answer_holds_the_save_for_one_limit(settings):
+    settings.VALIDATE_PROVIDER_KEYS_ON_SAVE = True
+    end = threading.Event()
+
+    def silent(*_args, **_kwargs):
+        end.wait(30)
+        raise requests.exceptions.ConnectTimeout("no answer")
+
+    try:
+        with (
+            patch(_GET, side_effect=silent),
+            patch("model_hub.utils.provider_key_probe._PROBE_TIMEOUT_SECONDS", 0.05),
+        ):
+            assert validate_provider_api_key("huggingface", "a-key") == "not_verified"
+        assert not end.is_set()
+    finally:
+        end.set()
