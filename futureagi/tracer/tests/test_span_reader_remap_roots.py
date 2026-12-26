@@ -362,9 +362,7 @@ def test_the_earliest_start_of_traces_and_sessions(world):
         assert began(trace_ids=[t["late"]]) == START + timedelta(days=3)
         assert began(trace_ids=[t["plain"], t["g"]]) == START - timedelta(hours=3)
         assert began(session_ids=[s_new]) == START - timedelta(days=2)
-        assert began(
-            trace_ids=[t["late"]], session_ids=[world["clean"]]
-        ) == START
+        assert began(trace_ids=[t["late"]], session_ids=[world["clean"]]) == START
         assert began(trace_ids=[t["other"], foreign]) is None
         assert began() is None
 

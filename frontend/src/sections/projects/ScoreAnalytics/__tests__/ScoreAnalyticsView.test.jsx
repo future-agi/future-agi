@@ -184,7 +184,9 @@ describe("Annotation scores", () => {
     expect(read).toHaveBeenCalledWith({ queryKey: ["score-analytics"] });
     const refresh = (detail) =>
       act(() => {
-        window.dispatchEvent(new CustomEvent("observe-list-refresh", { detail }));
+        window.dispatchEvent(
+          new CustomEvent("observe-list-refresh", { detail }),
+        );
       });
     refresh({ observeId: "p1" });
     expect(read).toHaveBeenCalledTimes(2);
@@ -427,9 +429,7 @@ describe("Annotation scores", () => {
     await waitFor(() =>
       expect(screen.getByTestId("elsewhere")).toBeInTheDocument(),
     );
-    expect(window.location.pathname).toBe(
-      "/dashboard/observe/p1/llm-tracing",
-    );
+    expect(window.location.pathname).toBe("/dashboard/observe/p1/llm-tracing");
   });
 
   it("does not offer to annotate to somebody who may only read", () => {

@@ -425,9 +425,7 @@ def named_givers(
 def _listed(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The people who gave most and every other giver, of entries that start
     with the people."""
-    people = sum(
-        entry["score_source"] == ScoreSource.HUMAN.value for entry in entries
-    )
+    people = sum(entry["score_source"] == ScoreSource.HUMAN.value for entry in entries)
     return entries[: min(people, MAX_PEOPLE)] + entries[people:]
 
 
@@ -713,9 +711,7 @@ def _with_words(label: Any, queryset: Any) -> Any:
         if base.kind_of(label.type) == "text"
         else F("notes")
     )
-    return (
-        queryset.filter(label=label).annotate(words=words).filter(words__regex=r"\S")
-    )
+    return queryset.filter(label=label).annotate(words=words).filter(words__regex=r"\S")
 
 
 def _words_page(
@@ -991,9 +987,7 @@ def score_report(
     queryset = scores(start, end)
     is_text = distribution["kind"] == "text"
     with_words = None if is_text else _with_words(label, queryset)
-    noted = (
-        [] if with_words is None else _words_page(label, with_words, 0, MAX_WRITTEN)
-    )
+    noted = [] if with_words is None else _words_page(label, with_words, 0, MAX_WRITTEN)
     names = user_names(
         {
             answer.annotator_id

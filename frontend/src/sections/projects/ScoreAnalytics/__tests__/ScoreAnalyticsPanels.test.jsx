@@ -397,9 +397,10 @@ describe("one score", () => {
     expect(
       answers.getByRole("button", { name: "Thumbs down" }),
     ).toHaveAttribute("aria-pressed", "true");
-    expect(
-      answers.getByRole("button", { name: "Thumbs up" }),
-    ).toHaveAttribute("aria-pressed", "false");
+    expect(answers.getByRole("button", { name: "Thumbs up" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
   it("leaves a link that is to open elsewhere to the browser", () => {
@@ -524,9 +525,7 @@ describe("one score", () => {
         details: { headline: { value: 0.75, category: "Slow" } },
       }),
     );
-    expect(
-      screen.getByText(/add up to more than 100%/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/add up to more than 100%/)).toBeInTheDocument();
   });
 
   it("lists where two people differ, side by side, five and then all", async () => {
@@ -648,7 +647,9 @@ describe("one score", () => {
     );
     // One given while reading moved the rest down: it is not shown twice.
     answersWith(43, comments(19, 39));
-    fireEvent.click(await screen.findByRole("button", { name: "Show 20 more" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show 20 more" }),
+    );
     await waitFor(() =>
       expect(screen.getAllByTestId("score-written")).toHaveLength(39),
     );

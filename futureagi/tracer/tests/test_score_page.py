@@ -415,9 +415,7 @@ class TestOverview:
             (star_label, {"rating": 4}, asha),
             (thumbs_label, {"value": "down"}, ben),
         ):
-            _score(
-                label, value, project=project, created_at=DAY, annotator=person
-            )
+            _score(label, value, project=project, created_at=DAY, annotator=person)
         for source in (ScoreSource.END_USER.value, ScoreSource.API.value):
             _score(
                 thumbs_label,
@@ -435,9 +433,9 @@ class TestOverview:
             score_source=ScoreSource.IMPORTED.value,
         )
         everyone = _result(_overview(auth_client, project))["given_by"]
-        assert [(entry["score_source"], entry["name"], entry["n"]) for entry in everyone][
-            :2
-        ] == [("human", "Asha", 2), ("human", "Ben", 1)]
+        assert [
+            (entry["score_source"], entry["name"], entry["n"]) for entry in everyone
+        ][:2] == [("human", "Asha", 2), ("human", "Ben", 1)]
         assert sorted(entry["score_source"] for entry in everyone[2:]) == [
             "api",
             "end_user",
@@ -833,9 +831,10 @@ class TestOneScore:
         # The bars open lists that begin where the count does.
         assert datetime.fromisoformat(result["window"]["start"]) == begins
         assert DAY + timedelta(hours=1) < begins <= DAY + timedelta(hours=2)
-        assert _one(auth_client, project, thumbs_label, score_source="api")[
-            "counted_from"
-        ] is None
+        assert (
+            _one(auth_client, project, thumbs_label, score_source="api")["counted_from"]
+            is None
+        )
 
     def test_a_score_compared_with_that_has_too_many_is_refused(
         self, auth_client, project, thumbs_label, organization, workspace, monkeypatch
@@ -918,9 +917,7 @@ class TestOneScore:
                 (thumbs_label, {"value": "up"}),
                 *([(few, {"value": 1})] if index < 4 else []),
             ):
-                _score(
-                    label, value, project=project, trace_id=trace_id, created_at=DAY
-                )
+                _score(label, value, project=project, trace_id=trace_id, created_at=DAY)
         # Scores of other traces do not make one in common.
         for _ in range(9):
             _score(few, {"value": 2}, project=project, created_at=DAY)
@@ -1607,4 +1604,6 @@ class TestFirstItem:
                 return False
 
         monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Away)
-        assert score_details.first_item_at(project, [self._answer(trace_id="t")]) is None
+        assert (
+            score_details.first_item_at(project, [self._answer(trace_id="t")]) is None
+        )

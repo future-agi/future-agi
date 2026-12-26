@@ -461,10 +461,7 @@ describe("whether they agree", () => {
   it.each([
     [0.9, "One reviewer's answer says what the others would."],
     [0.45, "Better than chance, not enough to rely on one reviewer."],
-    [
-      0.2,
-      "Little better than chance: settle what the answers mean first.",
-    ],
+    [0.2, "Little better than chance: settle what the answers mean first."],
     [0, "No better than chance: settle what the answers mean first."],
     [-0.4, "No better than chance: settle what the answers mean first."],
   ])("says what an alpha of %s means", (alpha, means) => {
@@ -573,15 +570,16 @@ describe("reviewers and end users", () => {
         { label: label("s"), kind: "numeric" },
         { min: 1, max: 5 },
       ).detail,
-    ).toBe(
-      "On average the reviewers gave 3.2 stars, the end users 4.1.",
-    );
+    ).toBe("On average the reviewers gave 3.2 stars, the end users 4.1.");
   });
 
   it("has nothing to add where they all say the same", () => {
     expect(
       endUsersText(shared({ n: 5, items: items(5), same: 5 }), thumbs),
-    ).toEqual({ fact: "They gave the same answer on all 5 traces.", detail: "" });
+    ).toEqual({
+      fact: "They gave the same answer on all 5 traces.",
+      detail: "",
+    });
     expect(
       endUsersText(shared({ n: 1, items: items(0, 0, 1), same: 1 }), thumbs)
         .fact,

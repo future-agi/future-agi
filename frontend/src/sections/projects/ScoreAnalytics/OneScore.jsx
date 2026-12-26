@@ -310,7 +310,11 @@ function Lead({ report, linksOf }) {
   const most = details.said_most[0];
   return (
     <Box sx={{ mb: 2, maxWidth: "84ch" }}>
-      <Typography component="h1" variant="title_md" sx={{ textWrap: "balance" }}>
+      <Typography
+        component="h1"
+        variant="title_md"
+        sx={{ textWrap: "balance" }}
+      >
         {answerTitle(full)}
       </Typography>
       <Typography
@@ -331,7 +335,8 @@ function Lead({ report, linksOf }) {
             {worst.text} <ItemsInText links={worstLinks} />.
           </>
         )}
-        {most && `Written most often, ${most.n.toLocaleString()} times: “${most.text}”`}
+        {most &&
+          `Written most often, ${most.n.toLocaleString()} times: “${most.text}”`}
       </Typography>
     </Box>
   );
@@ -395,7 +400,11 @@ export default function OneScore({
     !person &&
     (!source || source === "human") &&
     details.people.some((entry) => entry.score_source === "human");
-  const line = { display: "grid", gap: "1px", gridTemplateColumns: "minmax(0, 1fr)" };
+  const line = {
+    display: "grid",
+    gap: "1px",
+    gridTemplateColumns: "minmax(0, 1fr)",
+  };
   const written = (
     <Written projectId={projectId} report={report} given={given} />
   );

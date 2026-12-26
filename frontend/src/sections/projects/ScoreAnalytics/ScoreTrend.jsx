@@ -105,8 +105,7 @@ function Dot({ point, isFaint }) {
               }),
           // On top of the line, apart from it.
           ...(point.unusual && {
-            boxShadow: (theme) =>
-              `0 0 0 2px ${theme.palette.background.paper}`,
+            boxShadow: (theme) => `0 0 0 2px ${theme.palette.background.paper}`,
           }),
         }}
       />
@@ -151,9 +150,7 @@ export default function ScoreTrend({ report, linksOf }) {
     if (isText || !point.n) return `${dayText(point)}: ${answers}`;
     return `${dayText(point)}: ${say(point.value)} ${
       distribution.kind === "categorical" ? measure.toLowerCase() : "on average"
-    }, ${answers}${
-      point.unusual ? ". Further off than chance explains" : ""
-    }`;
+    }, ${answers}${point.unusual ? ". Further off than chance explains" : ""}`;
   };
   const linksOfDay = (point) =>
     linksOf(point.items, { from: point.start, to: point.end });

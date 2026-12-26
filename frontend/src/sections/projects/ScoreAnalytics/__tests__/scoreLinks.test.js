@@ -195,9 +195,10 @@ describe("the list behind a number", () => {
     const links = openLinks("p1", label("t"), items(271, 0, 1), RANGE, NOW);
     expect(links.map((link) => link.text)).toEqual(["271 traces", "1 session"]);
     // The list says how many the page counted.
-    expect(
-      links.map((link) => read(link.href).filter.display_name),
-    ).toEqual(["271 traces with Helpful", "1 session with Helpful"]);
+    expect(links.map((link) => read(link.href).filter.display_name)).toEqual([
+      "271 traces with Helpful",
+      "1 session with Helpful",
+    ]);
     expect(openLinks("p1", label("t"), items(), RANGE, NOW)).toEqual([]);
     expect(openLinks("p1", label("t"), undefined, RANGE, NOW)).toEqual([]);
   });

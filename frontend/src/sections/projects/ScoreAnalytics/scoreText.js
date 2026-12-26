@@ -377,7 +377,9 @@ function agreementMeans(alpha) {
 /** "75 traces", "1 trace", for things of one kind; "12 items" for several. */
 const countOf = (n, items) => {
   const noun = itemNoun(items);
-  return n === 1 ? `1 ${noun.replace(/s$/, "")}` : `${n.toLocaleString()} ${noun}`;
+  return n === 1
+    ? `1 ${noun.replace(/s$/, "")}`
+    : `${n.toLocaleString()} ${noun}`;
 };
 
 const apart = (value, type, scale) => {
@@ -491,8 +493,7 @@ export function endUsersText(shared, { label, kind }, scale) {
       }`,
     );
   }
-  const split =
-    differ - opposed.reduce((sum, entry) => sum + entry.n, 0);
+  const split = differ - opposed.reduce((sum, entry) => sum + entry.n, 0);
   const sentences = [
     parts.length && `${parts.join("; ")}.`,
     split > 0 &&

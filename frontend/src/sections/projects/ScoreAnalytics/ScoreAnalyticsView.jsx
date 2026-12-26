@@ -168,7 +168,10 @@ function ScoresPage({ observeId }) {
   );
   // Dates that cannot be read are none: the page and its button both say the
   // range that is shown.
-  const readable = toApiWindow(addressDate?.dateFilter, addressDate?.dateOption);
+  const readable = toApiWindow(
+    addressDate?.dateFilter,
+    addressDate?.dateOption,
+  );
   const { dateFilter, dateOption } = readable ? addressDate : defaultDate;
   const isOne = Boolean(scoreId);
 
@@ -219,7 +222,8 @@ function ScoresPage({ observeId }) {
     clearScore();
     setMissing(true);
   }, [notFound, compareId, clearCompare, clearScore]);
-  const isNobody = isError && Boolean(person) && isUnreadable(error, "annotator_id");
+  const isNobody =
+    isError && Boolean(person) && isUnreadable(error, "annotator_id");
   useEffect(() => {
     if (isNobody) setGiver("");
   }, [isNobody, setGiver]);
@@ -393,12 +397,10 @@ function ScoresPage({ observeId }) {
 
   // The name is known before the score is read when it was a row just now.
   const listed = overviewQuery.data;
-  const labels =
-    data?.labels ??
-    [
-      ...(listed?.scores ?? []).map((row) => row.label),
-      ...(listed?.unscored ?? []),
-    ];
+  const labels = data?.labels ?? [
+    ...(listed?.scores ?? []).map((row) => row.label),
+    ...(listed?.unscored ?? []),
+  ];
   const name =
     report?.distribution.label.name ??
     labels.find((label) => label.id === scoreId)?.name;

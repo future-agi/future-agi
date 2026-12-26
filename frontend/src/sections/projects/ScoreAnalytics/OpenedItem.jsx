@@ -105,7 +105,8 @@ function Said({
   const answers = (entry.answers ?? []).map((answer) =>
     mine && answer.annotator_id === user?.id ? { ...answer, ...mine } : answer,
   );
-  const own = answers.find((answer) => answer.annotator_id === user?.id) ?? mine;
+  const own =
+    answers.find((answer) => answer.annotator_id === user?.id) ?? mine;
   const onePress = ["thumbs_up_down", "star"].includes(label.type);
   const answer = (choice) =>
     mutate(
@@ -113,8 +114,7 @@ function Said({
         sourceType: item.source_type,
         sourceId,
         labelId: label.id,
-        value:
-          label.type === "star" ? { rating: choice } : { value: choice },
+        value: label.type === "star" ? { rating: choice } : { value: choice },
       },
       {
         onSuccess: () => {

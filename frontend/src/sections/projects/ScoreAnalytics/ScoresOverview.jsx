@@ -194,10 +194,7 @@ function ScoreRow({ row, href, comparison, now }) {
         )}
       >
         {row.n.toLocaleString()}
-        <Box
-          component="span"
-          sx={{ ...ONLY_STACKED, color: "text.tertiary" }}
-        >
+        <Box component="span" sx={{ ...ONLY_STACKED, color: "text.tertiary" }}>
           {row.n === 1 ? " answer" : " answers"}
         </Box>
       </Typography>
