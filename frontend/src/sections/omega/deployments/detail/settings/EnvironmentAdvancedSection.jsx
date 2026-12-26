@@ -283,7 +283,7 @@ function SecretRefsEditorCard({ deployment, canManage, onUpdated }) {
   return (
     <SettingsCard
       title="Edit bound vault secrets"
-      description="Attach or detach workspace vault credentials for this deployment. Secret values never leave the deployment service."
+      description="Attach or detach workspace vault credentials for this deployment. Secret values never leave the deployment service. An app that calls a model needs a model key of its own here, for example OPENAI_API_KEY."
       testId="settings-secret-refs-editor"
     >
       {!live ? (

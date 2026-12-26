@@ -25,7 +25,7 @@ import ValueField from "./ValueField";
 import { NO_STUDIO_PAGE } from "../lib/reach";
 
 const SECRETS_HINT =
-  "Picked by name from this workspace's vault and injected when the revision starts. Values are never shown here or stored with the deployment.";
+  "Picked by name from this workspace's vault and injected when the revision starts. Values are never shown here or stored with the deployment. An app that calls a model needs a model key of its own: pick it here, for example OPENAI_API_KEY.";
 
 function Field({ label, hint, children }) {
   return (
@@ -186,6 +186,8 @@ NameNotice.propTypes = {
 };
 
 const READY = { state: "ready" };
+const RAISED_FOR_STUDIO =
+  "Min replicas was raised to 1: the Studio page needs a replica that stays on.";
 
 /** Step 2: name, plain variables, secrets by name, and the Studio page. */
 export default function SettingsStep({
@@ -227,9 +229,7 @@ export default function SettingsStep({
 
   const handleStudioToggle = (checked) => {
     if (checked && value.scaling?.minReplicas < 1) {
-      setStudioNote(
-        "Min replicas was raised to 1: the Studio page needs a replica that stays on.",
-      );
+      setStudioNote(RAISED_FOR_STUDIO);
       set({
         studio: true,
         scaling: {
@@ -294,6 +294,13 @@ export default function SettingsStep({
     <Box sx={layout}>
       {nameField}
       <NameNotice lookup={lookup} base={value.base} />
+      {value.name && value.leftOut?.length > 0 && (
+        <Alert severity="info" data-testid="changes-left-out">
+          You changed {new Intl.ListFormat("en").format(value.leftOut)} before
+          this name was chosen. That does not apply to {value.name}; change it
+          here if you want it.
+        </Alert>
+      )}
       <Field
         label="Environment variables"
         hint="Plain settings the project reads at start. They are stored with the revision, and its page shows their names only; put secrets in the vault instead."
@@ -340,12 +347,6 @@ export default function SettingsStep({
         savedOn={value.base?.observe?.enabled === true}
         onChange={(tracing) => set({ tracing })}
       />
-      {value.name && value.tracingLeftOut && (
-        <Alert severity="info" data-testid="tracing-left-out">
-          You changed tracing before this name was chosen. That change does not
-          apply to {value.name}; make it here if you want it.
-        </Alert>
-      )}
       {/* Offered only where somebody can open it, or where it is on already. */}
       {(studioPage !== false || value.studio) && (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -376,9 +377,9 @@ export default function SettingsStep({
               "& .MuiSwitch-root": { mt: -0.5 },
             }}
           />
-          {studioNote && (
+          {(studioNote || value.raisedForStudio) && (
             <Alert severity="info" data-testid="studio-min-replicas-note">
-              {studioNote}
+              {studioNote || RAISED_FOR_STUDIO}
             </Alert>
           )}
           {checks.studioError && (
@@ -403,8 +404,10 @@ SettingsStep.propTypes = {
     studio: PropTypes.bool.isRequired,
     scaling: PropTypes.object,
     tracing: PropTypes.object,
-    /** A tracing change made for another deployment, not applied here. */
-    tracingLeftOut: PropTypes.bool,
+    /** What was changed for another deployment and does not count here. */
+    leftOut: PropTypes.arrayOf(PropTypes.string),
+    /** The minimum is 1 only because the Studio page needs it. */
+    raisedForStudio: PropTypes.bool,
   }).isRequired,
   checks: PropTypes.object.isRequired,
   /** The workspace's plan, or null when there is none to read. */

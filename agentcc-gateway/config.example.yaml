@@ -35,8 +35,8 @@ server:
   # once; the limit of bytes above stays. Large answers take turns whatever this is.
   # max_waiting_bodies: 512
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
-  # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share
-  # max_in_flight_per_org: 512 # the most one organization holds at any time; unset = no limit with max_in_flight set, else a quarter of it when full
+  # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share; items of batches take at most half of it, and wait. An eighth of these places is kept for organizations that run few items.
+  # max_in_flight_per_org: 512 # the most one organization holds at any time; unset = no limit with max_in_flight set, else a quarter of it when full; when set, items of its batches take at most half of it
   # For a streamed answer, the longest wait for its first words and then for
   # more of them, as a model timeout and a provider's default_timeout are.
   default_request_timeout: 60s
@@ -86,6 +86,12 @@ server:
 #   max_workers_per_org: 5   # default: half of max_workers
 #   max_job_timeout: 60s     # default: the longest of server.default_request_timeout,
 #                            # routing.model_timeouts and providers.*.default_timeout
+
+# Fields of a picture or sound call that the gateway does not know. OpenAI and Azure get
+# those that they document, any other host none. An entry for a proxy or a server of your
+# own can ask for all of them, as they came:
+#   pass_unknown_options: true
+# What such a field costs there is not in the cost that the gateway records.
 
 # Upstream concurrency, per provider entry and per gateway replica. Each
 # provider below may set:

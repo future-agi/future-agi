@@ -138,6 +138,8 @@ type ProviderConfig struct {
 	Enabled       bool     `json:"enabled"`
 	MaxConcurrent int      `json:"max_concurrent,omitempty"`
 	ConnPoolSize  int      `json:"conn_pool_size,omitempty"`
+	// PassUnknownOptions is config.ProviderConfig's; nil leaves the node's.
+	PassUnknownOptions *bool `json:"pass_unknown_options,omitempty"`
 
 	// AWS Bedrock credentials (per-org, pushed from Django).
 	AWSAccessKeyID     string `json:"aws_access_key_id,omitempty"`
@@ -960,6 +962,12 @@ type BudgetLevelConfig struct {
 	// requests a minute (read through LevelAction, LevelThrottleRPM).
 	Action      string `json:"action,omitempty"`
 	ThrottleRPM int    `json:"throttle_rpm,omitempty"`
+
+	// RequestTags, on a tag budget: it holds every request that carries the
+	// tag, in x-agentcc-tags or in its metadata (HoldsRequestTags). A tag
+	// budget from before tags were counted that way does not have it, and
+	// holds only requests with a metadata entry "tag:<name>", as it did.
+	RequestTags bool `json:"request_tags,omitempty"`
 }
 
 // CostTrackingConfig holds per-org cost tracking settings.

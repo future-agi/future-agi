@@ -57,6 +57,11 @@ from agentcc.serializers.org_config import (
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    refused_switch_on,
+)
 from agentcc.services.cap_ledger_status import (
     caps_enabled,
     require_cap_ledger_for_activation,
@@ -119,6 +124,10 @@ from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
     guardrail_settings_error,
+)
+from agentcc.services.request_tag_budgets import (
+    older_gateway_note,
+    save_tag_budgets,
 )
 from agentcc.services.retention import save_entered_retention, without_cleared_days
 from agentcc.services.settings_errors import (
@@ -319,6 +328,10 @@ class AgentccOrgConfigViewSet(
                 return self._gm.bad_request(write_serializer.errors)
 
             data = write_serializer.validated_data
+            if refused_switch_on(org, data.get("mcp")):
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, NO_STORE_MESSAGE, code=NO_STORE_CODE
+                )
 
             # All that a self-hosted install without a licence is refused.
             sent_on = {
@@ -625,7 +638,11 @@ class AgentccOrgConfigViewSet(
                     routing=data.get("routing", {}),
                     cache=data.get("cache", {}),
                     rate_limiting=data.get("rate_limiting", {}),
-                    budgets=data.get("budgets", {}),
+                    budgets=save_tag_budgets(
+                        org,
+                        data.get("budgets", {}),
+                        active.budgets if active else None,
+                    ),
                     cost_tracking=data.get(
                         "cost_tracking", default_cost_tracking_config()
                     ),
@@ -687,6 +704,7 @@ class AgentccOrgConfigViewSet(
 
             data = AgentccOrgConfigSerializer(config).data
             data["gateway_synced"] = synced
+            data.update(older_gateway_note(org.id))
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
