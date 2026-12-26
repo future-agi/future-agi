@@ -207,6 +207,21 @@ def _default_gateway_log_storage_mode(*, self_hosted: bool) -> str:
     return GatewayLogStorageModeChoices.OFF
 
 
+def _current_gateway_log_storage_mode(organization, policy, *, self_hosted: bool):
+    """The mode that is used now, saved here or not.
+
+    A self-hosted organization that saved none here can have one in its gateway
+    config. That one is used, so it is shown, and new days do not replace it.
+    """
+    if policy is not None:
+        return policy.gateway_log_storage_mode
+    if not self_hosted:
+        return _default_gateway_log_storage_mode(self_hosted=False)
+    from agentcc.services.config_push import resolve_org_log_storage_mode
+
+    return resolve_org_log_storage_mode(str(organization.pk))
+
+
 # Stores the same as raw_050 until its requests reach Observe. An organization that
 # has it keeps it; nobody can choose it anew.
 LOG_STORAGE_MODES_NOT_OFFERED = frozenset({GatewayLogStorageModeChoices.OBSERVE_100})
@@ -731,10 +746,8 @@ def get_org_retention_summary(
     enforcement_available = _retention_deletion_worker_available()
 
     gw_policy = policies.get(RetentionDataTypeChoices.GATEWAY_LOGS)
-    gw_mode = (
-        gw_policy.gateway_log_storage_mode
-        if gw_policy is not None
-        else _default_gateway_log_storage_mode(self_hosted=self_hosted)
+    gw_mode = _current_gateway_log_storage_mode(
+        organization, gw_policy, self_hosted=self_hosted
     )
     gw_rate = (
         Decimal("0.00")
@@ -977,10 +990,8 @@ def preview_retention_change(
         )
 
     gw_policy = policies.get(RetentionDataTypeChoices.GATEWAY_LOGS)
-    current_gw_mode = (
-        gw_policy.gateway_log_storage_mode
-        if gw_policy is not None
-        else _default_gateway_log_storage_mode(self_hosted=self_hosted)
+    current_gw_mode = _current_gateway_log_storage_mode(
+        organization, gw_policy, self_hosted=self_hosted
     )
     _require_offered_log_storage_mode(organization, proposed_gw_mode, current_gw_mode)
     effective_gw_mode = (
@@ -1180,13 +1191,13 @@ def apply_retention_change(
             )
         }
 
-        gw_row = existing.get(RetentionDataTypeChoices.GATEWAY_LOGS)
-        _require_offered_log_storage_mode(
+        current_gw_mode = _current_gateway_log_storage_mode(
             organization,
-            proposed_gw_mode,
-            gw_row.gateway_log_storage_mode
-            if gw_row is not None
-            else _default_gateway_log_storage_mode(self_hosted=self_hosted),
+            existing.get(RetentionDataTypeChoices.GATEWAY_LOGS),
+            self_hosted=self_hosted,
+        )
+        _require_offered_log_storage_mode(
+            organization, proposed_gw_mode, current_gw_mode
         )
 
         shortening_targets: list[int] = []
@@ -1237,11 +1248,8 @@ def apply_retention_change(
                     data_type=dt,
                     retention_days=cur_days if is_shortening else target_days,
                     gateway_log_storage_mode=(
-                        proposed_gw_mode
-                        if (
-                            dt == RetentionDataTypeChoices.GATEWAY_LOGS
-                            and proposed_gw_mode is not None
-                        )
+                        (proposed_gw_mode or current_gw_mode)
+                        if dt == RetentionDataTypeChoices.GATEWAY_LOGS
                         else _default_gateway_log_storage_mode(self_hosted=self_hosted)
                     ),
                     pending_days=target_days if is_shortening else None,
