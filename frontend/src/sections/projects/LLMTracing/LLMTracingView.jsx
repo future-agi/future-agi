@@ -3440,8 +3440,17 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     updateSavedView(
       { id: activeViewTabId, config },
       {
-        onSuccess: (response) =>
-          setActiveViewConfig(response?.data?.result?.config ?? config),
+        onSuccess: (response) => {
+          setFilterChipsSaved(true);
+          setActiveViewConfig(response?.data?.result?.config ?? config);
+          enqueueSnackbar("Filters saved", { variant: "success" });
+        },
+        onError: (err) => {
+          enqueueSnackbar(
+            getRequestErrorMessage(err, "Failed to save filters"),
+            { variant: "error" },
+          );
+        },
       },
     );
   }, [activeViewTabId, buildViewConfig, updateSavedView, setActiveViewConfig]);
@@ -4512,10 +4521,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             setIsPrimaryFilterOpen(true);
           }}
           onSave={() => {
-            setFilterChipsSaved(true);
             if (activeViewTabId) {
               saveFiltersToActiveView();
             } else {
+              setFilterChipsSaved(true);
               try {
                 filtersStorageKey &&
                   localStorage.setItem(
@@ -4534,8 +4543,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               } catch {
                 /* quota exceeded */
               }
+              enqueueSnackbar("Filters saved", { variant: "success" });
             }
-            enqueueSnackbar("Filters saved", { variant: "success" });
           }}
         />
       )}
@@ -4576,10 +4585,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             <Button
               size="small"
               onClick={() => {
-                setFilterChipsSaved(true);
                 if (activeViewTabId) {
                   saveFiltersToActiveView();
                 } else {
+                  setFilterChipsSaved(true);
                   try {
                     filtersStorageKey &&
                       localStorage.setItem(
@@ -4612,8 +4621,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   } catch {
                     /* quota exceeded */
                   }
+                  enqueueSnackbar("Filters saved", { variant: "success" });
                 }
-                enqueueSnackbar("Filters saved", { variant: "success" });
               }}
               sx={{
                 color: "text.link",
