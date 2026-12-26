@@ -1,7 +1,6 @@
 package redisstate
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -32,14 +30,15 @@ type Client struct {
 	// connection pool it uses, and which alone closes that pool.
 	owner *Client
 	order *connOrder // of the connections in that pool
-	// address and prefix are Config's.
-	address, prefix string
-	// asking is set while a question of this client runs (mayTry). A probe that is taken
-	// while it runs asks none; that needs a Redis timeout close to the cooldown or longer.
-	// questions is used on the client that owns the pool: every question on that pool
-	// holds a read lock, and Close waits for them.
-	asking    atomic.Bool
-	questions sync.RWMutex
+	lone  *loneRedis // on the client that owns the pool
+	// address is Config's.
+	address string
+	// asking is set while this client's askRedis runs. A probe that ends while
+	// it runs gets no PING; that needs a Redis timeout close to the cooldown or
+	// longer. pings is used on the client that owns the pool: every askRedis on
+	// that pool holds a read lock, and Close waits for them.
+	asking atomic.Bool
+	pings  sync.RWMutex
 }
 
 // poolOwner returns the client that closes c's connection pool.
@@ -59,13 +58,17 @@ func (c *Client) WithOwnBreaker() *Client {
 	if c == nil {
 		return nil
 	}
-	cb := newCircuitBreaker(int(c.breaker.threshold), c.breaker.first)
-	cb.longest = c.breaker.longest
+	cb := newCircuitBreaker(int(c.breaker.threshold), c.breaker.cooldown)
 	if c.breaker.open() {
 		cb.openNow()
-		cb.replica.Store(c.breaker.replica.Load())
 	}
-	return &Client{rdb: c.rdb, breaker: cb, timeout: c.timeout, owner: c.poolOwner(), order: c.order, address: c.address, prefix: c.prefix}
+	return newClient(c.rdb, cb, c.timeout, c.address, c.order, c.poolOwner())
+}
+
+func newClient(rdb redis.UniversalClient, cb *circuitBreaker, timeout time.Duration, address string, order *connOrder, owner *Client) *Client {
+	c := &Client{rdb: rdb, breaker: cb, timeout: timeout, address: address, order: order, owner: owner}
+	cb.opened = c.askWhileOpen
+	return c
 }
 
 // Config holds Redis connection parameters.
@@ -75,12 +78,7 @@ type Config struct {
 	DB       int
 	PoolSize int
 	Timeout  time.Duration
-	// Prefix begins the keys of the gateway, "agentcc:" when it is empty. The Redis user
-	// may have the right to those only.
-	Prefix string
 }
-
-const defaultPrefix = "agentcc:"
 
 // NewClient creates a Redis client with circuit breaker.
 // Returns an error only if the initial ping fails.
@@ -116,14 +114,9 @@ func NewClient(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("redis ping: %w", err)
 	}
 
-	return &Client{
-		rdb:     rdb,
-		breaker: newRedisBreaker(),
-		timeout: cfg.Timeout,
-		order:   order,
-		address: cfg.Address,
-		prefix:  cfg.Prefix,
-	}, nil
+	c := newClient(rdb, newCircuitBreaker(3, 15*time.Second), cfg.Timeout, cfg.Address, order, nil)
+	c.lone = newLoneRedis(cfg)
+	return c, nil
 }
 
 // NewResilientClient creates a Redis client with circuit breaker that does NOT
@@ -155,22 +148,17 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 	order := &connOrder{}
 	rdb.AddHook(callerHook{timeout: cfg.Timeout, order: order})
 
-	cb := newRedisBreaker()
+	cb := newCircuitBreaker(3, 15*time.Second)
+	c := newClient(rdb, cb, cfg.Timeout, cfg.Address, order, nil)
+	c.lone = newLoneRedis(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
 	defer cancel()
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		cb.openNow()
-		return &Client{rdb: rdb, breaker: cb, timeout: cfg.Timeout, order: order, address: cfg.Address, prefix: cfg.Prefix}, false, nil
+		return c, false, nil
 	}
 
-	return &Client{
-		rdb:     rdb,
-		breaker: cb,
-		timeout: cfg.Timeout,
-		order:   order,
-		address: cfg.Address,
-		prefix:  cfg.Prefix,
-	}, true, nil
+	return c, true, nil
 }
 
 // Ping checks Redis connectivity through the circuit breaker so readiness probes
@@ -182,11 +170,10 @@ func (c *Client) Ping(ctx context.Context) error {
 	})
 }
 
-// SetCooldown makes every cooldown of the circuit breaker d long (used in tests).
+// SetCooldown overrides the circuit breaker cooldown duration (used in tests).
 func (c *Client) SetCooldown(d time.Duration) {
 	if c != nil && c.breaker != nil && d > 0 {
-		c.breaker.first, c.breaker.longest = d, d
-		c.breaker.cooldown.Store(int64(d))
+		c.breaker.cooldown = d
 	}
 }
 
@@ -204,182 +191,31 @@ func (c *Client) Available() bool { return !c.breaker.open() }
 // A command that its own caller ended early says nothing about Redis
 // (callerHook), so fn's error then counts as neither. When fn ran several
 // commands, the error it returns decides, also when Redis answered the earlier
-// ones.
-//
-// The probe of an open breaker asks the server first what it is (mayTry). When its
-// caller ends it after that, the answer closes the breaker.
+// ones. If that call was the probe of an open breaker, askRedis finishes it.
 func (c *Client) Do(fn func(rdb redis.UniversalClient) error) error {
 	probe, ok := c.breaker.take()
 	if !ok {
 		return ErrCircuitOpen
 	}
-	if probe != 0 {
-		if !c.mayTry(probe) {
-			return ErrCircuitOpen
-		}
-		if !c.breaker.tripped() {
-			probe = 0 // this is a call like any other
-		}
-	}
+	answered := c.breaker.answeredAt.Load()
 	err := fn(c.rdb)
-	if isReplicaRefusal(err) && c.breaker.failures.Load() >= c.breaker.threshold-1 {
-		c.warnReplica() // the breaker opens now
-	}
 	var end commandEnd
-	if !errors.As(err, &end) || !end.byCaller {
-		c.breaker.probeEnded(probe, c.breaker.recordOf(err, probe != 0))
-	} else if probe != 0 && c.breaker.openedAt.Load() == probe {
-		c.breaker.probeEnded(probe, c.breaker.recordOf(nil, true)) // the server has said what it is
+	switch {
+	case errors.As(err, &end) && end.byCaller:
+		if probe != 0 {
+			c.askRedis(probe)
+		}
+	case isTransportError(err) && c.breaker.answeredAt.Load() != answered:
+		// It was sent before the server was asked and answered (askWhileOpen).
+	default:
+		c.breaker.record(err)
+		if isReplicaRefusal(err) && c.breaker.tripped() {
+			c.warnReplica()
+		} else if !c.breaker.tripped() && (err == nil || isRedisReply(err)) {
+			c.poolOwner().lone.learn()
+		}
 	}
 	return err
-}
-
-// writeCheckKey is written, after the prefix, to see whether a Redis takes writes. It is
-// gone after a minute.
-const writeCheckKey = "breaker:write-check"
-
-// questionWait is how long a call waits for the server to say what it is. After that the
-// call is refused, and the answer decides about the breaker without it.
-const questionWait = 250 * time.Millisecond
-
-// mayTry asks the server what it is, for the probe of an open breaker, and reports whether
-// the call that is the probe may go to it.
-func (c *Client) mayTry(probe int64) bool {
-	questions := &c.poolOwner().questions
-	if !questions.TryRLock() {
-		return false // the client is closing
-	}
-	if !c.asking.CompareAndSwap(false, true) {
-		questions.RUnlock()
-		c.breaker.probeEnded(probe, false)
-		return false
-	}
-	var decided atomic.Bool // whether the call goes on, or the breaker closes without it
-	answer := make(chan bool, 1)
-	go func() {
-		defer questions.RUnlock()
-		defer c.asking.Store(false)
-		ok := c.ask(probe)
-		if ok && !decided.CompareAndSwap(false, true) {
-			c.breaker.probeEnded(probe, c.breaker.recordOf(nil, true))
-		}
-		answer <- ok
-	}()
-	wait := time.NewTimer(questionWait)
-	defer wait.Stop()
-	select {
-	case ok := <-answer:
-		return ok
-	case <-wait.C:
-		if decided.CompareAndSwap(false, true) {
-			return false
-		}
-		return <-answer
-	}
-}
-
-// ask reports whether the server takes calls again, and ends the probe when it does not.
-//
-// After a handover the old primary can come back at the same address as a read-only
-// replica. It answers reads, and while it does not hear from the new primary they can be
-// out of date. So the answer counts, whatever opened the breaker:
-//
-//   - a primary: the call goes on. When a replica had opened the breaker, a write must be
-//     accepted first, and closes it.
-//   - a replica whose link to its primary is up: the call goes on. Its reads are right, and
-//     its writes fail and open the breaker again.
-//   - a replica whose link is down: the breaker stays open.
-//   - a server that does not say: the call goes on, but not without that write when a
-//     replica had opened the breaker.
-//
-// It counts for nothing once the breaker has closed or opened again since.
-func (c *Client) ask(probe int64) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(c.timeout, time.Second))
-	defer cancel()
-	kind, err := c.serverKind(ctx)
-	// An idle connection can lead to the old primary while the address leads to the new
-	// one. It is not used again (orderedConn), so the next question goes elsewhere.
-	for asked := 1; asked < 4 && (kind == cutOffReplica || kind == followingReplica); asked++ {
-		kind, err = c.serverKind(ctx)
-	}
-	if c.breaker.openedAt.Load() != probe {
-		return false
-	}
-	switch {
-	case err != nil:
-		c.breaker.probeEnded(probe, c.breaker.recordOf(err, true))
-		return false
-	case kind == cutOffReplica:
-		c.warnReplica()
-		c.breaker.replica.Store(true)
-		c.breaker.probeEnded(probe, true)
-		return false
-	case kind == followingReplica:
-		c.warnReplica()
-		c.breaker.replica.Store(false)
-	case kind == primary:
-		c.order.primaryFound() // before the first call goes on
-	}
-	if !c.breaker.replica.Load() {
-		return true
-	}
-	err = c.rdb.Set(ctx, cmp.Or(c.prefix, defaultPrefix)+writeCheckKey, 1, time.Minute).Err()
-	if err == nil || isRedisReply(err) && !isReplicaRefusal(err) {
-		c.order.primaryFound()
-		c.breaker.replica.Store(false)
-	}
-	c.breaker.probeEnded(probe, c.breaker.recordOf(err, true))
-	return !c.breaker.tripped()
-}
-
-type serverKind int
-
-const (
-	unknownServer serverKind = iota
-	primary
-	followingReplica // its link to the primary is up
-	cutOffReplica
-)
-
-// serverKind asks Redis for its role, and for its replication status when the user may
-// not ask for the role. The error is that of a server which did not answer.
-func (c *Client) serverKind(ctx context.Context) (serverKind, error) {
-	ask := redis.NewSliceCmd(ctx, "role")
-	err := c.rdb.Process(ctx, ask)
-	role := ask.Val()
-	if err == nil && len(role) > 3 && role[0] == "slave" {
-		if role[3] == "connected" {
-			return followingReplica, nil
-		}
-		return cutOffReplica, nil
-	}
-	if err == nil && len(role) > 0 && role[0] == "master" {
-		return primary, nil
-	}
-	if isTransportError(err) {
-		return unknownServer, err
-	}
-	info, err := c.rdb.Info(ctx, "replication").Result()
-	switch {
-	case isTransportError(err):
-		return unknownServer, err
-	case strings.Contains(info, "role:master"):
-		return primary, nil
-	case strings.Contains(info, "master_link_status:up"):
-		return followingReplica, nil
-	case strings.Contains(info, "role:slave"):
-		return cutOffReplica, nil
-	}
-	return unknownServer, nil
-}
-
-var lastReplicaWarn atomic.Int64
-
-// warnReplica says why the breaker is open, or will be again, at most once a minute.
-func (c *Client) warnReplica() {
-	if oncePerMinute(&lastReplicaWarn) {
-		slog.Warn("redis at this address is a read-only replica: writes fail, and calls with an API key are refused while it stays one", "address", c.address)
-	}
 }
 
 // DoAside is Do for a command whose failure is no reason to refuse calls, such as a
@@ -391,6 +227,32 @@ func (c *Client) DoAside(fn func(rdb redis.UniversalClient) error) error {
 		return ErrCircuitOpen
 	}
 	return fn(c.rdb)
+}
+
+// askRedis finishes a probe whose caller ended it: the breaker sends one PING
+// on the client's own timeout, and its result counts like that of any command.
+// It does not count once the breaker has closed or opened again since. A
+// read-only replica answers PING too, so this can close a breaker that refused
+// writes had opened; the next ones open it again.
+func (c *Client) askRedis(probe int64) {
+	pings := &c.poolOwner().pings
+	if !pings.TryRLock() {
+		return // the client is closing
+	}
+	if !c.asking.CompareAndSwap(false, true) {
+		pings.RUnlock()
+		return
+	}
+	go func() {
+		defer pings.RUnlock()
+		defer c.asking.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
+		defer cancel()
+		err := c.rdb.Ping(ctx).Err()
+		if c.breaker.openedAt.Load() == probe {
+			c.breaker.record(err)
+		}
+	}()
 }
 
 // commandEnd marks the error of a command that its context ended. byCaller is
@@ -495,7 +357,7 @@ func isTransportError(err error) bool {
 
 // Close closes the underlying Redis connection. On a client made by
 // WithOwnBreaker it only marks the client closed: the pool belongs to the
-// client it was made from. Either way it waits for the questions of probes on the
+// client it was made from. Either way it waits for the PINGs of askRedis on the
 // pool. Closing the pool first ends those that wait for an answer; one that
 // waits for a connection, or that finds the pool still open, ends on its own
 // timeout.
@@ -504,10 +366,11 @@ func (c *Client) Close() error {
 	var err error
 	if c.owner == nil {
 		err = c.rdb.Close()
+		c.lone.close()
 	}
-	questions := &c.poolOwner().questions
-	questions.Lock()
-	defer questions.Unlock()
+	pings := &c.poolOwner().pings
+	pings.Lock()
+	defer pings.Unlock()
 	return err
 }
 
@@ -518,37 +381,23 @@ var ErrCircuitOpen = fmt.Errorf("redis circuit breaker open")
 // Circuit breaker: closed -> open -> half-open -> closed
 // ---------------------------------------------------------------------------
 
-// While the breaker is open, calls with an API key are refused. So it asks Redis
-// again after a short cooldown, and one twice as long follows only when Redis still
-// does not answer: 1, 2, 4 and then 8 seconds.
-const (
-	firstCooldown   = time.Second
-	longestCooldown = 8 * time.Second
-)
-
 type circuitBreaker struct {
-	failures       atomic.Int64
-	threshold      int64
-	first, longest time.Duration
-	cooldown       atomic.Int64 // the present one, a time.Duration
-	openedAt       atomic.Int64 // unix nano: when it opened, or its last probe began or ended; 0 = closed
-	probe          atomic.Int64 // openedAt of the last probe; equal to openedAt while it runs
-	closedAt       atomic.Int64 // unix nano
-	closedByProbe  atomic.Bool  // not by the late answer of a call that was sent before it opened
-	replica        atomic.Bool  // a read-only replica refused one of the calls that failed
+	failures  atomic.Int64
+	threshold int64
+	cooldown  time.Duration
+	openedAt  atomic.Int64 // unix nano; 0 = closed
+
+	opened     func()       // called when it has opened
+	openings   atomic.Int64 // how often that was
+	refused    atomic.Bool  // a replica refused one of the calls that failed
+	answeredAt atomic.Int64 // unix nano: when the server's answer to a question closed it last (askWhileOpen)
 }
 
-// newCircuitBreaker returns a breaker whose cooldowns are all equally long.
 func newCircuitBreaker(threshold int, cooldown time.Duration) *circuitBreaker {
-	cb := &circuitBreaker{threshold: int64(threshold), first: cooldown, longest: cooldown}
-	cb.cooldown.Store(int64(cooldown))
-	return cb
-}
-
-func newRedisBreaker() *circuitBreaker {
-	cb := newCircuitBreaker(3, firstCooldown)
-	cb.longest = longestCooldown
-	return cb
+	return &circuitBreaker{
+		threshold: int64(threshold),
+		cooldown:  cooldown,
+	}
 }
 
 // take reports whether a call may go to Redis. probe is the opening time that
@@ -564,68 +413,18 @@ func (cb *circuitBreaker) take() (probe int64, ok bool) {
 		cb.openedAt.CompareAndSwap(0, time.Now().UnixNano())
 		return 0, false
 	}
-	if !cb.resting(opened) {
+	if time.Since(time.Unix(0, opened)) >= cb.cooldown {
 		// Half-open: allow exactly ONE probe using CAS.
 		// If another goroutine already advanced openedAt, this CAS fails
 		// and the second goroutine is rejected — preventing double probes.
 		probe = time.Now().UnixNano()
 		if cb.openedAt.CompareAndSwap(opened, probe) {
-			cb.probe.Store(probe)
 			return probe, true
 		}
 		return 0, false // another goroutine already took the probe slot
 	}
 	return 0, false // open
 }
-
-// resting reports whether an open breaker lets nothing through: in its cooldown,
-// and while a probe runs. One that does not end within the longest cooldown, as when
-// its caller panicked, no longer keeps others from trying.
-func (cb *circuitBreaker) resting(opened int64) bool {
-	rest := time.Duration(cb.cooldown.Load())
-	if opened != 0 && opened == cb.probe.Load() {
-		rest = cb.longest
-	}
-	return time.Since(time.Unix(0, opened)) < rest
-}
-
-// probeEnded begins the cooldown after a probe that did not close the breaker, a
-// longer one when it failed. It does nothing for a call that was no probe (0), and
-// when the breaker has closed or opened again since.
-func (cb *circuitBreaker) probeEnded(probe int64, failed bool) {
-	if probe == 0 || !cb.openedAt.CompareAndSwap(probe, time.Now().UnixNano()) {
-		return
-	}
-	if failed {
-		cb.longerCooldown()
-	}
-}
-
-func (cb *circuitBreaker) longerCooldown() {
-	next := cb.longest
-	if now := time.Duration(cb.cooldown.Load()); now < cb.longest/2 {
-		next = 2 * now
-	}
-	cb.cooldown.Store(int64(next))
-}
-
-// nextCooldown sets the cooldown of a breaker that opens: the first one, or a longer
-// one when a probe had closed it less than the longest cooldown before. An overloaded
-// Redis answers a probe and not the calls that follow, and they need a second or two
-// each to notice. If one answer were enough to begin anew, such a Redis would never get a
-// longer rest. The late answer of a call that was sent before the breaker opened closes
-// it too, and says nothing about the cooldown: that stays as it was.
-func (cb *circuitBreaker) nextCooldown() {
-	switch closed := cb.closedAt.Load(); {
-	case closed == 0 || time.Since(time.Unix(0, closed)) >= cb.longest:
-		cb.cooldown.Store(int64(cb.first))
-	case cb.closedByProbe.Load():
-		cb.longerCooldown()
-	}
-}
-
-// tripped reports whether the breaker is open, in its cooldown or not.
-func (cb *circuitBreaker) tripped() bool { return cb.failures.Load() >= cb.threshold }
 
 // open reports whether the breaker is open and still inside its cooldown
 // window. Unlike take, it is read-only and never consumes the half-open slot.
@@ -634,11 +433,11 @@ func (cb *circuitBreaker) open() bool {
 		return false
 	}
 	// Without an opening time (0) no cooldown runs yet: the next take starts it.
-	return cb.resting(cb.openedAt.Load())
+	opened := cb.openedAt.Load()
+	return time.Since(time.Unix(0, opened)) < cb.cooldown
 }
 
-// record counts err, the result of a call to Redis, and reports whether it is a
-// failure.
+// record counts err, the result of a call to Redis.
 //
 // Only transport failures (timeouts, refused or reset connections, EOF, a
 // closed or exhausted pool) count against the breaker. A Redis error reply
@@ -646,56 +445,44 @@ func (cb *circuitBreaker) open() bool {
 // answered: it is returned to the caller, whose own fail-closed handling still
 // applies to that write, but it never opens the breaker for every other read.
 // READONLY and MASTERDOWN replies are the exception: they count as failures.
-func (cb *circuitBreaker) record(err error) (failed bool) { return cb.recordOf(err, false) }
-
-// recordOf is record for the result of the breaker's probe, when byProbe is set.
-func (cb *circuitBreaker) recordOf(err error, byProbe bool) (failed bool) {
+func (cb *circuitBreaker) record(err error) {
 	switch {
 	case err == nil:
-		if cb.recordSuccess() {
-			cb.closedByProbe.Store(byProbe)
-		}
+		cb.recordSuccess()
 	case isReplicaRefusal(err):
 		// The address is not a writable, in-sync primary: its reads may be
 		// stale, so revocation freshness must fail closed like an outage.
-		cb.replica.Store(true)
+		cb.refused.Store(true)
 		cb.recordFailure()
-		return true
 	case isRedisReply(err):
 		if redis.IsOOMError(err) {
 			warnStoreFull()
 		}
-		if cb.recordSuccess() {
-			cb.closedByProbe.Store(byProbe)
-		}
+		cb.recordSuccess()
 	case isTransportError(err):
 		cb.recordFailure()
-		return true
 	}
-	return false
 }
 
-// recordSuccess reports whether it closed the breaker.
-func (cb *circuitBreaker) recordSuccess() (closed bool) {
-	failures := cb.failures.Load()
-	if failures == 0 {
-		return false
+func (cb *circuitBreaker) recordSuccess() {
+	if cb.failures.Load() > 0 {
+		cb.refused.Store(false)
+		cb.failures.Store(0)
+		cb.openedAt.Store(0)
+		slog.Info("redis circuit breaker closed")
 	}
-	if closed = failures >= cb.threshold; closed {
-		if cb.replica.Load() {
-			return false // a replica answers reads: mayTry decides
-		}
-		cb.closedAt.Store(time.Now().UnixNano())
-	}
-	cb.replica.Store(false)
-	cb.failures.Store(0)
-	cb.openedAt.Store(0)
-	slog.Info("redis circuit breaker closed")
-	return closed
 }
+
+// closeAnswered closes the breaker because the server has answered a question.
+func (cb *circuitBreaker) closeAnswered() {
+	cb.answeredAt.Store(time.Now().UnixNano())
+	cb.recordSuccess()
+}
+
+// tripped reports whether the breaker is open, in its cooldown or not.
+func (cb *circuitBreaker) tripped() bool { return cb.failures.Load() >= cb.threshold }
 
 func (cb *circuitBreaker) openNow() {
-	cb.nextCooldown()
 	cb.failures.Store(cb.threshold)
 	cb.openedAt.Store(time.Now().UnixNano())
 }
@@ -703,9 +490,12 @@ func (cb *circuitBreaker) openNow() {
 func (cb *circuitBreaker) recordFailure() {
 	n := cb.failures.Add(1)
 	if n == cb.threshold {
-		cb.nextCooldown()
 		cb.openedAt.Store(time.Now().UnixNano())
-		slog.Warn("redis circuit breaker opened", "consecutive_failures", n, "cooldown", time.Duration(cb.cooldown.Load()))
+		slog.Warn("redis circuit breaker opened", "consecutive_failures", n, "cooldown", cb.cooldown)
+		cb.openings.Add(1)
+		if cb.opened != nil {
+			cb.opened()
+		}
 	}
 }
 

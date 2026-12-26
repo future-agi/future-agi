@@ -1244,7 +1244,7 @@ guardrails:
 # noeviction with AOF enabled. Default is false (warn only).
 # redis:
 #   enabled: true
-#   address: "localhost:6379"        # of the primary: at a read-only replica, calls with an API key are refused
+#   address: "localhost:6379"
 #   password: "${REDIS_PASSWORD}"
 #   db: 0
 #   pool_size: 64                    # connections for each replica; unset: 16 for each CPU, at least 64 (env: AGENTCC_REDIS_POOL_SIZE)

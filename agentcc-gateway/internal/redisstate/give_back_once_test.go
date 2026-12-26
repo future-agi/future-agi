@@ -3,8 +3,8 @@ package redisstate
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"strconv"
@@ -21,8 +21,6 @@ import (
 // lose an answer, or leave the open connections at a server that is no longer the
 // one that takes writes.
 type faultyRedis struct {
-	link           atomic.Pointer[string] // of the replica to its primary, "connect" when it is nil
-	noRole, noInfo atomic.Bool            // the user may not ask for them
 	*Client
 	prefix  string
 	word    atomic.Pointer[string]
@@ -31,7 +29,6 @@ type faultyRedis struct {
 	demoted atomic.Int64 // the connections up to this one lead to a read-only replica
 	mixed   atomic.Bool  // every second connection leads to one
 	atOnce  atomic.Int32 // the replica answers when it has got so many commands
-	stale   atomic.Int32 // reads that the replica answered
 	lost    atomic.Int32 // answers that were lost
 	refused atomic.Int32 // commands that the replica refused
 }
@@ -70,6 +67,7 @@ func newFaultyRedis(t *testing.T) *faultyRedis {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Close() })
+	f.Client.lone.learned.Store(math.MaxInt64) // it asks nothing over a connection of its own
 	return f
 }
 
@@ -91,15 +89,6 @@ func (f *faultyRedis) relay(client net.Conn, number int64) {
 			}
 			sent := string(buf[:n])
 			replica := number <= f.demoted.Load() || f.mixed.Load() && number%2 == 0
-			if answer := f.role(commandName(buf[:n]), replica); answer != "" {
-				if _, err := io.WriteString(client, answer); err != nil {
-					return
-				}
-				continue
-			}
-			if replica && commandName(buf[:n]) == "get" {
-				f.stale.Add(1)
-			}
 			if replica && (strings.Contains(sent, "eval") || commandName(buf[:n]) == "set") {
 				f.refused.Add(1)
 				for start := time.Now(); f.refused.Load() < f.atOnce.Load() && time.Since(start) < time.Second; {
@@ -137,28 +126,6 @@ func (f *faultyRedis) relay(client net.Conn, number int64) {
 			return
 		}
 	}
-}
-
-// role is what a replica says about itself. "" leaves the answer to the real Redis.
-func (f *faultyRedis) role(command string, replica bool) string {
-	if command == "role" && f.noRole.Load() || command == "info" && f.noInfo.Load() {
-		return "-NOPERM User default has no permissions to run the '" + command + "' command\r\n"
-	}
-	link, status := "connect", "down"
-	if p := f.link.Load(); p != nil {
-		link = *p
-	}
-	if link == "connected" {
-		status = "up"
-	}
-	switch {
-	case replica && command == "role":
-		return fmt.Sprintf("*5\r\n$5\r\nslave\r\n$6\r\nmaster\r\n:6379\r\n$%d\r\n%s\r\n:0\r\n", len(link), link)
-	case replica && command == "info":
-		text := "# Replication\r\nrole:slave\r\nmaster_host:master\r\nmaster_link_status:" + status + "\r\n"
-		return fmt.Sprintf("$%d\r\n%s\r\n", len(text), text)
-	}
-	return ""
 }
 
 // openConnections leaves n idle connections in the client's pool.

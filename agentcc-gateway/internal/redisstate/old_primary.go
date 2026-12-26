@@ -36,16 +36,15 @@ const oldPrimaryRest = 5 * time.Second
 // connOrder numbers the connections of one client in the order they were made.
 type connOrder struct {
 	made atomic.Int64
-	old  atomic.Int64 // the connections up to this one lead to an old primary
+	old  atomic.Int64 // the connections up to this one are not used again
 
 	mu      sync.Mutex
 	open    map[*orderedConn]struct{}
-	primary atomic.Int64 // the connection on which a write was accepted last, or a server said that it is a primary
-	refused time.Time    // the first refusal
-	last    int64        // the newest connection then
+	refused time.Time // the first refusal
+	last    int64     // the newest connection then
 }
 
-// readOnly takes note that connection refused was told that it leads to a replica.
+// readOnly takes note that connection refused leads to a replica.
 func (o *connOrder) readOnly(refused *orderedConn) {
 	number := refused.number
 	o.mu.Lock()
@@ -65,20 +64,15 @@ func (o *connOrder) readOnly(refused *orderedConn) {
 	}
 }
 
-var errOldPrimary = errors.New("the connection leads to an old primary")
+var errOldConn = errors.New("the connection is from before an outage or a handover")
 
 var readOnlyReply = []byte("-READONLY ")
 
-// primaryFound is called when the probe of an open breaker has found a primary. The
-// connections that were made before the one it went over can lead to an old primary, which
-// is a replica now, and a read would not notice.
-func (o *connOrder) primaryFound() {
-	if o == nil {
-		return
-	}
+// dropIdle makes the pool leave the connections that it has now.
+func (o *connOrder) dropIdle() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.old.Store(max(o.old.Load(), o.primary.Load()-1))
+	o.old.Store(o.made.Load())
 }
 
 func (o *connOrder) dialHook(next redis.DialHook) redis.DialHook {
@@ -101,14 +95,12 @@ func (o *connOrder) dialHook(next redis.DialHook) redis.DialHook {
 
 type orderedConn struct {
 	net.Conn
-	raw     syscall.Conn
-	order   *connOrder
-	number  int64
-	asked   atomic.Bool  // a command was written, and nothing of its answer read
-	writes  atomic.Bool  // that command is one that a replica refuses
-	role    atomic.Bool  // that command asks the server what it is
-	replica atomic.Bool  // the server said that it is one
-	wrote   atomic.Int64 // the newest connection when such a command was last accepted here
+	raw    syscall.Conn
+	order  *connOrder
+	number int64
+	asked  atomic.Bool  // a command was written, and nothing of its answer read
+	writes atomic.Bool  // that command is one that a replica refuses
+	wrote  atomic.Int64 // the newest connection when such a command was last accepted here
 }
 
 func (c *orderedConn) Close() error {
@@ -119,9 +111,7 @@ func (c *orderedConn) Close() error {
 }
 
 func (c *orderedConn) Write(b []byte) (int, error) {
-	name := commandName(b)
-	c.writes.Store(plainWrites[name])
-	c.role.Store(name == "role" || name == "info")
+	c.writes.Store(plainWrites[commandName(b)])
 	c.asked.Store(true)
 	return c.Conn.Write(b)
 }
@@ -157,18 +147,8 @@ func (c *orderedConn) Read(b []byte) (int, error) {
 		switch {
 		case bytes.HasPrefix(b[:n], readOnlyReply):
 			c.order.readOnly(c)
-		case b[0] == '-':
-		case c.writes.Load():
+		case c.writes.Load() && b[0] != '-':
 			c.wrote.Store(c.order.made.Load())
-			c.order.primary.Store(c.number)
-		case c.role.Load():
-			// The answer to ROLE begins with the role as a command does with its name.
-			if commandName(b[:n]) == "master" || bytes.Contains(b[:n], []byte("role:master")) {
-				c.order.primary.Store(c.number)
-			} else {
-				c.replica.Store(true)
-				c.order.readOnly(c)
-			}
 		}
 	}
 	return n, err
@@ -177,8 +157,8 @@ func (c *orderedConn) Read(b []byte) (int, error) {
 // SyscallConn is what go-redis asks for when it takes an idle connection from its
 // pool, to see whether it is alive. It drops the connection on an error.
 func (c *orderedConn) SyscallConn() (syscall.RawConn, error) {
-	if c.replica.Load() || c.number <= c.order.old.Load() {
-		return nil, errOldPrimary
+	if c.number <= c.order.old.Load() {
+		return nil, errOldConn
 	}
 	return c.raw.SyscallConn()
 }

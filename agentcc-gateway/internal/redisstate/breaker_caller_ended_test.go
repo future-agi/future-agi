@@ -21,7 +21,7 @@ type slowRedis struct {
 	addr   string
 	delay  atomic.Int64
 	silent atomic.Bool
-	asked  atomic.Int32 // how often it was asked for its role
+	pings  atomic.Int32
 }
 
 func newSlowRedis(t *testing.T) *slowRedis {
@@ -47,7 +47,7 @@ func newSlowRedis(t *testing.T) *slowRedis {
 				continue
 			}
 			go s.copy(server, client, func(b []byte) bool {
-				s.asked.Add(int32(bytes.Count(bytes.ToLower(b), []byte("\r\nrole\r\n"))))
+				s.pings.Add(int32(bytes.Count(bytes.ToLower(b), []byte("\r\nping\r\n"))))
 				return true
 			})
 			go s.copy(client, server, func([]byte) bool {
@@ -138,12 +138,12 @@ func untilError(c *Client, ctx context.Context, op func(context.Context, redis.U
 	})
 }
 
-// askingEnds waits for the breaker's own question.
+// askingEnds waits for the breaker's own PING.
 func askingEnds(t *testing.T, c *Client) {
 	t.Helper()
 	for end := time.Now().Add(5 * time.Second); c.asking.Load(); time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatal("the breaker's question does not end")
+			t.Fatal("the breaker's PING does not end")
 		}
 	}
 }
@@ -364,7 +364,7 @@ func TestMarkedErrorReadsLikeTheOriginal(t *testing.T) {
 	})
 }
 
-// A probe that its caller ends is finished by the breaker's own question: Redis
+// A probe that its caller ends is finished by the breaker's own PING: Redis
 // answers and the breaker closes.
 func TestProbeEndedByItsCallerStillClosesTheBreaker(t *testing.T) {
 	eachClient(t, Config{Timeout: 5 * time.Second}, func(t *testing.T, s *slowRedis, c *Client) {
@@ -372,7 +372,7 @@ func TestProbeEndedByItsCallerStillClosesTheBreaker(t *testing.T) {
 		for name, ctx := range map[string]context.Context{"limit passed": endedCaller(), "client gone": goneCaller()} {
 			t.Run(name, func(t *testing.T) {
 				openForProbe(c)
-				before := s.asked.Load()
+				before := s.pings.Load()
 				if err := c.Do(func(rdb redis.UniversalClient) error { return get(ctx, rdb) }); err == nil {
 					t.Fatal("the caller got an answer")
 				}
@@ -380,20 +380,20 @@ func TestProbeEndedByItsCallerStillClosesTheBreaker(t *testing.T) {
 				if c.breaker.failures.Load() != 0 || !c.Available() {
 					t.Fatal("the breaker is still open")
 				}
-				if got := s.asked.Load() - before; got != 1 {
-					t.Fatalf("%d questions, want 1", got)
+				if got := s.pings.Load() - before; got != 1 {
+					t.Fatalf("%d PINGs, want 1", got)
 				}
 			})
 		}
 	})
 }
 
-// A probe asks once, and a closed breaker never does.
-func TestEachProbeAsksOnce(t *testing.T) {
+// A probe that no caller ends decides alone, and a closed breaker never asks.
+func TestOnlyAProbeEndedByItsCallerSendsAPing(t *testing.T) {
 	eachClient(t, Config{Timeout: 5 * time.Second}, func(t *testing.T, s *slowRedis, c *Client) {
 		sent := &commandCounter{}
 		c.rdb.AddHook(sent)
-		before := s.asked.Load()
+		before := s.pings.Load()
 		openForProbe(c)
 		if err := c.Do(func(rdb redis.UniversalClient) error { return get(bg, rdb) }); err != nil {
 			t.Fatal(err)
@@ -403,15 +403,15 @@ func TestEachProbeAsksOnce(t *testing.T) {
 		}
 		_ = c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) })
 		askingEnds(t, c)
-		if got, asked := sent.n.Load(), s.asked.Load()-before; got != 3 || asked != 1 {
-			t.Fatalf("%d commands and %d questions, want 3 and 1", got, asked)
+		if got, pings := sent.n.Load(), s.pings.Load()-before; got != 2 || pings != 0 {
+			t.Fatalf("%d commands and %d PINGs, want 2 and 0", got, pings)
 		}
 	})
 }
 
-// Without an answer the breaker stays open for a cooldown that begins when the question
-// ends: when Redis is silent, and when no connection is free.
-func TestNoAnswerLeavesTheBreakerOpen(t *testing.T) {
+// Without an answer to the PING the breaker stays open for the cooldown that
+// began with the probe: when Redis is silent, and when no connection is free.
+func TestPingWithoutAnAnswerLeavesTheBreakerOpen(t *testing.T) {
 	stops := map[string]func(*testing.T, *slowRedis, *Client){
 		"silent Redis":       func(_ *testing.T, s *slowRedis, _ *Client) { s.silent.Store(true) },
 		"no free connection": func(t *testing.T, _ *slowRedis, c *Client) { keepConnection(t, c) },
@@ -421,75 +421,57 @@ func TestNoAnswerLeavesTheBreakerOpen(t *testing.T) {
 			eachClient(t, Config{Timeout: 200 * time.Millisecond, PoolSize: 1}, func(t *testing.T, s *slowRedis, c *Client) {
 				stop(t, s, c)
 				openForProbe(c)
-				asked := time.Now()
 				_ = c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) })
+				probe := c.breaker.openedAt.Load()
 				askingEnds(t, c)
 				if got := c.breaker.failures.Load(); got != c.breaker.threshold+1 {
 					t.Errorf("%d failures, want one more than %d", got, c.breaker.threshold)
 				}
-				if began := time.Unix(0, c.breaker.openedAt.Load()); !c.breaker.open() || began.Sub(asked) < 150*time.Millisecond {
-					t.Errorf("open %t, and the cooldown began %v after the question", c.breaker.open(), began.Sub(asked))
+				if !c.breaker.open() || c.breaker.openedAt.Load() != probe {
+					t.Error("the breaker did not keep the probe's cooldown")
 				}
 			})
 		})
 	}
 }
 
-// A call does not wait long for the answer to its question. When the answer comes, it
-// closes the breaker without the call.
-func TestASlowAnswerClosesTheBreakerWithoutItsCall(t *testing.T) {
+// An answer to a PING says nothing about an outage that began after its probe.
+func TestLatePingDoesNotCloseANewerOpening(t *testing.T) {
 	eachClient(t, Config{Timeout: 5 * time.Second}, func(t *testing.T, s *slowRedis, c *Client) {
-		s.delay.Store(int64(2 * questionWait))
-		openForProbe(c)
-		start := time.Now()
-		err := c.Do(func(redis.UniversalClient) error { t.Error("the call went to Redis"); return nil })
-		if took := time.Since(start); !errors.Is(err, ErrCircuitOpen) || took >= 2*questionWait {
-			t.Fatalf("%v after %v, want the breaker's refusal after %v", err, took, questionWait)
-		}
-		askingEnds(t, c)
-		if c.breaker.tripped() {
-			t.Fatal("the answer left the breaker open")
-		}
-	})
-}
-
-// An answer says nothing about an outage that began after its question.
-func TestALateAnswerDoesNotCloseANewerOpening(t *testing.T) {
-	eachClient(t, Config{Timeout: 5 * time.Second}, func(t *testing.T, s *slowRedis, c *Client) {
-		s.delay.Store(int64(2 * questionWait))
-		newerOpeningDuringAQuestion(t, c)
+		s.delay.Store(int64(200 * time.Millisecond))
+		newerOpeningDuringPing(t, c)
 		if !c.breaker.open() {
-			t.Fatal("the answer for the older opening closed the breaker")
+			t.Fatal("the PING of the older opening closed the breaker")
 		}
 	})
 }
 
-func TestALateSilenceDoesNotCount(t *testing.T) {
+func TestLatePingWithoutAnAnswerDoesNotCount(t *testing.T) {
 	eachClient(t, Config{Timeout: 500 * time.Millisecond}, func(t *testing.T, s *slowRedis, c *Client) {
 		s.silent.Store(true)
-		newerOpeningDuringAQuestion(t, c)
+		newerOpeningDuringPing(t, c)
 		if n := c.breaker.failures.Load(); n != c.breaker.threshold {
-			t.Fatalf("failures = %d after the question of the older opening, want %d", n, c.breaker.threshold)
+			t.Fatalf("failures = %d after the PING of the older opening, want %d", n, c.breaker.threshold)
 		}
 	})
 }
 
-// newerOpeningDuringAQuestion closes and opens the breaker while its question is under
-// way, and waits for that to end.
-func newerOpeningDuringAQuestion(t *testing.T, c *Client) {
+// newerOpeningDuringPing closes and opens the breaker while its PING is under
+// way, and waits for the PING to end.
+func newerOpeningDuringPing(t *testing.T, c *Client) {
 	t.Helper()
 	openForProbe(c)
 	_ = c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) })
 	if !c.asking.Load() {
-		t.Fatal("no question under way")
+		t.Fatal("no PING under way")
 	}
 	c.breaker.recordSuccess()
 	c.breaker.openNow()
 	askingEnds(t, c)
 }
 
-// One breaker has one question under way, however short its cooldown is.
-func TestOneBreakerAsksOneQuestionAtATime(t *testing.T) {
+// One breaker has one PING under way, however short its cooldown is.
+func TestOneBreakerSendsOnePingAtATime(t *testing.T) {
 	eachClient(t, Config{Timeout: time.Second}, func(t *testing.T, s *slowRedis, c *Client) {
 		s.silent.Store(true)
 		sent := &commandCounter{}
@@ -500,15 +482,15 @@ func TestOneBreakerAsksOneQuestionAtATime(t *testing.T) {
 			_ = c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) })
 		}
 		askingEnds(t, c)
-		if got := sent.n.Load(); got != 1 {
-			t.Fatalf("%d commands of %d probes while the first question ran, want 1", got, probes)
+		if got := sent.n.Load() - probes; got != 1 {
+			t.Fatalf("%d PINGs for probes that ended while the first PING ran, want 1", got)
 		}
 	})
 }
 
-// Clients on one pool each ask a question of their own, also when their probes end
+// Clients on one pool each send a PING of their own, also when their probes end
 // at the same time, and only the owner's Close ends the pool.
-func TestEachBreakerOnAPoolAsksItsOwnQuestion(t *testing.T) {
+func TestEachBreakerOnAPoolSendsItsOwnPing(t *testing.T) {
 	eachClient(t, Config{Timeout: 5 * time.Second}, func(t *testing.T, s *slowRedis, c *Client) {
 		s.delay.Store(int64(200 * time.Millisecond))
 		child := c.WithOwnBreaker()
@@ -555,34 +537,36 @@ func TestProbeEndedByItsCallerClosesABreakerThatStartedOpen(t *testing.T) {
 	}
 }
 
-// A read-only replica answers questions and reads. Neither closes the breaker that its refusals
-// opened, also when the caller of the probe has ended.
-func TestReadOnlyReplicaKeepsTheBreakerOpen(t *testing.T) {
+// A read-only replica answers PING, so the breaker closes, and the next writes
+// open it again.
+func TestReadOnlyReplicaOpensTheBreakerAgain(t *testing.T) {
 	srv := newRefusingRedis(t, "READONLY You can't write against a read only replica.")
 	c, err := NewClient(Config{Address: srv.addr(), Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	for i := 0; i < int(c.breaker.threshold); i++ {
-		_ = c.Do(func(rdb redis.UniversalClient) error { return rdb.Set(bg, "k", "v", 0).Err() })
+	writes := func() {
+		for i := 0; i < int(c.breaker.threshold); i++ {
+			_ = c.Do(func(rdb redis.UniversalClient) error { return rdb.Set(bg, "k", "v", 0).Err() })
+		}
+		if !c.breaker.open() {
+			t.Fatal("refused writes left the breaker closed")
+		}
 	}
-	if !c.breaker.open() {
-		t.Fatal("refused writes left the breaker closed")
-	}
+	writes()
 	endCooldown(c)
-	if err := c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) }); !errors.Is(err, ErrCircuitOpen) {
-		t.Fatalf("a call after the cooldown: %v, want ErrCircuitOpen", err)
-	}
+	_ = c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) })
 	askingEnds(t, c)
-	if !c.breaker.open() {
-		t.Fatal("the breaker is closed, although Redis refuses writes")
+	if c.breaker.open() {
+		t.Fatal("the answered PING left the breaker open")
 	}
+	writes()
 }
 
-// Close returns in time when Redis is silent, and no question outlives it: neither
+// Close returns in time when Redis is silent, and no PING outlives it: neither
 // the client's own, nor one of a client on the same pool.
-func TestCloseWaitsForTheAnswer(t *testing.T) {
+func TestCloseWaitsForThePing(t *testing.T) {
 	const timeout = 500 * time.Millisecond
 	eachClient(t, Config{Timeout: timeout}, func(t *testing.T, s *slowRedis, c *Client) {
 		s.silent.Store(true)
@@ -594,7 +578,7 @@ func TestCloseWaitsForTheAnswer(t *testing.T) {
 			openForProbe(c)
 			_ = c.Do(func(rdb redis.UniversalClient) error { return get(endedCaller(), rdb) })
 			if !c.asking.Load() {
-				t.Fatal("no question under way")
+				t.Fatal("no PING under way")
 			}
 			start := time.Now()
 			_ = closes.Close()
@@ -602,7 +586,7 @@ func TestCloseWaitsForTheAnswer(t *testing.T) {
 				t.Fatalf("Close took %v", took)
 			}
 			if c.asking.Load() {
-				t.Fatal("the question outlives Close")
+				t.Fatal("the PING outlives Close")
 			}
 		}
 	})

@@ -3561,8 +3561,8 @@ Proof: `TestLogFlusher_NetworkGoesOnWhileAFlushEncodes`,
 
 ### Credits, budgets and rate limits use Redis again by themselves after an outage
 
-When Redis fails, the gateway stops calling it. After a while, the next call
-tries Redis again. A check that only asked whether Redis
+When Redis fails, the gateway stops calling it. About 15 seconds after the
+failure, the next call tries Redis again. A check that only asked whether Redis
 is back, such as a metrics scrape, could use up that try. A gateway with few
 calls could then stay without Redis although it was back: calls with an API key
 got 503. Without key authentication this also happened with steady traffic: rate
@@ -3582,34 +3582,27 @@ refused until Redis is restored or a gateway is restarted. A gateway that starte
 without Redis now sets the start balances itself: see "A prepaid key keeps a
 right balance when Redis loses its data".
 
-### After a short failure of Redis, calls are served again within about a second
+### A single Redis is used again about a second after a short failure
 
-When three calls to Redis in a row fail, the gateway stops calling it, and calls
-with an API key get 503. It rested for 15 seconds every time. So a Redis that
-handed over to its replica in one second cost 15 seconds of refused calls. Now the
-gateway tries Redis again after 1 second. Only when Redis still does not answer, it
-rests longer: 2, 4 and then 8 seconds. After 8 seconds without a new failure
-it begins with 1 second again. One call tries at a time. After a longer outage, or when
-the address of Redis changes some seconds after a handover, it can take up to the
-present rest until calls are served again, as before.
+When three calls to Redis in a row fail, the gateway stops calling it for 15 seconds, and
+calls with an API key get 503. A Redis that runs alone, without a replica, is asked once a
+second in that time whether it is there again. When the same server answers, calls go on.
+The question is `INFO`; it is also asked every ten seconds while calls are served.
 
-After a handover the gateway also no longer uses idle connections that still lead to
-the old primary, which is a read-only replica then. Without key authentication each of
-them could keep it away from Redis for another rest, and rate limits and budgets
-counted on each gateway alone. Before it goes on, the gateway asks the server for its
-`ROLE`, or for `INFO replication` when its user may not ask that. It does not go on with a
-replica that has lost the link to its primary. Once a replica has refused writes, a write
-must be accepted too: the gateway sets the key `breaker:write-check` under its prefix,
-which is gone after a minute. The log names the address when it is a read-only replica.
+The 15 seconds stay for every other Redis: one with a replica, or that had one in the last
+hour, one that was restarted, one in a cluster, and one whose user may not ask for `INFO`.
+They also stay for a Redis that needs more than a quarter of a second for its answer, and
+for one that fails again within a minute.
 
-Proof: `TestCooldownGrowsOnlyWhileRedisIsAway`, `TestOneProbeRunsAtATime`,
-`TestShortOutageEndsSoon`, `TestConnectionsToTheOldPrimaryAreNotUsedAgain`,
-`TestOnlyAWriteClosesABreakerThatAReplicaOpened`,
-`TestAnAddressWithAReplicaBehindItSettles`.
+After a handover the gateway no longer uses idle connections that lead to the old primary,
+which is a read-only replica then. Each of them could fail one more call. When the address
+of Redis leads to a read-only replica, the log names it.
 
-**Who notices:** everybody who calls a gateway whose Redis restarts or hands over.
-**What to do:** nothing. Set `redis.address` to the primary. At a read-only replica, calls
-with an API key are refused after three failed writes, as before.
+Proof: `TestALoneRedisIsBackWithinASecond`, `TestOnlyALoneRedisIsAsked`,
+`TestConnectionsToTheOldPrimaryAreNotUsedAgain`, `TestAnAddressWithAReplicaBehindItSettles`.
+
+**Who notices:** everybody who calls a gateway with a single Redis that is away for a
+moment. **What to do:** nothing.
 
 ### A caller's own time limit no longer counts as a Redis failure
 
