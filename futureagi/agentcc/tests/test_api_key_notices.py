@@ -301,4 +301,5 @@ def test_sweep_exhausting_version_resends_does_not_fail_or_abort(
     assert summary["sent"] == expected
     assert summary["acked"] == expected
     assert summary["failed"] == 0
-    assert summary["ended_early"] is False
+    assert summary["failed_keys"] == []
+    assert cache.get(key_notices.NOTICE_SWEEP_FAILED_RUNS_KEY) is None
