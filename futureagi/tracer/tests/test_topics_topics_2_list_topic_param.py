@@ -344,10 +344,10 @@ def trace_chart(auth_client, observe_project):
         }
         body = {"project_id": str(observe_project.id), "filters": [], **body}
         if over == "agent graph":
-            path, read = "agent_graph", "fetch_agent_graph_ch"
+            path, read = "trace/agent_graph", "trace.fetch_agent_graph_ch"
             graph = {"nodes": [], "edges": [], "path_edges": [], **empty}
         else:
-            path, read = "get_graph_methods", "fetch_system_metric_graph_ch"
+            path, read = "trace/get_graph_methods", "trace.fetch_system_metric_graph_ch"
             graph = {"metric_name": "latency", "data": [], **empty}
             body = {
                 "interval": "day",
@@ -355,13 +355,17 @@ def trace_chart(auth_client, observe_project):
                 "req_data_config": {"id": "latency", "type": "SYSTEM_METRIC"},
                 **body,
             }
+            if over == "sessions":
+                path = "trace-session/get_session_graph_data"
+                read = "trace_session.fetch_session_graph_ch"
+                del body["observe_type"]
         with (
-            mock.patch(f"tracer.views.trace.{read}", return_value=graph) as read,
+            mock.patch(f"tracer.views.{read}", return_value=graph) as read,
             mock.patch(
                 "tracer.services.topics.gate.topics_enabled", return_value=topics_on
             ),
         ):
-            response = auth_client.post(f"/tracer/trace/{path}/", body, format="json")
+            response = auth_client.post(f"/tracer/{path}/", body, format="json")
         if not read.called:
             return response, None
         return response, [
@@ -424,6 +428,44 @@ def test_the_trace_charts_show_every_trace_where_their_list_does(
         response, topics = trace_chart(over, **asked)
         assert response.status_code == 200, response.data
         assert topics == [], asked
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("over", ["sessions", "trace", "voice", "agent graph"])
+def test_a_topic_with_more_than_a_chart_shows_is_refused_in_so_many_words(
+    observe_project, trace_chart, monkeypatch, over
+):
+    """At once, and for good: said to be on its way, or to be asked for again,
+    it was, and each time a job was started that could only fail."""
+    refunds, facts, now = _bulk_sorted(observe_project, 3)
+    monkeypatch.setattr(observe_filter, "CHART_MAX_IDS", 2)
+
+    refused, topics = trace_chart(over, topic=f"want:{refunds.id}")
+
+    assert refused.status_code == 400, refused.data
+    assert refused.data["code"] == "topic_too_large"
+    assert refused.data["message"] == (
+        "This topic has more than 2 sessions in this time range, more than a"
+        " chart can show. Choose a shorter one."
+    )
+    assert topics is None
+    # A time range, or a slice of the topic, that holds as many as fit does.
+    since = [facts[1].started_at.isoformat(), (now + timedelta(days=1)).isoformat()]
+    fits = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": since,
+        },
+    }
+    for asked in (
+        {"topic": f"want:{refunds.id}", "filters": [fits]},
+        {"topic": f"want:{refunds.id};outcome=resolved"},
+    ):
+        drawn, topics = trace_chart(over, **asked)
+        assert drawn.status_code == 200, drawn.data
+        assert topics == [asked["topic"]]
 
 
 @pytest.mark.django_db

@@ -253,6 +253,7 @@ from tracer.services.simulation_visibility import (
 )
 from tracer.services.topics.observe_filter import (
     TRACE_LIST_MAX_IDS,
+    TopicTooLarge,
     apply_topic_filter,
     attach_topic_meta,
     chart_topic_filters,
@@ -3889,7 +3890,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 return finish(self._gm.bad_request("Filter column is not valid"))
             if body.get("topic"):
                 with graph_action_postgres_budget(deadline):
-                    filters += chart_topic_filters(request, project_id, body["topic"])
+                    filters += chart_topic_filters(
+                        request, project_id, body["topic"], filters
+                    )
             observe_type = body.get("observe_type", "trace")
             evidence_filters = filters
             if observe_type == "voice":
@@ -4085,6 +4088,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Graph data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
+            )
+        except TopicTooLarge as exc:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST, exc.message, code=exc.code
             )
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Graph filter configuration is invalid")
@@ -9668,7 +9675,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 return self._gm.bad_request("Filter column is not valid")
             filters = [
                 *filters,
-                *chart_topic_filters(request, project_id, query.get("topic")),
+                *chart_topic_filters(request, project_id, query.get("topic"), filters),
             ]
             refresh = bool(query.get("refresh", False))
             tenant_scope = {}
@@ -9685,6 +9692,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             return self._gm.success_response(result)
 
+        except TopicTooLarge as exc:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST, exc.message, code=exc.code
+            )
         except (UnsupportedFilterShapeError, FilterPrincipalContextError):
             return self._gm.bad_request("Agent graph filter configuration is invalid")
         except Exception as exc:

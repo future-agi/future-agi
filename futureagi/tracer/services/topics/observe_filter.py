@@ -265,17 +265,41 @@ def _ids_filter(unit: str, ids: list[str]) -> dict:
 
 # ── The chart over a list ───────────────────────────────────────────────────
 class TopicTooLarge(Exception):
-    """A topic with more units in the window than a chart reads."""
+    """A topic with more units in the window than a chart reads. Its words are
+    the page's: asked again, the chart would only be refused again."""
+
+    code = "topic_too_large"
+
+    def __init__(self, units: str = SESSIONS):
+        self.message = (
+            f"This topic has more than {CHART_MAX_IDS:,} {units} in this time"
+            " range, more than a chart can show. Choose a shorter one."
+        )
+        super().__init__(self.message)
 
 
-def chart_topic_filters(request, project_id: str, param: str | None) -> list[dict]:
+def _of_topic(project_id: str, topic: Topic, param: str, window):
+    """The assignments of the topic a chart's parameter names, slice and all."""
+    from tracer.services.topics import store
+
+    narrowing = parse_topic_slice(param)
+    return _in_topic(project_id, store.resolve_topic(topic), narrowing, window)
+
+
+def chart_topic_filters(
+    request, project_id: str, param: str | None, filters
+) -> list[dict]:
     """The chart's filter for the topic its list is narrowed to; none where
     the list shows every row (Topics off for the caller, an unknown topic).
 
     A chart's filters are part of its snapshot's key and cross to the worker
     that computes it, both of which bound them (64 values), so the filter
     holds the topic and not its units: ``with_topic_units`` reads those where
-    the chart is computed."""
+    the chart is computed. Raises TopicTooLarge here, before anything is read
+    or handed to the worker, for a topic with more of them than that takes in
+    the window of the chart's other ``filters``."""
+    from tracer.services.topics import store
+
     text = str(param or "").strip()
     if not text:
         return []
@@ -285,8 +309,14 @@ def chart_topic_filters(request, project_id: str, param: str | None) -> list[dic
     if not topics_enabled(request):
         return []
     project = scoped_project(request, project_id)
-    if project is None or _topic_named(str(project.pk), text) is None:
+    topic = None if project is None else _topic_named(str(project.pk), text)
+    if project is None or topic is None:
         return []
+    pid = str(project.pk)
+    in_topic = _of_topic(pid, topic, text, window_from_filters(filters))
+    if in_topic.order_by()[CHART_MAX_IDS : CHART_MAX_IDS + 1].exists():
+        unit = getattr(store.config_for(pid), "unit", None) or SESSIONS
+        raise TopicTooLarge(_unit_label(pid, unit)["many"])
     return [
         {
             "column_id": TOPIC_FILTER_COL,
@@ -327,12 +357,7 @@ def with_topic_units(project_id: str, filters: list[dict]) -> list[dict]:
         topic = _topic_named(project_id, param)
         ids: list[str] = []
         if topic is not None:
-            in_topic = _in_topic(
-                project_id,
-                store.resolve_topic(topic),
-                parse_topic_slice(param),
-                window,
-            )
+            in_topic = _of_topic(project_id, topic, param, window)
             ids, more = _newest_ids(in_topic, CHART_MAX_IDS)
             if more:
                 raise TopicTooLarge

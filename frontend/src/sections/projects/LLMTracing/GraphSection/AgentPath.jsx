@@ -200,6 +200,7 @@ const AgentPathInner = ({
   data,
   isLoading,
   isError,
+  refusal,
   onNodeClick,
   isFullscreen = false,
   onToggleFullscreen,
@@ -301,7 +302,8 @@ const AgentPathInner = ({
         }}
       >
         <Typography color="text.secondary" variant="body2">
-          We couldn&apos;t load the agent path. Please retry in a moment.
+          {refusal ||
+            "We couldn't load the agent path. Please retry in a moment."}
         </Typography>
       </Box>
     );
@@ -461,6 +463,7 @@ AgentPathInner.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  refusal: PropTypes.string,
   onNodeClick: PropTypes.func,
   isFullscreen: PropTypes.bool,
   onToggleFullscreen: PropTypes.func,
@@ -484,6 +487,7 @@ AgentPath.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  refusal: PropTypes.string,
   onNodeClick: PropTypes.func,
 };
 

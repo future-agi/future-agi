@@ -24,6 +24,13 @@ describe("AgentPath failure state", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("gives the server's reason where asking again would not help", () => {
+    render(<AgentPath isLoading={false} isError refusal="Too many calls." />);
+
+    expect(screen.getByText("Too many calls.")).toBeInTheDocument();
+    expect(screen.queryByText(/Please retry/)).not.toBeInTheDocument();
+  });
+
   it("shows the exact empty state after a completed query", () => {
     render(
       <AgentPath
