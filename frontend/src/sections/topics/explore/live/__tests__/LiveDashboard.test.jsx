@@ -1253,11 +1253,11 @@ describe("the toolbar's menus", () => {
     expect(
       await screen.findByRole("button", { name: "Sort: by change" }),
     ).toBeDisabled();
-    await waitFor(() => expect(asked()).toContain(1));
+    await waitFor(() => expect(asked()).toContain(true));
     cleanup();
     state.get.mockClear();
     setup({ entry: "/?view=table" });
-    await waitFor(() => expect(asked()).toContain(1));
+    await waitFor(() => expect(asked()).toContain(true));
   });
 
   it("reads cost ahead once Measure is opened, so a switch is quick", async () => {
