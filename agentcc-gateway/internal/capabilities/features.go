@@ -36,8 +36,8 @@ var (
 //   - gemini: tools, the answer's schema, inline image and audio data, and
 //     thinkingConfig from reasoning_effort; no explicit cache control.
 //   - bedrock: tools, an output_config JSON schema and images, on both the
-//     invoke and the Converse paths; input_audio is dropped; no reasoning
-//     or cache points.
+//     invoke and the Converse paths, and cache marks for Claude and Nova;
+//     input_audio is dropped; no reasoning.
 //   - cohere: tools and the schemas that Cohere takes (the others degrade to
 //     json_object); images and audio are not translated.
 var chatFeatures = map[string]Features{
@@ -45,7 +45,7 @@ var chatFeatures = map[string]Features{
 	"azure":     allFeatures,
 	"anthropic": {Stream: true, Tools: true, JSONSchema: true, Vision: true, PromptCaching: true},
 	"gemini":    {Stream: true, Tools: true, JSONSchema: true, Vision: true, AudioInput: true, Reasoning: true},
-	"bedrock":   {Stream: true, Tools: true, JSONSchema: true, Vision: true},
+	"bedrock":   {Stream: true, Tools: true, JSONSchema: true, Vision: true, PromptCaching: true},
 	"cohere":    {Stream: true, Tools: true, JSONSchema: true},
 }
 
@@ -55,10 +55,10 @@ var (
 	responsesFeatures = Features{Stream: true, Tools: true, JSONSchema: true, Vision: true, Reasoning: true, PromptCaching: true}
 	messagesNative    = Features{Stream: true, Tools: true, JSONSchema: true, Vision: true, Reasoning: true, PromptCaching: true}
 	genAINative       = allFeatures
-	// The inbound translators keep tools, images and the answer's schema;
-	// Anthropic's thinking and output_config.effort and Gemini's cachedContent
-	// and thinkingConfig are dropped.
-	messagesTranslated = Features{Stream: true, Tools: true, JSONSchema: true, Vision: true}
+	// The inbound translators keep tools, images and the answer's schema, and that
+	// of Messages the cache marks. Anthropic's thinking and output_config.effort
+	// and Gemini's cachedContent and thinkingConfig are dropped.
+	messagesTranslated = Features{Stream: true, Tools: true, JSONSchema: true, Vision: true, PromptCaching: true}
 	genAITranslated    = Features{Stream: true, Tools: true, JSONSchema: true, Vision: true}
 )
 

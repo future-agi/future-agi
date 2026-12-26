@@ -28,14 +28,15 @@ func TestMarksGoIntoTheContent(t *testing.T) {
 	}
 }
 
-// A copy of a request keeps the marks, which the JSON of a chat request does not have.
-func TestCloneKeepsCacheMarks(t *testing.T) {
+// A copy of a request can keep the marks, which the JSON of a chat request does not have.
+func TestACloneTakesTheCacheMarks(t *testing.T) {
 	req := &ChatCompletionRequest{Model: "m", Tools: []Tool{{Type: "function", CacheMark: &CacheMark{TTL: "1h"}}},
 		Messages: []Message{{Role: "user", Content: json.RawMessage(`"a"`), CacheMarks: []CacheMark{{End: true}}}, {Role: "tool", ToolCallID: "t", Content: json.RawMessage(`"b"`), CacheMarks: []CacheMark{{End: true}}}}}
 	clone, err := req.Clone()
 	if err != nil {
 		t.Fatal(err)
 	}
+	clone.TakeCacheMarks(req)
 	if !clone.AsksHourWrite() || clone.Messages[0].CacheMarks == nil || clone.Messages[1].BlockMark(0) == nil {
 		t.Errorf("the marks are gone: %+v", clone)
 	}

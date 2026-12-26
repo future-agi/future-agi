@@ -3,7 +3,6 @@ package models
 import (
 	"encoding/json"
 	"reflect"
-	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -30,7 +29,7 @@ func (r *ChatCompletionRequest) Clone() (*ChatCompletionRequest, error) {
 		return nil, err
 	}
 	if !separate || r.Messages == nil {
-		return out.withMarksOf(r), nil
+		return &out, nil
 	}
 	out.Messages = make([]Message, 0, len(r.Messages))
 	entries := 0
@@ -59,19 +58,7 @@ func (r *ChatCompletionRequest) Clone() (*ChatCompletionRequest, error) {
 		out.Messages, i = messages, end
 		out.HasUnknownMessageFields = out.HasUnknownMessageFields || hasUnknown
 	}
-	return out.withMarksOf(r), nil
-}
-
-// withMarksOf gives the copy the cache marks of the original, which have no field in
-// the JSON of a chat request.
-func (r *ChatCompletionRequest) withMarksOf(original *ChatCompletionRequest) *ChatCompletionRequest {
-	for i := range min(len(r.Messages), len(original.Messages)) {
-		r.Messages[i].CacheMarks = slices.Clone(original.Messages[i].CacheMarks)
-	}
-	for i := range min(len(r.Tools), len(original.Tools)) {
-		r.Tools[i].CacheMark = original.Tools[i].CacheMark // never written to
-	}
-	return r
+	return &out, nil
 }
 
 // extraMessages says whether an extra field takes the place of the messages
@@ -92,7 +79,7 @@ func (m Message) onlyContent() bool {
 		checkJSONDepth(m.Content, maxJSONNestingDepth-3) != nil { // it is in a message, in the list, in the request
 		return false
 	}
-	m.Role, m.Name, m.Content, m.CacheMarks = "", "", nil, nil
+	m.Role, m.Name, m.Content = "", "", nil
 	return reflect.ValueOf(&m).Elem().IsZero()
 }
 

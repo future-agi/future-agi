@@ -34,6 +34,7 @@ type bedrockStreamState struct {
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
 	cacheWriteTokens int
+	cacheSplit       json.RawMessage // message_start's split of the cache writes by lifetime
 	// secrets are the provider's own keys, removed exactly from a stream
 	// error's text.
 	secrets []string
@@ -256,6 +257,7 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 			s.inputTokens = msgStart.Usage.InputTokens
 			s.cacheReadTokens = msgStart.Usage.CacheReadInputTokens
 			s.cacheWriteTokens = msgStart.Usage.CacheCreationInputTokens
+			s.cacheSplit = msgStart.Usage.CacheCreation
 			inputOnly := *msgStart.Usage
 			inputOnly.OutputTokens = nil // message_start is not the final output count.
 			startUsage = inputOnly.toUsage()
@@ -388,7 +390,11 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 				InputTokens:              models.MaxTokenCount(s.inputTokens, event.Usage.InputTokens),
 				CacheReadInputTokens:     max(s.cacheReadTokens, event.Usage.CacheReadInputTokens),
 				CacheCreationInputTokens: max(s.cacheWriteTokens, event.Usage.CacheCreationInputTokens),
+				CacheCreation:            event.Usage.CacheCreation,
 				OutputTokens:             event.Usage.OutputTokens,
+			}
+			if len(u.CacheCreation) == 0 {
+				u.CacheCreation = s.cacheSplit
 			}
 			chunk.Usage = u.toUsage()
 		}

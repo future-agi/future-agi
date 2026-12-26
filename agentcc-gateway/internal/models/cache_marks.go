@@ -116,6 +116,20 @@ func BedrockTakesToolMark(model string) bool {
 	return strings.Contains(strings.ToLower(model), "claude")
 }
 
+// TakeCacheMarks gives r, a Clone of original, its marks: they have no field in the JSON
+// of a chat request.
+func (r *ChatCompletionRequest) TakeCacheMarks(original *ChatCompletionRequest) {
+	if original == nil {
+		return
+	}
+	for i := range min(len(r.Messages), len(original.Messages)) {
+		r.Messages[i].CacheMarks = slices.Clone(original.Messages[i].CacheMarks)
+	}
+	for i := range min(len(r.Tools), len(original.Tools)) {
+		r.Tools[i].CacheMark = original.Tools[i].CacheMark // never written to
+	}
+}
+
 // withCacheMarks is messages with each mark that stands on a part of a content in that
 // part, as cache_control. Those that stand on a block outside of it stay for BlockMark.
 func withCacheMarks(messages []Message) []Message {
