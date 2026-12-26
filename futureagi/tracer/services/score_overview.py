@@ -33,6 +33,7 @@ from tracer.services.score_details import (
     named_givers,
     parse_value,
     period_before,
+    without_addresses,
 )
 
 OVERVIEW_MAX_ROWS = 100_000
@@ -370,8 +371,11 @@ def score_overview(
         elif part == "item":
             report["items"][ITEM_KINDS[a]] = n
         elif part == "text":
-            text = " ".join(b.split())[:MAX_SAID_TEXT]
-            said_most[key] = {"text": text, "n": n}
+            # In a line of a list no address is of use, nor known whose
+            # recording it leads to (``hold_back_recordings`` asks that).
+            text = " ".join(without_addresses(b).split())[:MAX_SAID_TEXT]
+            if text:
+                said_most[key] = {"text": text, "n": n}
 
     everyone = (
         _everyone(project, organization, by_id, before_start, start, end, filters)

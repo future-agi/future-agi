@@ -933,11 +933,13 @@ def said_most(answers: Iterable[Answer]) -> list[dict[str, Any]]:
     )
     return [
         {
-            "text": max(given, key=lambda answer: answer.at).value,
+            "text": latest.value,
             "n": len(given),
             "items": count_items(given),
+            "item": _item_ref(latest),
         }
         for given in repeated[:MAX_SAID_MOST]
+        for latest in [max(given, key=lambda answer: answer.at)]
     ]
 
 
@@ -1000,6 +1002,59 @@ def written_page(
     written = [_written(answer, text, names) for answer, text in noted]
     add_titles(project, [entry["item"] for entry in written])
     return {"total": queryset.count(), "written": written}
+
+
+# ── recordings that are not served ──────────────────────────────────────────
+
+
+def without_addresses(text: str) -> str:
+    """``text`` without the addresses in it, as a text about a recording that
+    is not served reads."""
+    from simulate.utils.recording_visibility import without_urls
+
+    served: str = without_urls(text)
+    return served
+
+
+def hold_back_recordings(gate: Any, project: Any, found: dict[str, Any]) -> None:
+    """Serves the words listed in ``found`` (the details of a score, or a page
+    of what was written) as every other read of scores does: without the
+    addresses where ``gate``, a ``ScoreRecordingGate``, keeps the recordings of
+    the scored trace back. It is asked only of words that hold an address."""
+    from model_hub.utils.score_recording_gate import ScoreTarget
+
+    asked: list[tuple[ScoreTarget, dict[str, Any], str]] = []
+
+    def ask(item: dict[str, Any], holder: dict[str, Any], key: str) -> None:
+        text = holder[key]
+        if text and without_addresses(text) != text:
+            target = ScoreTarget(
+                source_type=item["source_type"],
+                observation_span_id=item["span_id"],
+                trace_id=item["trace_id"],
+                project_id=str(project.id),
+            )
+            asked.append((target, holder, key))
+
+    for entry in found["written"]:
+        ask(entry["item"], entry, "text")
+        ask(entry["item"], entry["item"], "title")
+    for side in ("reviewers", "end_users"):
+        for entry in (found.get(side) or {}).get("differences", ()):
+            ask(entry["item"], entry["item"], "title")
+            for answer in entry["answers"]:
+                ask(entry["item"], answer, "comment")
+    for entry in found.get("said_most", ()):
+        ask(entry["item"], entry, "text")
+    if not asked:
+        return
+    gate.prime_targets([target for target, *_ in asked])
+    for target, holder, key in asked:
+        served = str(gate.serve_text(target, holder[key])).strip()
+        if served != holder[key] and "items" in holder:
+            # The list behind it is found by the text as it was written.
+            holder["items"] = dict.fromkeys(ITEM_KINDS.values(), 0)
+        holder[key] = served
 
 
 # ── titles ──────────────────────────────────────────────────────────────────

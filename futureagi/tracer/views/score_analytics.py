@@ -7,6 +7,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from model_hub.utils.score_recording_gate import ScoreRecordingGate
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -25,7 +26,11 @@ from tracer.services.score_analytics import (
     ScoreAnalyticsReadBoundExceeded,
     project_label,
 )
-from tracer.services.score_details import score_report, written_page
+from tracer.services.score_details import (
+    hold_back_recordings,
+    score_report,
+    written_page,
+)
 from tracer.services.score_overview import score_overview
 from tracer.services.score_where import score_where
 from tracer.utils.workspace_scope import (
@@ -52,6 +57,10 @@ def _project_for(request, project_id):
 
 def _score_filters(query):
     return {key: query[key] for key in SCORE_FILTERS if query.get(key)}
+
+
+def _recording_gate(request, project):
+    return ScoreRecordingGate.for_request(request, project_ids=[str(project.id)])
 
 
 class ScoreAnalyticsView(APIView):
@@ -101,6 +110,10 @@ class ScoreAnalyticsView(APIView):
         except ScoreAnalyticsInvalidData as exc:
             logger.info("score_analytics_invalid_data", project_id=str(project.id))
             return gm.bad_request(str(exc))
+        if report["details"] is not None:
+            hold_back_recordings(
+                _recording_gate(request, project), project, report["details"]
+            )
         return gm.success_response(ScoreAnalyticsResponseSerializer(report).data)
 
 
@@ -134,6 +147,7 @@ class ScoreWrittenView(APIView):
             offset=query["offset"],
             limit=query["limit"],
         )
+        hold_back_recordings(_recording_gate(request, project), project, page)
         return gm.success_response(ScoreWrittenPageSerializer(page).data)
 
 

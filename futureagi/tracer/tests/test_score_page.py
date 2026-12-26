@@ -21,6 +21,13 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import AnnotationTypeChoices, ScoreSource
 from model_hub.models.score import Score
+from model_hub.tests.test_eval_playground_call_recording_gate import (
+    NO_RECORDING_LEVELS,
+    RECORDING_LEVELS,
+    RECORDING_URL,
+    evidence_execute_for,
+)
+from model_hub.utils.score_recording_gate import ScoreRecordingGate
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
 from tracer.services import score_analytics, score_details, score_overview
@@ -35,6 +42,7 @@ from tracer.tests.test_score_analytics import (
     star_label,  # noqa: F401 -- pytest fixture
     thumbs_label,  # noqa: F401 -- pytest fixture
 )
+from tracer.tests.test_simulation_call_recordings import linked_attributes, linked_call
 
 pytestmark = pytest.mark.django_db
 
@@ -1896,6 +1904,82 @@ class TestWritten:
                 "items": {"traces": 2, "spans": 0, "sessions": 0},
             },
         ]
+
+    @pytest.mark.parametrize("level", [NO_RECORDING_LEVELS[-1], RECORDING_LEVELS[0]])
+    def test_the_address_of_a_recording_that_is_not_served_is_left_out(
+        self,
+        auth_client,
+        project,
+        thumbs_label,
+        text_label,
+        make_reviewer,
+        organization,
+        workspace,
+        monkeypatch,
+        level,
+    ):
+        """As in the list of scores and in the annotation queues."""
+        trace_id = uuid.uuid4()
+        call = linked_call(organization, workspace, level)
+        monkeypatch.setattr(
+            "tracer.services.simulation_recordings.evidence_execute",
+            evidence_execute_for(
+                {str(trace_id): [(linked_attributes(call.id), {}, {})]}
+            ),
+        )
+        for name, thumb in (("Asha", "up"), ("Ben", "down")):
+            person = make_reviewer(name)
+            noted = _score(
+                thumbs_label,
+                {"value": thumb},
+                project=project,
+                trace_id=trace_id,
+                created_at=DAY,
+                annotator=person,
+            )
+            Score.all_objects.filter(pk=noted.pk).update(notes=f"At {RECORDING_URL}")
+            _score(
+                text_label,
+                {"text": f"Heard {RECORDING_URL}"},
+                project=project,
+                trace_id=trace_id,
+                created_at=DAY,
+                annotator=person,
+            )
+        kept = level in RECORDING_LEVELS
+        note, text = (
+            (f"At {RECORDING_URL}", f"Heard {RECORDING_URL}")
+            if kept
+            else ("At", "Heard")
+        )
+        details = _one(auth_client, project, thumbs_label)["details"]
+        [difference] = details["reviewers"]["differences"]
+        assert [answer["comment"] for answer in difference["answers"]] == [note] * 2
+        assert [entry["text"] for entry in details["written"]] == [note] * 2
+        details = _one(auth_client, project, text_label)["details"]
+        assert [entry["text"] for entry in details["written"]] == [text] * 2
+        # No list is found by a text that is not the one that was written.
+        assert details["said_most"] == [
+            {"text": text, "n": 2, "items": {**NO_ITEMS, "traces": int(kept)}}
+        ]
+        for label, words in ((thumbs_label, note), (text_label, text)):
+            page = _result(_words(auth_client, project, label))
+            assert [entry["text"] for entry in page["written"]] == [words] * 2
+        # The line in the list of all scores names no trace to ask about.
+        rows = _result(_overview(auth_client, project))["scores"]
+        [said] = [row["said_most"] for row in rows if row["said_most"]]
+        assert said == {"text": "Heard", "n": 2}
+
+    def test_words_without_an_address_are_served_without_asking(
+        self, auth_client, project, text_label, monkeypatch
+    ):
+        def asked(*_):
+            raise AssertionError("no recording can be meant")
+
+        monkeypatch.setattr(ScoreRecordingGate, "prime_targets", asked)
+        _score(text_label, {"text": "Too long"}, project=project, created_at=DAY)
+        [entry] = _one(auth_client, project, text_label)["details"]["written"]
+        assert entry["text"] == "Too long"
 
 
 # ── titles ──────────────────────────────────────────────────────────────────
