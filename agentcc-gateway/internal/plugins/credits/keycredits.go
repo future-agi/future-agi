@@ -930,7 +930,7 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 		}
 	}
 	if summary.OrgSettlementsRemaining == 0 {
-		p.voidQueue().Flush(ctx) // after every charge: a void only ends a hold early
+		p.voidQueue().Flush(ctx) // after every charge: these voids only end a hold early
 	}
 	return summary
 }

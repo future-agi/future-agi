@@ -7,6 +7,28 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A call on credits that ended before it was settled is charged later
+
+- A call on credits that ended before it was settled is charged later, once. When the
+  gateway has the usage that the provider told, that is the price. Otherwise the charge
+  is an estimate, and never more than was held for the call.
+- A call that the provider refused, and one that was not sent, costs nothing, as before.
+- An error answer that goes out before the charge is known has
+  `x-agentcc-charge-known: false`.
+- The request log has such a call with an error status and its cost.
+
+**Who notices:** organizations on credits. They have nothing to do. The gateway needs
+Redis for this: it keeps one entry for each call on credits while the call runs.
+Operators can set `AGENTCC_SETTLEMENT_SPOOL_DIR` to a folder that outlives the gateway.
+Without it, a gateway with Redis and a catalog of managed models says so at the start.
+
+Proof: `TestCallIsMarkedWhileItsProviderWorks`, `TestAnsweredCallWithoutASettlementIsCharged`,
+`TestStreamWithoutASettlementIsCharged`, `TestFreeCallWithoutASettlementStaysFree`,
+`TestStoppedGatewayLeavesNoMark`, `TestCallIsChargedByItsMark`,
+`TestAFailedEndWinsOverTheMark`, `TestTheMarkIsNeverAboveTheHold`,
+`TestVoidOfAMarkedCallOutlivesItsHoldAndItsGateway`, `TestAChargeByTheMarkIsLogged`,
+`TestStoppedStreamCountsOnEveryBudget`.
+
 ### A request that a model server refuses keeps its status
 
 - A provider in OpenAI's format can refuse a request in a JSON form of its own:
@@ -282,7 +304,7 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   than letters, digits and `_`, a `\x` without two hex digits, and repetitions inside
   one another that are more than 1000 together.
 - 46 scripts have a Unicode name that the gateway's Go refuses: `\p{SignWriting}` and
-  those with "_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
+  those with "\_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
   ([all 46](../../agentcc-gateway/internal/guardrails/expression/testdata/go_patterns.json),
   under `refused_classes`). They are named, too. Write their characters as a range.
 - In a policy on a key one such pattern stops the whole check, and calls with the key are
