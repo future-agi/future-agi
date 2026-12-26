@@ -1339,7 +1339,8 @@ function ScopedTopic({
     setAlertView(false);
     setTracking(true);
   };
-  const alertable = canRun && !cohort && topic.sessions > 0;
+  const alertable =
+    canRun && !cohort && (topic.sessions > 0 || Boolean(data.alert));
   // Moving a conversation out keeps the cards in place (their read is left
   // as it is) so its card can say "Moved out" while the counts refresh.
   const forget = (unitId) =>
@@ -1948,20 +1949,25 @@ function ScopedTopic({
           onRemove={canRun ? removeTopic : undefined}
         />
       ) : !topic.sessions ? (
-        <Alert
-          severity="info"
-          action={
-            unsorted && canRun ? (
-              <Button color="inherit" size="small" onClick={removeTopic}>
-                Remove topic
-              </Button>
-            ) : undefined
-          }
-        >
-          {unsorted
-            ? `Topics couldn't match this topic to your ${units}, so nothing was sorted into it. Add it again from example ${units}, or remove it.`
-            : `No sorted ${units} in this time range.`}
-        </Alert>
+        <>
+          <Alert
+            severity="info"
+            action={
+              unsorted && canRun ? (
+                <Button color="inherit" size="small" onClick={removeTopic}>
+                  Remove topic
+                </Button>
+              ) : undefined
+            }
+          >
+            {unsorted
+              ? `Topics couldn't match this topic to your ${units}, so nothing was sorted into it. Add it again from example ${units}, or remove it.`
+              : `No sorted ${units} in this time range.`}
+          </Alert>
+          {/* A topic goes quiet once it is fixed: what was made for it, its
+              alert above all, stays within reach. */}
+          {parts.loop}
+        </>
       ) : (
         <>
           {strip.length > 0 && (

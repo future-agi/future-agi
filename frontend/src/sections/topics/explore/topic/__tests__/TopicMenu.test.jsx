@@ -153,6 +153,17 @@ describe("the topic's ⋯ menu", () => {
     expect(item("Rename")).not.toHaveAttribute("aria-disabled");
   });
 
+  it("keeps the alert there is within reach on a topic with no sessions", () => {
+    const { onAlert } = mount({
+      topic: { ...topic, sessions: 0 },
+      alert: { id: "a1", kind: "measure_above" },
+    });
+    open();
+    expect(item("Edit alert")).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(item("Edit alert"));
+    expect(onAlert).toHaveBeenCalled();
+  });
+
   it.each([
     ["fewer than two sub-topics", { subtopics: [sub(1)] }, SPLIT_REASONS.few],
     ["a grouping from a list", { listLens: true }, SPLIT_REASONS.list],

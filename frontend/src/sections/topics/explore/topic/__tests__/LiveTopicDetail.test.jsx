@@ -1396,6 +1396,28 @@ describe("live topic facts", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps Close the loop and the alert within reach in an empty time range", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { sessions: 0 },
+        alert: { id: "a1", kind: "measure_above", threshold: 0.9 },
+      }),
+    });
+    h.alerts.mockReturnValue({ data: { alerts: [] } });
+    mount({ action: "watch" });
+    expect(
+      screen.getByRole("region", { name: "Close the loop" }),
+    ).toBeInTheDocument();
+    expect(h.plan).toHaveBeenLastCalledWith(
+      expect.objectContaining({ alert: expect.objectContaining({ id: "a1" }) }),
+    );
+    // The page's own chip opens the alert there too.
+    fireEvent.click(screen.getByText("Alert on"));
+    expect(
+      screen.getByRole("dialog", { name: "Alert: Refund status" }),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the ⋯ menu on a topic with no sessions in the time range", () => {
     h.detail.mockReturnValue({ data: detail({ topic: { sessions: 0 } }) });
     mount();

@@ -331,7 +331,7 @@ export function useEnvironmentChoice({
     todos.sort((a, b) => TODOS.indexOf(a.todo) - TODOS.indexOf(b.todo));
     const [{ one: first, todo, says }] = todos;
     const inReview = todo === "review" || todo === "draft";
-    const allThere = Boolean(cases.data) && !ids.length;
+    const allThere = Boolean(cases.data?.failing.length) && !ids.length;
     return {
       dialogs,
       rows: [
@@ -368,7 +368,9 @@ export function useEnvironmentChoice({
               ? `Every ${units.one} of this topic that went wrong in this window is there already.`
               : ids.length
                 ? `The next ${counted(ids.length, units)}, after those that are there.`
-                : ""
+                : cases.data
+                  ? `No ${units.many} of this topic went wrong in this window.`
+                  : ""
           }
         >
           <Box component="span" sx={{ mr: "auto" }}>

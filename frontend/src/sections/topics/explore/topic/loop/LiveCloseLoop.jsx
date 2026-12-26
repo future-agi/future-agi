@@ -135,11 +135,24 @@ export default function LiveCloseLoop({
     [STEP_IDS.watch]: watched?.status === "on",
   };
   const nDone = tracked.filter((id) => done[id]).length;
+  // Days that hold none of the topic's sessions show the card for what was
+  // made for it, or for the step somebody was sent here for.
+  const [called, setCalled] = useState(false);
+  const idle =
+    !topic.sessions &&
+    !watched &&
+    !made?.eval &&
+    !made?.dataset &&
+    !made?.tests?.length &&
+    !loop.isError &&
+    !called &&
+    !askedStep(params.get("action"));
 
   useEffect(() => {
     const action = params.get("action");
     const asked = askedStep(action);
     if (!asked && action !== "fix") return undefined;
+    if (asked) setCalled(true);
     card.current?.scrollIntoView?.({ block: "center" });
     card.current?.focus?.({ preventScroll: true });
     if (!asked || !stepKey.split(",").includes(asked.step)) return undefined;
@@ -152,7 +165,7 @@ export default function LiveCloseLoop({
     return () => clearTimeout(timer);
   }, [params, filtered, canRun, stepKey]);
 
-  if (!canRun) return null;
+  if (!canRun || idle) return null;
 
   // A drawer leaves the address it was opened by, so moving on (opening a
   // conversation, a new time range) never opens it again.

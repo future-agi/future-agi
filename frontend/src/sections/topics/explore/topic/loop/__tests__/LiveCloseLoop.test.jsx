@@ -501,6 +501,62 @@ describe("Close the loop's head", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  describe("in days without a session", () => {
+    const quiet = { ...topic, sessions: 0, outcomes: {} };
+    const shown = () =>
+      screen.queryByRole("region", { name: "Close the loop", hidden: true });
+
+    it("is not there where nothing was made for the topic", () => {
+      mount({ topic: quiet, goal: null });
+      expect(shown()).toBeNull();
+    });
+
+    it.each([
+      ["an eval", () => (h.made = { eval: EVAL })],
+      ["a dataset", () => (h.made = { dataset: BUILT })],
+      ["tests", () => (h.made = { tests: [{ ...SENT, added: 3 }] })],
+      [
+        "an alert",
+        () => h.alerts.mockReturnValue({ data: { alerts: [ON] } }),
+      ],
+    ])("shows %s that is there", (_what, make) => {
+      make();
+      mount({ topic: quiet, goal: null });
+      expect(shown()).toBeInTheDocument();
+      expect(within(card()).getByText("1/3 done")).toBeVisible();
+    });
+
+    it("opens the step an address asks for, and stays once it is closed", async () => {
+      mount({ topic: quiet, goal: null }, "/topic?action=watch");
+      const track = await drawer("Track");
+      click(track, "Cancel");
+      await waitFor(() => expect(where()).toBe("/topic"));
+      expect(tile("Create eval")).toHaveTextContent(
+        "No sessions in this window",
+      );
+    });
+
+    it("says that no more tests come from these days", async () => {
+      h.made = { tests: [{ ...SENT, added: 3, held_ids: [uuid(1)] }] };
+      h.cases = {
+        isLoading: false,
+        data: { wrong: [], right: [], ids: [], failing: [] },
+      };
+      mount({ topic: quiet, goal: null });
+      fireEvent.click(tile("Build tests"));
+      const more = within(await drawer("Build tests")).getByRole("button", {
+        name: "Add more",
+      });
+      expect(more).toBeDisabled();
+      fireEvent.mouseOver(more.parentElement);
+      expect(
+        await screen.findByText(
+          "No sessions of this topic went wrong in this window.",
+        ),
+      ).toBeVisible();
+    });
+  });
+
   it("reads a falls-short topic's goal a day", () => {
     mount({
       lens: "short",

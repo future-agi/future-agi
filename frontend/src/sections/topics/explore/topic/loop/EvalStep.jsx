@@ -326,7 +326,9 @@ export default function EvalStep({
     }
   };
 
-  let meta = counted(cases.total, units);
+  let meta = cases.total
+    ? counted(cases.total, units)
+    : `No ${units.many} in this window`;
   let tip = `Asks a yes/no question of this topic's ${units.many} now, then of every new ${units.one}. Lands in Tasks.`;
   let onClick = onOpen;
   if (loop.isLoading) meta = "Checking…";
