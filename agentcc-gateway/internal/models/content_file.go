@@ -139,7 +139,11 @@ func fileKind(file []byte) (kind FileKind, start, end int) {
 			// its slash, so the comma is looked for again in the text as it is written.
 			from, to := fields[field].from+1, fields[field].to-1
 			if offset > 0 {
-				from += bytes.IndexByte(file[from:to], ',') + 1
+				if comma := bytes.IndexByte(file[from:to], ','); comma >= 0 {
+					from += comma + 1
+				} else if esc := escapedDataURLPrefixEnd(file[from:min(to, from+256)]); esc > 0 {
+					from += esc
+				}
 			}
 			kind, start, end = k, from, to
 		}
