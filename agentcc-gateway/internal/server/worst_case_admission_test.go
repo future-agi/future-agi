@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/routing/reqopts"
 )
@@ -45,9 +46,11 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	var doc struct {
-		Variant string `json:"variant"`
-		AsOf    string `json:"as_of"`
-		Rows    []struct {
+		Variant                    string  `json:"variant"`
+		AsOf                       string  `json:"as_of"`
+		MarkupPercent              float64 `json:"markup_percent"`
+		ReserveDefaultOutputTokens int     `json:"reserve_default_output_tokens"`
+		Rows                       []struct {
 			Model        string   `json:"model"`
 			Scenario     string   `json:"scenario"`
 			Input        int      `json:"input_tokens"`
@@ -93,6 +96,10 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 	}
 	catalog.Seed(store, sources)
 	cat := store.Load()
+	cfg.Managed.MarkupPercent = doc.MarkupPercent
+	if doc.ReserveDefaultOutputTokens > 0 {
+		cfg.Managed.ReserveDefaultOutputTokens = doc.ReserveDefaultOutputTokens
+	}
 	g.srv.cfg.Managed = cfg.Managed
 	g.srv.RefreshModelDB()
 	answer := upstreamStream(func(w http.ResponseWriter, _ *http.Request, model string) {
@@ -120,6 +127,13 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	creditSettings := creditsplugin.DefaultSettings()
+	creditSettings.MarkupPercent = cfg.Managed.MarkupPercent
+	creditSettings.ReserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
+	g.credits.SetSettings(creditSettings)
+	g.cost.SetManagedMarkup(cfg.Managed.MarkupPercent)
+	g.srv.handlers.managedMarkupPercent = cfg.Managed.MarkupPercent
+	g.srv.handlers.reserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
 	g.credits.SetPrices(store.PriceCard)
 	g.credits.SetMaxOutput(func(provider, id string) int { m, _ := cat.Get(provider, id); return m.MaxOutputTokens })
 	g.grant(t, "org-m", 1_000_000_000_000)
@@ -198,6 +212,7 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 			if result := g.credits.ProcessRequest(context.Background(), rc); result.Error != nil {
 				t.Fatalf("actual credit admission refused: %v", result.Error)
 			}
+			defer g.credits.Void(rc, "audit")
 			wantHold := row.HoldMicros
 			if wantHold == 0 {
 				wantHold = row.GoMicros
