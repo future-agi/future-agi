@@ -838,6 +838,25 @@ def get_annotation_labels_for_project(project_id, organization=None, project_ids
     ).distinct()
 
 
+def get_session_annotation_labels_for_project(project_id):
+    """Find annotation labels that belong to a project's session grid.
+
+    A label belongs to a project's session grid when it has the project FK,
+    or it has at least one live Score on a session of that project
+    (``trace_session_id`` not null and ``tracer_project_id`` = *project_id*).
+    """
+    from django.db.models import Q
+
+    from tracer.services.annotation_label_source import AnnotationLabelScoresProjectPG
+
+    source = AnnotationLabelScoresProjectPG()
+    score_label_ids = source.label_ids_for_project_sessions(project_id)
+    return AnnotationsLabels.objects.filter(
+        Q(project_id=project_id) | Q(id__in=score_label_ids),
+        deleted=False,
+    ).distinct()
+
+
 def get_annotation_labels_by_project(
     project_ids: list[str], organization=None
 ) -> dict[str, list[AnnotationsLabels]]:

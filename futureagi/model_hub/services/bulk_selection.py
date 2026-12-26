@@ -49,7 +49,6 @@ import structlog
 from django.conf import settings
 from django.db.models import Q
 
-from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from simulate.models.test_execution import CallExecution
 from simulate.utils.persona_filtering import (
@@ -69,7 +68,10 @@ from tracer.utils.filters import (
     apply_created_at_filters,
     normalize_filter_item,
 )
-from tracer.utils.helper import get_annotation_labels_for_project
+from tracer.utils.helper import (
+    get_annotation_labels_for_project,
+    get_session_annotation_labels_for_project,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1142,10 +1144,7 @@ def _session_score_label_ids(project_id) -> set[str]:
     score-based session filter (``col_id`` is a label id) from a system-metric
     one, matching ``list_sessions``."""
     return {
-        str(lbl.id)
-        for lbl in AnnotationsLabels.objects.filter(
-            project_id=project_id, deleted=False
-        )
+        str(lbl.id) for lbl in get_session_annotation_labels_for_project(project_id)
     }
 
 
