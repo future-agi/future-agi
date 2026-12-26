@@ -10,9 +10,10 @@ import (
 
 // PicturesAfterToolResults is messages for an upstream whose tool messages take
 // text only: a picture or another file in a tool result moves into the user
-// message that follows the results, under the id of its call. The list is a copy
-// when something moves, and messages itself otherwise.
-func PicturesAfterToolResults(messages []models.Message) []models.Message {
+// message that follows the results, under the id of its call. takes says which parts
+// the adapter has a place for there, nil for all: of another one nothing is said. The
+// list is a copy when something moves, and messages itself otherwise.
+func PicturesAfterToolResults(messages []models.Message, takes func(part json.RawMessage) bool) []models.Message {
 	if !slices.ContainsFunc(messages, func(m models.Message) bool { return m.Role == "tool" && models.HasMedia(m) }) {
 		return messages
 	}
@@ -22,11 +23,14 @@ func PicturesAfterToolResults(messages []models.Message) []models.Message {
 		if m.Role == "tool" {
 			if models.HasMedia(m) {
 				text, media := SplitMedia(m.Content)
-				if text == "" {
-					text = "The result is in the next message."
+				media = slices.DeleteFunc(media, func(part json.RawMessage) bool { return takes != nil && !takes(part) })
+				if len(media) > 0 {
+					moved = append(append(moved, textPart("From the result of tool call "+m.ToolCallID+":")), media...)
+					if text == "" {
+						text = "The result is in the next message."
+					}
 				}
 				m.Content, _ = json.Marshal(text)
-				moved = append(append(moved, textPart("From the result of tool call "+m.ToolCallID+":")), media...)
 			}
 			out = append(out, m)
 			continue

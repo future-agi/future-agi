@@ -27,6 +27,7 @@ func orgAdmissionEstimator(
 	byokPrice func(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) costplugin.Admission,
 	limits func(providerID, model string) (maxIn, maxOut int),
 	markupPercent float64, reserveDefaultOutput int,
+	firstForm func(ctx context.Context, rc *models.RequestContext, providerID, model string) *models.ChatCompletionRequest,
 ) budgetplugin.Estimator {
 	markup := 0
 	if markupPercent > 0 {
@@ -40,6 +41,9 @@ func orgAdmissionEstimator(
 		model := a.Model
 		if model == "" {
 			model = sentModel(rc, req)
+		}
+		if firstForm != nil && rc.Request != nil {
+			req = firstForm(ctx, rc, a.Provider, model)
 		}
 		// What each return says of the call's price and size, for model.
 		estimate := func(state budgetplugin.EstimateState, usd float64) budgetplugin.CallEstimate {

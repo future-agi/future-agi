@@ -279,6 +279,9 @@ func (p *Provider) endpoint(path string) string {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UsesOpenRouter describes this instance's continuation representation, not
 // the billing mode or another provider configuration with the same ID.
 func (p *Provider) UsesOpenRouter() bool { return p.openRouterAPI || p.IsOpenRouter() }

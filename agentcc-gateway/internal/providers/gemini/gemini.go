@@ -155,6 +155,9 @@ func vertexMultiRegionURL(base string) bool {
 }
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // PriceTableName is "vertex_ai" on Vertex AI and "gemini" on the Gemini API,
 // the names the price table keys each one's models under
 // (providers.PriceTableNamer).

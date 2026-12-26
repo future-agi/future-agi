@@ -324,6 +324,7 @@ func buildToolMessage(toolUseID string, results []ContentBlock) (models.Message,
 	}
 	var err error
 	if pictures {
+		blocks = slices.DeleteFunc(blocks, func(b ContentBlock) bool { return b.Type == "text" && b.Text == "" })
 		msg.Content, err = convertContentParts(blocks)
 	} else {
 		msg.Content, err = json.Marshal(strings.Join(texts, "\n"))
