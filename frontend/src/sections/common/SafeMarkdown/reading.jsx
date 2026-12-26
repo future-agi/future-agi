@@ -182,7 +182,9 @@ const READING_SX = {
   "& .md-h": { font: "inherit", fontWeight: 600 },
   "& > * + .md-h": { mt: "18px" },
   "& strong": { fontWeight: 600 },
-  "& em": { fontStyle: "normal" },
+  // Emphasis by weight, between the text and what is strong: the letters have
+  // no italics of their own, and Chinese and Arabic have none at all.
+  "& em": { fontStyle: "normal", fontWeight: 500 },
   "& hr": {
     border: 0,
     borderTop: "1px solid",
