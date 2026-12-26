@@ -8,6 +8,25 @@ interrupted build is dropped and made again when ``migrate`` runs again
 from django.contrib.postgres.operations import AddIndexConcurrently
 from django.db import migrations, models
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["index"],
+    "tables": ["postgres:agentcc_request_log"],
+    "mitigation": (
+        "Uses AddIndexConcurrently with atomic=False in an isolated migration to build "
+        "two partial indexes on agentcc_request_log, (organization_id, agent_run_id) "
+        "WHERE agent_run_id IS NOT NULL and (organization_id, budget_scope) WHERE "
+        "budget_scope IS NOT NULL, without blocking reads or writes. An interrupted "
+        "build is dropped and made again when migrate runs again "
+        "(tfc.db.concurrent_indexes). Rehearsed on 10 million rows (4.7 GB) with 200 "
+        "inserts a second beside it: built in 16 and 8 seconds, no insert during the "
+        "build took over 50 ms."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/16938#discussion_r5059906981",
+    "large_volume_rehearsal": True,
+}
+
 
 class Migration(migrations.Migration):
     # CREATE INDEX CONCURRENTLY cannot run inside a transaction. A plain CREATE INDEX
