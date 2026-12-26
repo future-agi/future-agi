@@ -86,20 +86,24 @@ def test_compatibility_needs_server_token_exact_identity_and_global_scope(
     assert not serializer.is_valid()
 
 
-def test_unknown_unicode_class_name_is_left_to_authoritative_go_runtime():
-    # Deliberate limit: Go regexp rejects a class name it does not know. The
-    # bounded Python scanner has no list of them and is not RE2 parity.
+def test_a_new_pattern_with_an_unknown_class_name_is_refused_on_a_key():
+    # The names are held against Go's own tables (go_patterns_test.go). On a key such a
+    # pattern would stop the whole check, and with it every call.
     policy = AgentccGuardrailPolicy(scope="key", applied_keys=["existing-key"])
     serializer = AgentccGuardrailPolicySerializer(
         policy,
         data={
             "checks": [
-                {"name": "input-validation", "config": {"deny_patterns": [r"\p{Nope}"]}}
+                {
+                    "name": "input-validation",
+                    "config": {"deny_patterns": ["fine", r"\p{Nope}"]},
+                }
             ]
         },
         partial=True,
     )
-    assert serializer.is_valid(), serializer.errors
+    assert not serializer.is_valid()
+    assert "cannot run in a policy on a key" in str(serializer.errors["checks"])
 
 
 @pytest.mark.parametrize(

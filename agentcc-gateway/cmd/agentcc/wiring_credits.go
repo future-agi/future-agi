@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
@@ -66,6 +67,9 @@ func initCredits(d *wiringDeps) error {
 		plugin.SetNoFiles(h.ManagedNoFiles)
 		h.SetBilling(plugin)
 		plugin.StartSettlementReplay(d.ctx)
+		if d.redis != nil && len(d.catalogSources) > 0 { // else no stream waits for its cost
+			plugin.SetLateCosts(lateCosts(d)) // main starts its worker
+		}
 		if len(d.catalogSources) > 0 {
 			slog.Info("managed models enabled", "providers", len(d.catalogSources),
 				"markup_percent", m.MarkupPercent, "require_credits", m.RequireCredits, "ledger", ledgerName(d.orgLedger))
@@ -73,6 +77,27 @@ func initCredits(d *wiringDeps) error {
 		return nil
 	})
 	return nil
+}
+
+// lateCosts is how a stream that ended before its provider told the cost waits for it.
+// Call it when every plugin that counts a call after credits exists.
+func lateCosts(d *wiringDeps) creditsplugin.LateCosts {
+	s := d.cfg.Managed.StoppedStreams
+	late := creditsplugin.LateCosts{
+		Store:   redisstate.NewFinalCostStore(d.redis, ""),
+		Limits:  finalcost.Limits{Pending: s.MaxPending, PendingPerOrg: s.MaxPendingPerOrg},
+		Lookups: s.CostLookups, MaxLookups: s.MaxLookups,
+		Cost: func(ctx context.Context, rec finalcost.Record) (int64, error) {
+			return d.registry.GenerationCost(ctx, rec.Provider, models.CostLookup{GenerationID: rec.GenerationID, Credential: rec.Credential})
+		},
+		Payer: d.handlers.LateCostPayer, Log: d.handlers.LogLateCost,
+	}
+	for _, p := range d.plugins {
+		if b, ok := p.(finalcost.Booker); ok {
+			late.Bookers = append(late.Bookers, b)
+		}
+	}
+	return late
 }
 
 // newOrgLedger chooses the managed-credit ledger once, at startup: Redis

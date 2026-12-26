@@ -95,7 +95,8 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// Keep rc.Request as the routing/logging state; no later hop may write
 		// the request that this hop is still encoding. Per-hop rewrites also
 		// change Extra keys and message headers, so isolate those containers.
-		request := *rc.Request
+		handed := rc.Request
+		request := *handed
 		request.Extra = maps.Clone(rc.Request.Extra)
 		request.Messages = slices.Clone(rc.Request.Messages)
 		// This attempt's outcome is recorded once (recordProviderOutcome), on the
@@ -141,7 +142,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		}
 		answered := err
 		if err == nil {
-			if err = heldBackInput(rc); err != nil {
+			if err = heldBackInput(rc, handed); err != nil {
 				chunk = nil
 			}
 		}
@@ -170,6 +171,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		finish(chunk, usage, err)
 		if unanswered {
 			markDispatchedWithoutUsage(rc, attemptID)
+		}
+		rc.UpdateAttempt(attemptID, func(a *models.Attempt) { a.StreamCostLookup = accepted.CostLookup() })
+		if unanswered || (err != nil && sent.sent() && callerStoppedStream(ctx, false)) {
+			markUnfinishedStream(ctx, rc, attemptID, false, false)
 		}
 		if err != nil {
 			if known == nil {

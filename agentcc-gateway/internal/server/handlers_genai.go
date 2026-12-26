@@ -1217,10 +1217,38 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var sentErr *models.APIError
 	var providerErr error
 	var sawFinish bool // the translator sent the answer's finishReason
+	// relay writes one event of the translator to the client.
+	relay := func(event []byte) error {
+		sawFinish = sawFinish || bytes.Contains(event, []byte(`"finishReason":"`))
+		if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
+			// The translator's error chunk goes out as it was sent, after
+			// what the holder holds back.
+			rc.AddError(upstreamErr)
+			sentErr = upstreamErr
+			event = append(holder.flush(nil), event...)
+		} else if holder != nil {
+			ev, _ := streaming.NewEventReader(bytes.NewReader(event)).Next()
+			if event = holder.push(ev); len(event) == 0 {
+				return nil
+			}
+		}
+		if _, writeErr := w.Write(event); writeErr != nil {
+			return writeErr
+		}
+		flusher.Flush()
+		return nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			markClientCancelled(ctx, rc)
+			// The translator ends with ctx, after the text that it had left.
+			for eventCh != nil {
+				event, ok := <-eventCh
+				if !ok || relay(event) != nil {
+					break
+				}
+			}
 			fail(genaiStreamEndError(ctx, ctx, rc, ctx.Err()), true)
 			return
 
@@ -1231,26 +1259,12 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				eventCh = nil
 				break
 			}
-			sawFinish = sawFinish || bytes.Contains(event, []byte(`"finishReason":"`))
-			if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
-				// The translator's error chunk goes out as it was sent, after
-				// what the holder holds back.
-				rc.AddError(upstreamErr)
-				sentErr = upstreamErr
-				event = append(holder.flush(nil), event...)
-			} else if holder != nil {
-				ev, _ := streaming.NewEventReader(bytes.NewReader(event)).Next()
-				if event = holder.push(ev); len(event) == 0 {
-					break
-				}
-			}
-			if _, writeErr := w.Write(event); writeErr != nil {
+			if writeErr := relay(event); writeErr != nil {
 				slog.Warn("error writing translated genai stream", "request_id", rc.RequestID, "error", writeErr)
 				markShutdownCut(ctx, rc, sawFinish)
 				finalize(true)
 				return
 			}
-			flusher.Flush()
 
 		case err, ok := <-translatorErrCh:
 			if !ok {

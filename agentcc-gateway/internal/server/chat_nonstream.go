@@ -290,13 +290,14 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	var sent dispatchTrace
 	started := time.Now()
 	markScheduledDispatch(ctx)
+	handed := rc.Request
 	var resp *models.ChatCompletionResponse
 	var err error
 	known := h.passedOver(rc)
 	if known != nil {
 		err = known
 	} else {
-		resp, err = dispatchChatCompletion(sent.trace(attemptCtx), rc, p, rc.Request)
+		resp, err = dispatchChatCompletion(sent.trace(attemptCtx), rc, p, handed)
 	}
 	if err != nil {
 		if routing.IsGatewayToolRefusal(err) {
@@ -313,7 +314,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 		h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)
 	}
 	if err == nil {
-		if err = heldBackInput(rc); err != nil {
+		if err = heldBackInput(rc, handed); err != nil {
 			resp = nil
 		}
 	}
