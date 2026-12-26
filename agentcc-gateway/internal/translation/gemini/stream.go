@@ -74,6 +74,14 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 					default:
 					}
 					if providerErr != nil {
+						// The text that waited for the next chunk was written.
+						if ev := state.textLeft(); ev != nil {
+							select {
+							case outCh <- ev:
+							case <-ctx.Done():
+								return
+							}
+						}
 						errCh <- providerErr
 						return
 					}
@@ -125,8 +133,11 @@ type toolCallAccum struct {
 // history, the user's question with it, when one event has none. So what brings no
 // part (a role, a fragment of a call) waits for the next event, and the end of the answer
 // is one event with its finishReason, the calls and the usage. No event before it has the
-// usage: a client can count it once more for each event that comes after without one. A
-// text never waits: some servers write a finish_reason on every chunk.
+// usage: a client can count it once more for each event that comes after without one.
+//
+// A text beside a finish_reason waits for the next chunk. When it was the last one, it
+// goes out with the end: older SDKs of Google drop a turn with an empty text in it. A text
+// waits no longer than that, as some servers write a finish_reason on every chunk.
 type streamAccumulator struct {
 	toolArgs map[int]*toolCallAccum
 	usage    *models.Usage    // of the stream so far
@@ -134,6 +145,7 @@ type streamAccumulator struct {
 	blank    bool             // a chunk had an empty finish_reason, as some servers write it on each
 	last     *geminiCandidate // the end of the answer; it waits for the usage
 	ended    bool             // last has gone out
+	held     string           // the text beside the latest finish_reason
 	sentAt   time.Time        // of the latest event, or the start
 }
 
@@ -147,34 +159,52 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 	if chunk.Usage != nil {
 		a.usage, a.unsent = models.MergeUsage(a.usage, chunk.Usage), true
 	}
-	var parts []geminiPart
+	text, held, ends := a.held, "", false
 	if len(chunk.Choices) > 0 {
 		sc := chunk.Choices[0]
-		if sc.Delta.Content != nil && *sc.Delta.Content != "" {
-			parts = append(parts, geminiPart{Text: *sc.Delta.Content})
+		if content := sc.Delta.Content; content != nil && sc.FinishReason != nil {
+			held = *content
+		} else if content != nil {
+			text += *content
 		}
 		a.addCalls(sc.Delta.ToolCalls)
 		if sc.FinishReason != nil && *sc.FinishReason == "" {
 			a.blank = true // no end: the server only names the field
-		} else if sc.FinishReason != nil {
+		} else if ends = sc.FinishReason != nil; ends {
 			if a.last == nil {
 				a.last = &geminiCandidate{Content: geminiContent{Role: "model"}}
 			}
 			a.last.FinishReason = mapFinishReasonToGemini(*sc.FinishReason)
 		}
 	}
-	// A usage that comes with a piece of a call is not the end: some servers write it, and
-	// a finish_reason, on every chunk.
-	if a.last != nil && !a.ended && chunk.Usage != nil && (len(a.toolArgs) == 0 || len(chunk.Choices) == 0) {
-		return a.finish(parts)
+	a.held = held
+	// A usage that comes with a text or a piece of a call is not the end: some servers
+	// write it, and a finish_reason, on every chunk.
+	if a.last != nil && !a.ended && chunk.Usage != nil && held == "" && (len(a.toolArgs) == 0 || len(chunk.Choices) == 0) {
+		return a.finish(text)
 	}
-	if len(parts) == 0 {
-		if time.Since(a.sentAt) < longestQuiet {
-			return nil, nil
-		}
-		parts = []geminiPart{{}}
+	if text == "" && (held != "" || ends || time.Since(a.sentAt) < longestQuiet) {
+		return nil, nil // what this chunk brought goes out with the next one, or the end
 	}
-	return a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}}, false)
+	return a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: []geminiPart{{Text: text}}}}, false)
+}
+
+// textLeft is the event of the text that still waits, or nil.
+func (a *streamAccumulator) textLeft() []byte {
+	if a.held == "" {
+		return nil
+	}
+	ev, _ := a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: textParts(a.held)}}, false)
+	a.held = ""
+	return ev
+}
+
+// textParts is text as parts: none for an empty one.
+func textParts(text string) []geminiPart {
+	if text == "" {
+		return nil
+	}
+	return []geminiPart{{Text: text}}
 }
 
 // addCalls keeps the fragments of the calls. A call goes out whole, at the end.
@@ -209,12 +239,12 @@ func (a *streamAccumulator) calls() []geminiPart {
 	return parts
 }
 
-// finish sends the end of the answer, with text, the parts of its last chunk, and the
-// calls. One that ended by itself has a part, an empty text when there is nothing else, as
-// Google sends it. A blocked one has none, there too.
-func (a *streamAccumulator) finish(text []geminiPart) ([]byte, error) {
+// finish sends the end of the answer, with text, what is left of it, and the calls. One
+// that ended by itself has a part, an empty text when there is nothing else, as Google
+// sends it. A blocked one has none, there too.
+func (a *streamAccumulator) finish(text string) ([]byte, error) {
 	a.ended = true
-	a.last.Content.Parts = append(text, a.calls()...)
+	a.last.Content.Parts = append(textParts(text), a.calls()...)
 	if reason := a.last.FinishReason; len(a.last.Content.Parts) == 0 && (reason == "STOP" || reason == "MAX_TOKENS") {
 		a.last.Content.Parts = []geminiPart{{}}
 	}
@@ -231,9 +261,9 @@ func (a *streamAccumulator) end() []byte {
 	var err error
 	switch {
 	case a.last != nil && !a.ended:
-		ev, err = a.finish(nil)
-	case a.ended && (a.unsent || len(a.toolArgs) > 0):
-		parts := a.calls()
+		ev, err = a.finish(a.held)
+	case a.ended && (a.unsent || a.held != "" || len(a.toolArgs) > 0):
+		parts := append(textParts(a.held), a.calls()...)
 		if len(parts) == 0 {
 			parts = []geminiPart{{}}
 		}

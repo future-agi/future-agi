@@ -4116,9 +4116,9 @@ Proof: `TestAResultAnswersTheCallWithItsID`,
   Google sends it. An answer that was blocked has no content, as at Google.
 - This needs `google-genai` 1.58.0 or newer for Python and `google.golang.org/genai`
   1.76.0 or newer for Go. Python up to 1.55.0 and Go up to 1.75.0 take an empty text for no
-  part: they still drop a turn of text, and they keep a call but drop its result. For
-  TypeScript, `@google/genai` 1.5.0 will do. It drops an empty answer, as Go does up to
-  1.85.0, and 3.12.0 keeps that one too.
+  part. They still drop most turns of text, but none that they keep today. They keep a call
+  now, but drop its result. For TypeScript, `@google/genai` 1.5.0 will do. It drops an
+  empty answer, as Go does up to 1.85.0, and 3.12.0 keeps that one too.
 - A call in the history that has no result gets `(no result)`, and `(empty answer)` for the
   answer to it, in what the provider gets. Without them the providers refuse such a chat
   for good.
@@ -4128,8 +4128,10 @@ Proof: `TestAResultAnswersTheCallWithItsID`,
 - An answer that was empty, or only spaces and line breaks, is `(empty answer)` in the
   history that the provider gets. With a call beside it, its text is left out. Some
   providers refuse a blank text, and others two messages of the user in a row.
-- Text goes out at once, also from a server that writes a finish reason on every chunk.
-  Such a server's calls come whole. The usage comes with the end of the answer only.
+- Text goes out at once. Only a text beside a finish reason waits for the server's next
+  chunk, or its end: when it was the last one, it goes out together with the finish reason.
+  From a server that writes one on every chunk, each text comes one chunk later than before,
+  and its calls come whole. The usage comes with the end of the answer only.
 - While the pieces of a long call arrive, or the thoughts of a model that sends them in
   OpenAI's form, an event with an empty text goes out every ten seconds, so that no proxy
   on the way ends the connection. While a provider sends nothing, or thinks in the form
