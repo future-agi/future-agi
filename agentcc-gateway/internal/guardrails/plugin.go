@@ -202,10 +202,14 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 			CallerMetadataKeys: rc.CustomMetadataKeys,
 		}
 
+		input.Route = routeOf(ctx, rc, input.Request)
 		result := p.engine.RunPre(ctx, input, keyPolicy, reqPolicy)
 		pluginResult := p.processResult(rc, result)
 		if pluginResult.Action != pipeline.Continue {
 			return pluginResult
+		}
+		for _, name := range result.Unlisted {
+			noteUnlisted(rc, models.GuardrailResult{}, name)
 		}
 	}
 
@@ -988,6 +992,8 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		return pipeline.ResultError(blockErr)
 	}
 
+	noteAllUnlisted(rc, models.GuardrailResult{PolicyName: "Organization guardrails", PolicyScope: "org"}, checks, outcomes)
+
 	// Apply metadata for non-blocking triggers.
 	if len(result.Triggered) > 0 {
 		p.applyMetadata(rc, result)
@@ -1019,6 +1025,7 @@ func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, 
 	if stage == StagePre {
 		input.InspectionRequest = rc.SelectedGuardrailRequest
 		input.SentFields = sentFields(rc)
+		input.Route = routeOf(ctx, rc, input.Request)
 	}
 	if stage == StagePost {
 		input.Request = requestForAnswerChecks(ctx, rc)

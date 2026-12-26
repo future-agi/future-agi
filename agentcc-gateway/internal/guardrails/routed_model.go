@@ -20,16 +20,20 @@ type Route struct {
 	Another bool     // routing chose another model, and not only another name of this one
 }
 
-// routeOf is the Route of read, the request as a rule reads it. It is empty where read has
-// the name that is sent.
+// routeOf is the Route of read, the request as a rule reads it: a rule of the gateway's
+// configuration, a check of the organization or one of a key's policy, on every route. It
+// is empty where read has the name that is sent.
 func routeOf(ctx context.Context, rc *models.RequestContext, read *models.ChatCompletionRequest) (route Route) {
-	if read == nil || read == rc.Request || read.Model == "" || read.Model != rc.Model {
+	if read == nil || read == rc.Request || read.Model == "" || read.Model != rc.Model && read.Model != rc.RequestedModel {
 		return Route{}
 	}
 	chosen := cmp.Or(rc.RoutedModel, rc.Model)
 	sent := []string{chosen}
 	if body := requestForChecks(ctx, rc); body != nil {
 		sent = append(sent, body.Model)
+	}
+	if view, ok := rc.PassThrough.(interface{ SentModel() string }); ok {
+		sent = append(sent, view.SentModel())
 	}
 	for _, name := range sent {
 		if name == "" || name == read.Model {

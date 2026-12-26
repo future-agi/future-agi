@@ -18,7 +18,8 @@ import (
 // the decoded value, never from the body: the value is what the provider
 // gets, whatever spelling or repeated key the body used.
 type Fields struct {
-	model string
+	model string  // that the caller asked for
+	sends *string // where the one stands that the provider gets
 	read  func() ([]Field, string)
 
 	done   bool
@@ -43,14 +44,19 @@ type Field struct {
 	Set func(string)
 }
 
-// NewFields is a request whose texts read gives: the texts the provider
-// reads, and, when part or all of the request is not text the checks can
-// read (token ids, an audio file, a document), why. It is called once when
-// a check first reads the request, and again after a rewrite, to read what
-// the provider will get.
-func NewFields(model string, read func() ([]Field, string)) *Fields {
-	return &Fields{model: model, read: read}
+// NewFields is a request for *model, as the caller asked for it: the handler
+// writes the name that the provider gets there (SentModel). read gives the
+// texts the provider reads, and, when part or all of the request is not text
+// the checks can read (token ids, an audio file, a document), why. It is
+// called once when a check first reads the request, and again after a rewrite,
+// to read what the provider will get.
+func NewFields(model *string, read func() ([]Field, string)) *Fields {
+	return &Fields{model: *model, sends: model, read: read}
 }
+
+// SentModel is the model that the provider gets. The checks read the one that
+// the caller asked for, and are asked about this one too.
+func (f *Fields) SentModel() string { return *f.sends }
 
 // NoChatAnswer marks f (models.NoChatAnswer): every API read as Fields
 // answers with something other than model text the checks on the answer
@@ -172,21 +178,21 @@ func (f *Fields) ApplyChecks() error {
 // list of such lists), which the provider decodes into the text it embeds,
 // are not text the gateway can read, nor is an input of any other type.
 func Embedding(req *models.EmbeddingRequest) *Fields {
-	return NewFields(req.Model, func() ([]Field, string) {
+	return NewFields(&req.Model, func() ([]Field, string) {
 		return stringOrList("input", req.Input, func(raw json.RawMessage) { req.Input = raw }, "token ids")
 	})
 }
 
 // Image is an image generation request: its prompt.
 func Image(req *models.ImageRequest) *Fields {
-	return NewFields(req.Model, func() ([]Field, string) {
+	return NewFields(&req.Model, func() ([]Field, string) {
 		return []Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, ""
 	})
 }
 
 // Speech is a text-to-speech request: the input it speaks.
 func Speech(req *models.SpeechRequest) *Fields {
-	return NewFields(req.Model, func() ([]Field, string) {
+	return NewFields(&req.Model, func() ([]Field, string) {
 		return []Field{{At: "input", Text: req.Input, Set: func(s string) { req.Input = s }}}, ""
 	})
 }
@@ -198,21 +204,21 @@ const audioUnread = "its audio file is not text the checks can read"
 // Transcription is a transcription request: its prompt is read, and its
 // audio file is not, so the request is never read whole.
 func Transcription(req *models.TranscriptionRequest) *Fields {
-	return NewFields(req.Model, func() ([]Field, string) {
+	return NewFields(&req.Model, func() ([]Field, string) {
 		return []Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, audioUnread
 	})
 }
 
 // Translation is a translation request, read as a transcription is.
 func Translation(req *models.TranslationRequest) *Fields {
-	return NewFields(req.Model, func() ([]Field, string) {
+	return NewFields(&req.Model, func() ([]Field, string) {
 		return []Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, audioUnread
 	})
 }
 
 // Rerank is a rerank request: its query, then each document.
 func Rerank(req *models.RerankRequest) *Fields {
-	return NewFields(req.Model, func() ([]Field, string) {
+	return NewFields(&req.Model, func() ([]Field, string) {
 		fields := make([]Field, 0, 1+len(req.Documents))
 		fields = append(fields, Field{At: "query", Text: req.Query, Set: func(s string) { req.Query = s }})
 		for i, d := range req.Documents {
@@ -229,7 +235,7 @@ func Rerank(req *models.RerankRequest) *Fields {
 
 // Search is a search request: its query, a string or a list of strings.
 func Search(req *models.SearchRequest) *Fields {
-	return NewFields(req.SearchProvider, func() ([]Field, string) {
+	return NewFields(&req.SearchProvider, func() ([]Field, string) {
 		return stringOrList("query", req.QueryRaw, func(raw json.RawMessage) { req.QueryRaw = raw }, "not text")
 	})
 }
@@ -242,13 +248,13 @@ func OCR(req *models.OCRRequest) *Fields {
 	if kind == "" {
 		kind = "document"
 	}
-	return NewFields(req.Model, func() ([]Field, string) {
+	return NewFields(&req.Model, func() ([]Field, string) {
 		return nil, fmt.Sprintf("its document (%s) is not text the checks can read", kind)
 	})
 }
 
 // VideoPrompt is a video generation request's prompt, which set rewrites.
-func VideoPrompt(model string, prompt *string) *Fields {
+func VideoPrompt(model, prompt *string) *Fields {
 	return NewFields(model, func() ([]Field, string) {
 		return []Field{{At: "prompt", Text: *prompt, Set: func(s string) { *prompt = s }}}, ""
 	})
