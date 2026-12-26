@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
-import { Button, Stack, TextField, Typography } from "@mui/material";
+import { Button, Link, Stack, TextField, Typography } from "@mui/material";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useDebounce } from "src/hooks/use-debounce";
 import { paths } from "src/routes/paths";
@@ -27,6 +27,7 @@ import {
   makerWords,
   pastLine,
   quietLine,
+  tellsWhen,
   tooFewWords,
   watchCondition,
   watchKind,
@@ -55,6 +56,8 @@ function saveError(failure) {
   );
   if (/^emails\b/i.test(said ?? ""))
     return "The alert wasn't saved: an email address isn't right.";
+  if (/^slack_webhook_url\b/i.test(said ?? ""))
+    return "The alert wasn't saved: that is no Slack webhook. It starts with https://hooks.slack.com/services/.";
   return said
     ? `The alert wasn't saved: ${said.trim().replace(/\.?$/, ".")}`
     : "The alert wasn't saved. Try again.";
@@ -78,6 +81,7 @@ export default function WatchStep({
   behind,
   count = null,
   alert = null,
+  muted = null,
   filtered = false,
   open,
   onOpen,
@@ -390,6 +394,18 @@ export default function WatchStep({
     threshold: savedValue,
     units,
   });
+  // Another alert, of whatever it watches, in the same words.
+  const conditionOf = (other) =>
+    watchCondition({
+      name: topic.name,
+      basic: watches(other) === "errors",
+      kind: other.kind,
+      threshold:
+        watches(other) === "count"
+          ? Math.round(other.threshold)
+          : Math.round(100 * other.threshold),
+      units,
+    });
   // The line in the picture is the goal only while the alert keeps to it.
   const lineAt = (percent) => ({
     goal: percent / 100,
@@ -461,7 +477,7 @@ export default function WatchStep({
           error={error}
           busy={pending}
           confirmLabel={pending ? "Saving…" : "Save alert"}
-          confirmTip="It sits in Alerts and tells you once, then keeps watching."
+          confirmTip={tellsWhen(kind, judgedOn)}
           confirmDisabled={invalid}
           onConfirm={submit}
           extraAction={
@@ -529,6 +545,22 @@ export default function WatchStep({
               Saving changes the alert already on this topic.
             </Typography>
           )}
+          {muted && !alertId && (
+            <Typography variant="s1" color="text.secondary">
+              {`This topic has an alert that is muted: ${conditionOf(muted)}. This one is saved beside it. `}
+              <Link
+                component="button"
+                type="button"
+                variant="s1"
+                color="text.primary"
+                underline="always"
+                onClick={() => navigate(paths.dashboard.alerts)}
+                sx={{ fontFamily: "inherit", verticalAlign: "baseline" }}
+              >
+                Turn it on in Alerts
+              </Link>
+            </Typography>
+          )}
         </ConfirmStepDrawer>
       )}
       {view && alertId && (
@@ -594,6 +626,8 @@ WatchStep.propTypes = {
   }),
   // The alert this step saves and changes (`ourAlert`), or null.
   alert: PropTypes.object,
+  // Another of the topic's that is muted (`mutedAlert`), or null.
+  muted: PropTypes.object,
   filtered: PropTypes.bool,
   open: PropTypes.bool.isRequired,
   onOpen: PropTypes.func.isRequired,

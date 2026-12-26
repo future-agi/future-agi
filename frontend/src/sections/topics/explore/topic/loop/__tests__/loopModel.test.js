@@ -25,6 +25,7 @@ import {
   isEmail,
   lineProblem,
   makerWords,
+  mutedAlert,
   nextTests,
   ourAlert,
   passesWhenOf,
@@ -38,6 +39,7 @@ import {
   stepNumbers,
   stepOrder,
   takesCases,
+  tellsWhen,
   testsLine,
   testsState,
   testsTodo,
@@ -614,9 +616,24 @@ describe("Track", () => {
       "r",
     );
     // One that is off watches nothing: a new one is offered.
-    expect(ourAlert([{ ...on, status: "muted" }], "errors")).toBeNull();
+    const off = { ...on, status: "muted" };
+    expect(ourAlert([off], "errors")).toBeNull();
+    // It is named beside the new one, unless it is the one that is shown.
+    expect(mutedAlert([errors, off], errors)).toBe(off);
+    expect(mutedAlert([off], off)).toBeNull();
+    expect(mutedAlert([on, errors, null], null)).toBeNull();
+    expect(mutedAlert(undefined, null)).toBeNull();
     expect(watches(errors)).toBe("errors");
     expect(watches({ kind: "measure_above", measure: "latency" })).toBeNull();
+  });
+
+  it("says how often it tells: a drop again while it lasts", () => {
+    expect(tellsWhen("measure_below", 14)).toMatch(
+      /when it drops, then every 14 days while it stays below/,
+    );
+    expect(tellsWhen("measure_below", 1)).toMatch(/then every day while/);
+    expect(tellsWhen("measure_above", 7)).toMatch(/each time this happens/);
+    expect(tellsWhen("volume_below", null)).toMatch(/each time this happens/);
   });
 
   it("says when there are too few to judge, for a rate and for a count", () => {

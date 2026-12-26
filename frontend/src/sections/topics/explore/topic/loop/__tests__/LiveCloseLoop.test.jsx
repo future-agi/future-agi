@@ -1686,6 +1686,40 @@ describe("Track", () => {
     );
   });
 
+  it("names an alert of the topic's that is muted beside a new one", async () => {
+    // Muted while the project's pages show errors in place of resolution.
+    h.alerts.mockReturnValue({
+      data: { alerts: [{ ...ON, status: "muted", threshold: 0.45 }] },
+    });
+    mount({ basic: true });
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    expect(panel).toHaveTextContent(
+      "This topic has an alert that is muted: Refund status is back above 45%.",
+    );
+    click(panel, "Turn it on in Alerts");
+    expect(where()).toBe("/dashboard/alerts");
+  });
+
+  it("says how a Slack webhook starts when the server refuses one", async () => {
+    h.save.mockRejectedValue({
+      response: {
+        data: {
+          message: "slack_webhook_url: Enter a valid Slack webhook URL.",
+        },
+      },
+    });
+    mount();
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    click(panel, "Save alert");
+    expect(
+      await within(panel).findByText(
+        /that is no Slack webhook. It starts with https:\/\/hooks\.slack\.com\/services\//,
+      ),
+    ).toBeVisible();
+  });
+
   it("says in the server's words why an alert wasn't saved", async () => {
     h.save.mockRejectedValue({
       response: { data: { message: "That webhook is not Slack's" } },

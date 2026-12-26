@@ -775,6 +775,28 @@ export function ourAlert(alerts, shows) {
   return fits.find(on) ?? own.find(on) ?? fits[0] ?? null;
 }
 
+/**
+ * An alert of the topic's that is muted, beside the one the step shows
+ * (`shown`, or null), or null: a second one is not made unawares.
+ */
+export const mutedAlert = (alerts, shown) =>
+  (alerts ?? []).find(
+    (alert) =>
+      watches(alert) && alert.id !== shown?.id && alert.status === "muted",
+  ) ?? null;
+
+/**
+ * How often an alert of this kind tells: a drop is told again while it lasts,
+ * once the `days` it was judged on have passed, the others each time the line
+ * is crossed.
+ */
+export function tellsWhen(kind, days) {
+  if (kind !== "measure_below")
+    return "It sits in Alerts and tells you each time this happens.";
+  const every = days > 1 ? `every ${days} days` : "every day";
+  return `It sits in Alerts and tells you when it drops, then ${every} while it stays below.`;
+}
+
 // The hourly check judges on up to 14 days that hold this many units
 // (tracer.services.topics.alerts).
 export const JUDGED_UNITS = 30;

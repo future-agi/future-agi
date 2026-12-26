@@ -27,6 +27,7 @@ import {
   fixTip,
   goalLine,
   goalTip,
+  mutedAlert,
   ourAlert,
   planTip,
   shortCount,
@@ -261,6 +262,7 @@ export default function LiveCloseLoop({
         behind={route ? undefined : behind}
         count={count}
         alert={watched}
+        muted={mutedAlert(alerts.data?.alerts, watched)}
         filtered={filtered}
       />
     );
