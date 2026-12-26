@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -301,6 +302,8 @@ func TestStreamEventsFromCanonical_EveryEventHasAPart(t *testing.T) {
 			[]string{event(`{"text":"a"}`, `}]`), event(`{"functionCall":{"id":"c","name":"look","args":{"n":1}}}`, `,"finishReason":"STOP"}],`+counts)}},
 		{"a finish_reason and a usage on each piece of a call", []models.StreamChunk{counted(with(call("look", ""), stop)), counted(with(call("", `{"n":`), stop)), counted(with(call("", `1}`), called))},
 			[]string{event(`{"functionCall":{"id":"c","name":"look","args":{"n":1}}}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"another finish_reason after the end", []models.StreamChunk{counted(with(role, stop)), counted(with(text("a"), stop)), counted(with(text("b"), length))},
+			[]string{event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts), event(`{"text":"a"}`, `}]`), event(`{"text":"b"}`, `,"finishReason":"MAX_TOKENS"}],`+counts)}},
 		{"a call does not wait after a usage of its own", []models.StreamChunk{call("look", `{}`), end(&called), usage(12, 4), usage(12, 4)},
 			[]string{event(`{"functionCall":{"id":"c","name":"look","args":{}}}`, `,"finishReason":"STOP"}],`+counts), event(`{"text":""}`, `}],`+counts)}},
 		{"a call after a text that had both", []models.StreamChunk{counted(with(text("a"), stop)), with(call("look", `{"n":`), stop), with(call("", `1}`), called)},
@@ -350,6 +353,48 @@ func TestStreamEventsFromCanonical_ABrokenStreamKeepsItsText(t *testing.T) {
 	}
 	if err := <-failed; err == nil || err.Error() != "synthetic: reset" {
 		t.Errorf("error %v", err)
+	}
+}
+
+// A server that leaves its stream open after the last text does not keep that text back:
+// it goes out after a second, and at once when the request's time is over.
+func TestStreamEventsFromCanonical_ATextWaitsNoLongerThanASecond(t *testing.T) {
+	a, b, stop := "a", "b", "stop"
+	const event = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"%s\"}]}%s}]}\n\n"
+	write := func(chunks chan<- models.StreamChunk) {
+		chunks <- models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{Content: &a}}}}
+		chunks <- models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{Content: &b}, FinishReason: &stop}}}
+	}
+	chunks := make(chan models.StreamChunk)
+	events, _ := translator().StreamEventsFromCanonical(context.Background(), nil, chunks)
+	go write(chunks)
+	for _, want := range []string{fmt.Sprintf(event, "a", ""), fmt.Sprintf(event, "b", "")} {
+		select {
+		case got := <-events:
+			if string(got) != want {
+				t.Errorf("got %s want %s", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no event while the stream is open; want %s", want)
+		}
+	}
+	close(chunks)
+	if got := string(<-events); got != fmt.Sprintf(event, "", `,"finishReason":"STOP"`) {
+		t.Errorf("the end is %s", got)
+	}
+	for range 50 {
+		ctx, end := context.WithCancel(context.Background())
+		chunks := make(chan models.StreamChunk)
+		events, _ := translator().StreamEventsFromCanonical(ctx, nil, chunks)
+		write(chunks)
+		end()
+		var got string
+		for ev := range events {
+			got += string(ev)
+		}
+		if want := fmt.Sprintf(event+event, "a", "", "b", ""); got != want {
+			t.Fatalf("at the end of the request's time: got\n%s\nwant\n%s", got, want)
+		}
 	}
 }
 

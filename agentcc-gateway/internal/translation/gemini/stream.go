@@ -55,11 +55,35 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 			sentAt:   time.Now(),
 		}
 
+		// send puts ev out. It is false when ctx has ended and there is no room for it.
+		send := func(ev []byte) bool {
+			if ev == nil {
+				return true
+			}
+			select {
+			case outCh <- ev:
+				return true
+			default:
+			}
+			select {
+			case outCh <- ev:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+
 		var providerErr error
+		var waited <-chan time.Time // the text that waits has waited for longestWait
 		for {
 			select {
 			case <-ctx.Done():
+				send(state.textLeft())
 				return
+			case <-waited:
+				if waited = nil; !send(state.textLeft()) {
+					return
+				}
 			case err, ok := <-providerErrors:
 				if !ok || err != nil {
 					providerErrors = nil
@@ -74,27 +98,16 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 					default:
 					}
 					if providerErr != nil {
-						// The text that waited for the next chunk was written.
-						if ev := state.textLeft(); ev != nil {
-							select {
-							case outCh <- ev:
-							case <-ctx.Done():
-								return
-							}
-						}
+						send(state.textLeft()) // the provider has written it
 						errCh <- providerErr
 						return
 					}
 					if ctx.Err() != nil {
+						send(state.textLeft())
 						return
 					}
 					// Only a clean end can complete the buffered tool call.
-					if ev := state.end(); ev != nil {
-						select {
-						case outCh <- ev:
-						case <-ctx.Done():
-						}
-					}
+					send(state.end())
 					return
 				}
 
@@ -103,15 +116,11 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 					// Emit a Gemini-format error event then stop.
 					ev = buildErrorEvent(redactForCaller, err)
 				}
-				if ev != nil {
-					select {
-					case outCh <- ev:
-					case <-ctx.Done():
-						return
-					}
-				}
-				if err != nil {
+				if !send(ev) || err != nil {
 					return
+				}
+				if waited = nil; state.held != "" {
+					waited = time.After(longestWait)
 				}
 			}
 		}
@@ -137,7 +146,8 @@ type toolCallAccum struct {
 //
 // A text beside a finish_reason waits for the next chunk. When it was the last one, it
 // goes out with the end: older SDKs of Google drop a turn with an empty text in it. A text
-// waits no longer than that, as some servers write a finish_reason on every chunk.
+// waits no longer than that, as some servers write a finish_reason on every chunk, and
+// never longer than longestWait, as some leave the stream open after their last text.
 type streamAccumulator struct {
 	toolArgs map[int]*toolCallAccum
 	usage    *models.Usage    // of the stream so far
@@ -148,6 +158,9 @@ type streamAccumulator struct {
 	held     string           // the text beside the latest finish_reason
 	sentAt   time.Time        // of the latest event, or the start
 }
+
+// longestWait is how long a text beside a finish_reason waits for the next chunk.
+const longestWait = time.Second
 
 // longestQuiet is how long a stream that brings only fragments of a call, or a
 // model's thoughts, sends nothing. Either can take minutes, and a proxy on the way
@@ -174,7 +187,10 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 			if a.last == nil {
 				a.last = &geminiCandidate{Content: geminiContent{Role: "model"}}
 			}
-			a.last.FinishReason = mapFinishReasonToGemini(*sc.FinishReason)
+			reason := mapFinishReasonToGemini(*sc.FinishReason)
+			// Another reason after the end went out makes another end: the last one counts.
+			a.ended = a.ended && reason == a.last.FinishReason
+			a.last.FinishReason = reason
 		}
 	}
 	a.held = held

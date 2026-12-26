@@ -245,6 +245,9 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 		if i == 0 || content.Role != "model" || req.Contents[i-1].Role != "model" {
 			ids.turn++ // contents of the model that follow each other are one turn
 		}
+		if content.Role == "model" {
+			ids.answer = ids.turn
+		}
 		msgs, partDrops := translateContent(content, "", nativeInspect, ids)
 		drops = append(drops, partDrops...)
 		out.Messages = append(out.Messages, msgs...)
@@ -933,13 +936,16 @@ func deterministicToolCallID(name string, seq int) string {
 // function before it that the client gave the same id. Servers use an id again, in a later
 // turn or for two calls of one turn. Then the responses with this id that come before the
 // next call with it answer as many open calls, those of the latest turns, in the order of
-// the calls. Any other response answers the first call of its function that is still open.
+// the calls. Any other response answers the first call of its function that is still open. One
+// without an id looks first in the answer of the model right before it, when that has an
+// open call for each such response that comes: an older call can have lost its response.
 type callIDs struct {
 	byName    map[string]*namedCalls
 	given     map[givenID][]*turnCalls // of all functions, for a response without a name
 	responses map[string]int           // responses of each function so far
 	seq       int
 	turn      int
+	answer    int // the turn of the latest answer of the model
 	// batches are the calls for the responses with this key that still come
 	// (geminiFuncResponse.together).
 	batches map[responseKey][]*assignedCall
@@ -955,13 +961,26 @@ type responseKey struct {
 type namedCalls struct {
 	calls      []*assignedCall
 	translated int                      // how many of them were translated so far
+	latest     int                      // the first call of latestTurn that can be open
+	latestTurn int                      // the turn of the call that was translated last
+	latestOpen int                      // how many calls of latestTurn are open
 	open       int                      // all calls before this one have their response
 	given      map[givenID][]*turnCalls // the translated ones, by the id that the client gave
 }
 
 type assignedCall struct {
 	id       string
+	of       *namedCalls
+	turn     int // 0 until it is translated
 	answered bool
+}
+
+func (call *assignedCall) answer() string {
+	call.answered = true
+	if call.turn == call.of.latestTurn {
+		call.of.latestOpen--
+	}
+	return call.id
 }
 
 // turnCalls are the calls of one turn that have the same given id.
@@ -974,8 +993,8 @@ func newCallIDs() *callIDs {
 	return &callIDs{byName: map[string]*namedCalls{}, given: map[givenID][]*turnCalls{}, responses: map[string]int{}, batches: map[responseKey][]*assignedCall{}}
 }
 
-// countTogether tells each response with an id how many responses that say the same come
-// from it on, itself included, before the next call with this id.
+// countTogether tells each response how many responses that say the same come from it on,
+// itself included, before the next call with this id, or without one of this function.
 func countTogether(contents []geminiContent) {
 	counts := map[responseKey]int{}
 	var count func(parts []geminiPart)
@@ -983,12 +1002,12 @@ func countTogether(contents []geminiContent) {
 		for _, part := range slices.Backward(parts) {
 			if response := part.FunctionResponse; response != nil {
 				count(response.Parts)
-				if key := (responseKey{response.Name, response.ID}); response.ID != "" {
-					counts[key]++
-					response.together = counts[key]
-				}
+				key := responseKey{response.Name, response.ID}
+				counts[key]++
+				response.together = counts[key]
 			}
-			if call := part.FunctionCall; call != nil && call.ID != "" {
+			if call := part.FunctionCall; call != nil {
+				delete(counts, responseKey{call.Name, ""})
 				delete(counts, responseKey{call.Name, call.ID})
 				delete(counts, responseKey{"", call.ID})
 			}
@@ -1005,7 +1024,7 @@ func (c *callIDs) add(call *geminiFunctionCall) {
 		named = &namedCalls{given: map[givenID][]*turnCalls{}}
 		c.byName[call.Name] = named
 	}
-	named.calls = append(named.calls, &assignedCall{id: deterministicToolCallID(call.Name, c.seq)})
+	named.calls = append(named.calls, &assignedCall{id: deterministicToolCallID(call.Name, c.seq), of: named})
 	c.seq++
 }
 
@@ -1016,7 +1035,12 @@ func (c *callIDs) next(call *geminiFunctionCall) string {
 		return deterministicToolCallID("orphan_"+call.Name, c.seq)
 	}
 	assigned := named.calls[named.translated]
+	if named.latestTurn != c.turn {
+		named.latest, named.latestTurn, named.latestOpen = named.translated, c.turn, 0
+	}
+	assigned.turn = c.turn
 	named.translated++
+	named.latestOpen++
 	if call.ID != "" {
 		for _, given := range []map[givenID][]*turnCalls{c.given, named.given} {
 			turns := given[call.ID]
@@ -1057,15 +1081,20 @@ func (c *callIDs) answered(response *geminiFuncResponse) string {
 			delete(c.batches, key)
 		}
 		if call != nil {
-			call.answered = true
-			return call.id
+			return call.answer()
 		}
 	}
 	if named != nil {
+		if response.ID == "" && named.latestTurn == c.answer && response.together <= named.latestOpen {
+			for ; named.latest < named.translated; named.latest++ {
+				if call := named.calls[named.latest]; !call.answered {
+					return call.answer()
+				}
+			}
+		}
 		for ; named.open < len(named.calls); named.open++ {
 			if call := named.calls[named.open]; !call.answered {
-				call.answered = true
-				return call.id
+				return call.answer()
 			}
 		}
 	}

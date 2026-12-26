@@ -116,6 +116,14 @@ func TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn(t *testing.T) {
 			map[string]string{"first": "1", "second": "2"}},
 		"a function that was never called": {turns(call("x", "search", "first"), result("x", "other", "0")+","+result("x", "search", "1")),
 			map[string]string{"first": "1", "": "0"}},
+		"no ids, the call before it has lost its result": {turns(call("", "search", "first"), `{"text":"Again."}`, call("", "search", "second"), result("", "search", "found")),
+			map[string]string{"first": noResult, "second": "found"}},
+		"no ids, two calls in the last answer": {turns(call("", "search", "first"), `{"text":"Again."}`, call("", "search", "second")+","+call("", "search", "third"), result("", "search", "2")+","+result("", "search", "3")),
+			map[string]string{"first": noResult, "second": "2", "third": "3"}},
+		"no ids, two open turns, results together": {turns(call("", "search", "first"), `{"text":"Go on."}`, call("", "search", "second"), result("", "search", "1")+","+result("", "search", "2")),
+			map[string]string{"first": "1", "second": "2"}},
+		"no ids, a result after an answer without a call": {turns(call("", "search", "first"), `{"text":"Go on."}`, `{"text":"Yes?"}`, result("", "search", "1")),
+			map[string]string{"first": "1"}},
 		"an id of a call that comes later": {turns(call("a", "search", "first"), result("b", "search", "1"), call("b", "search", "second"), result("b", "search", "2")),
 			map[string]string{"first": "1", "second": "2"}},
 	} {
@@ -169,7 +177,9 @@ func TestALongHistoryOfCallsTakesNoLongerPerCall(t *testing.T) {
 			var made, answered []string
 			countTogether(contents)
 			for _, content := range contents {
-				ids.turn++
+				if ids.turn++; content.Role == "model" {
+					ids.answer = ids.turn
+				}
 				for _, part := range content.Parts {
 					if part.FunctionCall != nil {
 						made = append(made, ids.next(part.FunctionCall))
