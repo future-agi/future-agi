@@ -44,6 +44,7 @@ import {
   canonicalDataType,
   getBillingV2Endpoint,
   normalizeLogStorageMode,
+  leavesLogModeForGood,
   offeredLogStorageOptions,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
@@ -527,6 +528,11 @@ export default function RetentionChangeDialog({
                   })}
                 </Stack>
               </RadioGroup>
+              {leavesLogModeForGood(currentLogMode, selectedLogMode) && (
+                <Typography typography="s3" color="warning.main" mt={1}>
+                  {`You cannot choose ${logStorageOptions.find((opt) => opt.key === currentLogMode)?.label} again for now.`}
+                </Typography>
+              )}
             </FormControl>
           )}
 

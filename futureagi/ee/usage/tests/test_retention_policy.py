@@ -643,12 +643,20 @@ class TestRetentionPolicyAPIAndTenantIsolation:
             force_authenticate(request, user=admin)
             return view.as_view()(request)
 
-        for name in ("observe_100", "indexed"):
-            refused = send(gateway_log_storage_mode=name)
-            assert refused.status_code == 400
-            assert refused.data["code"] == "mode_not_offered"
-            assert "Raw gateway logs" in refused.data["result"]
+        applied = "agentcc.services.config_push.resolve_org_log_storage_mode"
+        with patch(applied, return_value="raw_050"):
+            for name in ("observe_100", "indexed"):
+                refused = send(gateway_log_storage_mode=name)
+                assert refused.status_code == 400
+                assert refused.data["code"] == "mode_not_offered"
+                assert "Raw gateway logs" in refused.data["result"]
+                assert "Nothing was changed." in refused.data["result"]
         assert retention_env.manager.rows == []
+
+        # Nor is it refused where only the gateway runs with it.
+        with patch(applied, return_value="observe_100"):
+            assert send(gateway_log_storage_mode="observe_100").status_code == 200
+        retention_env.manager.rows.clear()
 
         # Who has it keeps it, also when a form sends it along with other days.
         row = retention_env.manager.create(

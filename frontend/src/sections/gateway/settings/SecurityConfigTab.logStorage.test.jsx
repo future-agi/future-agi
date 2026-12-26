@@ -114,6 +114,30 @@ describe("SecurityConfigTab gateway request log storage", () => {
     },
   );
 
+  it("asks once before somebody leaves a mode that nobody can choose again", async () => {
+    get.mockResolvedValue(applied("observe_100"));
+    post.mockResolvedValue({ data: { status: true } });
+    render(<Tab />);
+    await waitFor(() =>
+      expect(select()).toHaveTextContent("Full Observe traces"),
+    );
+    choose("Raw gateway logs");
+    const words = /You cannot choose Full Observe traces again for now\./;
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText(words)).toBeNull());
+    expect(post).not.toHaveBeenCalled();
+    expect(select()).toHaveTextContent("Full Observe traces");
+
+    choose("Raw gateway logs");
+    fireEvent.click(await screen.findByRole("button", { name: "Change mode" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/usage/v2/retention/update/", {
+        gateway_log_storage_mode: "raw_050",
+      }),
+    );
+  });
+
   it("shows an aliased saved mode under its canonical option", async () => {
     get.mockResolvedValue(applied("indexed"));
     render(<Tab />);

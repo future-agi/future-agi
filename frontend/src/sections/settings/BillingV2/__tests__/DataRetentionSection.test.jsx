@@ -414,6 +414,18 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     const dialog = await screen.findByTestId("retention-change-dialog");
     const saved = within(dialog).getByTestId("gateway-log-option-observe_100");
     expect(saved).toHaveTextContent("Full trace and eval index");
+    expect(saved).toHaveTextContent(
+      "Stores the same as Raw gateway logs at the moment. Requests are not in Observe yet.",
+    );
+
+    // Leaving it is for good, and the page says so before Save.
+    const forGood =
+      "You cannot choose Full trace and eval index again for now.";
+    expect(within(dialog).queryByText(forGood)).toBeNull();
+    fireEvent.click(within(dialog).getByTestId("gateway-log-option-raw_050"));
+    expect(within(dialog).getByText(forGood)).toBeInTheDocument();
+    fireEvent.click(saved);
+    expect(within(dialog).queryByText(forGood)).toBeNull();
 
     // Other days can be saved beside it, and the mode is not touched.
     fireEvent.click(within(dialog).getByTestId("retention-window-180"));

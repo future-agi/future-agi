@@ -93,8 +93,9 @@ export const DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS = Object.freeze([
     label: "Full Observe traces",
     usdPerGb: 1.0,
     rateLabel: "$1.00/GB",
+    // Only who has this mode sees it, and it does nothing more yet.
     description:
-      "Promoted to Observe traces, searchable and ready for evaluations.",
+      "Stores the same as Raw gateway logs at the moment. Requests are not in Observe yet.",
   }),
 ]);
 
@@ -108,6 +109,10 @@ export function offeredLogStorageOptions(options, savedMode) {
     ({ key }) => key === savedMode || !LOG_MODES_NOT_OFFERED.has(key),
   );
 }
+
+/** Whether a change away from the saved mode is for good, as nobody can choose it. */
+export const leavesLogModeForGood = (savedMode, nextMode) =>
+  LOG_MODES_NOT_OFFERED.has(savedMode) && nextMode !== savedMode;
 
 const LOG_MODE_METADATA_BY_KEY = Object.freeze(
   Object.fromEntries(

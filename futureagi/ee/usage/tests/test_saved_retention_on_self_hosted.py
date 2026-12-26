@@ -31,7 +31,7 @@ from ee.usage.tests.test_data_retention_enforcement_db import (
 
 pytestmark = pytest.mark.django_db
 
-MODES = ("off", "raw_050")
+MODES = ("off", "raw_050", "observe_100")
 
 
 @pytest.fixture
@@ -88,6 +88,20 @@ def _enter_days(org: Organization, days: int) -> None:
     )
 
 
+def _choose(org: Organization, mode: str) -> None:
+    """The log storage mode. Who has observe_100 keeps it, but nobody can choose it
+    any more, so its row is made as an older version made it."""
+    if mode == "observe_100":
+        OrganizationRetentionPolicy.objects.create(
+            organization=org,
+            data_type="gateway_logs",
+            retention_days=14,
+            gateway_log_storage_mode=mode,
+        )
+        return
+    rp.apply_retention_change(org, {"gateway_log_storage_mode": mode}, self_hosted=True)
+
+
 def _migration_0044(org: Organization) -> None:
     for stream in ("traces", "gateway_logs", "eval_results", "sim_recordings"):
         PlanEntitlement.objects.create(
@@ -105,9 +119,7 @@ class TestSelfHosted:
     def test_the_choice_of_a_storage_mode_deletes_no_log(self, org, mode):
         assert _ages_left_after_the_night(org) == [2, 20, 400]
 
-        rp.apply_retention_change(
-            org, {"gateway_log_storage_mode": mode}, self_hosted=True
-        )
+        _choose(org, mode)
 
         row = OrganizationRetentionPolicy.objects.get(organization=org)
         assert row.gateway_log_storage_mode == mode
@@ -121,9 +133,7 @@ class TestSelfHosted:
         _enter_days(org, 365)
         assert _ages_left_after_the_night(org) == [2, 20]
 
-        rp.apply_retention_change(
-            org, {"gateway_log_storage_mode": mode}, self_hosted=True
-        )
+        _choose(org, mode)
 
         assert _ages_left_after_the_night(org) == [2, 20]
 
