@@ -125,9 +125,10 @@ const median = (numbers) => {
 
 /**
  * The line through the days: { values, over }. Where a usual day holds too few
- * answers to be steady, each value is that of the days around it together,
- * weighed by their answers (`over` of them), and null where none of those has
- * any. Weeks, busy days and short ranges are drawn as they are (`over` 1).
+ * answers to be steady, each value is that of the `over` days up to and with
+ * it together, weighed by their answers, so the last one is what the last week
+ * says. Null before there are that many days, and where none of them has an
+ * answer. Weeks, busy days and short ranges are drawn as they are (`over` 1).
  */
 export function calmLine(points, step) {
   const answered = points.filter((point) => point.n);
@@ -137,17 +138,14 @@ export function calmLine(points, step) {
     median(answered.map((point) => point.n)) >= STEADY_ANSWERS
   )
     return { values: points.map((point) => point.value), over: 1 };
-  const reach = Math.floor(SMOOTHED_OVER_DAYS / 2);
-  const first = points.indexOf(answered[0]);
-  const last = points.indexOf(answered[answered.length - 1]);
   const values = points.map((_, index) => {
-    if (index < first || index > last) return null;
-    const near = points
-      .slice(Math.max(0, index - reach), index + reach + 1)
+    if (index + 1 < SMOOTHED_OVER_DAYS) return null;
+    const upTo = points
+      .slice(index + 1 - SMOOTHED_OVER_DAYS, index + 1)
       .filter((point) => point.n && point.value != null);
-    const n = near.reduce((sum, point) => sum + point.n, 0);
+    const n = upTo.reduce((sum, point) => sum + point.n, 0);
     return n
-      ? near.reduce((sum, point) => sum + point.value * point.n, 0) / n
+      ? upTo.reduce((sum, point) => sum + point.value * point.n, 0) / n
       : null;
   });
   return { values, over: SMOOTHED_OVER_DAYS };
@@ -194,11 +192,20 @@ export function trendModel({
     height: heightOf(values[index]),
   }));
   const line = calmLine(points, kind === "text" ? null : step);
+  const last = line.values[line.values.length - 1];
   return {
     min,
     max,
     points,
-    line: { over: line.over, heights: line.values.map(heightOf) },
+    line: {
+      over: line.over,
+      heights: line.values.map(heightOf),
+      // What the line says at its right end, to write beside it.
+      end:
+        line.over > 1 && last != null
+          ? { value: last, height: heightOf(last) }
+          : null,
+    },
     before:
       kind !== "text" && before != null && before >= min && before <= max
         ? { value: before, height: (before - min) / (max - min) }

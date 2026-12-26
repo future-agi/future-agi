@@ -284,13 +284,15 @@ describe("one score", () => {
   it("opens a day with the hours it covers, and none that has no answer", () => {
     one(thumbsReport());
     expect(screen.getAllByTestId("score-day").length).toBeGreaterThan(15);
-    // Days of three answers and one say little: the line goes through seven
-    // together, and no day is said to stand out.
+    // Days of three answers and one say little: the line holds seven together,
+    // and no day is said to stand out. The last seven have no answer, so there
+    // is nothing to write at its end.
     expect(
       screen.getByText(
-        "Line: 7 days together. Dots: single days, none further off than chance explains. Dashed: 70% in the 30 days before. Grey bars: how many answers.",
+        "Line: the 7 days up to each day. Dots: single days, none further off than chance explains. Dashed: 70% in the 30 days before. Grey bars: how many answers.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByTestId("score-line-end")).toBeNull();
     expect(screen.queryByTestId("score-day-unusual")).toBeNull();
     const days = screen
       .getAllByTestId("score-day")
@@ -303,6 +305,23 @@ describe("one score", () => {
     expect(days[0].getAttribute("aria-label")).toMatch(
       /100% thumbs up, 3 answers\. Opens 3 traces$/,
     );
+  });
+
+  it("writes at the end of the line what the last seven days say", () => {
+    const report = thumbsReport();
+    const last = (date, n, ratio) => ({
+      ...report.trend[1],
+      date,
+      n,
+      ratios: [{ value: "up", ratio }],
+      start: `${date}T00:00:00Z`,
+    });
+    report.trend = [last("2026-11-15", 2, 0), last("2026-11-19", 6, 1)];
+    one(report);
+    expect(screen.getByTestId("score-line-end")).toHaveTextContent("75%");
+    expect(
+      screen.getByText(/^Line: the 7 days up to each day, 75% at its end\./),
+    ).toBeInTheDocument();
   });
 
   it("opens what a person scored, and what end users did", () => {

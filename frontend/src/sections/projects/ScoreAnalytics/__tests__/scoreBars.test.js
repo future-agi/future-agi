@@ -221,16 +221,41 @@ describe("the line through the days", () => {
   const month = (n) =>
     Array.from({ length: 30 }, (_, index) => day(n, index % 2 ? 1 : 0));
 
-  it("goes through the days around each where a day holds few answers", () => {
+  it("holds the days up to each where a day holds few answers", () => {
     const { values, over } = calmLine(month(4), "day");
     expect(over).toBe(7);
+    // It starts with the seventh day, the first that has seven behind it.
+    expect(values.slice(0, 6)).toEqual(Array(6).fill(null));
     // Up and down each day, and the line stays where they are on average.
-    const inner = values.slice(3, -3);
-    expect(Math.max(...inner)).toBeLessThan(0.6);
-    expect(Math.min(...inner)).toBeGreaterThan(0.4);
+    const drawn = values.slice(6);
+    expect(Math.max(...drawn)).toBeLessThan(0.6);
+    expect(Math.min(...drawn)).toBeGreaterThan(0.4);
   });
 
-  it("weighs a day by its answers, and draws nothing outside them", () => {
+  it("ends with what the last seven days say together", () => {
+    // Four good days at the end of a poor month are four of the last seven.
+    const points = [
+      ...Array.from({ length: 26 }, () => day(2, 0)),
+      ...Array.from({ length: 4 }, () => day(4, 1)),
+    ];
+    const { values } = calmLine(points, "day");
+    expect(values[29]).toBeCloseTo(16 / 22);
+    const report = withScale(thumbsReport());
+    const { line } = trendModel({
+      ...report,
+      trend: points.map(({ n, value }, index) => ({
+        date: String(index),
+        n,
+        ratios: [{ value: "up", ratio: value }],
+      })),
+    });
+    expect(line.end.value).toBeCloseTo(16 / 22);
+    expect(line.end.height).toBe(line.heights[29]);
+    // A line through the days themselves needs no name at its end.
+    expect(trendModel(report).line.end).toBeNull();
+  });
+
+  it("weighs a day by its answers, and draws nothing where none are", () => {
     const points = [
       ...Array.from({ length: 5 }, () => day(0, null)),
       day(9, 1),
@@ -238,9 +263,10 @@ describe("the line through the days", () => {
       ...Array.from({ length: 13 }, () => day(0, null)),
     ];
     const { values } = calmLine(points, "day");
-    expect(values[5]).toBe(0.9);
-    expect(values[4]).toBeNull();
-    expect(values[7]).toBeNull();
+    expect(values[5]).toBeNull();
+    expect(values[6]).toBe(0.9);
+    expect(values[12]).toBe(0);
+    expect(values[13]).toBeNull();
   });
 
   it("is the days themselves where they are steady, few, or weeks", () => {

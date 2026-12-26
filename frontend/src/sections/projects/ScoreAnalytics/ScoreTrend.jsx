@@ -6,12 +6,14 @@ import { format, isSameYear } from "date-fns";
 import { FEW_ANSWERS, barHeights, trendModel } from "./scoreBars";
 import { faintMarkColor, markColor, quietMarkColor } from "./scoreColors";
 import { ItemsInText, OpensItems, useOneTabStop } from "./scoreParts";
+import { NUM, text12 } from "./ScorePart";
 import { beforeText, measureName, measureValue, plural } from "./scoreText";
 
 // The headline day by day (or week by week), with how many answers each day
 // had under it, and the period before as a dashed line. Single days of few
-// answers swing by chance: they are drawn faint, the line goes through the
-// days around each, and only a day that chance does not explain is marked.
+// answers swing by chance: they are drawn faint, the line holds the week up to
+// each and says at its end what the last one says, and only a day that chance
+// does not explain is marked.
 // Each day is a link as tall as the chart, to what was scored that day; with
 // a finger, sliding along the chart names the day and its link below it. The
 // chart is as tall as its place, within reason.
@@ -20,6 +22,8 @@ const PLOT = { min: 132, max: 260 };
 const VOLUME = 26;
 const GAP = 8;
 const AXIS = 44;
+/** Room at the right for what the line says at its end. */
+const END = 40;
 
 /** Which days carry a date under the chart: all of a few, else the ends and
  * one between. */
@@ -126,12 +130,19 @@ export default function ScoreTrend({ report, linksOf }) {
   const isFaint = line.over > 1;
   const volumes = barHeights(points.map((point) => point.n));
   const at = (index) => ((index + 0.5) / points.length) * 100;
-  const path = line.heights
-    .map((height, index) =>
-      height == null ? null : `${at(index)},${(1 - height) * 100}`,
+  // The days themselves are joined across those without answers; a line of
+  // several days together stops where none of them had any.
+  const paths = line.heights
+    .reduce(
+      (parts, height, index) => {
+        if (height == null) return isFaint ? [...parts, []] : parts;
+        parts[parts.length - 1].push(`${at(index)},${(1 - height) * 100}`);
+        return parts;
+      },
+      [[]],
     )
-    .filter(Boolean)
-    .join(" ");
+    .filter((part) => part.length);
+  const right = line.end ? `${END}px` : 0;
   const ticks = [model.max, (model.max + model.min) / 2, model.min].map(say);
   const dates = labelled(points.length);
   const dayForm = isSameYear(new Date(window.start), new Date(window.end))
@@ -161,7 +172,10 @@ export default function ScoreTrend({ report, linksOf }) {
   const key = isText
     ? []
     : [
-        isFaint && `Line: ${line.over} days together. Dots: single days,`,
+        isFaint &&
+          `Line: the ${line.over} days up to each day${
+            line.end ? `, ${say(line.end.value)} at its end` : ""
+          }. Dots: single days,`,
         isFaint &&
           (unusual
             ? "large where chance does not explain the day."
@@ -211,6 +225,7 @@ export default function ScoreTrend({ report, linksOf }) {
         sx={{
           position: "relative",
           ml: `${AXIS}px`,
+          mr: right,
           // The highest dot and its label stay inside the part.
           mt: 0.5,
           flex: 1,
@@ -248,16 +263,38 @@ export default function ScoreTrend({ report, linksOf }) {
                 overflow: "visible",
               }}
             >
-              <polyline
-                points={path}
-                fill="none"
-                stroke={markColor(theme)}
-                strokeWidth={2}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
+              {paths.map((part) => (
+                <polyline
+                  key={part[0]}
+                  points={part.join(" ")}
+                  fill="none"
+                  stroke={markColor(theme)}
+                  strokeWidth={2}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
             </Box>
+            {line.end && (
+              <Typography
+                aria-hidden
+                data-testid="score-line-end"
+                sx={{
+                  ...text12,
+                  ...NUM,
+                  position: "absolute",
+                  left: "100%",
+                  top: fromTop(line.end.height),
+                  transform: "translateY(-50%)",
+                  pl: 0.5,
+                  fontWeight: 600,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {say(line.end.value)}
+              </Typography>
+            )}
           </Box>
         )}
         <Box
@@ -339,7 +376,15 @@ export default function ScoreTrend({ report, linksOf }) {
           })}
         </Box>
       </Box>
-      <Box sx={{ position: "relative", height: 16, mt: 0.5, ml: `${AXIS}px` }}>
+      <Box
+        sx={{
+          position: "relative",
+          height: 16,
+          mt: 0.5,
+          ml: `${AXIS}px`,
+          mr: right,
+        }}
+      >
         {dates.map((index, position) => (
           <Typography
             key={points[index].date}
