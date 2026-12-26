@@ -222,6 +222,46 @@ at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
 one organization, the older version can neither send, give up nor take events for
 it. Delete triggers until fewer are left; that drops their events.
 
+### An event that was not delivered can be sent again
+
+- `POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive`
+  sends a failed event once more, for example when the plan limit that refused it
+  was raised. It answers 202. The body is optional: `{"by": "..."}` names who
+  asked, and the list of deliveries says it (`sentAgain`).
+- The event keeps its delivery id, so a receiver that did take it answers for the
+  run it has already started. When the receiver is away, the event waits like any
+  other.
+- A failed event is kept for this until 24 hours after it came
+  (`sendAgainUntil` in the list), and is forgotten earlier when its trigger, its
+  connection or its organization is deleted, or when the connection has another
+  account, key, owner or destination. After that the answer is 409
+  `delivery_not_kept`. Test events are not kept, nor are events that were
+  rejected.
+- While the connection is switched off or has to be signed in again, the request
+  is refused (409 `connector_not_connected`) and the event stays kept.
+- Kept events take only what the events that wait leave free of the limits above.
+  When there is no room the oldest go first, after the delivery records that are
+  older than a day, and new events are not refused for them. An organization
+  holds no more than before.
+- While the trigger is switched off the request is refused (409
+  `trigger_disabled`).
+- When an organization is erased, `trigger_events` counts the kept events too.
+- An older gateway reads the stored state, and drops what is kept with its next
+  change of it. The sealed content of these events then expires by itself within
+  about a day, also when their trigger or organization is deleted meanwhile.
+
+Proof: `TestTriggerRefusedEventCanBeSentAgain`,
+`TestTriggerSentAgainWaitsForAReceiverThatIsAway`,
+`TestTriggerKeptEventGoesInTime`, `TestTriggerSwitchedOffSendsNothingAgain`,
+`TestTriggerSendAgainRefusals`, `TestTriggerNotKept`,
+`TestTriggerKeptEventsMakeRoom`, `TestTriggerKeptEventsLeaveAFullSnapshot`,
+`TestTriggerOldReceiptsGoBeforeKeptEvents`,
+`TestTriggerKeptEventOutlivesItsConnection`,
+`TestTriggerKeptMeanwhileKeepsItsBody`, `TestControlPlaneTellsAConnectionThatIsOff`,
+`TestTriggerOlderGatewayReadsKeptEvents`, `TestTriggerKeptEventsStayWhole`.
+
+**Who notices:** owners who look at a trigger's deliveries. **What to do:** nothing.
+
 ### "Resources and prompts" lists what the MCP servers offer
 
 - `GET /agentcc/gateways/{id}/mcp-resources/` and `mcp-prompts/` answer with the
