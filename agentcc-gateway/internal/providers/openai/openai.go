@@ -56,6 +56,7 @@ type Provider struct {
 	baseURLHost string
 	// ignoreProviderCost is the config's ignore_provider_cost.
 	ignoreProviderCost bool
+	passUnknownOptions bool // MediaOptions
 }
 
 // officialAPIHost is the host of the official OpenAI API. Other upstreams speak
@@ -151,6 +152,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		configType:         cfg.Type,
 		baseURLHost:        hostname(cfg.BaseURL),
 		ignoreProviderCost: cfg.IgnoreProviderCost,
+		passUnknownOptions: cfg.PassUnknownOptions,
 	}, nil
 }
 
@@ -954,6 +956,11 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	for _, granularity := range req.TimestampGranularities {
 		writer.WriteField("timestamp_granularities[]", granularity)
 	}
+	for _, name := range req.Options.Names() {
+		for _, value := range req.Options[name] {
+			writer.WriteField(name, value)
+		}
+	}
 
 	if err := writer.Close(); err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("closing multipart writer: %v", err))
@@ -1590,6 +1597,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			UpstreamStatus:   status,
 			ProviderStatus:   status,
 			ContentModerated: isModerationMetadata(errResp.Error.Metadata),
+		}
+		if errResp.Error.Param != nil {
+			e.ProviderParam = *errResp.Error.Param
 		}
 		e.RecordRemovedSecrets(errResp.Error.Message, secrets...)
 		e.RecordRemovedSecrets(errResp.Error.Type, secrets...)

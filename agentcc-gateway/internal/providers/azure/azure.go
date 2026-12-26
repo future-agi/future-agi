@@ -44,6 +44,8 @@ type Provider struct {
 	httpClient *http.Client
 	slots      *admission.Limiter
 	tools      learnedRoutes
+
+	passUnknownOptions bool // MediaOptions
 }
 
 // New creates a new Azure OpenAI provider.
@@ -100,6 +102,8 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 			CheckRedirect: common.ProviderCheckRedirect(cfg.Headers),
 		},
 		slots: admission.New(id, cfg.MaxConcurrent, cfg.QueueTimeout),
+
+		passUnknownOptions: cfg.PassUnknownOptions,
 	}, nil
 }
 
@@ -612,6 +616,11 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	for _, granularity := range req.TimestampGranularities {
 		writer.WriteField("timestamp_granularities[]", granularity)
 	}
+	for _, name := range req.Options.Names() {
+		for _, value := range req.Options[name] {
+			writer.WriteField(name, value)
+		}
+	}
 
 	if err := writer.Close(); err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("closing multipart writer: %v", err))
@@ -678,6 +687,9 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			UpstreamStatus: status,
 			ProviderStatus: status,
+		}
+		if errResp.Error.Param != nil {
+			e.ProviderParam = *errResp.Error.Param
 		}
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)

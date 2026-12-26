@@ -1256,6 +1256,12 @@ type ProviderConfig struct {
 	// markup. Any other global provider stays reserved for internal keys.
 	Managed bool `yaml:"managed" json:"managed"`
 
+	// PassUnknownOptions sends the fields of a picture or sound call that the gateway
+	// does not know to this provider as they came, for a proxy or a server of one's own.
+	// Without it such a call carries what the provider's own pages name. The provider's
+	// answer is the answer, also when it refuses such a field.
+	PassUnknownOptions bool `yaml:"pass_unknown_options" json:"pass_unknown_options"`
+
 	// UpstreamFeeBps is what the upstream adds on top of model prices, for
 	// landed cost. Unset means 550 for an openrouter catalog
 	// source and 0 otherwise; read it through EffectiveUpstreamFeeBps.

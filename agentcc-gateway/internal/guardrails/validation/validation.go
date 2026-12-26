@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -155,10 +156,10 @@ func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.Check
 	// the patterns read the arguments of the request's tool calls too
 	// (patternText), where a value a deny pattern names is as much the
 	// request's text as a message is.
-	texts := extractAllTexts(input)
+	texts, options := extractAllTexts(input)
 	combined := patternText(ctx, input, texts)
 	noText := len(texts) == 0 && combined == ""
-	if noText && len(input.Refusals) == 0 {
+	if noText && len(input.Refusals) == 0 && len(options) == 0 {
 		return &guardrails.CheckResult{Pass: true}
 	}
 
@@ -196,9 +197,11 @@ func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.Check
 	// Check deny patterns. They judge what the text says, so they also read
 	// a model's refusal, which the shape rules (lengths, require patterns)
 	// do not (guardrails.CheckInput.Refusals).
+	// The texts of a call's options (models.Message.Option) are read for them too, and
+	// for no other rule.
 	denyText := combined
-	if len(input.Refusals) > 0 {
-		denyText = strings.Join(append([]string{combined}, input.Refusals...), "\n")
+	if len(input.Refusals)+len(options) > 0 {
+		denyText = strings.Join(slices.Concat([]string{combined}, options, input.Refusals), "\n")
 	}
 	for _, re := range g.denyPatterns {
 		if re.MatchString(denyText) {
@@ -249,11 +252,14 @@ func patternText(ctx context.Context, input *guardrails.CheckInput, texts []stri
 	return strings.Join(lines, "\n")
 }
 
-func extractAllTexts(input *guardrails.CheckInput) []string {
-	var texts []string
+// extractAllTexts is the text of each message, and apart from them those of a call's
+// options.
+func extractAllTexts(input *guardrails.CheckInput) (texts, options []string) {
 	if input.Request != nil {
 		for _, m := range input.Request.Messages {
-			if t, ok := guardrails.ContentText(m.Content); ok {
+			if t, ok := guardrails.ContentText(m.Content); ok && m.Option {
+				options = append(options, t)
+			} else if ok {
 				texts = append(texts, t)
 			}
 		}
@@ -265,7 +271,7 @@ func extractAllTexts(input *guardrails.CheckInput) []string {
 			}
 		}
 	}
-	return texts
+	return texts, options
 }
 
 func parseIntConfig(cfg map[string]interface{}, key string) int {

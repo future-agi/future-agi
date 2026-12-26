@@ -73,3 +73,33 @@ func TestAdminOrgConfigurationErrorRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// Both admin routes read a provider setting that the server does not send yet. One that
+// they do not know they refuse.
+func TestAdminOrgConfigReadsPassUnknownOptions(t *testing.T) {
+	const entry = `{"providers":{"own":{"api_key":"k","base_url":"https://example.com","api_format":"openai","models":["m"],"enabled":true%s}}}`
+	for field, want := range map[string]int{"": http.StatusOK, `,"pass_unknown_options":true`: http.StatusOK, `,"no_such_field":true`: http.StatusBadRequest} {
+		config := strings.Replace(entry, "%s", field, 1)
+		for _, bulk := range []bool{false, true} {
+			store := tenant.NewStore()
+			h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
+			payload, method, path, handle := config, http.MethodPut, "/-/orgs/org/config?org_id=org", h.SetOrgConfig
+			if bulk {
+				payload, method, path, handle = `{"org":`+config+`,"other":{}}`, http.MethodPost, "/-/orgs/configs/bulk", h.BulkLoadOrgConfigs
+			}
+			r := httptest.NewRequest(method, path, strings.NewReader(payload))
+			r.Header.Set("Authorization", "Bearer synthetic-admin")
+			w := httptest.NewRecorder()
+			if handle(w, r); w.Code != want {
+				t.Fatalf("%q, all %t: %d %s", field, bulk, w.Code, w.Body)
+			}
+			if want != http.StatusOK {
+				continue
+			}
+			got := store.Get("org").Providers["own"].PassUnknownOptions
+			if asked := field != ""; asked != (got != nil && *got) {
+				t.Errorf("%q, all %t: read as %v", field, bulk, got)
+			}
+		}
+	}
+}

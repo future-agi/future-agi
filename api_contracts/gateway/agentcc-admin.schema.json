@@ -215,6 +215,9 @@
         "conn_pool_size": {
           "type": "integer"
         },
+        "pass_unknown_options": {
+          "type": "boolean"
+        },
         "aws_access_key_id": {
           "type": "string"
         },

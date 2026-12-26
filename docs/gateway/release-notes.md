@@ -205,6 +205,59 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### Options of picture and sound calls reach the provider
+
+- `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/speech/stream` and
+  `/v1/audio/transcriptions` send more of what the caller asks for to OpenAI and Azure:
+  the fields that these providers document, such as `background`, `output_format`,
+  `moderation`, `instructions`, `chunking_strategy`, `known_speaker_names[]` and
+  `include[]`. Before, they were left out without a word.
+- **Everything else is left out as before**, and the response header
+  `x-agentcc-translation-drops` names it. That holds for a field that the provider does not
+  document, and for every such field at another host, also one with OpenAI's API.
+- An entry in the gateway's config file can ask for all of them with
+  `pass_unknown_options: true`, for a proxy or a server of your own. Then each field goes
+  out as it came, and the answer of that server is the answer.
+- Left out and named as well are fields that make a call cost more than the gateway
+  records: `svg`, `output_format` `svg` and `gif`, `frame_count`, `frame_duration_ms`,
+  `partial_images` and `known_speaker_references[]`. The recorded cost of speech is that of
+  its `input`; `instructions` are not in it.
+- When OpenAI or Azure refuses one of these fields by its name, with 400 or 422, the call is
+  made once more without it, and the header names it. Any other refusal is the answer
+  after one call.
+- The gateway's own fields, `session_id` and `agent` and `omega` in `metadata`, are not
+  sent on, as on chat. Nor are the fields that choose a provider on chat, such as `models`
+  and `provider`, and `extra_body`.
+- Guardrails read the free texts among the options that are sent, such as `instructions`,
+  and rewrite them where the provider reads them. A setting such as `webp` or `low` is not
+  read, nor is a picture or a sound as a data address. One in another form of base64 is
+  read by every check but PII detection, which would find numbers in it by chance and so
+  does not see one that somebody puts there, and the check on injected instructions. Rules
+  on the length, the language and the topic of a request judge its prompt or input alone,
+  as before.
+- A picture with `stream: true` is answered with the events of the API
+  (`image_generation.completed`), made when the whole answer is there. Before, the answer
+  was one JSON object, which the client libraries read as a stream without events.
+- A transcript with `stream: true` is answered with events too (`transcript.text.delta`,
+  `transcript.text.done`, and `transcript.text.segment` for one with speakers) when they
+  carry all of it. One with the times of its words, segments, its language or log
+  probabilities, one as text, `srt` or `vtt`, and each of a model with `whisper` in its
+  name is answered whole, as before.
+- `/v1/audio/speech/stream` packs the sound in pieces of its own, so `stream_format` is
+  left out there.
+
+Proof: `TestMediaOptionsReachTheProvider`, `TestAnEntryCanGetEveryField`,
+`TestAMediaCallIsNotRefusedForItsOptions`, `TestARefusalOfTheContentIsNotAskedAgain`,
+`TestAPictureThatCostsMoreIsNotAskedFor`, `TestAMediaCallThatAsksForAStreamGetsEvents`,
+`TestAnAnswerThatEventsCannotCarryStaysWhole`, `TestTheGatewaysOwnFieldsStayHere`,
+`TestChecksReadTheTextsOfMediaOptions`, `TestSettingsAreNoTexts`.
+
+**Who notices:** programs that send such options to OpenAI or Azure: they work now, and an
+option can change what the provider charges on the organization's own key. Organizations
+with guardrails: such options are sent and checked now, so a blocked word in an option such
+as `instructions` refuses the call. **What to do:** a program that sends `stream: true` with
+a picture or a transcript and reads the answer as one JSON object leaves `stream` out.
+
 ### One agent run is found at once in a large request log
 
 - Opening one agent run read every request of the organization, and stopping one read

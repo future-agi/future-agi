@@ -12,6 +12,10 @@ type ImageRequest struct {
 	ResponseFormat string `json:"response_format,omitempty"` // "url"|"b64_json"
 	Style          string `json:"style,omitempty"`           // "natural"|"vivid"
 	User           string `json:"user,omitempty"`
+
+	Options MediaOptions `json:"-"` // the fields the gateway does not know
+	Stream  bool         `json:"-"` // answered by the gateway, from the whole answer
+	LeftOut []string     `json:"-"` // asked for and sent to no provider
 }
 
 // ImageResponse represents an OpenAI-compatible image generation response.

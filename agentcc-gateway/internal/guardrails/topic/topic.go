@@ -172,6 +172,9 @@ func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 		// Each message's text and its tool calls' arguments
 		// (guardrails.MessageText).
 		for i := range input.Request.Messages {
+			if input.Request.Messages[i].Option {
+				continue // beside what the caller asks for
+			}
 			if t, ok := guardrails.MessageText(ctx, &input.Request.Messages[i]); ok {
 				parts = append(parts, t)
 			}

@@ -38,9 +38,23 @@ type Field struct {
 	At string
 	// Text is the text the provider reads.
 	Text string
+	// Option marks a text beside what the caller says (models.Message.Option).
+	Option bool
+	// Sample marks a picture or a sound in base64 (models.Message.Sample).
+	Sample bool
 	// Set writes a rewrite of Text where the provider reads it. A field
 	// without Set cannot be rewritten.
 	Set func(string)
+	// Whole is the value that this text and others are parts of, when it is written
+	// once, after all of them are set.
+	Whole *Whole
+}
+
+// Whole is a value of a request with several texts in it.
+type Whole struct {
+	// Write puts the value, with what was set in it, where the provider reads it.
+	Write func()
+	set   bool
 }
 
 // NewFields is a request whose texts read gives: the texts the provider
@@ -87,7 +101,7 @@ func (f *Fields) ChatRequest(context.Context) (*models.ChatCompletionRequest, st
 				continue // nothing to read, and nothing a check could rewrite
 			}
 			content := marshal(fl.Text)
-			req.Messages = append(req.Messages, models.Message{Role: fieldRole(fl), Content: content})
+			req.Messages = append(req.Messages, models.Message{Role: fieldRole(fl), Content: content, Option: fl.Option, Sample: fl.Sample})
 			f.owner = append(f.owner, i)
 			f.sent = append(f.sent, content)
 		}
@@ -144,7 +158,16 @@ func (f *Fields) ApplyChecks() error {
 		return nil
 	}
 	for _, w := range writes {
-		f.fields[w.field].Set(w.text)
+		fl := f.fields[w.field]
+		if fl.Set(w.text); fl.Whole != nil {
+			fl.Whole.set = true
+		}
+	}
+	for _, w := range writes {
+		if whole := f.fields[w.field].Whole; whole != nil && whole.set {
+			whole.set = false
+			whole.Write()
+		}
 	}
 	again, _ := f.read()
 	if len(again) != len(f.fields) {
@@ -177,17 +200,17 @@ func Embedding(req *models.EmbeddingRequest) *Fields {
 	})
 }
 
-// Image is an image generation request: its prompt.
+// Image is an image generation request: its prompt, and the texts in its options.
 func Image(req *models.ImageRequest) *Fields {
 	return NewFields(req.Model, func() ([]Field, string) {
-		return []Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, ""
+		return append([]Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, mediaOptionFields(req.Options)...), ""
 	})
 }
 
-// Speech is a text-to-speech request: the input it speaks.
+// Speech is a text-to-speech request: the input it speaks, and the texts in its options.
 func Speech(req *models.SpeechRequest) *Fields {
 	return NewFields(req.Model, func() ([]Field, string) {
-		return []Field{{At: "input", Text: req.Input, Set: func(s string) { req.Input = s }}}, ""
+		return append([]Field{{At: "input", Text: req.Input, Set: func(s string) { req.Input = s }}}, mediaOptionFields(req.Options)...), ""
 	})
 }
 
@@ -199,7 +222,7 @@ const audioUnread = "its audio file is not text the checks can read"
 // audio file is not, so the request is never read whole.
 func Transcription(req *models.TranscriptionRequest) *Fields {
 	return NewFields(req.Model, func() ([]Field, string) {
-		return []Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, audioUnread
+		return append([]Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, formOptionFields(req.Options)...), audioUnread
 	})
 }
 
