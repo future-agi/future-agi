@@ -20,6 +20,7 @@ from clickhouse_driver.errors import ServerException
 from clickhouse_driver.util.escape import escape_params
 from django.conf import settings
 from django.core.cache.backends.locmem import LocMemCache
+from rest_framework.response import Response
 
 from tracer.services import exact_aggregation_cache
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
@@ -29,6 +30,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryReadState,
     pinned_read_state,
 )
+from tracer.services.dashboard_result import with_series_shown
 from tracer.tests.test_span_physical_identity_latest import engine as engine
 from tracer.views import dashboard as view
 from tracer.views.dashboard import (
@@ -271,7 +273,7 @@ def test_different_metric_populations_are_not_intersected_to_force_grouping(diff
     assert getattr(builder, "_exact_metric_presence", None) is None
 
 
-def _execute(config, *, worker=False, failure=None, rows=None):
+def _execute(config, *, worker=False, failure=None, rows=None, cached=None):
     scope = MagicMock()
     scope.filter.return_value = scope
     scope.count.return_value = len(config["project_ids"])
@@ -296,7 +298,8 @@ def _execute(config, *, worker=False, failure=None, rows=None):
         ),
         patch("tracer.views.dashboard._fetch_exact_dashboard_rows", fetch),
         patch(
-            "tracer.views.dashboard.read_or_schedule_exact_snapshot", return_value=None
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            return_value=cached,
         ) as cache,
         patch(
             "tracer.views.dashboard._read_dashboard_rollup_fast_path",
@@ -589,6 +592,10 @@ def test_exact_worker_caps_breakdown_series_and_declares_the_total(count, groupe
         ]
         assert metric["series_total"] == count
         assert metric["series_truncated"] is True
+        assert metric["series_shown"] == len(metric["series"]) == ceiling
+        assert metric["series_truncated"] == (
+            metric["series_shown"] < metric["series_total"]
+        )
         assert [
             point["value"]
             for point in metric["series"][-1]["data"]
@@ -599,6 +606,81 @@ def test_exact_worker_caps_breakdown_series_and_declares_the_total(count, groupe
     assert read_settings["result_overflow_mode"] == "throw"
     assert read_settings["max_result_rows"] > count
     assert read_settings["max_result_bytes"] > 0
+
+
+_COMPLETE = {"query_complete": True, "query_status": "complete", "query_sampled": False}
+
+
+def _cached_metric(aggregation, series_count, series_total):
+    return {
+        "id": f"latency_ms_{aggregation}",
+        "name": "latency_ms",
+        "aggregation": aggregation,
+        "unit": "ms",
+        "series": [{"name": f"s-{i}", "data": []} for i in range(series_count)],
+        "series_total": series_total,
+        "series_truncated": series_count < series_total,
+        **_COMPLETE,
+    }
+
+
+def test_snapshot_cached_without_series_shown_is_served_with_it():
+    # A snapshot an older build cached: the metrics carry no series_shown.
+    cached = {
+        "metrics": [_cached_metric("avg", 100, 150), _cached_metric("max", 1, 1)],
+        "time_range": {"start": "2026-08-05", "end": "2026-09-04"},
+        "granularity": "day",
+        **_COMPLETE,
+    }
+    stored = deepcopy(cached)
+
+    response, fetch, _ = _execute(
+        _config(filtered=False, aggregations=("avg", "max")), cached=cached
+    )
+
+    fetch.assert_not_called()
+    assert response.status_code == 200
+    metrics = response.data["result"]["metrics"]
+    assert [metric["series_shown"] for metric in metrics] == [100, 1]
+    assert [metric["series_truncated"] for metric in metrics] == [True, False]
+    assert cached == stored
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"status": False, "result": "Invalid dashboard query."},
+        {"status": True, "result": {"query_status": "pending"}},
+        {"status": True, "result": {"metrics": []}},
+    ],
+)
+def test_executor_passes_errors_and_metricless_payloads_through(data):
+    inner = Response(deepcopy(data), status=400 if not data["status"] else 200)
+    with patch.object(
+        DashboardWidgetViewSet, "_execute_ch_query_config_inner", return_value=inner
+    ):
+        response = DashboardWidgetViewSet()._execute_ch_query_config(
+            _config(), SimpleNamespace(id=WORKSPACE, organization_id=ORGANIZATION)
+        )
+
+    assert response is inner
+    assert response.data == data
+
+
+def test_with_series_shown_counts_returned_series_without_mutating_input():
+    capped = _cached_metric("avg", 3, 150)
+    plain = {"id": "no-count", "series": [{"name": "total", "data": []}]}
+    result = {"metrics": [capped, plain], **_COMPLETE}
+    original = deepcopy(result)
+
+    shaped = with_series_shown(result)
+
+    assert shaped["metrics"][0]["series_shown"] == 3
+    assert "series_shown" not in shaped["metrics"][1]
+    assert {k: v for k, v in shaped.items() if k != "metrics"} == _COMPLETE
+    assert result == original
+    for untouched in (None, "error", {"query_status": "pending"}):
+        assert with_series_shown(untouched) is untouched
 
 
 @pytest.mark.parametrize("worker", [False, True])

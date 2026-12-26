@@ -182,6 +182,7 @@ from tracer.services.dashboard_metrics_catalog import (
     resolve_property_catalog_agent_scope,
     resolve_property_catalog_project_scope,
 )
+from tracer.services.dashboard_result import with_series_shown
 from tracer.services.dataset_choice_values import (
     InvalidChoiceCell,
     evaluation_choice_labels,
@@ -6824,6 +6825,30 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Failed to duplicate widget.")
 
     def _execute_ch_query_config(
+        self,
+        query_config,
+        workspace,
+        *,
+        refresh=False,
+        _exact_worker=False,
+        cache_identity_override=None,
+        _read_deadline=None,
+    ):
+        """Execute a query_config; every result, cached or fresh, leaves here."""
+        response = self._execute_ch_query_config_inner(
+            query_config,
+            workspace,
+            refresh=refresh,
+            _exact_worker=_exact_worker,
+            cache_identity_override=cache_identity_override,
+            _read_deadline=_read_deadline,
+        )
+        data = getattr(response, "data", None)
+        if isinstance(data, dict) and "result" in data:
+            data["result"] = with_series_shown(data["result"])
+        return response
+
+    def _execute_ch_query_config_inner(
         self,
         query_config,
         workspace,

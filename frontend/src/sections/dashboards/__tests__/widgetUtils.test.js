@@ -396,6 +396,38 @@ describe("getDashboardMetricSeriesState", () => {
     series: [{ name: "total", data: [point] }],
   };
 
+  it("carries the API's breakdown cap onto every series of the metric", () => {
+    // series_shown differs from the series count, so it is read, not counted.
+    const series = Array.from({ length: 3 }, (_, i) => ({
+      name: `user-${i}`,
+      data: [{ ...point, value: i + 1 }],
+    }));
+    const state = getDashboardMetricSeriesState([
+      {
+        ...completeMetric,
+        aggregation: "count",
+        series,
+        series_total: 150,
+        series_truncated: true,
+        series_shown: 100,
+      },
+    ]);
+    expect(state.series).toHaveLength(3);
+    for (const entry of state.series) {
+      expect(entry).toMatchObject({
+        seriesTotal: 150,
+        seriesTruncated: true,
+        seriesShown: 100,
+      });
+    }
+
+    const plain = getDashboardMetricSeriesState([completeMetric]);
+    expect(plain.series[0]).toMatchObject({
+      seriesTotal: null,
+      seriesTruncated: false,
+    });
+  });
+
   it("fails sampled and degraded metrics closed", () => {
     const degradedMetric = {
       name: "latency",
@@ -816,6 +848,38 @@ describe("groupPieSeries", () => {
         ],
       },
     ]);
+  });
+
+  it("marks a capped metric's group with the API's counts and leaves Other unchanged", () => {
+    // 100 returned series: 5 null, 20 zero, 75 positive.
+    const ys = Array.from({ length: 100 }, (_, i) => {
+      if (i < 5) return null;
+      if (i < 25) return 0;
+      return i;
+    });
+    const series = ys.map((y, i) =>
+      s(0, "Traces", "count", "", `user-${i}`, [y]),
+    );
+    const truncated = series.map((entry) => ({
+      ...entry,
+      seriesTruncated: true,
+      seriesTotal: 150,
+      seriesShown: 100,
+    }));
+
+    const [group] = groupPieSeries(truncated);
+    expect(group).toMatchObject({
+      seriesTruncated: true,
+      seriesTotal: 150,
+      seriesShown: 100,
+    });
+    expect(group.slices.at(-1).name).toBe("Other (66)");
+
+    const [plain] = groupPieSeries(series);
+    expect(plain).not.toHaveProperty("seriesTruncated");
+    expect(plain).not.toHaveProperty("seriesTotal");
+    expect(plain).not.toHaveProperty("seriesShown");
+    expect(plain.slices.at(-1).name).toBe("Other (66)");
   });
 
   it("keeps metrics separate even when they share a name but differ by aggregation", () => {

@@ -936,10 +936,12 @@ class DashboardQueryMetricResultSerializer(serializers.Serializer):
     derived_context = DerivedMetricDashboardContextSerializer(
         read_only=True, required=False
     )
-    # Absent only on a payload an older build wrote to the exact-snapshot
-    # cache; every response this build formats carries both.
+    # The formatters set series_total and series_truncated (absent only on a
+    # snapshot an older build cached); _execute_ch_query_config sets
+    # series_shown on every metric that has series_total, cache hits included.
     series_total = serializers.IntegerField(min_value=0, required=False)
     series_truncated = serializers.BooleanField(required=False)
+    series_shown = serializers.IntegerField(min_value=0, required=False)
     # Distribution only: rows from the same filters that carry no numeric score.
     unscored_count = serializers.IntegerField(min_value=0, required=False)
     query_complete = serializers.BooleanField(required=False)
