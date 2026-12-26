@@ -66,7 +66,7 @@ type Processor struct {
 	finishReserve time.Duration
 	deadlineGrace time.Duration
 	local         sync.Map
-	callers       sync.Map // batch id → runAs, for the caller batches this replica accepted
+	callers       sync.Map // batch id → runAs, for the caller batches this replica accepted, until forgetCaller
 	admissionMu   sync.Mutex
 	work          sync.WaitGroup
 	drained       chan struct{}
@@ -306,16 +306,16 @@ func (p *Processor) SubmitAs(requests []*models.ChatCompletionRequest, maxConc i
 // ErrStateUnavailable. Without one it never fails. A processor with only a
 // replicated store (NewSharedProcessor without WithSharedStore) submits it as
 // SubmitWithKeyAs does, with no idempotency key.
-func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (*Batch, error) {
+func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (_ *Batch, err error) {
 	if p.KeepsUnkeyedInReplicatedStore() {
 		return p.SubmitWithKeyAs(context.Background(), caller, "", traceID, requests, maxConc)
 	}
-	if maxConc <= 0 {
-		maxConc = 10
-	}
-	if maxConc > len(requests) {
-		maxConc = len(requests)
-	}
+	defer func() {
+		if err != nil {
+			caller.giveRoomBack()
+		}
+	}()
+	maxConc = AtOnce(maxConc, len(requests))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	if traceID != "" {
@@ -357,6 +357,14 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 	}
 	p.launch(ctx, b, requests, leased)
 	return b, nil
+}
+
+// AtOnce is how many of its items a batch with this max_concurrency runs at once.
+func AtOnce(maxConc, items int) int {
+	if maxConc <= 0 {
+		maxConc = 10
+	}
+	return min(maxConc, items)
 }
 
 // admit writes b to the shared store, if there is one, before any of its items
@@ -452,6 +460,9 @@ func (p *Processor) stop(b *Batch, status, code string) {
 }
 
 func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest) {
+	if caller, ok := callerFrom(ctx); ok {
+		defer caller.giveRoomBack()
+	}
 	free := newPlaces(b.MaxConc, p.creditWait)
 	var wg sync.WaitGroup
 

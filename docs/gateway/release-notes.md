@@ -7,25 +7,41 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
-### An agent run that has called only models can be stopped
+### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
-- Stop and Resume now take a run by its model calls too. Before, they answered 404
-  "Run not found" until the run had called a tool, and the run went on. This holds
-  for `/agentcc/mcp/runs/<run id or budget scope>/guard/`, `/stop/` and `/resume/`
-  and for the Call log page.
-- A run that has called no tool is looked for in the request logs of the last seven
-  days. A request stands there a few seconds after it ended.
-- The run's own page (AI Gateway > Runs) has Stop run and Resume run, for an Owner or
-  Admin, up to seven days after its last request.
-- A gateway without Redis, or whose Redis is away, cannot stop a run. The page and the
-  API say so (503 `run_guard_unavailable`). Before, they said that the gateway could
-  not be reached.
+- A key can have a guardrail policy that is enforced and has a check that blocks.
+  With such a policy the gateway answers only when the request that was sent is
+  the one that the policy checked. What the gateway itself added after the check
+  counted as a change, so a harmless chat call was refused with 403
+  `input_guardrail_unsupported` after the model had been called and paid for.
+- That was so for every chat call on credits, and on an own key for a call that got
+  its output limit from the gateway: from "Max output tokens" of the model or
+  from a maximum cost. Such calls are answered now. The policy still checks each
+  request once, and a text that it blocks is still refused before the call.
+- On chat, and on `/v1/messages` for a request that the gateway translates, a failover
+  to a provider that is sent another model name is checked again before that provider
+  is called. Before, it was called first, and then the answer was refused, also when
+  the policy does not allow the model.
+- A policy that is only watched runs its checks for the second model too, also for a
+  request with routing fields for OpenRouter. Before, such a request was reported as
+  if the policy had been triggered.
+- Any other change after the check is checked again before the call. A change that
+  comes while the call is under way still holds the answer back. Such a call is not
+  charged now.
+- With such a policy, a request on an own OpenRouter key with `provider`,
+  `plugins`, `transforms` or `route` is refused before the call, because the
+  policy cannot check these fields. Before, it was refused after the call.
+- The refusal says which of these it is, in words.
 
-Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
-`test_a_model_call_makes_a_run_only_for_its_organization_and_period`,
-`test_a_gateway_without_a_store_for_stops_says_so`, and the flow GW-E2E-083.
+Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
+`TestKeyPolicy_ChecksTheModelOfAFailoverBeforeItIsCalled`,
+`TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
+`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
 
-**Who notices:** Owners and Admins who stop a run. **What to do:** nothing.
+**Who notices:** organizations with an enforced policy that blocks on a key, whose
+calls were refused with `input_guardrail_unsupported`. **What to do:** nothing. An
+application that sends routing fields for OpenRouter with such a key leaves them
+out, or uses a key without the policy.
 
 ### A changed gateway key takes effect on every gateway
 
@@ -59,6 +75,29 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 `TestKeySelfCheckLeavesOutAnUnknownSpend`, `TestLevelSpendIsWhatTheBudgetCounted`.
 
 **Who notices:** programs that read `GET /v1/key`. **What to do:** nothing.
+
+### Daily caps cannot be turned on by API either
+
+- `budgets.admission_caps_enabled: true` is refused with HTTP `400` by every call that
+  saves settings, in the words of the page: "Daily caps can't be turned on in this
+  release." Before, the call was accepted, and then the gateway refused requests of
+  every key of the organization.
+- An older version of the settings that has daily caps on is restored as a new version
+  with daily caps off, as the page says before it restores one. Before, the restore
+  turned them on.
+- Where daily caps are on already, nothing changes: they stay on, other settings can
+  be saved beside them, and `admission_caps_enabled: false` turns them off.
+- A request that is refused because daily caps are on, and not because a cap is
+  reached, says so: the error names `budgets.admission_caps_enabled` and how to turn
+  it off.
+
+Proof: `test_no_call_turns_daily_caps_on`,
+`test_who_has_them_on_can_save_beside_them_and_turn_them_off`,
+`test_an_older_version_is_restored_with_daily_caps_off`,
+`TestARefusalByDailyCapsThatAreOnNamesTheSetting`.
+
+**Who notices:** programs that switch daily caps on by API. **What to do:** limit
+spend with a budget for the organization, a team, a user or a key.
 
 ### An event from a connected app waits while its receiver is away
 
@@ -143,6 +182,23 @@ at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
 one organization, the older version can neither send, give up nor take events for
 it. Delete triggers until fewer are left; that drops their events.
 
+### "Resources and prompts" lists what the MCP servers offer
+
+- `GET /agentcc/gateways/{id}/mcp-resources/` and `mcp-prompts/` answer with the
+  resources and prompts of the organization's own servers. Before, both lists were
+  always empty, and the page said that no server lists any.
+- Each item has a `ref` besides its URI or name. The two read calls take it, so an
+  item can be read also when two servers list the same one.
+- When an access rule refuses a read in the console, the answer names the setting.
+  Before, it said "Resource not found" or "Unknown prompt". An organization that
+  never set its MCP access default can read them, as it can already try its tools.
+- What agents and other MCP clients list and read has not changed.
+
+Proof: `TestMCPAdminListsAndReadsEachItem`, `TestGatewayMCPResourcesAndPrompts`.
+
+**Who notices:** people who open Gateway > MCP > Resources and prompts, or a
+server's details. **What to do:** nothing.
+
 ### A wrong provider key is noticed in more cases
 
 - Hugging Face lists its models for any key. The gateway's backend now asks
@@ -176,6 +232,25 @@ the backend may only reach listed hosts, allow `huggingface.co` beside
   stay or go. A `base_url` of another host, or with a path of its own on this
   one, keeps its prefix.
 
+### An agent run that has called only models can be stopped
+
+- Stop and Resume now take a run by its model calls too. Before, they answered 404
+  "Run not found" until the run had called a tool, and the run went on. This holds
+  for `/agentcc/mcp/runs/<run id or budget scope>/guard/`, `/stop/` and `/resume/`
+  and for the Call log page.
+- A run that has called no tool is looked for in the request logs of the last seven
+  days. A request stands there a few seconds after it ended.
+- The run's own page (AI Gateway > Runs) has Stop run and Resume run, for an Owner or
+  Admin, up to seven days after its last request.
+- A gateway without Redis, or whose Redis is away, cannot stop a run. The page and the
+  API say so (503 `run_guard_unavailable`). Before, they said that the gateway could
+  not be reached.
+
+Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
+`test_a_model_call_makes_a_run_only_for_its_organization_and_period`,
+`test_a_gateway_without_a_store_for_stops_says_so`, and the flow GW-E2E-083.
+
+**Who notices:** Owners and Admins who stop a run. **What to do:** nothing.
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -767,6 +842,62 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
+### Long lists count for the memory they use
+
+- A request with a long list of short entries takes more memory than its text. The
+  gateway now counts these entries in `server.max_in_flight_body_bytes`: messages,
+  content parts, tools, stop words, inputs, prompts and the calls of a batch. Such
+  a request waits for room like a larger one. Normal messages need no more than
+  their text.
+- With more entries than the gateway has room for, the answer is
+  `413 too_many_entries`. It names the list, its number of entries and how many are
+  possible.
+- Batches and Google's `generateContent` with more than 16 KiB now also wait for
+  their turn to be decoded (`server.max_waiting_bodies`).
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+  `server.max_waiting_bodies: 0` does not.
+
+Proof: `TestEntriesCountForWhatTheyKeep`,
+`TestEntriesWaitForRoom`,
+`TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
+`TestTooManyEntries`,
+`TestNormalTextsNeedNoRoomForEntries`,
+`TestEntriesNeedRoomOnEveryRoute`,
+`TestBodyLineWhoWaits`.
+
+**Who notices:** callers that send very many short entries in one list.
+**What to do:** after a `413 too_many_entries`, send the entries in more than one
+request, or give the gateway more memory.
+
+### Open batches count for the memory they keep
+
+- A batch now counts in `server.max_in_flight_body_bytes` from its submit until its
+  last item has ended. It counts for the requests that it keeps, and for the items that
+  run at once.
+- Open batches hold at most half of this room together. Those of one organization hold
+  at most half of what one organization may hold. A batch larger than that runs when its
+  organization has no other one open.
+- One batch holds at most half of this room, or as much as its text needs if that is
+  more. One that needs more for its list entries gets `413 too_many_entries`.
+- A batch that finds no room gets `503 server_overloaded` with `Retry-After: 30`.
+- The items of a batch need no room of their own.
+- A batch larger than 10 MiB now gets `413 request_too_large`, no longer `400`.
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+
+Proof: `TestAnOpenBatchHoldsRoom`,
+`TestBatchesHoldAPartOfTheRoom`,
+`TestCallsHaveRoomBesideBatches`,
+`TestNoBatchHoldsMoreThanThePartOfAll`,
+`TestABatchWithoutRoomIsRefusedUnread`,
+`TestABatchHoldsItsRoomUntilItEnds`,
+`TestABatchThatGoesOnKeepsItsRoom`,
+`TestABatchIsReadUpToItsOwnLimit`.
+
+**Who notices:** callers that submit many or large batches at the same time. A batch
+larger than 10 MiB is now always refused, also when the part over the limit is white space.
+**What to do:** after the `503`, wait for the time in `Retry-After` and send the batch
+again. After the `413`, send it as several smaller batches.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the
@@ -881,6 +1012,42 @@ Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
 `TestAnAnswerThatCannotBeReadIsNotAskedForAgain`,
 `TestTheProvidersErrorCodeReachesTheClient`,
 `TestClaudeCodeRequestsToTheGatewaysOwnProviders`.
+
+### A provider's refusal reads the same on `/v1/messages`, streamed or not
+
+- A request that goes to a provider of the Messages API as it was written gets one
+  answer for one refusal: the provider's own status and text, and the code
+  `provider_<status>`, whether it is streamed and whether the organization has
+  failover, retries or a fallback chain. Before, a stream without these settings
+  answered a provider's 5xx, such as 529, with 502, and an unstreamed request with
+  them had a code such as `provider_overloaded_error`.
+- The provider's `Retry-After` goes back to the caller, also for
+  `/v1/messages/count_tokens`. Before, it was lost. A refused provider key has none,
+  because waiting does not cure it.
+- Retries wait that long too, up to their `max_delay`, when nothing else can take the
+  request. Where another provider, connected account or fallback model can, they keep
+  to their own delays, as before, and the request moves on.
+- A connected account that is refused with 429 rests as long as the provider asks, and
+  five minutes at most, as after a chat request. Before, it rested for the time that
+  the gateway sets when the provider names none. The caller that met the refusal is
+  told how long the account rests, as the next one is, on every API. Before, that
+  caller was told what the provider asked for, up to days.
+- Retries and failover judge both kinds of request by the provider's own status. 502 is
+  in the retry list when an organization names no list of its own. It no longer repeats
+  an unstreamed request that the provider refused with 402, 408, 409, 413, 418, 422 or
+  451. A provider's 408 counts as a timeout for both, so with `on_timeout` it moves to
+  the next provider.
+
+Proof: `TestAProvidersRefusalReadsTheSameInEveryForm`,
+`TestAProvidersRefusalIsJudgedTheSameInEveryForm`,
+`TestARetryWaitsAsLongAsAskedOnlyWhereNothingElseCanServe`,
+`TestARefusedTokenCountTellsHowLongToWait`,
+`TestAConnectedAccountRestsAsLongAsItsProviderAsks`.
+
+**Who notices:** programs that call `/v1/messages` and read the status or the code of
+a failed call. **What to do:** where a program looks for 502 on a stream, or for a code
+such as `provider_overloaded_error`, let it look for the provider's status or for
+`provider_529`. `error.metadata.provider_type` still holds the provider's own type.
 
 ### Failover and fallback models follow the provider's own status
 
@@ -1030,6 +1197,14 @@ that were saved with the provider in another letter case and never ran; delete t
 that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
+
+### Clients of the Gemini API are told how long to wait
+
+- When Gemini refuses a call that the gateway passes on as it came, such as one over a
+  limit, the answer now has its `Retry-After`: `generateContent`, streamed or not,
+  `countTokens` and `embedContent`. It was left out. Translated calls had it before.
+
+**Who notices:** clients of the Gemini API that reach a limit. **What to do:** nothing.
 
 ### Tokens from a provider's prompt cache are counted and told
 
@@ -1298,8 +1473,8 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   address. So on `/v1/responses` and on chat, `mcp` in the list of denied tools keeps
   servers out. A server's own name keeps out only one that is called so.
 - On `/v1/responses`, a denied name that the request gives for a tool of a server does not
-  reach the provider, which calls such tools on its own. `reject` refuses the request with
-  403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
+  reach the provider, which calls such tools on its own. `reject` refuses the request
+  with 403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
   left. It takes the name out of `require_approval` too: a `never` filter goes with its
   last name, and when no filter is left, every call needs approval. The choice of such a
   tool, and a yes to a call of it, are refused.
@@ -4406,6 +4581,22 @@ When a stored virtual server gets its id, this happens once:
 - An approval that waits or is already given no longer counts. The call must ask
   again.
 - With flat tool names, the owner of a name that two servers share is chosen again.
+
+### Rules on an answer read every call that is for the caller to carry out
+
+On `/v1/responses` a model can ask the caller's own program for more than a function: a
+shell command, a patch, an action on a computer, a tool search, or the approval of a call
+to an MCP server. For the rules on an answer each of these is one call, streamed or not,
+and what the model asks for are its arguments. The tool has the name `shell`,
+`local_shell`, `apply_patch`, `computer` or `tool_search`, and a call that is to be
+approved the name of the tool on the MCP server. What the provider runs itself, such as a
+shell in its own container, is no call for these rules.
+
+Proof: `TestResponsesAnswerReadsTheCallersCalls`, `TestNativeStreamsAreReadInEveryForm`,
+`TestAStreamedShellIsReadByWhoRunsIt`, `TestACallWithPartsOfItsOwnIsOneCall`.
+
+**Who notices:** organizations with a rule on answers that reads tool calls, and such
+tools. **What to do:** when a list allows only some tools, add these names to it.
 
 ### Provider type defaults before validation
 

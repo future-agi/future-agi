@@ -59,6 +59,13 @@ export const useAlertSheetStore = create((set) => ({
   handleClearSelection: () => {
     set({ selectedRows: [] });
   },
+
+  resetSelection: () =>
+    set({
+      selectedRows: [],
+      selectedAll: false,
+      excludingIds: new Set(),
+    }),
 }));
 
 export const resetAlertSheetStoreState = () => {

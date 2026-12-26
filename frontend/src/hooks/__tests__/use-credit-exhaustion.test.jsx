@@ -25,6 +25,15 @@ describe("useCreditExhaustion upgrade click", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it("leads to the budgets when a budget has paused the usage", () => {
+    const { result } = renderHook(() => useCreditExhaustion({ feature: "x" }));
+    act(() => {
+      result.current.handleError({ statusCode: 403, code: "BUDGET_PAUSED" });
+    });
+    act(() => result.current.handleUpgradeClick());
+    expect(navigate).toHaveBeenCalledWith(paths.dashboard.settings.billing);
+  });
+
   it("opens pricing in a new tab when asked to", () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const { result } = renderHook(() =>

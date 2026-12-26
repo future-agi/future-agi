@@ -104,7 +104,7 @@ func TestGeminiOAuthBearer_UsesAuthorizationHeaderWithoutAPIKeyHeader(t *testing
 		"X-Goog-Api-Key": "caller-key-must-not-be-sent",
 		"Authorization":  "Bearer caller-token-must-not-be-sent",
 	}
-	if _, status, err := p.GenerateContent(ctx, "gemini-2.5-flash", []byte(`{"contents":[]}`), callerHeaders); err != nil || status != http.StatusOK {
+	if _, status, _, err := p.GenerateContent(ctx, "gemini-2.5-flash", []byte(`{"contents":[]}`), callerHeaders); err != nil || status != http.StatusOK {
 		t.Fatalf("GenerateContent: status=%d err=%v", status, err)
 	}
 
@@ -180,7 +180,7 @@ func TestGeminiOAuthBearerFalse_KeepsAPIKeyHeader(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateEmbedding: %v", err)
 	}
-	if _, status, err := p.GenerateContent(ctx, "gemini-2.5-flash", []byte(`{"contents":[]}`), nil); err != nil || status != http.StatusOK {
+	if _, status, _, err := p.GenerateContent(ctx, "gemini-2.5-flash", []byte(`{"contents":[]}`), nil); err != nil || status != http.StatusOK {
 		t.Fatalf("GenerateContent: status=%d err=%v", status, err)
 	}
 	stream, status, err := p.StreamGenerateContent(ctx, "gemini-2.5-flash", []byte(`{"contents":[]}`), nil)
