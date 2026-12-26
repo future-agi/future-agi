@@ -10218,8 +10218,9 @@ export const AgentccGatewaysUpdateMcpGuardrailsResponse = zod.object({
 });
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * With ``add_only`` it only adds: an ID that is in use answers 409 and
+nothing is saved.
+ * @summary Add a server, or replace the one with this ID.
  */
 export const AgentccGatewaysUpdateMcpServerParams = zod.object({
   id: zod.string(),
@@ -10231,6 +10232,12 @@ export const AgentccGatewaysUpdateMcpServerBody = zod.object({
     zod.string(),
     zod.looseObject({}).describe("Any valid JSON value."),
   ),
+  add_only: zod
+    .boolean()
+    .optional()
+    .describe(
+      "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
+    ),
 });
 
 export const AgentccGatewaysUpdateMcpServerResponse = zod.object({

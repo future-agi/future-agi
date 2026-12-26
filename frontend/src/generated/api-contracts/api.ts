@@ -21879,9 +21879,14 @@ export type agentccGatewaysUpdateMcpServerResponse400 = {
   status: 400;
 };
 
+export type agentccGatewaysUpdateMcpServerResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
 export type agentccGatewaysUpdateMcpServerResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
 };
 
 export type agentccGatewaysUpdateMcpServerResponseSuccess =
@@ -21890,6 +21895,7 @@ export type agentccGatewaysUpdateMcpServerResponseSuccess =
   };
 export type agentccGatewaysUpdateMcpServerResponseError = (
   | agentccGatewaysUpdateMcpServerResponse400
+  | agentccGatewaysUpdateMcpServerResponse409
   | agentccGatewaysUpdateMcpServerResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -21904,8 +21910,9 @@ export const getAgentccGatewaysUpdateMcpServerUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * With ``add_only`` it only adds: an ID that is in use answers 409 and
+nothing is saved.
+ * @summary Add a server, or replace the one with this ID.
  */
 export const agentccGatewaysUpdateMcpServer = async (
   id: string,
