@@ -11,6 +11,7 @@ from mcp_server.api_executor import APIExecutionError, MCPRequestContext, execut
 from mcp_server.generated_registry import registry as mcp_registry
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.serializers.contracts import ModelHubErrorResponseSerializer
 
 pytestmark = pytest.mark.django_db
 
@@ -271,3 +272,112 @@ def test_media_upload_runs_outside_database_transaction(auth_client, dataset, bi
 
     assert response.status_code == 200, response.data
     assert seen_in_atomic == [False]
+
+
+def test_add_rows_caps_1000_bad_rows_with_row_numbers_and_total(
+    auth_client, dataset, billing
+):
+    payload_rows = [
+        cells("valid first row"),
+        *[{"input": f"bad-{row_number}"} for row_number in range(1000)],
+    ]
+
+    response = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/add_rows/",
+        {"rows": payload_rows},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert len(response.content) < 8192
+    body = response.json()
+    contract = ModelHubErrorResponseSerializer(data=body)
+    assert contract.is_valid(), contract.errors
+    assert body["status"] is False
+    assert body["type"] == "validation_error"
+    assert body["code"] == "invalid"
+    assert body["attr"] == "rows"
+    assert body["detail"] == body["message"] == body["error"] == body["result"]
+    assert "1000 rows failed validation (showing first 20):" in body["message"]
+    row_details = body["details"]["rows"]
+    assert len(row_details) == 21
+    for row_number in range(2, 22):
+        expected = f"Row {row_number}: input: Unknown field."
+        assert row_details[row_number - 2] == expected
+        assert expected in body["message"]
+    assert "Row 1:" not in body["message"]
+    assert "Row 22:" not in body["message"]
+    assert row_details[-1] == (
+        "980 more failing rows omitted (1000 failing rows total)."
+    )
+    assert Row.objects.filter(dataset=dataset).count() == 1
+    assert saved_values(dataset) == ["existing"]
+    billing.assert_not_called()
+
+
+def test_add_rows_single_bad_row_error_is_clear(auth_client, dataset, billing):
+    row_level = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/add_rows/",
+        {"rows": [cells("valid first row"), {"input": "legacy flat row"}]},
+        format="json",
+    )
+
+    assert row_level.status_code == 400
+    row_body = row_level.json()
+    assert row_body["status"] is False
+    assert row_body["type"] == "validation_error"
+    assert row_body["code"] == "invalid"
+    assert row_body["attr"] == "rows"
+    assert row_body["message"] == "Row 2: input: Unknown field."
+    assert (
+        row_body["detail"]
+        == row_body["message"]
+        == row_body["error"]
+        == row_body["result"]
+    )
+    assert row_body["details"] == {"rows": ["Row 2: input: Unknown field."]}
+
+    cell_level = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/add_rows/",
+        {
+            "rows": [
+                cells("valid first row"),
+                {"cells": [{"columnName": "input", "value": "wrong alias"}]},
+            ]
+        },
+        format="json",
+    )
+
+    assert cell_level.status_code == 400
+    cell_body = cell_level.json()
+    assert cell_body["message"].startswith("Row 2: cells:")
+    assert "columnName: Unknown field." in cell_body["message"]
+    assert "omitted" not in cell_body["message"]
+    assert Row.objects.filter(dataset=dataset).count() == 1
+    billing.assert_not_called()
+
+
+def test_add_rows_non_row_validation_errors_keep_standard_envelope(
+    auth_client, dataset, billing
+):
+    empty_rows = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/add_rows/",
+        {"rows": []},
+        format="json",
+    )
+
+    assert empty_rows.status_code == 400
+    empty_body = empty_rows.json()
+    assert empty_body["status"] is False
+    assert empty_body["type"] == "validation_error"
+    assert "rows" in empty_body["details"]
+
+    extra_field = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/add_rows/",
+        {"rows": [cells("ok")], "extra": "unexpected"},
+        format="json",
+    )
+
+    assert extra_field.status_code == 400
+    assert extra_field.json()["details"] == {"extra": ["Unknown field."]}
+    billing.assert_not_called()

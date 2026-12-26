@@ -9,7 +9,7 @@ import time
 import traceback
 import uuid
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from functools import partial
@@ -379,6 +379,12 @@ from tfc.routers import primary_required, uses_db
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import (
+    ApiErrorCode,
+    build_error_envelope,
+    error_details,
+    first_error_code,
+)
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import (
     limit_to_readable_workspace,
@@ -6070,6 +6076,135 @@ class ManuallyCreateDatasetView(APIView):
             )
 
 
+_ADD_ROWS_MAX_VALIDATION_ERRORS = 20
+
+
+def _extract_failing_row_errors(rows_errors: Any) -> list[tuple[int, Any]] | None:
+    if isinstance(rows_errors, Mapping):
+        if not rows_errors or not all(
+            isinstance(key, int) and not isinstance(key, bool)
+            for key in rows_errors
+        ):
+            return None
+        return [
+            (int(row_index), row_error)
+            for row_index, row_error in sorted(
+                rows_errors.items(), key=lambda entry: entry[0]
+            )
+            if row_error
+        ]
+    if isinstance(rows_errors, list | tuple) and any(
+        isinstance(item, Mapping | list | tuple) for item in rows_errors
+    ):
+        return [
+            (row_index, row_error)
+            for row_index, row_error in enumerate(rows_errors)
+            if row_error
+        ]
+    return None
+
+
+def _format_row_validation_error(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        is_indexed = all(
+            isinstance(key, int) and not isinstance(key, bool) for key in value
+        )
+        entries = (
+            sorted(value.items(), key=lambda entry: entry[0])
+            if is_indexed
+            else list(value.items())
+        )
+        parts: list[str] = []
+        for key, item in entries:
+            formatted = _format_row_validation_error(item)
+            if not formatted:
+                continue
+            parts.append(
+                formatted if key == "non_field_errors" else f"{key}: {formatted}"
+            )
+        if len(parts) > _ADD_ROWS_MAX_VALIDATION_ERRORS:
+            remaining = len(parts) - _ADD_ROWS_MAX_VALIDATION_ERRORS
+            parts = [
+                *parts[:_ADD_ROWS_MAX_VALIDATION_ERRORS],
+                f"... ({remaining} more)",
+            ]
+        return "; ".join(parts)
+    if isinstance(value, list | tuple | set):
+        parts = [
+            formatted
+            for item in value
+            if (formatted := _format_row_validation_error(item))
+        ]
+        if len(parts) > _ADD_ROWS_MAX_VALIDATION_ERRORS:
+            remaining = len(parts) - _ADD_ROWS_MAX_VALIDATION_ERRORS
+            parts = [
+                *parts[:_ADD_ROWS_MAX_VALIDATION_ERRORS],
+                f"... ({remaining} more)",
+            ]
+        return ", ".join(parts)
+    return str(value)
+
+
+def _add_rows_validation_error_response(errors: Any) -> Response:
+    failing_rows = _extract_failing_row_errors(
+        errors.get("rows") if isinstance(errors, Mapping) else None
+    )
+    if not failing_rows:
+        return GeneralMethods().bad_request(errors)
+
+    total_failing = len(failing_rows)
+    shown_lines = [
+        f"Row {row_index + 1}: {_format_row_validation_error(row_error) or 'Invalid row.'}"
+        for row_index, row_error in failing_rows[:_ADD_ROWS_MAX_VALIDATION_ERRORS]
+    ]
+    if total_failing == 1:
+        message = shown_lines[0]
+        row_details = shown_lines
+    elif total_failing <= _ADD_ROWS_MAX_VALIDATION_ERRORS:
+        message = f"{total_failing} rows failed validation: {'; '.join(shown_lines)}"
+        row_details = shown_lines
+    else:
+        omitted = total_failing - len(shown_lines)
+        row_label = "row" if omitted == 1 else "rows"
+        message = (
+            f"{total_failing} rows failed validation "
+            f"(showing first {_ADD_ROWS_MAX_VALIDATION_ERRORS}): "
+            f"{'; '.join(shown_lines)}"
+        )
+        row_details = [
+            *shown_lines,
+            f"{omitted} more failing {row_label} omitted "
+            f"({total_failing} failing rows total).",
+        ]
+
+    details: dict[str, list[str]] = {"rows": row_details}
+    if isinstance(errors, Mapping):
+        other_errors = {
+            field_name: field_error
+            for field_name, field_error in errors.items()
+            if field_name != "rows"
+        }
+        if other_errors:
+            other_details = error_details(other_errors)
+            if other_details:
+                details.update(other_details)
+
+    error_code = first_error_code(errors, ApiErrorCode.INVALID.value)
+    return Response(
+        build_error_envelope(
+            message,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code=error_code,
+            details=details,
+        ),
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
 @row_activity_requests
 class AddDataRowsView(APIView):
     _gm = GeneralMethods()
@@ -6139,6 +6274,7 @@ class AddDataRowsView(APIView):
 
     @validated_request(
         request_serializer=DatasetAddRowsRequestSerializer,
+        validation_error_response=_add_rows_validation_error_response,
         responses={
             200: DevelopDatasetMessageResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,

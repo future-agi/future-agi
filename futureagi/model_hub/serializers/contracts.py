@@ -1871,6 +1871,34 @@ class DatasetSortListQueryParamField(serializers.CharField):
         return DatasetSortListField().run_validation(sort_params)
 
 
+_UNKNOWN_DATASET_TABLE_PAGE_PARAMS = frozenset(
+    {
+        "page",
+        "page_index",
+        "page_no",
+        "page_num",
+        "page_number",
+        "page_idx",
+        "current_page",
+        "offset",
+        "limit",
+        "per_page",
+        "pagesize",
+        "currentpageindex",
+        "pageindex",
+        "pageno",
+        "pagenum",
+        "pagenumber",
+        "pageidx",
+        "currentpage",
+        "perpage",
+    }
+)
+_DATASET_TABLE_PAGE_PARAM_ERROR = (
+    "Unknown field. Use page_size and current_page_index (starts at 0)."
+)
+
+
 class DatasetTableQuerySerializer(StrictInputSerializer):
     filters = filter_list_query_param_field(required=False, default=list)
     sort = DatasetSortListQueryParamField(required=False, default=list)
@@ -1901,6 +1929,23 @@ class DatasetTableQuerySerializer(StrictInputSerializer):
             "same page_size and current_page_index sequence."
         ),
     )
+
+    def to_internal_value(self, data):
+        if hasattr(data, "keys"):
+            unknown = sorted(set(data.keys()) - set(self.fields.keys()))
+            if unknown:
+                raise serializers.ValidationError(
+                    {
+                        key: [
+                            _DATASET_TABLE_PAGE_PARAM_ERROR
+                            if isinstance(key, str)
+                            and key.lower() in _UNKNOWN_DATASET_TABLE_PAGE_PARAMS
+                            else "Unknown field."
+                        ]
+                        for key in unknown
+                    }
+                )
+        return super().to_internal_value(data)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
