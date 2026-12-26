@@ -40,6 +40,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { replayBlockProps } from "src/utils/replay-block";
 import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
+import BillingDetails from "./BillingDetails";
 import BudgetManager from "./BudgetManager";
 import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
@@ -1005,6 +1006,11 @@ export default function BillingPageV2() {
       {/* Payment methods */}
       <Box id="billing-payment-methods" mt={4}>
         <PaymentMethods />
+      </Box>
+
+      {/* Billing details */}
+      <Box mt={4}>
+        <BillingDetails />
       </Box>
     </Box>
   );
