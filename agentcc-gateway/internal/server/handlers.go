@@ -2185,6 +2185,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
 				return nil, "", refusal
 			}
+			var hopRefused *models.APIError
 			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
 				if h.keyModelAllowed(rc, fbModel) != nil {
 					continue
@@ -2203,6 +2204,15 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						fbExcluded[id] = true
 						continue
 					}
+					if h.engine != nil {
+						if hopErr := h.engine.CheckHop(ctx, rc, id, hopNames(rc, fbModel, upstream)...); hopErr != nil {
+							if hopRefused == nil {
+								hopRefused = hopErr
+							}
+							fbExcluded[id] = true
+							continue
+						}
+					}
 					rc.Provider = id
 					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
 					rc.Flags.FallbackAccessGroupModel = fbModel
@@ -2216,6 +2226,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					}
 					return p, upstream, nil
 				}
+			}
+			if hopRefused != nil {
+				return nil, "", hopRefused
 			}
 		}
 		return nil, "", err
