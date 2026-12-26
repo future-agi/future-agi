@@ -7,6 +7,38 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A policy that blocks on a key no longer refuses calls for what the gateway adds
+
+- A key can have a guardrail policy that is enforced and has a check that blocks.
+  With such a policy the gateway answers only when the request that was sent is
+  the one that the policy checked. What the gateway itself added after the check
+  counted as a change, so a harmless chat call was refused with 403
+  `input_guardrail_unsupported` after the model had been called and paid for.
+- That was so for every chat call on credits, and on an own key for a call that got
+  its output limit from the gateway: from "Max output tokens" of the model or
+  from a maximum cost. Such calls are answered now. The policy still checks each
+  request once, and a text that it blocks is still refused before the call.
+- A failover to a provider that is sent another model name is checked again before
+  that provider is called. Before, it was called first, and then the answer was
+  refused, also when the policy does not allow the model.
+- Any other change after the check is checked again before the call. A change that
+  comes while the call is under way still holds the answer back. Such a call is not
+  charged now.
+- With such a policy, a request on an own OpenRouter key with `provider`,
+  `plugins`, `transforms` or `route` is refused before the call, because the
+  policy cannot check these fields. Before, it was refused after the call.
+- The refusal says which of these it is, in words.
+
+Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
+`TestKeyPolicy_ChecksTheModelOfAFailoverBeforeItIsCalled`,
+`TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
+`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
+
+**Who notices:** organizations with an enforced policy that blocks on a key, whose
+calls were refused with `input_guardrail_unsupported`. **What to do:** nothing. An
+application that sends routing fields for OpenRouter with such a key leaves them
+out, or uses a key without the policy.
+
 ### A changed gateway key takes effect on every gateway
 
 - Where several gateways, or one with Redis, serve an install, a gateway leaves a copy
