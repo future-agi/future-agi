@@ -891,7 +891,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     ) or (
                         isinstance(project, Project)
                         and new_name != old_name
-                        and self._has_live_project_name_conflict(project, new_name)
+                        and Project.has_live_name_conflict(project, new_name)
                     ):
                         return self._gm.bad_request(DUPLICATE_PROJECT_NAME_MESSAGE)
                     raise
