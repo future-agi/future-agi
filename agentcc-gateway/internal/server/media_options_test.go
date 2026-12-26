@@ -304,7 +304,7 @@ func TestAMediaCallIsNotRefusedForItsOptions(t *testing.T) {
 // A picture comes only in a format that costs what is recorded, however the word is written.
 func TestOnlyFormatsOfOnePicture(t *testing.T) {
 	provider := optionsProvider{documented: []string{"output_format"}}
-	for value, sent := range map[string]bool{`"png"`: true, `"jpeg"`: true, `"webp"`: true, `"we\u0062p"`: true, `"\u0067if"`: false, `"SVG"`: false, `" gif"`: false, `["svg"]`: false, `null`: false, `7`: false} {
+	for value, sent := range map[string]bool{`"png"`: true, `"jpeg"`: true, `"webp"`: true, `"we\u0062p"`: true, `"\u0067if"`: false, `"SVG"`: false, `"PNG"`: false, `" gif"`: false, `["svg"]`: false, `null`: false, `7`: false} {
 		var left []string
 		if kept := optionsFor(provider, models.PictureCall, models.MediaOptions{"output_format": json.RawMessage(value)}, &left); (len(kept) == 1) != sent || slices.Contains(left, "output_format") == sent {
 			t.Errorf("%s: kept %v, left out %v", value, kept, left)
