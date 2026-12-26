@@ -53,6 +53,7 @@ def _make_env_and_runtime(
         workspace=ws,
         version_number=1,
         description="",
+        commit_message="",
     )
     job = HostedHarnessJob.no_workspace_objects.create(
         organization=org,
