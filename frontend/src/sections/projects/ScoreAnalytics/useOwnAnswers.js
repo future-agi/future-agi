@@ -69,6 +69,7 @@ export default function useOwnAnswers({
       {
         sourceType: item.source_type,
         sourceId,
+        projectId,
         labelId: label.id,
         value: storedValue(label.type, choice),
         // Left out, the comment that was there before would be emptied.
@@ -114,6 +115,7 @@ export default function useOwnAnswers({
       save(
         {
           ...source,
+          projectId,
           labelId: label.id,
           value: undone.stored.value,
           notes: undone.stored.notes ?? "",

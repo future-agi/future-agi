@@ -543,6 +543,8 @@ describe("one score", () => {
     expect(saved("score-1")).toEqual({
       sourceType: "trace",
       sourceId: "trace-1",
+      // Another project can hold a trace of the same id.
+      projectId: "p1",
       labelId: "t",
       value: { value: "down" },
       notes: "It never says when.",
@@ -660,6 +662,7 @@ describe("one score", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(deleteScore).not.toHaveBeenCalled();
     expect(saved("old")).toMatchObject({
+      projectId: "p1",
       value: { value: "up" },
       notes: "Friendly.",
       queueItemId: "queue-7",
