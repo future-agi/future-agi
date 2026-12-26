@@ -4,6 +4,8 @@ import { enqueueSnackbar } from "notistack";
 import SideDrawer from "src/components/side-drawer";
 import { copyToClipboard } from "src/utils/utils";
 import ConversationReader from "../../conversation/ConversationReader";
+import { count } from "../../conversation/readerText";
+import { nameOf } from "../../conversation/readerWords";
 import useConversationWalk, {
   useOpened,
 } from "../../conversation/useConversationWalk";
@@ -92,6 +94,7 @@ export default function TopicTranscript({
   const traces = (data?.exchanges ?? [])
     .map((exchange) => exchange.trace_id)
     .filter(Boolean);
+  const name = nameOf(reading, { ask: row?.ask, id, one: unitOne });
   const actions = [
     (waits || traces.length > 0) && {
       id: "dataset",
@@ -203,6 +206,9 @@ export default function TopicTranscript({
           <AddDataset
             actionToDataset
             handleClose={() => setAdding(false)}
+            // What broke stays in sight beside it.
+            overlay
+            about={`Adds the ${count(traces.length, "turn")} of “${name}”.`}
             selectedTraces={traces}
             onSuccess={() => setAdding(false)}
           />

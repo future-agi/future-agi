@@ -177,6 +177,16 @@ vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => h.canRun,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock(
+  "src/components/traceDetailDrawer/addToDataset/add-dataset",
+  () => ({
+    default: ({ overlay, about, selectedTraces }) => (
+      <output data-testid="dataset">
+        {JSON.stringify({ overlay, about, selectedTraces })}
+      </output>
+    ),
+  }),
+);
 // The rest of notistack stays real: the breakdown's Split by loads lazily
 // with the filter panel, whose imports reach the app's snackbar styles.
 vi.mock("notistack", async (importOriginal) => ({
@@ -3108,6 +3118,29 @@ describe("live topic conversations", () => {
         within(conversation()).getByRole("button", { name }),
       ).toBeDisabled(),
     );
+  });
+
+  it("adds the turns to a dataset beside the conversation, which stays", async () => {
+    const exchanges = [
+      { turn: 1, trace_id: "t-1" },
+      { turn: 2, trace_id: "t-2" },
+    ];
+    h.transcript.mockReturnValue({ data: { ...BROKE, exchanges } });
+    mount({ example: "u1" });
+    fireEvent.click(
+      within(conversation()).getByRole("button", { name: "Add to dataset" }),
+    );
+    const dataset = await screen.findByTestId("dataset");
+    expect(JSON.parse(dataset.textContent)).toEqual({
+      overlay: true,
+      about: "Adds the 2 turns of “Refund claimed too early”.",
+      selectedTraces: ["t-1", "t-2"],
+    });
+    expect(
+      within(conversation()).getByRole("heading", {
+        name: "Refund claimed too early",
+      }),
+    ).toBeVisible();
   });
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {
