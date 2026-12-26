@@ -4115,13 +4115,19 @@ settled as before, and respect `max_cost_usd_per_call`.
   of the bundle.
 - What a connector's own server denies or lists for approval holds for the same
   connector with an account too, whichever form of the tool's name the list uses,
-  also when that server gives the tool another name.
+  also when that server gives the tool another name. For a name over 64 signs a client
+  sees the first 55 and a checksum. When such a list has that short form, the bundle
+  holds or refuses every tool of the connector whose name begins like it. A list that
+  allows tools opens none by the short form in a bundle that has the connector with an
+  account: write the tool's full name there.
 - The answer of a save has two new lists, and the bundle builder says what is in
   them: `closed_tools`, the tools that the bundle refuses since that save, to everybody
   or to some callers, and `waiting_tools`, the tools that it put on the bundle's
   approval list. A name with a star stands for some or all of the tools that it fits.
   When a list has more than 100 names with a star, `closed_tools` can also name a tool
   that was closed before.
+- When a connector's own server has thousands of names with a star and thousands of
+  tools with another name, the rest of these names holds for all of these tools.
 - An access rule of the bundle can allow the same tools of one connector as a rule on
   that connector's own server, and every tool of each other connector the bundle has at
   that time. A save takes such a rule for one that a save wrote: a connector that comes
@@ -4134,7 +4140,8 @@ Proof: `TestW5ApprovalPolicy`, `test_a_list_that_another_rule_left_has_no_effect
 `test_a_save_says_what_it_closed_and_what_waits`, `test_random_histories`,
 `test_what_an_own_server_denies_or_holds_is_so_with_an_account_too`,
 `test_a_list_uses_the_name_that_a_client_sees`,
-`test_long_lists_and_many_stars_take_no_time`,
+`test_a_list_uses_the_short_form_of_a_long_name`,
+`test_long_lists_take_no_time`,
 `test_a_connector_that_comes_later_is_open_like_the_others`,
 `test_the_list_goes_out_of_every_virtual_server_at_once`,
 `test_is_not_dropped_by_a_page_that_does_not_know_it`.

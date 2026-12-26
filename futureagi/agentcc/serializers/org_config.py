@@ -1848,8 +1848,7 @@ def _go_glob(pattern):
         i += 1
     regex, *others = pieces
     if others:
-        # A piece is taken where it fits first and stays there, as path.Match does.
-        # Or a pattern of many stars would try every way to share a name out.
+        # Compared from left to right, as path.Match does.
         *between, end = others
         regex += "".join(f"(?>[^/]*?{piece})" for piece in between) + f"[^/]*{end}"
     return re.compile(regex, re.DOTALL)

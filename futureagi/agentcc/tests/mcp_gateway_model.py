@@ -5,6 +5,7 @@ A small copy of agentcc-gateway/internal/mcp: vserver/compose.go (what is shown)
 vserver/access.go (the rules), limits.go and approval_bindings.go (the approval).
 Tests use it to compare two versions of one virtual server."""
 
+import hashlib
 import re
 
 RUNS, WAITS, REFUSED = 2, 1, 0
@@ -16,6 +17,11 @@ TOOLS = {
     "drop": (False, True),
     # A sign that the name a client sees does not have.
     "go:now": (True, None),
+    # A client sees the beginning of so long a name, and a checksum.
+    "get_a_report_about_everything_that_happened_here_in_the_last_week_of_it": (
+        True,
+        None,
+    ),
 }
 
 
@@ -28,7 +34,11 @@ def matches(patterns, names):
 
 
 def seen_by_a_client(name):
-    return re.sub("[^A-Za-z0-9_.-]", "_", name or "")
+    """Normalize in vserver/names.go."""
+    seen = re.sub("[^A-Za-z0-9_.-]", "_", name or "")
+    if len(seen) <= 64:
+        return seen
+    return f"{seen[:55]}_{hashlib.sha256(seen.encode()).hexdigest()[:8]}"
 
 
 def _names(virtual_server, member, tool):

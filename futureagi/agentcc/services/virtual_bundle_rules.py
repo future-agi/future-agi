@@ -42,10 +42,16 @@ _KEYED = frozenset({"overrides", "per_tool", "step_profiles"})
 _NOT_IN_A_NAME = re.compile("[^A-Za-z0-9_.*-]")
 # The most signs of a name that a client sees (MaxNameLen in vserver/names.go).
 _LONGEST_NAME = 64
-# How many names with a star of one list are compared with every other name, to say
-# what a save closed. Without a limit such a list could hold up the application. Of a
-# longer one the answer can name a tool that was closed before, and leaves none out.
-_MOST_STARS = 100
+# As many of them stay of a longer one. A checksum of eight signs follows.
+_KEPT_OF_A_NAME = _LONGEST_NAME - 9
+_SHORTENED = re.compile("[A-Za-z0-9_.-]{%d}_[0-9a-f]{8}" % _KEPT_OF_A_NAME)
+# How many names with a star, or lists, of one kind are compared with each other name
+# to say what a save closed. Of more, the answer can name a tool that was closed
+# before, and leaves none out.
+_MOST_COMPARED = 100
+# How often a name with a star is compared with the other names of tools. After that
+# it counts for all of them.
+_MOST_RENAMED = 200_000
 
 
 def _spellings(model: type[BaseModel]) -> dict[str, tuple[str, ...]]:
@@ -195,24 +201,34 @@ def effect_of_save(
     closed: list[str] = []
     waiting: list[str] = []
     for member in _items(bundle.get("members")) if had else []:
-        if member in had:
-            was = _walls(member, before)
-        else:
-            server = _server(member)
-            was = _walls(server, _one_spelling(_mapping(virtual_servers.get(server))))
-            # What a connector denies to somebody it denies to everybody in a bundle.
-            was.refused = {
-                None: [tool for part in was.refused.values() for tool in part]
-            }
-        now = _walls(member, bundle)
-        closed += [f"{member}/{tool.name}" for tool in _closed(was, now)]
-        listed = _Tools(was.listed)
-        refused = _Tools(now.refused.get(None, ()))
-        waiting += [
-            f"{member}/{tool.name}"
-            for tool in now.listed
-            if not listed.fit(tool) and not refused.fit(tool)
-        ]
+        server = _server(member)
+        own = _one_spelling(_mapping(virtual_servers.get(server)))
+        stays = member in had
+        name, source = (member, before) if stays else (server, own)
+        now = _walls(member, bundle, whole=True)
+        looks = [(_walls(name, source), now)]
+        if source.get("naming") == "flat":
+            # A name without a connector is not about a tool that has another one.
+            # So these tools are looked at once more, each by itself.
+            exact = _walls(name, {**source, "naming": "prefixed"})
+            looks.append((exact, _of_these(now, member, _Renamed(source).all)))
+        theirs = _Renamed(own)
+        for was, then in looks:
+            if not stays:
+                # What a connector denies to somebody it denies to everybody in a
+                # bundle.
+                was.refused = {None: _all(was.refused)}
+            closed += [
+                f"{member}/{tool.name}"
+                for tool in _own_names(_closed(was, then), theirs, _all(now.refused))
+            ]
+            listed = _Tools(was.listed, was, now)
+            refused = _Tools(now.refused.get(None, ()), now, now)
+            waiting += [
+                f"{member}/{tool.name}"
+                for tool in _own_names(then.listed, theirs, now.listed)
+                if not listed.fit(tool) and not refused.fit(tool)
+            ]
     return SaveEffect(closed=_with([], closed), waiting=_with([], waiting))
 
 
@@ -235,11 +251,19 @@ class _Walls:
     only: dict[str | None, list[list[_Tool]]]
     # The tools it holds for approval by name.
     listed: list[_Tool]
+    # What the name a client sees begins with.
+    begin: str
 
 
-def _walls(member: str, virtual_server: Mapping[str, Any]) -> _Walls:
+def _walls(
+    member: str, virtual_server: Mapping[str, Any], *, whole: bool = False
+) -> _Walls:
+    """With ``whole`` a list that is too long to compare counts for more tools and not
+    for fewer."""
     renamed = _Renamed(virtual_server)
     flat = virtual_server.get("naming") == "flat"
+    members = [one for one in _items(virtual_server.get("members"))]
+    begins = tuple(_exposed(one) for one in members if isinstance(one, str))
 
     def refs(names: Iterable[Any]) -> list[_Tool]:
         return [tool for name in names for tool in _tools(member, name)]
@@ -248,15 +272,32 @@ def _walls(member: str, virtual_server: Mapping[str, Any]) -> _Walls:
         found = {
             tool: None
             for name in names
-            for tool in _tools(member, name, renamed=renamed, flat=flat)
+            for tool in _tools(
+                member,
+                name,
+                renamed=renamed,
+                # A name that begins with a connector is about that one's tools.
+                flat=flat and not str(name).startswith(begins),
+            )
         }
-        # A save writes some names in both forms (_written). The one a client sees
-        # says all that the other one does.
-        return [
-            tool
-            for tool in found
-            if _Tool(tool.name, seen=True) not in found or tool.seen
-        ]
+        if whole and renamed.left_out():
+            found |= {
+                tool: None for name in renamed.all for tool in _tools(member, name)
+            }
+        # A save writes some names in both forms (_written), and one of them is
+        # enough here: the one a client sees, and of a long name its own.
+        long: list[_Tool] = []
+        for tool in [tool for tool in found if not tool.seen]:
+            for shown in _as_shown(member, tool.name):
+                for rest in _after(_exposed(member), shown):
+                    beside = _Tool(rest, seen=True)
+                    if rest != _plain(tool.name):
+                        long.append(beside)
+                    elif rest == tool.name and "*" not in rest and beside in found:
+                        found.pop(tool, None)
+        for beside in long:
+            found.pop(beside, None)
+        return list(found)
 
     tools = _mapping(virtual_server.get("tools"))
     hidden = [
@@ -295,24 +336,59 @@ def _walls(member: str, virtual_server: Mapping[str, Any]) -> _Walls:
         if 0 in map(_mapping(limit).get, ("rpm", "max_calls_per_run"))
     ]
     refused[None] += seen(zero)
-    return _Walls(dict(refused), dict(only), seen(_by_name(_rule_of(virtual_server))))
+    listed = seen(_by_name(_rule_of(virtual_server)))
+    return _Walls(dict(refused), dict(only), listed, _exposed(member))
+
+
+def _all(refused: Mapping[str | None, list[_Tool]]) -> list[_Tool]:
+    return [tool for part in refused.values() for tool in part]
+
+
+def _of_these(walls: _Walls, member: str, tools: list[str]) -> _Walls:
+    """The same for these tools alone, with their own names."""
+    alone = [_Tool(rest.name) for tool in tools for rest in _tools(member, tool)]
+    few = len(alone) * (len(walls.refused) + 1) <= _MOST_RENAMED
+
+    def those(held: list[_Tool]) -> list[_Tool]:
+        names = _Tools(held, walls, walls)
+        return [tool for tool in alone if not few or names.fit(tool)]
+
+    refused = {whom: those(held) for whom, held in walls.refused.items() if held}
+    return _Walls(refused, {}, those(walls.listed), walls.begin)
+
+
+def _own_names(
+    tools: Iterable[_Tool], theirs: _Renamed, named: Iterable[_Tool]
+) -> list[_Tool]:
+    """Without a name that only the own server of the connector has for a tool, when
+    the tool is ``named`` by the one it has here."""
+    here = {tool.name for tool in named}
+    return [
+        tool
+        for tool in tools
+        if not any(
+            one.split("/", 1)[-1] in here for one in theirs.tools.get(tool.name, ())
+        )
+    ]
 
 
 def _closed(was: _Walls, now: _Walls) -> Iterable[_Tool]:
     """The tools that are refused to somebody now and were not before."""
-    lists_of_all = was.only.get(None, [])
-    refused_to_all = _Tools(was.refused.get(None, ()))
-    shown_to_all = [_Tools(tools) for tools in lists_of_all]
+    to_all = was.only.get(None, [])
+    known_to_all = set(map(tuple, to_all))
+    refused_to_all = _Tools(was.refused.get(None, ()), was, now)
     for whom in dict.fromkeys([*now.refused, *now.only]):
-        lists, refused, shown = lists_of_all, [refused_to_all], shown_to_all
+        to_them = was.only.get(whom, []) if whom is not None else []
+        known = known_to_all.union(map(tuple, to_them)) if to_them else known_to_all
+        lists = (to_them[:_MOST_COMPARED] + to_all)[:_MOST_COMPARED]
+        shown = [_Tools(tools, was, now) for tools in lists]
+        refused = [refused_to_all]
         if whom is not None:
-            lists = lists_of_all + was.only.get(whom, [])
-            refused = [refused_to_all, _Tools(was.refused.get(whom, ()))]
-            shown = shown_to_all + [_Tools(tools) for tools in was.only.get(whom, [])]
+            refused.append(_Tools(was.refused.get(whom, ()), was, now))
         closed = list(now.refused.get(whom, ()))
-        for allowed in now.only.get(whom, ()):
-            if allowed not in lists:
-                left = _Tools(allowed)
+        for allowed in dict.fromkeys(map(tuple, now.only.get(whom, ()))):
+            if allowed not in known:
+                left = _Tools(allowed, now, was)
                 # What each list of before opened and this one leaves out.
                 out = [
                     [tool for tool in tools if not left.fit(tool)]
@@ -334,8 +410,8 @@ class _Names:
     def __init__(self, names: Iterable[str]) -> None:
         self.names = dict.fromkeys(names)
         stars = [name for name in self.names if "*" in name]
-        self.stars = stars[:_MOST_STARS]
-        self.left_out = len(stars) > _MOST_STARS
+        self.stars = stars[:_MOST_COMPARED]
+        self.left_out = len(stars) > _MOST_COMPARED
         self.asked = 0
 
     def fit(self, name: str) -> bool:
@@ -347,7 +423,7 @@ class _Names:
         if "*" not in name:
             return self.fit(name) or self.left_out
         self.asked += 1
-        return self.asked > _MOST_STARS or any(
+        return self.asked > _MOST_COMPARED or any(
             _overlap(one, name) for one in self.names
         )
 
@@ -356,22 +432,37 @@ class _Tools:
     """The tools of a list. Two tools of a connector that a client would see by one
     name cannot be called both, so the name it sees stands for one of them."""
 
-    def __init__(self, tools: Iterable[_Tool]) -> None:
+    def __init__(self, tools: Iterable[_Tool], theirs: _Walls, asked: _Walls) -> None:
+        """``theirs`` has the list, ``asked`` the tools that are compared with it."""
         tools = list(tools)
         own = [tool.name for tool in tools if not tool.seen]
+        self.begin, self.asked = theirs.begin, asked.begin
         self.own = _Names(own)
-        self.own_as_seen = _Names(map(_plain, own))
+        self.own_as_seen = _Names(
+            seen for name in own for seen in _seen_rests(asked.begin, name)
+        )
         self.seen = _Names(tool.name for tool in tools if tool.seen)
 
     def _ask(self, tool: _Tool) -> Iterable[tuple[_Names, str]]:
-        yield self.seen, _plain(tool.name)
-        yield (self.own_as_seen if tool.seen else self.own), tool.name
+        if tool.seen:
+            yield self.seen, tool.name
+            yield self.own_as_seen, tool.name
+        else:
+            yield self.own, tool.name
+            for name in _seen_rests(self.begin, tool.name):
+                yield self.seen, name
 
     def fit(self, tool: _Tool) -> bool:
         return any(names.fit(name) for names, name in self._ask(tool))
 
     def overlap(self, tool: _Tool) -> bool:
-        return any(names.overlap(name) for names, name in self._ask(tool))
+        if any(names.overlap(name) for names, name in self._ask(tool)):
+            return True
+        # Of a long name in its short form nothing but the beginning says something.
+        name = f"{self.asked}{tool.name}"
+        if not tool.seen or not _SHORTENED.fullmatch(name):
+            return False
+        return self.own_as_seen.overlap(f"{name[len(self.asked) : _KEPT_OF_A_NAME]}*")
 
 
 class _Renamed:
@@ -379,20 +470,34 @@ class _Renamed:
 
     def __init__(self, virtual_server: Mapping[str, Any]) -> None:
         self.tools: dict[str, list[str]] = {}
+        self.all: list[str] = []
+        self.compared = 0
+        self.missed = False
         for tool, override in _mapping(virtual_server.get("overrides")).items():
             name = _mapping(override).get("name")
             if isinstance(name, str) and name:
                 self.tools.setdefault(_seen(name), []).append(tool)
+                self.all.append(tool)
 
     def fit(self, name: str) -> list[str]:
         if "*" not in name:
             return self.tools.get(name, [])
+        self.compared += len(self.tools)
+        if self.compared > _MOST_RENAMED:
+            self.missed = True
+            return []
         return [
             tool
             for seen, tools in self.tools.items()
             if _fits(name, seen)
             for tool in tools
         ]
+
+    def left_out(self) -> bool:
+        """Whether a name was not compared since the last time this was asked. It then
+        counts for all these tools."""
+        missed, self.missed = self.missed, False
+        return missed
 
 
 def _tools(
@@ -459,7 +564,7 @@ def _approval(save: _Save, request: BundleRequest, *, is_new: bool) -> dict[str,
     for member in save.members:
         own = save.own[_server(member)]
         theirs = _rule_of(own)
-        tools += _held(member, _by_name(theirs), save.renamed[_server(member)])
+        tools += _held(member, _by_name(theirs), own, save.renamed[_server(member)])
         if theirs and member in save.coming:
             rules.append(theirs)
             if theirs["require"] != "listed":
@@ -536,10 +641,12 @@ def _hide_and_deny(save: _Save) -> None:
     for member in save.members:
         own = save.own[_server(member)]
         exclude += _hidden(member, own)
-        for rule in _items(_mapping(own.get("access")).get("rules")):
-            deny += _held(
-                member, _mapping(rule).get("deny"), save.renamed[_server(member)]
-            )
+        denied = [
+            name
+            for rule in _items(_mapping(own.get("access")).get("rules"))
+            for name in _items(_mapping(rule).get("deny"))
+        ]
+        deny += _held(member, denied, own, save.renamed[_server(member)])
     if exclude:
         tools = _mapping(save.bundle.get("tools"))
         tools["exclude"] = _with(tools.get("exclude"), exclude)
@@ -585,47 +692,67 @@ def _bring_shown_tools(save: _Save) -> None:
 
 
 def _bring_allowed_tools(save: _Save) -> None:
+    if not save.coming:
+        return
     access = _mapping(save.bundle.get("access"))
     rules = list(_items(access.get("rules")))
     before = copy.deepcopy(rules)
+    stored = {_as_text(rule) for rule in rules}
+    made: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for rule in map(_mapping, rules):
+        if not rule.get("deny"):
+            made[_kind(rule)].append(rule)
     for member in save.members:
-        for own_rule in _items(
-            _mapping(save.own[_server(member)].get("access")).get("rules")
-        ):
-            allow = _shown(member, _mapping(own_rule).get("allow"), allowed=True)
+        beside = [f"{other}/*" for other in save.had if other != member]
+        others = [f"{other}/*" for other in save.members if other != member]
+        own_rules = {
+            _as_text(own_rule): own_rule
+            for own_rule in map(
+                _mapping,
+                _items(_mapping(save.own[_server(member)].get("access")).get("rules")),
+            )
+        }
+        for own_rule in own_rules.values():
+            allow = _shown(member, own_rule.get("allow"), allowed=True)
             if not allow:
                 continue
-            match = _mapping(_mapping(own_rule).get("match"))
-            if member not in save.coming:
+            match = _mapping(own_rule.get("match"))
+            if member in save.coming:
+                # What somebody may use of this one; of the others, everything.
+                rule = {"match": match, "allow": allow + others}
+                if _as_text(rule) not in stored:
+                    stored.add(_as_text(rule))
+                    rules.append(rule)
+            elif beside:
                 # What an earlier save made of this rule opens the connectors the
                 # bundle has beside this one. One that comes in now is open like
                 # them. Without any other nothing tells it from a rule somebody
-                # wrote, and it stays as it is.
-                beside = [f"{other}/*" for other in save.had if other != member]
-                for rule in map(_mapping, rules) if beside else ():
-                    if rule.get("match") == match and _came_from(rule, allow + beside):
+                # wrote, and it stays as it is. So does one that is not compared.
+                names = set(allow + beside)
+                alike = made.get(_kind({"match": match, "allow": allow}), [])
+                for rule in alike[:_MOST_COMPARED]:
+                    if names.issubset(filter(_is_text, rule["allow"])):
                         more = (f"{new}/*" for new in save.coming)
                         rule["allow"] = _with(rule["allow"], more)
-                continue
-            # What somebody may use of this one; of the others, everything.
-            allow += [f"{other}/*" for other in save.members if other != member]
-            rule = {"match": match, "allow": allow}
-            if rule not in rules:
-                rules.append(rule)
     if rules != before:
         save.bundle["access"] = {**access, "rules": rules}
 
 
-def _came_from(rule: Mapping[str, Any], made: list[str]) -> bool:
-    """Whether a rule of the bundle is ``made``, the one a save makes of a
-    connector's own. It can still open connectors that have left since."""
-    names = [name for name in _items(rule.get("allow")) if isinstance(name, str)]
-    left = set(names).difference(made)
-    return (
-        not rule.get("deny")
-        and set(names).issuperset(made)
-        and all(name.endswith("/*") for name in left)
-    )
+def _kind(rule: Mapping[str, Any]) -> str:
+    """For whom a rule is, and what it allows but for whole connectors. A rule that a
+    save made of a connector's own has that in common with it, and can still open
+    connectors that have left since."""
+    names = {str(name) for name in _items(rule.get("allow"))}
+    single = sorted(name for name in names if not name.endswith("/*"))
+    return _as_text([_mapping(rule.get("match")), single])
+
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _as_text(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, default=str)
 
 
 def _bring_limits(save: _Save) -> None:
@@ -633,31 +760,30 @@ def _bring_limits(save: _Save) -> None:
     per_tool = _mapping(budgets.get("per_tool"))
     before = copy.deepcopy(per_tool)
     for member in save.coming:
-        own = _mapping(save.own[_server(member)].get("budgets"))
+        own = save.own[_server(member)]
+        renamed = save.renamed[_server(member)]
+        budget = _mapping(own.get("budgets"))
         # A limit of the whole server holds for all tools of this connector
         # together in a run, and for each of them in a minute.
-        limits = [
-            (
-                [f"{member}/*"],
-                {
-                    "max_calls_per_run": own.get("max_tool_calls_per_run"),
-                    "rpm": own.get("rpm_per_key"),
-                },
-            ),
-            *(
-                (
-                    _held(member, [name], save.renamed[_server(member)]),
-                    _mapping(limit),
-                )
-                for name, limit in _mapping(own.get("per_tool")).items()
-            ),
-        ]
-        for names, limit in limits:
-            limit = {k: v for k, v in limit.items() if isinstance(v, (int, float))}
+        whole = {
+            "max_calls_per_run": budget.get("max_tool_calls_per_run"),
+            "rpm": budget.get("rpm_per_key"),
+        }
+        limits = [([f"{member}/*"], _numbers(whole))]
+        for_all: dict[str, Any] = {}
+        for name, limit in _mapping(budget.get("per_tool")).items():
+            limits.append((_written_for(member, name, own, renamed), _numbers(limit)))
+            if renamed.left_out():
+                for_all = _lower(for_all, _numbers(limit))
+        for names, limit in [*limits, (renamed.all, for_all)]:
             for name in names if limit else []:
                 per_tool[name] = _lower(per_tool.get(name), limit)
     if per_tool != before:
         save.bundle["budgets"] = {**budgets, "per_tool": per_tool}
+
+
+def _numbers(limit: Any) -> dict[str, Any]:
+    return {k: v for k, v in _mapping(limit).items() if isinstance(v, (int, float))}
 
 
 def _lower(one: Any, other: Mapping[str, Any]) -> dict[str, Any]:
@@ -697,14 +823,35 @@ def _seen(name: str) -> str:
     seen = _plain(name).replace("*", "_")
     if len(seen) <= _LONGEST_NAME:
         return seen
-    return (
-        f"{seen[: _LONGEST_NAME - 9]}_{hashlib.sha256(seen.encode()).hexdigest()[:8]}"
-    )
+    checksum = hashlib.sha256(seen.encode()).hexdigest()[:8]
+    return f"{seen[:_KEPT_OF_A_NAME]}_{checksum}"
+
+
+def _seen_rests(begin: str, tool: str) -> list[str]:
+    """What a client sees of a tool, without the ``begin`` where every tool has one. Of
+    a long name that is not the same with it and without."""
+    if "*" in tool or len(begin) + len(tool) <= _LONGEST_NAME:
+        return [_plain(tool)]
+    return [_seen(f"{begin}{tool}")[len(begin) :], _seen(tool)]
+
+
+def _as_shown(member: str, rest: str) -> list[str]:
+    """What a client sees of a tool of ``member``, or of several with a star. Of a long
+    name it sees the beginning only."""
+    begin, star, end = f"{_exposed(member)}{rest}".partition("*")
+    if not star:
+        return [_seen(begin)]
+    shown = [f"{begin}*{end}"]
+    if len(begin) > _KEPT_OF_A_NAME:
+        shown.append(f"{begin[:_KEPT_OF_A_NAME]}_*")
+    return shown
 
 
 def _can_be_seen(name: str) -> bool:
-    """Whether a client can see such a name. A list that writes one with another sign
-    and without ``server/`` fits no tool by it."""
+    """Whether a client can see such a name. A list that writes one with another sign,
+    or a longer one, and without ``server/`` fits no tool by it."""
+    if "*" not in name and len(name) > _LONGEST_NAME:
+        return False
     return not _NOT_IN_A_NAME.search(name)
 
 
@@ -724,27 +871,51 @@ def _written(member: str, name: str, *, exposed: bool) -> list[str]:
     if "*" in rests:
         return [f"{server}/*"]
     names = [f"{server}/{rest}" for rest in rests]
-    names += [f"{_exposed(member)}{rest}" for rest in shown if "_" in rest]
+    for rest in shown:
+        names += _as_shown(member, rest) if "_" in rest else []
     return _with([], names)
 
 
-def _held(member: str, value: Any, renamed: _Renamed) -> list[str]:
+def _held(
+    member: str, value: Any, own: Mapping[str, Any], renamed: _Renamed
+) -> list[str]:
     """The names of a list on a connector's own server that refuses or holds tools. A
     name without its server is about this server's tools only, and the bundle's list
     holds no fewer of them than the own one."""
-    server = _server(member)
     names: list[str] = []
     for name in _items(value):
-        if not isinstance(name, str) or not name:
-            continue
-        # The list may use the name a tool has there. Here it has its own.
-        names += renamed.fit(name)
-        written = _written(member, name, exposed=True)
-        if not written and _can_be_seen(name):
-            written = [f"{server}/{name}"]
-            written += [f"{_exposed(member)}{name}"] if "_" in name else []
-        names += written
-    return names
+        names += _written_for(member, name, own, renamed)
+    return names + renamed.all if renamed.left_out() else names
+
+
+def _written_for(
+    member: str, name: Any, own: Mapping[str, Any], renamed: _Renamed
+) -> list[str]:
+    if not isinstance(name, str) or not name:
+        return []
+    # The list may use the name a tool has there. Here it has its own.
+    names = list(renamed.fit(name))
+    known = bool(names) or ("*" in name and renamed.missed)
+    if not known and _SHORTENED.fullmatch(name) and not _is_shown_here(member, name):
+        # The checksum says nothing here. The tool begins like this.
+        name = f"{name[:_KEPT_OF_A_NAME]}*"
+    written = _written(member, name, exposed=True)
+    # Where every tool has its connector in front, only another name has none.
+    if (
+        not written
+        and _can_be_seen(name)
+        and (own.get("naming") == "flat" or not known)
+    ):
+        written = [f"{_server(member)}/{name}"]
+        written += _as_shown(member, name) if "_" in name else []
+    return names + written
+
+
+def _is_shown_here(member: str, name: str) -> bool:
+    """Whether a client of the bundle sees the same name as one of the own server."""
+    return _exposed(member) == _exposed(_server(member)) and name.startswith(
+        _exposed(member)
+    )
 
 
 def _hidden(member: str, own: Mapping[str, Any]) -> list[str]:
@@ -767,16 +938,19 @@ def _shown(member: str, value: Any, *, allowed: bool = False) -> list[str]:
     server only. A list that opens nothing there opens nothing here."""
     given = [name for name in _items(value) if isinstance(name, str) and name]
     names = [
-        written for name in given for written in _written(member, name, exposed=allowed)
+        written
+        for name in given
+        # The short form of a long name is another one here, and opens nothing.
+        if not _SHORTENED.fullmatch(name) or _is_shown_here(member, name)
+        for written in _written(member, name, exposed=allowed)
     ]
     # No tool has an empty name.
     return names or ([f"{_server(member)}/"] if given else [])
 
 
 def _fits(pattern: str, name: str) -> bool:
-    """As the gateway compares them (globMatch in vserver/compose.go): what stands
-    between the stars is looked for once, from left to right. An expression made of a
-    name with many stars would try every way to share the name out among them."""
+    """Compares from left to right, as the gateway does (globMatch in
+    vserver/compose.go)."""
     begin, *pieces = pattern.split("*")
     if not pieces:
         return pattern == name

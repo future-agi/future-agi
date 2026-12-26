@@ -5,6 +5,7 @@ waited for a yes before it, unless the request says so."""
 import copy
 import os
 import random
+import re
 import time
 
 import pytest
@@ -402,6 +403,87 @@ def test_a_list_uses_the_name_that_a_client_sees(tool, name):
     assert effect(stored, save(stored, own), own).closed == []
 
 
+LONG = "get_a_report_about_everything_that_happened_here_in_the_last_week_of_it"
+
+
+@pytest.mark.parametrize("tool", [LONG, LONG.replace("_", " ", 3)])
+@pytest.mark.parametrize("member", ["aa", "aa@work"])
+@pytest.mark.parametrize(
+    ("naming", "flat_name"), [("prefixed", False), ("flat", False), ("flat", True)]
+)
+def test_a_list_uses_the_short_form_of_a_long_name(
+    tool, naming, member, flat_name, monkeypatch
+):
+    monkeypatch.setitem(TOOLS, tool, (True, None))
+    name = seen_by_a_client(tool if flat_name else f"aa__{tool}")
+    assert len(name) == 64
+    for settings, result in (
+        ({"access": {"rules": [{"match": {}, "deny": [name]}]}}, REFUSED),
+        (approval("listed", name), WAITS),
+        ({"budgets": {"per_tool": {name: {"rpm": 0}}}}, REFUSED),
+    ):
+        own = {"members": ["aa"], "naming": naming, **settings}
+        assert decide(own, {"aa": True}, "aa", tool) == result
+        stored = bundle(member, **approval("none"))
+        saved = save(stored, {"aa": own}, [member], asked=False)
+        if "budgets" not in settings:
+            assert decide(saved, {"aa": True}, member, tool) == result
+            said = effect(stored, saved, {"aa": own})
+            assert len(said.closed) + len(said.waiting) == 1
+        # The others go on.
+        assert decide(saved, {"aa": True}, member, "get_x") == RUNS
+        # The same when the connector comes in.
+        saved = save(None, {"aa": own}, [member], asked=False)
+        assert decide(saved, {"aa": True}, member, tool) == result
+
+
+@pytest.mark.parametrize("naming", ["prefixed", "flat"])
+def test_a_renamed_tool_is_named_once(naming):
+    own = {
+        "naming": naming,
+        "overrides": {"aa/drop": {"name": "Delete file"}},
+        "access": {"rules": [{"match": {}, "deny": ["Delete_file"]}]},
+        **approval("listed", "Delete_file"),
+    }
+    stored = bundle(**approval("none"))
+    said = effect(stored, save(stored, {"aa": own}), {"aa": own})
+    assert (said.closed, said.waiting) == (["aa/drop"], [])
+    # What comes in closes nothing that was open.
+    stored = bundle("bb", **approval("none"))
+    said = effect(stored, save(stored, {"aa": own}, ["bb", "aa"]), {"aa": own})
+    assert said.closed == []
+    # Where names have no connector in front, it is not one of another connector.
+    stored = bundle("aa", "bb", naming="flat", **approval("none"))
+    said = effect(stored, save(stored, {"aa": own}, ["aa", "bb"]), {"aa": own})
+    assert said.closed == ["aa/drop"]
+
+
+def test_a_list_that_is_too_long_to_compare_holds_all_renamed_tools(monkeypatch):
+    monkeypatch.setattr(virtual_bundle_rules, "_MOST_RENAMED", 1)
+    renamed = {"aa/drop": {"name": "Delete file"}, "aa/write": {"name": "put"}}
+    for settings, result in (
+        ({"access": {"rules": [{"match": {}, "deny": ["Delete*"]}]}}, REFUSED),
+        (approval("listed", "Delete*"), WAITS),
+        ({"budgets": {"per_tool": {"Delete*": {"rpm": 0}}}}, REFUSED),
+    ):
+        own = {"aa": {"overrides": renamed, **settings}}
+        stored = bundle(**approval("none"))
+        saved = save(stored, own)
+        said = effect(stored, saved, own)
+        if "budgets" in settings:
+            saved = save(None, own, asked=False)
+        else:
+            assert said.closed + said.waiting == ["aa/drop", "aa/write"]
+        for tool in ("drop", "write"):
+            assert decide(saved, {"aa": True}, "aa", tool) == result
+        assert decide(saved, {"aa": True}, "aa", "read") == RUNS
+        # The same in the bundle's own list: the answer names them all.
+        stored = bundle(**approval("none"))
+        saved = {**stored, "overrides": renamed, **settings}
+        said = effect(stored, saved)
+        assert {"aa/drop", "aa/write"} <= {*said.closed, *said.waiting}
+
+
 def test_a_name_with_a_sign_no_client_sees_fits_no_renamed_tool():
     own = {
         "overrides": {"aa/drop": {"name": "Delete file"}},
@@ -417,7 +499,7 @@ def many(count, name):
 @pytest.mark.parametrize(
     ("own", "stored"),
     [
-        # Names with many stars, and a tool with a long name.
+        # Names with stars, and a tool with a long name.
         (
             {"access": {"rules": [{"match": {}, "deny": ["aa/" + "a" * 60]}]}},
             {"access": {"rules": [{**TO_ONE, "deny": ["aa/" + "*a" * 40 + "*b"]}]}},
@@ -463,6 +545,53 @@ def many(count, name):
                 }
             },
         ),
+        # Thousands of rules for the same people, of the kind that a save writes.
+        *(
+            (
+                {
+                    "access": {
+                        "rules": [
+                            {"match": {}, "allow": [name, *more]}
+                            for name in many(9000, form)
+                        ]
+                    }
+                },
+                {
+                    "access": {
+                        "rules": [
+                            {"match": {}, "allow": [name, *more]}
+                            for name in many(9000, form)
+                        ]
+                    }
+                },
+            )
+            for form, more in (("aa/get_{}", []), ("aa/{}/*", ["aa/read"]))
+        ),
+        # Thousands of renamed tools and of names with a star.
+        *(
+            (
+                {
+                    "overrides": {
+                        f"aa/{name}": {"name": f"my {name}"}
+                        for name in many(10000, "get_{}")
+                    },
+                    **settings,
+                },
+                {},
+            )
+            for settings in (
+                {"access": {"rules": [{"deny": many(24000, "*y_get_{}*")}]}},
+                approval("listed", *many(24000, "*y_get_{}*")),
+                {
+                    "budgets": {
+                        "per_tool": {
+                            name: {"rpm": number}
+                            for number, name in enumerate(many(24000, "*y_get_{}*"))
+                        }
+                    }
+                },
+            )
+        ),
         # The same with stars.
         (
             {"tools": {"exclude": many(5000, "aa/*{}_*x")}},
@@ -474,9 +603,10 @@ def many(count, name):
         ),
     ],
 )
-def test_long_lists_and_many_stars_take_no_time(own, stored):
+def test_long_lists_take_no_time(own, stored):
     stored = bundle(**stored)
     started = time.perf_counter()
+    # A connector comes in, then nothing changes.
     for _ in range(2):
         saved = save(stored, {"aa": own}, ["aa", "bb"], asked=False, take_away=True)
         effect(stored, saved, {"aa": own})
@@ -497,7 +627,8 @@ def test_a_new_bundle_closed_nothing():
 def test_what_an_own_server_denies_or_holds_is_so_with_an_account_too(
     member, tool, form
 ):
-    name = form.format(seen_by_a_client(tool) if "__" in form else tool)
+    name = form.format(tool)
+    name = seen_by_a_client(name) if "__" in form else name
     trusted = {"aa": True}
     for settings, result in (
         ({"access": {"rules": [{"match": {}, "deny": [name]}]}}, REFUSED),
@@ -642,9 +773,12 @@ class Settings:
         tool, luck = chance.choice(list(TOOLS)), chance.random()
         if luck < 0.15:
             stars = ["*", f"*{tool}", "*r*", f"{server[0]}*", f"{server}__*"]
-            seen = f"{server}__{seen_by_a_client(tool)}"
+            seen = seen_by_a_client(f"{server}__{tool}")
+            flat = seen_by_a_client(tool)
             named = ["renamed", "Delete_file", "gr__er", "Delete*", "*_*er"]
-            return chance.choice([tool, *stars, seen, seen, f"{server}_{tool}", *named])
+            return chance.choice(
+                [tool, *stars, flat, flat, seen, seen, f"{server}_{tool}", *named]
+            )
         if luck < 0.85:
             return f"{server}/{tool}"
         return chance.choice([f"{server}/*", f"{server}/r*", f"{server}/*r*"])
@@ -749,9 +883,9 @@ def test_random_histories(part):
     assert sum(map(one_history, seeds)) > len(seeds)
 
 
-def test_random_histories_with_more_stars_than_are_compared(monkeypatch):
+def test_random_histories_with_longer_lists_than_are_compared(monkeypatch):
     """The two lists then name more than they have to, and never less."""
-    monkeypatch.setattr(virtual_bundle_rules, "_MOST_STARS", 0)
+    monkeypatch.setattr(virtual_bundle_rules, "_MOST_COMPARED", 0)
     assert sum(map(one_history, range(HISTORIES // 4))) > HISTORIES // 4
 
 
@@ -760,7 +894,11 @@ def one_history(seed):
     chance = random.Random(seed)
     settings = Settings(chance)
     trusted = {name: chance.random() < 0.7 for name in SERVERS}
-    own = {name: {"members": [name]} for name in SERVERS}
+    own = {
+        name: {"members": [name], **({"naming": "flat"} if flat else {})}
+        for name in SERVERS
+        for flat in [chance.random() < 0.25]
+    }
     for name in SERVERS:
         settings.change(own[name], [name])
     stored, saves = None, 0
@@ -875,7 +1013,10 @@ def check(before, own, members, named, saved, trusted, said):
             # A name without its server has no effect there. In the bundle it has:
             # the safe side.
             bare = {**own[member], "naming": "flat"}
-            theirs = at_its_server(bare, member, trusted)[call]
+            theirs = min(
+                at_its_server(one, member, trusted)[call]
+                for one in (bare, {**bare, "overrides": {}})
+            )
             assert (
                 raised
                 or min(theirs, there[call]) < was[call]
@@ -885,7 +1026,7 @@ def check(before, own, members, named, saved, trusted, said):
         # server lets call a tool, and the bundle does not. Denied there to somebody
         # is denied here to everybody, which goes without saying. A list can hold a
         # tool by the name a client sees, and then nothing says which signs were in it.
-        name = [f"{member}/{tool}", f"{member}/{seen_by_a_client(tool)}"]
+        name = called(member, tool)
         callers = range(len(CALLERS))
         first = was if member in had else there
         if member in had:
@@ -901,12 +1042,24 @@ def check(before, own, members, named, saved, trusted, said):
         if matches(effect.waiting, name):
             assert now <= WAITS, (call, effect, said)
         # And nothing else. With a star it stands for some of the tools that fit it.
-        exact = virtual_bundle_rules._MOST_STARS > 0
+        # Of a name that a client sees in part only it can say too much.
+        exact = virtual_bundle_rules._MOST_COMPARED > 0 and tool != LONG
         if exact and set(effect.closed).intersection(name):
             assert any(
                 after[member, tool, number] == REFUSED < first[member, tool, number]
                 for number in callers
             ), (call, effect, said)
+
+
+def called(member, tool):
+    """The names the answer can have for a tool: its own, and what a client sees."""
+    server = server_of(member)
+    seen = seen_by_a_client(f"{server}__{tool}").removeprefix(f"{server}__")
+    return [
+        f"{member}/{tool}",
+        f"{member}/{re.sub('[^a-z_]', '_', tool)}",
+        f"{member}/{seen}",
+    ]
 
 
 def open_to(before, had, coming):
