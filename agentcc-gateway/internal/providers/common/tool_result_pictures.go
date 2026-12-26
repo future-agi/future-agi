@@ -21,7 +21,7 @@ func PicturesAfterToolResults(messages []models.Message) []models.Message {
 	for _, m := range messages {
 		if m.Role == "tool" {
 			if models.HasMedia(m) {
-				text, media := splitMedia(m.Content)
+				text, media := SplitMedia(m.Content)
 				if text == "" {
 					text = "The result is in the next message."
 				}
@@ -47,24 +47,29 @@ func PicturesAfterToolResults(messages []models.Message) []models.Message {
 	return out
 }
 
-func splitMedia(content json.RawMessage) (text string, media []json.RawMessage) {
+// SplitMedia is the text of a tool result, and its pictures and files. The texts that
+// one of them stood between are joined with a space, as the guardrails read them
+// (models.ContentText): what they let through is what the provider gets.
+func SplitMedia(content json.RawMessage) (text string, media []json.RawMessage) {
 	var parts []json.RawMessage
 	if json.Unmarshal(content, &parts) != nil {
 		return "", nil
 	}
-	var b strings.Builder
+	var texts []string
 	for _, raw := range parts {
 		var part struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		}
 		if json.Unmarshal(raw, &part) == nil && part.Type == "text" {
-			b.WriteString(part.Text)
+			if part.Text != "" {
+				texts = append(texts, part.Text)
+			}
 			continue
 		}
 		media = append(media, raw)
 	}
-	return b.String(), media
+	return strings.Join(texts, " "), media
 }
 
 func textPart(text string) json.RawMessage {

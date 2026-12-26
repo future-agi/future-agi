@@ -188,6 +188,9 @@ func TestAdapterFeaturesFollowTranslation(t *testing.T) {
 	if f := cellOf(t, m, EndpointMessages, "gemini").Features; !f.JSONSchema || f.Reasoning || f.PromptCaching || !f.Tools || !f.Vision {
 		t.Errorf("translated messages features = %+v", f)
 	}
+	if f := cellOf(t, m, EndpointMessages, "bedrock").Features; f.JSONSchema || !f.Tools || !chat("bedrock").JSONSchema {
+		t.Errorf("translated messages features of Bedrock = %+v", f)
+	}
 	// Non-generation endpoints carry no generation features.
 	if f := cellOf(t, m, EndpointEmbeddings, "openai").Features; f != (Features{}) {
 		t.Errorf("embeddings features = %+v", f)

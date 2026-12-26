@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,6 +204,39 @@ func TestAnOverloadIsNoRefusalAndTheLastRetryGoesOutAsBefore(t *testing.T) {
 				upstream.wantCalls(t, true, true, false)
 			}
 		}
+	}
+}
+
+// A provider that refused the schema once in a request is not asked with it again there,
+// also when what follows fails for another reason.
+func TestARetryDoesNotRepeatARefusedForm(t *testing.T) {
+	var asked atomic.Int32
+	upstream := newSchemaServer(t, chatAnswer, chatStream, func(w http.ResponseWriter, _ bool) bool {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"no schemas"}}`)
+		return true
+	})
+	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if !hasSchema(string(raw)) && asked.Add(1) == 1 {
+			upstream.bodies <- string(raw)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(raw)))
+		upstream.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(flaky.Close)
+	org := &tenant.OrgConfig{Routing: &tenant.RoutingConfig{Retry: &tenant.RetryConfig{Enabled: true, MaxRetries: 3, InitialDelay: "1ms", MaxDelay: "1ms", OnStatusCodes: []int{503}}}}
+	for _, stream := range []bool{false, true} {
+		asked.Store(0)
+		srv := gatewayTo(t, &schemaServer{Server: flaky}, "gpt-4o", org)
+		path, body := citiesFor("Messages", "gpt-4o", "where?", stream)
+		if w := askBridge(srv, path, body); w.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+		upstream.wantCalls(t, true, false, false)
 	}
 }
 
