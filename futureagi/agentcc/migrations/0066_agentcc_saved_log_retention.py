@@ -15,7 +15,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0001_initial"),
-        ("prism", "0064_agentcc_counted_request"),
+        ("prism", "0065_empty_sign_ins_of_disconnected_accounts"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

@@ -1188,6 +1188,14 @@ that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
+### Clients of the Gemini API are told how long to wait
+
+- When Gemini refuses a call that the gateway passes on as it came, such as one over a
+  limit, the answer now has its `Retry-After`: `generateContent`, streamed or not,
+  `countTokens` and `embedContent`. It was left out. Translated calls had it before.
+
+**Who notices:** clients of the Gemini API that reach a limit. **What to do:** nothing.
+
 ### Tokens from a provider's prompt cache are counted and told
 
 - **Some calls cost more than before.** Amazon Bedrock's Converse API counts the

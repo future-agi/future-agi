@@ -63,6 +63,46 @@ def test_capabilities_view_handles_missing_organization_for_staff_user(active_li
     assert response.data["license"]["issued_to"] == "View Corp"
 
 
+@pytest.mark.parametrize(
+    ("at_the_start", "grace_days", "now", "display_mode"),
+    [
+        (LicenseState.ACTIVE, 30, "grace", "enterprise"),
+        (LicenseState.ACTIVE, 0, "expired", "oss_locked"),
+        (LicenseState.GRACE, 1, "expired", "oss_locked"),
+        (LicenseState.TRIAL_ACTIVE, 0, "trial_expired", "oss_locked"),
+    ],
+)
+def test_a_license_that_ended_since_the_start_is_not_shown_as_active(
+    preserve_capability_service, at_the_start, grace_days, now, display_mode
+):
+    """The license is read once, when the server starts, and ends while it runs."""
+    ended = datetime.now(UTC) - timedelta(days=2)
+    trial = at_the_start == LicenseState.TRIAL_ACTIVE
+    snapshot = LicenseSnapshot(
+        state=at_the_start,
+        license_type=LicenseType.TRIAL if trial else LicenseType.PRODUCTION,
+        license_id="lic_view",
+        band="business",
+        features=frozenset({"falcon_ai"}),
+        expires_at=ended,
+        grace_ends_at=ended + timedelta(days=grace_days) if grace_days else None,
+    )
+    service.configure(
+        flavor=DeploymentFlavor.SELF_HOSTED_EE,
+        location=DeploymentLocation.SELF_HOSTED,
+        license_resolver=_FakeResolver(snapshot),
+    )
+    request = APIRequestFactory().get("/api/capabilities/")
+    request.user = SimpleNamespace(is_authenticated=True, is_staff=True)
+
+    data = CapabilitiesView().get(request).data
+
+    assert (data["license_state"], data["license"]["state"]) == (now, now)
+    assert data["display_mode"] == display_mode
+    # The page and the features agree.
+    assert data["features"]["falcon_ai"]["allowed"] is (now == "grace")
+
+
 def test_capabilities_view_hides_license_details_for_non_admin_user(active_license):
     request = APIRequestFactory().get("/api/capabilities/")
     request.user = SimpleNamespace(is_authenticated=True, is_staff=False)
