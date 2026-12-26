@@ -45,6 +45,11 @@ describe("Cost by API key with the server's answer", () => {
       ["View requests for key_gone", "key_gone"],
       ["View range for unknown", null],
     ]);
+    expect(
+      screen
+        .getAllByRole("link")
+        .map((link) => link.closest("[row-id]").getAttribute("row-id")),
+    ).toEqual(["key_before", "key_after", "key_bot", "key_gone", "unknown"]);
     for (const name of [before, after]) {
       expect(screen.getByText(name)).toBeInTheDocument();
       expect(charts.bar.options.xaxis.categories).toContain(name);

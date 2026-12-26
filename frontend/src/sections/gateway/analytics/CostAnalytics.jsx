@@ -644,9 +644,7 @@ const CostAnalytics = ({
           rowData={breakdown}
           columnDefs={groupColumns}
           stateKey="gateway-analytics-cost-groups"
-          getRowId={({ data: group }) =>
-            `${group.api_key_id ?? ""} ${group.label}`
-          }
+          getRowId={({ data: group }) => group.api_key_id || group.label}
           domLayout="autoHeight"
           height="auto"
         />
