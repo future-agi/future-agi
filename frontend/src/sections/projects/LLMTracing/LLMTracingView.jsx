@@ -40,6 +40,7 @@ import {
   hydrateStoredFilterList,
 } from "src/api/contracts/filter-contract";
 import { INTERACTIVE_TABLE_PAGE_SIZE } from "src/config/runtime_limits";
+import { carryUserDetailDateWindow } from "../UsersView/CrossProjectUserDetailPage/userDetailDateWindow";
 
 /**
  * Converts graph selections to filter format compatible with the backend API.
@@ -1108,11 +1109,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           break;
         case "sessions":
           if (isUserMode) {
+            const params = carryUserDetailDateWindow(
+              new URLSearchParams({ userTab: "sessions" }),
+              new URLSearchParams(window.location.search),
+            );
             navigate({
               pathname: `/dashboard/users/${encodeURIComponent(
                 userIdForUserMode,
               )}`,
-              search: `?${new URLSearchParams({ userTab: "sessions" })}`,
+              search: `?${params}`,
             });
           } else {
             setActiveViewConfigFromCtx(null);

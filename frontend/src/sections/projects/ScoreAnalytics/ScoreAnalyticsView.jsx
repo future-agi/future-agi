@@ -30,8 +30,7 @@ const errorText = (error) =>
   error?.message ??
   "Score analytics could not be loaded.";
 
-export default function ScoreAnalyticsView() {
-  const { observeId } = useParams();
+function ScoreAnalyticsReport({ observeId }) {
   const [scoreId, setScoreId] = useUrlState("score", "");
   const [compareId, setCompareId] = useUrlState("compare", "");
   const [source, setSource, clearSource] = useUrlState("source", "");
@@ -73,11 +72,23 @@ export default function ScoreAnalyticsView() {
     if (known) {
       if (scoreId && !known.some((l) => l.id === scoreId)) setScoreId("");
       if (compareId && !known.some((l) => l.id === compareId)) setCompareId("");
-    } else if (notFound && (scoreId || compareId)) {
-      setScoreId("");
-      setCompareId("");
+    } else if (notFound) {
+      if (scoreId || compareId) {
+        setScoreId("");
+        setCompareId("");
+      } else if (labels.length) {
+        setLabels([]);
+      }
     }
-  }, [data?.labels, notFound, scoreId, compareId, setScoreId, setCompareId]);
+  }, [
+    data?.labels,
+    notFound,
+    scoreId,
+    compareId,
+    labels.length,
+    setScoreId,
+    setCompareId,
+  ]);
 
   const knownLabels = data?.labels ?? labels;
   const label = knownLabels.find((item) => item.id === selected);
@@ -222,4 +233,9 @@ export default function ScoreAnalyticsView() {
       {body}
     </Box>
   );
+}
+
+export default function ScoreAnalyticsView() {
+  const { observeId } = useParams();
+  return <ScoreAnalyticsReport key={observeId} observeId={observeId} />;
 }
