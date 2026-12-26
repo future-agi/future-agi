@@ -1165,7 +1165,9 @@ def test_relink_after_project_delete_keeps_provider_disabled(organization, works
     ):
         soft_delete_projects(Project.no_workspace_objects.filter(pk=p1.pk), "observe")
 
-    link_production_project(agent, p2)
+    link_production_project(
+        agent_definition=agent, project_id=p2.id, workspace=workspace
+    )
 
     provider.refresh_from_db()
     agent.refresh_from_db()

@@ -1063,7 +1063,7 @@ def test_fetch_observability_logs_and_single_fetch_skip_deleted_project(
         ),
     )
 
-    provider_utils.fetch_observability_logs(scheduled=True)
+    provider_utils.fetch_observability_logs()
 
     assert live_provider.id in polled_ids
     assert dead_provider.id not in polled_ids
