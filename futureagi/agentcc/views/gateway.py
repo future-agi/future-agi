@@ -270,6 +270,7 @@ from agentcc.services.provider_key_hint import (
     with_key_hint,
 )
 from agentcc.services.provider_label import MANAGED
+from agentcc.services.request_tag_budgets import mark_saved_tag_budgets
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     GATEWAY_SILENT,
@@ -4252,7 +4253,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
             # A copy, so an updater that edits routing in place still compares.
             stored_routing = copy.deepcopy(new_config.routing)
+            stored_budgets = copy.deepcopy(new_config.budgets)
             updater_fn(new_config)
+            new_config.budgets = mark_saved_tag_budgets(
+                new_config.budgets, stored_budgets
+            )
             refuse_new_routing_secrets(new_config.routing, stored_routing)
             if ui_policy_created and ui_policy is not None:
                 ui_policy.refresh_from_db(fields=["checks", "encrypted_check_configs"])

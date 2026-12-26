@@ -9994,6 +9994,11 @@ export interface SpendSummaryOrgApi {
 
 export type SpendSummaryResultApiOrgs = { [key: string]: SpendSummaryOrgApi };
 
+/**
+ * What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out.
+ */
+export type SpendSummaryResultApiTagSpend = { [key: string]: number };
+
 export interface SpendSummaryResultApi {
   period: SpendSummaryResultApiPeriod;
   period_start: string;
@@ -10002,6 +10007,10 @@ export interface SpendSummaryResultApi {
   /** As in the query, when it was sent. */
   until?: string;
   orgs: SpendSummaryResultApiOrgs;
+  /** What the whole organization spent. Sent to a member who reads the organization's requests in Analytics; orgs has the member's own only. */
+  organization_spend?: number;
+  /** What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out. */
+  tag_spend?: SpendSummaryResultApiTagSpend;
   /** Sent when page_size is set. Empty on the last page. */
   next_cursor?: string;
 }

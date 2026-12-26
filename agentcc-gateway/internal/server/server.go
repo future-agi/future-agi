@@ -1056,6 +1056,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		adminRouter.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/ratelimits/usage", s.adminOrgRateLimitUsage)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/budgets/tags", s.adminOrgTagBudgets)
 		runGuards := newAdminRunGuardHandlers(orgHandlers, redisClient, cfg.Redis.Prefix)
 		adminRouter.handleEscapedParam("GET", "/-/orgs/{org_id}/runs/{run_id}/guard", "run_id", runGuards.handle(runGuardRead))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))

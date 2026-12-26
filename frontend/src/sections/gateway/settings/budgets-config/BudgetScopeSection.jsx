@@ -15,6 +15,7 @@ import {
 import { Icon } from "@iconify/react";
 import { useConfirmRemoval } from "../../hooks/useConfirmRemoval";
 import { useAvailableModels } from "../../hooks/useAvailableModels";
+import { entryAction, tagBudgetWaits } from "../../budgets/budgetLevels";
 import { matchBudgetKeyEntry } from "./matchBudgetKeyEntry";
 import {
   AddEntryRow,
@@ -146,6 +147,39 @@ KeyMatch.propTypes = {
   apiKeys: PropTypes.array.isRequired,
 };
 
+// Beside a tag budget from before the gateway counted every request with its
+// tag: what it does, and the way to let it hold them.
+const WaitingTag = ({ name, entry, onStart }) => {
+  const verb = entryAction(entry) === "throttle" ? "throttle" : "block";
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      flexWrap="wrap"
+      gap={1}
+      sx={{ mt: 0.5 }}
+    >
+      <Typography typography="s3" color="text.secondary">
+        {`Counts every request with this tag since the update, but does not ${verb} them yet.`}
+      </Typography>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={onStart}
+        aria-label={`Let ${name} ${verb} them`}
+      >
+        {`Let it ${verb} them`}
+      </Button>
+    </Stack>
+  );
+};
+
+WaitingTag.propTypes = {
+  name: PropTypes.string.isRequired,
+  entry: PropTypes.object.isRequired,
+  onStart: PropTypes.func.isRequired,
+};
+
 // ---------------------------------------------------------------------------
 // One scope (teams, users, keys, tags): heading + note + count, disclosure,
 // aligned rows, one add row
@@ -169,6 +203,9 @@ const BudgetScopeSection = ({
   const items = entries || {};
   const count = Object.keys(items).length;
   const entryLabel = title.toLowerCase().replace(/budgets$/, "budget");
+  // A tag budget that is new or changed here holds every request with its tag
+  // once it is saved, as the server stores it.
+  const saved = levelKey === "tags" ? { request_tags: true } : {};
 
   const handleAdd = () => {
     const name = newName.trim();
@@ -177,7 +214,7 @@ const BudgetScopeSection = ({
       setDuplicateError(`This ${entryLabel} already exists.`);
       return;
     }
-    const updated = { ...items, [name]: { limit: 0 } };
+    const updated = { ...items, [name]: { limit: 0, ...saved } };
     onUpdate(updated);
     setNewName("");
     setDuplicateError("");
@@ -195,7 +232,7 @@ const BudgetScopeSection = ({
 
   const handleEntryChange = (name, field, value) => {
     const updated = { ...items };
-    updated[name] = { ...(updated[name] || {}), [field]: value };
+    updated[name] = { ...(updated[name] || {}), ...saved, [field]: value };
     onUpdate(updated);
   };
 
@@ -335,6 +372,15 @@ const BudgetScopeSection = ({
                         onClick={() => handleRemove(name)}
                       />
                     </Box>
+                    {levelKey === "tags" && tagBudgetWaits(config) && (
+                      <WaitingTag
+                        name={name}
+                        entry={config}
+                        onStart={() =>
+                          handleEntryChange(name, "request_tags", true)
+                        }
+                      />
+                    )}
                     <PerModelLimits
                       perModel={config.per_model || config.perModel}
                       onUpdate={(pm) =>

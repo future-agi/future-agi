@@ -56,6 +56,13 @@ func (b *BudgetLevelConfig) LevelAction() string {
 	return budgetAction(b.Action, b.Hard == nil || *b.Hard)
 }
 
+// HoldsRequestTags reports whether a tag budget is held to the spend of every
+// request that carries its tag (RequestTags). One that only warns refuses
+// nothing, so it needs no new save for that.
+func (b *BudgetLevelConfig) HoldsRequestTags() bool {
+	return b != nil && (b.RequestTags || b.LevelAction() == BudgetActionWarn)
+}
+
 // LevelThrottleRPM is the level's throttle rate, at least 1.
 func (b *BudgetLevelConfig) LevelThrottleRPM() int {
 	if b == nil {

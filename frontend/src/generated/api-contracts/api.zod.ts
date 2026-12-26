@@ -17714,6 +17714,18 @@ export const AgentccSpendSummaryListResponse = zod.object({
         per_model: zod.record(zod.string(), zod.number()),
       }),
     ),
+    organization_spend: zod
+      .number()
+      .optional()
+      .describe(
+        "What the whole organization spent. Sent to a member who reads the organization's requests in Analytics; orgs has the member's own only.",
+      ),
+    tag_spend: zod
+      .record(zod.string(), zod.number())
+      .optional()
+      .describe(
+        "What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out.",
+      ),
     next_cursor: zod
       .string()
       .optional()

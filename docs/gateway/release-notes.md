@@ -99,6 +99,43 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### A tag budget counts every request that carries its tag
+
+- A budget for the tag `season:winter` counts a request that sends it in the header
+  `x-agentcc-tags: season:winter`, in its metadata (`x-agentcc-metadata:
+  {"season": "winter"}`, or `metadata` in the body), or with a gateway key that has
+  the metadata `tag:season` = `winter`. Before, it counted only a metadata entry named
+  `tag:season`, which no guide described, so such a budget stayed at zero and blocked
+  nothing. A request that carries the tag in several ways counts once.
+- **A tag budget from before the update refuses nothing new by itself.** It counts all
+  these requests from the update on and shows the spend, but it blocks or throttles
+  them only after somebody has saved it again. Until then it holds what it held before.
+  The Budgets page says so beside it. What was counted since the update counts at once
+  when it is saved. A budget that only warns needs no save.
+- Budgets shows what the gateway counted for each tag. Before, it showed no amount. A
+  spend that the gateway does not know, such as right after a start, is not shown as
+  zero.
+- A member who opens Budgets no longer reads "0% used" for the organization's budget.
+  In the default workspace a member reads the organization's spend, as in Analytics.
+  Elsewhere the page says that only an Owner or Admin sees it.
+- `GET /agentcc/spend-summary/` answers a member with `organization_spend` there, and an
+  Owner or Admin with `tag_spend`. On the gateway,
+  `GET /-/orgs/{org_id}/budgets/tags` has the spend of each tag budget.
+- Tag budgets in the gateway's own config file (`budgets.tags`) count as before, only a
+  metadata entry named `tag:<name>`.
+
+Proof: `TestATagBudgetHoldsEveryRequestWithItsTag`,
+`TestATagBudgetFromBeforeCountsThemAndRefusesWhatItDidBefore`,
+`TestARequestWithATagInSeveralWaysCountsOnce`, `TestAdminReadsWhatATagBudgetCounted`,
+`test_only_a_save_of_the_budget_itself_marks_it`,
+`test_a_member_reads_the_organizations_spend_where_analytics_shows_it`.
+
+**Who notices:** companies with a budget for a tag. **What to do:** to let a budget from
+before block, open Gateway settings, Org config, Budgets, Tag budgets, choose "Let it
+block them" and save; or send `"request_tags": true` in the budget's entry through
+`update-config`. Look at the spend first: a budget that is already past its limit blocks
+from the save on.
+
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with

@@ -73,7 +73,7 @@ const SCOPES = [
   {
     levelKey: "tags",
     title: "Tag budgets",
-    note: "A spend limit for each request tag.",
+    note: 'A spend limit for each request tag, such as project:alpha. A request carries it in the header x-agentcc-tags, or in its metadata as {"project": "alpha"}.',
     addLabel: "Tag",
     placeholder: "e.g. project:alpha",
   },

@@ -1,6 +1,7 @@
 import hashlib
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.db.models import (
@@ -24,6 +25,7 @@ from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization import Organization
 from agentcc.models import (
     AgentccAPIKey,
+    AgentccOrgConfig,
     AgentccRequestLog,
     AgentccRequestMetricBucket,
     AgentccSpendLedger,
@@ -34,8 +36,10 @@ from agentcc.serializers.contracts import (
     SpendSummaryQuerySerializer,
     SpendSummaryResponseSerializer,
 )
+from agentcc.services.request_tag_budgets import tag_budget_spend
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import workspace_q
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -164,6 +168,18 @@ def _days_before(moment):
     return Q(spend_date__lte=moment.date())
 
 
+def _has_tag_budgets(org_id) -> bool:
+    config = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization_id=org_id, is_active=True, deleted=False
+        )
+        .only("budgets")
+        .first()
+    )
+    budgets = config.budgets if config is not None else None
+    return isinstance(budgets, dict) and bool(budgets.get("tags"))
+
+
 class SpendSummaryView(APIView):
     """
     Returns aggregated spend data so the gateway can seed budget counters
@@ -245,6 +261,7 @@ class SpendSummaryView(APIView):
                 buckets = buckets.filter(organization_id=only_org)
                 ledger = ledger.filter(organization_id=only_org)
             scope_kind = None
+            extra: dict[str, Any] = {}
             if not getattr(request, "_spend_summary_admin", False):
                 org_id = getattr(request, "_spend_summary_org_id", None)
                 if org_id is None:
@@ -275,13 +292,30 @@ class SpendSummaryView(APIView):
                     caller_user_id = getattr(request, "_spend_summary_user_id", None)
                     if not caller_user_id:
                         return self._gm.forbidden_response("User required")
+                    organization_logs = logs
                     logs = logs.filter(user_id=caller_user_id)
+                    # No more than Analytics shows this member already: the
+                    # gateway's requests stand in no workspace, and only the
+                    # default workspace of the organization reads those.
+                    workspace = getattr(request, "workspace", None)
+                    if getattr(workspace, "is_default", False):
+                        extra["organization_spend"] = float(
+                            sum(
+                                qs.filter(
+                                    workspace_q(workspace, "workspace", qs.model)
+                                ).aggregate(total=Sum("cost"))["total"]
+                                or 0
+                                for qs in (organization_logs, buckets)
+                            )
+                        )
                     # Unstored metric buckets carry no user_id, so member-scoped
                     # callers only read stored logs and rolled-up spend ledger rows.
                     buckets = buckets.none()
                     ledger = ledger.filter(user_id=caller_user_id)
                 elif scope_kind != "org_admin":
                     return self._gm.forbidden_response("Insufficient permissions")
+                elif not window and _has_tag_budgets(org_id):
+                    extra["tag_spend"] = tag_budget_spend(org_id, period)
 
             paging = {}
             page_size = request.validated_query_data.get("page_size")
@@ -462,6 +496,7 @@ class SpendSummaryView(APIView):
                     "period_start": start.isoformat(),
                     **window,
                     "orgs": result,
+                    **extra,
                     **paging,
                 }
             )

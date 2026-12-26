@@ -48,6 +48,7 @@ from agentcc.services.keyword_blocklist_rules import (
 )
 from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
+from agentcc.services.request_tag_budgets import mark_saved_tag_budgets
 from agentcc.services.routing_key_rules import (
     check_routing_keys,
     routing_key_warnings,
@@ -310,6 +311,9 @@ def write_config_version_with(
         config.created_by = user
         config.change_description = description or f"Config update v{version}"
         updater(config)
+        config.budgets = mark_saved_tag_budgets(
+            config.budgets, _stored_section(active, "budgets")
+        )
         require_capture_admin(active, config, user)
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)

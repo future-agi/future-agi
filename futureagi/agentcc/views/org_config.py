@@ -115,6 +115,7 @@ from agentcc.services.outbound_settings import (
     alerting_settings_error,
     guardrail_settings_error,
 )
+from agentcc.services.request_tag_budgets import mark_saved_tag_budgets
 from agentcc.services.settings_errors import (
     READ_FAILED,
     SAVE_FAILED,
@@ -619,7 +620,9 @@ class AgentccOrgConfigViewSet(
                     routing=data.get("routing", {}),
                     cache=data.get("cache", {}),
                     rate_limiting=data.get("rate_limiting", {}),
-                    budgets=data.get("budgets", {}),
+                    budgets=mark_saved_tag_budgets(
+                        data.get("budgets", {}), active.budgets if active else None
+                    ),
                     cost_tracking=data.get(
                         "cost_tracking", default_cost_tracking_config()
                     ),

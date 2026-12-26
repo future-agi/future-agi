@@ -562,6 +562,7 @@ class BudgetLevelConfig(GatewayAdminContractModel):
     include_byok: bool | None = Field(None, validation_alias=AliasChoices('include_byok', 'includeByok'))
     alert_thresholds: list[Annotated[float, Field(gt=0)]] | None = Field(None, validation_alias=AliasChoices('alert_thresholds', 'alertThresholds'))
     throttle_rpm: Annotated[int, Field(ge=1)] | None = Field(None, validation_alias=AliasChoices('throttle_rpm', 'throttleRpm', 'throttleRPM'))
+    request_tags: bool | None = Field(None, validation_alias=AliasChoices('request_tags', 'requestTags'))
 
 
 class AdmissionCapRefusalMetadata(GatewayAdminContractModel):

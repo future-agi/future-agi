@@ -68,8 +68,9 @@ import {
   budgetRows,
   budgetsEnabled,
   orgBudgetPeriod,
-  orgSpendPeriods,
   savedAtMs,
+  spendPeriods,
+  tagBudgetWaits,
 } from "./budgetLevels";
 import { useBudgetSpend } from "./hooks/useBudgetSpend";
 import SetBudgetDialog from "./SetBudgetDialog";
@@ -119,6 +120,13 @@ const isOverLimit = (row) =>
   row?.group === "org" &&
   Boolean(overLimitText(row.spend, row.limit));
 
+// A tag budget from before the gateway counted every request with its tag.
+function waitingTagText(row) {
+  if (!row?.waitsForSave) return null;
+  const verb = row.action === "throttle" ? "throttle" : "block";
+  return `Counts every request with this tag since the update. Save it in Org config to let it ${verb} them.`;
+}
+
 const levelCount = (n) => `${n} ${n === 1 ? "level" : "levels"}`;
 
 // A level that is not in force gets a taller row, so its warning wraps and
@@ -132,7 +140,7 @@ const BASE_ROW = ROW_HEIGHT.twoLine;
 const rowHeightOf = (row) =>
   (row?.overriddenBy ? BASE_ROW + 20 : BASE_ROW) +
   (isOverLimit(row) ? OVER_LIMIT_LINE : 0) +
-  (pastLimitText(row) ? 48 : 0) +
+  (pastLimitText(row) || waitingTagText(row) ? 48 : 0) +
   (row?.amountsWrapped ? AMOUNTS_LINE : 0);
 
 // The organization's budget period (the period a Set budget save counts
@@ -298,18 +306,29 @@ AmountsPair.propTypes = {
 };
 
 // An organization-level row: the org's spend for the level's period from
-// the request logs (GET /agentcc/spend-summary/) against its limit. A team,
-// user, key or tag level is counted by the gateway only.
+// the request logs (GET /agentcc/spend-summary/) against its limit. A tag's
+// spend is the gateway's own count. A team, user or key level is counted by
+// the gateway only, and so is a tag whose spend is not known.
 function UsedCell({ data, context }) {
   const limitText =
     data.limit > 0 ? formatCostUpperBound(data.limit) : "No limit";
-  if (data.group !== "org") {
+  const waiting = waitingTagText(data);
+  if (
+    data.spendHidden ||
+    (data.group !== "org" && typeof data.spend !== "number")
+  ) {
+    const who = data.spendHidden
+      ? "Only an Owner or Admin sees the spend"
+      : "Counted by the gateway";
     return (
       <Cell>
-        <Typography typography="s2" color="text.secondary">
-          {data.limit > 0
-            ? `Counted by the gateway · limit ${limitText}`
-            : "Counted by the gateway · No limit"}
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          sx={{ whiteSpace: "normal" }}
+        >
+          {data.limit > 0 ? `${who} · limit ${limitText}` : `${who} · No limit`}
+          {waiting && ` · ${waiting}`}
         </Typography>
       </Cell>
     );
@@ -377,13 +396,13 @@ function UsedCell({ data, context }) {
           {overText}
         </Typography>
       )}
-      {pastLimit && (
+      {(pastLimit || waiting) && (
         <Typography
           typography="s3"
           color="text.secondary"
           sx={{ whiteSpace: "normal", lineHeight: 1.3 }}
         >
-          {pastLimit}
+          {pastLimit || waiting}
         </Typography>
       )}
     </Stack>
@@ -638,7 +657,10 @@ export default function BudgetRBACSection() {
     () => budgetRows(storedBudgets).filter((r) => !removedLevels.has(r.level)),
     [storedBudgets, removedLevels],
   );
-  const periods = useMemo(() => orgSpendPeriods(rows), [rows]);
+  const periods = useMemo(
+    () => spendPeriods(rows, { withTags: canEdit }),
+    [rows, canEdit],
+  );
   const spend = useBudgetSpend(periods);
 
   // The last 30 days of the org's requests (start only: the overview read
@@ -666,13 +688,22 @@ export default function BudgetRBACSection() {
   const gridRows = useMemo(
     () =>
       rows.map((row) => {
-        const spent =
-          row.group === "org"
-            ? spend.data?.[row.period]?.total_spend
-            : undefined;
+        const read = spend.data?.[row.period];
+        const spentBy = {
+          org: canEdit ? read?.total_spend : read?.organization_spend,
+          tags: read?.tag_spend?.[row.name],
+        };
+        const spent = spentBy[row.group];
         return {
           ...row,
           spend: typeof spent === "number" ? spent : null,
+          // A member's answer without the organization's spend: never a zero.
+          spendHidden:
+            row.group === "org" &&
+            !canEdit &&
+            Boolean(read) &&
+            typeof spent !== "number",
+          waitsForSave: row.group === "tags" && tagBudgetWaits(row.entry),
           spendLoading: row.group === "org" && spend.isLoading && !spent,
           spendFailed: row.group === "org" && spend.isError,
           amountsWrapped: wrappedRows.has(row.id),
@@ -680,9 +711,22 @@ export default function BudgetRBACSection() {
           budgetsOn,
         };
       }),
-    [rows, spend.data, spend.isLoading, spend.isError, budgetsOn, wrappedRows],
+    [
+      rows,
+      spend.data,
+      spend.isLoading,
+      spend.isError,
+      budgetsOn,
+      canEdit,
+      wrappedRows,
+    ],
   );
-  const hasOrgLevel = rows.some((row) => row.group === "org");
+  const showsOrgSpend = gridRows.some(
+    (row) => row.group === "org" && !row.spendHidden,
+  );
+  const showsTagSpend = gridRows.some(
+    (row) => row.group === "tags" && row.spend !== null,
+  );
   const hasOtherLevel = rows.some((row) => row.group !== "org");
   const orgPeriod = orgBudgetPeriod(storedBudgets);
 
@@ -934,9 +978,9 @@ export default function BudgetRBACSection() {
           />
         )}
 
-        {(hasOrgLevel || hasOtherLevel) && (
+        {(showsOrgSpend || hasOtherLevel) && (
           <Stack spacing={0.75} sx={{ mt: 1.5 }}>
-            {hasOrgLevel && (
+            {showsOrgSpend && (
               <Typography typography="s2" color="text.secondary">
                 Organization spend for each budget&apos;s period, from the
                 request logs.
@@ -948,8 +992,9 @@ export default function BudgetRBACSection() {
             )}
             {hasOtherLevel && (
               <Typography typography="s2" color="text.secondary">
-                Team, user, key and tag spend is counted by the gateway; this
-                page shows organization spend only.
+                {showsTagSpend
+                  ? "Tag spend is the gateway's own count. Team, user and key spend is counted there too and is not shown here."
+                  : "Team, user, key and tag spend is counted by the gateway and is not shown here."}
               </Typography>
             )}
           </Stack>

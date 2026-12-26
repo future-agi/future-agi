@@ -50,6 +50,7 @@ type orgHold struct {
 	counter  *orgBudgetCounter
 	orgID    string
 	level    string
+	counted  string // the counter in the shared ledger; level names the budget
 	key      string
 	period   string
 	limit    float64 // 0: the level limits single models only
@@ -130,7 +131,7 @@ func (r *orgBudgetReservation) Release() {
 		model := h.model
 		h.place(0, model)
 		if r.durable != nil && h.id != "" {
-			r.durable.ReleaseHold(h.orgID, h.level, redisKeyPart(h.key), h.period, model, h.id)
+			r.durable.ReleaseHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id)
 		}
 	}
 }
@@ -329,7 +330,7 @@ func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int
 	if h.id == "" {
 		h.id = "obh-" + rand.Text() // no other gateway on this ledger may have it
 	}
-	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.level, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict)
+	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict)
 	return allowed || !ok
 }
 
@@ -398,7 +399,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 				if m.amount > 0 {
 					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false)
 				} else if res.durable != nil {
-					res.durable.ReleaseHold(m.hold.orgID, m.hold.level, redisKeyPart(m.hold.key), m.hold.period, m.hold.model, m.hold.id)
+					res.durable.ReleaseHold(m.hold.orgID, m.hold.counted, redisKeyPart(m.hold.key), m.hold.period, m.hold.model, m.hold.id)
 				}
 				m.hold.place(m.amount, m.model)
 			}
@@ -416,7 +417,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 // is not checked.
 func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, e CallEstimate, now time.Time) *models.APIError {
 	strict := e.strict(res.admit)
-	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.level, h.key, h.period, now)
+	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.counted, h.key, h.period, now)
 	if res.admit && !ledgerOK {
 		return ledgerUnreadableRefusal(h.level, h.key)
 	}

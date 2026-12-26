@@ -6,9 +6,12 @@ const SPEND_SUMMARY = apiPath("/agentcc/spend-summary/");
 
 const EMPTY = { total_spend: 0, per_key: {}, per_user: {}, per_model: {} };
 
-// The signed-in user's organization spend for each budget period, from the
-// request logs (GET /agentcc/spend-summary/, which answers a console session
-// with its own organization only): {period: {total_spend, per_key, ...}}.
+// The spend for each budget period (GET /agentcc/spend-summary/, which answers a
+// console session with its own organization only): {period: {total_spend,
+// per_key, ..., organization_spend, tag_spend}}. For an Owner or Admin
+// total_spend is the organization's, from the request logs, and tag_spend what
+// the gateway counted for each tag budget. For a member total_spend has the own
+// calls only, and organization_spend is there when Analytics shows it as well.
 export function useBudgetSpend(periods) {
   const results = useQueries({
     queries: (periods || []).map((period) => ({
@@ -17,8 +20,12 @@ export function useBudgetSpend(periods) {
         const { data } = await axios.get(SPEND_SUMMARY, {
           params: { period },
         });
-        const orgs = data?.result?.orgs || {};
-        return Object.values(orgs)[0] || EMPTY;
+        const result = data?.result || {};
+        return {
+          ...(Object.values(result.orgs || {})[0] || EMPTY),
+          organization_spend: result.organization_spend,
+          tag_spend: result.tag_spend || {},
+        };
       },
       staleTime: 30000,
     })),

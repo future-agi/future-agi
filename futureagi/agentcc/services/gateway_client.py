@@ -752,6 +752,11 @@ class GatewayClient:
         encoded_org = quote(str(org_id), safe="")
         return self._request("GET", f"/-/orgs/{encoded_org}/credits")
 
+    def get_tag_budgets(self, org_id):
+        """GET /-/orgs/{org_id}/budgets/tags -- what each tag budget counted."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/budgets/tags")
+
     def get_cap_daily(self, org_id, day):
         """GET /-/orgs/{org_id}/caps/daily?day=YYYY-MM-DD -- read-only daily cap counters."""
         encoded_org = quote(str(org_id), safe="")
