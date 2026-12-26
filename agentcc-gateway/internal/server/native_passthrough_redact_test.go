@@ -128,7 +128,7 @@ func TestNativePassthroughErrorsRedactCredentialsAndKeepValidJSON(t *testing.T) 
 		}
 		defer func() { _ = p.Close() }()
 
-		gotBody, status, err := p.GenerateContent(context.Background(), "gemini-3.7-flash", []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`), nil)
+		gotBody, status, _, err := p.GenerateContent(context.Background(), "gemini-3.7-flash", []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`), nil)
 		if err != nil || status != http.StatusTooManyRequests {
 			t.Fatalf("status=%d err=%v", status, err)
 		}

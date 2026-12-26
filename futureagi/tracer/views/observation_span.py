@@ -285,6 +285,7 @@ from tracer.utils.otel import (
     NumberFieldError,
     ResourceLimitError,
     calculate_cost,
+    fill_total_tokens,
 )
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
@@ -2440,6 +2441,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     if observation_span.get(field) is not None:
                         observation_span[field] = sanitize(observation_span[field])
 
+                fill_total_tokens(observation_span)
+
                 # A sender's Observe cost, including zero, takes precedence over an estimate.
                 if (
                     observation_span["project"].trace_type == "observe"
@@ -2573,6 +2576,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
     def _save_span(self, serializer, **fields):
         row = {**serializer.validated_data, **fields}
+        fill_total_tokens(row, serializer.instance)
         if "project" not in row:
             row["project"] = serializer.instance.project
         scrub_pii_in_span_rows([row])

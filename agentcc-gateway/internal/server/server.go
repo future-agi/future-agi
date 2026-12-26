@@ -125,6 +125,7 @@ type Server struct {
 	initialSyncDone        atomic.Bool
 	usageState             func(context.Context) error // usage_state_ready.go
 	usageStateRead         atomic.Bool
+	usageStateMissing      func() bool // SetUsageStateMissing
 	startupCtx             context.Context
 	pcaeGate               *pcae.Gate
 	pcaeClassifier         func(serverID, method, path string) pcae.EffectClass
@@ -1738,9 +1739,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
-		if usageStateDegraded {
-			body["usage_state"] = "degraded"
-		}
+		s.addUsageState(body, usageStateDegraded)
 		writeBody(http.StatusOK, body)
 	default:
 		// A saturated provider entry (admission) does not make the replica
@@ -1766,9 +1765,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
-		if usageStateDegraded {
-			body["usage_state"] = "degraded"
-		}
+		s.addUsageState(body, usageStateDegraded)
 		writeBody(http.StatusOK, body)
 	}
 }
@@ -2228,7 +2225,7 @@ func (s *Server) getBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if orgID == "" && s.batchProcessor.HasReplicatedStore() {
 		orgID = r.Header.Get(batchOwnerHeader)
 	}
-	b, err := s.batchProcessor.GetFor(batchID, orgID)
+	b, err := s.batchProcessor.GetForContext(r.Context(), batchID, orgID)
 	if writeBatchLookupError(w, err) {
 		return
 	}
@@ -2350,6 +2347,10 @@ func writeBatchLookupError(w http.ResponseWriter, err error) bool {
 		return false
 	case errors.Is(err, batch.ErrNotFound):
 		writeBatchNotFound(w)
+	case errors.Is(err, batch.ErrReadsBusy):
+		apiErr := models.ErrServiceUnavailable("the gateway is reading other large batches; ask again shortly")
+		apiErr.Code, apiErr.RetryAfterSec = "batch_state_unavailable", 5
+		models.WriteError(w, apiErr)
 	default:
 		writeBatchStateUnavailable(w, batchStateUnreadable)
 	}

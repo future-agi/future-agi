@@ -9,7 +9,7 @@
 
 import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Box,
   Button,
@@ -45,6 +45,7 @@ import {
   normalizeLogStorageMode,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
+import { useRetentionReadAgain, wasRefused } from "./useRetentionReadAgain";
 import RetentionChangeDialog from "./RetentionChangeDialog";
 
 const ORG_ADMIN_LEVEL = 8;
@@ -246,7 +247,6 @@ function computeCostBreakdown(retentionData) {
 
 export default function DataRetentionSection({ plan }) {
   const headingId = useId();
-  const queryClient = useQueryClient();
   const { orgLevel } = useOrganization();
   const canEdit = isOrgAdminLevel(orgLevel);
   const [editingRow, setEditingRow] = useState(null);
@@ -271,6 +271,7 @@ export default function DataRetentionSection({ plan }) {
     meta: { errorHandled: true },
   });
 
+  const { readAgain, readWhatIsSaved } = useRetentionReadAgain();
   const cancelPendingMutation = useMutation({
     mutationFn: (row) =>
       axios.post(updateUrl, {
@@ -278,12 +279,11 @@ export default function DataRetentionSection({ plan }) {
         days: row.days,
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-retention"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+      readAgain();
       enqueueSnackbar("Scheduled shortening cancelled", { variant: "success" });
     },
     onError: (err) => {
+      if (!wasRefused(err)) return readWhatIsSaved();
       const reason =
         err?.response?.data?.result ??
         err?.result ??
@@ -295,6 +295,7 @@ export default function DataRetentionSection({ plan }) {
           : "Could not cancel scheduled shortening",
         { variant: "error" },
       );
+      return undefined;
     },
   });
 

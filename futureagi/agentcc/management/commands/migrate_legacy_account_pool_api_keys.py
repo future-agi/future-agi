@@ -96,7 +96,8 @@ def migrate_legacy_account_pool_records(
 
         if gateway_ok:
             rec.deleted = True
-            rec.save(update_fields=["deleted"])
+            rec.encrypted_credentials = b""
+            rec.save(update_fields=["deleted", "encrypted_credentials"])
             removed_mirror += 1
 
     return {

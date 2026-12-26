@@ -168,6 +168,18 @@ print(json.dumps({'bytes': info.st_size, 'allocated': info.st_blocks * 512, 'sha
 """
 
 
+def reference_changes(registry, seeded, before_backup):
+    """What the retained diagnostics say about the reference tables: each one that is not as it was
+    after the seed, with both numbers. Registry names and counts only."""
+    seeded, before_backup = ({(t['engine'], t['table'].split('.')[-1]): t for t in tables}
+                             for tables in (seeded, before_backup))
+    numbers = lambda table: None if table is None else {k: table[k] for k in ('rows', 'bytes')}
+    return [dict(engine=engine, table=name, seeded=numbers(seeded.get((engine, name))),
+                 before_backup=numbers(before_backup.get((engine, name))))
+            for engine, name in ((row['database'], row['table']) for row in registry)
+            if numbers(seeded.get((engine, name))) != numbers(before_backup.get((engine, name)))]
+
+
 class QualificationRehearsal(RestoreMilestone):
     """One authenticated pair, real product operations, and an in-process sink."""
     milestone = 'qualification'
@@ -333,12 +345,18 @@ print(json.dumps({'postgres':schema}))
             self.observe_source()
             p.need(hasattr(self, 'reference_registry'), 'pre-start reference scope not measured')
             tables_before_backup = [self.measure_reference_table(entry) for entry in self.reference_registry]
+            if hasattr(self, '_diagnostic_data'):
+                self._diagnostic_data['reference_changes'] = reference_changes(
+                    self.registry, self.sink.reference, tables_before_backup)
             # Identity and row count must match the seed-time measurement. Bytes can move
             # without a write (merges, vacuum), so they are recorded, not compared.
             counted = ('engine', 'table', 'rows')
             p.equal([{k: t[k] for k in counted} for t in tables_before_backup],
                     [{k: t[k] for k in counted} for t in self.sink.reference],
                     'reference tables changed before backup')
+            # From here on this measurement is the reference. The backup holds these sizes, and the
+            # suites, the bootstrap envelope and the captured row compare the bytes with it exactly.
+            self.sink.reference = copy.deepcopy(tables_before_backup)
         identity = TargetIdentity(self.target_version, p.manifest_hash(self.target))
         with self.locks():
             state = self.store.read_state()
