@@ -34,6 +34,7 @@ from django.utils import timezone
 
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.instant_eval import InstantEvalRun
+from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.models.topics import FactOutcome, Topic, TopicSessionFact, TopicStatus
 from tracer.services.topics import store
 
@@ -187,6 +188,20 @@ def _question(config) -> str:
     return str(asked.get("question") or "") if isinstance(asked, dict) else ""
 
 
+def _live_answers(task) -> dict[str, Any]:
+    """What a live eval gave to new sessions, which goes when the eval is
+    deleted: ``answers``, how many, and ``issues``, the Error Feed issues that
+    close with them (``eval_clustering.closed_without``), as Error Feed names
+    them."""
+    from tracer.queries.eval_clustering import closed_without
+
+    answers = EvalLogger.objects.filter(eval_task_id=str(task.id))
+    return {
+        "answers": answers.filter(status=EvalEntryStatus.COMPLETED).count(),
+        "issues": closed_without(answers),
+    }
+
+
 def topic_eval(project, ids: list[str]) -> dict | None:
     """The live eval that asks every new session a question first asked of the
     topic: one that answers before a paused one, then the newest. ``run_id`` is
@@ -266,6 +281,7 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         if made_with is not None and not made_with["deleted"]
         else None,
         "shared": any(run["asked_topic"] not in ids for run in same),
+        **_live_answers(task),
         "made_by": maker(asked_by.created_by) if asked_by is not None else None,
         "created_at": task.created_at,
     }

@@ -38,7 +38,12 @@ import { createdNotice, stepError } from "../CloseLoop";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
 import { evalPlan } from "../closeLoopApi";
 import { createSessionTask } from "../sessionTasks";
-import { cancelEvalRun, deleteEvalTask, useRefreshLoop } from "./loopApi";
+import {
+  cancelEvalRun,
+  deleteEvalTask,
+  replaceEvalTask,
+  useRefreshLoop,
+} from "./loopApi";
 import {
   SHORT,
   caseCounts,
@@ -79,6 +84,19 @@ const answersNow = (plan, units) =>
   plan.size != null && plan.population > plan.rows
     ? `${formatCount(plan.rows)} of ${counted(plan.population, units)}`
     : counted(plan.rows, units);
+
+/**
+ * ", with the 8 answers it gave to new runs and the Error Feed issue made of
+ * them (E-BFBE86BA)": what goes with a live eval that is removed.
+ */
+function goesWith({ answers = 0, issues = [] }, units) {
+  if (!answers) return "";
+  const given = `${counted(answers, { one: "answer", many: "answers" })} it gave to new ${units.many}`;
+  const named = issues.length
+    ? ` and the Error Feed ${issues.length === 1 ? "issue" : "issues"} made of them (${issues.join(", ")})`
+    : "";
+  return `, with the ${given}${named}. Pause it in Tasks to keep them`;
+}
 
 /** Why the eval wasn't saved, by how far it got. */
 function failureText(failure, phase) {
@@ -276,13 +294,17 @@ export default function EvalStep({
       });
       if (typeof created?.id !== "string" || !isUUID(created.id))
         throw new Error("Creation unconfirmed");
-      if (existing && existing.id !== created.id) {
-        await deleteEvalTask(existing);
+      // One that asked this before, and was replaced since, answers again.
+      const again = created.matchedStatus === "paused";
+      if (again) await resumeLiveTask(created.id);
+      // The one another topic uses too goes on for that topic.
+      if (existing && existing.id !== created.id && !existing.shared) {
+        await replaceEvalTask(existing);
         await cancelEvalRun(projectId, existing.run_id);
       }
       close();
       setStarted(null);
-      const notice = createdNotice(created.matchedStatus);
+      const notice = createdNotice(again ? undefined : created.matchedStatus);
       const text = existing
         ? `Eval changed: “${topic.name}”. The new one answers from now on.`
         : `Eval created: “${topic.name}”. It now answers every new ${units.one}.`;
@@ -305,8 +327,13 @@ export default function EvalStep({
     // The run it was made with stops too.
     await cancelEvalRun(projectId, made.run_id);
     await refresh();
+    // One that it had taken the place of is the topic's again.
+    const { data } = await loop.refetch();
+    const before = data?.eval
+      ? " The eval before it is still there, paused."
+      : "";
     enqueueSnackbar(
-      `Undone. New ${units.many} are no longer answered for “${topic.name}”. The answers so far stay in Ask.`,
+      `Undone. New ${units.many} are no longer answered for “${topic.name}”.${before}`,
       { variant: "success" },
     );
   };
@@ -425,7 +452,9 @@ export default function EvalStep({
           }
           confirmTip={
             changing
-              ? "The new one takes the place of the one there is, whose answers stay in Ask."
+              ? made?.shared
+                ? "Another topic uses the one there is, which goes on for it. The new one answers for this topic."
+                : "The new one takes the place of the one there is, which stays in Tasks, paused, with its answers."
               : `It sits in Tasks and answers every new ${units.one}. Its answers for this topic are in Ask.`
           }
           confirmDisabled={
@@ -531,7 +560,7 @@ export default function EvalStep({
             )
           }
           onUndo={made.shared ? undefined : undo}
-          undoText={`${makerWords(made.made_by, user)}This stops it for new ${units.many} and removes it from Tasks. Its answers for this topic stay in Ask${
+          undoText={`${makerWords(made.made_by, user)}This stops it for new ${units.many} and removes it from Tasks${goesWith(made, units)}. Its first answers, on this topic, stay in Ask${
             made.run_id ? ", and stop where they are" : ""
           }; the run that gave them stays in Tasks too, as “Instant eval”, and its question in Evals.`}
         >

@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   createDataset: vi.fn(),
   deleteDataset: vi.fn(),
   deleteTask: vi.fn(),
+  replaceTask: vi.fn(),
   cancelRun: vi.fn(),
   resume: vi.fn(),
   estimate: vi.fn(),
@@ -75,6 +76,7 @@ vi.mock("../loopApi", async (importOriginal) => ({
   createTopicDataset: (...args) => h.createDataset(...args),
   deleteDataset: (...args) => h.deleteDataset(...args),
   deleteEvalTask: (...args) => h.deleteTask(...args),
+  replaceEvalTask: (...args) => h.replaceTask(...args),
   cancelEvalRun: (...args) => h.cancelRun(...args),
 }));
 vi.mock("../../closeLoopApi", () => ({
@@ -803,7 +805,7 @@ describe("Create eval", () => {
     // Undo asks first, says whose it is and what stays.
     expect(view).toHaveTextContent("Sam Lee made it.");
     expect(view).toHaveTextContent(
-      "Its answers for this topic stay in Ask, and stop where they are; the run that gave them stays in Tasks too",
+      "removes it from Tasks. Its first answers, on this topic, stay in Ask, and stop where they are; the run that gave them stays in Tasks too",
     );
     expect(h.deleteTask).not.toHaveBeenCalled();
     click(view, "Remove");
@@ -814,6 +816,70 @@ describe("Create eval", () => {
     );
     // The run it was made with stops too, by its id.
     await waitFor(() => expect(h.cancelRun).toHaveBeenCalledWith("p1", RUN));
+    await waitFor(() =>
+      expect(lastToast()?.[0]).toBe(
+        "Undone. New sessions are no longer answered for “Refund status”.",
+      ),
+    );
+  });
+
+  it("says before Undo which answers and which issue go with it", async () => {
+    h.made = { eval: { ...EVAL, answers: 8, issues: ["E-BFBE86BA"] } };
+    // The one it had taken the place of is there again.
+    h.refetch.mockResolvedValue({ data: { eval: { status: "paused" } } });
+    mount();
+    fireEvent.click(tile("Create eval"));
+    const view = await drawer("Eval “Refund status”");
+    click(view, "Undo");
+    expect(view).toHaveTextContent(
+      "removes it from Tasks, with the 8 answers it gave to new sessions and the Error Feed issue made of them (E-BFBE86BA). Pause it in Tasks to keep them.",
+    );
+    click(view, "Remove");
+    await waitFor(() =>
+      expect(lastToast()?.[0]).toBe(
+        "Undone. New sessions are no longer answered for “Refund status”. The eval before it is still there, paused.",
+      ),
+    );
+  });
+
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])(
+    "keeps the answers of the eval a change replaces (shared: %s)",
+    async (shared, paused) => {
+      const made = { ...EVAL, answers: 8, shared };
+      h.made = { eval: made };
+      h.refetch.mockResolvedValue({ isError: false, data: { eval: made } });
+      h.create.mockResolvedValue({ id: uuid(902) });
+      mount();
+      fireEvent.click(tile("Create eval"));
+      click(await drawer("Eval “Refund status”"), "Change");
+      const panel = await drawer("Change eval");
+      const change = within(panel).getByRole("button", { name: "Change eval" });
+      await waitFor(() => expect(change).toBeEnabled());
+      fireEvent.click(change);
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toBe(
+          "Eval changed: “Refund status”. The new one answers from now on.",
+        ),
+      );
+      expect(h.replaceTask).toHaveBeenCalledTimes(paused);
+      expect(h.deleteTask).not.toHaveBeenCalled();
+    },
+  );
+
+  it("has the eval that asked this before answer again", async () => {
+    h.create.mockResolvedValue({ id: uuid(903), matchedStatus: "paused" });
+    const { create } = await openEval();
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    await waitFor(() => expect(h.resume).toHaveBeenCalledWith(uuid(903)));
+    await waitFor(() =>
+      expect(lastToast()?.[0]).toBe(
+        "Eval created: “Refund status”. It now answers every new session.",
+      ),
+    );
   });
 
   it("offers no Undo of an eval another topic uses too", async () => {

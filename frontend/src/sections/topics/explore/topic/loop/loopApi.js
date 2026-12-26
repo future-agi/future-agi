@@ -196,6 +196,21 @@ export async function cancelEvalRun(projectId, runId) {
 }
 
 /**
+ * Another eval takes the place of the topic's: the live task is paused, and
+ * keeps the answers it gave. One that has not started can't be paused and has
+ * none, so it is deleted.
+ */
+export async function replaceEvalTask(task) {
+  if (task.status === "paused") return;
+  try {
+    await axios.post(endpoints.project.pauseEvalTask(task.id), {});
+  } catch (failure) {
+    if (task.status !== "pending") throw failure;
+    await deleteEvalTask(task);
+  }
+}
+
+/**
  * Undo for Create eval: the live task stops answering and is deleted. A
  * running task is paused first, as the server asks; a pending one has not
  * started, so the server deletes it as it is (and refuses to pause it). One

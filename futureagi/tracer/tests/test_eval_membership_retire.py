@@ -27,7 +27,12 @@ from tracer.models.trace_error_analysis import (
     FeedIssueStatus,
     TraceErrorGroup,
 )
-from tracer.queries.eval_clustering import assign_to_cluster, create_cluster
+from tracer.models.trace_session import TraceSession
+from tracer.queries.eval_clustering import (
+    assign_to_cluster,
+    closed_without,
+    create_cluster,
+)
 from tracer.services.eval_tasks.entries import (
     soft_delete_eval_results,
     soft_delete_live,
@@ -432,9 +437,53 @@ def test_session_memberships_are_left_alone(project, custom_eval_config, trace_s
 
     soft_delete_eval_results(EvalLogger.objects.filter(id=ev.id))
 
+    # The membership stays, or the session could never join again.
     assert ErrorClusterTraces.objects.filter(pk=member.pk).exists()
+
+
+def _failing_session(cfg, session, issue, task_id):
+    ev = EvalLogger.objects.create(
+        trace_session=session,
+        custom_eval_config=cfg,
+        target_type=EvalTargetType.SESSION,
+        output_float=0.2,
+        eval_explanation="the caller was never helped",
+        eval_task_id=task_id,
+    )
+    ErrorClusterTraces.objects.create(
+        cluster=issue, trace_session=session, eval_logger=ev
+    )
+    return ev
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_a_session_issue_closes_with_its_last_live_result(
+    project, custom_eval_config, owned
+):
+    issue = _issue(
+        project, custom_eval_config, cluster_id="E-SESSION-2", target="session"
+    )
+    if owned:
+        issue.status = FeedIssueStatus.ACKNOWLEDGED
+        issue.save(update_fields=["status"])
+    for task_id in ("et-one", "et-two"):
+        session = TraceSession.objects.create(project=project, name=task_id)
+        _failing_session(custom_eval_config, session, issue, task_id)
+    first, second = (
+        EvalLogger.objects.filter(eval_task_id=task_id)
+        for task_id in ("et-one", "et-two")
+    )
+
+    # Another eval's result still fails there: nothing closes without the first.
+    assert closed_without(first) == []
+    soft_delete_eval_results(first)
     issue.refresh_from_db()
-    assert (issue.deleted, issue.error_count) == (False, 1)
+    assert issue.deleted is False
+
+    assert closed_without(second) == ([] if owned else ["E-SESSION-2"])
+    soft_delete_eval_results(second)
+    issue.refresh_from_db()
+    assert issue.deleted is not owned
 
 
 def test_assign_derives_occurrences_from_live_rows(

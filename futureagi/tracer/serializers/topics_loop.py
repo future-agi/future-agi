@@ -44,6 +44,10 @@ class TopicLoopEvalSerializer(serializers.Serializer):
     answers_id = serializers.UUIDField(allow_null=True)
     # Whether the question was asked of another topic too.
     shared = serializers.BooleanField()
+    # What the live task gave to new sessions, which goes when it is deleted:
+    # how many answers, and the Error Feed issues that close with them.
+    answers = serializers.IntegerField()
+    issues = serializers.ListField(child=serializers.CharField())
     made_by = TopicMakerSerializer(allow_null=True)
     created_at = serializers.DateTimeField()
 

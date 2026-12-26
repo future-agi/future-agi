@@ -23,7 +23,7 @@ from django.utils import timezone
 
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from agentic_eval.core.embeddings.embedding_manager import model_manager
-from tracer.models.observation_span import EvalLogger
+from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.models.trace_error_analysis import (
     ClusterSource,
     ErrorClusterTraces,
@@ -550,6 +550,55 @@ def _owned_by_a_person(cluster: TraceErrorGroup) -> bool:
     )
 
 
+# The issues that name what goes with an eval's answers, at most.
+_CLOSED_NAMED = 20
+
+
+def _held_by_these_alone(results: QuerySet[EvalLogger]) -> QuerySet[TraceErrorGroup]:
+    """The live issues made of ``results``, where no other live result fails."""
+    ids = results.values("id")
+    others = ErrorClusterTraces.objects.filter(
+        cluster=OuterRef("pk"), eval_logger__deleted=False
+    ).exclude(eval_logger__in=ids)
+    members = ErrorClusterTraces.objects.filter(eval_logger__in=ids)
+    return TraceErrorGroup.objects.filter(
+        ~Exists(others), pk__in=members.values("cluster_id")
+    )
+
+
+def closed_without(results: QuerySet[EvalLogger]) -> list[str]:
+    """The issues that close when ``results`` are deleted, by the id Error Feed
+    shows: every one that holds nothing else and that no person owns."""
+    issues = _held_by_these_alone(results).order_by("pk")[:_CLOSED_NAMED]
+    return [issue.cluster_id for issue in issues if not _owned_by_a_person(issue)]
+
+
+def _close_session_issues(results: QuerySet[EvalLogger]) -> None:
+    """Close the session issues whose last live result is among ``results``.
+    Their memberships stay (see ``retire_eval_memberships``)."""
+    from tracer.services.feed_alerts.events import issue_snapshot, record_issue_event
+
+    issues = (
+        _held_by_these_alone(results)
+        .filter(eval_target_type=EvalTargetType.SESSION)
+        .select_for_update(of=("self",))
+        .select_related("project")
+        .order_by("pk")
+    )
+    now = timezone.now()
+    for issue in issues:
+        if _owned_by_a_person(issue):
+            continue
+        alert_before = issue_snapshot(issue)
+        issue.deleted, issue.deleted_at = True, now
+        issue.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        record_issue_event(
+            cluster=issue,
+            before=alert_before,
+            source_key=f"eval-retire:{issue.pk}:{now.isoformat()}",
+        )
+
+
 def retire_eval_memberships(results: QuerySet[EvalLogger]) -> None:
     """Retire the Feed memberships of eval results that are being deleted.
 
@@ -561,7 +610,7 @@ def retire_eval_memberships(results: QuerySet[EvalLogger]) -> None:
     Session memberships are left alone. ``(cluster, trace_session)`` stays
     unique across deleted rows, so a retired session member would stop the
     next failure on that session from joining, and that eval would be
-    re-fetched forever.
+    re-fetched forever. A session issue closes with its last live result.
     """
     from tracer.services.feed_alerts.events import issue_snapshot, record_issue_event
 
@@ -569,6 +618,7 @@ def retire_eval_memberships(results: QuerySet[EvalLogger]) -> None:
         eval_logger__in=results.values("id"), trace__isnull=False
     )
     with transaction.atomic():
+        _close_session_issues(results)
         issues = list(
             TraceErrorGroup.objects.select_for_update(of=("self",))
             .filter(pk__in=members.values("cluster_id"))

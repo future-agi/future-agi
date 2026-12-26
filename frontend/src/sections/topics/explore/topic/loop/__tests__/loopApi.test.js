@@ -20,6 +20,7 @@ import {
   deleteEvalTask,
   fetchCases,
   loopPoll,
+  replaceEvalTask,
 } from "../loopApi";
 
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -136,6 +137,29 @@ describe("Build dataset", () => {
     });
     const made = await createTopicDataset({ name: "Refunds", ids: ["t"] });
     expect(made).toMatchObject({ id: "d1", existing: true });
+  });
+});
+
+describe("An eval that another takes the place of", () => {
+  it("is paused, and keeps its answers", async () => {
+    await replaceEvalTask({ id: ID, status: "running" });
+    expect(urls()).toEqual([PAUSE]);
+    await replaceEvalTask({ id: ID, status: "paused" });
+    expect(urls()).toEqual([PAUSE]);
+  });
+
+  it("goes only while it has not started, and has no answer to keep", async () => {
+    http.post
+      .mockRejectedValueOnce(new Error("Only running tasks can be paused."))
+      .mockResolvedValue({ data: { status: true } });
+    await replaceEvalTask({ id: ID, status: "pending" });
+    expect(urls()).toEqual([PAUSE, DELETE]);
+
+    http.post.mockReset().mockRejectedValue(new Error("offline"));
+    await expect(
+      replaceEvalTask({ id: ID, status: "running" }),
+    ).rejects.toThrow("offline");
+    expect(urls()).toEqual([PAUSE]);
   });
 });
 

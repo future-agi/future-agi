@@ -22,7 +22,14 @@ from model_hub.models.develop_dataset import Dataset, Row
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.instant_eval import InstantEvalRun
+from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.models.topics import FactOutcome, Topic, TopicStatus
+from tracer.models.trace_error_analysis import (
+    ClusterSource,
+    ErrorClusterTraces,
+    TraceErrorGroup,
+)
+from tracer.models.trace_session import TraceSession
 from tracer.services.topics import loop, store
 from tracer.tests import _topics
 from tracer.tests.test_instant_eval_insights_licensing import (
@@ -228,6 +235,45 @@ class TestEval:
         found = loop.loop_of(observe_project, refunds.id)["eval"]
         # Nothing left to stop, and its answers are still there to read.
         assert (found["run_id"], found["answers_id"]) == (None, str(run.id))
+
+    def test_says_what_goes_when_it_is_deleted(self, observe_project, eval_template):
+        """The answers it gave to new sessions, and the issue made of them; not
+        those of its run on the topic, which stay."""
+        refunds = _topics.topic(observe_project, "Refunds")
+        run, live = _eval_for(observe_project, eval_template, refunds)
+        config = live.evals.get()
+        issue = TraceErrorGroup.objects.create(
+            project=observe_project,
+            cluster_id="E-REFUNDS",
+            error_type=config.name,
+            source=ClusterSource.EVAL,
+            eval_target_type=EvalTargetType.SESSION,
+            eval_config=config,
+        )
+        for n, (task, entry) in enumerate(
+            (
+                (live, "completed"),
+                (live, "completed"),
+                (live, "pending"),
+                (run, "completed"),
+            )
+        ):
+            session = TraceSession.objects.create(project=observe_project, name=f"s{n}")
+            answer = EvalLogger.objects.create(
+                trace_session=session,
+                custom_eval_config=config,
+                target_type=EvalTargetType.SESSION,
+                eval_task_id=str(task.id),
+                status=entry,
+            )
+            if n == 0:
+                ErrorClusterTraces.objects.create(
+                    cluster=issue, trace_session=session, eval_logger=answer
+                )
+
+        found = loop.loop_of(observe_project, refunds.id)["eval"]
+
+        assert (found["answers"], found["issues"]) == (2, ["E-REFUNDS"])
 
     def test_names_who_made_it(self, observe_project, eval_template, user):
         refunds = _topics.topic(observe_project, "Refunds")
