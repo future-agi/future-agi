@@ -57,56 +57,72 @@ def _load_eval(name: str):
 # ---------------------------------------------------------------------------
 
 
+def _pii_verdicts(text: str, detect_types):
+    yaml_res = _load_eval("regex_pii_detection")(
+        None, None, None, None, text=text, detect_types=detect_types
+    )
+    py_res = functions.regex_pii_detection(text, detect_types=detect_types)
+    return [
+        (yaml_res["score"] == 1.0, yaml_res["reason"]),
+        (bool(py_res["result"]), py_res["reason"]),
+    ]
+
+
 @pytest.mark.parametrize(
-    "detect_types", ["SSN,email", "SSN", "Ssn,EMAIL", " ssn , EMAIL "]
+    "detect_types", ["SSN,email", "SSN", "Ssn,EMAIL", " ssn , EMAIL ", ["SSN"]]
 )
 def test_detect_types_are_case_insensitive(detect_types):
     # Pattern keys are lowercase, so "SSN" previously matched nothing and was
     # dropped. With "SSN,email" the scan narrowed to email alone and returned
-    # score 1.0 "No PII (checked: email)" over text holding a real SSN.
-    ev = _load_eval("regex_pii_detection")
-    r = ev(None, None, None, None, text=SSN_TEXT, detect_types=detect_types)
-    assert r["score"] == 0.0, (
-        f"SSN must be detected for detect_types={detect_types!r}, got {r}"
-    )
-    assert "SSN" in r["reason"]
+    # "No PII (checked: email)" over text holding a real SSN.
+    for passed, reason in _pii_verdicts(SSN_TEXT, detect_types):
+        assert passed is False, (
+            f"SSN must be detected for detect_types={detect_types!r}, got {reason}"
+        )
+        assert "SSN" in reason
 
 
 def test_unsupported_detect_types_fail_closed():
-    ev = _load_eval("regex_pii_detection")
-    r = ev(None, None, None, None, text=SSN_TEXT, detect_types="bogus")
-    assert r["score"] == 0.0
-    assert "bogus" in r["reason"]
+    for passed, reason in _pii_verdicts(SSN_TEXT, "bogus"):
+        assert passed is False
+        assert "bogus" in reason
 
 
 def test_partially_unsupported_detect_types_fail_closed():
     # The important case: one good type is not licence to skip the rest.
-    ev = _load_eval("regex_pii_detection")
-    r = ev(None, None, None, None, text=SSN_TEXT, detect_types="ssn,bogus")
-    assert r["score"] == 0.0
-    assert "bogus" in r["reason"]
+    for passed, reason in _pii_verdicts(SSN_TEXT, "ssn,bogus"):
+        assert passed is False
+        assert "bogus" in reason
 
 
-def test_json_scalar_detect_types_is_not_iterated_per_character():
-    ev = _load_eval("regex_pii_detection")
-    r = ev(None, None, None, None, text=SSN_TEXT, detect_types='"ssn"')
-    assert r["score"] == 0.0
-    assert "SSN" in r["reason"]
+@pytest.mark.parametrize("detect_types", ['"ssn"', '["ssn", "EMAIL"]'])
+def test_json_scalar_detect_types_is_not_iterated_per_character(detect_types):
+    for passed, reason in _pii_verdicts(SSN_TEXT, detect_types):
+        assert passed is False
+        assert "SSN" in reason
+
+
+@pytest.mark.parametrize("detect_types", ["[]", [], ", ,", 123])
+def test_empty_and_non_iterable_detect_types_fail_closed(detect_types):
+    for passed, reason in _pii_verdicts(SSN_TEXT, detect_types):
+        assert passed is False
+        assert reason.startswith("Unsupported detect_types: ")
 
 
 def test_clean_text_still_passes():
-    ev = _load_eval("regex_pii_detection")
-    r = ev(None, None, None, None, text="hello world", detect_types="ssn,email")
-    assert r["score"] == 1.0
+    for passed, _ in _pii_verdicts("hello world", "ssn,email"):
+        assert passed is True
 
 
 def test_default_detect_types_still_scans_everything():
-    ev = _load_eval("regex_pii_detection")
     for dt in (None, "", "   "):
-        r = ev(None, None, None, None, text=SSN_TEXT, detect_types=dt)
-        assert r["score"] == 0.0, (
-            f"detect_types={dt!r} must fall back to all types, got {r}"
-        )
+        for passed, reason in _pii_verdicts(SSN_TEXT, dt):
+            assert passed is False, (
+                f"detect_types={dt!r} must fall back to all types, got {reason}"
+            )
+    py_null = functions.regex_pii_detection(SSN_TEXT, detect_types="null")
+    assert py_null["result"] is False
+    assert "SSN" in py_null["reason"]
 
 
 # ---------------------------------------------------------------------------
