@@ -319,6 +319,29 @@ describe("where it broke", () => {
     expect(model.turns.map((x) => Boolean(x.at))).toEqual([true, false, false]);
   });
 
+  it("names a turn that begins like an earlier one by where it differs", () => {
+    const task = "Mwangaza metals fabricates steel for export.";
+    const { turns } = read(
+      answer([
+        said(1, "user", `${task} Find the total.`),
+        said(1, "agent", "Done."),
+        said(2, "user", `${task} Find the rate for order E20.`),
+        said(2, "agent", "Done."),
+        said(3, "user", `${task} Find the total.`),
+        said(4, "user", "yes"),
+        said(5, "user", "yes"),
+      ]),
+    );
+    expect(turns.map((x) => x.says)).toEqual([
+      `${task} Find the total.`,
+      "… rate for order E20.",
+      // Word for word the same again: all of it.
+      `${task} Find the total.`,
+      "yes",
+      "yes",
+    ]);
+  });
+
   it("keeps the stored numbers when turns are left out", () => {
     const data = answer([
       said(1, "user", "First"),

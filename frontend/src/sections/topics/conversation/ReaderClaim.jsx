@@ -22,7 +22,7 @@ import {
 } from "./readerModel";
 import { useReader } from "./readerContext";
 import { CutTip, Door, Letter, Press, Square } from "./ReaderParts";
-import { count, find, plain, same, sizeOf, tidy, tied } from "./readerText";
+import { count, find, same, sizeOf, tidy, tied } from "./readerText";
 import { dayAndClock, lasted, money } from "./readerWords";
 
 // The claim: what went wrong, in a few words and in a sentence, who says so,
@@ -423,18 +423,13 @@ function useArrows(reading) {
   );
 }
 
-const firstOf = (x) =>
-  x.msgs.find((message) => message.role === "user") || x.msgs[0];
-const saysOf = (message) => plain(message.text) || "No words";
-
 function TurnLine({ x, reading, first }) {
   const { model, act } = useReader();
   const { said } = under(model, x.n);
-  const message = firstOf(x);
-  const isUser = message.role === "user";
+  const isUser = x.first.role === "user";
   const broke = x.n === model.brokeAt;
   const further = said && (find(said.msg.text, said.q)?.a ?? 0) > 3;
-  const name = `Turn ${x.no}${broke ? ", broke here" : ""}${withQuotes(model, x.msgs)}: ${saysOf(message).slice(0, 160)}`;
+  const name = `Turn ${x.no}${broke ? ", broke here" : ""}${withQuotes(model, x.msgs)}: ${x.says.slice(0, 160)}`;
   return (
     <CutTip>
       <Press
@@ -453,7 +448,7 @@ function TurnLine({ x, reading, first }) {
               <span className="q">{tidy(said.q)}</span>
             </>
           ) : (
-            `${isUser ? "" : `${WHO[message.role]}: `}${saysOf(message).slice(0, 220)}`
+            `${isUser ? "" : `${WHO[x.first.role]}: `}${x.says.slice(0, 220)}`
           )}
         </span>
         {said && (
@@ -748,7 +743,7 @@ export function Rail({ reading, allOpen }) {
                   …
                 </span>
               )}
-              <Tooltip title={saysOf(firstOf(x)).slice(0, 110)} arrow>
+              <Tooltip title={x.says.slice(0, 110)} arrow>
                 <Press
                   className={broke && isBorneOut(model) ? "red" : ""}
                   data-go={n}

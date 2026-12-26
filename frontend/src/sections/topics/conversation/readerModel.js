@@ -5,6 +5,7 @@ import {
   grouped,
   letters,
   lineCount,
+  plain,
   repeats,
   shared,
   sizeOf,
@@ -192,6 +193,32 @@ function tieQuotes(quotes, messages) {
   return ties;
 }
 
+// What a turn is known by in the list of turns: the user's words, else what
+// stands first in it. One that begins like an earlier turn (the same task
+// pasted again) begins where it differs from it.
+const ALIKE = 24;
+function nameTurns(turns) {
+  const heads = new Map();
+  turns.forEach((x) => {
+    x.first = x.msgs.find((message) => message.role === "user") || x.msgs[0];
+    const words = plain(x.first.text);
+    const head = words.slice(0, ALIKE);
+    const earlier = heads.get(head) ?? [];
+    let from = 0;
+    // One that says the very same again has nothing to begin with.
+    if (!earlier.includes(words)) {
+      earlier.forEach((other) => {
+        let k = 0;
+        while (k < words.length && words[k] === other[k]) k += 1;
+        if (k < words.length) from = Math.max(from, k);
+      });
+    }
+    while (from > 0 && /\S/.test(words[from - 1])) from -= 1;
+    x.says = `${from ? "… " : ""}${words.slice(from)}` || "No words";
+    if (head.length === ALIKE) heads.set(head, [...earlier, words]);
+  });
+}
+
 // What the AI had before it: turns that came after its reading, and turns or
 // messages it was not given.
 function readUnread(model, readAt) {
@@ -254,6 +281,7 @@ export function readConversation(data, { labels } = {}) {
     } else model.astray = named;
   }
   turns.forEach(readTools);
+  nameTurns(turns);
   readUnread(model, unread ? null : dateOf(diagnosis.read_at));
 
   model.title = titleOf(diagnosis, data.outcome, labels);
