@@ -332,7 +332,7 @@ test(
         expect(dist.n).toBe(2);
         expect(dist.mean).toBe(55);
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-          `${suffix}-quality: 55 on average`,
+          `${suffix}-quality: 55.0 on average`,
         );
         await expect(
           page.getByText(/From 2 answers on 2 traces\. On a scale of 0 to 100\./),

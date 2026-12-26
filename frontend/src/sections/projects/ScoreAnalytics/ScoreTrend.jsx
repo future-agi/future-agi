@@ -12,6 +12,7 @@ import {
   list,
   measureName,
   measureValue,
+  number,
   plural,
 } from "./scoreText";
 
@@ -162,7 +163,13 @@ export default function ScoreTrend({ report, linksOf }) {
     )
     .filter((part) => part.length);
   const right = line.end ? `${END}px` : 0;
-  const ticks = [model.max, (model.max + model.min) / 2, model.min].map(say);
+  // The values of the axis are round ones, not averages.
+  const ticks = [model.max, (model.max + model.min) / 2, model.min].map(
+    (value) =>
+      distribution.kind === "numeric"
+        ? number(value, distribution.label.type, scale)
+        : say(value),
+  );
   const dates = labelled(points.length);
   const dayForm = isSameYear(new Date(window.start), new Date(window.end))
     ? "d MMM"

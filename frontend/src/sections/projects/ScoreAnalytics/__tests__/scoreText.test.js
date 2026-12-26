@@ -7,6 +7,7 @@ import {
   answerNote,
   answerTitle,
   apartText,
+  average,
   beforeText,
   changeCell,
   changeSentence,
@@ -59,6 +60,17 @@ describe("numbers", () => {
     expect(number(4210.4, "numeric", { min: 0, max: 9000 })).toBe("4,210");
     expect(number(-0.0001, "numeric", { min: 0, max: 1 })).toBe("0");
     expect(number(null)).toBe("—");
+  });
+
+  it("writes averages of one scale to the same number of places", () => {
+    expect(average(3, "star")).toBe("3.0");
+    expect(average(2.74, "star")).toBe("2.7");
+    expect(average(0.2, "numeric", { min: 0, max: 1 })).toBe("0.20");
+    expect(average(76.96, "numeric", { min: 0, max: 100 })).toBe("77.0");
+    expect(average(4210, "numeric", { min: 0, max: 9000 })).toBe("4,210");
+    // Nothing says how fine a number without a scale is.
+    expect(average(12, "numeric", { min: null, max: null })).toBe("12");
+    expect(average(null, "star")).toBe("—");
   });
 
   it("names a range by its length", () => {
@@ -133,7 +145,7 @@ describe("the row of a score", () => {
           scale: { min: 0, max: 100 },
         }),
       ),
-    ).toEqual({ figure: "72", rest: "on average, 0 to 100" });
+    ).toEqual({ figure: "72.0", rest: "on average, 0 to 100" });
   });
 
   it("says of written answers what the score's own page says first", () => {
@@ -231,7 +243,7 @@ describe("the row of a score", () => {
       text: "6.3 up",
       tone: "known",
     });
-    expect(changeCell(risk, against).hint).toMatch(/71 from 1 answer\./);
+    expect(changeCell(risk, against).hint).toMatch(/71\.0 from 1 answer\./);
   });
 
   it("does not call a change what the page would show as none", () => {

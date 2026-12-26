@@ -57,14 +57,29 @@ const digitsFor = (type, scale) => {
   return span <= 100 ? 1 : 0;
 };
 
-/** A score or an average on the label's own scale. */
-export function number(value, type, scale) {
+/** An answer on the label's own scale. */
+export function number(value, type, scale, minimumFractionDigits = 0) {
   if (value == null || Number.isNaN(value)) return "—";
   if (Math.abs(value) >= 1e9) return value.toPrecision(3);
   const rounded = Number(value.toFixed(digitsFor(type, scale)));
   // -0 reads as 0.
-  return (rounded || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return (rounded || 0).toLocaleString(undefined, {
+    minimumFractionDigits,
+    maximumFractionDigits: 2,
+  });
 }
+
+/** An average: as fine as its scale needs at every value, 3.0 beside 2.7.
+ * Without a scale nothing says how fine that is. */
+export const average = (value, type, scale) =>
+  number(
+    value,
+    type,
+    scale,
+    type === "star" || (scale?.min != null && scale?.max != null)
+      ? digitsFor(type, scale)
+      : 0,
+  );
 
 const THUMBS = { up: "Thumbs up", down: "Thumbs down" };
 
@@ -114,12 +129,12 @@ export function headline({ label, kind, n, headline: top, scale, said_most }) {
     };
   if (label.type === "star")
     return {
-      figure: number(top.value, "star"),
+      figure: average(top.value, "star"),
       rest: `of ${scale?.max ?? 5} stars`,
     };
   const range = scaleText(scale);
   return {
-    figure: number(top.value, label.type, scale),
+    figure: average(top.value, label.type, scale),
     rest: range ? `on average, ${range}` : "on average",
   };
 }
@@ -162,7 +177,7 @@ function distance({ label, kind, scale }, delta) {
 const beforeValue = ({ label, kind, scale }, before) =>
   kind === "categorical"
     ? percent(before.value)
-    : number(before.value, label.type, scale);
+    : average(before.value, label.type, scale);
 
 /** The change against the period before, for a cell: { text, tone, hint, from }.
  * A tone is given only to a change larger than chance would explain, and is
@@ -300,9 +315,9 @@ export function answerTitle({ distribution, scale, details }) {
         : `one answer, ${only}`;
     }
     if (label.type === "star")
-      return `${number(top.value, "star")} of ${scale?.max ?? 5} stars`;
+      return `${average(top.value, "star")} of ${scale?.max ?? 5} stars`;
     if (kind === "numeric")
-      return `${number(top.value, label.type, scale)} on average`;
+      return `${average(top.value, label.type, scale)} on average`;
     if (label.type === "thumbs_up_down")
       return `${percent(top.value)} thumbs up`;
     return categoryText(top);
@@ -501,7 +516,7 @@ export const measureValue = ({ label, kind }, value, scale) =>
     ? percent(value)
     : kind === "text"
       ? ""
-      : number(value, label.type, scale);
+      : average(value, label.type, scale);
 
 // From so many shared things on, no clear agreement is a finding and not a
 // want of numbers.
@@ -643,11 +658,15 @@ export function endUsersText(shared, { label, kind }, scale) {
       detail:
         reviewers_mean == null || end_users_mean == null
           ? ""
-          : `On average the reviewers gave ${apart(
+          : `On average the reviewers gave ${average(
               reviewers_mean,
               label.type,
               scale,
-            )}, the end users ${number(end_users_mean, label.type, scale)}.`,
+            )}${label.type === "star" ? " stars" : ""}, the end users ${average(
+              end_users_mean,
+              label.type,
+              scale,
+            )}.`,
     };
   const say = (values) =>
     list(
