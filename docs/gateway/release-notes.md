@@ -7,6 +7,26 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The results of a large batch are read in small steps
+
+- The results of a finished batch came from Redis in one call. With large results that
+  call could take long or fail. Now the gateway reads the results in small steps, with
+  and without an `Idempotency-Key`.
+- A gateway that already reads many large batches can answer 503
+  `batch_state_unavailable` with `Retry-After`. The batch and its results stay as they
+  are.
+- A cancel of a batch that still runs does not wait for such reads.
+
+**Who notices:** callers that read finished batches with large results, on a gateway
+with Redis.
+
+**What to do:** after the `503`, wait for the time in `Retry-After` and ask again.
+
+Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps`,
+`TestABatchReadWithoutAPlaceTellsWhenToAskAgain`,
+`TestACancelNeedsNoPlaceAmongTheLargeReads`,
+`TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
+
 ### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
 - A key can have a guardrail policy that is enforced and has a check that blocks.
@@ -74,8 +94,7 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
   before.
 - An Owner or Admin changes the limit through the key's `metadata`
   (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
-  does not name it keeps it. A member cannot change it. The number is a whole one up to
-  1000000000. More than that in a request that makes a key is taken as 1000000000.
+  does not name it keeps it. A member cannot change it. The number is a whole one up to 1000000000. More than that in a request that makes a key is taken as 1000000000.
 - A key made with one of the two limits can get the other one by an edit. A key made
   with none cannot: the number is saved as a note, as before. Replace the key and give
   the limit.
