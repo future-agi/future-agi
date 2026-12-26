@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -283,19 +284,24 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 		}
 		// responseMimeType="application/json" → ResponseFormat
 		if cfg.ResponseMimeType == "application/json" {
-			if len(cfg.ResponseSchema) > 0 {
+			if schema := cfg.answerSchema(); len(schema) > 0 {
 				// json_schema variant: wrap schema into OpenAI's json_schema format
 				// OpenAI requires a json_schema name; Gemini has none to give.
+				// Neither API has a mark for OpenAI's strict rules, which refuse a
+				// schema whose objects are open.
 				schemaWrapper, _ := json.Marshal(map[string]json.RawMessage{
 					"name":   json.RawMessage(`"response"`),
-					"schema": cfg.ResponseSchema,
+					"schema": schema,
+					"strict": json.RawMessage("false"),
 				})
 				out.ResponseFormat = &models.ResponseFormat{
 					Type:       "json_schema",
 					JSONSchema: json.RawMessage(schemaWrapper),
 				}
+				out.FormatBefore = cfg.formatBefore()
 			} else {
 				out.ResponseFormat = &models.ResponseFormat{Type: "json_object"}
+				out.FormatBefore = out.ResponseFormat
 			}
 		}
 	}
@@ -368,10 +374,17 @@ func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest,
 		return err
 	}
 	if cfg != nil {
-		if len(cfg.ResponseSchema) > 0 && (view.ResponseFormat == nil || len(view.ResponseFormat.JSONSchema) == 0) {
+		// The response format holds one of the two, and responseSchema rewritten.
+		// Google gets both as they were sent, so what is not carried word for word
+		// is looked at as it was sent.
+		var carried json.RawMessage
+		if view.ResponseFormat != nil && len(view.ResponseFormat.JSONSchema) > 0 {
+			carried = cfg.answerSchema()
+		}
+		if len(cfg.ResponseSchema) > 0 && !bytes.Equal(carried, cfg.ResponseSchema) {
 			setExtra("gemini_response_schema", cfg.ResponseSchema)
 		}
-		if len(cfg.ResponseJSONSchema) > 0 {
+		if len(cfg.ResponseJSONSchema) > 0 && !bytes.Equal(carried, cfg.ResponseJSONSchema) {
 			setExtra("gemini_response_json_schema", cfg.ResponseJSONSchema)
 		}
 	}

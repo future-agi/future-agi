@@ -22,6 +22,7 @@ import (
 //   - tool_use assistant blocks → message.tool_calls[]
 //   - base64 images            → data: URLs
 //   - thinking config          → Extra["anthropic_thinking_config"]
+//   - output_config.format     → response_format (json_schema)
 //   - top_k                    → dropped, recorded in drops
 //   - tool names > 64 chars    → truncated, mapping stored in Extra["tool_name_mapping"]
 func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequest, []string, error) {
@@ -55,6 +56,11 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			return nil, nil, fmt.Errorf("anthropic: marshal stop_sequences: %w", err)
 		}
 		out.Stop = stopJSON
+	}
+
+	out.ResponseFormat = req.responseFormat()
+	if out.ResponseFormat == nil && req.answerFormat() != nil {
+		drops = append(drops, "output_format_unsupported")
 	}
 
 	// ── Tools + tool name truncation ───────────────────────────────────────────
@@ -158,6 +164,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	if asksForCitations(req.Messages) {
 		drops = append(drops, "citations_unsupported")
 	}
+	drops = append(drops, omittedFieldDrops(body)...)
 
 	// Clean up Extra map if nothing was added.
 	if len(out.Extra) == 0 {
@@ -831,4 +838,31 @@ func removeDrop(drops []string, target string) []string {
 		return nil
 	}
 	return out
+}
+
+func (r *MessagesRequest) answerFormat() *AnswerFormat {
+	if r.OutputConfig != nil && r.OutputConfig.Format != nil {
+		return r.OutputConfig.Format
+	}
+	return r.OutputFormat
+}
+
+// responseFormat is the caller's schema of the answer as a json_schema response
+// format. OpenAI requires a name; the Messages API has none to give.
+func (r *MessagesRequest) responseFormat() *models.ResponseFormat {
+	format := r.answerFormat()
+	if format == nil || format.Type != "json_schema" || len(format.Schema) == 0 {
+		return nil
+	}
+	// Strict is off: the Messages API has no mark for OpenAI's strict rules, which
+	// refuse a schema whose objects are open.
+	schema, err := json.Marshal(struct {
+		Name   string          `json:"name"`
+		Schema json.RawMessage `json:"schema"`
+		Strict bool            `json:"strict"`
+	}{"response", format.Schema, false})
+	if err != nil {
+		return nil
+	}
+	return &models.ResponseFormat{Type: "json_schema", JSONSchema: schema}
 }
