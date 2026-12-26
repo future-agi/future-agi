@@ -1191,7 +1191,8 @@ def apply_retention_change(
             )
         }
 
-        current_gw_mode = None
+        default_gw_mode = _default_gateway_log_storage_mode(self_hosted=self_hosted)
+        current_gw_mode = default_gw_mode
         if (
             proposed_gw_mode is not None
             or RetentionDataTypeChoices.GATEWAY_LOGS in updates
@@ -1255,7 +1256,7 @@ def apply_retention_change(
                     gateway_log_storage_mode=(
                         (proposed_gw_mode or current_gw_mode)
                         if dt == RetentionDataTypeChoices.GATEWAY_LOGS
-                        else _default_gateway_log_storage_mode(self_hosted=self_hosted)
+                        else default_gw_mode
                     ),
                     pending_days=target_days if is_shortening else None,
                     pending_effective_at=grace_at if is_shortening else None,
