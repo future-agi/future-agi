@@ -22,6 +22,48 @@ const show = async (...lines) => {
 const row = async (...fields) => (await show(line(...fields)))[0];
 const colour = (shown) => window.getComputedStyle(shown.lastElementChild).color;
 
+describe("who did it", () => {
+  const by = (fields) => ({ ...line("sandbox.snapshot"), ...fields });
+
+  it("says You for the reader, the name of a colleague, and nobody's id", async () => {
+    const rows = await show(
+      by({ byYou: true, actorName: "Tavi" }),
+      by({ actor: "acc_2", actorName: "Olga" }),
+      by({ actor: "acc_gone" }),
+      by({ actor: "system:idle-reaper" }),
+      by({ actor: "system:membership" }),
+    );
+    expect(rows.map((shown) => shown.lastElementChild.textContent)).toEqual([
+      "You",
+      "Olga",
+      "Workspace member",
+      "Automatic (idle)",
+      "Automatic",
+    ]);
+    expect(screen.getByTestId("activity-list").textContent).not.toMatch(
+      /acc_|system:|Tavi/,
+    );
+  });
+
+  it("says that older actions are left out when the answer is full, and only then", async () => {
+    const lines = (count) =>
+      Array.from({ length: count }, (_, index) =>
+        line("sandbox.exec", { command: `echo ${index}` }, "ok", index),
+      );
+    const { unmount } = renderSandboxes(
+      <ActivityTab sandbox={sandboxView()} />,
+      { api: fakeApi({ activity: vi.fn(async () => lines(100)) }) },
+    );
+    expect(await screen.findByTestId("activity-older")).toHaveTextContent(
+      "Only the newest 100 actions are shown.",
+    );
+    expect(screen.getAllByTestId("activity-row")).toHaveLength(100);
+    unmount();
+    await show(...lines(99));
+    expect(screen.queryByTestId("activity-older")).not.toBeInTheDocument();
+  });
+});
+
 describe("the activity of a sandbox, in words", () => {
   it.each([
     ["sandbox.resize", "Changed the size"],
