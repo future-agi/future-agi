@@ -288,6 +288,75 @@ def resolve_media_credentials(
     )
 
 
+@dataclass(frozen=True)
+class LegacyStorageConfig:
+    """The second store that holds uploads, while they move between two."""
+
+    backend: str
+    # Bucket on the current store -> bucket holding the same keys on the other.
+    buckets: Mapping[str, str]
+
+
+# The two stores a deployment can move between. MinIO shares S3's endpoint and
+# credential settings, so one process cannot reach both.
+_MOVABLE_BACKENDS = frozenset({"s3", "gcs"})
+
+
+def resolve_legacy_storage(
+    backend: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> LegacyStorageConfig | None:
+    """The second store to read from and delete in, or None when nothing is moving.
+
+    STORAGE_LEGACY_BACKEND names it and STORAGE_LEGACY_BUCKETS pairs the
+    buckets, ``current=other`` separated by commas; other buckets are not
+    looked for there. A half-made or unusable setting raises rather than
+    leaving files on that store unread and undeleted. Errors name the
+    setting, never its value.
+    """
+    env = os.environ if environ is None else environ
+    legacy_backend = env.get("STORAGE_LEGACY_BACKEND", "").strip().lower()
+    raw_buckets = env.get("STORAGE_LEGACY_BUCKETS", "").strip()
+    if not legacy_backend and not raw_buckets:
+        return None
+    if not legacy_backend or not raw_buckets:
+        raise StorageConfigurationError(
+            "STORAGE_LEGACY_BACKEND and STORAGE_LEGACY_BUCKETS must be set together"
+        )
+    if (
+        backend not in _MOVABLE_BACKENDS
+        or legacy_backend not in _MOVABLE_BACKENDS
+        or legacy_backend == backend
+    ):
+        raise StorageConfigurationError(
+            "STORAGE_BACKEND and STORAGE_LEGACY_BACKEND must be s3 and gcs, one each"
+        )
+    credentials = resolve_media_credentials(legacy_backend, environ=env)
+    if not credentials.access_key or not credentials.secret_key:
+        names = (
+            "GCS_HMAC_ACCESS_KEY and GCS_HMAC_SECRET_KEY"
+            if legacy_backend == "gcs"
+            else "S3_ACCESS_KEY and S3_SECRET_KEY"
+        )
+        raise StorageConfigurationError(f"STORAGE_LEGACY_BACKEND needs {names}")
+    buckets: dict[str, str] = {}
+    for pair in raw_buckets.split(","):
+        current, separator, other = (part.strip() for part in pair.partition("="))
+        if (
+            not current
+            or not separator
+            or not other
+            or "=" in other
+            or current in buckets
+        ):
+            raise StorageConfigurationError(
+                "STORAGE_LEGACY_BUCKETS must be current=other pairs separated by commas"
+            )
+        buckets[current] = other
+    return LegacyStorageConfig(backend=legacy_backend, buckets=buckets)
+
+
 # Named references may use existing Secret delivery, but must name dedicated
 # purpose credentials, not the known public-media/root credential variables.
 _SHARED_CREDENTIAL_VARIABLES = frozenset(

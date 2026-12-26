@@ -977,7 +977,7 @@ def copy_slot_objects(cells, organization_id, copied):
     if not owned:
         return []
     client, bucket = _storage()
-    from tfc.utils.storage_client import get_object_url
+    from tfc.utils.storage_client import get_object_url, relink_object
 
     with connection.cursor() as cursor:
         now = _db_now(cursor)
@@ -996,7 +996,7 @@ def copy_slot_objects(cells, organization_id, copied):
                 prefix, target = _new_slot(cell.dataset_id)
                 copied.append(target)
                 _copy_object(client, bucket, key, target)
-                cell.value = cell.value.replace(key, target)
+                cell.value = relink_object(cell.value, bucket, key, target)
                 claims.append(
                     ImportImageSlotClaim(
                         dataset_id=cell.dataset_id,
@@ -1148,7 +1148,7 @@ def _adopt(claim, cell_id):
             prefix, target = _new_slot(dataset_id)
             copied.append(target)
             _copy_object(client, bucket, key, target)
-            from tfc.utils.storage_client import get_object_url
+            from tfc.utils.storage_client import get_object_url, relink_object
 
             ImportImageSlotClaim.objects.create(
                 dataset_id=dataset_id,
@@ -1165,7 +1165,7 @@ def _adopt(claim, cell_id):
             )
             cursor.execute(
                 f"UPDATE {quote(Cell._meta.db_table)} SET value = %s WHERE id = %s",
-                [value.replace(key, target), cell_id],
+                [relink_object(value, bucket, key, target), cell_id],
             )
     except Exception:  # noqa: BLE001 - this cell is left as it was
         remove_copied_objects(copied)

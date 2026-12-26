@@ -722,6 +722,54 @@ def test_without_recordings_reads_any_depth():
     assert _leaf(scrubbed) == {"kept": "value"}
 
 
+MOVED_KEY = "call-recordings/00000000-0000-4000-8000-000000000001/call.mp3"
+ON_S3 = f"https://uploads.s3.us-east-2.amazonaws.com/{MOVED_KEY}"
+ON_GCS = f"https://storage.googleapis.com/uploads/{MOVED_KEY}"
+
+
+@pytest.mark.parametrize(("known", "held"), [(ON_S3, ON_GCS), (ON_GCS, ON_S3)])
+def test_a_recording_is_withheld_under_its_url_on_either_store(known, held, settings):
+    from model_hub.views.separate_evals import payload_holds_any
+
+    settings.UPLOAD_BUCKET_NAME = "uploads"
+    urls = recording_urls_in({"recording_url": known})
+    signed = f"{held}?X-Amz-Signature=abc"
+    encoded = quote(held, safe="")
+    payload = {
+        "input_audio": held,
+        "signed": signed,
+        "log": json.dumps({"audio": held, "kept": "value"}),
+        "kept": "value",
+    }
+
+    scrubbed = without_recordings(payload, urls)
+
+    assert scrubbed["kept"] == "value"
+    assert "call.mp3" not in json.dumps(scrubbed)
+    assert text_without_recordings(f"Played {held} back.", urls) == "Played  back."
+    bare = held.partition("//")[2]
+    # Text run into the link, as in a sentence with no space after its stop.
+    glued = f"Listen.{bare}"
+    for spelling in (held, signed, encoded, held.upper(), bare, glued):
+        assert payload_holds_any({"any": f"see {spelling}"}, {known})
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        f"https://other-uploads.s3.us-east-2.amazonaws.com/{MOVED_KEY}",
+        f"https://storage.googleapis.com/other-uploads/{MOVED_KEY}",
+        "https://uploads.s3.us-east-2.amazonaws.com/call-recordings/other.mp3",
+        "https://uploads.s3.us-east-2.amazonaws.com",
+    ],
+)
+def test_another_file_is_not_taken_for_a_moved_recording(other, settings):
+    settings.UPLOAD_BUCKET_NAME = "uploads"
+    urls = recording_urls_in({"recording_url": ON_GCS})
+
+    assert without_recordings({"link": other}, urls) == {"link": other}
+
+
 def test_a_withheld_span_keeps_the_shape_of_a_recording_of_any_depth():
     data = {
         "recording": _nested({"stereo_url": DEEP_URL, "format": "wav"}),

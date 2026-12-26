@@ -451,6 +451,50 @@ def test_own_upload_on_s3_is_read_with_the_storage_client(script_network, own_st
     assert script_network.requests == []
 
 
+@pytest.mark.parametrize(("saved_on", "now_on"), [("s3", "gcs"), ("gcs", "s3")])
+def test_own_upload_saved_before_uploads_moved_still_loads(
+    script_network, own_storage, saved_on, now_on
+):
+    own_storage.use_backend(saved_on)
+    url = own_storage.url()
+    own_storage.use_backend(now_on)
+    assert url != own_storage.url()
+    own_storage.objects[(BUCKET, KEY_A)] = SCRIPT_TEXT.encode()
+
+    assert script_url_error(url, ORG_A) is None
+    assert fetch_script(url, ORG_A) == SCRIPT_TEXT
+    assert own_storage.reads == [(BUCKET, KEY_A)]
+    # Another organization's stays refused under either form.
+    assert script_url_error(url, ORG_B) == SCRIPT_URL_NOT_ALLOWED
+    assert fetch_script(url, ORG_B) is None
+    assert own_storage.reads == [(BUCKET, KEY_A)]
+    assert script_network.requests == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"http://{BUCKET}.s3.us-east-1.amazonaws.com/{KEY_A}",
+        f"https://{BUCKET}.s3.us-east-1.amazonaws.com/{KEY_A}?x=1",
+        f"https://{BUCKET}.s3.us-east-1.amazonaws.com/{KEY_A}#f",
+        f"https://{BUCKET}.s3.us-east-1.amazonaws.com//{KEY_A}",
+        f"https://{BUCKET}.s3.us-east-1.amazonaws.com/knowledge-base/{ORG_A}/{OBJECT}",
+        f"https://{BUCKET}.s3.us-east-1.amazonaws.com/tempcust/{ORG_A}/%2e%2e/{OBJECT}",
+        f"https://u:p@{BUCKET}.s3.us-east-1.amazonaws.com/{KEY_A}",
+    ],
+)
+def test_a_moved_upload_is_accepted_only_as_the_app_wrote_it(
+    script_network, own_storage, url
+):
+    own_storage.use_backend("gcs")
+    own_storage.objects[(BUCKET, KEY_A)] = SCRIPT_TEXT.encode()
+
+    assert script_url_error(url, ORG_A) == SCRIPT_URL_NOT_ALLOWED
+    assert fetch_script(url, ORG_A) is None
+    assert own_storage.reads == []
+    assert script_network.requests == []
+
+
 def test_own_upload_at_the_cap_still_loads(own_storage):
     own_storage.objects[(BUCKET, KEY_A)] = b"a" * SCRIPT_MAX_BYTES
 
