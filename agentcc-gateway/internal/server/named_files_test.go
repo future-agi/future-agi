@@ -112,7 +112,10 @@ func TestACallThatEndsWhileItsFilesLoadIsNotSent(t *testing.T) {
 				w := atHoldChat(ctx, g, `{"model":"anthropic/claude-sonnet-5.5","max_tokens":4096,"stream":`+stream+`,"messages":[{"role":"user","content":[`+
 					`{"type":"text","text":"hi"},{"type":"image_url","image_url":{"url":"https://files.example/a.png"}}]}]}`, nil)
 
-				if tc.status != 0 && w.Code != tc.status {
+				// The time of the model counts as the time of the request too. For a stream these
+				// are two clocks, and either can end first.
+				modelFirst := stream == "true" && tc.status == http.StatusRequestTimeout && tc.timeout > 0 && w.Code == http.StatusGatewayTimeout
+				if tc.status != 0 && w.Code != tc.status && !modelFirst {
 					t.Errorf("status %d, want %d: %s", w.Code, tc.status, w.Body)
 				}
 				if obs := window.observations(); !tc.silent && (len(obs) != 1 || obs[0].unreadable != "" || obs[0].settled != 0) {
