@@ -86,6 +86,9 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 	if rc.Flags.AdmissionDryRun != nil {
 		return true, nil
 	}
+	// startAttempt ends the pending state of every hop that is sent, so this one was not:
+	// a circuit or a rate limit refused it after its hold.
+	p.ReleaseLastAdd(rc)
 	clearOutputLimit(rc) // also for a hop on the org's own key, which holds nothing
 	if err := p.SealOwned(rc); err != nil {
 		return false, err
@@ -103,6 +106,9 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 	if !est.Priced {
 		return false, nil
 	}
+	// First, or the give-back would undo it and the next hop would use the hold of an
+	// attempt that reported usage.
+	keepBilledHold(rc)
 	prevHold := rc.Billing.HoldMicros
 	prevExcess := rc.Billing.HoldExcessMicros
 	prevAttemptHold := rc.Billing.AttemptHoldMicros
@@ -122,7 +128,7 @@ func (p *Plugin) ReserveAdd(rc *models.RequestContext, providerID, model string)
 }
 
 // ReleaseLastAdd gives back the hold taken by the most recent ReserveAdd when
-// startAttempt skips that fallback hop before dispatching it.
+// that fallback hop is skipped before dispatch: by startAttempt, or before it.
 func (p *Plugin) ReleaseLastAdd(rc *models.RequestContext) {
 	if rc == nil || rc.Flags.AdmissionDryRun != nil || !rc.Billing.LastAddPending {
 		return

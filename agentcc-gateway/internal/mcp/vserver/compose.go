@@ -250,6 +250,20 @@ func (s Spec) exposes(t Tool) (*tenant.MCPToolOverride, bool) {
 	return ov, true
 }
 
+// Renames reports whether an override gives t a name of its own.
+func (s Spec) Renames(t Tool) bool {
+	ov := s.override(t)
+	return ov != nil && ov.Name != ""
+}
+
+// Hides reports whether an override hides t, and nothing else leaves it out.
+func (s Spec) Hides(t Tool) bool {
+	ov := s.override(t)
+	s.Overrides = nil
+	_, exposed := s.exposes(t)
+	return exposed && ov != nil && ov.Hidden != nil && *ov.Hidden
+}
+
 // absentIncumbents are the holders in prev whose tool is absent from this
 // composition although its member is still configured and the config would
 // still expose it under the same name. Each keeps its name against another

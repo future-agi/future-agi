@@ -3,9 +3,10 @@ package openai
 import (
 	"bytes"
 	"context"
-	"io"
+	"errors"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -42,8 +43,11 @@ func (p *Provider) CreateDecision(ctx context.Context, req *models.DecisionReque
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, models.MaxDecisionResponseBytes+1))
+	data, err := answer.Read(resp.Body, models.MaxDecisionResponseBytes+1)
 	if err != nil {
+		if errors.Is(err, answer.ErrTooManyEntries) {
+			return nil, models.DecisionInvalidResponse(decisionsVendor)
+		}
 		return nil, models.DecisionTransportError(ctx, err, decisionsVendor)
 	}
 	if resp.StatusCode != http.StatusOK {

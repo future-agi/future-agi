@@ -622,13 +622,32 @@ def test_a_new_pattern_beside_a_stored_one_is_judged_by_itself(
 HARD = r"(?:\w{1,100}\s){50}"
 
 
+def _inline(check):
+    """Settings that hold this check in a policy on a key of their own."""
+    named = {check["name"]: {k: v for k, v in check.items() if k != "name"}}
+    return {"key_policies": [{"id": "own", "key_ids": ["k"], "checks": named}]}
+
+
 @pytest.mark.parametrize("route", PATTERN_SAVES)
 def test_a_stored_pattern_that_cannot_compile_stays_and_is_named(
     auth_client, user, key, route
 ):
-    """Also in a key policy, whose older check does not know this kind."""
-    _store(user, guardrails={"rules": [_input_validation("deny_patterns", HARD)]})
-    check = _input_validation("deny_patterns", HARD, action="warn")
+    """Also in a key policy, whose older check does not know this kind. There a rule
+    does not count as stored: its other patterns work, and here none would."""
+    hard = _input_validation("deny_patterns", HARD)
+    check = {**hard, "action": "warn"}
+    if route == "key policy":
+        _store(user, guardrails={"rules": [hard]})
+        answer = PATTERN_SAVES[route](auth_client, check, key)
+        _refused(answer, "cannot run in a policy on a key", "repeats a repetition")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=2,
+            is_active=False,
+            guardrails=_inline(hard),
+        )
+    else:
+        _store(user, guardrails={"rules": [hard]})
     answer = PATTERN_SAVES[route](auth_client, check, key)
     assert answer.status_code == 200, answer.json()
     (note,) = answer.json()["result"]["guardrail_notes"]
@@ -641,7 +660,7 @@ def test_on_a_key_a_good_pattern_beside_a_bad_one_does_not_work_either(
     auth_client, user, key
 ):
     """The gateway does not run such a check at all, and refuses the calls of the key."""
-    _store(user, guardrails={"rules": [_input_validation("deny_patterns", HARD)]})
+    _store(user, guardrails=_inline(_input_validation("deny_patterns", HARD)))
     both = _input_validation("deny_patterns", "night", HARD, action="warn")
     notes = {}
     for route in ("key policy", "global policy"):

@@ -279,8 +279,19 @@ the file you pass with `--env-file` and run your usual production command. With
 Helm, set them in `config.extraEnv`.
 
 Calls are recorded even when the log is off, and MCP analytics still shows its
-totals and its recent calls. Stop and Resume for one agent run are only on the Call
-log page; without the page, use the API (`/agentcc/mcp/runs/<run scope>/resume/`).
+totals and its recent calls. Stop and Resume for one agent run are on the run's own
+page (AI Gateway > Runs), and on the Call log page. A run without tool calls can be
+stopped too, up to seven days after its last request, once its first request has
+ended and when the organization stores its request logs. The gateway needs Redis for
+it. A stopped run gets 402 `agent_run_stopped` for tool calls and for every call that
+sets a model to work. A call that is under way at the stop is finished, but it is not
+tried again and goes to no fallback model. A batch is not refused for a run in the
+header of its submit, only for one in the body of an item. When the calls of a run have
+several budget scopes, a stop reaches them all, and each is resumed by itself: put a `~`
+before its name, `/agentcc/mcp/runs/~<budget scope>/resume/`. Otherwise the API is
+`/agentcc/mcp/runs/<run scope>/stop/` and `/resume/`. Transcription, translation and runs
+of the Assistants API read the run from a header only. The stop of a run is for the whole
+organization, also when it is asked for with a key that is bound to one workspace.
 
 ### Known issues when a gate ships OFF
 

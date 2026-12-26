@@ -1,5 +1,5 @@
 {
-  "about": "Patterns, and whether Go compiles them. The Go test asks regexp.Compile, the app's test asks its own reader (futureagi/agentcc/guardrail_patterns.py), which names a mistake before a check is saved. classes are the names of \\p{...} that the app knows: Go must not take one that is missing here. Some of them are not taken by every version of Go, and the app does not call those wrong.",
+  "about": "Patterns, and whether Go compiles them. The Go test asks regexp.Compile, the app's test asks its own reader (futureagi/agentcc/guardrail_patterns.py), which names a mistake before a check is saved. classes are the names of \\p{...} that the app knows: Go must not take one that is missing here. refused_classes are those of them that this version of Go refuses, in every way of writing them.",
   "classes": [
     "Adlam",
     "Ahom",
@@ -248,6 +248,54 @@
     "Zp",
     "Zs"
   ],
+  "refused_classes": [
+    "Anatolianhieroglyphs",
+    "Bassavah",
+    "Canadianaboriginal",
+    "Caucasianalbanian",
+    "Cyprominoan",
+    "Divesakuru",
+    "Egyptianhieroglyphs",
+    "Gunjalagondi",
+    "Hanifirohingya",
+    "Imperialaramaic",
+    "Inscriptionalpahlavi",
+    "Inscriptionalparthian",
+    "Kayahli",
+    "Khitansmallscript",
+    "Lineara",
+    "Linearb",
+    "Masaramgondi",
+    "Meeteimayek",
+    "Mendekikakui",
+    "Meroiticcursive",
+    "Meroitichieroglyphs",
+    "Nagmundari",
+    "Newtailue",
+    "Nyiakengpuachuehmong",
+    "Olchiki",
+    "Oldhungarian",
+    "Olditalic",
+    "Oldnortharabian",
+    "Oldpermic",
+    "Oldpersian",
+    "Oldsogdian",
+    "Oldsoutharabian",
+    "Oldturkic",
+    "Olduyghur",
+    "Pahawhhmong",
+    "Paucinhau",
+    "Phagspa",
+    "Psalterpahlavi",
+    "Signwriting",
+    "Sorasompeng",
+    "Sylotinagri",
+    "Taile",
+    "Taitham",
+    "Taiviet",
+    "Warangciti",
+    "Zanabazarsquare"
+  ],
   "compiles": [
     "\\p{Greek}+",
     "\\p{greek}",
@@ -289,7 +337,8 @@
     "\\[[:foo:]",
     "a{2}{",
     "[(?P<a-b>]",
-    "\\012"
+    "\\012",
+    "[\\x{103A0}-\\x{103D5}]"
   ],
   "refused": [
     {
@@ -395,6 +444,14 @@
     {
       "pattern": "(noon",
       "says": "pattern has an unterminated group"
+    },
+    {
+      "pattern": "\\p{Old_Persian}",
+      "says": "pattern names a script that the gateway cannot read by its name. Write its characters as a range, such as [\\x{103A0}-\\x{103D5}]"
+    },
+    {
+      "pattern": "[\\P{^tai le}x]",
+      "says": "pattern names a script that the gateway cannot read by its name. Write its characters as a range, such as [\\x{103A0}-\\x{103D5}]"
     }
   ]
 }

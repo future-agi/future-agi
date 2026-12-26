@@ -11,13 +11,14 @@ package systemone
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -206,8 +207,11 @@ func (p *Provider) SystemOne(ctx context.Context, req *models.DecisionRequest) (
 		return nil, models.DecisionTransportError(ctx, err, vendor)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, models.MaxDecisionResponseBytes+1))
+	data, err := answer.Read(resp.Body, models.MaxDecisionResponseBytes+1)
 	if err != nil {
+		if errors.Is(err, answer.ErrTooManyEntries) {
+			return nil, models.DecisionInvalidResponse(vendor)
+		}
 		return nil, models.DecisionTransportError(ctx, err, vendor)
 	}
 

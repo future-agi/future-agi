@@ -191,8 +191,10 @@ func TestMCPAdminOpensPromptsWithLikeNames(t *testing.T) {
 		}
 	}
 	srv := newItemServerWith(t, map[string]*adminUpstream{"http://wiki.test/mcp": {prompts: prompts}})
-	for naming, rule := range map[string]string{"prefixed": "virtual_server.same_name", "flat": "virtual_server.naming"} {
+	for _, naming := range []string{"prefixed", "flat"} {
 		t.Run(naming, func(t *testing.T) {
+			// Prefixed names do not tell two prompts of one server apart either.
+			const rule = "virtual_server.same_name"
 			putOrg(t, srv, "org-"+naming, `{"mcp":{"enabled":true,"access":{"default":"allow"},"servers":{"wiki":{"url":"http://wiki.test/mcp"}},
 				"virtual_servers":{"desk":{"members":["wiki"],"naming":"`+naming+`","access":{"default_for_org":true}}}}}`)
 			var list struct {
@@ -237,6 +239,20 @@ func TestMCPAdminOpensPromptsWithLikeNames(t *testing.T) {
 				t.Errorf("wiki__sum_up_now answers %q, want the served prompt", open("wiki__sum_up_now"))
 			}
 		})
+	}
+}
+
+// With flat names a prompt that another server has too is told to take prefixed ones.
+func TestMCPAdminTellsFlatNamesOfTwoServersApart(t *testing.T) {
+	greet := &adminUpstream{prompts: map[string]string{"greet": "text of greet"}}
+	srv := newItemServerWith(t, map[string]*adminUpstream{"http://wiki.test/mcp": greet, "http://docs.test/mcp": greet})
+	for naming, want := range map[string]string{"prefixed": `"text":"text of greet"`, "flat": `"rule":"virtual_server.naming"`} {
+		putOrg(t, srv, "org-"+naming, `{"mcp":{"enabled":true,"access":{"default":"allow"},"servers":{"wiki":{"url":"http://wiki.test/mcp"},"docs":{"url":"http://docs.test/mcp"}},
+			"virtual_servers":{"desk":{"members":["wiki","docs"],"naming":"`+naming+`","access":{"default_for_org":true}}}}}`)
+		body := serve(srv, "POST", "/-/mcp/prompts/get", `{"org_id":"org-`+naming+`","name":"wiki__greet"}`, "Bearer mcp-admin").Body.String()
+		if !strings.Contains(body, want) {
+			t.Errorf("with %s names wiki__greet answers %s, want %s", naming, body, want)
+		}
 	}
 }
 

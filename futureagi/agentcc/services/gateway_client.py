@@ -1,7 +1,7 @@
 import json
 import os
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from urllib.parse import quote
 
@@ -96,10 +96,13 @@ class GatewayClientError(Exception):
         error_code=None,
         plain_error_code=None,
         gateway_message=None,
+        may_have_acted=False,
     ):
         """``gateway_message`` is the gateway's own sentence: for an operator, not
-        for the users of the API, who get ``public_message``."""
+        for the users of the API, who get ``public_message``. ``may_have_acted``:
+        the request was sent and got no answer, so what it asks for may be done."""
         super().__init__(message)
+        self.may_have_acted = may_have_acted
         self.gateway_message = gateway_message
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
@@ -127,6 +130,22 @@ class GatewayClient:
         self.base_url = base_url.rstrip("/")
         self.admin_base_url = (admin_base_url or base_url).rstrip("/")
         self.admin_token = admin_token
+        self._shared = None
+
+    @contextmanager
+    def shared_connections(self):
+        """The requests in this block share their connections, also those that several
+        threads send. A connection of its own costs each request some milliseconds."""
+        with httpx.Client(timeout=DEFAULT_TIMEOUT) as self._shared:
+            try:
+                yield self
+            finally:
+                self._shared = None
+
+    def _connection(self, timeout):
+        if self._shared is not None:
+            return nullcontext(self._shared)
+        return httpx.Client(timeout=timeout)
 
     def _headers(self):
         headers = {"Content-Type": "application/json"}
@@ -154,7 +173,7 @@ class GatewayClient:
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
-            with httpx.Client(timeout=timeout) as client:
+            with self._connection(timeout) as client:
                 resp = client.request(
                     method,
                     url,
@@ -198,11 +217,16 @@ class GatewayClient:
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
         except httpx.TimeoutException as e:
-            raise GatewayClientError(f"Gateway request timed out: {e}") from e
+            raise GatewayClientError(
+                f"Gateway request timed out: {e}",
+                may_have_acted=not isinstance(e, httpx.ConnectTimeout),
+            ) from e
         except (httpx.NetworkError, httpx.RemoteProtocolError) as e:
             if not repeatable:
                 raise
-            raise GatewayClientError(f"Gateway connection failed: {e}") from e
+            raise GatewayClientError(
+                f"Gateway connection failed: {e}", may_have_acted=True
+            ) from e
 
     # --- Health ---
 

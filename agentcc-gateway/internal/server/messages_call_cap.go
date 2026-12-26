@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
@@ -49,12 +50,15 @@ func (h *Handlers) messagesCallCap(ctx context.Context, r *http.Request, rc *mod
 		if orgCap || messagesSendsCallCap(r, carrier) || messagesNamesRun(r, carrier) {
 			return apiErr
 		}
-		return nil // no limit to apply: Messages ignores agent context as before
+		// No limit to apply: Messages ignores the agent context, as before. The stop
+		// of the run that a runtime token fixes holds all the same.
+		return h.stopOf(ctx, rc, orgCfg, runtimeScope(rc))
 	}
+	a := &view.Agent
+	rc.NamedRun = namedRunOf(a)
 	if refusal := h.messagesRunCeiling(ctx, view, orgCfg); refusal != nil {
 		return refusal
 	}
-	a := &view.Agent
 	caller := a.MaxCostUSD != nil || a.BudgetRemainingUSD != nil || a.BudgetUSD != nil
 	if native {
 		if caller {
@@ -168,18 +172,16 @@ func errRunBudgetUnenforceable() *models.APIError {
 // (agentbudget scopeOf): a runtime token's budget scope or root run, then
 // budget-scope (alias ledger-id), then run-id; "" when it names none.
 func messagesRunScope(rc *models.RequestContext) string {
-	if rt := rc.Runtime; rt != nil {
-		if rt.BudgetScope != "" {
-			return rt.BudgetScope
-		}
-		if rt.RootRunID != "" {
-			return rt.RootRunID
-		}
+	return cmp.Or(runtimeScope(rc), rc.Agent.BudgetScope, rc.Agent.RunID)
+}
+
+// runtimeScope is the run that a runtime token fixes: its budget scope, else its root
+// run. "" without a token, or for one that fixes none.
+func runtimeScope(rc *models.RequestContext) string {
+	if rc.Runtime == nil {
+		return ""
 	}
-	if rc.Agent.BudgetScope != "" {
-		return rc.Agent.BudgetScope
-	}
-	return rc.Agent.RunID
+	return cmp.Or(rc.Runtime.BudgetScope, rc.Runtime.RootRunID)
 }
 
 // messagesRunOrg is the org a run is kept under, as the run budget keys it

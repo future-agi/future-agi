@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -402,20 +403,20 @@ func (v vertexCall) inspect(resp *http.Response, refusal *vertexRefusal, stream 
 		refusal.err = v.answerError(data, refusal.sentSecret)
 		return refusal.err != nil
 	}
-	answer := struct {
+	read := struct {
 		io.Reader
 		io.Closer
 	}{nil, body}
 	if stream {
-		answer.Reader = &partnerEvents{events: streaming.NewEventReader(body), refused: refused}
+		read.Reader = &partnerEvents{events: streaming.NewEventReader(body), refused: refused}
 	} else {
 		start, err := io.ReadAll(io.LimitReader(body, maxVertexErrorInspectionBytes))
-		answer.Reader = io.MultiReader(bytes.NewReader(start), body)
+		read.Reader = io.MultiReader(bytes.NewReader(start), body)
 		if err == nil && refused(start) {
-			answer.Reader = &partnerEvents{err: errPartnerRefused}
+			read.Reader = &partnerEvents{err: errPartnerRefused}
 		}
 	}
-	resp.Body = answer
+	resp.Body = read
 }
 
 // answerError is the error in data, an event or a whole answer, when it is in
@@ -451,6 +452,9 @@ func (a *partnerEvents) Read(b []byte) (int, error) {
 		}
 		var event streaming.Event
 		event, a.err = a.events.Next()
+		if errors.Is(a.err, answer.ErrTooManyEntries) {
+			continue
+		}
 		data := event.Data()
 		if len(data) == 0 {
 			data = event.Raw // an error that came as a whole answer

@@ -34,7 +34,7 @@ class GatewayOverviewQuerySerializer(serializers.Serializer):
     api_key_id = _api_key_id_field()
     cache_savings = serializers.BooleanField(
         required=False,
-        help_text="Add what the answers served from the cache had cost.",
+        help_text="Answer only what the answers served from the cache had cost, without the other figures.",
     )
 
 

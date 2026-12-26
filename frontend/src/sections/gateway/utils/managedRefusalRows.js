@@ -329,7 +329,7 @@ const NOTES = {
   // MANAGED_RUN_STOPPED (tfc/utils/error_codes.py) is "This run was stopped. "
   // + the label, ". " and this text, word for word.
   agent_run_stopped:
-    "Send a new x-agentcc-budget-scope header if the run sends one, else a new x-agentcc-run-id header. An agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope. Or an Owner or Admin can resume this run in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets.",
+    "Send a new x-agentcc-budget-scope header if the run sends one, else a new x-agentcc-run-id header. An agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope. Or an Owner or Admin can resume this run in AI Gateway > Runs, in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets.",
   managed_output_ceiling_required:
     "Set a positive max_tokens value so this model has an output ceiling.",
   managed_unsupported_parameter:
