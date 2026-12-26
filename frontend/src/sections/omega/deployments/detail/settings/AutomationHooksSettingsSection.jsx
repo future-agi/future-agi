@@ -11,11 +11,10 @@ import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { isCustomerSafe } from "src/sections/omega/shared/customerSafe";
-
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { NOTIFICATION_EVENTS } from "../../api/deploymentSettingsApi";
 import { isUncertain, newIdempotencyKey } from "../../api/idempotency";
+import { canNameSecret, serverSays, takesSecret } from "../../lib/cronJobs";
 import { absoluteTime, isBusy, liveRevisionOf } from "../../lib/format";
 import {
   MAX_MEMBERS,
@@ -43,6 +42,7 @@ import {
   isFeatureUnavailable,
   sameSet,
 } from "./SettingsPrimitives";
+import CronSecretSelect from "./CronSecretSelect";
 import { useMake } from "./useMake";
 
 /** What a row is called, there and in the question before it goes. */
@@ -89,6 +89,7 @@ function CronJobsCard({ deployment, canManage }) {
   const [method, setMethod] = useState("POST");
   const [path, setPath] = useState("/cron/tick");
   const [timeoutMs, setTimeoutMs] = useState("30000");
+  const [secret, setSecret] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -143,6 +144,9 @@ function CronJobsCard({ deployment, canManage }) {
       path: path.trim(),
       timeoutMs: ms,
       enabled: true,
+      ...(secret && canNameSecret(deployment, jobs)
+        ? { accessTokenSecret: secret }
+        : {}),
     };
     const { answer, error: failed } = await makeJob({
       input,
@@ -153,7 +157,7 @@ function CronJobsCard({ deployment, canManage }) {
       like: (row) => hasFields(row, input, Object.keys(input)),
     });
     if (failed) {
-      setError(failed);
+      setError(serverSays(failed) || failed);
     } else {
       setNotice("Cron job created.");
       if (answer) await load();
@@ -172,6 +176,28 @@ function CronJobsCard({ deployment, canManage }) {
       await load();
     } catch (err) {
       setError(errorText(err, "Failed to update cron job."));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleSecret = async (job, name) => {
+    if (typeof api?.updateCronJob !== "function") return;
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.updateCronJob(deployment.id, job.id, {
+        accessTokenSecret: name || null,
+      });
+      setNotice(
+        name
+          ? `The cron job takes the access token from ${name}.`
+          : "The cron job names no secret now.",
+      );
+      await load();
+    } catch (err) {
+      setError(serverSays(err?.message) || errorText(err, "Failed to update cron job."));
     } finally {
       setPending(false);
     }
@@ -354,6 +380,28 @@ function CronJobsCard({ deployment, canManage }) {
                       ) : null}
                     </Box>
                   </Box>
+                  {serverSays(job.note) ? (
+                    <Typography
+                      typography="s2"
+                      color="text.secondary"
+                      data-testid={`cron-note-${job.id}`}
+                    >
+                      {serverSays(job.note)}
+                    </Typography>
+                  ) : null}
+                  {canManage && takesSecret(job) ? (
+                    <CronSecretSelect
+                      value={job.accessTokenSecret || ""}
+                      onChange={(name) => handleSecret(job, name)}
+                      disabled={pending}
+                      testId={`cron-secret-${job.id}`}
+                    />
+                  ) : null}
+                  {!canManage && job.accessTokenSecret ? (
+                    <Typography typography="s2" color="text.secondary">
+                      Access token from the secret {job.accessTokenSecret}
+                    </Typography>
+                  ) : null}
                   {Array.isArray(runsByJob[job.id]) ? (
                     <Box sx={{ pl: 1, borderLeft: "2px solid", borderColor: "divider" }}>
                       {runsByJob[job.id].length === 0 ? (
@@ -369,9 +417,9 @@ function CronJobsCard({ deployment, canManage }) {
                             sx={{ fontFamily: MONO_FONT }}
                           >
                             {runWords(r)}
-                            {isCustomerSafe(r.reason) && (
+                            {serverSays(r.reason) && (
                               <Box component="span" sx={{ display: "block", fontFamily: "inherit" }}>
-                                {r.reason}
+                                {serverSays(r.reason)}
                               </Box>
                             )}
                           </Typography>
@@ -393,7 +441,7 @@ function CronJobsCard({ deployment, canManage }) {
                 display: "flex",
                 gap: 1,
                 flexWrap: "wrap",
-                alignItems: "center",
+                alignItems: "flex-start",
               }}
             >
               <TextField
@@ -440,6 +488,14 @@ function CronJobsCard({ deployment, canManage }) {
                 inputProps={{ min: 1000, max: 300000 }}
                 sx={{ width: 130 }}
               />
+              {canNameSecret(deployment, jobs) ? (
+                <CronSecretSelect
+                  value={secret}
+                  onChange={setSecret}
+                  disabled={pending}
+                  testId="cron-secret-select"
+                />
+              ) : null}
               <Button
                 size="small"
                 variant="contained"
