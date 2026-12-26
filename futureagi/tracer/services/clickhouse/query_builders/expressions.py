@@ -8,6 +8,16 @@ def nullable_score_project_expr(stamp: str) -> str:
     return f"nullIf({stamp}, toUUID('{NIL_UUID}'))"
 
 
+def prompt_version_label_expr(prompt_version_id: str) -> str:
+    """'<prompt name> <template version>' for a known version id; '' otherwise."""
+    key = f"ifNull({prompt_version_id}, toUUID('{NIL_UUID}'))"
+    return (
+        f"if(dictHas('prompt_dict', {key}), concat("
+        f"dictGet('prompt_dict', 'prompt_name', {key}), ' ', "
+        f"dictGet('prompt_dict', 'template_version', {key})), '')"
+    )
+
+
 def annotation_numeric_value_expr(
     alias: str | None = None, nullable: bool = False
 ) -> str:

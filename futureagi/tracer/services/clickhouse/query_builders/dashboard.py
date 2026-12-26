@@ -50,6 +50,7 @@ from tracer.services.clickhouse.query_builders.base import (
 from tracer.services.clickhouse.query_builders.expressions import (
     annotation_numeric_value_expr,
     nullable_score_project_expr,
+    prompt_version_label_expr,
 )
 from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
@@ -2584,41 +2585,18 @@ class DashboardQueryBuilder:
 
             elif bd_name in SYSTEM_METRICS:
                 need_spans_join = True
-                span_expr = self._system_metric_expression(bd_name, alias="s")
-                bd_expr = f"if(ifNull(s.trace_id, '') = '', '(not set)', toString({span_expr}))"
-
-            elif bd_name in (
-                "model",
-                "status",
-                "service_name",
-                "span_kind",
-                "provider",
-                "session",
-                "user",
-                "tag",
-                "prompt_name",
-                "prompt_version",
-                "prompt_label",
-            ):
-                need_spans_join = True
-                # Map common names to spans columns
-                _span_col_map = {
-                    "model": "model",
-                    "status": "status",
-                    "service_name": "service_name",
-                    "span_kind": "observation_type",
-                    "provider": "provider",
-                    "session": "trace_session_id",
-                    "user": "end_user_id",
-                    "tag": "tags",
-                    "prompt_name": "prompt_name",
-                    "prompt_version": "prompt_version",
-                    "prompt_label": "prompt_label",
-                }
-                scol = _span_col_map.get(bd_name, bd_name)
-                bd_expr = (
-                    f"if(ifNull(s.trace_id, '') = '', '(not set)', toString(s.{scol}))"
+                # The tag map entry is an arrayJoin, which would fan out eval rows.
+                label_expr = (
+                    None
+                    if bd_name == "tag"
+                    else self._breakdown_column_expression(bd_name)
                 )
+                span_expr = (
+                    self._qualify_span_expression(label_expr, "s")
+                    if label_expr is not None
+                    else self._system_metric_expression(bd_name, alias="s")
+                )
+                bd_expr = f"if(ifNull(s.trace_id, '') = '', '(not set)', toString({span_expr}))"
 
             elif bd_type == "eval_metric":
                 ev_tid = bd.get("config_id") or bd.get("label_id") or bd_name
@@ -4145,7 +4123,7 @@ class DashboardQueryBuilder:
         ),
         "user_id_type": "dictGetOrDefault('end_users_dict', 'user_id_type', end_user_id, '')",
         "prompt_name": "dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
-        "prompt_version": "concat(dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''), ' v', dictGetOrDefault('prompt_dict', 'template_version', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''))",
+        "prompt_version": prompt_version_label_expr("prompt_version_id"),
         "prompt_label": "dictGetOrDefault('prompt_label_dict', 'name', ifNull(prompt_label_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
         "tag": "arrayJoin(JSONExtract(tags, 'Array(String)'))",
     }
@@ -4170,7 +4148,7 @@ class DashboardQueryBuilder:
         "user": "dictGetOrDefault('end_users_dict', 'user_id', end_user_id, toString(end_user_id))",
         "user_id_type": "dictGetOrDefault('end_users_dict', 'user_id_type', end_user_id, '')",
         "prompt_name": "dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
-        "prompt_version": "concat(dictGetOrDefault('prompt_dict', 'prompt_name', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''), ' v', dictGetOrDefault('prompt_dict', 'template_version', ifNull(prompt_version_id, toUUID('00000000-0000-0000-0000-000000000000')), ''))",
+        "prompt_version": prompt_version_label_expr("prompt_version_id"),
         "prompt_label": "dictGetOrDefault('prompt_label_dict', 'name', ifNull(prompt_label_id, toUUID('00000000-0000-0000-0000-000000000000')), '')",
         "tag": "arrayJoin(JSONExtract(tags, 'Array(String)'))",
     }
