@@ -63,6 +63,9 @@ import {
   type EpochModelMode,
   type EpochSurfaceId,
 } from "./agentConstraints";
+import { guardrailRowsFor } from "./guardrailRows";
+import GuardrailsTable from "./GuardrailsTable";
+import HintIcon from "./HintIcon";
 import ProtectedFilesPicker from "./ProtectedFilesPicker";
 import { MONO } from "./format";
 import useAgentRoute from "./useAgentRoute";
@@ -102,27 +105,6 @@ const segmentedToggleSx = {
     },
   },
 };
-
-function HintIcon({ text }: { text?: string }) {
-  if (!text) return null;
-  return (
-    <CustomTooltip title={text} show type="dark" arrow size="small">
-      <Box
-        component="span"
-        aria-label={text}
-        sx={{
-          display: "inline-flex",
-          alignItems: "center",
-          color: "text.tertiary",
-          cursor: "default",
-          flexShrink: 0,
-        }}
-      >
-        <Iconify icon="solar:info-circle-linear" width={13} />
-      </Box>
-    </CustomTooltip>
-  );
-}
 
 function Section({
   title,
@@ -258,104 +240,78 @@ function OutLine({
   );
 }
 
-function MustPassSection({
+function MustPassEnvironments({
   summary,
 }: {
   summary: AgentMustPassSummary | null | undefined;
 }) {
   const [showAll, setShowAll] = useState(false);
-  const total = summary?.total ?? 0;
   const environments = summary?.environments ?? [];
-  const envsWithMustPass = environments.filter((env) => env.count > 0);
+  if (environments.length === 0) return null;
   const visible = showAll
     ? environments
     : environments.slice(0, MUST_PASS_COLLAPSED);
 
   return (
-    <>
-      <SettingRow
-        title="Must-pass scenarios"
-        body={
-          total > 0
-            ? `${total} across ${plural(envsWithMustPass.length || environments.length, "environment")} — any that breaks disqualifies`
-            : "None marked yet"
-        }
-        hint="Mark them on each environment's Scenarios tab."
-      >
-        <Typography
-          data-testid="constraints-must-pass-total"
-          sx={{
-            typography: "s2",
-            fontWeight: 600,
-            fontVariantNumeric: "tabular-nums",
-          }}
+    <Box>
+      {visible.map((env) => (
+        <Stack
+          key={env.id}
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ py: 0.375, minWidth: 0 }}
         >
-          {total}
-        </Typography>
-      </SettingRow>
-
-      {environments.length > 0 && (
-        <Box sx={{ px: 2, pb: 1.25 }}>
-          {visible.map((env) => (
-            <Stack
-              key={env.id}
-              direction="row"
-              alignItems="center"
-              spacing={1}
-              sx={{ py: 0.375, minWidth: 0 }}
-            >
-              <Iconify
-                icon="solar:shield-check-linear"
-                width={13}
-                sx={{ color: "text.tertiary", flexShrink: 0 }}
-              />
-              <Link
-                component={RouterLink}
-                href={paths.dashboard.simulate.environments.workspaceTab(
-                  env.id,
-                  "scenarios",
-                )}
-                underline="hover"
-                sx={{
-                  typography: "s3",
-                  color: "text.primary",
-                  flex: 1,
-                  minWidth: 0,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {env.name}
-              </Link>
-              <Typography
-                sx={{
-                  typography: "s3",
-                  color: "text.secondary",
-                  flexShrink: 0,
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {env.count > 0
-                  ? `${plural(env.count, "must-pass scenario")}`
-                  : "None marked"}
-              </Typography>
-            </Stack>
-          ))}
-          {environments.length > MUST_PASS_COLLAPSED && (
-            <Link
-              component="button"
-              type="button"
-              underline="hover"
-              onClick={() => setShowAll((prev) => !prev)}
-              sx={{ typography: "s3", fontWeight: 500, mt: 0.5 }}
-            >
-              {showAll ? "Show fewer" : `Show all ${environments.length}`}
-            </Link>
-          )}
-        </Box>
+          <Iconify
+            icon="solar:shield-check-linear"
+            width={13}
+            sx={{ color: "text.tertiary", flexShrink: 0 }}
+          />
+          <Link
+            component={RouterLink}
+            href={paths.dashboard.simulate.environments.workspaceTab(
+              env.id,
+              "scenarios",
+            )}
+            underline="hover"
+            sx={{
+              typography: "s3",
+              color: "text.primary",
+              flex: 1,
+              minWidth: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {env.name}
+          </Link>
+          <Typography
+            sx={{
+              typography: "s3",
+              color: "text.secondary",
+              flexShrink: 0,
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {env.count > 0
+              ? `${plural(env.count, "must-pass scenario")}`
+              : "None marked"}
+          </Typography>
+        </Stack>
+      ))}
+      {environments.length > MUST_PASS_COLLAPSED && (
+        <Link
+          component="button"
+          type="button"
+          underline="hover"
+          onClick={() => setShowAll((prev) => !prev)}
+          sx={{ typography: "s3", fontWeight: 500, mt: 0.5 }}
+        >
+          {showAll ? "Show fewer" : `Show all ${environments.length}`}
+        </Link>
       )}
-    </>
+    </Box>
   );
 }
 
@@ -517,6 +473,18 @@ export default function AgentConstraintsTab() {
       .sort((a, b) => a.localeCompare(b));
   }, [codeTreeQuery.data]);
 
+  const guardrailModelMode = normalizeConstraints(agent?.epochConstraints).model
+    .mode;
+  const guardrailRows = useMemo(
+    () =>
+      guardrailRowsFor({
+        modelMode: guardrailModelMode,
+        currentModel: agent?.model,
+        mustPass: agent?.mustPassSummary,
+      }),
+    [guardrailModelMode, agent?.model, agent?.mustPassSummary],
+  );
+
   if (query.isLoading && !agent) {
     return (
       <Box data-testid="tab-constraints-loading" sx={{ py: 2 }}>
@@ -545,6 +513,7 @@ export default function AgentConstraintsTab() {
   const unavailableRows = unavailableSurfaceReasons(agent);
   const onCount = isCodeAgent ? constraints.surfaces.length : 0;
   const custom = isCustomConstraints(constraints);
+  const mustPassTotal = agent.mustPassSummary?.total ?? 0;
   const currentModelKey = agent.model ? modelKey(agent.model) : null;
   const approvedKeySet = new Set(constraints.model.approved.map(modelKey));
   const suggestionsPending =
@@ -902,171 +871,187 @@ export default function AgentConstraintsTab() {
         title="Guardrails"
         subtitle="A proposed change that breaks one is rejected."
       >
-        <FlatCard>
-          <SettingRow
-            first
-            title="Model"
-            body={
-              constraints.model.mode === "approved"
-                ? "May switch to an approved model"
-                : `Stays ${agent.model || "as it is"}`
-            }
-            hint={
-              constraints.model.mode === "approved"
-                ? "Held to the same cost and reply time limits as any change. Never to a model off this list."
-                : "An epoch never switches the model."
-            }
-          >
-            <ToggleButtonGroup
-              size="small"
-              exclusive
-              disabled={controlsDisabled}
-              value={constraints.model.mode}
-              onChange={handleModelMode}
-              sx={segmentedToggleSx}
-            >
-              <ToggleButton value="locked">Locked</ToggleButton>
-              <ToggleButton value="approved">Approved list</ToggleButton>
-            </ToggleButtonGroup>
-          </SettingRow>
-
-          {constraints.model.mode === "approved" && (
-            <Box sx={{ px: 2, pb: 1.25 }}>
-              <Stack
-                direction="row"
-                flexWrap="wrap"
-                alignItems="center"
-                gap={0.75}
-                data-testid="constraints-approved-models"
+        <GuardrailsTable
+          rows={guardrailRows}
+          renderState={(row) =>
+            row.id === "model" ? (
+              <ToggleButtonGroup
+                aria-label="Model rule"
+                size="small"
+                exclusive
+                disabled={controlsDisabled}
+                value={constraints.model.mode}
+                onChange={handleModelMode}
+                sx={segmentedToggleSx}
               >
-                {modelOptions.map((modelName) => {
-                  const key = modelKey(modelName);
-                  const isCurrent = key === currentModelKey;
-                  const isSuggested = suggestedKeySet.has(key);
-                  const isRemovable = !isCurrent && !isSuggested;
-                  const isUnknown =
-                    isRemovable &&
-                    Boolean(
-                      unknownModelWarningFor(
-                        modelName,
-                        detectedProviders,
-                        catalogByProvider,
-                      ),
-                    );
-                  const selected = isCurrent || approvedKeySet.has(key);
-                  return (
-                    <CustomTooltip
-                      key={modelName}
-                      show={isCurrent}
-                      type="dark"
-                      title="Current model — always allowed"
-                      size="small"
-                      arrow
+                <ToggleButton value="locked">Locked</ToggleButton>
+                <ToggleButton value="approved">Approved list</ToggleButton>
+              </ToggleButtonGroup>
+            ) : (
+              <Typography
+                sx={{ typography: "s1", fontVariantNumeric: "tabular-nums" }}
+              >
+                {mustPassTotal > 0 ? (
+                  <>
+                    <Box
+                      component="span"
+                      data-testid="constraints-must-pass-total"
                     >
-                      <Box component="span">
-                        <Chip
-                          size="small"
-                          data-testid={`approved-model-chip-${modelName}`}
-                          label={modelName}
-                          clickable={!controlsDisabled && !isCurrent}
-                          disabled={controlsDisabled}
-                          onClick={
-                            controlsDisabled || isCurrent
-                              ? undefined
-                              : () => toggleApprovedModel(modelName)
-                          }
-                          onDelete={
-                            controlsDisabled || !isRemovable
-                              ? undefined
-                              : () => removeCustomModel(modelName)
-                          }
-                          icon={
-                            selected ? (
-                              <Iconify
-                                icon={
-                                  isCurrent
-                                    ? "solar:lock-keyhole-minimalistic-linear"
-                                    : "solar:check-linear"
-                                }
-                                width={13}
-                              />
-                            ) : undefined
-                          }
-                          sx={{
-                            fontFamily: MONO,
-                            color: "text.primary",
-                            "& .MuiChip-icon": { color: "text.primary" },
-                            bgcolor: "transparent",
-                            border: "1px solid",
-                            borderColor: isUnknown
-                              ? "warning.main"
-                              : selected
-                                ? "text.primary"
-                                : "divider",
-                          }}
-                        />
-                      </Box>
-                    </CustomTooltip>
-                  );
-                })}
-
-                {!controlsDisabled && (
-                  <InputBase
-                    value={customModel}
-                    onChange={(e) => setCustomModel(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        addCustomModel();
-                      }
-                    }}
-                    onBlur={addCustomModel}
-                    placeholder="Add model, press Enter"
-                    inputProps={{ "aria-label": "Add an approved model" }}
-                    sx={{
-                      minWidth: 160,
-                      px: 1,
-                      height: 24,
-                      border: "1px solid",
-                      borderColor: draftModelWarning
-                        ? "warning.main"
-                        : "divider",
-                      borderRadius: "4px",
-                      "& .MuiInputBase-input": { typography: "s3", p: 0 },
-                    }}
-                  />
+                      {mustPassTotal}
+                    </Box>
+                    {" marked"}
+                  </>
+                ) : (
+                  "None marked"
                 )}
-              </Stack>
-
-              {modelWarnings.length > 0 && (
+              </Typography>
+            )
+          }
+          renderDetail={(row) => {
+            if (row.id === "must-pass") {
+              if (!agent.mustPassSummary?.environments?.length) return null;
+              return <MustPassEnvironments summary={agent.mustPassSummary} />;
+            }
+            if (constraints.model.mode !== "approved") return null;
+            return (
+              <Box>
                 <Stack
-                  spacing={0.5}
-                  data-testid="constraints-unknown-model-warning"
-                  sx={{ mt: 1 }}
+                  direction="row"
+                  flexWrap="wrap"
+                  alignItems="center"
+                  gap={0.75}
+                  data-testid="constraints-approved-models"
                 >
-                  {modelWarnings.map((warning) => (
-                    <Stack
-                      key={warning}
-                      direction="row"
-                      alignItems="center"
-                      spacing={0.5}
-                      sx={{ color: "warning.main" }}
-                    >
-                      <Iconify icon="solar:danger-triangle-linear" width={13} />
-                      <Typography
-                        sx={{ typography: "s3", color: "warning.main" }}
+                  {modelOptions.map((modelName) => {
+                    const key = modelKey(modelName);
+                    const isCurrent = key === currentModelKey;
+                    const isSuggested = suggestedKeySet.has(key);
+                    const isRemovable = !isCurrent && !isSuggested;
+                    const isUnknown =
+                      isRemovable &&
+                      Boolean(
+                        unknownModelWarningFor(
+                          modelName,
+                          detectedProviders,
+                          catalogByProvider,
+                        ),
+                      );
+                    const selected = isCurrent || approvedKeySet.has(key);
+                    return (
+                      <CustomTooltip
+                        key={modelName}
+                        show={isCurrent}
+                        type="dark"
+                        title="Current model — always allowed"
+                        size="small"
+                        arrow
                       >
-                        {warning}
-                      </Typography>
-                    </Stack>
-                  ))}
-                </Stack>
-              )}
-            </Box>
-          )}
+                        <Box component="span">
+                          <Chip
+                            size="small"
+                            data-testid={`approved-model-chip-${modelName}`}
+                            label={modelName}
+                            clickable={!controlsDisabled && !isCurrent}
+                            disabled={controlsDisabled}
+                            onClick={
+                              controlsDisabled || isCurrent
+                                ? undefined
+                                : () => toggleApprovedModel(modelName)
+                            }
+                            onDelete={
+                              controlsDisabled || !isRemovable
+                                ? undefined
+                                : () => removeCustomModel(modelName)
+                            }
+                            icon={
+                              selected ? (
+                                <Iconify
+                                  icon={
+                                    isCurrent
+                                      ? "solar:lock-keyhole-minimalistic-linear"
+                                      : "solar:check-linear"
+                                  }
+                                  width={13}
+                                />
+                              ) : undefined
+                            }
+                            sx={{
+                              fontFamily: MONO,
+                              color: "text.primary",
+                              "& .MuiChip-icon": { color: "text.primary" },
+                              bgcolor: "transparent",
+                              border: "1px solid",
+                              borderColor: isUnknown
+                                ? "warning.main"
+                                : selected
+                                  ? "text.primary"
+                                  : "divider",
+                            }}
+                          />
+                        </Box>
+                      </CustomTooltip>
+                    );
+                  })}
 
-          <MustPassSection summary={agent.mustPassSummary} />
-        </FlatCard>
+                  {!controlsDisabled && (
+                    <InputBase
+                      value={customModel}
+                      onChange={(e) => setCustomModel(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addCustomModel();
+                        }
+                      }}
+                      onBlur={addCustomModel}
+                      placeholder="Add model, press Enter"
+                      inputProps={{ "aria-label": "Add an approved model" }}
+                      sx={{
+                        minWidth: 160,
+                        px: 1,
+                        height: 24,
+                        border: "1px solid",
+                        borderColor: draftModelWarning
+                          ? "warning.main"
+                          : "divider",
+                        borderRadius: "4px",
+                        "& .MuiInputBase-input": { typography: "s3", p: 0 },
+                      }}
+                    />
+                  )}
+                </Stack>
+
+                {modelWarnings.length > 0 && (
+                  <Stack
+                    spacing={0.5}
+                    data-testid="constraints-unknown-model-warning"
+                    sx={{ mt: 1 }}
+                  >
+                    {modelWarnings.map((warning) => (
+                      <Stack
+                        key={warning}
+                        direction="row"
+                        alignItems="center"
+                        spacing={0.5}
+                        sx={{ color: "warning.main" }}
+                      >
+                        <Iconify
+                          icon="solar:danger-triangle-linear"
+                          width={13}
+                        />
+                        <Typography
+                          sx={{ typography: "s3", color: "warning.main" }}
+                        >
+                          {warning}
+                        </Typography>
+                      </Stack>
+                    ))}
+                  </Stack>
+                )}
+              </Box>
+            );
+          }}
+        />
       </Section>
 
       <Section
