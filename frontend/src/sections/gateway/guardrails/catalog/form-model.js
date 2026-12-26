@@ -161,6 +161,19 @@ export function formValuesFor(meta, check, actionOf, defaultThreshold = 0.8) {
 }
 
 /**
+ * What a new check that is turned on without its form starts with: the settings
+ * that are on in a new rule. Undefined when it has none.
+ */
+export function startingConfig(meta) {
+  const on = (meta?.fields || []).filter(
+    ({ type, defaultValue }) => type === "switch" && defaultValue === true,
+  );
+  return on.length
+    ? Object.fromEntries(on.map(({ key }) => [key, true]))
+    : undefined;
+}
+
+/**
  * The rule's `config` after the form: the stored config with the form's
  * fields merged in. Keys the form does not know stay; a field the user
  * cleared is removed; a blank credential keeps the stored one. A field the

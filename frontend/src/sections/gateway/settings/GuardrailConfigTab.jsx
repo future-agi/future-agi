@@ -53,7 +53,10 @@ import {
   listEntryAsCheck,
   ruleAsCheck,
 } from "../guardrails/catalog/rule-model";
-import { storedThreshold } from "../guardrails/catalog/form-model";
+import {
+  startingConfig,
+  storedThreshold,
+} from "../guardrails/catalog/form-model";
 import { fieldRowSx } from "../components/frame/fieldRow";
 
 // The settings a built-in check cannot run without, as the Guardrails page
@@ -433,9 +436,11 @@ const GuardrailConfigTab = ({
       handleEdit(checkName, meta);
       return;
     }
+    const starting = startingConfig(meta);
     const existing = checks[checkName] || {
       action: "block",
       confidence_threshold: 0.8,
+      ...(starting ? { config: starting } : {}),
     };
     const { provider: _legacyProvider, ...cleanExisting } = existing;
     onChange({
