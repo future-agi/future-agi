@@ -166,9 +166,9 @@ type RequestContext struct {
 	// Sent is what the latest attempt sent (added_parts.go), nil for an attempt
 	// that sent the request as it stands.
 	Sent *SentForms
-	// RefusedForms names each provider and model that refused, in this request, what
-	// the gateway adds: another try asks it as before at once.
-	RefusedForms []string
+	// FailedForms names each provider and model where, in this request, a call with what
+	// the gateway adds failed. Its other tries there go out as before.
+	FailedForms []string
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -623,7 +623,7 @@ func (rc *RequestContext) Release() {
 	clear(rc.removedSecretFingerprints)
 	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
-	rc.Sent, rc.RefusedForms = nil, nil
+	rc.Sent, rc.FailedForms = nil, nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil

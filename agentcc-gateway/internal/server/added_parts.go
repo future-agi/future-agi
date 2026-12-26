@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -28,7 +29,10 @@ import (
 type attemptForms struct {
 	first   models.SentForm
 	earlier *models.SentForm
-	schema  schemaSent
+	asked   schemaSent
+
+	started time.Time
+	within  time.Duration // the time that the attempt has, or unlimited
 }
 
 // partsAdder is an adapter that can carry more of a chat client's own request
@@ -48,8 +52,8 @@ func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provi
 	if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
 		earlier.LeftOut = []string{models.AnswerSchemaPart}
 	}
-	forms.schema = schemaSentOf(rc, provider, req)
-	if routing.LastTry(ctx) || refusedHere(rc, req) || !h.schemas.documentedBy(provider) || h.schemas.refused(forms.schema) || translated && !h.takesSchema(rc, provider, req) {
+	forms.asked, forms.started, forms.within = schemaSentOf(rc, provider, req), time.Now(), timeOf(ctx)
+	if failedHere(rc, req) || !h.schemas.documentedBy(provider) || h.schemas.refused(forms.asked, forms.within) || translated && !h.takesSchema(rc, provider, req) {
 		forms.first = earlier
 		return forms
 	}
@@ -57,48 +61,105 @@ func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provi
 	return forms
 }
 
-// refusesRequest reports whether err is the provider's own failure on this request:
-// an error answer, an error event in a stream before any output, or an answer that
-// broke off before it. What the gateway added can be the reason for each of them, and
-// providers say it with many a status. A wrong key, no money, a limit or an overload
-// has other reasons: retries and fallbacks are for those.
-func refusesRequest(err error) bool {
-	var refusal *models.APIError
-	if !errors.As(err, &refusal) {
+// FirstForm is rc's request as it goes out first to a model of a provider, for an estimate
+// of its cost: what is left out there at once is not paid.
+func (h *Handlers) FirstForm(ctx context.Context, rc *models.RequestContext, providerID, model string) *models.ChatCompletionRequest {
+	if rc.Request == nil || rc.Request.TranslatedFrom == "" || h.registry == nil {
+		return rc.Request
+	}
+	provider, _ := h.registry.GetProvider(providerID)
+	orgID, orgCfg := h.resolveOrgConfig(rc)
+	if provider = h.applyOrgProviderOverride(orgID, orgCfg, providerID, provider, true); provider == nil {
+		return rc.Request
+	}
+	asked := *rc.Request
+	asked.Model = model
+	return h.formsOf(ctx, rc, provider, &asked).first.Request
+}
+
+// statusOverloaded is Anthropic's.
+const statusOverloaded = 529
+
+// sendsEarlier reports whether the earlier form goes out at once after err, which ended
+// the first before any output: an error answer, an error event in a stream, or an answer
+// that broke off. What the gateway added can be the reason for each of them, and providers
+// say it with many a status.
+//
+//   - A wrong key, no money or no right has another reason.
+//   - After a limit or an overload a retry has to wait. When one follows, it goes out in
+//     the earlier form, and else this one does.
+//   - When the attempt's time ran out there is none left. That is remembered (tookTooLong),
+//     and so is a provider that gave up by itself, which leaves time for the earlier form.
+//
+// Whatever it was, the request's other tries at this provider go out as before.
+func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, forms attemptForms, err error) bool {
+	if err == nil {
 		return false
 	}
-	status := refusal.ProviderStatus
-	if status == 0 {
-		if _, sent := routing.StatusInCode(refusal); !refusal.ProviderRejected && !sent {
-			return false // the gateway's own
-		}
-		status = routing.UpstreamStatus(refusal)
+	if rc != nil {
+		rc.FailedForms = append(rc.FailedForms, askedOf(rc, forms.first.Request))
+	}
+	status, answered := statusOf(err)
+	if ranOutOfTime(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		h.tookTooLong(forms)
+	}
+	if ctx.Err() != nil || !answered {
+		return false
 	}
 	switch status {
-	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests,
-		http.StatusServiceUnavailable, http.StatusGatewayTimeout, statusOverloaded:
+	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden:
 		return false
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
+		return !routing.TryFollows(ctx, err)
 	}
 	return true
 }
 
-const statusOverloaded = 529 // Anthropic's
+// statusOf is the provider's own status in err; answered is false when the error is the
+// gateway's.
+func statusOf(err error) (status int, answered bool) {
+	var failed *models.APIError
+	if !errors.As(err, &failed) {
+		return 0, false
+	}
+	if failed.ProviderStatus != 0 {
+		return failed.ProviderStatus, true
+	}
+	_, sent := routing.StatusInCode(failed)
+	return routing.UpstreamStatus(failed), sent || failed.ProviderRejected
+}
 
-// sendsEarlier reports whether the earlier form goes out after err, which ended the
-// first before any output. When the attempt's time ran out there is none left for it:
-// the next request goes out as before at once, whatever its schema is. Some callers
-// write a new one for each request.
-func (h *Handlers) sendsEarlier(ctx context.Context, forms attemptForms, err error) bool {
-	if err == nil {
-		return false
+func ranOutOfTime(err error) bool {
+	status, _ := statusOf(err)
+	return err != nil && (routing.IsProviderTimeout(err) || status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout)
+}
+
+// unlimited is the time of an attempt that has no limit, and of what holds for each.
+const unlimited = time.Duration(math.MaxInt64 / 2)
+
+// timeOf is the time that an attempt in ctx has until its answer, or its stream, begins.
+func timeOf(ctx context.Context) time.Duration {
+	until, limited := ctx.Deadline()
+	if start, starts := models.StreamStartDeadline(ctx); starts && (!limited || start.Before(until)) {
+		until, limited = start, true
 	}
-	if ctx.Err() == nil && refusesRequest(err) {
-		return true
+	if !limited {
+		return unlimited
 	}
-	if routing.IsProviderTimeout(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		h.schemas.refuse(forms.schema.anySchema(), schemaKept)
+	return time.Until(until)
+}
+
+// tookTooLong remembers that a request with what forms adds was not answered in time.
+// Nobody knows how long the model would have needed without it, so for a while nothing
+// of the kind is sent there: no schema, whatever it is, for some callers write a new
+// one for each request. That holds for requests with as little time: a caller with a
+// limit of a second does not decide for the others.
+func (h *Handlers) tookTooLong(forms attemptForms) {
+	within := forms.within
+	if time.Since(forms.started) < within/10*9 { // the provider's own limit
+		within = unlimited
 	}
-	return false
+	h.schemas.refuse(forms.asked.anySchema(), schemaKept, within)
 }
 
 // sendChat makes an attempt's call, and once more in the earlier form when the
@@ -114,7 +175,7 @@ func (h *Handlers) sendChat(ctx context.Context, rc *models.RequestContext, prov
 	if err == nil && saysNothing(resp) {
 		err = models.ErrUpstreamProvider(http.StatusBadGateway, "the provider's answer is empty")
 	}
-	if !h.sendsEarlier(ctx, forms, err) {
+	if !h.sendsEarlier(ctx, rc, forms, err) {
 		return resp, err
 	}
 	sent.Set(*forms.earlier)
@@ -156,7 +217,7 @@ func (h *Handlers) startStream(begin, live context.Context, rc *models.RequestCo
 	firstCtx, end := context.WithCancel(live)
 	chunks, errs := open(firstCtx, forms.first.Request)
 	err := wait(begin, chunks, errs)
-	if !h.sendsEarlier(begin, forms, err) {
+	if !h.sendsEarlier(begin, rc, forms, err) {
 		context.AfterFunc(live, end) // the stream is handed on
 		return err
 	}
@@ -181,7 +242,7 @@ func sentFormsOf(rc *models.RequestContext) *models.SentForms {
 // organization's request, is asked for by itself.
 type schemaSent struct {
 	org      string
-	provider providers.Provider
+	provider string // its name and address: a call with a key of its own gets an adapter of its own
 	model    string
 	tools    bool
 	schema   [sha256.Size]byte
@@ -198,7 +259,12 @@ func schemaSentOf(rc *models.RequestContext, provider providers.Provider, req *m
 	if rc != nil {
 		org = rc.Metadata["org_id"]
 	}
-	return schemaSent{org, provider, req.Model, len(req.Tools) > 0, sha256.Sum256(models.AnswerSchema(req.ResponseFormat))}
+	at := provider.ID()
+	if p, ok := provider.(interface{ Address() string }); ok {
+		at += " " + p.Address()
+	}
+	return schemaSent{org: org, provider: at, model: req.Model, tools: len(req.Tools) > 0,
+		schema: sha256.Sum256(models.AnswerSchema(req.ResponseFormat))}
 }
 
 const (
@@ -217,7 +283,14 @@ type sentSchemas struct {
 	documented func(providers.Provider) bool // providers.DocumentsAnswerSchemas when nil; a test's stand-ins have no such host
 
 	mu   sync.Mutex
-	kept map[schemaSent]time.Time // until when
+	kept map[schemaSent]keptForm
+}
+
+// keptForm says until when something is not sent, and to whom: to requests that have no
+// more time than within.
+type keptForm struct {
+	until  time.Time
+	within time.Duration
 }
 
 // documentedBy reports whether the provider's own pages say that it takes the schema
@@ -230,20 +303,27 @@ func (s *sentSchemas) documentedBy(provider providers.Provider) bool {
 	return providers.DocumentsAnswerSchemas(provider)
 }
 
-func (s *sentSchemas) refuse(sent schemaSent, d time.Duration) {
+func (s *sentSchemas) refuse(sent schemaSent, d, within time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.kept == nil || len(s.kept) >= maxSchemasKept {
-		s.kept = make(map[schemaSent]time.Time)
+		s.kept = make(map[schemaSent]keptForm)
 	}
-	s.kept[sent] = time.Now().Add(d)
+	now := time.Now()
+	if before := s.kept[sent]; now.Before(before.until) {
+		within = max(within, before.within)
+	}
+	s.kept[sent] = keptForm{now.Add(d), within}
 }
 
-func (s *sentSchemas) refused(sent schemaSent) bool {
+// refused reports whether sent, or any schema, is known to be refused, or to need more
+// time than within. The same limit leaves an attempt now a little more time, now less.
+func (s *sentSchemas) refused(sent schemaSent, within time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	return now.Before(s.kept[sent]) || now.Before(s.kept[sent.anySchema()])
+	holds := func(kept keptForm) bool { return now.Before(kept.until) && within <= kept.within+kept.within/4 }
+	return holds(s.kept[sent]) || holds(s.kept[sent.anySchema()])
 }
 
 // noteEarlierForm is told why the first form was given up and how the earlier one
@@ -253,30 +333,33 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 	provider := ""
 	if rc != nil {
 		provider = rc.Provider
-		rc.RefusedForms = append(rc.RefusedForms, askedOf(rc, forms.first.Request))
 	}
 	slog.Info("a request went out once more as before, without what the gateway had added", "provider", provider,
 		"model", forms.earlier.Request.Model, "first_status", routing.AttemptStatus(first), "answered", second == nil)
-	if second != nil && !routing.IsProviderTimeout(second) || tooLong(first) {
+	if ranOutOfTime(second) { // the refusal came too late for the answer
+		h.tookTooLong(forms)
 		return
 	}
-	sent, keep := forms.schema, schemaKept
-	switch {
-	case second != nil: // the refusal came too late for the answer
-		sent = sent.anySchema()
-	case routing.AttemptStatus(first)/100 != 4:
-		keep = afterFailure
+	if second != nil || tooLong(first) {
+		return
 	}
-	h.schemas.refuse(sent, keep)
+	switch status, _ := statusOf(first); {
+	case status == http.StatusTooManyRequests, status == http.StatusServiceUnavailable, status == statusOverloaded:
+		// It says nothing about the schema.
+	case status/100 == 4:
+		h.schemas.refuse(forms.asked, schemaKept, unlimited)
+	default:
+		h.schemas.refuse(forms.asked, afterFailure, unlimited)
+	}
 }
 
 func askedOf(rc *models.RequestContext, req *models.ChatCompletionRequest) string {
 	return rc.Provider + "\x00" + req.Model
 }
 
-// refusedHere reports whether the provider refused a first form in this request already.
-func refusedHere(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
-	return rc != nil && slices.Contains(rc.RefusedForms, askedOf(rc, req))
+// failedHere reports whether a first form failed at the provider in this request already.
+func failedHere(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
+	return rc != nil && slices.Contains(rc.FailedForms, askedOf(rc, req))
 }
 
 // tooLong reports whether a refusal speaks of the length of the whole request.

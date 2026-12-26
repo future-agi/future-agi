@@ -1607,18 +1607,18 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
   out as before: that of a Messages client without the schema, and the answer names it.
 - **When a provider refuses the schema, the request goes out once more as before.** That
   happens in the same attempt and before any output reached the client, after any error
-  but a wrong key, no money, a limit, an overload or the end of the time (401, 402, 403,
-  408, 429, 503, 504, 529). Where you have retries for those, the last retry goes out as
-  before too. A Gemini client has no retries, and gets such an error as the provider
-  gave it. The client gets the answer or the error of that second call, and the answer
-  names `response_schema_unsupported` in `x-agentcc-translation-drops` when the schema is
-  missing in it. The two calls are one attempt in the log, with one hold and one charge.
+  but a wrong key, no money or no right (401, 402, 403). After a limit or an overload
+  (429, 503, 529) the next try goes out as before: the organization's own retry, or one
+  more call when no retry follows. The client gets the answer or the error of that second
+  call, and the answer names `response_schema_unsupported` in `x-agentcc-translation-drops`
+  when the schema is missing in it. The two calls are one attempt in the log, with one
+  hold and one charge.
 - For an hour (5 minutes after a 500) the same schema is then not tried again with that
   model for your organization.
 - **A request can fail that did not before:** when a provider needs more time to prepare
   a new schema than the request has, the answer is the usual 504, also for the others
-  that are under way then. After that all requests to this model go out as before for an
-  hour, whatever their schema is.
+  that are under way then. After that the requests to this model that have no more time go
+  out as before for an hour, whatever their schema is.
 - The schema of a Messages client, and `responseJsonSchema` of a Gemini client, are left
   out and named at once where the provider's pages say that they are not taken: for a
   model that the model database does not know to take one, for one where the organization
