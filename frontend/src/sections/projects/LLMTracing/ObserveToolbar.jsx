@@ -749,8 +749,8 @@ const ObserveToolbar = ({
             {onScoreAnalytics && (
               <ListItemButton onClick={actFromSheet(onScoreAnalytics)}>
                 <ListItemText
-                  primary="Score analytics"
-                  secondary="Inspect score distributions, trends, and annotator agreement."
+                  primary="Annotation scores"
+                  secondary="What people, end users and the API scored here."
                 />
               </ListItemButton>
             )}

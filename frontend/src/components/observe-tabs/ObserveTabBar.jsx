@@ -86,7 +86,7 @@ const FIXED_TABS = [
   { key: "query", label: "Query", icon: "solar:database-linear" },
   {
     key: "score-analytics",
-    label: "Score Analytics",
+    label: "Annotation scores",
     icon: "solar:chart-2-linear",
   },
   // Letter shortcut so the digit shortcuts of saved views don't shift.

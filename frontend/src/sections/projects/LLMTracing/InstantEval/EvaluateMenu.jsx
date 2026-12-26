@@ -92,8 +92,8 @@ export default function EvaluateMenu({
     onScoreAnalytics && {
       key: "score-analytics",
       icon: "solar:chart-2-linear",
-      title: "Score analytics",
-      detail: "Inspect score distributions, trends, and annotator agreement.",
+      title: "Annotation scores",
+      detail: "What people, end users and the API scored here.",
       onClick: onScoreAnalytics,
     },
     sortIntoTopics && {

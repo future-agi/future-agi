@@ -41,7 +41,7 @@ class ScoreAnalyticsQuerySerializer(serializers.Serializer):
         if end - start > timedelta(days=SCORE_ANALYTICS_MAX_DAYS):
             raise serializers.ValidationError(
                 {
-                    "start_date": "Score analytics covers at most "
+                    "start_date": "Annotation scores cover at most "
                     f"{SCORE_ANALYTICS_MAX_DAYS} days; narrow the date range."
                 }
             )

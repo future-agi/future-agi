@@ -28,7 +28,7 @@ const errorText = (error) =>
   (typeof error?.result === "string" ? error.result : null) ??
   error?.detail ??
   error?.message ??
-  "Score analytics could not be loaded.";
+  "Annotation scores could not be loaded.";
 
 function ScoreAnalyticsReport({ observeId }) {
   const [scoreId, setScoreId] = useUrlState("score", "");
@@ -95,11 +95,11 @@ function ScoreAnalyticsReport({ observeId }) {
 
   let body;
   if (isLoading && !data) {
-    body = <ContentSkeleton variant="panel" label="Loading score analytics" />;
+    body = <ContentSkeleton variant="panel" label="Loading annotation scores" />;
   } else if (isError) {
     body = (
       <ErrorState
-        title="Score analytics could not be loaded"
+        title="Annotation scores could not be loaded"
         detail={errorText(error)}
         onRetry={refetch}
         retrying={isFetching}
@@ -131,7 +131,7 @@ function ScoreAnalyticsReport({ observeId }) {
       </Stack>
     );
   } else {
-    body = <ContentSkeleton variant="panel" label="Loading score analytics" />;
+    body = <ContentSkeleton variant="panel" label="Loading annotation scores" />;
   }
 
   return (
