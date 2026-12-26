@@ -248,6 +248,37 @@ def _disagreement(values: Sequence[Any], numeric: bool) -> float:
     return n * n - sum(count * count for count in Counter(values).values())
 
 
+def _distance_variance(pool: Sequence[Any], numeric: bool) -> float:
+    """How much the distance of two answers drawn from ``pool`` varies: the
+    squared distance of numbers, 0 or 1 for categories."""
+    total = len(pool)
+    pairs = total * (total - 1)
+    mean = _disagreement(pool, numeric) / pairs
+    if not numeric:
+        return max(0.0, mean * (1 - mean))
+    center = math.fsum(pool) / total
+    second = math.fsum((value - center) ** 2 for value in pool)
+    fourth = math.fsum((value - center) ** 4 for value in pool)
+    # The sum of (a - b)^4 over ordered pairs, from the moments about the mean.
+    return max(0.0, (2 * total * fourth + 6 * second * second) / pairs - mean * mean)
+
+
+def _beyond_chance(
+    pool: Sequence[Any], by_chance: float, alpha: float, numeric: bool
+) -> bool:
+    """Whether people agree more than the same answers dealt out at random
+    would have them, by more than chance explains.
+
+    Of k answers about one thing the mean distance of the pairs varies at most
+    2/k as much as that of one pair, so what is observed over all ``pool``
+    answers varies at most by 2 / len(pool) of it."""
+    variance = _distance_variance(pool, numeric)
+    if not math.isfinite(variance):
+        return False
+    error = math.sqrt(2 * variance / len(pool))
+    return alpha > 0 and by_chance * alpha >= CLEAR_Z * error
+
+
 def reviewer_agreement(
     groups: Sequence[Sequence[Hashable | float]], *, numeric: bool
 ) -> dict[str, Any]:
@@ -258,8 +289,10 @@ def reviewer_agreement(
     answer (``agreed``), the number that would be the same if the same answers
     were dealt out at random (``expected``), Krippendorff's alpha (nominal for
     categories, interval for numbers; None when only one answer was ever given),
-    and for numbers how far two answers are apart within a thing
-    (``typical_gap``) and drawn at random (``random_gap``).
+    whether that is more agreement than chance explains (``beyond_chance``: a
+    few shared things can agree by luck), and for numbers how far two answers
+    are apart within a thing (``typical_gap``) and drawn at random
+    (``random_gap``).
     """
     pool = [answer for group in groups for answer in group]
     counts = list(Counter(pool).values())
@@ -268,6 +301,7 @@ def reviewer_agreement(
         "agreed": sum(len(set(group)) == 1 for group in groups),
         "expected": None,
         "alpha": None,
+        "beyond_chance": False,
         "typical_gap": None,
         "random_gap": None,
     }
@@ -289,6 +323,10 @@ def reviewer_agreement(
         by_chance = _disagreement(pool, numeric) / (total * (total - 1))
         if by_chance > 0:
             result["alpha"] = finite(1 - observed / by_chance)
+        if result["alpha"] is not None:
+            result["beyond_chance"] = _beyond_chance(
+                pool, by_chance, result["alpha"], numeric
+            )
     except OverflowError:
         result["alpha"] = None
     if numeric:

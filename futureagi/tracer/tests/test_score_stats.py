@@ -1,5 +1,7 @@
 """The arithmetic of the Annotation scores page (``score_stats``), no database."""
 
+import random
+
 import pytest
 
 from tracer.services.score_stats import (
@@ -156,6 +158,41 @@ class TestReviewers:
         assert result["agreed"] == 50
         assert result["expected"] == pytest.approx(50, abs=0.5)
         assert result["alpha"] == pytest.approx(0, abs=0.01)
+
+    def test_a_few_shared_traces_can_agree_by_luck(self):
+        def beyond(same, differ, answer="up", other="down", numeric=False):
+            groups = (
+                [[answer, answer], [other, other]] * (same // 2)
+                + [[answer, answer]] * (same % 2)
+                + [[answer, other]] * differ
+            )
+            return reviewer_agreement(groups, numeric=numeric)["beyond_chance"]
+
+        # Five or more of seven come up three times in ten.
+        assert beyond(5, 2) is False
+        assert beyond(5, 0) is False
+        assert beyond(55, 23) is True
+        assert beyond(39, 39) is False
+        assert beyond(5, 2, 5.0, 1.0, numeric=True) is False
+        assert beyond(55, 23, 5.0, 1.0, numeric=True) is True
+        # Answers that never vary say nothing about the people.
+        assert (
+            reviewer_agreement([["up", "up"]] * 50, numeric=False)["beyond_chance"]
+            is False
+        )
+
+    @pytest.mark.parametrize("numeric", [False, True])
+    def test_answers_dealt_at_random_are_seldom_called_agreement(self, numeric):
+        """The bar allows five in a thousand on this side; it is counted here."""
+        dice = random.Random(7)
+        called = 0
+        for _ in range(2000):
+            groups = [
+                [float(dice.randint(1, 5)) for _ in range(dice.choice((2, 2, 3)))]
+                for _ in range(40)
+            ]
+            called += reviewer_agreement(groups, numeric=numeric)["beyond_chance"]
+        assert called <= 2000 * 0.012
 
     def test_everyone_gave_the_one_answer(self):
         result = reviewer_agreement([["up", "up"]] * 12, numeric=False)

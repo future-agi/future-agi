@@ -308,6 +308,9 @@ class ScoreReviewersSerializer(serializers.Serializer):
         help_text="How many would be the same if the answers were dealt at random.",
     )
     alpha = serializers.FloatField(allow_null=True, help_text="Krippendorff's alpha.")
+    beyond_chance = serializers.BooleanField(
+        help_text="Whether they agree more than chance would explain."
+    )
     typical_gap = serializers.FloatField(allow_null=True)
     random_gap = serializers.FloatField(allow_null=True)
     differ = serializers.IntegerField()

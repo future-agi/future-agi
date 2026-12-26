@@ -445,6 +445,7 @@ describe("whether they agree", () => {
     agreed: 82,
     expected: 50.2,
     alpha: 0.64,
+    beyond_chance: true,
     typical_gap: null,
     random_gap: null,
     differ: 18,
@@ -470,10 +471,30 @@ describe("whether they agree", () => {
     [0.9, "One reviewer's answer says what the others would."],
     [0.45, "Better than chance, not enough to rely on one reviewer."],
     [0.2, "Little better than chance: settle what the answers mean first."],
-    [0, "No better than chance: settle what the answers mean first."],
-    [-0.4, "No better than chance: settle what the answers mean first."],
   ])("says what an alpha of %s means", (alpha, means) => {
     expect(agreementText(reviewers({ alpha }), thumbs).means).toBe(means);
+  });
+
+  it("does not take luck for agreement", () => {
+    const luck = { alpha: 0.4, beyond_chance: false };
+    const few = { n: 7, items: items(7), agreed: 5, expected: 3.9 };
+    expect(agreementText(reviewers({ ...luck, ...few }), thumbs)).toMatchObject(
+      {
+        fact: "They agree on 5 of 7 traces; by chance it would be about 4.",
+        means:
+          "Too few shared traces to tell whether that is more than chance.",
+      },
+    );
+    expect(
+      agreementText(reviewers({ ...luck, ...few, agreed: 7 }), thumbs),
+    ).toMatchObject({
+      fact: "They agree on all 7 traces.",
+      means: "Too few shared traces to tell whether that is more than chance.",
+    });
+    // Of a hundred, no clear agreement is what there is to know.
+    expect(agreementText(reviewers(luck), thumbs).means).toBe(
+      "Not clearly more than chance: settle what the answers mean first.",
+    );
   });
 
   it("measures numbers by how far they are apart", () => {

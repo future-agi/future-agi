@@ -32,6 +32,7 @@ const noReviewers = {
   agreed: 0,
   expected: null,
   alpha: null,
+  beyond_chance: false,
   typical_gap: null,
   random_gap: null,
   differ: 0,

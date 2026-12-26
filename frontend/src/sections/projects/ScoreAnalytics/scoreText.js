@@ -372,17 +372,24 @@ export const measureValue = ({ label, kind }, value, scale) =>
       ? ""
       : number(value, label.type, scale);
 
+// From so many shared things on, no clear agreement is a finding and not a
+// want of numbers.
+const ENOUGH_SHARED = 30;
+
 /** What the agreement of the reviewers means for whoever relies on one of
- * them, from the measure's usual bands. */
-function agreementMeans(alpha) {
+ * them, from the measure's usual bands; first whether it can be told from
+ * luck. */
+function agreementMeans({ n, alpha, beyond_chance: isBeyond, items }) {
+  if (!isBeyond && n < ENOUGH_SHARED)
+    return `Too few shared ${itemNoun(items)} to tell whether that is more than chance.`;
+  if (!isBeyond)
+    return "Not clearly more than chance: settle what the answers mean first.";
   if (alpha >= 0.8) return "One reviewer's answer says what the others would.";
   if (alpha >= 0.6)
     return "Far better than chance, with some differences to settle.";
   if (alpha >= 0.3)
     return "Better than chance, not enough to rely on one reviewer.";
-  if (alpha > 0.1)
-    return "Little better than chance: settle what the answers mean first.";
-  return "No better than chance: settle what the answers mean first.";
+  return "Little better than chance: settle what the answers mean first.";
 }
 
 /** "75 traces", "1 trace", for things of one kind; "12 items" for several. */
@@ -421,7 +428,7 @@ export function agreementText(reviewers, { label, kind }, scale) {
       : `Krippendorff's alpha ${alpha.toFixed(
           2,
         )}: 1 is full agreement, 0 is what chance gives.`;
-  const means = alpha == null ? "" : agreementMeans(alpha);
+  const means = alpha == null ? "" : agreementMeans(reviewers);
   if (agreed === n)
     return { fact: `They agree on all ${shared}.`, means, hint };
   if (kind === "categorical")

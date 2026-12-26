@@ -393,6 +393,7 @@ describe("one score", () => {
     agreed: 33,
     expected: 20.4,
     alpha: 0.65,
+    beyond_chance: true,
     typical_gap: null,
     random_gap: null,
     differ: 7,
