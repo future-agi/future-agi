@@ -98,6 +98,17 @@ export const DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS = Object.freeze([
   }),
 ]);
 
+// Stores the same as "Raw gateway logs" until its requests reach Observe. Who has
+// it keeps it, and the server refuses it as a new choice.
+const LOG_MODES_NOT_OFFERED = new Set(["observe_100"]);
+
+/** The options somebody can choose. The mode that is saved is always among them. */
+export function offeredLogStorageOptions(options, savedMode) {
+  return options.filter(
+    ({ key }) => key === savedMode || !LOG_MODES_NOT_OFFERED.has(key),
+  );
+}
+
 const LOG_MODE_METADATA_BY_KEY = Object.freeze(
   Object.fromEntries(
     DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((opt) => [opt.key, opt]),

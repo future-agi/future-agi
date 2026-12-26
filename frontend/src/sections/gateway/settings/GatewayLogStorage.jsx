@@ -13,6 +13,7 @@ import {
   DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
   getBillingV2Endpoint,
   normalizeLogStorageMode,
+  offeredLogStorageOptions,
 } from "src/sections/settings/BillingV2/retentionConstants";
 import { getErrorMessage } from "../../settings/integrations/utils";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
@@ -65,7 +66,8 @@ export default function GatewayLogStorage({
 
   const applied = answered ? config?.gateway_log_storage_mode : undefined;
   const unread = answered && (isError || !applied);
-  const mode = savingMode ?? (applied ? normalizeLogStorageMode(applied) : "");
+  const appliedMode = applied ? normalizeLogStorageMode(applied) : "";
+  const mode = savingMode ?? appliedMode;
   // Only what was read after the last save can say so.
   const storesNothing =
     answered &&
@@ -150,7 +152,10 @@ export default function GatewayLogStorage({
           helperText={helperText}
           sx={{ minWidth: 320 }}
         >
-          {DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((option) => (
+          {offeredLogStorageOptions(
+            DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
+            appliedMode,
+          ).map((option) => (
             <MenuItem
               key={option.key}
               value={option.key}

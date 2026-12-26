@@ -95,16 +95,24 @@ describe("SecurityConfigTab gateway request log storage", () => {
     access.level = 8;
   });
 
-  it("offers only the storage modes the retention API accepts", async () => {
-    get.mockResolvedValue(applied("raw_050"));
-    render(<Tab />);
-    await waitFor(() => expect(select()).toHaveTextContent("Raw gateway logs"));
-    fireEvent.mouseDown(select());
-    const values = within(screen.getByRole("listbox"))
-      .getAllByRole("option")
-      .map((option) => option.getAttribute("data-value"));
-    expect(values).toEqual(["off", "raw_050", "observe_100"]);
-  });
+  it.each([
+    ["off", OFF, ["off", "raw_050"]],
+    ["raw_050", "Raw gateway logs", ["off", "raw_050"]],
+    // It does nothing more than raw logs yet, so only who has it sees it.
+    ["observe_100", "Full Observe traces", ["off", "raw_050", "observe_100"]],
+  ])(
+    "offers the modes somebody can choose, and the one that is applied: %s",
+    async (mode, shown, offered) => {
+      get.mockResolvedValue(applied(mode));
+      render(<Tab />);
+      await waitFor(() => expect(select()).toHaveTextContent(shown));
+      fireEvent.mouseDown(select());
+      const values = within(screen.getByRole("listbox"))
+        .getAllByRole("option")
+        .map((option) => option.getAttribute("data-value"));
+      expect(values).toEqual(offered);
+    },
+  );
 
   it("shows an aliased saved mode under its canonical option", async () => {
     get.mockResolvedValue(applied("indexed"));

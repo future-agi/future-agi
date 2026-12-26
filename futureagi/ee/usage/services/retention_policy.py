@@ -207,6 +207,20 @@ def _default_gateway_log_storage_mode(*, self_hosted: bool) -> str:
     return GatewayLogStorageModeChoices.OFF
 
 
+# Stores the same as raw_050 until its requests reach Observe. An organization that
+# has it keeps it; nobody can choose it anew.
+LOG_STORAGE_MODES_NOT_OFFERED = frozenset({GatewayLogStorageModeChoices.OBSERVE_100})
+
+
+def _require_offered_log_storage_mode(proposed: str | None, current: str) -> None:
+    if proposed in LOG_STORAGE_MODES_NOT_OFFERED and proposed != current:
+        raise RetentionPolicyError(
+            "This log storage mode cannot be chosen at the moment. It stores the "
+            "same as Raw gateway logs.",
+            code="mode_not_offered",
+        )
+
+
 def _q2(val: Decimal) -> Decimal:
     return val.quantize(TWO_DP, rounding=ROUND_HALF_UP)
 
@@ -961,6 +975,7 @@ def preview_retention_change(
         if gw_policy is not None
         else _default_gateway_log_storage_mode(self_hosted=self_hosted)
     )
+    _require_offered_log_storage_mode(proposed_gw_mode, current_gw_mode)
     effective_gw_mode = (
         proposed_gw_mode if proposed_gw_mode is not None else current_gw_mode
     )
@@ -1157,6 +1172,14 @@ def apply_retention_change(
                 deleted=False,
             )
         }
+
+        gw_row = existing.get(RetentionDataTypeChoices.GATEWAY_LOGS)
+        _require_offered_log_storage_mode(
+            proposed_gw_mode,
+            gw_row.gateway_log_storage_mode
+            if gw_row is not None
+            else _default_gateway_log_storage_mode(self_hosted=self_hosted),
+        )
 
         shortening_targets: list[int] = []
         for dt, target_days in updates.items():

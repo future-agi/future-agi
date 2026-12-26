@@ -31,7 +31,7 @@ from ee.usage.tests.test_data_retention_enforcement_db import (
 
 pytestmark = pytest.mark.django_db
 
-MODES = ("off", "raw_050", "observe_100")
+MODES = ("off", "raw_050")
 
 
 @pytest.fixture

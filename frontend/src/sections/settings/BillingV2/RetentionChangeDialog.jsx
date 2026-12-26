@@ -44,6 +44,7 @@ import {
   canonicalDataType,
   getBillingV2Endpoint,
   normalizeLogStorageMode,
+  offeredLogStorageOptions,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
 
@@ -119,8 +120,9 @@ export default function RetentionChangeDialog({
   const currentLogMode = normalizeLogStorageMode(
     row?.gateway_log_storage_mode ?? row?.log_storage_mode,
   );
-  const logStorageOptions = resolveGatewayLogStorageOptions(
-    gatewayLogStorageModes,
+  const logStorageOptions = offeredLogStorageOptions(
+    resolveGatewayLogStorageOptions(gatewayLogStorageModes),
+    currentLogMode,
   );
   const allowCustomDays = Boolean(row?.allow_custom_days);
   const pendingChange =
