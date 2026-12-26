@@ -248,6 +248,7 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client, extra ...batc
 	opts := []batch.Option{
 		batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled),
 		batch.WithRetention(s.cfg.Batches.Retention(redisClient != nil)),
+		batch.WithItemLimit(s.cfg.Server.MaxBatchItemsInFlight()),
 	}
 	handler := batch.RunAsChatRequest(func() http.Handler { return middleware.BodyWaitsForRoom(s.httpServer.Handler) })
 	if redisClient != nil {

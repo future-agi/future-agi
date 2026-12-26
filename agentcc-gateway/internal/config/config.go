@@ -2246,6 +2246,19 @@ func (s ServerConfig) MaxInFlightCeiling() int {
 	return s.MaxInFlight + s.MaxInFlight/2
 }
 
+// MaxBatchItemsInFlight is how many items of batches run at once: half of MaxInFlight,
+// and of one organization half of a MaxInFlightPerOrg that is set, but at least one.
+// 0 is no limit.
+func (s ServerConfig) MaxBatchItemsInFlight() (all, ofOrg int) {
+	if s.MaxInFlight <= 0 {
+		return 0, 0
+	}
+	if s.MaxInFlightPerOrg > 0 {
+		ofOrg = max(s.EffectiveMaxInFlightPerOrg()/2, 1)
+	}
+	return max(s.MaxInFlight/2, 1), ofOrg
+}
+
 // EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
 // request share: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
 // when MaxInFlight > 0), 0 when disabled by a negative value, or, when unset
