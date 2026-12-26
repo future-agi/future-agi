@@ -159,10 +159,13 @@ func RoomForEntries(w http.ResponseWriter, r *http.Request, lists string, checks
 		message := "The request body has too many list entries"
 		if lists == batchRoute {
 			message = tooManyEntriesOfBatch
+		} else if count.keysOfLarge > 0 {
+			// How many entries are possible depends on these keys too.
+			if count.keysOfLarge*largeObjectKeyMemory > memory/2 {
+				message = "The request body has an object with too many keys"
+			}
 		} else if each > 0 {
 			message = fmt.Sprintf("%s: %d in %q, and at most %d are possible", message, entries, most.name, limit*plannedPerByte/each)
-		} else if count.keysOfLarge > 0 {
-			message = "The request body has an object with too many keys"
 		}
 		writeGateError(w, r, errTooManyEntries(message))
 		return false

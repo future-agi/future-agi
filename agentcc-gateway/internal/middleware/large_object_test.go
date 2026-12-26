@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // manyFields are n fields of an object, as JSON text without its brackets.
@@ -116,34 +118,48 @@ func TestNormalRequestsHaveNoLargeObject(t *testing.T) {
 }
 
 func TestAnObjectWithTooManyKeysIsRefused(t *testing.T) {
-	const limit = 4 << 20
-	handler := MaxInFlightBodyBytes(limit, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body := []byte(`{"metadata":{` + manyFields(100_000, `1`) + `}}`)
-		if RoomForEntries(w, r, "/v1/chat/completions", func() CallerChecks { return NoChecks }, body) {
-			w.WriteHeader(http.StatusOK)
-		}
-	}))
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, entriesRequest("{}"))
-	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), `"too_many_entries"`) ||
-		!strings.Contains(w.Body.String(), "The request body has an object with too many keys") {
-		t.Errorf("status %d: %s", w.Code, w.Body)
+	large := `"metadata":{` + manyFields(manyKeys+1, `1`) + `}`
+	for name, c := range map[string]struct{ body, message string }{
+		"a large object": {`{"metadata":{` + manyFields(100_000, `1`) + `}}`, "The request body has an object with too many keys"},
+		"a large object that costs little beside a list":       {`{"a":[` + strings.Repeat("1,", 700_000) + `1],` + large + `}`, "The request body has too many list entries"},
+		"a large object that costs little beside the messages": {`{"messages":[` + strings.Repeat("{},", 100_000) + `{}],` + large + `}`, "The request body has too many list entries"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			handler := MaxInFlightBodyBytes(4<<20, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if RoomForEntries(w, r, "/v1/chat/completions", func() CallerChecks { return NoChecks }, []byte(c.body)) {
+					t.Error("the body got room")
+				}
+			}))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, entriesRequest("{}"))
+			var refusal models.ErrorResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &refusal); err != nil {
+				t.Fatal(err)
+			}
+			if w.Code != http.StatusRequestEntityTooLarge || refusal.Error.Code != "too_many_entries" || refusal.Error.Message != c.message {
+				t.Errorf("status %d: %s, want a 413 that says %q", w.Code, w.Body, c.message)
+			}
+		})
 	}
 }
 
 func BenchmarkCountEntries(b *testing.B) {
 	message := `{"role":"user","content":"` + strings.Repeat("some words and more ", 25) + `"}`
-	texts := func(size int) string { return `{"messages":[` + strings.Repeat(message+",", size/len(message)) + message + `]}` }
+	texts := func(size int) string {
+		return `{"messages":[` + strings.Repeat(message+",", size/len(message)) + message + `]}`
+	}
 	tool := `{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{` + manyFields(60, `{"type":"string","description":"a field"}`) + `}}}}`
-	for name, body := range map[string]string{
+	for name, text := range map[string]string{
 		"texts of 2 MB": texts(2e6), "texts of 20 MB": texts(20e6),
-		"image of 2 MB": `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"` + strings.Repeat("iVBORw0KGgoAAAANSUhEUgAA", 2_000_000/24) + `"}}]}]}`,
-		"tools of 2 MB": `{"messages":[],"tools":[` + strings.Repeat(tool+",", 2_000_000/len(tool)) + tool + `]}`,
+		"image of 2 MB":        `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"` + strings.Repeat("iVBORw0KGgoAAAANSUhEUgAA", 2_000_000/24) + `"}}]}]}`,
+		"tools of 2 MB":        `{"messages":[],"tools":[` + strings.Repeat(tool+",", 2_000_000/len(tool)) + tool + `]}`,
+		"large object of 2 MB": `{"metadata":{` + manyFields(130_000, `1`) + `}}`,
 	} {
 		b.Run(name, func(b *testing.B) {
+			body := []byte(text)
 			b.SetBytes(int64(len(body)))
 			for b.Loop() {
-				countEntries(chatLists, []byte(body))
+				countEntries(chatLists, body)
 			}
 		})
 	}
