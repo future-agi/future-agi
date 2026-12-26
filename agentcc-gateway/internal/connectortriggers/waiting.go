@@ -500,6 +500,8 @@ type WaitingDelivery struct {
 	// GivenUpAt is when it is given up if no attempt succeeds. An event that finds
 	// no place to wait is given up after its quick attempts.
 	GivenUpAt time.Time `json:"givenUpAt"`
+	// SentAgain is there when somebody had the event sent once more.
+	SentAgain *SentAgain `json:"sentAgain,omitempty"`
 }
 
 // waiting lists the newest events of a subscription that wait, and counts all.
@@ -507,7 +509,7 @@ func (state *State) waiting(subscription string) ([]WaitingDelivery, int) {
 	rows := []WaitingDelivery{}
 	for _, job := range state.Jobs {
 		if job.SubscriptionID == subscription {
-			rows = append(rows, WaitingDelivery{ID: job.ID, ReceivedAt: job.StartedAt, Attempts: job.Attempts, Error: job.LastError, NextAttemptAt: job.DueAt, GivenUpAt: job.Deadline})
+			rows = append(rows, WaitingDelivery{ID: job.ID, ReceivedAt: job.StartedAt, Attempts: job.Attempts, Error: job.LastError, NextAttemptAt: job.DueAt, GivenUpAt: job.Deadline, SentAgain: job.SentAgain})
 		}
 	}
 	count := len(rows)

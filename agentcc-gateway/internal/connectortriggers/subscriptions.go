@@ -91,6 +91,10 @@ type Delivery struct {
 	// event, and in receipts from before they were kept.
 	ReceivedAt time.Time `json:"receivedAt,omitzero"`
 	Attempts   int       `json:"attempts,omitempty"`
+	// SentAgain is there when somebody had the event sent once more.
+	SentAgain *SentAgain `json:"sentAgain,omitempty"`
+	// SendAgainUntil is set in a page, never stored: until then somebody can.
+	SendAgainUntil time.Time `json:"sendAgainUntil,omitzero"`
 }
 
 // DeliveryPage lists what became of the events. What still waits is on the
@@ -127,6 +131,10 @@ type Job struct {
 	// is the time at which it was due before it was sent earlier.
 	Waits          bool      `json:",omitempty"`
 	BroughtForward time.Time `json:",omitzero"`
+	// Again counts how often somebody had it sent once more, SentAgain says who
+	// did last.
+	Again     int        `json:",omitempty"`
+	SentAgain *SentAgain `json:",omitempty"`
 }
 type State struct {
 	Subscriptions map[string]SubscriptionRecord
@@ -138,6 +146,10 @@ type State struct {
 	Receipts      map[string][]Delivery
 	PollCursors   map[string]PollCursor `json:"PollCursors,omitempty"`
 	TurnedAway    map[string]TurnedAway `json:"TurnedAway,omitempty"`
+	// Kept holds failed events that can be sent once more, by their id. Their
+	// bodies are in the BodyStore. A gateway that does not know them drops them
+	// with its next change, and their bodies expire.
+	Kept map[string]Job `json:"Kept,omitempty"`
 }
 
 // isReplayKeyActiveEpoch reports whether replay key k belongs to a currently
@@ -238,6 +250,7 @@ func (s *Service) update(ctx context.Context, org string, maxBytes int, tooBig *
 			return err
 		}
 		now := s.now()
+		gone := state.boundKept(now)
 		cutoff := now.Add(-receiptRetention)
 		for id, row := range state.TurnedAway {
 			if !row.LastAt.After(cutoff) {
@@ -321,6 +334,12 @@ func (s *Service) update(ctx context.Context, org string, maxBytes int, tooBig *
 		if err != nil {
 			return unavailable
 		}
+		for len(next) > maxBytes && len(state.Kept) > 0 {
+			gone = append(gone, state.dropKept()...)
+			if next, err = json.Marshal(state); err != nil {
+				return unavailable
+			}
+		}
 		// Old receipts make room for new work. A little more than needed goes, so
 		// that this is not done again for every event.
 		for len(next) > maxBytes && state.dropReceipts(now, len(next)-maxBytes+receiptsDropped) {
@@ -336,6 +355,7 @@ func (s *Service) update(ctx context.Context, org string, maxBytes int, tooBig *
 			return unavailable
 		}
 		if ok {
+			s.forgetBodies(ctx, org, gone...)
 			return nil
 		}
 	}
@@ -646,6 +666,12 @@ func (s *Service) Patch(ctx context.Context, scope Scope, id string, raw []byte)
 					state.Jobs[jobID] = job
 				}
 			}
+			for jobID, job := range state.Kept {
+				if job.SubscriptionID == id && job.Version == old.Version {
+					job.Version = next.Version
+					state.Kept[jobID] = job
+				}
+			}
 		}
 		if !next.DTO.Enabled {
 			aside = state.aside(s.now())
@@ -722,7 +748,7 @@ func (s *Service) RemoveOrg(ctx context.Context, org string) (events int, err er
 			return nil, nil, err
 		}
 		events = len(state.Jobs)
-		return slices.Collect(maps.Keys(state.Jobs)), slices.Collect(maps.Keys(state.Endpoints)), nil
+		return slices.AppendSeq(slices.Collect(maps.Keys(state.Jobs)), maps.Keys(state.Kept)), slices.Collect(maps.Keys(state.Endpoints)), nil
 	})
 	if err != nil {
 		return events, fmt.Errorf("the connector triggers: %w", err)
@@ -876,18 +902,26 @@ func (s *Service) Complete(ctx context.Context, org, id, lease string, receipt D
 	if (receipt.RunID != "" && (!validID(receipt.RunID) || len(receipt.RunID) > 128)) || len(receipt.Error) > 64 || strings.Trim(receipt.Error, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
 		return &Error{400, "delivery_invalid"}
 	}
+	// Written first, as in wait: a kept event always has its body.
+	sealed := s.bodyAside(ctx, org, id, receipt)
+	kept, gone := false, false
 	err := s.Update(ctx, org, func(state *State) error {
 		job, ok := state.Jobs[id]
+		gone = !ok
 		if !ok || lease == "" || job.Lease != lease || !s.now().Before(job.LeaseUntil) {
 			return &Error{409, "lease_lost"}
 		}
 		state.finish(job, receipt, s.now())
+		if kept = sealed != ""; kept {
+			state.keep(job, len(sealed))
+		}
 		if receipt.Status == "delivered" {
 			state.bringForward(job.SubscriptionID, s.now())
 		}
 		return nil
 	})
-	if err == nil {
+	// Gone: the trigger was deleted during the attempt, and its bodies with it.
+	if err == nil && !kept || sealed != "" && gone {
 		s.forgetBodies(ctx, org, id)
 	}
 	return err
@@ -900,6 +934,7 @@ func (state *State) finish(job Job, receipt Delivery, now time.Time) {
 	if receipt.Status != "delivered" || job.Attempts > 1 {
 		receipt.ReceivedAt, receipt.Attempts = job.StartedAt.Truncate(time.Millisecond), job.Attempts
 	}
+	receipt.SentAgain = job.SentAgain
 	delete(state.Jobs, job.ID)
 	// Never resurrect zombie receipts for subscriptions that were deleted
 	// while a delivery was in flight (DJ-005).
@@ -946,6 +981,9 @@ func (s *Service) Deliveries(ctx context.Context, scope Scope, id, cursor string
 	}
 	for _, row := range state.Receipts[id] {
 		if row.At.After(s.now().Add(-receiptRetention)) && (cursor == "" || row.At.Before(position.At) || (row.At.Equal(position.At) && row.ID < position.ID)) {
+			if job, ok := state.Kept[row.ID]; ok && r.DTO.Enabled && s.now().Before(job.keptUntil()) {
+				row.SendAgainUntil = job.keptUntil()
+			}
 			page.Items = append(page.Items, row)
 		}
 	}
