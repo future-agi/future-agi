@@ -4,7 +4,8 @@ import json
 import random
 import re
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from uuid import UUID, uuid5
 
 import structlog
@@ -208,7 +209,9 @@ def _guard_state(payload, org_id, run_id):
     return {name: payload[name] for name in _STATE_TYPES}
 
 
-def _ask_for_each(scopes, ask):
+def _ask_for_each(
+    scopes: list[str], ask: Callable[[str], dict]
+) -> tuple[dict[str, dict], list[Exception]]:
     """What ``ask`` answers for each scope, and its failures.
 
     The scopes that it is not asked about any more are in neither: too many failed, or
@@ -216,9 +219,11 @@ def _ask_for_each(scopes, ask):
     """
     # So that a second stop reaches others, when the time is not enough for all.
     waiting = random.sample(scopes, len(scopes))
-    states, failures, until = {}, [], time.monotonic() + _STOP_SECONDS
+    states: dict[str, dict] = {}
+    failures: list[Exception] = []
+    running: dict[Future[dict], str] = {}
+    until = time.monotonic() + _STOP_SECONDS
     with ThreadPoolExecutor(min(_STOPS_AT_ONCE, len(scopes))) as pool:
-        running = {}
         while True:
             while (
                 waiting

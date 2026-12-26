@@ -423,7 +423,8 @@ def test_a_stop_reaches_thousands_of_scopes_in_time(monkeypatch):
         assert data["stopped"] is False
         assert 0 < len(data["stopped_scopes"]) < 3000
         assert {*data["stopped_scopes"], *data["scopes_left"]} == scopes
-    assert first["stopped_scopes"] != second["stopped_scopes"]
+    of_first, of_second = {*first["stopped_scopes"]}, {*second["stopped_scopes"]}
+    assert len(of_first & of_second) < min(len(of_first), len(of_second)) / 2
 
 
 def test_a_gateway_that_does_not_answer_is_asked_a_few_times_only():
