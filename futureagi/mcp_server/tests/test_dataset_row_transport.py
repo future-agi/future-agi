@@ -69,6 +69,35 @@ def test_stdio_row_append_succeeds_when_usage_insert_fails(
     audit.assert_called_once()
 
 
+@pytest.mark.asyncio
+async def test_streamable_call_succeeds_when_usage_insert_fails(
+    sync_thread_connections_closed, protocol_client, user
+):
+    """A usage-recording failure is logged, not surfaced as a tool error,
+    and must not drop the session counters either."""
+    with patch(
+        "mcp_server.usage_helpers.record_usage",
+        side_effect=DatabaseError("audit unavailable"),
+    ) as audit:
+        async with protocol_client() as client:
+            result = await client.call_tool("whoami", {})
+
+    assert result.isError is False
+    assert result.structuredContent["id"] == str(user.id)
+    audit.assert_called_once()
+
+    @sync_to_async
+    def counters():
+        session = (
+            MCPSession.objects.filter(transport="streamable_http")
+            .order_by("-started_at", "-pk")
+            .first()
+        )
+        return session.tool_call_count, session.error_count
+
+    assert await counters() == (1, 0)
+
+
 @pytest.fixture
 async def sync_thread_connections_closed():
     """Close the connections the test's ORM calls opened on asgiref's shared sync thread.
