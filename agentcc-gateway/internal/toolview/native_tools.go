@@ -232,11 +232,16 @@ func nativeList(n *nativeNode, singleton bool) ([]*nativeNode, bool) {
 	return nil, false
 }
 
-func filterNative(body []byte, root *nativeNode, removed map[*nativeNode]bool) ([]byte, bool) {
+// filterNative is body without the nodes in removed, and with the text in replaced for
+// those that have one.
+func filterNative(body []byte, root *nativeNode, removed map[*nativeNode]bool, replaced map[*nativeNode]string) ([]byte, bool) {
 	var render func(*nativeNode, bool) ([]byte, bool, bool)
 	render = func(n *nativeNode, dropEmpty bool) ([]byte, bool, bool) {
 		if removed[n] {
 			return nil, true, true
+		}
+		if text, ok := replaced[n]; ok {
+			return []byte(text), true, false
 		}
 		if len(n.children) == 0 {
 			return body[n.start:n.end], false, false

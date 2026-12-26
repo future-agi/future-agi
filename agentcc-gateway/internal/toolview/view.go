@@ -177,8 +177,8 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 	if r.required.Required {
 		return errNative
 	}
-	removed := map[*nativeNode]bool{}
-	if !s.withoutNames(wanted, removed) {
+	removed, replaced := map[*nativeNode]bool{}, map[*nativeNode]string{}
+	if !s.withoutNames(wanted, removed, replaced) {
 		return errNative
 	}
 	stays := retained{functions: map[string]bool{}, builtins: map[string]bool{}, removed: map[string]bool{}}
@@ -197,7 +197,7 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 		return errNative
 	}
 	body := r.view.Body()
-	candidate, ok := filterNative(body, s.root, removed)
+	candidate, ok := filterNative(body, s.root, removed, replaced)
 	if !ok || ctx.Err() != nil {
 		return errNative
 	}

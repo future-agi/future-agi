@@ -103,10 +103,21 @@ func TestPolicyDeniesAToolThatTheRequestNamesOnAServer(t *testing.T) {
 		{"called without a question, of all tools", whole(read + `,` + entry(`,"require_approval":{"never":{"tool_names":["drop"]}}`)), whole(read)},
 		{"called with a question, of all tools", whole(read + `,` + entry(`,"require_approval":{"always":{"tool_names":["drop"]}}`)), whole(read)},
 		{"called without a question, of some", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"never":{"tool_names":["list","drop"]}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":{"never":{"tool_names":["list"]}}`))},
+		{"called without a question, the only one", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"never":{"tool_names":["drop"]}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":"always"`))},
+		{"called without a question, the only one, and read_only true", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"never":{"tool_names":["drop"],"read_only":true}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":"always"`))},
+		{"called without a question, the only one, and read_only null", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"never":{"read_only":null,"tool_names":["drop"]}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":"always"`))},
+		{"called with a question, the only one", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"always":{"tool_names":["drop"]}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":"always"`))},
+		{"called with a question, the only one, and read_only true", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"always":{"tool_names":["drop"],"read_only":true}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":{"always":{"read_only":true}}`))},
+		{"both filters lose their names", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"always":{"tool_names":["drop"]},"never":{"tool_names":["drop"]}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":"always"`))},
+		{"one of two filters is left", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"always":{"tool_names":["list"]},"never":{"tool_names":["drop"],"read_only":true}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":{"always":{"tool_names":["list"]}}`))},
+		{"the other of two filters is left", whole(entry(`,"allowed_tools":["list","drop"],"require_approval":{"always":{"tool_names":["drop"]},"never":{"tool_names":["list"]}}`)), whole(entry(`,"allowed_tools":["list"],"require_approval":{"never":{"tool_names":["list"]}}`))},
 		{"chosen", body(read+`,`+entry(""), `"tool_choice":{"type":"mcp","server_label":"files","name":"drop"},`, ""), refused},
 		{"one of the chosen", body(read+`,`+entry(""), `"tool_choice":{"type":"allowed_tools","mode":"auto","tools":[{"type":"mcp","server_label":"files","name":"drop"}]},`, ""), refused},
+		{"chosen, with a list of tools", body(read+`,`+entry(""), `"tool_choice":{"type":"mcp","server_label":"files","name":"drop","tools":[]},`, ""), refused},
+		{"chosen, with a function in the list", body(read+`,`+entry(""), `"tool_choice":{"type":"mcp","server_label":"files","name":"drop","tools":[{"type":"function","name":"read"}]},`, ""), refused},
 		{"a call with a yes", body(entry(""), "", `,`+question+`,`+yes), refused},
 		{"a call with a yes, asked in the stored response", body(entry(""), `"previous_response_id":"resp_1",`, `,`+yes), refused},
+		{"a call with a yes, asked in the stored response and repeated under another name", body(entry(""), `"previous_response_id":"resp_1",`, `,{"type":"mcp_approval_request","id":"a1","server_label":"files","name":"list","arguments":"{}"},`+yes), refused},
 		{"a yes to a call that the gateway cannot see", body(entry(""), `"previous_response_id":"resp_2",`, `,`+yes), "unknown"},
 	} {
 		for _, list := range []string{"deny", "deny of the key"} {
@@ -149,15 +160,17 @@ func TestPolicyDeniesAToolThatTheRequestNamesOnAServer(t *testing.T) {
 		body        string
 		allow, deny []string
 	}{
-		"other names":                      {whole(entry(`,"allowed_tools":["list"]`)), nil, []string{"drop"}},
-		"no names":                         {whole(entry(`,"allowed_tools":null,"require_approval":"never"`)), nil, []string{"drop"}},
-		"a list that allows the server":    {whole(entry(`,"allowed_tools":["drop"]`)), []string{"mcp:files"}, nil},
-		"a call with a no":                 {body(entry(""), "", `,`+question+`,`+no), nil, []string{"drop"}},
+		"other names":                         {whole(entry(`,"allowed_tools":["list"]`)), nil, []string{"drop"}},
+		"no names":                            {whole(entry(`,"allowed_tools":null,"require_approval":"never"`)), nil, []string{"drop"}},
+		"a list that allows the server":       {whole(entry(`,"allowed_tools":["drop"]`)), []string{"mcp:files"}, nil},
+		"a call with a no":                    {body(entry(""), "", `,`+question+`,`+no), nil, []string{"drop"}},
 		"a yes and a choice without a server": {body(read, `"tool_choice":{"type":"mcp","server_label":"files","name":"drop"},`, `,`+question+`,`+yes), nil, []string{"drop"}},
-		"a call that was made before":      {body(entry(""), "", `,{"type":"mcp_call","id":"m1","server_label":"files","name":"drop","arguments":"{}","output":"x"}`), nil, []string{"drop"}},
-		"a yes that no list has a say in":  {body(entry(""), `"previous_response_id":"resp_2",`, `,`+yes), []string{"mcp"}, nil},
-		"a yes to a call of another tool":  {body(entry(""), "", `,{"type":"mcp_approval_request","id":"a1","server_label":"files","name":"list"},`+yes), nil, []string{"drop"}},
-		"the maximum counts entries alone": {whole(entry(`,"allowed_tools":["a","b","c"]`)), nil, []string{"drop"}},
+		"a call that was made before":         {body(entry(""), "", `,{"type":"mcp_call","id":"m1","server_label":"files","name":"drop","arguments":"{}","output":"x"}`), nil, []string{"drop"}},
+		"a yes that no list has a say in":     {body(entry(""), `"previous_response_id":"resp_2",`, `,`+yes), []string{"mcp"}, nil},
+		"another tool chosen":                 {body(entry(""), `"tool_choice":{"type":"mcp","server_label":"files","name":"list"},`, ""), nil, []string{"drop"}},
+		"a question that is not answered":     {body(entry(""), `"previous_response_id":"resp_1",`, ""), nil, []string{"drop"}},
+		"a yes to a call of another tool":     {body(entry(""), "", `,{"type":"mcp_approval_request","id":"a1","server_label":"files","name":"list"},`+yes), nil, []string{"drop"}},
+		"the maximum counts entries alone":    {whole(entry(`,"allowed_tools":["a","b","c"]`)), nil, []string{"drop"}},
 	} {
 		for _, action := range []string{"strip", "reject"} {
 			t.Run(name+"/"+action, func(t *testing.T) {

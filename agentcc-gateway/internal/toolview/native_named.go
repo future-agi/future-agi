@@ -75,8 +75,9 @@ func (r *NativeRequest) nameChosen(s *Snapshot) {
 	}
 	choice := s.root.field("tool_choice")
 	choices := []*nativeNode{choice}
-	if several, ok := nativeList(choice.field("tools"), false); ok {
-		choices = several // of the type allowed_tools
+	if choice.field("type").str() == "allowed_tools" {
+		several, _ := nativeList(choice.field("tools"), false)
+		choices = append(choices, several...)
 	}
 	for _, c := range choices {
 		if c.field("type").str() == "mcp" && nativeSet(c.field("name")) {
@@ -84,7 +85,7 @@ func (r *NativeRequest) nameChosen(s *Snapshot) {
 		}
 	}
 	items, _ := nativeList(s.root.field("input"), false)
-	asked, yes := map[string][]string{}, []string{}
+	asked, yes := map[string][]string{}, []string{} // the names under each id
 	ask := func(items []*nativeNode) {
 		for _, item := range items {
 			if item.field("type").str() == "mcp_approval_request" {
@@ -94,14 +95,13 @@ func (r *NativeRequest) nameChosen(s *Snapshot) {
 		}
 	}
 	ask(items)
-	missing := false
 	for _, item := range items {
 		if approve := item.field("approve"); item.field("type").str() == "mcp_approval_response" && (approve == nil || approve.kind != 'f') {
-			id := item.field("approval_request_id").str()
-			yes, missing = append(yes, id), missing || asked[id] == nil
+			yes = append(yes, item.field("approval_request_id").str())
 		}
 	}
-	if previous := s.root.field("previous_response_id").str(); missing && previous != "" && r.stored != nil {
+	// The request can repeat a question of the stored response: the names of both count.
+	if previous := s.root.field("previous_response_id").str(); len(yes) > 0 && previous != "" && r.stored != nil {
 		if response, err := parseNative(context.Background(), r.stored(previous)); err == nil {
 			items, _ := nativeList(response.field("output"), false)
 			ask(items)
@@ -118,9 +118,9 @@ func (r *NativeRequest) nameChosen(s *Snapshot) {
 }
 
 // withoutNames takes the names that are not wanted out of their lists: it adds what goes
-// to removed, and takes the entry of a server that goes with them from wanted. It is
-// false for a name that cannot be taken out.
-func (s Snapshot) withoutNames(wanted map[ToolID]bool, removed map[*nativeNode]bool) bool {
+// to removed and what stands in its place to replaced, and takes the entry of a server
+// that goes with them from wanted. It is false for a name that cannot be taken out.
+func (s Snapshot) withoutNames(wanted map[ToolID]bool, removed map[*nativeNode]bool, replaced map[*nativeNode]string) bool {
 	left := map[int]bool{} // servers with a name left in the list of what they offer
 	for _, n := range s.named {
 		left[n.server] = left[n.server] || (n.limits && wanted[n.id])
@@ -136,6 +136,30 @@ func (s Snapshot) withoutNames(wanted map[ToolID]bool, removed map[*nativeNode]b
 		if n.whole || (n.limits && !left[n.server]) {
 			delete(wanted, s.tools[n.server].id)
 		}
+		if !n.limits {
+			askAlways(s.declarations[n.server].field("require_approval"), removed, replaced)
+		}
 	}
 	return true
+}
+
+// askAlways keeps an approval that lost names from asking less than before. A filter of
+// calls that need no question goes with its last name, whatever else stands in it:
+// without names it can match more tools. When no filter is left, every call needs one.
+func askAlways(approval *nativeNode, removed map[*nativeNode]bool, replaced map[*nativeNode]string) {
+	left := false
+	for i, when := range approval.keys {
+		filter := approval.children[i]
+		names := filter.field("tool_names")
+		lost := names != nil && len(names.children) > 0 &&
+			!slices.ContainsFunc(names.children, func(name *nativeNode) bool { return !removed[name] })
+		if lost && (when == "never" || len(filter.keys) == 1) {
+			removed[filter] = true
+		} else {
+			left = true // as it is, or it asks for more calls than before
+		}
+	}
+	if !left {
+		replaced[approval] = `"always"`
+	}
 }

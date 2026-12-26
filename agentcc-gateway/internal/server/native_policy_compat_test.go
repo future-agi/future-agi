@@ -198,10 +198,10 @@ func TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider(t *testing.T) {
 		for name, tc := range map[string]struct {
 			sent, want string // want is "" for a request that is refused
 		}{
-			"one of two names": {body("", "", server(`,"allowed_tools":["list","drop"]`)), body("", "", server(`,"allowed_tools":["list"]`))},
-			"the only name":    {body("", "", server(`,"allowed_tools":["drop"]`)), body("", "", "")},
-			"no name":          {body("", "", server("")), body("", "", server(""))},
-			"chosen":           {body(`"tool_choice":{"type":"mcp","server_label":"files","name":"drop"},`, "", server("")), ""},
+			"one of two names":  {body("", "", server(`,"allowed_tools":["list","drop"]`)), body("", "", server(`,"allowed_tools":["list"]`))},
+			"the only name":     {body("", "", server(`,"allowed_tools":["drop"]`)), body("", "", "")},
+			"no name":           {body("", "", server("")), body("", "", server(""))},
+			"chosen":            {body(`"tool_choice":{"type":"mcp","server_label":"files","name":"drop"},`, "", server("")), ""},
 			"a call with a yes": {body("", `,{"type":"mcp_approval_request","id":"a1","server_label":"files","name":"drop","arguments":"{}"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":true}`, server("")), ""},
 		} {
 			t.Run(fmt.Sprintf("%s/stream=%t", name, stream), func(t *testing.T) {

@@ -1134,14 +1134,21 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   chat, a custom tool and an MCP server go by `custom` and `mcp` only. On
   `/v1/messages`, a server goes by `mcp:<name>` only.
 - The label of a server is what the caller writes, and the gateway does not look at the
-  address. So `mcp` in the list of denied tools keeps servers out, and
-  `mcp:<server_label>` keeps out only one that is called so.
-- The provider calls the tools of a server on its own. A denied name that the request
-  gives does not reach it: `reject` refuses the request with 403. `strip` takes the name
-  out of `allowed_tools`, and the whole entry when no name is left. The choice of such a
-  tool, and a yes to a call of it, are refused. An entry without `allowed_tools` names no
-  tools: then the policy does not know what the server offers, and a denied name does not
-  hold for it.
+  address. So on `/v1/responses` and on chat, `mcp` in the list of denied tools keeps
+  servers out. A server's own name keeps out only one that is called so.
+- On `/v1/responses`, a denied name that the request gives for a tool of a server does not
+  reach the provider, which calls such tools on its own. `reject` refuses the request with
+  403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
+  left. It takes the name out of `require_approval` too: a `never` filter goes with its
+  last name, and when no filter is left, every call needs approval. The choice of such a
+  tool, and a yes to a call of it, are refused.
+- An entry without `allowed_tools` offers all tools of its server, and the policy does not
+  know which. A denied name does not hold for it, unless `require_approval` names the tool:
+  then `strip` takes the whole entry out.
+- On chat and on `/v1/messages`, the names inside a server's entry are not looked at. Keep
+  the server out there with `mcp` (chat) or `mcp:<name>` (Messages).
+- A yes to a call needs its question, in the request or in the previous response. Where a
+  list denies tools, a yes without it is refused.
 - The calls of a provider's tool or an MCP server that the request no longer offers are
   no reason to refuse it. The calls of a tool that is taken out are, unless another tool
   that stays makes such calls too, as with two web search tools.
