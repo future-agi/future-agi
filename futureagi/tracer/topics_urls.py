@@ -165,6 +165,11 @@ urlpatterns = [
     path("topics/pricing/", org.TopicsPricingView.as_view(), name="topics-pricing"),
     path("topics/alerts/", alerts.TopicAlertsView.as_view(), name="topics-alerts"),
     path(
+        "topics/alerts/level/",
+        alerts.TopicAlertLevelView.as_view(),
+        name="topics-alerts-level",
+    ),
+    path(
         "topics/alerts/<uuid:alert_id>/",
         alerts.TopicAlertDetailView.as_view(),
         name="topics-alerts-detail",

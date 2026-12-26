@@ -1,6 +1,7 @@
 """Request and response shapes of topic alerts (E39–E42).
 
 E39  GET    /tracer/topics/alerts/
+     GET    /tracer/topics/alerts/level/
 E40  POST   /tracer/topics/alerts/
 E41  PATCH  /tracer/topics/alerts/{alert_id}/
 E42  DELETE /tracer/topics/alerts/{alert_id}/
@@ -13,7 +14,9 @@ new_topic 0.
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+from tracer.serializers.topics_loop import TopicMakerSerializer
 from tracer.services.topics.alerts import (
+    JUDGED_KINDS,
     KINDS,
     TOPIC_ONLY_KINDS,
     threshold_problem,
@@ -128,6 +131,36 @@ class TopicAlertLevelSerializer(serializers.Serializer):
     days = serializers.IntegerField()
 
 
+class TopicAlertLevelQuerySerializer(serializers.Serializer):
+    """What a new alert would judge, asked before it is saved."""
+
+    project_id = serializers.UUIDField()
+    topic_id = serializers.UUIDField()
+    kind = serializers.ChoiceField(choices=JUDGED_KINDS)
+    measure = serializers.CharField(max_length=128, default="resolution_rate")
+    # Units a day; a count is judged by its line, a measure is not.
+    threshold = serializers.FloatField(required=False, default=0)
+
+    def validate(self, attrs):
+        if attrs["kind"] == "volume_below":
+            problem = threshold_problem(attrs["kind"], attrs["threshold"])
+            if problem:
+                raise serializers.ValidationError({"threshold": problem})
+        return attrs
+
+
+class TopicAlertNowSerializer(serializers.Serializer):
+    # The measure as the check reads it now (units a day for a count), or null
+    # where there are too few units to judge.
+    value = serializers.FloatField(allow_null=True)
+    level = TopicAlertLevelSerializer()
+
+
+class TopicAlertNowResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = TopicAlertNowSerializer()
+
+
 class TopicAlertRowSerializer(serializers.Serializer):
     id = serializers.CharField()
     name = serializers.CharField()
@@ -145,6 +178,7 @@ class TopicAlertRowSerializer(serializers.Serializer):
     fires_now = serializers.BooleanField()
     # Null for a condition that sets no level, or when it was not read.
     level = TopicAlertLevelSerializer(allow_null=True)
+    made_by = TopicMakerSerializer(allow_null=True)
     created_at = serializers.CharField(allow_null=True)
 
 

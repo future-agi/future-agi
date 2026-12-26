@@ -42,6 +42,7 @@ from tracer.models.topics import (
     TopicStatus,
 )
 from tracer.services.topics import growth
+from tracer.services.topics.loop import maker
 
 logger = structlog.get_logger(__name__)
 
@@ -479,25 +480,28 @@ def _last_state(logs) -> dict | None:
     return None
 
 
-def _live_level(monitor, kind, now) -> LevelReading:
-    """What a level alert judges now (``level_reading``, ``count_reading``)."""
-    filters = monitor.filters or {}
+def judged_now(
+    project, topic_id: str | None, lens: str, *, kind, measure, threshold, now=None
+) -> LevelReading:
+    """What an alert of one of JUDGED_KINDS judges now (``level_reading``,
+    ``count_reading``): of a saved alert, or of one before it is saved."""
+    now = now or timezone.now()
     if kind == "volume_below":
+        config = TopicConfig.objects.filter(project_id=project.pk).first()
         return count_reading(
-            monitor.project,
-            TopicConfig.objects.filter(project_id=monitor.project_id).first(),
-            _uuid(monitor.metric) or "",
-            filters.get("lens") or "short",
-            float(monitor.critical_threshold_value or 0),
-            now,
+            project, config, topic_id or "", lens, float(threshold or 0), now
         )
-    return level_reading(
-        monitor.project,
-        _uuid(monitor.metric) if monitor.metric else None,
-        filters.get("lens") or "want",
-        filters.get("measure") or DEFAULT_MEASURE,
-        now,
-    )
+    return level_reading(project, topic_id, lens, measure or DEFAULT_MEASURE, now)
+
+
+def level_row(level: LevelReading) -> dict:
+    """Whether the topic holds enough units to judge, and on how many days."""
+    return {
+        "judged": level.judged,
+        "units": level.units,
+        "needed": MIN_UNITS,
+        "days": level.span.days,
+    }
 
 
 def _live_value(monitor, kind, now) -> float | None:
@@ -555,7 +559,15 @@ def alert_row(
     if with_value and kind != "new_topic" and status != "disabled":
         try:
             if kind in JUDGED_KINDS:
-                level = _live_level(monitor, kind, now)
+                level = judged_now(
+                    monitor.project,
+                    _uuid(monitor.metric) if monitor.metric else None,
+                    filters.get("lens") or "want",
+                    kind=kind,
+                    measure=filters.get("measure"),
+                    threshold=threshold,
+                    now=now,
+                )
                 live = level.value
             else:
                 live = _live_value(monitor, kind, now)
@@ -587,14 +599,8 @@ def alert_row(
         ),
         # Whether the topic holds enough units to judge its level, and on how
         # many days; null for a condition that needs none, or left unread.
-        "level": None
-        if level is None
-        else {
-            "judged": level.judged,
-            "units": level.units,
-            "needed": MIN_UNITS,
-            "days": level.span.days,
-        },
+        "level": None if level is None else level_row(level),
+        "made_by": maker(monitor.created_by),
         "created_at": monitor.created_at.isoformat() if monitor.created_at else None,
     }
 
@@ -606,7 +612,7 @@ def topic_monitors(project, topic_id=None):
     )
     if topic_id:
         monitors = monitors.filter(metric=str(topic_id))
-    return monitors.select_related("project").order_by("-created_at")
+    return monitors.select_related("project", "created_by").order_by("-created_at")
 
 
 def alert_rows(project, topic_id=None, *, now=None, with_value=None) -> list[dict]:

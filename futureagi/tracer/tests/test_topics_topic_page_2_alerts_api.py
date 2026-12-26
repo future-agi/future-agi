@@ -516,6 +516,50 @@ def test_alert_for_topic_prefers_below_then_above_then_growth(observe_project):
     assert alerts.alert_for_topic(observe_project, uuid.uuid4()) is None
 
 
+def test_what_an_alert_would_judge_is_told_before_it_is_saved(
+    auth_client, organization, workspace, observe_project, monkeypatch
+):
+    """The same answer the saved alert's row gives: value, days, or too few."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    where = {"project_id": str(observe_project.id), "topic_id": str(refunds.id)}
+
+    def asked(client=auth_client, **query):
+        return client.get(f"{ALERTS}level/", {**where, **query})
+
+    response = asked(viewer(organization, workspace), kind="measure_above")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"] == {
+        "value": 0.61,
+        "level": {"judged": True, "units": 100, "needed": 30, "days": 1},
+    }
+    saved = create(auth_client, observe_project, topic_id=str(refunds.id)).json()
+    assert saved["result"]["alert"]["level"] == response.json()["result"]["level"]
+
+    monkeypatch.setattr(alerts, "all_units", lambda *args: 100)
+    monkeypatch.setattr(alerts, "unit_count", lambda *args: 9)
+    counted = asked(kind="volume_below", threshold=2).json()["result"]
+    assert counted == {
+        "value": None,
+        "level": {"judged": False, "units": 9, "needed": 30, "days": 14},
+    }
+
+    assert asked(kind="volume_below", threshold=0).status_code == 400
+    assert asked(kind="new_topic").status_code == 400
+    other = topic(observe_project, "Gone")
+    other.delete()
+    assert asked(kind="measure_above", topic_id=str(other.id)).status_code == 404
+
+
+def test_a_row_names_who_made_the_alert(auth_client, observe_project, user):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+
+    row = create(auth_client, observe_project, topic_id=str(refunds.id)).json()
+
+    assert row["result"]["alert"]["made_by"] == {"id": str(user.id), "name": user.name}
+
+
 def test_hiding_and_unhiding_mutes_and_restores(observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refund status")

@@ -3,6 +3,7 @@ Topic alerts: the Alert me drawer on a topic page and the alerts in Topics
 settings.
 
 GET    /tracer/topics/alerts/                E39: the project's topic alerts
+GET    /tracer/topics/alerts/level/          what a new one would judge now
 POST   /tracer/topics/alerts/                E40: add one (or update the one
                                              already watching that condition)
 PATCH  /tracer/topics/alerts/<alert_id>/     E41: change one
@@ -29,7 +30,9 @@ from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics_alerts import (
     TopicAlertCreateRequestSerializer,
     TopicAlertDeletedResponseSerializer,
+    TopicAlertLevelQuerySerializer,
     TopicAlertListResponseSerializer,
+    TopicAlertNowResponseSerializer,
     TopicAlertResponseSerializer,
     TopicAlertsQuerySerializer,
     TopicAlertUpdateRequestSerializer,
@@ -147,6 +150,47 @@ class TopicAlertsView(TopicsLicenseRequired, APIView):
         )
         return self._gm.success_response(
             {"alert": alerts.alert_row(monitor, topic=topic, topic_known=True)}
+        )
+
+
+class TopicAlertLevelView(TopicsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @topics_gated
+    @validated_request(
+        query_serializer=TopicAlertLevelQuerySerializer,
+        responses={
+            200: TopicAlertNowResponseSerializer,
+            409: ApiErrorResponseSerializer,
+            **ERROR_RESPONSES,
+        },
+    )
+    def get(self, request):
+        """What an alert on the topic would judge if it was saved now: the
+        measure as the hourly check reads it, on how many days, or that the
+        topic holds too few sessions to judge."""
+        data = request.validated_query_data
+        project = scoped_project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        config = TopicConfig.objects.filter(project=project).first()
+        refused = topics_off(self._gm, config, read_only=True)
+        if refused is not None:
+            return refused
+        topic = Topic.objects.filter(project=project, id=data["topic_id"]).first()
+        if topic is None:
+            return self._gm.not_found("Topic not found")
+        level = alerts.judged_now(
+            project,
+            str(topic.id),
+            topic.lens,
+            kind=data["kind"],
+            measure=data["measure"],
+            threshold=data["threshold"],
+        )
+        return self._gm.success_response(
+            {"value": level.value, "level": alerts.level_row(level)}
         )
 
 
