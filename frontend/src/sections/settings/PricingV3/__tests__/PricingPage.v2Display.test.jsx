@@ -692,6 +692,10 @@ describe("PricingPage with the Pricing V2 reply", () => {
                 effective_date: "2026-12-26",
               },
             ],
+            lost_features: [
+              "Included data retention: 90d -> 30d",
+              "Security Pack add-on removed (Not part of Team)",
+            ],
           },
         },
       });
@@ -701,6 +705,13 @@ describe("PricingPage with the Pricing V2 reply", () => {
       fireEvent.click(screen.getByRole("button", { name: "Switch to Team" }));
 
       await screen.findByTestId("upgrade-removed-addons");
+      expect(screen.getAllByText(/Security Pack.*removed/)).toHaveLength(1);
+      expect(screen.getByTestId("upgrade-lost-features")).toHaveTextContent(
+        /:• Included data retention: 90d -> 30d$/,
+      );
+      expect(screen.queryByTestId("security-pack-keeps")?.textContent).toBe(
+        isNamed ? undefined : "Your organization keeps SAML SSO.",
+      );
       if (isNamed) {
         expect(
           await screen.findByTestId("single-sign-on-ends"),

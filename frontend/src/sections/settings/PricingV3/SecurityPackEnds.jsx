@@ -1,5 +1,9 @@
 import PropTypes from "prop-types";
-import { joinWithAnd, securityPackFeatureLabels } from "./pricingV2Catalog";
+import {
+  joinWithAnd,
+  securityPackFeatureLabels,
+  securityPackKeeps,
+} from "./pricingV2Catalog";
 import useSingleSignOn from "./useSingleSignOn";
 
 /**
@@ -9,18 +13,19 @@ import useSingleSignOn from "./useSingleSignOn";
  */
 export default function SecurityPackEnds({ addon, pricingV2, staying }) {
   const isSignOnInUse = useSingleSignOn();
-  const labels = (only) =>
-    joinWithAnd(securityPackFeatureLabels(addon, pricingV2, only));
-  const ending = labels(
-    (key) =>
-      !staying.includes(key) &&
-      !(key === "saml_sso" && isSignOnInUse !== false),
+  const ending = joinWithAnd(
+    securityPackFeatureLabels(
+      addon,
+      pricingV2,
+      (key) =>
+        !staying.includes(key) &&
+        !(key === "saml_sso" && isSignOnInUse !== false),
+    ),
   );
-  const kept = labels((key) => staying.includes(key));
 
   return [
     ending && `Removing Security Pack turns off ${ending} immediately.`,
-    kept && `Your organization keeps ${kept}.`,
+    securityPackKeeps(addon, pricingV2, staying),
     "Unused time is prorated on your next invoice.",
   ]
     .filter(Boolean)

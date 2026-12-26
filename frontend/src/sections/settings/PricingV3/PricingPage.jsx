@@ -111,6 +111,7 @@ import {
   billingDay,
   downgradeNotice,
   errorReason,
+  otherChanges,
 } from "./planChange";
 import {
   annualPlanSavings,
@@ -120,6 +121,7 @@ import {
   resolveOneTimeCreditTerms,
   resolvePlanIntervalQuote,
   securityPackFeatureLabels,
+  securityPackKeeps,
 } from "./pricingV2Catalog";
 import SecurityPackEnds from "./SecurityPackEnds";
 import SingleSignOnNotice from "./SingleSignOnNotice";
@@ -2128,9 +2130,24 @@ export default function PricingPage() {
   const removedPack = previewState.data?.removed_addons?.find?.(
     (one) => one.addon === "security_pack",
   );
-  const packEndNotice = removedPack && !rightsThatStay.includes("saml_sso") && (
-    <SingleSignOnNotice removedOn={removedPack.effective_date} />
+  const packKeeps = securityPackKeeps(
+    addons.find((a) => a.key === "security_pack"),
+    data?.pricing_v2,
+    rightsThatStay,
   );
+  const packEndNotice = removedPack && (
+    <>
+      {packKeeps && (
+        <Typography variant="caption" data-testid="security-pack-keeps">
+          {packKeeps}
+        </Typography>
+      )}
+      {!rightsThatStay.includes("saml_sso") && (
+        <SingleSignOnNotice removedOn={removedPack.effective_date} />
+      )}
+    </>
+  );
+  const changesWithPlan = otherChanges(previewState.data);
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
   const storageNote = storageBillingNote(data?.pricing?.storage);
 
@@ -2965,32 +2982,31 @@ export default function PricingPage() {
                   </Alert>
                 )}
               {packEndNotice}
-              {Array.isArray(previewState.data.lost_features) &&
-                previewState.data.lost_features.length > 0 && (
-                  <Box data-testid="upgrade-lost-features">
+              {changesWithPlan.length > 0 && (
+                <Box data-testid="upgrade-lost-features">
+                  <Typography
+                    variant="caption"
+                    fontWeight={600}
+                    display="block"
+                  >
+                    Features changing
+                    {previewState.data.effective_date
+                      ? ` effective ${previewState.data.effective_date}`
+                      : ""}
+                    :
+                  </Typography>
+                  {changesWithPlan.map((item) => (
                     <Typography
+                      key={item}
                       variant="caption"
-                      fontWeight={600}
+                      color="text.secondary"
                       display="block"
                     >
-                      Features changing
-                      {previewState.data.effective_date
-                        ? ` effective ${previewState.data.effective_date}`
-                        : ""}
-                      :
+                      • {item}
                     </Typography>
-                    {previewState.data.lost_features.map((item) => (
-                      <Typography
-                        key={item}
-                        variant="caption"
-                        color="text.secondary"
-                        display="block"
-                      >
-                        • {item}
-                      </Typography>
-                    ))}
-                  </Box>
-                )}
+                  ))}
+                </Box>
+              )}
             </Stack>
           ) : (
             <Alert severity="info" sx={{ my: 1 }}>

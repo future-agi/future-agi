@@ -72,6 +72,24 @@ describe("ConfirmDowngrade", () => {
     await vi.waitFor(() => expect(axios.get).toHaveBeenCalled());
   });
 
+  it("names an add-on that goes with the plan once", async () => {
+    renderWindow({
+      ...TO_DEVELOPER,
+      removed_addons: [
+        { addon: "security_pack", display_name: "Security Pack" },
+      ],
+      lost_features: [
+        "Workspaces: 10 -> 1",
+        "Security Pack add-on removed (Not part of Developer)",
+      ],
+    });
+
+    expect(await screen.findAllByText(/Security Pack/)).toHaveLength(1);
+    expect(screen.getByTestId("downgrade-lost-features")).toHaveTextContent(
+      /:• Workspaces: 10 -> 1$/,
+    );
+  });
+
   it("asks for nothing while the window is closed", () => {
     renderWindow(null, { open: false });
     expect(axios.get).not.toHaveBeenCalled();

@@ -15,6 +15,7 @@ import React from "react";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useGatewayCreditSummary } from "src/sections/settings/BillingV2/gateway-credits/api";
 import { formatBalance } from "src/sections/settings/BillingV2/gateway-credits/format";
+import { otherChanges } from "src/sections/settings/PricingV3/planChange";
 import { fCurrency } from "src/utils/format-number";
 
 const ConfirmDowngrade = ({
@@ -33,9 +34,7 @@ const ConfirmDowngrade = ({
   const removedAddons = Array.isArray(preview?.removed_addons)
     ? preview.removed_addons
     : [];
-  const lostFeatures = Array.isArray(preview?.lost_features)
-    ? preview.lost_features
-    : [];
+  const lostFeatures = otherChanges(preview);
   const effectiveDate =
     preview?.effective_date || preview?.next_renewal_date || null;
 

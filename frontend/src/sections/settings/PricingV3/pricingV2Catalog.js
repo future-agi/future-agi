@@ -86,6 +86,14 @@ export function joinWithAnd(items) {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
+/** `staying` is the server's: had before the pack, or from another one. */
+export function securityPackKeeps(addon, pricingV2, staying) {
+  const kept = securityPackFeatureLabels(addon, pricingV2, (key) =>
+    staying.includes(key),
+  );
+  return kept.length ? `Your organization keeps ${joinWithAnd(kept)}.` : "";
+}
+
 const DEFAULT_CREDIT_SCOPE_LABEL =
   "Observe, Evals, Sandboxes, Deployments, Memory, AI Gateway, and RL Environments";
 
