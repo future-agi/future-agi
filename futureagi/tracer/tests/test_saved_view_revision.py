@@ -500,6 +500,69 @@ class TestSavedViewTabOrder:
         )
         assert not SavedViewTabOrder.objects.exists()
 
+    def test_partial_reorder_keeps_other_views_slots(
+        self, auth_client, project, workspace, user
+    ):
+        t1 = SavedView.objects.create(
+            project=project,
+            workspace=workspace,
+            created_by=user,
+            name="Traces 1",
+            tab_type="traces",
+            position=0,
+        )
+        t2 = SavedView.objects.create(
+            project=project,
+            workspace=workspace,
+            created_by=user,
+            name="Traces 2",
+            tab_type="traces",
+            position=1,
+        )
+        i1 = SavedView.objects.create(
+            project=project,
+            workspace=workspace,
+            created_by=user,
+            name="Imagine 1",
+            tab_type="imagine",
+            position=2,
+        )
+        i2 = SavedView.objects.create(
+            project=project,
+            workspace=workspace,
+            created_by=user,
+            name="Imagine 2",
+            tab_type="imagine",
+            position=3,
+        )
+        positions = {v.id: v.position for v in (t1, t2, i1, i2)}
+
+        initial = [str(t1.id), str(t2.id), str(i2.id), str(i1.id)]
+        assert reorder(auth_client, project, initial, 0).status_code == 200
+
+        resp_traces = reorder(auth_client, project, [str(t2.id), str(t1.id)], 1)
+        assert resp_traces.status_code == 200
+        expected_after_traces = [str(t2.id), str(t1.id), str(i2.id), str(i1.id)]
+        assert resp_traces.json()["result"]["tab_order"]["order"] == (
+            expected_after_traces
+        )
+        listing = auth_client.get(f"{BASE_URL}/?project_id={project.id}").json()[
+            "result"
+        ]
+        assert listing["tab_order"]["order"] == expected_after_traces
+        assert [v["id"] for v in listing["custom_views"]] == expected_after_traces
+
+        resp_imagine = reorder(auth_client, project, [str(i1.id), str(i2.id)], 2)
+        assert resp_imagine.status_code == 200
+        expected_after_imagine = [str(t2.id), str(t1.id), str(i1.id), str(i2.id)]
+        assert resp_imagine.json()["result"]["tab_order"]["order"] == (
+            expected_after_imagine
+        )
+        actual = dict(
+            SavedView.objects.filter(id__in=positions).values_list("id", "position")
+        )
+        assert actual == positions
+
     def test_workspace_bucket_and_clean(self, auth_client, workspace, user, project):
         view = SavedView.objects.create(
             workspace=workspace, created_by=user, name="Users", tab_type="users"

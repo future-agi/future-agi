@@ -129,6 +129,7 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 			rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: v.Code})
 			continue
 		}
+		c.Ended = h.mayBeGone(orgCfg, c.ProviderID, model)
 		kept = append(kept, c)
 	}
 	return h.chooseManagedSourcesWithEndpoints(rc, orgCfg, kept, endpoints), rejected
@@ -329,18 +330,24 @@ func (h *Handlers) chooseManagedSources(rc *models.RequestContext, orgCfg *tenan
 }
 
 func (h *Handlers) chooseManagedSourcesWithEndpoints(rc *models.RequestContext, orgCfg *tenant.OrgConfig, pool []routing.AutoCandidate, endpoints map[string]*catalog.Endpoint) []routing.AutoCandidate {
-	byModel := map[string][]int{}
+	// A source whose vendor ended the model is not weighed against one that has it.
+	type offer struct {
+		model string
+		ended bool
+	}
+	byModel := map[offer][]int{}
 	for i, c := range pool {
 		if h.registry.IsManaged(c.ProviderID) && !orgHasCredentials(orgCfg, c.ProviderID) {
-			byModel[c.Model] = append(byModel[c.Model], i)
+			byModel[offer{c.Model, c.Ended}] = append(byModel[offer{c.Model, c.Ended}], i)
 		}
 	}
 	drop := map[int]bool{}
 	var choices []sourceChoice
-	for model, idx := range byModel {
+	for of, idx := range byModel {
 		if len(idx) < 2 {
 			continue
 		}
+		model := of.model
 		sources := make([]eligibility.Source, len(idx))
 		for j, i := range idx {
 			sources[j] = h.managedSource(pool[i].ProviderID, model)

@@ -37,7 +37,12 @@ import { isModelTimeout, lowerTimeoutLimits } from "./modelTimeoutLimits";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
-import { statusCode, useTyped } from "./typedEntries";
+import {
+  fallbackField,
+  statusCode,
+  useOfferedModels,
+  useTyped,
+} from "./typedEntries";
 
 // ---------- Section wrapper for collapsible cards ----------
 // The header is a button that says whether the section is open; Enter or
@@ -197,6 +202,7 @@ const RoutingConfigTab = ({
     const updated = { ...fallbacks };
     delete updated[primary];
     onChange({ ...config, model_fallbacks: updated });
+    type({ [fallbackField(primary)]: "" });
   };
 
   const fallbackEntries = Object.entries(fallbacks);
@@ -334,6 +340,9 @@ const RoutingConfigTab = ({
   // Model timeouts config
   const modelTimeouts = config.model_timeouts || config.modelTimeouts || {};
   const newTimeoutModel = typed.timeoutModel ?? "";
+  const timeoutModels = useOfferedModels(availableModels, newTimeoutModel, () =>
+    type({ timeoutModel: "" }),
+  );
   const newTimeoutValue = typed.timeout ?? "";
   const timeoutUnreadable =
     newTimeoutValue.trim() !== "" && !isModelTimeout(newTimeoutValue);
@@ -1267,12 +1276,14 @@ const RoutingConfigTab = ({
               select
               size="small"
               label="Model"
-              value={newTimeoutModel}
+              value={
+                timeoutModels.includes(newTimeoutModel) ? newTimeoutModel : ""
+              }
               onChange={(e) => type({ timeoutModel: e.target.value })}
               sx={{ minWidth: 200 }}
             >
               <MenuItem value="">None</MenuItem>
-              {availableModels.map((m) => (
+              {timeoutModels.map((m) => (
                 <MenuItem key={m} value={m}>
                   {m}
                 </MenuItem>

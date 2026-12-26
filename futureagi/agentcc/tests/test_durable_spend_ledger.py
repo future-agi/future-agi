@@ -16,6 +16,7 @@ from agentcc.models import (
     AgentccAPIKey,
     AgentccOrgConfig,
     AgentccRequestLog,
+    AgentccSavedLogRetention,
     AgentccSpendLedger,
 )
 from agentcc.services import retention
@@ -80,6 +81,9 @@ class TestDurableSpendLedger:
             version=1,
             is_active=True,
             privacy={"retention": {"request_log_days": 7}},
+        )
+        AgentccSavedLogRetention.objects.create(
+            organization=organization, request_log_days=7
         )
 
         # Expired logs: explicit auth_key_name, ID-only key, cache hit, soft-deleted.

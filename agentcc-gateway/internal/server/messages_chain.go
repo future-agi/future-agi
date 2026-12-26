@@ -38,6 +38,7 @@ type messagesChain struct {
 	model    string             // what routing sends it
 	req      models.NativeBody
 	headers  map[string]string
+	asked    string // the model that the checks on the request read, for model
 
 	answer  []byte        // the serving provider's answer, not streamed
 	begun   sync.Map      // of each streamed attempt that began: its chunks -> *begunStream
@@ -85,6 +86,7 @@ func (c *messagesChain) carrying(ctx context.Context, rc *models.RequestContext,
 		*carrier = *chat
 	}
 	carrier.Model, carrier.Stream, carrier.TranslatedFrom = c.model, rc.IsStream, "anthropic"
+	c.asked = checkedModel(rc)
 	before := rc.Request
 	rc.Request = carrier
 	defer func() { rc.Request = before }()
@@ -187,6 +189,21 @@ func (h *Handlers) messagesFailure(w http.ResponseWriter, rc *models.RequestCont
 		err = h.attemptLimitError(w, rc, err)
 	}
 	return nativeStreamProviderFailure(rc, err)
+}
+
+// nameRefusingProvider gives failure, what the caller is told of err, the headers of a
+// single call's refusal when a provider refused the call: that provider, and whose key it
+// ran on. The chain may have asked others after it.
+func (h *Handlers) nameRefusingProvider(w http.ResponseWriter, rc *models.RequestContext, err, failure error) {
+	var refused, told *models.APIError
+	if !errors.As(err, &refused) || refused.ProviderStatus < http.StatusBadRequest || !errors.As(failure, &told) {
+		return
+	}
+	h.setAgentccErrorHeaders(w, rc)
+	about, _ := told.Metadata.(map[string]any)
+	if id, _ := about["provider"].(string); id != "" {
+		w.Header().Set("x-agentcc-provider", id)
+	}
 }
 
 // call is one attempt that is not streamed. The answer's text and usage come back

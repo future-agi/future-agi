@@ -3286,27 +3286,32 @@ def _session_having_clause(
                 raise TrajectoryHydrationUnavailable(
                     "logical_session_message_unsupported"
                 )
-            text_operator = {
-                "equals": "=",
-                "not_equals": "!=",
-                "contains": "ILIKE",
-                "not_contains": "NOT ILIKE",
-                "starts_with": "ILIKE",
-                "ends_with": "ILIKE",
-            }.get(str(filter_op or ""))
-            if text_operator is None:
-                clauses.append("0 = 1")
+            op_str = str(filter_op or "")
+            if op_str in ("equals", "not_equals"):
+                counter += 1
+                param_name = f"session_having_{counter}"
+                op = "=" if op_str == "equals" else "!="
+                params[param_name] = filter_value
+                clauses.append(f"{message_column} {op} %({param_name})s")
                 continue
-            counter += 1
-            param_name = f"session_having_{counter}"
-            if filter_op in ("contains", "not_contains"):
-                filter_value = f"%{filter_value}%"
-            elif filter_op == "starts_with":
-                filter_value = f"{filter_value}%"
-            elif filter_op == "ends_with":
-                filter_value = f"%{filter_value}"
-            params[param_name] = filter_value
-            clauses.append(f"{message_column} {text_operator} %({param_name})s")
+            if op_str in ("contains", "not_contains", "starts_with", "ends_with"):
+                from tracer.services.clickhouse.query_builders.filters import (
+                    build_literal_text_predicate,
+                )
+
+                counter += 1
+                param_name = f"session_having_{counter}"
+                params[param_name] = filter_value
+                clauses.append(
+                    build_literal_text_predicate(
+                        message_column,
+                        param_name,
+                        op_str,
+                        case_insensitive=True,
+                    )
+                )
+                continue
+            clauses.append("0 = 1")
             continue
 
         counter += 1
@@ -4830,8 +4835,8 @@ def _user_aggregate_source_sql(
     eval_cte = ""
     eval_join = ""
     eval_columns = (
-        "coalesce(ue.bool_eval_pass_rate, 0) AS bool_eval_pass_rate,\n"
-        "            coalesce(ue.avg_output_float, 0) AS avg_output_float"
+        "ue.bool_eval_pass_rate AS bool_eval_pass_rate,\n"
+        "            ue.avg_output_float AS avg_output_float"
     )
     if needs_eval:
         # The logger has no project_id. Match UsersListManager._read_evals /

@@ -9,6 +9,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 )
 
 // Provider failures as the client gets them (DX-ERRORS-1). An error a
@@ -35,17 +36,21 @@ const codeProviderAuthFailed = "provider_auth_failed"
 const codeProviderModelNotPermitted = "provider_model_not_permitted"
 
 // stampProvider records on err, a provider call's error, the ID of the
-// provider that was called, when err is that provider's own failure and no
+// provider that was called, and what the client is told if the model is gone there
+// (rc.Ended), when err is that provider's own failure and no
 // provider is recorded on it yet. It runs where the call was made, so the
 // answer names the provider that failed even after a fallback hop has moved
 // rc.Provider elsewhere. The error is the adapter's, made for this call and
 // not yet shared.
-func stampProvider(err error, providerID string) {
+func stampProvider(rc *models.RequestContext, err error, providerID string) {
 	var apiErr *models.APIError
 	if providerID == "" || !errors.As(err, &apiErr) || apiErr.Provider != "" || !isProviderFailure(apiErr) {
 		return
 	}
 	apiErr.Provider = providerID
+	if rc != nil && rc.Ended.Provider == providerID {
+		apiErr.ModelEnded = rc.Ended.Reason
+	}
 }
 
 // isProviderFailure reports whether e is a provider's failure: the
@@ -69,8 +74,40 @@ func providerFailure(rc *models.RequestContext, err error) error {
 		name = rc.Provider
 	}
 	out := attributeProviderFailure(apiErr, name, credentialOwner(rc))
+	sayModelEnded(rc, apiErr, name, out)
 	waitForAccount(rc, out)
 	return out
+}
+
+// sayModelEnded makes out, provider name's failure e as the client gets it, the 410
+// model_expired with the replacement when the provider answered that the model is gone
+// and its vendor's day for it is past. That is said of the model that e's attempt asked
+// for: by e itself where the call recorded it (stampProvider), by rc.Ended on a route
+// with one attempt. The provider's own answer stays in the metadata, and in e for
+// failover, retries and the log.
+func sayModelEnded(rc *models.RequestContext, e *models.APIError, name string, out *models.APIError) {
+	reason := e.ModelEnded
+	if e.Provider == "" && rc != nil && rc.Ended.Provider == name {
+		reason = rc.Ended.Reason
+	}
+	if reason == "" || !routing.IsModelGone(e) {
+		return
+	}
+	ended := (&Verdict{Code: eligibility.CodeModelExpired, Message: reason, Status: http.StatusGone}).apiError()
+	out.Status, out.Type, out.Code, out.Message = ended.Status, ended.Type, ended.Code, ended.Message
+	if meta, ok := out.Metadata.(map[string]any); ok {
+		meta["reason"] = ended.Code
+	}
+}
+
+// endedModelFailure is err, a job's: as the client gets it when the model is gone, as it
+// came otherwise.
+func endedModelFailure(rc *models.RequestContext, err error) error {
+	var failed *models.APIError
+	if errors.As(err, &failed) && failed.ModelEnded != "" && routing.IsModelGone(failed) {
+		return providerFailure(rc, err)
+	}
+	return err
 }
 
 // waitForAccount sets the wait of failure, a provider's as the client gets it,

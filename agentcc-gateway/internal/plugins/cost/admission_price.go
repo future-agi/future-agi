@@ -138,7 +138,7 @@ func (p *Plugin) listedForChat(rc *models.RequestContext, a *models.Attempt) boo
 	}
 	for _, model := range catalogueNames(rc, a) {
 		if info, ok := db.Get(model); ok {
-			return info.Mode == modeldb.ModeChat
+			return info.Mode == modeldb.ModeChat || info.Mode == modeldb.ModeRealtime
 		}
 	}
 	return false

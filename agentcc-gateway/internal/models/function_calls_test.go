@@ -185,3 +185,43 @@ func TestMessageKeepsFunctionCallOnTheWire(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeLegacyFunctionCalls(t *testing.T) {
+	orig := []Message{
+		{Role: "user", Content: json.RawMessage(`"weather?"`)},
+		{Role: "assistant", FunctionCall: &FunctionCall{Name: "get_weather", Arguments: `{"city":"NYC"}`}},
+		{Role: "function", Name: "get_weather", Content: json.RawMessage(`"72F"`)},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "call_legacy_1", Type: "function", Function: FunctionCall{Name: "other", Arguments: `{}`}}}, FunctionCall: &FunctionCall{Name: "get_weather", Arguments: `{"city":"SF"}`}},
+		{Role: "function", Name: "get_weather", Content: json.RawMessage(`"60F"`)},
+	}
+
+	got := NormalizeLegacyFunctionCalls(orig)
+	if len(got) != len(orig) {
+		t.Fatalf("len(got) = %d, want %d", len(got), len(orig))
+	}
+	// Original messages are untouched so guardrails see the original call before translation.
+	if orig[1].FunctionCall == nil || len(orig[1].ToolCalls) != 0 || orig[2].Role != "function" {
+		t.Fatalf("NormalizeLegacyFunctionCalls mutated original slice: %+v %+v", orig[1], orig[2])
+	}
+
+	if got[1].FunctionCall != nil || len(got[1].ToolCalls) != 1 {
+		t.Fatalf("msg[1] = %+v, want 1 tool_call and nil function_call", got[1])
+	}
+	id1 := got[1].ToolCalls[0].ID
+	if id1 == "" || id1 == "call_legacy_1" {
+		t.Fatalf("id1 = %q, want non-empty ID avoiding existing call_legacy_1", id1)
+	}
+	if got[2].Role != "tool" || got[2].ToolCallID != id1 || got[2].Name != "get_weather" {
+		t.Fatalf("msg[2] = %+v, want role=tool paired with %q", got[2], id1)
+	}
+	if got[3].FunctionCall != nil || len(got[3].ToolCalls) != 2 {
+		t.Fatalf("msg[3] = %+v, want existing + legacy tool_call", got[3])
+	}
+	id2 := got[3].ToolCalls[1].ID
+	if id2 == "" || id2 == id1 || id2 == "call_legacy_1" {
+		t.Fatalf("id2 = %q, want distinct synthetic ID", id2)
+	}
+	if got[4].Role != "tool" || got[4].ToolCallID != id2 {
+		t.Fatalf("msg[4] = %+v, want role=tool paired with %q", got[4], id2)
+	}
+}

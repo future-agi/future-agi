@@ -9,7 +9,7 @@ and returns a plain Python dictionary ready for JSON serialization.
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from functools import cache
 from importlib.resources import files
 from itertools import accumulate
@@ -373,6 +373,59 @@ def _add_unstored(stored, unstored):
     stored["total_cost"] += unstored["total_cost"]
     stored["error_count"] += unstored["error_count"]
     stored["cache_hit_count"] += unstored["cache_hit_count"]
+
+
+def get_cache_savings(queryset, period_start, period_end, metric_buckets=None):
+    """What the answers served from the cache cost when they were paid for.
+
+    A cached answer keeps its token counts, so a paid request of the same model and
+    size shows what each one would have cost. A hit without such a request (paid for
+    before the period, its log not stored, or without a price or tokens) is counted in
+    ``uncounted_hits`` and never guessed: the value is a floor then. ``averaged_hits``
+    had paid requests at different costs, so their part is an average.
+
+    Not a part of the overview, because it groups every request of the period.
+    """
+    stored = queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
+    stored_hits = stored.filter(cache_hit=True).count()
+    unstored = _unstored_totals(metric_buckets, period_start, period_end)
+    hits = stored_hits + (unstored["cache_hit_count"] if unstored else 0)
+    saved, counted, averaged = Decimal("0"), 0, 0
+    if stored_hits:
+        # An answer that a check withheld was paid for; a request that failed was not.
+        paid = Q(cache_hit=False) & PRICED_LOG_Q & ~(_ANALYTICS_ERROR_Q & Q(cost=0))
+        sizes = (
+            stored.exclude(input_tokens=0, output_tokens=0)
+            .order_by()
+            .values("model", "input_tokens", "output_tokens")
+            .annotate(
+                hits=Count("id", filter=Q(cache_hit=True)),
+                paid=Count("id", filter=paid),
+                paid_cost=Sum("cost", filter=paid),
+                lowest=Min("cost", filter=paid),
+                highest=Max("cost", filter=paid),
+            )
+            .filter(hits__gt=0, paid__gt=0)
+        )
+        for size in sizes:
+            saved += size["paid_cost"] * size["hits"] / size["paid"]
+            counted += size["hits"]
+            if size["lowest"] != size["highest"]:
+                averaged += size["hits"]
+    return {
+        "cache_savings": {
+            "value": (
+                format(saved.quantize(Decimal("0.000001"), rounding=ROUND_DOWN), "f")
+                if counted or not hits
+                else None
+            ),
+            "hits": hits,
+            "uncounted_hits": hits - counted,
+            "averaged_hits": averaged,
+        },
+        "period_start": period_start.isoformat(),
+        "period_end": period_end.isoformat(),
+    }
 
 
 def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):

@@ -219,6 +219,9 @@ const getEvaluationMappingPayload = (
       config: {
         mapping: evalMapping,
         config: {},
+        ...(Object.keys(evalItem.params ?? {}).length > 0 && {
+          params: evalItem.params,
+        }),
         reasonColumn: data.config.reasonColumn,
       },
     };
@@ -309,5 +312,6 @@ export const formatProjectEvals = (evalConfigs) => {
     models: evalItem?.available_models ?? [],
     tags: evalItem.eval_template?.tags ?? [],
     fromProject: true,
+    params: evalItem.params ?? {},
   }));
 };

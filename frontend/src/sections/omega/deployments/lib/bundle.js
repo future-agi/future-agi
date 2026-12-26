@@ -18,6 +18,7 @@
 // graph's module in the bundle, no setting Omega does not apply) and its
 // refusal is shown as it says it.
 
+import { graphFilesOf, startCommandOf, startsWithPython } from "./pythonAgent";
 import { TarError, readTar, writeTar } from "./tar";
 
 export const PROJECT_MANIFEST = "omega.studio.json";
@@ -156,12 +157,23 @@ export function readManifest(bytes) {
   if (!parsed || typeof parsed !== "object" || !Array.isArray(entries)) {
     throw new BundleError(`${PROJECT_MANIFEST} has no entries list.`);
   }
-  if (entries.length === 0) {
+  // No entry is needed where the project is started by a command of its own or
+  // names graphs: the server takes both (EE pipeline/bundle.ts checkManifest).
+  const command = startCommandOf(parsed);
+  const graphs = graphFilesOf(parsed);
+  if (entries.length === 0 && command.length === 0 && graphs.length === 0) {
     throw new BundleError(`${PROJECT_MANIFEST} lists no entries.`);
   }
   return {
     file: PROJECT_MANIFEST,
     name: typeof parsed.name === "string" ? parsed.name : null,
+    ...(entries.length === 0
+      ? {
+          runs: command.length
+            ? `Started with: ${command.join(" ")}`
+            : `Graphs from: ${graphs.join(", ")}`,
+        }
+      : {}),
     entries: entries.map((entry) => ({
       id: typeof entry?.id === "string" ? entry.id : null,
       label: typeof entry?.label === "string" ? entry.label : null,
@@ -270,6 +282,18 @@ export function buildStepsOf(read) {
   ];
 }
 
+/** Whether the agent is started with Python (./pythonAgent.js); `read` as in buildStepsOf. */
+export function needsPython(read) {
+  try {
+    return startsWithPython(
+      JSON.parse(new TextDecoder().decode(read(PROJECT_MANIFEST))),
+      read,
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The packages that a deploy would install: what package.json needs to run,
  * without those the server brings along (EE builds/oss/deps/package-manifest.ts).
@@ -310,6 +334,8 @@ async function finish({
   excluded,
   manifest,
   packages,
+  buildSteps,
+  python,
   source,
 }) {
   if (archive.length > MAX_BUNDLE_BYTES) {
@@ -331,6 +357,8 @@ async function finish({
     excluded,
     manifest,
     packages,
+    buildSteps,
+    python,
   };
 }
 
@@ -404,6 +432,9 @@ export async function bundleFolder(picked) {
       entries.find((entry) => entry.path === PACKAGE_FILE)?.data,
     ),
     buildSteps: buildStepsOf(
+      (name) => entries.find((entry) => entry.path === name)?.data,
+    ),
+    python: needsPython(
       (name) => entries.find((entry) => entry.path === name)?.data,
     ),
     source: "folder",
@@ -498,6 +529,7 @@ export async function readBundleArchive(file) {
     buildSteps: buildStepsOf(
       (name) => members.find((m) => m.path === name)?.data,
     ),
+    python: needsPython((name) => members.find((m) => m.path === name)?.data),
     source: "archive",
   });
 }

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { isRouteRefusedByGateway } from "../lib/routeCapabilities";
+import {
+  isRouteRefusedByGateway,
+  isSandboxRouteEnabled,
+} from "../lib/routeCapabilities";
 import {
   CancelledError,
   isCancelledError,
@@ -105,6 +108,51 @@ export function pollIntervalUnlessGatewayRefused(intervalMs, enabled = true) {
     if (!enabled) return false;
     if (isRouteRefusedByGateway(query?.state?.error)) return false;
     return intervalMs;
+  };
+}
+
+const COMMANDS_POLL_MS = 5_000;
+
+/**
+ * The commands that a sandbox keeps, on a server with backgroundCommands. They
+ * are read again until each of them has ended; `shown` is followed anyway.
+ */
+export function useKeptCommands(id, { shown, enabled }) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  return useQuery({
+    queryKey: sandboxKeys.sub(scope, id, "commands"),
+    queryFn: () => api.listCommands(id),
+    enabled,
+    retry,
+    refetchInterval: ({ state }) =>
+      (state.data ?? []).some(
+        (one) => one.state === "running" && one.execId !== shown,
+      ) && COMMANDS_POLL_MS,
+  });
+}
+
+/** A refusal that stands: not a sign-in to renew, a slow line or a crowd. */
+const isRefusedForGood = ({ status } = {}) =>
+  status >= 400 && status < 500 && ![401, 408, 429].includes(status);
+
+/**
+ * Whether commands go on without the page, and those that the sandbox keeps
+ * -> { keeps, commands }. The caps say so; but where the list of them is
+ * refused, nobody could find one again, so there each is streamed.
+ */
+export function useKeeping(sandbox, caps, shown) {
+  const isOffered =
+    isSandboxRouteEnabled(caps, "backgroundCommands") &&
+    !sandbox.readOnly &&
+    sandbox.state !== "destroyed";
+  const { data, error } = useKeptCommands(sandbox.id, {
+    shown,
+    enabled: isOffered,
+  });
+  return {
+    keeps: isOffered && !isRefusedForGood(error ?? undefined),
+    commands: data,
   };
 }
 

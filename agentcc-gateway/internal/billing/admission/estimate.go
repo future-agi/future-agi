@@ -28,6 +28,7 @@ type Estimate struct {
 	Inclusive        bool
 	Unpriced         bool
 	LongPrompt       bool
+	FeeMicros        int64 // the part of CreditBound for searches and for reading files
 }
 
 // WorstCase estimates the exact hop using its pinned inclusive card, its
@@ -35,7 +36,7 @@ type Estimate struct {
 // Token-only endpoint selection, arithmetic and rounding remain billing's
 // existing HighestCard/EstimateWorstCaseMicros path.
 func WorstCase(rc *models.RequestContext, providerID, model string, prices models.PriceLookup, markupBps, defaultMaxOut int) Estimate {
-	return WorstCaseOf(rc, rc.Request, providerID, model, prices, markupBps, defaultMaxOut)
+	return WorstCaseOf(rc, rc.FirstForm(providerID, model), providerID, model, prices, markupBps, defaultMaxOut)
 }
 
 // WorstCaseOf is WorstCase for req in place of rc.Request: the chat shape of a

@@ -86,8 +86,9 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 
 	setAuthMetadataFromRequest(rc, r)
 
-	// Caller dimensions, from the x-agentcc-metadata header.
-	applyCallerMetadata(rc, r, nil)
+	// Caller dimensions, from the x-agentcc-metadata header and the body's
+	// metadata field.
+	applyCallerMetadata(rc, r, models.FieldValue(body, "metadata"))
 	if sid := r.Header.Get("x-agentcc-session-id"); sid != "" {
 		if len(sid) > maxSessionIDLen {
 			models.WriteError(w, models.ErrBadRequest("session_id_too_long",

@@ -140,10 +140,10 @@ func TestNoBatchHoldsMoreThanThePartOfAll(t *testing.T) {
 		refused bool
 		call    bool // of 5 MiB, of another organization, beside the batch
 	}{
-		"lists":                          {75 * mib, lists(700), NoChecks, 10, false, true},
+		"lists":                          {75 * mib, lists(330), NoChecks, 10, false, true},
 		"more lists":                     {75 * mib, lists(1000), NoChecks, 10, true, true},
-		"lists with checks":              {75 * mib, lists(600), RewritingChecks, 10, false, true},
-		"lists with checks, all at once": {75 * mib, lists(600), RewritingChecks, 600, true, true},
+		"lists with checks":              {75 * mib, lists(320), RewritingChecks, 10, false, true},
+		"lists with checks, all at once": {75 * mib, lists(320), RewritingChecks, 320, true, true},
 		"texts":                          {75 * mib, texts, RewritingChecks, 1000, false, true},
 		"texts on a small gateway":       {16 * mib, texts, NoChecks, 1000, false, true},
 		"texts larger than the limit":    {8 * mib, texts, NoChecks, 1000, false, false},
@@ -182,12 +182,12 @@ func TestWhatABatchCountsFor(t *testing.T) {
 		want   int64
 	}{
 		// What they keep, and the ten largest.
-		"texts, ten at once": {batchItems(texts...), NoChecks, 10, (39*bytes(small)+bytes(large))*3/2/5 + 40*(390+3*48+275)/5 + 9*bytes(small) + bytes(large)},
+		"texts, ten at once": {batchItems(texts...), NoChecks, 10, (39*bytes(small)+bytes(large))*3/2/5 + 40*(390+3*48+585)/5 + 9*bytes(small) + bytes(large)},
 		// Never more than the text of all.
 		"texts, all at once":  {batchItems(texts...), NoChecks, 1000, 39*bytes(small) + bytes(large)},
-		"a list, one at once": {batchItems(list), NoChecks, 1, (390 + 48 + messages*275) / 5},
+		"a list, one at once": {batchItems(list), NoChecks, 1, (390 + 48 + messages*585) / 5},
 		// What they keep without the checks, and what one needs with them.
-		"lists and checks": {batchItems(list, list, list), RewritingChecks, 1, 3*(bytes(list)*3/2+390+48+messages*275)/5 + (48+messages*540)/5},
+		"lists and checks": {batchItems(slices.Repeat([]string{list}, 20)...), RewritingChecks, 1, 20*(bytes(list)*3/2+390+48+messages*585)/5 + (48+messages*630)/5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, _ := batchCharge(c.items, c.checks, c.atOnce); got < c.want-2 || got > c.want+2 { // rounding
@@ -380,4 +380,53 @@ func TestBatchesAreNotCountedWithoutALimit(t *testing.T) {
 			t.Errorf("%s: the batch was refused", name)
 		}
 	}
+}
+
+// On a small gateway (1 GiB), one organization's batches are capped at half of the room
+// for all batches, so a second organization still gets in. At 4 GiB nothing changes, and
+// one larger batch still runs when no other batch is open.
+func TestSmallGatewayLeavesBatchRoomForAnotherOrg(t *testing.T) {
+	const mib = 1 << 20
+	one := bodyTenant{key: "one", hasKey: true}
+	other := bodyTenant{key: "other", hasKey: true}
+	for name, c := range map[string]struct {
+		totalLimit int64
+		orgMax     int64
+		orgCap     int64
+		first      int64
+		second     int64
+	}{
+		"1 GiB, no memory cache": {82 * mib, 64 * mib, 20*mib + 512<<10, 10 * mib, 10*mib + 512<<10},
+		"1 GiB, memory cache on": {54 * mib, 64 * mib, 13*mib + 512<<10, 7 * mib, 6*mib + 512<<10},
+		"4 GiB":                  {256 * mib, 96 * mib, 48 * mib, 40 * mib, 8 * mib},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := NewBodyBudget(c.totalLimit, c.totalLimit/16*5, c.orgMax, 0).tracker
+			if !b.addBatch(one, c.first, new(atomic.Int64)) {
+				t.Fatalf("first batch of %d did not fit", c.first)
+			}
+			if !b.addBatch(one, c.second, new(atomic.Int64)) {
+				t.Fatalf("second batch of %d did not fit within %d", c.second, c.orgCap)
+			}
+			if b.addBatch(one, 1, new(atomic.Int64)) {
+				t.Fatalf("one organization exceeded its batch cap %d", c.orgCap)
+			}
+			if !b.addBatch(other, c.orgCap, new(atomic.Int64)) {
+				t.Fatalf("second organization could not get %d beside the first", c.orgCap)
+			}
+		})
+	}
+
+	t.Run("one larger batch still runs alone on 1 GiB", func(t *testing.T) {
+		b := NewBodyBudget(82*mib, 82*mib/16*5, 64*mib, 0).tracker
+		if !b.addBatch(one, 30*mib, new(atomic.Int64)) {
+			t.Fatal("a single larger batch did not fit when no other batch was open")
+		}
+		if b.addBatch(one, 1, new(atomic.Int64)) {
+			t.Fatal("a second batch of the same organization fit past its cap")
+		}
+		if !b.addBatch(other, 11*mib, new(atomic.Int64)) {
+			t.Fatal("another organization could not use the remaining batch room")
+		}
+	})
 }

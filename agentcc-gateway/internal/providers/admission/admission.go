@@ -2,7 +2,9 @@
 // max_concurrent of them in flight, and a call that finds every slot in use
 // waits at most queue_timeout for one. Past that it is refused with
 // provider_busy (503, Retry-After) before anything is sent upstream, so the
-// refusal costs the caller nothing and holds no connection.
+// refusal costs the caller nothing and holds no connection. When calls wait, a
+// slot that is given back goes to the caller that holds the fewest slots of the
+// instance, so one busy organization does not keep the others in line.
 //
 // A provider entry is a provider instance's ID: a config.yaml provider name,
 // or the ID of an org's own instance. Each instance has its own slots; the
@@ -13,6 +15,7 @@ package admission
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -47,14 +50,47 @@ const (
 // histogram's buckets.
 var waitBoundsMs = [...]float64{1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}
 
+type callerKey struct{}
+
+// WithCaller names whom the upstream calls of ctx count for. Calls of the same
+// name share the entries' slots as one caller.
+func WithCaller(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, callerKey{}, name)
+}
+
+// Caller is the name WithCaller gave ctx. The calls that have none count as one
+// caller.
+func Caller(ctx context.Context) string {
+	name, _ := ctx.Value(callerKey{}).(string)
+	return name
+}
+
 // Limiter holds one provider instance's upstream slots. Acquire before an
 // upstream call and Release when the call (a streamed body included) ends.
 type Limiter struct {
-	entry  string
-	slots  chan struct{}
-	wait   time.Duration
-	queued atomic.Int64
-	stats  *entryStats
+	entry string
+	max   int
+	wait  time.Duration
+	stats *entryStats
+
+	mu    sync.Mutex
+	taken int
+	// callers are those that hold a slot or wait for one.
+	callers map[string]*caller
+	// line is the calls that wait, the oldest first. It is empty while a slot
+	// is free: a slot given back goes straight to a call of the line.
+	line []*waiter
+}
+
+// caller is the slots that the calls of one name hold.
+type caller struct {
+	held, waiting int
+}
+
+// waiter is a call in line. served is closed once it has a slot.
+type waiter struct {
+	caller *caller
+	served chan struct{}
 }
 
 // New returns the slots of an instance of provider entry: maxConcurrent of
@@ -69,59 +105,143 @@ func New(entry string, maxConcurrent int, queueTimeout time.Duration) *Limiter {
 		queueTimeout = DefaultQueueTimeout
 	}
 	l := &Limiter{
-		entry: entry,
-		slots: make(chan struct{}, maxConcurrent),
-		wait:  queueTimeout,
+		entry:   entry,
+		max:     maxConcurrent,
+		wait:    queueTimeout,
+		callers: make(map[string]*caller),
 	}
 	register(l)
 	return l
 }
 
 // Acquire takes a slot. A call that finds every slot in use waits for one up
-// to the queue timeout and is then refused with models.ErrProviderBusy. When
+// to the queue timeout and is then refused with models.ErrProviderBusy. A slot
+// that is given back goes to the caller in line that holds the fewest, and to
+// the oldest of its calls; when several hold as few, the oldest call wins. When
 // ctx ends first (the request's deadline, or the caller left) it returns the
 // gateway timeout the adapters always answered a cut-short wait with.
 func (l *Limiter) Acquire(ctx context.Context) error {
-	select {
-	case l.slots <- struct{}{}:
+	name := Caller(ctx)
+	w := l.enter(name)
+	if w == nil {
 		l.stats.observe(0)
 		return nil
-	default:
 	}
 
-	l.queued.Add(1)
-	defer l.queued.Add(-1)
 	start := time.Now()
 	timer := time.NewTimer(l.wait)
 	defer timer.Stop()
 	select {
-	case l.slots <- struct{}{}:
+	case <-w.served:
 		l.stats.observe(time.Since(start))
 		return nil
 	case <-timer.C:
+		if !l.leave(name, w) { // served as the wait ended
+			l.stats.observe(time.Since(start))
+			return nil
+		}
 		l.stats.refuse(time.Since(start))
 		return models.ErrProviderBusy(l.entry)
 	case <-ctx.Done():
+		if !l.leave(name, w) {
+			l.release(name)
+		}
 		return models.ErrGatewayTimeout("provider concurrency limit reached")
 	}
 }
 
-// Release returns a slot Acquire took.
-func (l *Limiter) Release() {
-	<-l.slots
+// enter takes a free slot for a call of name, or puts the call in line and
+// returns its place.
+func (l *Limiter) enter(name string) *waiter {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.callers[name]
+	if c == nil {
+		c = &caller{}
+		l.callers[name] = c
+	}
+	if l.taken < l.max {
+		l.taken++
+		c.held++
+		return nil
+	}
+	w := &waiter{caller: c, served: make(chan struct{})}
+	c.waiting++
+	l.line = append(l.line, w)
+	return w
+}
+
+// leave takes w out of the line. It reports false when w has a slot already.
+func (l *Limiter) leave(name string, w *waiter) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.Index(l.line, w)
+	if i < 0 {
+		return false
+	}
+	l.line = slices.Delete(l.line, i, i+1)
+	w.caller.waiting--
+	l.forget(name)
+	return true
+}
+
+// Release returns the slot that Acquire took for a call of ctx.
+func (l *Limiter) Release(ctx context.Context) {
+	l.release(Caller(ctx))
+}
+
+func (l *Limiter) release(name string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.callers[name]
+	if c == nil || c.held == 0 {
+		return // given back already
+	}
+	c.held--
+	if len(l.line) == 0 {
+		l.taken--
+	} else {
+		next := 0
+		for i, w := range l.line {
+			if w.caller.held < l.line[next].caller.held {
+				next = i
+			}
+		}
+		w := l.line[next]
+		l.line = slices.Delete(l.line, next, next+1)
+		w.caller.waiting--
+		w.caller.held++
+		close(w.served)
+	}
+	l.forget(name)
+}
+
+// forget drops a caller that holds no slot and waits for none.
+func (l *Limiter) forget(name string) {
+	if c := l.callers[name]; c.held == 0 && c.waiting == 0 {
+		delete(l.callers, name)
+	}
 }
 
 // Entry is the provider entry the slots belong to.
 func (l *Limiter) Entry() string { return l.entry }
 
 // Cap is the instance's max_concurrent.
-func (l *Limiter) Cap() int { return cap(l.slots) }
+func (l *Limiter) Cap() int { return l.max }
 
 // InFlight is how many slots are taken.
-func (l *Limiter) InFlight() int { return len(l.slots) }
+func (l *Limiter) InFlight() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.taken
+}
 
 // Queued is how many calls wait for a slot.
-func (l *Limiter) Queued() int64 { return l.queued.Load() }
+func (l *Limiter) Queued() int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return int64(len(l.line))
+}
 
 // QueueTimeout is the longest a call waits for a slot.
 func (l *Limiter) QueueTimeout() time.Duration { return l.wait }

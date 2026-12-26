@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
@@ -77,7 +78,7 @@ func (p *Provider) GetResponse(ctx context.Context, id string) ([]byte, int, err
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.responsesURL()+"/"+url.PathEscape(id), nil)
 	if err != nil {
 		return nil, 0, models.ErrInternal(fmt.Sprintf("creating response retrieval request: %v", err))
@@ -111,15 +112,15 @@ func (p *Provider) responsesURL() string { return p.baseURL + "/openai/v1/respon
 
 // readResponse reads an answer of the Responses API that is not streamed.
 func (p *Provider) readResponse(resp *http.Response) ([]byte, int, error) {
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	body, err := answer.Read(resp.Body, maxResponseBytes+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
 	}
-	if len(answer) > maxResponseBytes {
+	if len(body) > maxResponseBytes {
 		return nil, resp.StatusCode, models.ErrUpstreamProvider(http.StatusBadGateway, "the provider's response is longer than the gateway reads")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, p.refusal(resp, answer)
+		return nil, resp.StatusCode, p.refusal(resp, body)
 	}
-	return answer, resp.StatusCode, nil
+	return body, resp.StatusCode, nil
 }

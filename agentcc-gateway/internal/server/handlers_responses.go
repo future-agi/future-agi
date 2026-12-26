@@ -31,6 +31,7 @@ import (
 func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -513,7 +514,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
 				var apiErr *models.APIError
@@ -580,6 +581,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
@@ -589,6 +591,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
 					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
+					return err
 				}
 				// Each target after the first is a failover; the first is held
 				// again only where it is not the one the request was admitted for.
@@ -772,7 +777,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
@@ -800,6 +805,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
@@ -809,6 +815,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
 					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
+					return err
 				}
 				// Each target after the first is a failover; the first is held
 				// again only where it is not the one the request was admitted for.
@@ -931,8 +940,12 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	providerSecrets := rc.ProviderSecrets()
 	events := streaming.NewEventReader(stream)
 	wantsMetadata := wantsStreamMetadata(rc)
-	var terminal *streaming.Event // the terminal event the metadata waits on
-	var afterTerminal []byte      // what the upstream sent after it
+	errs := newPassedOnErrors(w, flusher, rc)
+	defer errs.ended()
+	w, flusher = errs, errs
+	var terminal *streaming.Event   // the terminal event the metadata waits on
+	terminalFailed := false         // it is response.failed
+	var afterTerminal waitingEvents // what the upstream sent after it
 	sawTerminal := false
 	// streamErr is the error the stream ends with, when it stopped before its
 	// terminal event: the deadline, or an upstream that cut it.
@@ -976,14 +989,28 @@ relay:
 					held.failedWith(ev.Raw)
 				}
 			}
+			failed := isFailure || responsesUntypedErrorFrame(ev)
+			var send []byte
 			switch {
 			case terminal != nil:
-				afterTerminal = append(afterTerminal, ev.Raw...)
+				if afterTerminal.add(ev.Raw, failed); afterTerminal.size > maxHeldStreamBytes {
+					// More than the gateway keeps of a stream: it goes out as it came,
+					// without the metadata.
+					errs.passOn()
+					send = append(terminal.Raw, afterTerminal.bytes(nil)...)
+					terminal, afterTerminal = nil, waitingEvents{}
+				}
 			case isTerminal && wantsMetadata && !sawTerminal:
 				heldEvent := ev
-				terminal = &heldEvent
+				terminal, terminalFailed = &heldEvent, isFailure
 			default:
-				if _, writeErr := w.Write(ev.Raw); writeErr != nil {
+				if failed {
+					errs.failed()
+				}
+				send = ev.Raw
+			}
+			if len(send) > 0 {
+				if _, writeErr := w.Write(send); writeErr != nil {
 					slog.Warn("error writing response stream",
 						"request_id", rc.RequestID,
 						"error", writeErr,
@@ -994,7 +1021,7 @@ relay:
 				}
 				flusher.Flush()
 			}
-			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) ||
+			if isTerminal || failed ||
 				(!responsesAPIEvent(ev) && !keepsAlive(ev)) {
 				sawTerminal = true
 			}
@@ -1022,8 +1049,9 @@ relay:
 	if streamErr != nil {
 		rc.AddError(streamErr)
 	}
+	holdTail(held, errs.ended())
 	if terminal != nil {
-		holdResponsesTail(held, len(terminal.Raw)+len(afterTerminal))
+		holdTail(held, len(terminal.Raw)+longestCharge+afterTerminal.size)
 	}
 
 	// Run post-plugins (cost, logging, etc.) after stream completes, on the
@@ -1092,10 +1120,16 @@ relay:
 	if usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
 		h.rememberResponse(usage.response, ownerOrgID, continuation, true, false)
 	}
+	errs.settled(rc)
+	held.chargeFailure(rc)
 	if terminal != nil {
 		// The terminal event the metadata waited on, now that the
 		// post-plugins have priced the stream, then what followed it.
-		if _, err := w.Write(append(responsesWithStreamMetadata(*terminal, responsesStreamMetadata(rc)), afterTerminal...)); err != nil {
+		last := responsesWithStreamMetadata(*terminal, responsesStreamMetadata(rc))
+		if terminalFailed {
+			last = settledError(rc, last)
+		}
+		if _, err := w.Write(append(last, afterTerminal.settled(rc)...)); err != nil {
 			slog.Warn("error writing response stream",
 				"request_id", rc.RequestID,
 				"error", err,
@@ -1105,7 +1139,7 @@ relay:
 		}
 	}
 	redactEvent := func(apiErr *models.APIError) []byte {
-		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))
+		return responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(apiErr)))
 	}
 	switch {
 	case ended:

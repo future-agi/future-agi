@@ -5,13 +5,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"os"
 	"syscall"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -44,6 +44,10 @@ func NewNativeRelayClient(transport http.RoundTripper, timeout time.Duration) *h
 	}
 }
 
+// MaxModelListBytes bounds a provider's list of models. A large catalog has
+// some MB.
+const MaxModelListBytes = 10 << 20
+
 // The fixed set of texts NativeRelayFailure and RelayReadFailure report: one
 // for each kind of failure they tell apart; RelayRequestNotSent for any other
 // failure of a call that got no response; and RelayResponseIncomplete for any
@@ -61,6 +65,7 @@ const (
 	RelayInvalidAddress     = "invalid address"
 	RelayRequestNotSent     = "the request could not be sent"
 	RelayResponseIncomplete = "the response ended early"
+	RelayTooManyEntries     = "the response has more entries than the gateway reads"
 )
 
 // NativeRelayFailure is the text a relay reports for err, the error of a call
@@ -77,6 +82,8 @@ func NativeRelayFailure(err error) string {
 	switch {
 	case err == nil:
 		return RelayRequestNotSent
+	case errors.Is(err, answer.ErrTooManyEntries):
+		return RelayTooManyEntries
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) ||
 		(errors.As(err, &netErr) && netErr.Timeout()):
 		return RelayTimedOut
@@ -146,7 +153,7 @@ func ReadNativeRelayResponse(resp *http.Response, what string) ([]byte, int, err
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, resp.StatusCode, nil
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	body, err := answer.Read(resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, RelayReadError(err, resp.StatusCode, what)
 	}

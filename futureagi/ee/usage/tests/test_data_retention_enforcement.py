@@ -97,7 +97,7 @@ def test_active_retention_days_by_org_takes_the_shorter_window():
         patch.object(
             dre,
             "get_effective_retention_days",
-            side_effect=lambda org_id, _data_type: policy_days[org_id],
+            side_effect=lambda org_id, _data_type, **_: policy_days[org_id],
         ),
     ):
         windows = dre.active_retention_days_by_org("eval_results")
@@ -137,7 +137,7 @@ def test_purge_expired_eval_results_soft_deletes_per_org_window():
     ):
         result = dre.purge_expired_eval_results(now=now, batch_size=100)
 
-    mock_windows.assert_called_once_with("eval_results")
+    mock_windows.assert_called_once_with("eval_results", failed=set())
     soft_delete_mock.assert_called_once_with(batch_qs)
     assert result == {"org-1": {"eval_results": 2}}
 

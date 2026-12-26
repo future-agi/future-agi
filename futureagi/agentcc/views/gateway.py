@@ -228,6 +228,7 @@ from agentcc.services.guardrail_sync import (
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
 )
+from agentcc.services.log_mode_offer import refuse_mode_not_offered
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_server_entry_error,
     mcp_managed_servers_write_error,
@@ -276,6 +277,11 @@ from agentcc.services.provider_key_hint import (
     with_key_hint,
 )
 from agentcc.services.provider_label import MANAGED
+from agentcc.services.retention import (
+    log_retention_state,
+    save_entered_retention,
+    without_cleared_days,
+)
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     GATEWAY_SILENT,
@@ -748,7 +754,7 @@ def _refuse_new_check_error(section, org):
 
 def _guardrail_notes_of(config):
     """What a save answers about saved checks with a mistake; nothing without one."""
-    notes = guardrail_notes(config.guardrails)
+    notes = guardrail_notes(config.guardrails, org_id=config.organization_id)
     return {"guardrail_notes": notes} if notes else {}
 
 
@@ -1526,6 +1532,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result["providers"] = providers_map
             result["gateway_log_storage_mode"] = storage_mode
             result["logging"] = logging_info
+            if org is not None:
+                result["log_retention"] = log_retention_state(
+                    org, org_config.privacy if org_config is not None else None
+                )
             if gateway_node_batch is not None:
                 result["batch"] = gateway_node_batch
             gateway_info: dict[str, Any] = {"status": gateway_status}
@@ -1855,6 +1865,16 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             submitted, organization=org, lookups=lookups
                         )
                     setattr(cfg, field, value)
+                if "privacy" in config_patch:
+                    cfg.privacy = without_cleared_days(
+                        config_patch["privacy"], cfg.privacy
+                    )
+
+            def _saved(cfg: AgentccOrgConfig) -> None:
+                if "privacy" in config_patch:
+                    save_entered_retention(
+                        org, config_patch["privacy"], cfg.privacy, request.user
+                    )
 
             updater = _validate_guardrail_edit(
                 _updater,
@@ -1870,6 +1890,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 expected_version=expected_version,
                 expected_sections=tuple(config_patch),
                 lock_credentials=bool(mcp_servers),
+                on_saved=_saved,
             )
             data = {"version": new_config.version, "gateway_synced": synced}
             if "guardrails" in config_patch:
@@ -4149,8 +4170,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             return self._gm.bad_request("Resource URI is required.")
         try:
             client = get_gateway_client()
-            result = client.mcp_read_resource(org.id, uri)
-            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+            vs = mcp_admin.item_virtual_server(
+                org, gateway_mcp_admin.list_resources, "uri", uri
+            )
+            result = client.mcp_read_resource(org.id, uri, vs)
+            return self._gm.success_response(mcp_admin.with_access_refusal(result, vs))
+        except mcp_admin.ToolRunRefused as e:
+            return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:
             return self._mcp_gateway_failed(e, org, "resources")
         except Exception as e:  # noqa: BLE001 - action boundary
@@ -4180,8 +4206,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         arguments = request.validated_data.get("arguments") or {}
         try:
             client = get_gateway_client()
-            result = client.mcp_get_prompt(org.id, name, arguments)
-            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+            vs = mcp_admin.item_virtual_server(
+                org, gateway_mcp_admin.list_prompts, "name", name
+            )
+            result = client.mcp_get_prompt(org.id, name, arguments, vs)
+            return self._gm.success_response(mcp_admin.with_access_refusal(result, vs))
+        except mcp_admin.ToolRunRefused as e:
+            return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:
             return self._mcp_gateway_failed(e, org, "prompts")
         except Exception as e:  # noqa: BLE001 - action boundary
@@ -4204,6 +4235,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         expected_version=None,
         expected_sections=(),
         lock_credentials=False,
+        on_saved: Callable[[AgentccOrgConfig], None] | None = None,
     ):
         with collect_sync_warnings() as warnings, transaction.atomic():
             if lock_credentials:
@@ -4278,8 +4310,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
             require_licence_to_turn_on(active_config, new_config)
+            refuse_mode_not_offered(active_config, new_config)
             require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()
+            if on_saved is not None:
+                on_saved(new_config)
 
         # After the commit: the removal of a replaced token has run then.
         synced = self._push_current_config(org, new_config)

@@ -3,13 +3,14 @@
 Combines each organization's saved Data Retention policy (`gateway_logs`) with
 its gateway privacy TTL (`AgentccOrgConfig.privacy.retention.request_log_days`),
 applying the stricter window whenever both are configured. The saved policy counts
-only on installs that enforce it; the privacy TTL counts everywhere.
+only on installs that enforce it; the privacy TTL counts everywhere, once somebody
+saved it since records are deleted by it (`AgentccSavedLogRetention`).
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -53,26 +54,172 @@ def extract_privacy_request_log_days(privacy: Any) -> int | None:
     )
 
 
+def _saved_log_retention(org_id: Any) -> Any:
+    from agentcc.models import AgentccSavedLogRetention
+
+    return AgentccSavedLogRetention.objects.filter(organization_id=org_id).first()
+
+
+def _still_entered(entered: int | None, saved: int | None) -> int | None:
+    """``entered`` when a save allows a deletion that far. A larger number deletes
+    less than the one that was saved, so it counts too."""
+    if entered is None or saved is None or entered < saved:
+        return None
+    return entered
+
+
+def entered_log_days(org_id: Any, privacy: Any) -> int | None:
+    """The entered days that gateway logs are deleted by, or None.
+
+    A value from before the update deletes nothing until somebody saves it again.
+    """
+    entered = extract_privacy_request_log_days(privacy)
+    if entered is None:
+        return None
+    saved = _saved_log_retention(org_id)
+    return _still_entered(entered, saved.request_log_days if saved else None)
+
+
+# The names under which a request or a stored section can hold each keep time.
+_ENTERED_NAMES = {
+    "request_log_days": ("request_log_days", "requestLogDays"),
+    "attempt_days": ("attempt_days", "attemptDays"),
+}
+
+
+def _entered_days(privacy: Any) -> dict[str, int | None]:
+    """Each keep time that a privacy section holds."""
+    held = privacy.get("retention") if isinstance(privacy, Mapping) else None
+    held = held if isinstance(held, Mapping) else {}
+    attempts = held.get("attempt_days")
+    if attempts is None:
+        attempts = held.get("attemptDays")
+    return {
+        "request_log_days": extract_privacy_request_log_days(privacy),
+        "attempt_days": _days(attempts),
+    }
+
+
+def _named_days(sent: Any) -> dict[str, dict[str, Any]]:
+    """For each keep time the names that ``sent`` holds it under, with the values."""
+    if not isinstance(sent, Mapping):
+        return {field: {} for field in _ENTERED_NAMES}
+    held = sent.get("retention")
+    held = held if isinstance(held, Mapping) else {}
+    named = {
+        field: {name: held[name] for name in names if name in held}
+        for field, names in _ENTERED_NAMES.items()
+    }
+    # The request log days can stand beside the retention, too.
+    for name in _ENTERED_NAMES["request_log_days"]:
+        if name in sent and name not in held:
+            named["request_log_days"][name] = sent[name]
+    return named
+
+
+def without_cleared_days(sent: Any, privacy: Any) -> Any:
+    """``privacy``, the section to be stored, without the days that ``sent`` clears.
+
+    A null clears the days under both their names, whichever of them is stored. When
+    the same request sends a number under the other name, the number is meant.
+    """
+    if not isinstance(privacy, Mapping):
+        return privacy
+    kept = dict(privacy)
+    if isinstance(kept.get("retention"), Mapping):
+        kept["retention"] = dict(kept["retention"])
+    for field, values in _named_days(sent).items():
+        if not values:
+            continue
+        numbers = {name for name, value in values.items() if value is not None}
+        for name in _ENTERED_NAMES[field]:
+            if name in numbers:
+                continue
+            if isinstance(kept.get("retention"), dict):
+                kept["retention"].pop(name, None)
+            if field == "request_log_days":
+                kept.pop(name, None)
+    return kept
+
+
+def save_entered_retention(
+    org: Any, sent: Any, stored: Any, user: Any = None, *, before: Any = None
+) -> None:
+    """Remember the keep times that somebody saves, so that records are deleted by them.
+
+    ``sent`` is the privacy section as the request holds it: only a number in it counts,
+    and with ``before`` only one that differs from the number there. ``stored`` is the
+    section of the version that is active now. Days that it does not have are forgotten.
+
+    Call it in the transaction of the save, after the version was checked and stored. A
+    version that is restored names no days (``sent`` None), so it starts no deletion.
+    """
+    from agentcc.models import AgentccSavedLogRetention
+
+    row = _saved_log_retention(org.pk)
+    was = _entered_days(before)
+    named = _named_days(sent)
+    days: dict[str, int | None] = {}
+    saved_now = False
+    for field, entered in _entered_days(stored).items():
+        counts = (
+            entered is not None
+            and entered != was[field]
+            and any(value is not None for value in named[field].values())
+        )
+        saved_now |= counts
+        remembered = entered if counts else getattr(row, field, None)
+        days[field] = None if entered is None else remembered
+    if all(value is None for value in days.values()):
+        if row is not None:
+            row.delete()
+    elif saved_now or any(
+        getattr(row, field) != value for field, value in days.items()
+    ):
+        AgentccSavedLogRetention.objects.update_or_create(
+            organization=org,
+            defaults={
+                **days,
+                "saved_by": user if getattr(user, "is_authenticated", False) else None,
+            },
+        )
+
+
+def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
+    """What the settings page says beside the days: whether logs are deleted by them,
+    and when the oldest log is from."""
+    from agentcc.models import AgentccRequestLog
+
+    oldest = (
+        AgentccRequestLog.no_workspace_objects.filter(
+            organization=org, started_at__isnull=False
+        )
+        .order_by("started_at")
+        .values_list("started_at", flat=True)
+        .first()
+    )
+    return {
+        "days": extract_privacy_request_log_days(privacy),
+        "deletes": entered_log_days(org.pk, privacy) is not None,
+        "oldest_log_at": oldest.isoformat() if oldest is not None else None,
+    }
+
+
 def resolve_org_gateway_log_policy_days(org_id: str) -> int | None:
     """Return the ``gateway_logs`` window this install enforces for the organization, in days.
 
-    ``None`` when there is none, when saved windows are not enforced here, and when
-    the lookup fails. The stored row must not be read instead: on a self-hosted
-    install it can hold days nobody chose, and logs it deletes are gone for good.
+    ``None`` when there is none, and when saved windows are not enforced here. The
+    stored row must not be read instead: on a self-hosted install it can hold days
+    nobody chose, and logs it deletes are gone for good. For the same reason a plan
+    that cannot be read raises.
     """
     try:
         from ee.usage.services.retention_policy import get_effective_retention_days
     except ImportError:
         return None
-    try:
-        return _positive_int(get_effective_retention_days(str(org_id), "gateway_logs"))
-    except Exception:  # noqa: BLE001 - without the window nothing is deleted by it
-        logger.warning(
-            "gateway_log_effective_retention_lookup_failed",
-            org_id=str(org_id),
-            exc_info=True,
-        )
-        return None
+    return _positive_int(
+        get_effective_retention_days(str(org_id), "gateway_logs", strict=True)
+    )
 
 
 def _entitlement_gateway_log_days(org_id: str) -> int | None:
@@ -106,7 +253,7 @@ def resolve_org_gateway_log_retention_days(
     Cloud ``PlanEntitlement`` (``retention_gateway_logs_days``), and
     ``AgentccOrgConfig.privacy.retention.request_log_days`` wins.
     """
-    privacy_days = extract_privacy_request_log_days(privacy)
+    privacy_days = entered_log_days(org_id, privacy)
     org_policy_days = resolve_org_gateway_log_policy_days(str(org_id))
     ent_days = (
         _entitlement_gateway_log_days(str(org_id))
@@ -132,9 +279,15 @@ def request_log_expired(org: Any, started_at: datetime | None) -> bool:
         .only("privacy")
         .first()
     )
-    days = resolve_org_gateway_log_retention_days(
-        str(org.pk), privacy=config.privacy if config else None
-    )
+    privacy = config.privacy if config else None
+    try:
+        days = resolve_org_gateway_log_retention_days(str(org.pk), privacy=privacy)
+    except Exception:  # noqa: BLE001 - kept until its days are known
+        logger.warning(
+            "gateway_log_retention_lookup_failed", org_id=str(org.pk), exc_info=True
+        )
+        # The shortest of all days counts, so the entered ones hold whatever the plan is.
+        days = entered_log_days(org.pk, privacy)
     return days is not None and started_at < timezone.now() - timedelta(days=days)
 
 
@@ -332,7 +485,10 @@ def purge_expired_request_logs(
     """Delete gateway request logs past each org's effective retention window.
 
     Considers every organization that has either an ``AgentccOrgConfig`` or an
-    active ``OrganizationRetentionPolicy`` for ``gateway_logs``.
+    active ``OrganizationRetentionPolicy`` for ``gateway_logs``. When the plan of one
+    cannot be read, only the days that it entered itself are applied: the shortest of
+    all days counts, so they hold whatever the plan is. One that fails does not stop the
+    others, and ``RetentionPurgeError`` is raised at the end.
     """
     from agentcc.models import AgentccOrgConfig
 
@@ -347,6 +503,7 @@ def purge_expired_request_logs(
     ):
         privacy_by_org[str(cfg.organization_id)] = cfg.privacy
 
+    failed_orgs: set[str] = set()
     policy_org_ids: set[str] = set()
     entitlement_by_org: dict[str, int] = {}
     try:
@@ -362,25 +519,44 @@ def purge_expired_request_logs(
                 deleted=False,
             ).values_list("organization_id", flat=True)
         }
-        entitlement_by_org = plan_entitlement_retention_days_by_org("gateway_logs")
+        entitlement_by_org = plan_entitlement_retention_days_by_org(
+            "gateway_logs", failed=failed_orgs
+        )
     except ImportError:
         pass
 
     org_ids = sorted(set(privacy_by_org) | policy_org_ids | set(entitlement_by_org))
     results: dict[str, dict[str, int]] = {}
     for org_id in org_ids:
-        effective_days = resolve_org_gateway_log_retention_days(
-            org_id,
-            privacy=privacy_by_org.get(org_id),
-            entitlement_days=entitlement_by_org.get(org_id),
-        )
-        if effective_days is None:
+        privacy = privacy_by_org.get(org_id)
+        effective_days: int | None = None
+        plan_is_known = org_id not in failed_orgs
+        if plan_is_known:
+            try:
+                effective_days = resolve_org_gateway_log_retention_days(
+                    org_id,
+                    privacy=privacy,
+                    entitlement_days=entitlement_by_org.get(org_id),
+                )
+            except Exception:  # noqa: BLE001 - isolate per-org failures
+                logger.exception("gateway_log_retention_lookup_failed", org_id=org_id)
+                failed_orgs.add(org_id)
+                plan_is_known = False
+        try:
+            if not plan_is_known:
+                effective_days = entered_log_days(org_id, privacy)
+            if effective_days is None:
+                continue
+            cutoff = current_time - timedelta(days=effective_days)
+            deleted = _delete_expired_request_logs_for_org(
+                org_id, cutoff, batch_size=batch_size
+            )
+        except Exception:  # noqa: BLE001 - isolate per-org failures
+            logger.exception("gateway_log_retention_failed", org_id=org_id)
+            failed_orgs.add(org_id)
             continue
-        cutoff = current_time - timedelta(days=effective_days)
-        deleted = _delete_expired_request_logs_for_org(
-            org_id, cutoff, batch_size=batch_size
-        )
         results[org_id] = {"request_logs": deleted}
+    _raise_if_any_failed(failed_orgs)
     return results
 
 
@@ -392,6 +568,13 @@ AUDIT_ACTION_RETENTION_PURGE = "agentcc.retention_purge"
 
 class RetentionPurgeError(Exception):
     """The purge failed for at least one org; every other org was purged."""
+
+
+def _raise_if_any_failed(failed_orgs: Collection[str]) -> None:
+    if failed_orgs:
+        raise RetentionPurgeError(
+            f"Retention purge failed for {len(failed_orgs)} org(s)"
+        )
 
 
 @dataclass(frozen=True)
@@ -424,21 +607,27 @@ def retention_policy(privacy: Any) -> RetentionPolicy:
     return RetentionPolicy(log_days, attempt_days or log_days)
 
 
+def entered_retention(org_id: Any, privacy: Any) -> RetentionPolicy:
+    """The entered TTLs that records are deleted by, see ``entered_log_days``."""
+    entered = retention_policy(privacy)
+    if not entered.is_set:
+        return entered
+    saved = _saved_log_retention(org_id)
+    log_days = _still_entered(
+        entered.request_log_days, saved.request_log_days if saved else None
+    )
+    retention = privacy["retention"]
+    if _days(retention.get("attempt_days")) is None:
+        return RetentionPolicy(log_days, log_days)
+    return RetentionPolicy(
+        log_days,
+        _still_entered(entered.attempt_days, saved.attempt_days if saved else None),
+    )
+
+
 def _stricter_days(first: int | None, second: int | None) -> int | None:
     candidates = [d for d in (first, second) if d is not None]
     return min(candidates) if candidates else None
-
-
-def _saved_gateway_retention_days(org_id: Any) -> int | None:
-    """Return the org's saved OrganizationRetentionPolicy window for gateway_logs, if any."""
-    try:
-        from ee.usage.services.retention_policy import get_effective_retention_days
-    except ImportError:
-        return None
-    try:
-        return _days(get_effective_retention_days(str(org_id), "gateway_logs"))
-    except Exception:  # noqa: BLE001 - optional ee.usage policy lookup
-        return None
 
 
 def purge_expired_request_records(
@@ -460,17 +649,23 @@ def purge_expired_request_records(
         .order_by("organization_id")
     )
     purged: dict[str, dict[str, int]] = {}
-    failed_orgs: list[str] = []
+    failed_orgs: set[str] = set()
     for cfg in configs:
         org = cfg.organization
-        policy = retention_policy(cfg.privacy)
-        saved_days = _saved_gateway_retention_days(org.pk)
-        effective_log_days = _stricter_days(policy.request_log_days, saved_days)
-        effective_attempt_days = _stricter_days(policy.attempt_days, saved_days)
-        effective = RetentionPolicy(effective_log_days, effective_attempt_days)
-        if not effective.is_set:
-            continue
+        saved_days: int | None = None
         try:
+            saved_days = resolve_org_gateway_log_policy_days(str(org.pk))
+        except Exception:  # noqa: BLE001 - the entered days hold whatever the plan is
+            logger.exception("gateway_log_retention_lookup_failed", org_id=str(org.pk))
+            failed_orgs.add(str(org.pk))
+        try:
+            policy = entered_retention(cfg.organization_id, cfg.privacy)
+            effective = RetentionPolicy(
+                _stricter_days(policy.request_log_days, saved_days),
+                _stricter_days(policy.attempt_days, saved_days),
+            )
+            if not effective.is_set:
+                continue
             counts = purge_org_request_records(
                 org, effective, now=current_time, batch_size=batch_size
             )
@@ -490,11 +685,8 @@ def purge_expired_request_records(
                 )
         except Exception:  # noqa: BLE001 - isolate per-org failures
             logger.exception("agentcc_retention_purge_failed", org_id=str(org.pk))
-            failed_orgs.append(str(org.pk))
-    if failed_orgs:
-        raise RetentionPurgeError(
-            f"Retention purge failed for {len(failed_orgs)} org(s)"
-        )
+            failed_orgs.add(str(org.pk))
+    _raise_if_any_failed(failed_orgs)
     return purged
 
 

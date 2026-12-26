@@ -420,6 +420,7 @@ func TestReserveAddForFallbackHops(t *testing.T) {
 	if ok, err := g.plugin.ReserveAdd(rc, "openrouter", "anthropic/claude-sonnet-5.5"); !ok || err != nil {
 		t.Fatalf("managed hop: %v %v", ok, err)
 	}
+	rc.Billing.LastAddPending = false // it is sent
 	if ok, _ := g.plugin.ReserveAdd(rc, "openrouter", "anthropic/claude-sonnet-5.5"); !ok {
 		t.Fatal("second managed hop refused")
 	}
