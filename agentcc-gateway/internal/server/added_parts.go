@@ -50,10 +50,11 @@ type partsAdder interface {
 
 func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) attemptForms {
 	first, earlier := models.SentForm{Request: req}, models.SentForm{Request: models.WithoutAddedParts(req)}
-	forms := attemptForms{asked: schemaSentOf(rc, provider, req), started: time.Now(), within: timeOf(ctx)}
+	forms := attemptForms{started: time.Now(), within: timeOf(ctx)}
 	adder, _ := provider.(schemaAdder)
 	translated := req.TranslatedFrom != "" && !models.SameFormat(req.ResponseFormat, req.FormatBefore)
 	if translated || adder != nil && adder.AddsSchema(req) {
+		forms.asked = schemaSentOf(rc, provider, req)
 		if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
 			earlier.LeftOut = []string{models.AnswerSchemaPart}
 		}
@@ -74,10 +75,13 @@ func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provi
 	if parts, ok := provider.(partsAdder); ok {
 		forms.more = parts.AddsParts(first.Request)
 	}
-	switch {
-	case !forms.schema && !forms.more: // nothing is added
+	if !forms.schema && !forms.more { // nothing is added
 		return attemptForms{first: first}
-	case failedHere(rc, req) || forms.more && h.schemas.refused(forms.asked.anyPart(), forms.within):
+	}
+	if forms.more {
+		forms.asked = schemaSentOf(rc, provider, req)
+	}
+	if failedHere(rc, req) || forms.more && h.schemas.refused(forms.asked.anyPart(), forms.within) {
 		return attemptForms{first: earlier}
 	}
 	forms.first, forms.earlier = first, &earlier
