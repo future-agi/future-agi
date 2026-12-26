@@ -22,6 +22,7 @@ import (
 const redisCmdTimeout = 1 * time.Second
 
 type RedisClient interface {
+	redis.Scripter
 	Get(ctx context.Context, key string) *redis.StringCmd
 	Pipeline() redis.Pipeliner
 }
@@ -30,6 +31,8 @@ type Plugin struct {
 	rdb     RedisClient
 	enabled bool
 	timeout time.Duration
+	// longestCall is set by TakePlaces; at 0 no request takes a place.
+	longestCall time.Duration
 }
 
 func New(rdb RedisClient, enabled bool) *Plugin {
@@ -105,7 +108,7 @@ func readPauses(ctx context.Context, pipe redis.Pipeliner, pauses ...*redis.Stri
 // blocked by a check gets this 429, which says why the org is refused.
 func (p *Plugin) Priority() int { return 33 }
 
-func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled || p.rdb == nil {
 		return pipeline.ResultContinue()
 	}
@@ -132,6 +135,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	lifetimeCmd := pipe.Get(ctx, lifetimeKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
+	pauseAtCmd := pipe.Get(ctx, pauseAtKey(orgID))
 	if err := readPauses(ctx, pipe, pauseCmd, totalSpendPauseCmd); err != nil {
 		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
 		return pipeline.ResultError(&models.APIError{
@@ -144,12 +148,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {
-		return pipeline.ResultError((&models.APIError{
-			Status:  http.StatusTooManyRequests,
-			Type:    models.ErrTypeRateLimit,
-			Code:    "usage_paused",
-			Message: "Gateway requests paused — budget limit reached. Adjust your budget or contact support.",
-		}).MarkLimitRefusal())
+		return pipeline.ResultError(limitReached())
 	}
 	if totalPauseVal, _ := totalSpendPauseCmd.Result(); totalPauseVal != "" {
 		return pipeline.ResultError((&models.APIError{
@@ -163,27 +162,27 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	// No published limit means no limit. The billing service publishes one with
 	// every usage it counts and lets it expire while an organization is idle, so
 	// a guess here refused paying organizations on their first calls after that.
-	limit, published := readNumber(quotaCmd)
-	if !published || limit < 0 {
-		return pipeline.ResultContinue()
+	if limit, published := readNumber(quotaCmd); published && limit >= 0 {
+		// Prefer the lifetime counter over the monthly key when EE has written it,
+		// so a Developer org's allowance does not reset at the month boundary.
+		current, counted := readNumber(lifetimeCmd)
+		if !counted {
+			current, _ = readNumber(usageCmd)
+		}
+
+		if current >= limit {
+			return pipeline.ResultError((&models.APIError{
+				Status:  http.StatusTooManyRequests,
+				Type:    models.ErrTypeRateLimit,
+				Code:    "quota_exceeded",
+				Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan or add credits to continue.", current, limit),
+			}).MarkLimitRefusal())
+		}
 	}
 
-	// Prefer the lifetime counter over the monthly key when EE has written it,
-	// so a Developer org's allowance does not reset at the month boundary.
-	current, counted := readNumber(lifetimeCmd)
-	if !counted {
-		current, _ = readNumber(usageCmd)
+	if p.takesPlace(rc, pauseAtCmd.Val()) {
+		return p.takePlace(callCtx, rc, orgID, usageKey)
 	}
-
-	if current >= limit {
-		return pipeline.ResultError((&models.APIError{
-			Status:  http.StatusTooManyRequests,
-			Type:    models.ErrTypeRateLimit,
-			Code:    "quota_exceeded",
-			Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan or add credits to continue.", current, limit),
-		}).MarkLimitRefusal())
-	}
-
 	return pipeline.ResultContinue()
 }
 
@@ -196,6 +195,7 @@ func readNumber(cmd *redis.StringCmd) (int64, bool) {
 	return int64(f), true
 }
 
-func (p *Plugin) ProcessResponse(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(callCtx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p.endPlace(callCtx, rc)
 	return pipeline.ResultContinue()
 }

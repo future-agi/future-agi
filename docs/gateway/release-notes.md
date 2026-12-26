@@ -7,6 +7,28 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Many requests at one moment stay within an organization's request budget
+
+- A budget on "Gateway Requests" that pauses was only checked against the requests
+  counted so far. A request is counted some seconds after its answer, so all those
+  that started before that were answered, however little the budget had left.
+- A request counts from its start now. Together with those still running, no more
+  are let in than the budget has left.
+- While the last ones are running, the next request gets 429 `usage_paused` with
+  `Retry-After`. It can go through later: a request that turns out not to count, such
+  as a hit in the semantic cache, gives its place back when its log has arrived. When
+  the budget is used up, the refusal is the same as before, without `Retry-After`.
+- Nothing changes for an organization without such a budget, nor for budgets in
+  money, tokens or minutes.
+- The platform has to be at least as new as the gateway. With an older one, a budget
+  pauses as before.
+
+Proof: `TestPlaces_RequestsAtOneMomentStayWithinTheLimit`,
+`TestPlaces_ARequestCountsOnceWhileItIsCounted`,
+`TestPlaces_ARequestThatDoesNotCountGivesItsPlaceBack`,
+`TestPlaces_APlaceEndsByItself`,
+`TestPlaces_OrganizationWithoutALimitCostsNoRoundTripMore`, `TestPlaces_RandomLives`.
+
 ### A policy that blocks on a key no longer refuses calls for what the gateway adds
 
 - A key can have a guardrail policy that is enforced and has a check that blocks.
