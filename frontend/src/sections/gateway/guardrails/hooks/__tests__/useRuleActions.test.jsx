@@ -12,13 +12,13 @@ import { catalogEntry } from "../../catalog";
 import { normalizeGuardrails } from "../../catalog/rule-model";
 import { useRuleActions } from "../useRuleActions";
 
-const { post, remove, snack } = vi.hoisted(() => ({
-  post: vi.fn(), remove: vi.fn(), snack: vi.fn(),
+const { get, post, remove, snack } = vi.hoisted(() => ({
+  get: vi.fn(), post: vi.fn(), remove: vi.fn(), snack: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, default: { ...actual.default, post, delete: remove } };
+  return { ...actual, default: { ...actual.default, get, post, delete: remove } };
 });
 vi.mock("notistack", () => ({ enqueueSnackbar: snack }));
 
@@ -62,6 +62,7 @@ const lastToast = () => snack.mock.calls.at(-1);
 
 describe("useRuleActions", () => {
   beforeEach(() => {
+    get.mockReset();
     post.mockReset();
     remove.mockReset();
     remove.mockResolvedValue({
@@ -328,7 +329,13 @@ describe("useRuleActions", () => {
   });
 
   it("never sends a new partner API key in plaintext to update-guardrail (routes via org-configs when available)", async () => {
-    const orgConfig = { guardrails: RULES, routing: { strategy: "default" } };
+    const orgConfig = {
+      guardrails: RULES,
+      routing: { strategy: "default" },
+      privacy: { retention: { request_log_days: 30 } },
+    };
+    // Somebody cleared the days since the page was read.
+    get.mockResolvedValue({ data: { result: { ...orgConfig, privacy: {} } } });
     const actions = setup(RULES, orgConfig);
     await act(() =>
       actions.current.saveRule({
@@ -352,6 +359,7 @@ describe("useRuleActions", () => {
     expect(url).toBe("/agentcc/org-configs/");
     expect(url).not.toContain("update-guardrail");
     expect(body.routing).toEqual({ strategy: "default" });
+    expect(body.privacy).toEqual({});
     expect(body.guardrails).toBeDefined();
   });
 
@@ -467,6 +475,7 @@ describe("useRuleActions", () => {
 
   it("saves a new credential for a rule beside a checks list into that rule, leaving the checks list as stored", async () => {
     const orgConfig = { guardrails: MIXED, routing: { strategy: "default" } };
+    get.mockResolvedValue({ data: { result: orgConfig } });
     const actions = setup(MIXED, orgConfig);
     const checks = normalizeGuardrails(MIXED).checks;
     await act(() =>

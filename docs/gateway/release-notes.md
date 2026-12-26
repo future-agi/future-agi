@@ -69,11 +69,13 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
   page says so beside it, with the date of the oldest log.
 - A number that is saved after the update counts from the next night on. The page asks
   first when that deletes logs.
-- Saving something else starts nothing, also when a page or a program posts the whole
-  settings again with the same number in them.
-- An older version of the settings that is put back starts no deletion either: logs are
-  deleted only by days that somebody saved since the update. Putting back a version
-  without days, or clearing the field, forgets the days that were saved.
+- Saving something else on a page starts nothing. A whole version posted to `org-configs`
+  with the same number as the active one starts nothing either. Every request to
+  `update-config` that contains the number counts as saving it, so leave it out when you
+  change something else.
+- An older version that is put back deletes only by days that somebody saved since the
+  update. Putting back a version without days, or clearing the field, forgets the days
+  that were saved.
 - `GET /agentcc/gateways/default/config/` says in `log_retention` which days are entered,
   whether logs are deleted by them, and when the oldest log is from.
 - On a self-hosted install only this number deletes gateway logs, not the log storage
