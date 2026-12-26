@@ -163,10 +163,14 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "generate_invoices",
         "grandfather_autoreload_consent",
         "ledger_legacy_backfill_repair",
+        # Lists payments in the older wallet; books one by name, with --book and --yes.
+        "older_wallet_payments",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
         # Ties month rows to their own Stripe invoice (shows only, without --apply).
         "retie_month_invoices",
+        # Only a list: rights that stayed after the Security Pack was removed.
+        "rights_without_security_pack",
         "run_contract_invoicing",
         "start_usage_consumer",
         "sync_v2_retention",

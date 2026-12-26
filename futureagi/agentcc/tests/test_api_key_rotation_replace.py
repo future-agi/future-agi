@@ -123,6 +123,7 @@ class TestAgentccAPIKeyAtomicRotate:
             "env": "prod",
             "log_content": "metadata_only",
             "rate_limit_rpm": "60",
+            "rate_limits_enforced": "rate_limit_rpm",
             "allowed_ips": "10.0.0.0/8,192.168.1.4",
         }
         mock_bridge.revoke_key.assert_called_once()

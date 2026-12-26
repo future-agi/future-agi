@@ -250,14 +250,19 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}()
 	}
 
-	// Determine key ID and config-file key limits.
+	orgID := requestOrgID(rc)
+	orgRL := p.resolveOrgConfig(rc, orgID)
+
+	// Determine key ID and the key's own limits.
 	keyID := rc.Metadata["auth_key_id"]
 	keyOwnRPM := 0
 	keyOwnTPM := 0
 	if keyID != "" && p.keyStore != nil {
-		if key := p.keyStore.Get(keyID); key != nil {
-			keyOwnRPM = key.RateLimitRPM
-			keyOwnTPM = key.RateLimitTPM
+		var onlyTighten bool
+		keyOwnRPM, keyOwnTPM, onlyTighten = p.keyStore.OwnLimits(keyID)
+		if onlyTighten && (keyOwnRPM > 0 || keyOwnTPM > 0) {
+			rpm, tpm := p.limitsOfEveryKey(rc, orgRL)
+			keyOwnRPM, keyOwnTPM = unlessLooser(keyOwnRPM, rpm), unlessLooser(keyOwnTPM, tpm)
 		}
 	}
 
@@ -273,9 +278,6 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			return res
 		}
 	}
-
-	orgID := requestOrgID(rc)
-	orgRL := p.resolveOrgConfig(rc, orgID)
 
 	// Run unified multi-scope enforcement when the org has active limits, or
 	// when unified key-own TPM needs Redis-backed reservation & settlement.
@@ -319,6 +321,53 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	return pipeline.ResultContinue()
 }
 
+// limitsOfEveryKey is what a key without limits of its own is held to, for a request.
+func (p *Plugin) limitsOfEveryKey(rc *models.RequestContext, orgRL *tenant.RateLimitConfig) (rpm, tpm int) {
+	if n := stampedLimit(rc, metaPerKeyRPM); orgRL == nil && n > 0 {
+		return int(n), 0
+	}
+	return limitsOfEveryKey(orgRL, p.cfg.GlobalRPM, keyLookupKeys(rc)...)
+}
+
+// limitsOfEveryKey is what a key without limits of its own is held to: its
+// organization's limits per key, else the node's requests per minute. 0 is none. names
+// are the key's ID, name and prefix.
+func limitsOfEveryKey(orgRL *tenant.RateLimitConfig, nodeRPM int, names ...string) (rpm, tpm int) {
+	b := orgRL.ResolveBucket(tenant.RateLimitScopeKey, names...)
+	if b.RPM == 0 {
+		b.RPM = nodeRPM
+	}
+	return b.RPM, b.TPM
+}
+
+// LimitsOfKey are the requests and tokens per minute that key is held to, of its own,
+// its organization's and the node's limits. 0 is none. key is a snapshot.
+func LimitsOfKey(cfg config.RateLimitConfig, orgRL *tenant.RateLimitConfig, key *auth.APIKey) (rpm, tpm int) {
+	if !cfg.Enabled {
+		return 0, 0
+	}
+	rpm, tpm = key.RateLimitRPM, key.RateLimitTPM
+	everyRPM, everyTPM := limitsOfEveryKey(orgRL, cfg.GlobalRPM, key.ID, key.Name, key.KeyPrefix)
+	if key.LimitsOnlyTighten() {
+		rpm, tpm = unlessLooser(rpm, everyRPM), unlessLooser(tpm, everyTPM)
+	}
+	if rpm == 0 {
+		rpm = everyRPM
+	}
+	if tpm == 0 {
+		tpm = everyTPM
+	}
+	return rpm, tpm
+}
+
+// unlessLooser is own, or 0 when every is a tighter limit.
+func unlessLooser(own, every int) int {
+	if every > 0 && every < own {
+		return 0
+	}
+	return own
+}
+
 // requestWindowKey and tokenWindowKey namespace a standalone key's request and
 // token budgets under the same Redis Cluster hash tag so AllowN never hits
 // CROSSSLOT when both RPM and TPM are checked atomically.
@@ -328,12 +377,11 @@ func tokenWindowKey(keyID string) string   { return "{key:" + redisstate.KeyPart
 // tokenLimit is the key's own token-per-minute limit (rate_limit_tpm), 0 when
 // it has none.
 func (p *Plugin) tokenLimit(keyID string) int {
-	if keyID != "" && p.keyStore != nil {
-		if key := p.keyStore.Get(keyID); key != nil && key.RateLimitTPM > 0 {
-			return key.RateLimitTPM
-		}
+	if keyID == "" || p.keyStore == nil {
+		return 0
 	}
-	return 0
+	_, tpm, _ := p.keyStore.OwnLimits(keyID)
+	return tpm
 }
 
 // checkLegacyTokens handles custom non-MultiLimiter TokenLimiter mocks.

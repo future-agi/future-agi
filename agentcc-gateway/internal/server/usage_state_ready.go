@@ -30,3 +30,19 @@ func (s *Server) usageStateReady(ctx context.Context) (hold, degraded bool) {
 	seen := s.usageStateRead.Load()
 	return !seen, seen
 }
+
+// SetUsageStateMissing makes /readyz say that this gateway does not read the
+// platform's usage pauses, while missing says so. The replica stays ready:
+// every replica has the same settings. Call before serving.
+func (s *Server) SetUsageStateMissing(missing func() bool) {
+	s.usageStateMissing = missing
+}
+
+func (s *Server) addUsageState(body map[string]any, degraded bool) {
+	switch {
+	case degraded:
+		body["usage_state"] = "degraded"
+	case s.usageStateMissing != nil && s.usageStateMissing():
+		body["usage_state"] = "not_found"
+	}
+}

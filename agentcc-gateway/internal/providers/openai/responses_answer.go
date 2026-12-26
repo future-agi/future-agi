@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 
@@ -20,7 +21,10 @@ type responsesItem struct {
 	CallID    string
 	Name      string
 	Arguments string // of a function, or the free text for a custom tool
-	Content   []responsesAnswerPart
+	// callersOwn says that the item is a call that the caller's program carries out
+	// (callersTools), providersShell that it is a shell call that the provider runs.
+	callersOwn, providersShell bool
+	Content                    []responsesAnswerPart
 }
 
 type responsesAnswerPart struct {
@@ -62,6 +66,56 @@ func (i *responsesItem) UnmarshalJSON(data []byte) error {
 		}
 		return err
 	}
+	if name := callersTools[item.Type]; name != "" {
+		return i.callersCall(name, data)
+	}
+	return nil
+}
+
+// callersTools are the items that ask the caller's own program to do something, other
+// than a function and a custom tool, with the name of the tool as the checks on a request
+// read it. An item of a tool that the provider runs is not here.
+var callersTools = map[string]string{
+	"local_shell_call": "local_shell", "shell_call": "shell", "apply_patch_call": "apply_patch", "computer_call": "computer",
+	"tool_search_call": "tool_search", "mcp_approval_request": "mcp",
+}
+
+// callersCall reads such an item: what it asks for are the arguments.
+func (i *responsesItem) callersCall(name string, data []byte) error {
+	var item struct {
+		CallID      string          `json:"call_id"`
+		Name        string          `json:"name"`
+		Execution   string          `json:"execution"`
+		Environment json.RawMessage `json:"environment"`
+		Action      json.RawMessage `json:"action"`
+		Actions     json.RawMessage `json:"actions"`
+		Operation   json.RawMessage `json:"operation"`
+		Arguments   json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(data, &item); err != nil {
+		return err
+	}
+	var environment struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(item.Environment, &environment) // null for most items
+	i.providersShell = name == "shell" && environment.Type != "" && environment.Type != "local"
+	if i.providersShell || name == "tool_search" && item.Execution != "client" {
+		return nil // the provider runs it
+	}
+	i.callersOwn, i.CallID, i.Name = true, cmp.Or(item.CallID, i.ID), name
+	if i.Type == "mcp_approval_request" {
+		i.Name = item.Name // of the tool that is to be approved
+	}
+	var asks []string
+	for _, field := range []json.RawMessage{item.Action, item.Actions, item.Operation, item.Arguments} {
+		if text := ResponsesText(field); text != "" {
+			asks = append(asks, text)
+		}
+	}
+	if i.Arguments = strings.Join(asks, ","); len(asks) > 1 {
+		i.Arguments = "[" + i.Arguments + "]"
+	}
 	return nil
 }
 
@@ -75,19 +129,29 @@ func ResponsesText(raw json.RawMessage) string {
 	return string(raw)
 }
 
-// ResponsesCall is a call that an answer of the Responses API makes, of a function or of
-// a custom tool, as the output checks read it: with a custom tool's text as arguments.
+// ResponsesCall is a call that an answer of the Responses API makes, of a function, a
+// custom tool or another tool that the caller's program runs (callersTools), as the output
+// checks read it: with a custom tool's text as arguments.
 type ResponsesCall struct {
 	Place  int // of its item in the output of a whole response
 	ItemID string
+	// Asks says that the arguments are a value of the item (callersTools). A stream has it
+	// whole when the item is done. Until then events of their own have the commands of a
+	// shell call and the diff of a patch in parts, each as plain text: PartsOf is the field
+	// that they belong to, "commands" or "diff", and empty for the other tools.
+	Asks    bool
+	PartsOf string
 	models.ToolCall
 }
 
+// partsOf is ResponsesCall.PartsOf for each type of item that has such parts.
+var partsOf = map[string]string{"shell_call": "commands", "apply_patch_call": "diff"}
+
 func (i responsesItem) call() (ResponsesCall, bool) {
-	if i.Type != "function_call" && i.Type != "custom_tool_call" {
+	if i.Type != "function_call" && i.Type != "custom_tool_call" && !i.callersOwn {
 		return ResponsesCall{}, false
 	}
-	return ResponsesCall{ItemID: i.ID, ToolCall: models.ToolCall{ID: i.CallID, Type: "function",
+	return ResponsesCall{ItemID: i.ID, Asks: i.callersOwn, PartsOf: partsOf[i.Type], ToolCall: models.ToolCall{ID: i.CallID, Type: "function",
 		Function: models.FunctionCall{Name: i.Name, Arguments: i.Arguments}}}, true
 }
 
@@ -99,6 +163,17 @@ func ResponsesCallOf(item json.RawMessage) (call ResponsesCall, ok bool) {
 		return ResponsesCall{}, false
 	}
 	return i.call()
+}
+
+// ResponsesProvidersShell reports whether an output item is a shell call that the provider
+// runs, and its id. A stream has the parts of its commands in the same events as those of
+// a call for the caller, and only this item tells whose they are.
+func ResponsesProvidersShell(item json.RawMessage) (id string, ok bool) {
+	var i responsesItem
+	if json.Unmarshal(item, &i) != nil {
+		return "", false
+	}
+	return i.ID, i.providersShell
 }
 
 // ResponsesOutput is the text of every output_text part of a response object, joined, and
@@ -127,7 +202,7 @@ func (r *responsesOutput) calls() (calls []ResponsesCall) {
 // ResponsesAnswer reads a Responses API response body, which /v1/responses
 // relays as the provider sent it, into the canonical response the output
 // checks read: one choice holding the text of every output_text part of its
-// message items, joined, and its calls of functions and custom tools as tool calls. The
+// message items, joined, and the calls that are for the caller to carry out as tool calls. The
 // relayed body itself is not changed.
 func ResponsesAnswer(body []byte) (*models.ChatCompletionResponse, error) {
 	var resp responsesOutput

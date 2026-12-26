@@ -62,6 +62,10 @@ from agentcc.services.approval_store import (
     NO_STORE_MESSAGE,
     refused_switch_on,
 )
+from agentcc.services.cap_ledger_status import (
+    caps_enabled,
+    require_cap_ledger_for_activation,
+)
 from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -106,7 +110,11 @@ from agentcc.services.org_config_secrets import (
     restore_mcp_secrets,
     restore_org_config_secrets,
 )
-from agentcc.services.org_config_writer import is_gateway_synced, lock_org
+from agentcc.services.org_config_writer import (
+    is_gateway_synced,
+    lock_org,
+    restored_with_caps_off,
+)
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
@@ -651,6 +659,7 @@ class AgentccOrgConfigViewSet(
                     config,
                     self_hosted=[feature for feature, on in sent_on.items() if on],
                 )
+                require_cap_ledger_for_activation(active, config)
 
             try:
                 synced, pushed = push_active_org_config(
@@ -780,6 +789,10 @@ class AgentccOrgConfigViewSet(
                         AgentccOrgConfigSerializer(active).data
                     )
                 require_licence_to_turn_on(active, instance)
+                if caps_enabled(instance) and not caps_enabled(active):
+                    # Daily caps can't be turned on in this release. The version
+                    # is restored all the same, as a copy with daily caps off.
+                    instance = restored_with_caps_off(instance, request.user)
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.
                 previous = active.guardrails if active else {}
@@ -801,7 +814,10 @@ class AgentccOrgConfigViewSet(
 
                 # Activate the selected version
                 instance.is_active = True
-                instance.save(update_fields=["is_active", "updated_at"])
+                if instance._state.adding:
+                    instance.save()
+                else:
+                    instance.save(update_fields=["is_active", "updated_at"])
                 record_activation(org, request.user, before=active, after=instance)
 
             # Push to gateway

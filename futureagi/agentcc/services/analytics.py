@@ -800,6 +800,10 @@ def get_cost_breakdown(
     model, provider or API key; for any other dimension they are in the unknown
     group. ``unstored_requests`` says how many there are.
     ``estimated_cost_requests`` is read from stored rows only.
+
+    A group of ``api_key_id`` also has the id of its key and the key's first
+    characters: two keys can have one name, as a rotated key keeps it. Both are
+    empty for the groups that are no single key.
     """
     allowed_groups = {
         "model",
@@ -920,14 +924,19 @@ def get_cost_breakdown(
 
         raw_name = _group_name(row, group_field)
         display_name = raw_name
+        key_fields = {}
         if group_by == "api_key_id":
-            raw_key_id = row.get(group_field) or ""
-            if raw_key_id and raw_key_id in resolved_api_keys:
-                display_name = resolved_api_keys[raw_key_id]["key_name"]
+            resolved = resolved_api_keys.get(raw_name) or {}
+            display_name = resolved.get("key_name") or raw_name
+            key_fields = {
+                "api_key_id": "" if raw_name == UNKNOWN_GROUP else raw_name,
+                "key_prefix": resolved.get("key_prefix") or "",
+            }
 
         breakdown.append(
             {
                 "name": display_name,
+                **key_fields,
                 "total_cost": str(row_cost) if row_cost is not None else None,
                 "percentage": round(pct, 2),
                 "request_count": count,
@@ -960,6 +969,11 @@ def get_cost_breakdown(
         breakdown.append(
             {
                 "name": OTHER_GROUP,
+                **(
+                    {"api_key_id": "", "key_prefix": ""}
+                    if group_by == "api_key_id"
+                    else {}
+                ),
                 "total_cost": other_cost_str,
                 "percentage": round(pct, 2),
                 "request_count": other_count,
