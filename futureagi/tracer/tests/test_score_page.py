@@ -2037,8 +2037,18 @@ class TestFirstItem:
                 "project_id": str(project.id),
                 "trace_ids": {"t1", "t2"},
                 "session_ids": {"s1"},
+                "deadline": None,
             }
         ]
+
+    def test_the_page_waits_only_so_long_for_it(
+        self, auth_client, project, thumbs_label, asked
+    ):
+        _score(thumbs_label, {"value": "up"}, project=project, created_at=DAY)
+        details = _one(auth_client, project, thumbs_label)["details"]
+        assert datetime.fromisoformat(details["items_from"]) == self.BEGAN
+        [call] = asked
+        assert call["deadline"].total_ms == 3_000
 
     def test_too_many_or_none_are_not_looked_up(self, project, asked, monkeypatch):
         monkeypatch.setattr(score_details, "MAX_ITEMS_TO_DATE", 1)

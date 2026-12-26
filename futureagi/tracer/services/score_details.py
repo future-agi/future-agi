@@ -39,6 +39,7 @@ from accounts.models.user import User
 from model_hub.models.choices import AnnotationTypeChoices, ScoreSource
 from model_hub.models.score import Score
 from tracer.services import score_analytics as base
+from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.score_stats import (
     is_ahead,
     is_apart,
@@ -64,6 +65,9 @@ MAX_SAID_MOST = 6
 MAX_SESSION_TRACES = 5_000
 # When the first scored trace began is looked up for at most so many of them.
 MAX_ITEMS_TO_DATE = 5_000
+# The page waits so long for it: only the dates of its links depend on it, and
+# the read looks through the whole history of the project.
+ITEMS_FROM_WITHIN_MS = 3_000
 # Which other scores share traces with this one is read only where the project
 # has no more scores than this in the window.
 MAX_SCORES_TO_PAIR = 100_000
@@ -1074,11 +1078,14 @@ def add_titles(project: Any, refs: Sequence[dict[str, Any]]) -> None:
 # ── where the lists have to begin ───────────────────────────────────────────
 
 
-def first_item_at(project: Any, answers: Iterable[Answer]) -> datetime | None:
+def first_item_at(
+    project: Any, answers: Iterable[Answer], within_ms: int | None = None
+) -> datetime | None:
     """When the first of the scored traces, spans and sessions began. A trace
     can be scored long after it ran, so the lists behind the page's numbers
     look from here on. None when there are too many to look up, or the read
-    fails: the page then lets the lists look far back."""
+    fails or takes longer than ``within_ms``: the page then lets the lists look
+    far back."""
     trace_ids: set[str] = set()
     session_ids: set[str] = set()
     for answer in answers:
@@ -1097,6 +1104,7 @@ def first_item_at(project: Any, answers: Iterable[Answer]) -> datetime | None:
                 project_id=str(project.id),
                 trace_ids=trace_ids,
                 session_ids=session_ids,
+                deadline=ReadDeadline.start(within_ms) if within_ms else None,
             )
             return began
     except Exception:
@@ -1318,7 +1326,7 @@ def score_report(
         "written": written,
         "written_total": written_total,
         "compare_with": compare_with(label, labels[0], rows, queryset),
-        "items_from": first_item_at(project, answers),
+        "items_from": first_item_at(project, answers, ITEMS_FROM_WITHIN_MS),
         "last_at": last_at,
     }
     return report
