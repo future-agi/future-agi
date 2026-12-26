@@ -25,6 +25,13 @@ class TopicLoopQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
 
 
+class TopicMakerSerializer(serializers.Serializer):
+    """Who made a thing that can be undone from the topic's page."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_blank=True)
+
+
 class TopicLoopEvalSerializer(serializers.Serializer):
     # The live task that asks every new session the topic's question.
     id = serializers.UUIDField()
@@ -33,8 +40,11 @@ class TopicLoopEvalSerializer(serializers.Serializer):
     question = serializers.CharField(allow_blank=True)
     # The run of that question on the topic that still answers, or null.
     run_id = serializers.UUIDField(allow_null=True)
+    # The run that holds the topic's answers in Ask, or null when it is gone.
+    answers_id = serializers.UUIDField(allow_null=True)
     # Whether the question was asked of another topic too.
     shared = serializers.BooleanField()
+    made_by = TopicMakerSerializer(allow_null=True)
     created_at = serializers.DateTimeField()
 
 
@@ -47,7 +57,16 @@ class TopicLoopDatasetSerializer(serializers.Serializer):
     filling = serializers.BooleanField()
     # What the page was narrowed to when it was built, or "".
     filters = serializers.CharField(allow_blank=True)
+    made_by = TopicMakerSerializer(allow_null=True)
     created_at = serializers.DateTimeField()
+
+
+class TopicLoopEpochSerializer(serializers.Serializer):
+    # running; won (it found a fix); no_fix; ended (it stopped before it could
+    # tell).
+    state = serializers.ChoiceField(choices=("running", "won", "no_fix", "ended"))
+    # Null until its first measuring run is through.
+    fix_run_id = serializers.UUIDField(allow_null=True)
 
 
 class TopicLoopTestsSerializer(serializers.Serializer):
@@ -55,14 +74,22 @@ class TopicLoopTestsSerializer(serializers.Serializer):
     environment_name = serializers.CharField()
     # The hand-over whose drafts wait for a review there, else the newest.
     import_id = serializers.UUIDField()
-    # How many of the topic's sessions were sent there, each counted once, and
-    # what became of them: not drafted yet, being drafted, waiting for a
-    # review, or tests there now. The rest were left out.
+    # How many of the topic's sessions were sent there, each counted once.
     sent = serializers.IntegerField()
+    # The tests and drafts those are now, by how far along they are: not
+    # drafted yet, being drafted, waiting for a review, added but not saved in
+    # the environment (no run takes them), or tests there. Sessions of one
+    # conversation share one, so there can be fewer than sessions.
     waiting = serializers.IntegerField()
     drafting = serializers.IntegerField()
     to_review = serializers.IntegerField()
+    to_save = serializers.IntegerField()
     added = serializers.IntegerField()
+    # The sessions sent that are in one of these, and those left out.
+    held_ids = serializers.ListField(child=serializers.CharField())
+    left_ids = serializers.ListField(child=serializers.CharField())
+    # The newest Epoch run on them, or null.
+    epoch = TopicLoopEpochSerializer(allow_null=True)
     created_at = serializers.DateTimeField()
 
 
@@ -80,5 +107,6 @@ class TopicLoopResponseSerializer(serializers.Serializer):
 __all__ = [
     "TopicLoopQuerySerializer",
     "TopicLoopResponseSerializer",
+    "TopicMakerSerializer",
     "TopicSourceSerializer",
 ]

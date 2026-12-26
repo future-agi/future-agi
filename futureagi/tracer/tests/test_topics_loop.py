@@ -21,6 +21,7 @@ from rest_framework import status
 from model_hub.models.develop_dataset import Dataset, Row
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
+from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.topics import FactOutcome, Topic, TopicStatus
 from tracer.services.topics import loop, store
 from tracer.tests import _topics
@@ -224,7 +225,28 @@ class TestEval:
         assert found["run_id"] == str(run.id)
 
         EvalTask.objects.filter(id=run.id).update(status=EvalTaskStatus.COMPLETED)
-        assert loop.loop_of(observe_project, refunds.id)["eval"]["run_id"] is None
+        found = loop.loop_of(observe_project, refunds.id)["eval"]
+        # Nothing left to stop, and its answers are still there to read.
+        assert (found["run_id"], found["answers_id"]) == (None, str(run.id))
+
+    def test_names_who_made_it(self, observe_project, eval_template, user):
+        refunds = _topics.topic(observe_project, "Refunds")
+        run, _ = _eval_for(observe_project, eval_template, refunds)
+        assert loop.loop_of(observe_project, refunds.id)["eval"]["made_by"] is None
+
+        InstantEvalRun.objects.create(
+            eval_task=run,
+            project=observe_project,
+            organization=observe_project.organization,
+            created_by=user,
+            unit="sessions",
+            row_type="sessions",
+        )
+
+        assert loop.loop_of(observe_project, refunds.id)["eval"]["made_by"] == {
+            "id": str(user.id),
+            "name": user.name,
+        }
 
 
 @pytest.mark.django_db
@@ -250,9 +272,11 @@ class TestDataset:
             is None
         )
 
-    def test_a_renamed_topic_keeps_it(self, observe_project, workspace):
+    def test_a_renamed_topic_keeps_it(self, observe_project, workspace, user):
         refunds = _topics.topic(observe_project, "Refunds")
-        made = _dataset_for(refunds, reference={"filters": "Status is ERROR"})
+        made = _dataset_for(
+            refunds, reference={"filters": "Status is ERROR"}, user=user
+        )
         Topic.objects.filter(id=refunds.id).update(name="Money back")
 
         found = loop.loop_of(observe_project, refunds.id, workspace=workspace)[
@@ -260,6 +284,7 @@ class TestDataset:
         ]
         assert found["id"] == str(made.id)
         assert found["filters"] == "Status is ERROR"
+        assert found["made_by"] == {"id": str(user.id), "name": user.name}
 
     def test_says_it_is_filling_until_its_rows_are_in(self, observe_project, workspace):
         refunds = _topics.topic(observe_project, "Refunds")

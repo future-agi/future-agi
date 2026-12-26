@@ -26,13 +26,14 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.utils import timezone
 
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
+from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.topics import FactOutcome, Topic, TopicSessionFact, TopicStatus
 from tracer.services.topics import store
 
@@ -71,14 +72,16 @@ FILLING_FOR = timedelta(minutes=30)
 MAX_IMPORTS = 50
 # What a sent session is by the status of its case (``EvidenceImportCase``),
 # furthest along first: a test there now, waiting for a review, being drafted
-# or not drafted yet. Any other was left out.
+# or not drafted yet. Any other was left out. An added case is a test once the
+# suite is saved with it: until then no run takes it (``TO_SAVE``).
 TESTS_OF_STATUS = {
     "added": "added",
     "drafted": "to_review",
     "queued": "drafting",
     "pending": "waiting",
 }
-TEST_STATES = tuple(TESTS_OF_STATUS.values())
+TO_SAVE = "to_save"
+TEST_STATES = ("added", TO_SAVE, "to_review", "drafting", "waiting")
 # The hand-over the review opens on: where drafts wait for a person, else where
 # some are on their way.
 REVIEW_STATES = ("to_review", "drafting", "waiting")
@@ -160,6 +163,14 @@ def topic_ids(project, topic_id) -> list[str]:
     return [wanted, *sorted(old for old, live in merged.items() if live == wanted)]
 
 
+def maker(user) -> dict[str, str] | None:
+    """Who made a thing, so whoever undoes it knows whose it is; None when
+    nobody is on record."""
+    if user is None:
+        return None
+    return {"id": str(user.pk), "name": str(user.name or user.email or "").strip()}
+
+
 # ─── The eval ────────────────────────────────────────────────────────────────
 def _narrowed(filters) -> bool:
     """Whether a live task keeps to some of the project's new sessions."""
@@ -179,7 +190,8 @@ def _question(config) -> str:
 def topic_eval(project, ids: list[str]) -> dict | None:
     """The live eval that asks every new session a question first asked of the
     topic: one that answers before a paused one, then the newest. ``run_id`` is
-    the run on the topic it was made with, while that still answers, and
+    the run on the topic it was made with, while that still answers;
+    ``answers_id`` the same run as long as Ask holds its answers; and
     ``shared`` whether the question was asked of another topic too, so stopping
     it here would stop it there."""
     live = [
@@ -236,13 +248,25 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         and not made_with["deleted"]
         and made_with["status"] in ANSWERING
     )
+    # A live task names nobody; the run it was made with does.
+    asked_by = (
+        InstantEvalRun.objects.filter(eval_task_id=made_with["id"])
+        .select_related("created_by")
+        .first()
+        if made_with is not None
+        else None
+    )
     return {
         "id": str(task.id),
         "name": task.name or "",
         "status": task.status,
         "question": _question(config),
         "run_id": str(made_with["id"]) if answering else None,
+        "answers_id": str(made_with["id"])
+        if made_with is not None and not made_with["deleted"]
+        else None,
         "shared": any(run["asked_topic"] not in ids for run in same),
+        "made_by": maker(asked_by.created_by) if asked_by is not None else None,
         "created_at": task.created_at,
     }
 
@@ -269,7 +293,8 @@ def topic_dataset(project, ids: list[str], *, workspace=None) -> dict | None:
     whether more are on their way."""
     from model_hub.models.develop_dataset import Row
 
-    dataset = topic_datasets(project, ids, workspace=workspace).first()
+    found = topic_datasets(project, ids, workspace=workspace)
+    dataset = found.select_related("user").first()
     if dataset is None:
         return None
     reference = dataset.metadata.get(TOPIC_KEY) or {}
@@ -284,17 +309,27 @@ def topic_dataset(project, ids: list[str], *, workspace=None) -> dict | None:
         "expected_rows": max(rows, expected),
         "filling": rows < expected and recent,
         "filters": str(reference.get("filters") or ""),
+        "made_by": maker(dataset.user),
         "created_at": dataset.created_at,
     }
 
 
 # ─── The tests in Simulate ───────────────────────────────────────────────────
-def _sent_sessions(environment, import_ids) -> dict[str, tuple[str | None, Any]]:
-    """``{session id: (state, import id)}`` of what ``import_ids`` sent to the
+class SentSession(NamedTuple):
+    """What a sent session is in an environment (one of TEST_STATES, None for
+    one left out), and the case that says so with the import that holds it."""
+
+    state: str | None
+    case_id: Any = None
+    import_id: Any = None
+
+
+def _sent_sessions(environment, import_ids) -> dict[str, SentSession]:
+    """``{session id: SentSession}`` of what ``import_ids`` sent to the
     environment, each session once, as far along as any of its cases is. One
     that repeats a case there, or was merged into one, is what that case is,
-    whoever sent it: a session that already is a test needs no second one. The
-    import is the one that holds the case."""
+    whoever sent it: a session that already is a test needs no second one."""
+    from simulate.models import HarnessSuiteMember
     from simulate.models.evidence_import import EvidenceImportCase
     from simulate.services.evidence_import import _gone_from_suite, _stale_drafts
 
@@ -314,7 +349,12 @@ def _sent_sessions(environment, import_ids) -> dict[str, tuple[str | None, Any]]
             there.filter(wanted)
             .order_by()
             .values(
-                "id", "source_id", "status", "evidence_import_id", *follows.values()
+                "id",
+                "source_id",
+                "status",
+                "scenario_key",
+                "evidence_import_id",
+                *follows.values(),
             )
         )
         sent = sent or found
@@ -343,23 +383,84 @@ def _sent_sessions(environment, import_ids) -> dict[str, tuple[str | None, Any]]
             row = cases.get(row[follows[row["status"]]])
         return None if row is None or row["id"] in left else row
 
-    rank = {state: n for n, state in enumerate((*TEST_STATES, None))}
-    states: dict[str, tuple[str | None, Any]] = {}
-    for row in sent:
+    saved = set(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id
+        ).values_list("scenario_key", flat=True)
+    )
+
+    def now(row) -> SentSession:
         case = held_by(row)
         state = TESTS_OF_STATUS.get(case["status"]) if case else None
-        held_in = case["evidence_import_id"] if state else None
+        if case is None or state is None:
+            return SentSession(None)
+        if state == "added" and case["scenario_key"] not in saved:
+            state = TO_SAVE
+        return SentSession(state, case["id"], case["evidence_import_id"])
+
+    rank = {state: n for n, state in enumerate((*TEST_STATES, None))}
+    states: dict[str, SentSession] = {}
+    for row in sent:
+        found_now = now(row)
         best = states.get(row["source_id"])
-        if best is None or rank[state] < rank[best[0]]:
-            states[row["source_id"]] = (state, held_in)
+        if best is None or rank[found_now.state] < rank[best.state]:
+            states[row["source_id"]] = found_now
     return states
+
+
+# How an Epoch on a topic's sessions stands, as its card says it.
+EPOCH_RUNNING = "running"
+EPOCH_WON = "won"
+EPOCH_NO_FIX = "no_fix"
+EPOCH_ENDED = "ended"
+EPOCH_STATES = (EPOCH_RUNNING, EPOCH_WON, EPOCH_NO_FIX, EPOCH_ENDED)
+
+
+def topic_epoch(import_ids) -> dict | None:
+    """The newest Epoch run on the topic's sessions in an environment:
+    ``{state, fix_run_id}``, None when none was started or it was dismissed. It
+    runs from its first measuring run on; ``ended`` is one that stopped before
+    it could tell."""
+    from simulate.models.agent_fix import AgentFixIssueJob, AgentFixRun
+    from simulate.selectors.agent_fix_issue import job_epoch
+
+    job = (
+        AgentFixIssueJob.no_workspace_objects.filter(
+            Q(baseline_run__isnull=False)
+            | Q(fix_run__isnull=False)
+            | Q(ending__isnull=False),
+            evidence_import_id__in=import_ids,
+        )
+        .select_related("fix_run")
+        .order_by("-created_at")
+        .first()
+    )
+    if job is None:
+        return None
+    run = job_epoch(job)
+    if run is not None and run.closed_as:
+        return None
+    states = AgentFixRun.State
+    if run is None:
+        state = EPOCH_ENDED if job.ending else EPOCH_RUNNING
+    elif run.state in AgentFixRun.ACTIVE_STATES:
+        state = EPOCH_RUNNING
+    else:
+        state = {
+            states.READY: EPOCH_WON,
+            states.NO_IMPROVEMENT: EPOCH_NO_FIX,
+        }.get(run.state, EPOCH_ENDED)
+    return {"state": state, "fix_run_id": str(run.pk) if run is not None else None}
 
 
 def topic_tests(project, ids: list[str]) -> list[dict]:
     """For each environment the topic's sessions were sent to, newest first:
-    how many were sent and what became of them (``TESTS_OF_STATUS``), each
-    session once however often it was sent. ``import_id`` is the hand-over
-    whose drafts wait for a person, else the newest."""
+    how many were sent, and the tests and drafts they are there now by state
+    (TEST_STATES). Sessions of one conversation share a test, so there can be
+    fewer of those than sessions: ``held_ids`` are the sessions that are in
+    one, ``left_ids`` those that were left out. ``import_id`` is the hand-over
+    whose drafts wait for a person, else the newest; ``epoch`` the newest one
+    run on them (``topic_epoch``)."""
     try:
         from simulate.models.evidence_import import EvidenceImport
     except ImportError:
@@ -382,14 +483,16 @@ def topic_tests(project, ids: list[str]) -> list[dict]:
     tests = []
     for hand_overs in sent_to.values():
         newest = hand_overs[0]
-        sessions = _sent_sessions(newest.environment, [one.id for one in hand_overs])
-        counts = Counter(state for state, _ in sessions.values())
+        import_ids = [one.id for one in hand_overs]
+        sessions = _sent_sessions(newest.environment, import_ids)
+        held = {one.case_id: one.state for one in sessions.values() if one.state}
+        counts = Counter(held.values())
         review = next(
             (
-                held_in
+                one.import_id
                 for wanted in REVIEW_STATES
-                for state, held_in in sessions.values()
-                if state == wanted
+                for one in sessions.values()
+                if one.state == wanted
             ),
             newest.id,
         )
@@ -400,6 +503,9 @@ def topic_tests(project, ids: list[str]) -> list[dict]:
                 "import_id": str(review),
                 "sent": len(sessions),
                 **{state: counts[state] for state in TEST_STATES},
+                "held_ids": [key for key, one in sessions.items() if one.state],
+                "left_ids": [key for key, one in sessions.items() if not one.state],
+                "epoch": topic_epoch(import_ids),
                 "created_at": newest.created_at,
             }
         )

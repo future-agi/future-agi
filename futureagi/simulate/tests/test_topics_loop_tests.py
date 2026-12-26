@@ -6,19 +6,29 @@ this app's own environment fixtures."""
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
 from model_hub.models.ai_model import AIModel
-from simulate.models import EvidenceImport, EvidenceImportCase, HarnessSuiteMember
+from simulate.models import (
+    AgentFixIssueJob,
+    AgentFixRun,
+    EvidenceImport,
+    EvidenceImportCase,
+    HarnessSuiteMember,
+)
 from simulate.serializers.evidence_import import EvidenceImportCreateSerializer
 from simulate.services.evidence_import import create_evidence_import
+from simulate.services.harness_versioning import drafts
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
     KEYS,
+    _fix_run,
 )
 from simulate.tests.test_agent_fix_services import (
     environment as environment,
 )
+from simulate.tests.test_agent_fix_services import source_run as source_run
 from simulate.tests.test_agent_fix_services import temporal as temporal
 from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
@@ -108,10 +118,43 @@ class TestTopicTests:
         assert _counts(found) == {
             "sent": 7,
             "added": 1,
+            "to_save": 0,
             "to_review": 1,
             "drafting": 2,
             "waiting": 1,
         }
+        # Which of them are in it, so sending more leaves them out.
+        assert len(found["held_ids"]) == 5
+        assert set(found["left_ids"]) == set(
+            EvidenceImportCase.objects.filter(
+                status__in=(Status.REJECTED, Status.BLOCKED)
+            ).values_list("source_id", flat=True)
+        )
+        assert found["epoch"] is None
+
+    def test_a_test_nobody_saved_yet_waits_to_be_saved(
+        self, environment, project, monkeypatch
+    ):
+        """Add puts a scenario into the suite's unsaved changes; a run takes the
+        saved suite, so it is no test before."""
+        refunds = _topic(project)
+        made = _sent(environment, project, refunds, [Status.ADDED, Status.ADDED])
+        made.cases.filter(position=1).update(scenario_key="not-saved-yet")
+        unsaved = SimpleNamespace(
+            documents={
+                "scenarios": [{"scenario_key": KEYS[0]}, {"scenario_key": "not-saved-yet"}]
+            }
+        )
+        monkeypatch.setattr(
+            drafts,
+            "fresh_draft",
+            lambda environment, piece: unsaved if piece == "suite" else None,
+        )
+
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+
+        assert (found["added"], found["to_save"]) == (1, 1)
+        assert len(found["held_ids"]) == 2
 
     def test_a_session_already_a_test_there_counts_as_one(self, environment, project):
         # Added from Observe, or from another topic, before this one sent it.
@@ -138,6 +181,7 @@ class TestTopicTests:
         assert _counts(found) == {
             "sent": 2,
             "added": 1,
+            "to_save": 0,
             "to_review": 1,
             "drafting": 0,
             "waiting": 0,
@@ -164,6 +208,23 @@ class TestTopicTests:
 
         assert (found["sent"], found["added"]) == (3, 3)
 
+    def test_sessions_of_one_conversation_are_one_draft(self, environment, project):
+        """Three sent sessions say the same: one draft to review, not three."""
+        refunds = _topic(project)
+        first = _sent(environment, project, refunds, [Status.DRAFTED])
+        _sent(
+            environment,
+            project,
+            refunds,
+            [Status.DUPLICATE, Status.DUPLICATE],
+            repeats=[first.cases.get(), first.cases.get()],
+        )
+
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+
+        assert (found["sent"], found["to_review"]) == (3, 1)
+        assert len(found["held_ids"]) == 3
+
     def test_a_merged_draft_is_what_the_kept_one_became(self, environment, project):
         refunds = _topic(project)
         kept = _sent(environment, project, refunds, [Status.ADDED])
@@ -184,7 +245,7 @@ class TestTopicTests:
 
         [found] = loop.loop_of(project, refunds.id)["tests"]
 
-        assert (found["sent"], found["added"]) == (3, 3)
+        assert (found["sent"], found["added"]) == (3, 1)
 
     def test_a_test_removed_from_the_suite_is_none(self, environment, project):
         refunds = _topic(project)
@@ -197,7 +258,7 @@ class TestTopicTests:
             repeats=made.cases.all(),
         )
         [found] = loop.loop_of(project, refunds.id)["tests"]
-        assert (found["sent"], found["added"]) == (2, 2)
+        assert (found["sent"], found["added"]) == (2, 1)
 
         HarnessSuiteMember.no_workspace_objects.filter(
             suite_version_id=environment.suite_version_id, scenario_key=KEYS[0]
@@ -230,6 +291,37 @@ class TestTopicTests:
         environment.delete()
 
         assert loop.loop_of(project, refunds.id)["tests"] == []
+
+    @pytest.mark.parametrize(
+        ("run_state", "said"),
+        [
+            (AgentFixRun.State.RUNNING, "running"),
+            (AgentFixRun.State.READY, "won"),
+            (AgentFixRun.State.NO_IMPROVEMENT, "no_fix"),
+            (AgentFixRun.State.OUT_OF_BUDGET, "ended"),
+        ],
+    )
+    def test_says_how_the_epoch_on_them_stands(
+        self, environment, source_run, project, run_state, said
+    ):
+        refunds = _topic(project)
+        made = _sent(environment, project, refunds, [Status.ADDED])
+        job = AgentFixIssueJob.no_workspace_objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            evidence_import=made,
+        )
+        # Asked for, and nothing measured yet.
+        assert loop.loop_of(project, refunds.id)["tests"][0]["epoch"] is None
+
+        job.fix_run = _fix_run(source_run, state=run_state)
+        job.save(update_fields=["fix_run"])
+
+        assert loop.loop_of(project, refunds.id)["tests"][0]["epoch"] == {
+            "state": said,
+            "fix_run_id": str(job.fix_run_id),
+        }
 
 
 @pytest.mark.django_db
