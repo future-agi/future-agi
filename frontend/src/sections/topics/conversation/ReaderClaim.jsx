@@ -13,6 +13,7 @@ import {
   chooseTurns,
   folds,
   gapName,
+  isBorneOut,
   MANY,
   misfits,
   noOf,
@@ -501,7 +502,7 @@ function Lines({ reading, room }) {
             {bare && (
               <li>
                 <Press
-                  className={`tl qt bare${model.lost.length ? "" : " red"}`}
+                  className={`tl qt bare${isBorneOut(model) ? " red" : ""}`}
                   data-go={n}
                   data-at="reply"
                   tabIndex={-1}
@@ -693,7 +694,7 @@ export function Rail({ reading, allOpen }) {
               )}
               <Tooltip title={saysOf(firstOf(x)).slice(0, 110)} arrow>
                 <Press
-                  className={broke ? "red" : ""}
+                  className={broke && isBorneOut(model) ? "red" : ""}
                   data-go={n}
                   tabIndex={n === reading || (!shown && !k) ? 0 : -1}
                   aria-current={n === reading ? "true" : undefined}

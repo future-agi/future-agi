@@ -228,12 +228,22 @@ describe("quotes and the words they are taken from", () => {
     expect(broken).toMatchObject({ lost: ["A"], red: false });
   });
 
-  it("says where its first quote is when none is from the broken reply", () => {
-    const quotes = [{ text: "Is it really done?", turn: 2 }];
-    const model = read(refund({ diagnosis: found({ quotes }) }));
-    const broken = brokeNotes(model, model.broken);
-    expect(broken).toMatchObject({ none: true, red: true, lost: [] });
-    expect(broken.first.msg.x).toBe(2);
+  it("says where the quotes are when none is from the broken reply", () => {
+    const notesOf = (...quotes) => {
+      const model = read(refund({ diagnosis: found({ quotes }) }));
+      return brokeNotes(model, model.broken);
+    };
+    const user = { text: "Is it really done?", turn: 2 };
+    const agent = { text: "Yes, it is done.", turn: 2 };
+    const only = notesOf(user);
+    // Nothing of that turn bears it out: it is not red.
+    expect(only).toMatchObject({ none: true, red: false, lost: [] });
+    expect(only.first.msg.role).toBe("user");
+    // The agent's words go before the user's.
+    expect(notesOf(user, agent).first.msg.role).toBe("agent");
+    // What was asked in that turn does: something was missing in the reply.
+    const asked = { text: "please refund one", turn: 1 };
+    expect(notesOf(user, asked)).toMatchObject({ none: true, red: true });
   });
 
   it("marks what the user repeats of a reply no quote is from", () => {

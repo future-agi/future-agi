@@ -345,12 +345,39 @@ function Checked({ message }) {
       <Iconify icon="solar:check-linear" width={14} />
       <span dir="ltr">
         {checkedWords(found)}
-        <ToTurn n={found.of} />.
+        <ToTurn n={found.of} end="." />
       </span>
     </p>
   );
 }
 Checked.propTypes = { message: PropTypes.object.isRequired };
+
+// The reply holds none of the quoted words: the way to those there are comes
+// first, the agent's before the user's.
+function NoneQuoted({ back, first }) {
+  const { model } = useReader();
+  let words = "The reading quotes no words of this reply.";
+  let to = null;
+  if (back) {
+    words = `${words} Marked is what the user repeats in `;
+    to = <ToTurn n={back.x} at="ask" end="." />;
+  } else if (first?.msg.role === "agent") {
+    words = "The agent's words that the reading quotes are in ";
+    to = <ToTurn n={first.msg.x} end="." />;
+  } else if (first?.msg.x === model.brokeAt) {
+    words = "The reading quotes no words of this reply, but of what was asked.";
+  } else if (first) {
+    words = "The reading quotes no words of this reply, but of ";
+    to = <ToTurn n={first.msg.x} at="ask" end="." />;
+  }
+  return (
+    <p className="cmp">
+      {words}
+      {to}
+    </p>
+  );
+}
+NoneQuoted.propTypes = { back: PropTypes.object, first: PropTypes.object };
 
 function BrokeHere({ message = null }) {
   const { model } = useReader();
@@ -371,27 +398,7 @@ function BrokeHere({ message = null }) {
           {`The words the reading quotes of this reply, ${lost.length > 1 ? "quotes" : "quote"} ${inWords(lost)}, are not in it.`}
         </p>
       )}
-      {none && (
-        <p className="cmp">
-          The reading quotes no words of this reply.
-          {back && (
-            <>
-              {" Marked is what the user repeats in "}
-              <ToTurn n={back.x} at="ask" />.
-            </>
-          )}
-          {!back && first && (
-            <>
-              {" Its first quote is in "}
-              <ToTurn
-                n={first.msg.x}
-                at={first.msg.role === "user" ? "ask" : "reply"}
-              />
-              .
-            </>
-          )}
-        </p>
-      )}
+      {none && <NoneQuoted back={back} first={first} />}
     </div>
   );
 }

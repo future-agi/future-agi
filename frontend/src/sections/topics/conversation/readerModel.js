@@ -410,9 +410,19 @@ export const reasonOf = (model) => {
     : "";
 };
 
+/** Whether something supports that it broke there: words quoted from that
+ * turn, or the user who repeats its reply. Where every quote is from
+ * elsewhere, or is not in the text, "Broke here" is not red. */
+export const isBorneOut = (model) =>
+  model.mute ||
+  !model.ev.length ||
+  Boolean(model.back) ||
+  model.ev.some((v) => v.msg?.x === model.brokeAt);
+
 /** What stands under "Broke here" when its words can't be marked: `{lost}`
  * when the quoted words are not in the reply, `{none, back, first}` when the
- * reading quotes none of it. */
+ * reading quotes none of it: `first` leads to the agent's words it does
+ * quote, else to the user's. */
 export function brokeNotes(model, message) {
   const lost = model.lost.map((v) => v.n);
   const none =
@@ -420,13 +430,14 @@ export function brokeNotes(model, message) {
     model.ev.length > 0 &&
     !quoted(model, message) &&
     !lost.length;
+  const found = model.ev.filter((v) => v.msg);
+  const said = found.find((v) => v.msg.role === "agent") ?? found[0] ?? null;
   return {
     lost,
     none,
     back: none ? model.back : null,
-    first: none ? model.ev.find((v) => v.msg) || null : null,
-    // "Broke here" is red only when something supports it.
-    red: !lost.length || model.ev.some((v) => v.red),
+    first: none ? said : null,
+    red: isBorneOut(model),
   };
 }
 

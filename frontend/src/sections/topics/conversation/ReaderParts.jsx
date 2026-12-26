@@ -101,19 +101,23 @@ Fold.propTypes = {
   children: PropTypes.node,
 };
 
-/** A turn's number as a way there. */
-export function ToTurn({ n, at = "reply", children }) {
+/** A turn's number as a way there, with the full stop (`end`) that must not
+ * stand alone on the next line. */
+export function ToTurn({ n, at = "reply", end = "" }) {
   const { model, act } = useReader();
   return (
-    <Press className="ref" onClick={() => act.go(n, at)}>
-      {children ?? `turn ${noOf(model, n)}`}
-    </Press>
+    <span className="glue">
+      <Press className="ref" onClick={() => act.go(n, at)}>
+        {`turn ${noOf(model, n)}`}
+      </Press>
+      {end}
+    </span>
   );
 }
 ToTurn.propTypes = {
   n: PropTypes.number.isRequired,
   at: PropTypes.oneOf(["reply", "ask"]),
-  children: PropTypes.node,
+  end: PropTypes.string,
 };
 
 /** The way to the whole conversation in Observe, where there is one. */
