@@ -1461,13 +1461,14 @@ Proof: `TestMemoryHoldsNoResultThatRedisHas`, `TestNoResultIsLostWhenRedisMisses
 ### Items of batches take at most half of `server.max_in_flight`
 
 Items of batches take at most half of `server.max_in_flight`, and those of one
-organization at most half of a `server.max_in_flight_per_org` that is set. An item above
-that waits for its turn, so a batch can take longer. With `max_in_flight: 0` nothing
-changes.
+organization at most half of a `server.max_in_flight_per_org` that is set. An eighth of
+these places is kept for organizations that run few items. An item above that waits for
+its turn, so a batch can take longer. With `max_in_flight: 0` nothing changes.
 
 Proof: `TestBatchesRunHalfOfMaxInFlight`, `TestItemsOfBatchesTakeHalfOfMaxInFlight`,
 `TestWhichItemGetsAFreePlace`, `TestASmallBatchIsNotSlowBesideALargeOne`,
-`TestALargeBatchGoesOnWhileSmallOnesKeepComing`, `TestBatchesLeaveTheirPlaces`.
+`TestALargeBatchGoesOnWhileSmallOnesKeepComing`, `TestBatchesLeaveTheirPlaces`,
+`TestAnEighthOfThePlacesIsForTenantsWithFewItems`.
 
 ### A key check no longer waits behind large requests
 

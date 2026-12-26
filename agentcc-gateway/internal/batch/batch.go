@@ -518,6 +518,8 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				row.drop()
 				resp, metadata, err = p.handler(itemCtx, r)
 				if metadata[metaCreditHeld] == "" || !free.refused() {
+					// Held until the write of the result ends, so the places also limit the
+					// answers that wait for it.
 					defer free.release(metadata[metaCreditPaid] != "")
 					break
 				}

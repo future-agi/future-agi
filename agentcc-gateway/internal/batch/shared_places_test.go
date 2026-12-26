@@ -2,6 +2,7 @@ package batch
 
 import (
 	"context"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"sync"
@@ -72,6 +73,147 @@ func whichItemGetsAFreePlace(t *testing.T) {
 		g.leave(p)
 	}
 	noPlaceIsTaken(t, g)
+}
+
+// Tenants ask one after the other, each for more places than there are.
+func TestAnEighthOfThePlacesIsForTenantsWithFewItems(t *testing.T) {
+	for _, tc := range []struct {
+		most, ofTenant int
+		want           []int // what each tenant runs
+	}{
+		{7, 0, []int{7, 0}},
+		{8, 0, []int{7, 1, 0}},
+		{16, 0, []int{14, 1, 1, 0}},
+		{256, 0, []int{224, 8, 8, 8, 8, 0}},
+		{64, 10, []int{10, 10, 10, 10, 10, 6, 2, 2, 2, 2, 0}},
+		{64, 1, []int{1, 1, 1}},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			g := newGate(tc.most, tc.ofTenant)
+			got := make([]int, len(tc.want))
+			for i := range got {
+				p := batchOf(g, strconv.Itoa(i), 1)
+				for range tc.most + 1 {
+					go g.take(ctx, nil, p)
+				}
+				synctest.Wait()
+				got[i] = g.tenants[p.tenant].running
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%d places, %d for one tenant: they run %v, want %v", tc.most, tc.ofTenant, got, tc.want)
+			}
+			cancel()
+		})
+	}
+}
+
+// Tenants that all run more than a few items leave the last eighth free, and go on.
+func TestTenantsWithManyItemsGoOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(64, 0)
+		ended, most := 0, 0
+		var mu sync.Mutex
+		for _, tenant := range []string{"a", "b", "c"} {
+			runItems(t.Context(), batchOf(g, tenant, 100), 100, 0, func() {
+				mu.Lock()
+				defer mu.Unlock()
+				ended++
+				g.mu.Lock()
+				defer g.mu.Unlock()
+				most = max(most, g.running)
+			})
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if ended != 300 || most > 60 { // 56, and 2 for each tenant that came later
+			t.Errorf("%d of 300 items ended, at most %d at once", ended, most)
+		}
+		noPlaceIsTaken(t, g)
+	})
+}
+
+// After each step no place is free for an item that waits and may have it.
+func TestNoPlaceIsFreeForAnItemThatWaits(t *testing.T) {
+	for seed := range uint64(40) {
+		synctest.Test(t, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(seed, 0))
+			most := []int{1, 7, 8, 40, 64}[rng.IntN(5)]
+			g := newGate(most, []int{0, 0, 1, most / 3}[rng.IntN(4)])
+			tenants := 1 + rng.IntN(12)
+			batches := make([]*places, 12)
+			for i := range batches {
+				batches[i] = batchOf(g, strconv.Itoa(i%tenants), 1)
+			}
+			var mu sync.Mutex
+			var running []*places
+			waiting := map[int]context.CancelFunc{}
+			for step := range 1000 {
+				mu.Lock()
+				switch n := rng.IntN(10); {
+				case n < 6:
+					p := batches[rng.IntN(1+rng.IntN(len(batches)))]
+					ctx, cancel := context.WithCancel(t.Context())
+					waiting[step] = cancel
+					go func() {
+						placed := g.take(ctx, nil, p)
+						mu.Lock()
+						defer mu.Unlock()
+						delete(waiting, step)
+						if placed {
+							running = append(running, p)
+						}
+					}()
+				case n < 9 && len(running) > 0:
+					i := rng.IntN(len(running))
+					p := running[i]
+					running = slices.Delete(running, i, i+1)
+					g.leave(p)
+				default:
+					for _, cancel := range waiting {
+						cancel()
+						break
+					}
+				}
+				mu.Unlock()
+				synctest.Wait()
+				checkPlaces(t, g, len(running))
+			}
+			mu.Lock()
+			for _, cancel := range waiting {
+				cancel()
+			}
+			mu.Unlock()
+			synctest.Wait()
+			for _, p := range running {
+				g.leave(p)
+			}
+			noPlaceIsTaken(t, g)
+		})
+	}
+}
+
+func checkPlaces(t *testing.T, g *sharedPlaces, running int) {
+	t.Helper()
+	sum := 0
+	for name, tenant := range g.tenants {
+		ofBatches, waits := 0, false
+		for _, b := range tenant.batches {
+			ofBatches += b.running
+			waits = waits || b.waiting.Len() > 0
+		}
+		sum += tenant.running
+		if ofBatches != tenant.running || g.ofTenant > 0 && tenant.running > g.ofTenant {
+			t.Fatalf("tenant %s runs %d items, its batches %d, at most %d", name, tenant.running, ofBatches, g.ofTenant)
+		}
+		few := tenant.running < g.most/32 || tenant.running == 0
+		if waits && g.running < g.most && (g.ofTenant == 0 || tenant.running < g.ofTenant) && (few || g.running < g.most-g.most/8) {
+			t.Fatalf("an item of tenant %s waits, which runs %d, and %d of %d places are taken", name, tenant.running, g.running, g.most)
+		}
+	}
+	if sum != g.running || running != g.running || g.running > g.most {
+		t.Fatalf("%d of %d places are taken, the tenants run %d and %d items have one", g.running, g.most, sum, running)
+	}
 }
 
 // runItems runs a batch whose items take 10 s each, and up to a hundred times spread more,

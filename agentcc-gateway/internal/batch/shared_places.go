@@ -8,7 +8,8 @@ import (
 
 // sharedPlaces limits the items that all batches run at once. A free place goes to the
 // tenant with the fewest running items, there to the batch with the fewest, and there to
-// the item that waits longest. A nil one has no limit.
+// the item that waits longest. The last eighth is only for tenants with few running
+// items. A nil one has no limit.
 type sharedPlaces struct {
 	mu       sync.Mutex
 	most     int
@@ -110,6 +111,14 @@ func (g *sharedPlaces) dropIdle(p *places) {
 	}
 }
 
+// mayRun reports whether an item of t may take a free place. g.mu is held.
+func (g *sharedPlaces) mayRun(t *tenantPlaces) bool {
+	if g.ofTenant > 0 && t.running >= g.ofTenant {
+		return false
+	}
+	return g.running < g.most-g.most/8 || t.running < max(g.most/32, 1)
+}
+
 // next gives the free places to the items that wait. g.mu is held.
 func (g *sharedPlaces) next() {
 	for g.running < g.most {
@@ -117,7 +126,7 @@ func (g *sharedPlaces) next() {
 		var to *batchPlaces
 		var oldest int64
 		for _, t := range g.tenants {
-			if g.ofTenant > 0 && t.running >= g.ofTenant || of != nil && t.running > of.running {
+			if !g.mayRun(t) || of != nil && t.running > of.running {
 				continue
 			}
 			b, asked := t.next()
