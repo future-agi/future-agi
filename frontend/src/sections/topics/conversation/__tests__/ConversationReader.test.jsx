@@ -145,6 +145,36 @@ describe("a conversation that broke", () => {
     expect(lines[0]).toHaveAttribute("aria-current", "true");
   });
 
+  it("gives a conversation of one turn the same column", () => {
+    const one = (messages, extra) => {
+      const view = mount(
+        answer(messages, {
+          diagnosis: found({ metrics: { ...found().metrics, turns: 1 } }),
+          ...extra,
+        }),
+      );
+      return view;
+    };
+    const { unmount } = one([
+      said(1, "user", "Refund one please."),
+      said(1, "agent", "Your refund is done.", { broke: true }),
+    ]);
+    const list = screen.getByRole("navigation", { name: /^Turns/ });
+    expect(
+      within(list)
+        .getAllByRole("button")
+        .map((line) => line.textContent),
+    ).toEqual(["1Refund one please.", "AYour refund is done."]);
+    // The letters stand there, not behind the sentence as well.
+    expect(document.querySelector(".claim .why .fn")).toBeNull();
+    unmount();
+    // Only a question and its answer: they stand side by side already.
+    one([said(1, "user", "Hi"), said(1, "agent", "Hello.")], {
+      diagnosis: found({ failure_present: false, quotes: [] }),
+    });
+    expect(screen.queryByRole("navigation", { name: /^Turns/ })).toBeNull();
+  });
+
   it("leads from the claim to the words and back", () => {
     mount(refund());
     const line = screen.getByRole("button", { name: /^Quote A, Agent/ });
@@ -253,7 +283,8 @@ describe("what a message may do", () => {
       ]),
     );
     expect(container.querySelector("script, img")).toBeNull();
-    expect(screen.getByText(/<b>Hi<\/b>/)).toBeVisible();
+    // In the words and in the list of turns.
+    expect(screen.getAllByText(/<b>Hi<\/b>/)).toHaveLength(2);
     expect(words()).toHaveTextContent("[image: pic]");
     const link = screen.getByRole("link", { name: "ok" });
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
@@ -306,7 +337,10 @@ describe("what a message may do", () => {
         }),
       ]),
     );
-    expect(screen.getByText("أين طلبي؟")).toHaveAttribute("dir", "auto");
+    expect(within(words()).getByText("أين طلبي؟")).toHaveAttribute(
+      "dir",
+      "auto",
+    );
     expect(words().querySelector("ol")).toHaveAttribute("dir", "rtl");
     expect(words().querySelector(".what [dir]")).toHaveAttribute("dir", "ltr");
   });

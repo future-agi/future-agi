@@ -608,7 +608,13 @@ Lines.propTypes = {
  */
 export function Claim({ reading, full, actions, moved }) {
   const { model, wide } = useReader();
-  const listed = wide && model.turns.length > 1;
+  // One turn too, where there is more to it than its question: the column has
+  // the same shape in every conversation, and what was asked stays in sight.
+  const listed =
+    wide &&
+    (model.turns.length > 1 ||
+      model.ev.some((v) => v.msg) ||
+      model.msgs.length > 2);
   const ref = useRef(null);
   // How much room the lines have: what the rest of the claim leaves.
   const [room, setRoom] = useState(() => roomAtFirst(model));

@@ -766,6 +766,7 @@ function Waiting({
       })
     : null;
   const turns = diagnosis?.metrics?.turns ?? 0;
+  const quotes = diagnosis?.quotes?.length ?? 0;
   // The grey words begin where every break stands.
   const sky = wide && !isLow() ? stillAt(height || 900) - 56 : 12;
   return (
@@ -821,13 +822,13 @@ function Waiting({
               )}
             </dl>
           )}
-          {wide && !failed && turns > 1 && (
+          {wide && !failed && (turns > 1 || (turns > 0 && quotes > 0)) && (
             <div className="turns">
               <div className="lh">
                 <h3>{count(turns, "turn")}</h3>
               </div>
               <div className="wait" aria-hidden="true">
-                {Array.from({ length: Math.min(turns, 12) }, (_, k) => (
+                {Array.from({ length: Math.min(turns + quotes, 12) }, (_, k) => (
                   <Grey key={k} width={WIDTHS[k % WIDTHS.length]} />
                 ))}
               </div>
