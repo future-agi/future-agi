@@ -18,6 +18,7 @@ from tracer.views.topics import (
     explore,
     grid,
     lenses,
+    loop,
     map,
     map_explain,
     map_mini,
@@ -197,6 +198,11 @@ urlpatterns = [
         "topics/<uuid:topic_id>/units/",
         topic.TopicUnitsView.as_view(),
         name="topics-topic-units",
+    ),
+    path(
+        "topics/<uuid:topic_id>/loop/",
+        loop.TopicLoopView.as_view(),
+        name="topics-topic-loop",
     ),
     path(
         "topics/<uuid:topic_id>/errors/",

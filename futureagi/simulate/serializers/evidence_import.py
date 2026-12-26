@@ -36,6 +36,7 @@ from simulate.serializers.harness_environment import (
 )
 from simulate.utils.transcript_parse import FORMATS, MAX_TRANSCRIPT_CHARS
 from tfc.utils.serializer_fields import JsonValueField
+from tracer.serializers.topics_loop import TopicSourceSerializer
 
 # unreadable: recorded, but could not be read; missing: not recorded.
 PART_STATUSES = ("present", "partial", "truncated", "missing", "unreadable")
@@ -183,9 +184,9 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         EvidenceImport.SourceKind.FAILING_CASE: ("run_id", "scenario_keys"),
     }
     TAKES = {
-        EvidenceImport.SourceKind.SESSION: ("ids", "selection", "goal"),
-        EvidenceImport.SourceKind.CALL: ("ids", "selection", "goal"),
-        EvidenceImport.SourceKind.TRACE: ("ids", "selection", "goal"),
+        EvidenceImport.SourceKind.SESSION: ("ids", "selection", "topic", "goal"),
+        EvidenceImport.SourceKind.CALL: ("ids", "selection", "topic", "goal"),
+        EvidenceImport.SourceKind.TRACE: ("ids", "selection", "topic", "goal"),
         EvidenceImport.SourceKind.TRANSCRIPT: ("production", "goal"),
         EvidenceImport.SourceKind.DATASET: ("ids", "selected_all_rows", "production"),
         EvidenceImport.SourceKind.ERROR_FEED: ("reproduce",),
@@ -195,6 +196,7 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         "project_id",
         "ids",
         "selection",
+        "topic",
         "transcripts",
         "production",
         "dataset_id",
@@ -231,6 +233,11 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         required=False,
         help_text="Session, call and trace imports, instead of ids: every source "
         "the filter matches, minus exclude_ids.",
+    )
+    topic = TopicSourceSerializer(
+        required=False,
+        help_text="Session, call and trace imports: the Insights topic the sources "
+        "were picked from, so its page finds the tests they become.",
     )
     dataset_id = serializers.UUIDField(
         required=False, help_text="Dataset imports: the dataset."
