@@ -340,7 +340,16 @@ const claim = {
     color: "text.tertiary",
     fontVariantNumeric: "tabular-nums",
     "& span": { whiteSpace: "nowrap" },
-    "& span:not(:last-child)::after": { content: '"\\00a0·"' },
+    "& p > span:not(:last-child)::after": { content: '"\\00a0·"' },
+    // A long name of a model or a prompt gives way, how many more there are
+    // does not.
+    "& .about": {
+      display: "inline-flex",
+      maxWidth: "100%",
+      verticalAlign: "bottom",
+      "& > :first-of-type": { ...cut, minWidth: 0 },
+      "& > :not(:first-of-type)": { flex: "none", whiteSpace: "pre" },
+    },
   },
   "& .read > .facts": { mt: 1.75 },
   "& .actions": {

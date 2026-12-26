@@ -7,6 +7,7 @@ import {
   shapeOf,
   shared,
   sizeOf,
+  tied,
 } from "../readerText";
 
 const place = (text, quote) => {
@@ -161,6 +162,21 @@ describe("what the user repeats of a reply", () => {
     const from = performance.now();
     for (let k = 0; k < 11; k += 1) shared(words("word", 31), words("t", 17));
     expect(performance.now() - from).toBeLessThan(2000);
+  });
+});
+
+describe("what follows the end of a text", () => {
+  it("is tied to its last words, of one long word to its last letters", () => {
+    expect(tied("The agent gave a wrong answer.")).toEqual([
+      "The agent gave a ",
+      "wrong answer.",
+    ]);
+    expect(tied("Frustrated.", 1)).toEqual(["", "Frustrated."]);
+    const address = `https://docs.example.com/${"a".repeat(200)}.`;
+    const [before, end] = tied(`It leads to ${address}`);
+    expect(before + end).toBe(`It leads to ${address}`);
+    expect(end).toHaveLength(6);
+    expect(tied("")).toEqual(["", ""]);
   });
 });
 

@@ -1984,7 +1984,7 @@ describe("a dot read over the map", () => {
     expect(drawer).toHaveTextContent("Refunds");
     // The outcome in the project's own words.
     expect(drawer).toHaveTextContent("Outcome Failed.");
-    expect(drawer).toHaveTextContent("v2.4 +1");
+    expect(drawer).toHaveTextContent("Prompt v2.4, 1 more");
     expect(drawer).toHaveTextContent("20 Dec");
     expect(drawer).toHaveTextContent("I was charged twice");
     expect(within(drawer).getByText("Broke here")).toBeInTheDocument();

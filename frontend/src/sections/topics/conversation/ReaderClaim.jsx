@@ -21,7 +21,7 @@ import {
 } from "./readerModel";
 import { useReader } from "./readerContext";
 import { CutTip, Letter, Press, Square } from "./ReaderParts";
-import { count, find, plain, same, sizeOf, tidy } from "./readerText";
+import { count, find, plain, same, sizeOf, tidy, tied } from "./readerText";
 import { dayAndClock, lasted, money } from "./readerWords";
 
 // The claim: what went wrong, in a few words and in a sentence, who says so,
@@ -35,14 +35,13 @@ const WHO = { user: "User", agent: "Agent", tool: "Tool" };
  * its quotes, tied to its last two words. */
 export function Sentence({ id, letters = true }) {
   const { model } = useReader();
-  const words = model.why.split(/\s+/);
-  const tail = words.splice(-2).join(" ");
+  const [words, tail] = tied(model.why.replace(/\s+/g, " "));
   const quotes =
     letters && model.msgs.length ? model.ev.filter((v) => v.msg) : [];
   if (!model.why) return null;
   return (
     <p className={`why${model.unread ? " alone" : ""}`} dir="auto" id={id}>
-      {words.length > 0 && `${words.join(" ")} `}
+      {words}
       {quotes.length ? (
         <span className="glue">
           {tail}
@@ -111,7 +110,7 @@ function Ending({ full, button }) {
   const row = (full && model.endingMore) || model.ending;
   if (!row) return null;
   const more = button && model.endingMore && row.user;
-  const last = /\S+$/.exec(row.user || "")?.[0] ?? "";
+  const [most, last] = tied(row.user || "", 1);
   return (
     <Row label={row.label}>
       {row.even ? (
@@ -122,7 +121,7 @@ function Ending({ full, button }) {
       {row.outcome && row.user && " "}
       {more ? (
         <>
-          {row.user.slice(0, -last.length)}
+          {most}
           <span className="glue">
             {`${last} `}
             <Press
@@ -200,9 +199,9 @@ export function Numbers({ listed }) {
           >
             {/* The tooltip holds what is written nowhere else, so the
                 keyboard reaches it. */}
-            <span tabIndex={0}>
-              {first.value}
-              {chips.length > 1 && ` +${chips.length - 1}`}
+            <span className="about" tabIndex={0}>
+              <span>{`${first.key === "prompt_version" ? "Prompt " : ""}${first.value}`}</span>
+              {chips.length > 1 && <span>{`, ${chips.length - 1} more`}</span>}
             </span>
           </Tooltip>
         </p>

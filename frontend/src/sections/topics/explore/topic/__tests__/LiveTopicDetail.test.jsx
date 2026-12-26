@@ -2925,7 +2925,8 @@ describe("live topic conversations", () => {
     // The outcome in the project's own words.
     expect(within(drawer).getByText("Failed.")).toBeVisible();
     expect(within(drawer).getByText("Refund status")).toBeVisible();
-    expect(within(drawer).getByText("v2.4 +1")).toBeVisible();
+    expect(within(drawer).getByText("Prompt v2.4")).toBeVisible();
+    expect(within(drawer).getByText(", 1 more")).toBeVisible();
     expect(
       within(drawer).getByRole("heading", { name: /^Broke here/ }),
     ).toBeVisible();
