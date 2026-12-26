@@ -1206,6 +1206,21 @@ describe("Track", () => {
     expect(tile("Track")).toHaveTextContent("Whole topic only");
   });
 
+  it("shows an alert that is on under a filter, and closes one that is off", async () => {
+    const narrowed = { ...range, cohort: "c1", filters: [FILTER] };
+    const { unmount } = mount({ window: narrowed, alert: ON });
+    fireEvent.click(tile("Track"));
+    const view = await drawer(/^Alert: Refund status/);
+    expect(
+      within(view).queryByRole("button", { name: "Change alert" }),
+    ).toBeNull();
+    unmount();
+    // Its form is closed under a filter, so the step is too.
+    mount({ window: narrowed, alert: { ...ON, status: "muted" } });
+    expect(tile("Track")).toHaveAttribute("aria-disabled", "true");
+    expect(tile("Track")).toHaveTextContent("Whole topic only");
+  });
+
   // A falls-short topic's goal is fewer units a day, so its alert counts.
   const short = {
     lens: "short",

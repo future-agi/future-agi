@@ -289,7 +289,9 @@ export default function WatchStep({
         ? "Goal"
         : "Alert at",
   });
-  const closed = filtered && !alertId;
+  // Under a filter an alert that is on can be looked at; none is made or
+  // turned back on.
+  const closed = filtered && !watching;
   const tip = closed
     ? "Alerts watch the whole topic. Clear filters to create one."
     : watching
