@@ -391,8 +391,7 @@ func outputLimits(req *models.ChatCompletionRequest) string {
 	return string(limits)
 }
 
-// endedOnItsOwn reports whether no output limit cut resp. Only "stop" says so:
-// the Gemini adapter reports "tool_calls" for a cut answer with a tool call.
+// endedOnItsOwn reports whether no output limit cut resp. Only "stop" says so.
 func endedOnItsOwn(resp *models.ChatCompletionResponse) bool {
 	return len(resp.Choices) > 0 && !slices.ContainsFunc(resp.Choices, func(c models.Choice) bool {
 		return c.FinishReason != "stop"

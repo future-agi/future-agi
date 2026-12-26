@@ -3985,6 +3985,33 @@ often stop early: their usage and spend may rise, and these calls count toward
 budgets and toward limits on tokens per minute.
 **What to do:** nothing. Review the limits of such clients if needed.
 
+### Three answers that looked right and were not
+
+- **Results of two calls to one function (Gemini API).** The gateway did not read the
+  optional `id` of `functionCall` and `functionResponse`, and gave results to the
+  calls in their order. Results in another order went to the wrong call. It reads the
+  ids now, and sends one with each call. An id that repeats counts within its function
+  and in the latest turn.
+- **Long numbers in a call (Gemini API).** Numbers with more than 15 digits, such as an
+  order number, were rounded. The arguments now arrive as the model wrote them.
+- **Why an answer ended.** A refusal of an Anthropic model and a filtered answer on
+  Bedrock read `stop`; they read `content_filter` now. For clients of `/v1/messages`
+  the `stop_reason` of a filtered answer is `refusal`, not `stop_sequence`. An answer
+  that filled the context window, and one of Gemini that the token limit cut after a
+  call, read `length`. A rule on the answer reads a call that is whole although the
+  limit ended the answer. With such a rule that blocks, a streamed answer that the
+  provider stopped after a call, by a refusal or a guardrail of its own, ends in an error. Gemini clients of Anthropic and Bedrock models get `SAFETY`
+  and `MAX_TOKENS` for such answers, not `STOP`. The helpers `parse()` and `stream()` of
+  OpenAI's client raise their own error for them, where they returned the answer.
+
+Proof: `TestAResultAnswersTheCallWithItsID`,
+`TestAnIDThatRepeatsKeepsTheFunctionAndTheTurn`,
+`TestACallReachesTheClientWithItsIDAndItsNumbers`,
+`TestFinishReason_TokenLimitAfterACall`.
+
+**Who notices:** callers whose code looks at the finish reason. **What to do:** handle
+`content_filter` and `refusal` as an answer without a result, if your code does not yet.
+
 ### Provider failures name their cause class
 
 A provider failure's client error carries `error.metadata.error_class` of
