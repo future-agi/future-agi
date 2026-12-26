@@ -142,7 +142,11 @@ class TestSaving:
         for sections, path in (
             (
                 {"model_database": _prices("input_per_token", -0.002)},
-                "model_database.overrides.m.pricing.input_per_token",
+                'The price of "m" in Model database is below zero.',
+            ),
+            (
+                {"cost_tracking": _custom("input_per_mtok", -1)},
+                'The price of "m" in Budgets > Custom pricing is below zero.',
             ),
             (
                 {"alerting": _alerting([NO_URL])},
@@ -198,6 +202,29 @@ class TestSaving:
             url, {"alerting": _alerting([slack, slack])}, format="json"
         )
         assert answer.status_code in (200, 201), answer.content
+
+    @pytest.mark.parametrize("switch", [{}, {"enabled": None}], ids=["none", "null"])
+    @WAYS
+    def test_a_stored_price_without_a_switch_does_not_hold_up_another_change(
+        self, auth_client, organization, url, switch
+    ):
+        """Every way of saving adds ``enabled: true`` to its copy of the section."""
+        stored = {**switch, "custom_pricing": {"m": {"input_per_mtok": -1}}}
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            cost_tracking=stored,
+        )
+        other = {"rate_limiting": {"enabled": True, "global_rpm": 60}}
+        if url.endswith("org-configs/"):
+            other["cost_tracking"] = stored
+        answer = auth_client.post(url, other, format="json")
+        assert answer.status_code in (200, 201), answer.content
+
+        # Another price below zero is still refused.
+        worse = {"cost_tracking": _custom("input_per_mtok", -2)}
+        assert auth_client.post(url, worse, format="json").status_code == 400
 
     def test_a_stored_one_does_not_hold_up_another_change(
         self, auth_client, organization

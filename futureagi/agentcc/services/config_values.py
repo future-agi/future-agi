@@ -38,10 +38,12 @@ def reject_changed_bad_values(config: Any, stored: Any) -> None:
     """Refuse ``config`` for such a value that ``stored``, the active version or None,
     does not hold. Run it on the version as it is stored, after a masked secret was
     put back: an address that was left blank is a missing one."""
-    held = dict(_prices(stored))
-    for path, price in _prices(config):
+    # A save adds ``enabled: true`` to a cost tracking that has no switch, so the
+    # custom prices of such a stored one were there before the save.
+    held = {path: price for path, _where, price in _prices(stored, no_switch=True)}
+    for path, where, price in _prices(config):
         if _below_zero(price) and held.get(path) != price:
-            raise BadConfigValue(path, f"{path} must not be below zero.")
+            raise BadConfigValue(path, f"The price of {where} is below zero.")
 
     channels, before = _live_channels(config), _live_channels(stored)
     without = [(ch["name"], ch["type"]) for _path, ch in before if not ch["url"]]
@@ -73,20 +75,24 @@ def _below_zero(number: Any) -> bool:
         return False
 
 
-def _prices(config: Any) -> Iterator[tuple[str, Any]]:
-    """(field path, value) of each price that the gateway counts calls with."""
+def _prices(config: Any, no_switch: bool = False) -> Iterator[tuple[str, str, Any]]:
+    """(field path, place in words, value) of each price that the gateway counts calls
+    with. ``no_switch`` is what a cost tracking without an ``enabled`` counts as."""
     overrides = _mapping(getattr(config, "model_database", None)).get("overrides")
     for model, override in _mapping(overrides).items():
         for field, price in _mapping(_mapping(override).get("pricing")).items():
             if field in _PRICES_PER_TOKEN:
-                yield f"model_database.overrides.{model}.pricing.{field}", price
+                path = f"model_database.overrides.{model}.pricing.{field}"
+                yield path, f'"{model}" in Model database', price
     costs = _mapping(getattr(config, "cost_tracking", None))
-    if not costs.get("enabled"):
+    enabled = costs.get("enabled")
+    if not (no_switch if enabled is None else enabled):
         return
     custom = costs.get("custom_pricing") or costs.get("customPricing")
     for model, prices in _mapping(custom).items():
         for field, price in _mapping(prices).items():
-            yield f"cost_tracking.custom_pricing.{model}.{field}", price
+            path = f"cost_tracking.custom_pricing.{model}.{field}"
+            yield path, f'"{model}" in Budgets > Custom pricing', price
 
 
 Channels = list[tuple[str, dict[str, Any]]]
