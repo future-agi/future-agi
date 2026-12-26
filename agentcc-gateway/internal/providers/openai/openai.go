@@ -210,12 +210,10 @@ func (p *Provider) SupportsNativeTextCompletion() bool {
 // message: Mistral, and DeepSeek on its beta base URL only.
 func (p *Provider) acceptsMessagePrefix() bool {
 	switch p.baseURLHost {
-	case "api.mistral.ai":
-		return true
 	case "api.deepseek.com":
 		return strings.Contains(p.endpoint("/v1/chat/completions"), "/beta/")
 	}
-	return strings.EqualFold(strings.TrimSpace(p.configType), "mistral")
+	return p.isMistral()
 }
 
 // prepareChatRequest builds the per-dispatch outbound request copy without
@@ -234,6 +232,9 @@ func (p *Provider) prepareChatRequest(req *models.ChatCompletionRequest, stream 
 	}
 	if p.wantsReasoningBack(reqCopy.Model) && !thinkingIsOff(&reqCopy) {
 		fillReasoning(&reqCopy)
+	}
+	if p.isMistral() {
+		giveThinkingBack(&reqCopy)
 	}
 	if p.isChatOnlyCompat() {
 		if _, hasMeta := reqCopy.Extra["metadata"]; hasMeta {
