@@ -2264,6 +2264,39 @@ class TestExtend:
         assert environment.scenario_count == 2
         assert response.json()["job"]["job_id"] == str(environment.id)
 
+    def test_extend_without_an_authoring_snapshot_still_asks_the_builder(
+        self,
+        user,
+        workspace,
+        storage,
+        auth_client,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        """A versioned environment from a copy or an agent composition has no authoring
+        snapshot; the builder adds its scenarios, so Extend must not be refused."""
+        settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+        environment = _built(user, workspace, "d-extend-no-snapshot")
+        environment.payload["metadata"].pop("authoring_object_key", None)
+        environment.save(update_fields=["payload"])
+        with (
+            patch(
+                "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime"
+            ) as schedule,
+            patch(
+                "simulate.services.harness_usage.require_harness_authoring",
+                return_value=None,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = self._extend(auth_client, environment)
+        assert response.status_code == 200, response.content
+        message = HostedHarnessConversationMessage.no_workspace_objects.get(
+            conversation__job=environment, role="user"
+        )
+        assert message.content == "Add 2 scenarios: refunds"
+        schedule.assert_called_once()
+
     @pytest.mark.requires_ee
     def test_a_rerun_extend_at_the_plan_limit_saves_nothing(
         self, user, workspace, storage, auth_client, monkeypatch

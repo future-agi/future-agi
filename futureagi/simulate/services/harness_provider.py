@@ -9010,8 +9010,8 @@ class HostedHarnessProvider:
     def _extend_in_chat(
         self, request, job, count, guidance, client_request_id
     ) -> Response:
-        """Extend where drafts apply: a builder request whose scenarios land in the
-        unsaved changes."""
+        """Extend through the builder: where drafts apply its scenarios land in the
+        unsaved changes; a composition's builder saves them as its chat does."""
         from uuid import uuid4
 
         from simulate.services.harness_environment import scenario_count
@@ -9143,21 +9143,27 @@ class HostedHarnessProvider:
                         f"{job.state}",
                         status_code=409,
                     )
+                from simulate.services.harness_environment import scenario_count
+                from simulate.services.harness_versioning.drafts import drafts_apply
+
+                require_harness_authoring(str(organization.id))
                 metadata = (job.payload or {}).get("metadata") or {}
+                # The builder adds them and replays no authoring snapshot: a versioned
+                # environment saves them as unsaved changes, and a composition's
+                # workspace is assembled from its releases, as its chat is.
+                composition = job.environment_id is None and bool(
+                    metadata.get("release_composition")
+                )
+                if drafts_apply(job) or composition:
+                    return self._extend_in_chat(
+                        request, job, count, guidance, client_request_id
+                    )
                 if not metadata.get("authoring_object_key"):
                     raise HostedHarnessError(
                         "extend_authoring_snapshot_missing",
                         "This run predates deterministic scenario reuse. Start one new "
                         "end-to-end run; its follow-ups can then add scenarios.",
                         status_code=409,
-                    )
-                from simulate.services.harness_environment import scenario_count
-                from simulate.services.harness_versioning.drafts import drafts_apply
-
-                require_harness_authoring(str(organization.id))
-                if drafts_apply(job):
-                    return self._extend_in_chat(
-                        request, job, count, guidance, client_request_id
                     )
                 # The rerun below would be refused; refuse before the request is saved.
                 admit_harness_call_run(

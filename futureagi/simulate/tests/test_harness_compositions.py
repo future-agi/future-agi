@@ -577,6 +577,51 @@ class TestRuns:
         receipt.refresh_from_db()
         assert receipt.status == body["status"] and receipt.body == body
 
+    def test_extend_asks_its_builder_for_more_scenarios(
+        self,
+        auth_client,
+        composition,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        """A composition has no authoring snapshot; its chat adds the scenarios."""
+        from unittest.mock import patch
+
+        from simulate.models import HostedHarnessConversationMessage
+        from simulate.services.harness_versioning.drafts import drafts_apply
+
+        settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+        held = composition.payload["metadata"]["release_composition"]
+        archives[held["environment"][-1]["object_key"]] = _targz({})
+        composition.state = HostedHarnessJob.State.COMPLETED
+        composition.save(update_fields=["state"])
+        assert not composition.payload["metadata"].get("authoring_object_key")
+        assert not drafts_apply(composition)
+        with (
+            patch(
+                "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime"
+            ) as schedule,
+            patch(
+                "simulate.services.harness_usage.require_harness_authoring",
+                return_value=None,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = auth_client.post(
+                f"{JOBS}{composition.id}/extend/",
+                {"count": 3, "guidance": "refunds"},
+                format="json",
+            )
+
+        assert response.status_code == 200, response.content
+        message = HostedHarnessConversationMessage.no_workspace_objects.get(
+            conversation__job=composition, role="user"
+        )
+        assert message.content == "Add 3 scenarios: refunds"
+        assert message.payload["_origin"] == "extend"
+        schedule.assert_called_once()
+
     def test_its_scenarios_are_edited_in_its_chat(self, auth_client, composition):
         response = auth_client.post(
             f"{JOBS}{composition.id}/scenarios/amend/",
