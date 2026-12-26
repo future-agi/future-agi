@@ -369,6 +369,7 @@ type RequestContext struct {
 	// v2 request state. Each is written by the lane
 	// that owns its domain, deep-copied by Snapshot and cleared by Release.
 	Agent    AgentContext    // the caller's agent identity
+	NamedRun NamedRun        // the caller's run where Agent is left empty
 	Routing  RoutingOptions  // the caller's routing fields
 	Billing  BillingState    // how the request is billed
 	Evidence RoutingEvidence // what routing decided
@@ -730,7 +731,7 @@ func (rc *RequestContext) Release() {
 	rc.CallerExtras = nil
 	rc.CallerExtrasDropped = 0
 	rc.CredentialSource = ""
-	rc.Agent = AgentContext{}
+	rc.Agent, rc.NamedRun = AgentContext{}, NamedRun{}
 	rc.Routing = RoutingOptions{}
 	rc.Billing = BillingState{}
 	rc.Evidence = RoutingEvidence{}
@@ -814,7 +815,7 @@ func (rc *RequestContext) Snapshot() *TraceSnapshot {
 // fields its own way (the request log).
 func (rc *RequestContext) SnapshotV2() RequestV2 {
 	return RequestV2{
-		Agent:              rc.Agent.Clone(),
+		Agent:              rc.loggedAgent(),
 		Routing:            rc.Routing.Clone(),
 		Billing:            rc.Billing.Clone(),
 		Evidence:           rc.Evidence,
@@ -921,7 +922,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	// The v2 state the handler resolved before admitting the job: the job's
 	// pipeline bills, routes and stores content by it exactly as the request
 	// would have. Attempts, finalizers and response headers are the job's own.
-	cp.Agent = rc.Agent.Clone()
+	cp.Agent, cp.NamedRun = rc.Agent.Clone(), rc.NamedRun
 	cp.Routing = rc.Routing.Clone()
 	cp.Billing = rc.Billing.Clone()
 	cp.Evidence = rc.Evidence
