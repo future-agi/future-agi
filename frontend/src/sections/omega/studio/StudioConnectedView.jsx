@@ -25,6 +25,7 @@ import {
   needsLinkReason,
 } from "./studio-copy";
 import { surfaceCopy } from "./surface-copy";
+import { useServerStopped } from "./use-server-stopped";
 
 const WAITING = new Set([EMBED_STATUS.connecting, EMBED_STATUS.diagnosing]);
 
@@ -65,13 +66,13 @@ const DOT_COLOR = {
   [EMBED_STATUS.needsKey]: "warning.main",
   [EMBED_STATUS.refused]: "error.main",
   [EMBED_STATUS.timeout]: "error.main",
+  lost: "error.main",
 };
 
 function StatusLine({ url, status, hasKey }) {
   // A connection with no key cannot become connected: while it waits, the bar
   // says what it needs rather than "Connecting…".
-  const shown =
-    !hasKey && WAITING.has(status) ? EMBED_STATUS.needsKey : status;
+  const shown = !hasKey && WAITING.has(status) ? EMBED_STATUS.needsKey : status;
   return (
     <Box
       data-testid="studio-status"
@@ -127,6 +128,10 @@ export default function StudioConnectedView({
   onPasteLink,
 }) {
   const direct = studioDirectHref(connection.url);
+  const stopped = useServerStopped(
+    connection.origin,
+    status === EMBED_STATUS.connected,
+  );
   const copy = useMemo(
     () => studioGateCopy(connection, hostOrigin, onPasteLink),
     [connection, hostOrigin, onPasteLink],
@@ -168,7 +173,7 @@ export default function StudioConnectedView({
           </Typography>
           <StatusLine
             url={connection.url}
-            status={status}
+            status={stopped ? "lost" : status}
             hasKey={Boolean(connection.hasKey)}
           />
         </Box>

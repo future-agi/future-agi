@@ -32,9 +32,10 @@ What runs:
    succeeds; its id is in omega dev's own `GET /studio/v1/runs`; the address
    bar mirrors the run's thread without reloading the frame; the key is in no
    URL, history entry, storage, cookie or analytics payload and only ever an
-   `Authorization` header on the frame's own API calls; Future AGI's page makes
-   zero requests to Studio; a reload reconnects through Studio's kept key; a
+   `Authorization` header on the frame's own API calls; Future AGI's page only
+   looks whether Studio's server is there (`HEAD`, no key); a reload reconnects through Studio's kept key; a
    saved connection reconnects after Disconnect.
+   Its own test: the bar says "Connection lost" after omega dev has stopped.
 3. Pasting the local link connects.
 4. Stage 1: omega dev without `--embed-origin` is named "running but won't
    open inside Future AGI" within 6 s of the frame mounting (Studio's 4.5 s
