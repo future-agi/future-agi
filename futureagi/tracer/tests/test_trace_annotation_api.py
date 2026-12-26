@@ -1848,7 +1848,7 @@ class TestTraceAnnotationAPI:
             source_type="observation_span",
             score_source="human",
             queue_item=item_a,
-            value={"value": 7},
+            value={"rating": 7},
         )
         score_b = Score.objects.create(
             organization=organization,
@@ -1860,7 +1860,7 @@ class TestTraceAnnotationAPI:
             source_type="observation_span",
             score_source="human",
             queue_item=item_b,
-            value={"value": 5},
+            value={"rating": 5},
         )
         # score_a was created earlier than score_b, but updated more recently.
         Score.objects.filter(pk=score_a.pk).update(
