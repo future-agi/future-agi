@@ -1656,8 +1656,7 @@ class TestReviewers:
 
         scored((up, up), up)
         pleased = [
-            scored((down, down), up, at=DAY + timedelta(hours=hour))
-            for hour in range(2)
+            scored((down, down), up, at=DAY + timedelta(hours=hour)) for hour in (1, 2)
         ]
         scored((up, up), down)
         split = scored((up, down), up, at=DAY + timedelta(hours=9))
