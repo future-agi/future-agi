@@ -237,7 +237,12 @@ export default function PaymentMethods({ showBillingProfile = false }) {
       }
       clearReturnParams();
       refreshCards();
-      enqueueSnackbar("Card added successfully", { variant: "success" });
+      enqueueSnackbar(
+        res.data.result.set_as_default
+          ? "Card added. It is now your default card."
+          : 'Card added. Your default card has not changed. To pay with the new card, press "Set default".',
+        { variant: "success" },
+      );
     } catch {
       setConfirmationError(
         "We couldn't confirm your card. Retry confirmation before using it for billing.",
