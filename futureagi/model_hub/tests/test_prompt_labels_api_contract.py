@@ -9,6 +9,7 @@ from rest_framework import status as http_status
 from accounts.models.workspace import Workspace
 from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tfc.utils.api_errors import ApiErrorCode
 
 
 def _repo_root():
@@ -69,6 +70,35 @@ def test_prompt_label_validation_errors_use_general_envelope(auth_client):
     data = response.json()
     assert data["status"] is False
     assert data["result"] == "'name' is required"
+
+
+@pytest.mark.django_db
+def test_get_by_name_requires_version_or_label_with_stable_code(
+    auth_client, organization, workspace, user
+):
+    template = PromptTemplate.objects.create(
+        name="Prompt Label Missing Selector",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        is_default=True,
+    )
+
+    response = auth_client.get(
+        "/model-hub/prompt-labels/get-by-name/",
+        {"name": template.name},
+    )
+
+    assert response.status_code == http_status.HTTP_400_BAD_REQUEST
+    data = response.json()
+    assert data["status"] is False
+    assert data["code"] == ApiErrorCode.PROMPT_VERSION_OR_LABEL_REQUIRED.value
+    assert data["result"] == "Provide either 'version' or 'label'"
+    assert data["message"] == "Provide either 'version' or 'label'"
 
 
 def _label_rows(response):

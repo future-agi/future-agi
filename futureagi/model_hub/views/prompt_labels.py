@@ -395,7 +395,11 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if not execution:
                 return self.gm.bad_request(f"No version found for label '{label}'")
         else:
-            return self.gm.bad_request("Provide either 'version' or 'label'")
+            return self.gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST,
+                "Provide either 'version' or 'label'",
+                code=ApiErrorCode.PROMPT_VERSION_OR_LABEL_REQUIRED.value,
+            )
 
         tpl_data = PromptTemplateSerializer(template).data
         response_data = {
