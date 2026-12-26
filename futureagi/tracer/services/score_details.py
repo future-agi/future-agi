@@ -340,7 +340,10 @@ def given_most(label: Any, given: Counter[str] | None) -> str | None:
     about the same one can they be set against all."""
     if not given:
         return None
-    return max(base.label_categories(label, given), key=lambda value: given[value])
+    most: str = max(
+        base.label_categories(label, given), key=lambda value: given[value]
+    )
+    return most
 
 
 def shares_of(
@@ -713,7 +716,7 @@ def add_comments(differences: Iterable[dict[str, Any]]) -> None:
         .values_list("pk", "notes")
     ):
         for answer in answers[score_id]:
-            answer["comment"] = notes.strip()
+            answer["comment"] = str(notes).strip()
 
 
 def answer_form(label: Any) -> dict[str, Any]:

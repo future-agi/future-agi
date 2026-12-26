@@ -54,9 +54,10 @@ class _Group:
 
     @property
     def mean(self) -> float | None:
-        return base.stats.numeric_mean(
+        mean: float | None = base.stats.numeric_mean(
             [value for values in self.traces for value in values]
         )
+        return mean
 
     @property
     def can_be_compared(self) -> bool:
@@ -85,7 +86,8 @@ def _sorted_out(
     numbers: Mapping[str, list[float]], traces: frozenset[str]
 ) -> tuple[_Group, _Group]:
     """The answers about ``traces``, and all others."""
-    inside, outside = [], []
+    inside: list[list[float]] = []
+    outside: list[list[float]] = []
     for trace_id, values in numbers.items():
         (inside if trace_id in traces else outside).append(values)
     return _Group(inside), _Group(outside)

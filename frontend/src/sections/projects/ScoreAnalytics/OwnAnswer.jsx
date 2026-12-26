@@ -217,7 +217,16 @@ function Fields({ label, form, scale, draft, setDraft, onEnter }) {
   );
 }
 
-const isFilled = (type, { value, values, text }, scale) => {
+Fields.propTypes = {
+  label: PropTypes.object.isRequired,
+  form: PropTypes.object,
+  scale: PropTypes.object,
+  draft: PropTypes.object.isRequired,
+  setDraft: PropTypes.func.isRequired,
+  onEnter: PropTypes.func.isRequired,
+};
+
+const isFilled = (type,{ value, values, text }, scale) => {
   if (type === "numeric")
     return (
       value != null &&
