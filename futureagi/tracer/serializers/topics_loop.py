@@ -53,17 +53,16 @@ class TopicLoopDatasetSerializer(serializers.Serializer):
 class TopicLoopTestsSerializer(serializers.Serializer):
     environment_id = serializers.UUIDField()
     environment_name = serializers.CharField()
-    # The newest hand-over to that environment, where its drafts are reviewed.
+    # The hand-over whose drafts wait for a review there, else the newest.
     import_id = serializers.UUIDField()
-    # How many of the topic's sessions were sent there, and what became of
-    # them: not drafted yet, being drafted, waiting for a review, tests there
-    # now, or a repeat of one that is. The rest were left out.
+    # How many of the topic's sessions were sent there, each counted once, and
+    # what became of them: not drafted yet, being drafted, waiting for a
+    # review, or tests there now. The rest were left out.
     sent = serializers.IntegerField()
     waiting = serializers.IntegerField()
     drafting = serializers.IntegerField()
     to_review = serializers.IntegerField()
     added = serializers.IntegerField()
-    repeated = serializers.IntegerField()
     created_at = serializers.DateTimeField()
 
 

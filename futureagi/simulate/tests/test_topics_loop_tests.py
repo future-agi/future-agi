@@ -14,6 +14,9 @@ from simulate.models import EvidenceImport, EvidenceImportCase
 from simulate.serializers.evidence_import import EvidenceImportCreateSerializer
 from simulate.services.evidence_import import create_evidence_import
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
+    KEYS,
+)
+from simulate.tests.test_agent_fix_services import (
     environment as environment,
 )
 from simulate.tests.test_agent_fix_services import temporal as temporal
@@ -44,7 +47,14 @@ def _topic(project, name="Refunds", lens="want", **fields):
     return Topic.objects.create(project=project, lens=lens, name=name, **fields)
 
 
-def _sent(environment, project, topic, statuses):
+def _counts(found):
+    return {key: found[key] for key in ("sent", *loop.TEST_STATES)}
+
+
+def _sent(environment, project, topic, statuses, *, sources=None, repeats=()):
+    """An import of the topic's sessions, one case for each of ``statuses``, as
+    drafting and adding leave them. ``sources`` are the sessions' ids and
+    ``repeats`` the cases the first of them repeat or were merged into."""
     made = EvidenceImport.no_workspace_objects.create(
         organization_id=environment.organization_id,
         workspace_id=environment.workspace_id,
@@ -53,12 +63,19 @@ def _sent(environment, project, topic, statuses):
         source_kind=EvidenceImport.SourceKind.SESSION,
         selection={loop.TOPIC_KEY: loop.topic_reference(topic)},
     )
+    originals = dict(enumerate(repeats))
     EvidenceImportCase.objects.bulk_create(
         EvidenceImportCase(
             evidence_import=made,
             position=n,
-            source_id=str(uuid.uuid4()),
+            source_id=sources[n] if sources else str(uuid.uuid4()),
             status=status,
+            scenario_key=KEYS[0] if status == Status.ADDED else "",
+            environment_hash=environment.environment_version.hash
+            if status == Status.DRAFTED
+            else "",
+            duplicate_of=originals.get(n) if status == Status.DUPLICATE else None,
+            merged_into=originals.get(n) if status == Status.MERGED else None,
         )
         for n, status in enumerate(statuses)
     )
@@ -79,7 +96,6 @@ class TestTopicTests:
                 Status.QUEUED,
                 Status.QUEUED,
                 Status.DRAFTED,
-                Status.DUPLICATE,
                 Status.BLOCKED,
             ],
         )
@@ -89,17 +105,86 @@ class TestTopicTests:
         assert found["environment_id"] == str(environment.id)
         assert found["environment_name"]
         assert found["import_id"] == str(newest.id)
-        assert {
-            key: found[key]
-            for key in ("sent", "waiting", "drafting", "to_review", "added", "repeated")
-        } == {
-            "sent": 8,
-            "waiting": 1,
-            "drafting": 2,
-            "to_review": 1,
+        assert _counts(found) == {
+            "sent": 7,
             "added": 1,
-            "repeated": 1,
+            "to_review": 1,
+            "drafting": 2,
+            "waiting": 1,
         }
+
+    def test_a_session_already_a_test_there_counts_as_one(self, environment, project):
+        # Added from Observe, or from another topic, before this one sent it.
+        sources = [str(uuid.uuid4()) for _ in range(2)]
+        elsewhere = _sent(
+            environment,
+            project,
+            _topic(project, "Billing"),
+            [Status.ADDED, Status.DRAFTED],
+            sources=sources,
+        )
+        refunds = _topic(project)
+        _sent(
+            environment,
+            project,
+            refunds,
+            [Status.DUPLICATE, Status.DUPLICATE],
+            sources=sources,
+            repeats=elsewhere.cases.order_by("position"),
+        )
+
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+
+        assert _counts(found) == {
+            "sent": 2,
+            "added": 1,
+            "to_review": 1,
+            "drafting": 0,
+            "waiting": 0,
+        }
+        # The draft is reviewed in the import that holds it.
+        assert found["import_id"] == str(elsewhere.id)
+
+    def test_a_session_sent_twice_counts_once(self, environment, project):
+        refunds = _topic(project)
+        sources = [str(uuid.uuid4()) for _ in range(3)]
+        first = _sent(
+            environment, project, refunds, [Status.ADDED] * 3, sources=sources
+        )
+        _sent(
+            environment,
+            project,
+            refunds,
+            [Status.DUPLICATE] * 3,
+            sources=sources,
+            repeats=first.cases.order_by("position"),
+        )
+
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+
+        assert (found["sent"], found["added"]) == (3, 3)
+
+    def test_a_merged_draft_is_what_the_kept_one_became(self, environment, project):
+        refunds = _topic(project)
+        kept = _sent(environment, project, refunds, [Status.ADDED])
+        once = _sent(
+            environment,
+            project,
+            refunds,
+            [Status.MERGED],
+            repeats=kept.cases.all(),
+        )
+        _sent(
+            environment,
+            project,
+            refunds,
+            [Status.DUPLICATE],
+            repeats=once.cases.all(),
+        )
+
+        [found] = loop.loop_of(project, refunds.id)["tests"]
+
+        assert (found["sent"], found["added"]) == (3, 3)
 
     def test_belong_to_the_topic_they_were_sent_from(self, environment, project):
         want = _topic(project, "Other")

@@ -24,10 +24,11 @@ Read-only but for the references it builds; no model call, no ClickHouse read.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import timedelta
 from typing import Any
 
-from django.db.models import Count
+from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.utils import timezone
 
@@ -68,16 +69,19 @@ TOPIC_FIELDS = frozenset({RESULT_FIELD, OUTCOME_FIELD, FAILURE_FIELD})
 FILLING_FOR = timedelta(minutes=30)
 # The newest evidence imports of a topic that are read.
 MAX_IMPORTS = 50
-# What a sent session is by the status of its case (``EvidenceImportCase``):
-# not drafted yet, being drafted, waiting for a review, a test there now, or a
-# repeat of one that is. Any other was left out.
+# What a sent session is by the status of its case (``EvidenceImportCase``),
+# furthest along first: a test there now, waiting for a review, being drafted
+# or not drafted yet. Any other was left out.
 TESTS_OF_STATUS = {
-    "pending": "waiting",
-    "queued": "drafting",
-    "drafted": "to_review",
     "added": "added",
-    "duplicate": "repeated",
+    "drafted": "to_review",
+    "queued": "drafting",
+    "pending": "waiting",
 }
+TEST_STATES = tuple(TESTS_OF_STATUS.values())
+# The hand-over the review opens on: where drafts wait for a person, else where
+# some are on their way.
+REVIEW_STATES = ("to_review", "drafting", "waiting")
 # The newest live tasks of a project that are read.
 MAX_LIVE = 200
 # A live task that is gone or broken is no eval.
@@ -285,12 +289,71 @@ def topic_dataset(project, ids: list[str], *, workspace=None) -> dict | None:
 
 
 # ─── The tests in Simulate ───────────────────────────────────────────────────
+def _sent_sessions(environment, import_ids) -> dict[str, tuple[str | None, Any]]:
+    """``{session id: (state, import id)}`` of what ``import_ids`` sent to the
+    environment, each session once, as far along as any of its cases is. One
+    that repeats a case there, or was merged into one, is what that case is,
+    whoever sent it: a session that already is a test needs no second one. The
+    import is the one that holds the case."""
+    from simulate.models.evidence_import import EvidenceImportCase
+
+    there = EvidenceImportCase.no_workspace_objects.filter(
+        evidence_import__environment_id=environment.id,
+        evidence_import__deleted=False,
+    )
+    follows = {
+        EvidenceImportCase.Status.DUPLICATE.value: "duplicate_of_id",
+        EvidenceImportCase.Status.MERGED.value: "merged_into_id",
+    }
+    cases: dict[Any, dict] = {}
+    sent: list[dict] = []
+    wanted = Q(evidence_import_id__in=import_ids, variant=0)
+    while True:
+        found = list(
+            there.filter(wanted)
+            .order_by()
+            .values(
+                "id", "source_id", "status", "evidence_import_id", *follows.values()
+            )
+        )
+        sent = sent or found
+        cases.update({row["id"]: row for row in found})
+        next_ids = {
+            row[follows[row["status"]]] for row in found if row["status"] in follows
+        } - {None, *cases}
+        if not next_ids:
+            break
+        wanted = Q(id__in=next_ids)
+
+    def held_by(row):
+        """The case that says what became of ``row``."""
+        seen = set()
+        while row is not None and row["status"] in follows:
+            if row["id"] in seen:
+                return None
+            seen.add(row["id"])
+            row = cases.get(row[follows[row["status"]]])
+        return row
+
+    rank = {state: n for n, state in enumerate((*TEST_STATES, None))}
+    states: dict[str, tuple[str | None, Any]] = {}
+    for row in sent:
+        case = held_by(row)
+        state = TESTS_OF_STATUS.get(case["status"]) if case else None
+        held_in = case["evidence_import_id"] if state else None
+        best = states.get(row["source_id"])
+        if best is None or rank[state] < rank[best[0]]:
+            states[row["source_id"]] = (state, held_in)
+    return states
+
+
 def topic_tests(project, ids: list[str]) -> list[dict]:
     """For each environment the topic's sessions were sent to, newest first:
-    how many were sent and what became of them (``TESTS_OF_STATUS``).
-    ``import_id`` is the newest hand-over, where its drafts are reviewed."""
+    how many were sent and what became of them (``TESTS_OF_STATUS``), each
+    session once however often it was sent. ``import_id`` is the hand-over
+    whose drafts wait for a person, else the newest."""
     try:
-        from simulate.models.evidence_import import EvidenceImport, EvidenceImportCase
+        from simulate.models.evidence_import import EvidenceImport
     except ImportError:
         return []
     from simulate.services.harness_environment import environment_name
@@ -305,36 +368,34 @@ def topic_tests(project, ids: list[str]) -> list[dict]:
         .select_related("environment")
         .order_by("-created_at")[:MAX_IMPORTS]
     )
-    if not imports:
-        return []
-    counted: dict[Any, dict[str, int]] = {}
-    for row in (
-        EvidenceImportCase.no_workspace_objects.filter(
-            evidence_import_id__in=[one.id for one in imports], variant=0
-        )
-        .values("evidence_import_id", "status")
-        .annotate(n=Count("id"))
-        .order_by()
-    ):
-        counted.setdefault(row["evidence_import_id"], {})[row["status"]] = row["n"]
-    tests: dict[Any, dict] = {}
+    sent_to: dict[Any, list] = {}
     for one in imports:
-        entry = tests.setdefault(
-            one.environment_id,
-            {
-                "environment_id": str(one.environment_id),
-                "environment_name": environment_name(one.environment),
-                "import_id": str(one.id),
-                "sent": 0,
-                **dict.fromkeys(TESTS_OF_STATUS.values(), 0),
-                "created_at": one.created_at,
-            },
+        sent_to.setdefault(one.environment_id, []).append(one)
+    tests = []
+    for hand_overs in sent_to.values():
+        newest = hand_overs[0]
+        sessions = _sent_sessions(newest.environment, [one.id for one in hand_overs])
+        counts = Counter(state for state, _ in sessions.values())
+        review = next(
+            (
+                held_in
+                for wanted in REVIEW_STATES
+                for state, held_in in sessions.values()
+                if state == wanted
+            ),
+            newest.id,
         )
-        for status, n in counted.get(one.id, {}).items():
-            entry["sent"] += n
-            if status in TESTS_OF_STATUS:
-                entry[TESTS_OF_STATUS[status]] += n
-    return list(tests.values())
+        tests.append(
+            {
+                "environment_id": str(newest.environment_id),
+                "environment_name": environment_name(newest.environment),
+                "import_id": str(review),
+                "sent": len(sessions),
+                **{state: counts[state] for state in TEST_STATES},
+                "created_at": newest.created_at,
+            }
+        )
+    return tests
 
 
 def loop_of(project, topic_id, *, workspace=None) -> dict:
