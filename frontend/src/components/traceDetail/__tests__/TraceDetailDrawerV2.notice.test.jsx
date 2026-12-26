@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 
-// An opener can say above the tabs why a trace is open, and hand the reader
-// the annotation form from there, or open the trace with the form at hand.
+// An opener can say above the tabs why a trace is open, bring what is to be
+// read first, or open the trace with the annotation form at hand.
 
 vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -36,7 +36,14 @@ vi.mock("../TraceDisplayPanel", async (importOriginal) => ({
   ...(await importOriginal()),
   default: () => null,
 }));
-vi.mock("../DrawerToolbar", () => ({ default: () => null }));
+vi.mock("../DrawerToolbar", () => ({
+  default: ({ tabs, activeTabId, onTabChange }) =>
+    tabs.map(({ id, label }) => (
+      <button key={id} type="button" onClick={() => onTabChange(id)}>
+        {id === activeTabId ? `${label}, shown` : label}
+      </button>
+    )),
+}));
 vi.mock("../DrawerHeader", () => ({ default: () => null }));
 vi.mock("../SpanDetailPane", () => ({ default: () => null }));
 vi.mock("src/components/traceDetailDrawer/AnnotationSidebarContent", () => ({
@@ -67,26 +74,47 @@ describe("TraceDetailDrawerV2 notice", () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it("shows what the opener says, and opens the form it asks for", () => {
-    show({
-      notice: ({ annotate }) => (
-        <button type="button" onClick={annotate}>
-          Add your answer
-        </button>
-      ),
-    });
-    expect(screen.queryByTestId("annotate")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add your answer" }));
-    expect(screen.getByTestId("annotate")).toHaveTextContent("trace");
-  });
-
-  it("takes plain words too, and says nothing without any", () => {
+  it("shows what the opener says, and says nothing without any", () => {
     const { unmount } = show({ notice: "Asha and Ben differ" });
     expect(screen.getByText("Asha and Ben differ")).toBeInTheDocument();
     unmount();
     show();
     expect(screen.queryByText("Asha and Ben differ")).toBeNull();
     expect(screen.queryByTestId("annotate")).toBeNull();
+  });
+
+  it("opens with what the opener wants read first, Trace one tab further", () => {
+    const front = ({ trace, entries, isLoading }) =>
+      `${trace.name}, ${entries.length} spans, ${isLoading}`;
+    const { rerender } = show({ front, ariaLabel: "Helpful, 3 of 23" });
+    expect(
+      screen.getByRole("dialog", { name: "Helpful, 3 of 23" }),
+    ).toHaveTextContent("support.reply, 1 spans, false");
+    const tab = (name) => screen.getByRole("button", { name });
+    expect(tab("Conversation, shown")).toBeInTheDocument();
+    fireEvent.click(tab("Trace"));
+    expect(screen.queryByText(/support.reply, 1 spans/)).toBeNull();
+    expect(tab("Trace, shown")).toBeInTheDocument();
+    // The next trace of the list stays with what the reader has chosen.
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <TraceDetailDrawerV2
+          traceId="trace-2"
+          open
+          onClose={vi.fn()}
+          projectId="project-1"
+          front={front}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(tab("Conversation"));
+    expect(screen.getByText(/support.reply, 1 spans/)).toBeInTheDocument();
+  });
+
+  it("has one tab, and no name of its own, for any other opener", () => {
+    show();
+    expect(screen.queryByRole("button", { name: /Conversation/ })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("opens with the form at hand", () => {

@@ -1,0 +1,107 @@
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderWithRouter } from "src/utils/test-utils";
+import ReadItem from "../ReadItem";
+
+// A scored trace opened for reading: the exchange that was scored with the
+// turns before it, from the session's own read.
+
+const { readQuery } = vi.hoisted(() => ({ readQuery: vi.fn() }));
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  readQuery,
+}));
+
+const row = (index) => ({
+  trace_id: `00000000-0000-0000-0000-00000000000${index}`,
+  input: `Question ${index}`,
+  output: `Answer ${index}`,
+});
+const item = { source_type: "trace", trace_id: row(4).trace_id };
+const trace = { ...row(4), id: row(4).trace_id, session: "session-1" };
+const show = (props) =>
+  renderWithRouter(<ReadItem item={item} trace={trace} {...props} />);
+const turns = () =>
+  screen.getAllByTestId("score-turn").map((turn) => turn.textContent);
+
+beforeEach(() => {
+  readQuery.mockReset();
+  readQuery.mockResolvedValue({
+    data: { result: { response: [1, 2, 3, 4, 5].map(row) } },
+  });
+});
+
+describe("a scored trace to read", () => {
+  it("frames what was scored, after the last turns before it", async () => {
+    show();
+    const scored = await screen.findByRole("region", {
+      name: "What was scored",
+    });
+    expect(scored).toHaveTextContent("UserQuestion 4AgentAnswer 4");
+    expect(turns()).toEqual([
+      "UserQuestion 2",
+      "AgentAnswer 2",
+      "UserQuestion 3",
+      "AgentAnswer 3",
+      "UserQuestion 4",
+      "AgentAnswer 4",
+    ]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show 1 earlier exchange" }),
+    );
+    expect(turns()[0]).toBe("UserQuestion 1");
+    // What came after is not what was judged: it is asked for.
+    expect(screen.queryByText("Question 5")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show what came after, 1 exchange" }),
+    );
+    expect(turns().at(-1)).toBe("AgentAnswer 5");
+  });
+
+  it("shows a scored span by its own question and answer", async () => {
+    show({
+      item: { ...item, source_type: "observation_span", span_id: "llm" },
+      entries: [
+        {
+          observation_span: { id: "root", input: "root", output: "root" },
+          children: [
+            {
+              observation_span: {
+                id: "llm",
+                input: [{ role: "user", content: "Asked of the model" }],
+                output: "Said by the model",
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      await screen.findByRole("region", { name: "What was scored" }),
+    ).toHaveTextContent("UserAsked of the modelAgentSaid by the model");
+  });
+
+  it("stands without the session, and without one", async () => {
+    readQuery.mockRejectedValue(new Error("no"));
+    const { unmount } = show({ trace: { ...trace, session: "other" } });
+    await waitFor(() => expect(turns()).toHaveLength(2));
+    unmount();
+    readQuery.mockClear();
+    show({ trace: { ...trace, session: null } });
+    expect(turns()).toEqual(["UserQuestion 4", "AgentAnswer 4"]);
+    expect(readQuery).not.toHaveBeenCalled();
+  });
+
+  it("does not show the last trace while the next one is read", () => {
+    show({ trace: { ...trace, id: row(3).trace_id } });
+    expect(screen.queryByTestId("score-turn")).toBeNull();
+  });
+
+  it("says where a trace has no words", () => {
+    show({ trace: { id: trace.id, session: null, input: "", output: null } });
+    const empty = screen.getByText("No text to read here");
+    expect(within(empty.parentElement).queryByTestId("score-turn")).toBeNull();
+  });
+});

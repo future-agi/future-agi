@@ -187,6 +187,14 @@ const CALL_TAB = {
   isDefault: true,
 };
 
+// What an opener wants read first (`front`), before the trace itself.
+const FRONT_TAB = {
+  id: "front",
+  label: "Conversation",
+  icon: "solar:chat-round-line-linear",
+  isDefault: true,
+};
+
 function getSpan(entry) {
   return entry?.observation_span || {};
 }
@@ -594,9 +602,15 @@ const TraceDetailDrawerV2 = ({
   // Offer Delete trace in the header. Only a host that lists the project's
   // traces turns it on, so it can refresh that list after a delete.
   allowDelete = false,
-  // Why this trace is open, above its tabs: a node, or a function that is
-  // handed { annotate } to open the annotation form.
+  // Why this trace is open, above its tabs.
   notice = null,
+  // What the opener wants read first, in a tab before Trace that is shown on
+  // opening: a function handed { trace, entries, isLoading }. A call has its
+  // own Conversation tab and takes none.
+  front = null,
+  // What a screen reader calls the drawer, for an opener that moves the focus
+  // into it.
+  ariaLabel,
   // Open with the annotation form at hand.
   initialAnnotate = false,
 }) => {
@@ -736,6 +750,8 @@ const TraceDetailDrawerV2 = ({
   // The Conversation view is layered over the Trace tab: saved views, their
   // auto-save and the defaults all still see "trace" while it is shown.
   const [callView, setCallView] = useState(false);
+  // Layered like it, and kept while the opener goes from trace to trace.
+  const [frontView, setFrontView] = useState(true);
   useEffect(() => {
     if (activeDrawerTab !== "trace") setCallView(false);
   }, [activeDrawerTab]);
@@ -1013,12 +1029,15 @@ const TraceDetailDrawerV2 = ({
     [open, readOnly, sharedToken, projectId, rawSpans],
   );
   const inCall = callView && hasCall && activeDrawerTab === "trace";
+  const hasFront = Boolean(front) && !hasCall;
+  const inFront =
+    hasFront && frontView && !isError && activeDrawerTab === "trace";
+  const isDetailRead = !inFront && !isError && !isLoading;
   const showTimeline = !inCall && viewMode === "timeline";
-  const toolbarTabs = useMemo(
-    () =>
-      hasCall ? [drawerTabs[0], CALL_TAB, ...drawerTabs.slice(1)] : drawerTabs,
-    [hasCall, drawerTabs],
-  );
+  const toolbarTabs = useMemo(() => {
+    if (hasCall) return [drawerTabs[0], CALL_TAB, ...drawerTabs.slice(1)];
+    return hasFront ? [FRONT_TAB, ...drawerTabs] : drawerTabs;
+  }, [hasCall, hasFront, drawerTabs]);
   const handleToolbarTabChange = useCallback(
     (tabId) => {
       if (tabId === CALL_TAB.id) {
@@ -1026,13 +1045,19 @@ const TraceDetailDrawerV2 = ({
         setCallView(true);
         return;
       }
+      if (tabId === FRONT_TAB.id) {
+        if (activeDrawerTab !== "trace") handleTabChange("trace");
+        setFrontView(true);
+        return;
+      }
       setCallView(false);
+      setFrontView(false);
       // Leaving the Conversation view for Trace keeps the trace view as it
       // was, rather than resetting it to the defaults.
-      if (inCall && tabId === "trace") return;
+      if ((inCall || inFront) && tabId === "trace") return;
       handleTabChange(tabId);
     },
-    [activeDrawerTab, handleTabChange, inCall],
+    [activeDrawerTab, handleTabChange, inCall, inFront],
   );
 
   // Apply span type filter + span filters to the tree
@@ -1383,6 +1408,7 @@ const TraceDetailDrawerV2 = ({
         onClose={onClose}
         variant="persistent"
         PaperProps={{
+          ...(ariaLabel && { role: "dialog", "aria-label": ariaLabel }),
           sx: {
             width:
               isFullscreen || isPhone
@@ -1492,16 +1518,14 @@ const TraceDetailDrawerV2 = ({
           deleteDisabledReason={TRACE_DELETE_NOTICE}
         />
 
-        {typeof notice === "function"
-          ? notice({
-              annotate: () => setAnnotateDrawerOpen({ spanId: initialSpanId }),
-            })
-          : notice}
+        {notice}
 
         {/* Toolbar — tab bar + filter/display/save buttons */}
         <DrawerToolbar
           tabs={toolbarTabs}
-          activeTabId={inCall ? CALL_TAB.id : activeDrawerTab}
+          activeTabId={
+            inCall ? CALL_TAB.id : inFront ? FRONT_TAB.id : activeDrawerTab
+          }
           readOnly={readOnly}
           onTabChange={handleToolbarTabChange}
           onCloseTab={handleCloseTab}
@@ -1528,8 +1552,8 @@ const TraceDetailDrawerV2 = ({
           onFilterOpen={(e) => setFilterAnchorEl(e?.currentTarget || e)}
           onDisplayOpen={(el) => setDisplayAnchorEl(el)}
           hasActiveFilter={spanFilters.length > 0}
-          hideFilter={readOnly || inCall}
-          hideDisplay={inCall}
+          hideFilter={readOnly || inCall || inFront}
+          hideDisplay={inCall || inFront}
         />
 
         {/* Display options popover — hidden on Imagine tab */}
@@ -1569,7 +1593,7 @@ const TraceDetailDrawerV2 = ({
         )}
 
         {/* Active filter chips row — hidden on Imagine tab */}
-        {!isImagineActive && !inCall && spanFilters.length > 0 && (
+        {!isImagineActive && !inCall && !inFront && spanFilters.length > 0 && (
           <Box
             sx={{
               display: "flex",
@@ -1710,7 +1734,7 @@ const TraceDetailDrawerV2 = ({
         {!isError && !isLoading && (
           <CaptureCoverageNotice coverage={data?.capture_coverage} />
         )}
-        {skillTracesEnabled && !sharedToken && !isError && !isLoading && (
+        {skillTracesEnabled && !sharedToken && isDetailRead && (
           <TraceSkillsStrip
             query={traceSkillsQuery}
             onSelectSpan={(spanId) => setSelectedSpanId(spanId)}
@@ -1768,6 +1792,12 @@ const TraceDetailDrawerV2 = ({
                 );
               })()}
             </Box>
+          ) : inFront ? (
+            front({
+              trace: data?.trace,
+              entries: data?.observation_spans,
+              isLoading,
+            })
           ) : isImagineActive ? (
             <ImagineTab
               traceId={traceId}
@@ -2374,7 +2404,9 @@ TraceDetailDrawerV2.propTypes = {
   readOnly: PropTypes.bool,
   sharedToken: PropTypes.string,
   displayTemplate: PropTypes.object,
-  notice: PropTypes.oneOfType([PropTypes.node, PropTypes.func]),
+  notice: PropTypes.node,
+  front: PropTypes.func,
+  ariaLabel: PropTypes.string,
   initialAnnotate: PropTypes.bool,
 };
 
