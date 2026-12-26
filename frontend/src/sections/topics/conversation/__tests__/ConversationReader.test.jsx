@@ -259,6 +259,40 @@ describe("a conversation that broke", () => {
     expect(within(tools).getByText(/"order": 7/)).toBeVisible();
   });
 
+  it("says once that a tool failed again and again for one reason", () => {
+    const look = (k, error) =>
+      called(1, "orders.lookup", `{"id": ${k}}`, "ok", error && { error });
+    const calls = Array.from({ length: 20 }, (_, k) =>
+      look(k, k % 4 === 1 ? "HTTP 503" : k === 6 && "not found"),
+    );
+    mount(
+      answer([
+        said(1, "user", "Refund it"),
+        ...calls,
+        said(1, "agent", "Your refund is done.", { broke: true }),
+      ]),
+    );
+    const tools = within(words()).getByRole("group", {
+      name: "20 tool calls, 6 failed",
+    });
+    const rows = () =>
+      within(tools)
+        .getAllByRole("button")
+        .map((one) => one.textContent.replace(/^Tool: /, ""));
+    expect(rows()).toEqual([
+      "6 more calls, 2 failed",
+      "orders.lookupid 6Failed: not found",
+      "10 more calls, 2 failed",
+      "orders.lookupid 17Failed 5 times: HTTP 503",
+      "orders.lookupid 18ok",
+      "orders.lookupid 19ok",
+    ]);
+    // With all of them in the page each speaks for itself.
+    fireEvent.click(within(tools).getByRole("button", { name: /^6 more/ }));
+    expect(rows()).toHaveLength(20);
+    expect(rows()[17]).toBe("orders.lookupid 17Failed: HTTP 503");
+  });
+
   it("holds More of how the user took it in its own row", () => {
     mount(refund());
     fireEvent.click(

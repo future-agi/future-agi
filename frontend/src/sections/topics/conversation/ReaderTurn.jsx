@@ -177,7 +177,7 @@ const resultOf = ({ tool }) =>
     .trim()
     .split("\n")[0] || "Nothing returned";
 
-function ToolRow({ message, proof, open }) {
+function ToolRow({ message, proof, open, times = 1 }) {
   const { model, act } = useReader();
   const { tool, bad } = message;
   const marks = useMemo(() => marksOf(model, message), [model, message]);
@@ -186,7 +186,7 @@ function ToolRow({ message, proof, open }) {
   if (bad) {
     got = message.later
       ? "Failed, worked later"
-      : `Failed: ${failureOf(message) || "no reason given"}`;
+      : `Failed${times > 1 ? ` ${times} times` : ""}: ${failureOf(message) || "no reason given"}`;
   }
   const kind = `tool${bad && !message.later ? " bad" : ""}${proof ? " proof" : ""}`;
   return (
@@ -235,6 +235,8 @@ ToolRow.propTypes = {
   message: PropTypes.object.isRequired,
   proof: PropTypes.bool,
   open: PropTypes.bool,
+  // How often this tool failed for this reason, said by one row for all.
+  times: PropTypes.number,
 };
 
 // A step of the agent itself is no tool: what became of it stands under the
@@ -264,13 +266,31 @@ OwnStep.propTypes = { message: PropTypes.object.isRequired };
 // a long list keeps its last two, in a turn without a break its first three
 // as well, and every one that failed for good or is quoted.
 const MOST = { broke: 4, else: 9 };
-function toolRows(model, tools, { broke, proof }) {
+const failedForGood = (message) => message.bad && !message.later;
+
+// The same tool that failed again and again for the same reason says so in
+// one row, that of the last time: how often, by message.
+function repeatedFailures(tools) {
+  const groups = new Map();
+  tools.filter(failedForGood).forEach((message) => {
+    const key = `${message.tool?.name}\n${failureOf(message)}`;
+    groups.set(key, [...(groups.get(key) ?? []), message]);
+  });
+  const times = new Map();
+  groups.forEach((group) => {
+    group.forEach((message) => times.set(message, 0));
+    times.set(group.at(-1), group.length);
+  });
+  return times;
+}
+
+function toolRows(model, tools, { broke, proof, times }) {
   const N = tools.length;
   if (N <= (broke ? MOST.broke : MOST.else)) return tools.map((m) => [m]);
   const stays = (k) =>
     k >= N - 2 ||
     (!broke && k < 3) ||
-    (tools[k].bad && !tools[k].later) ||
+    times.get(tools[k]) > 0 ||
     tools[k] === proof ||
     quoted(model, tools[k]);
   const out = [];
@@ -306,9 +326,12 @@ function ToolCalls({ messages, x, open, all, opened }) {
   const proof = before
     ? tools.filter((message) => !message.bad).at(-1) || tools.at(-1)
     : null;
+  const times = repeatedFailures(tools);
   const rows = all
     ? tools.map((message) => [message])
-    : toolRows(model, tools, { broke: x.n === model.brokeAt, proof });
+    : toolRows(model, tools, { broke: x.n === model.brokeAt, proof, times });
+  // Only where the others of its kind are folded away.
+  const folds = rows.some((run) => run.length > 1);
   const isOpen = (message) =>
     opened.has(message.index) !== quoted(model, message);
   return (
@@ -324,13 +347,19 @@ function ToolCalls({ messages, x, open, all, opened }) {
                   message={message}
                   proof={message === proof}
                   open={isOpen(message)}
+                  times={folds ? times.get(message) : 1}
                 />
               );
             }
             const again = run.filter((message) => message.later).length;
+            const bad = run.filter(failedForGood).length;
+            const how = [
+              bad && `${bad} failed`,
+              again && `${again} failed and worked later`,
+            ].filter(Boolean);
             return (
               <Fold key={run[0].index} onClick={() => act.showSteps(x.n)}>
-                {`${count(run.length, "more call")}, ${again ? `${again} failed and worked later` : "none failed"}`}
+                {`${count(run.length, "more call")}, ${how.join(", ") || "none failed"}`}
               </Fold>
             );
           })}
