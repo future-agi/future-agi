@@ -766,10 +766,11 @@ request, or give the gateway more memory.
 - Open batches hold at most half of this room together. Those of one organization hold
   at most half of what one organization may hold. A batch larger than that runs when its
   organization has no other one open.
-- One batch holds at most half of this room. One that needs more for its list entries
-  gets `413 too_many_entries`.
+- One batch holds at most half of this room, or as much as its text needs if that is
+  more. One that needs more for its list entries gets `413 too_many_entries`.
 - A batch that finds no room gets `503 server_overloaded` with `Retry-After: 30`.
 - The items of a batch need no room of their own.
+- A batch larger than 10 MiB now gets `413 request_too_large`, no longer `400`.
 - `server.max_in_flight_body_bytes: 0` turns the count off.
 
 Proof: `TestAnOpenBatchHoldsRoom`,
@@ -778,7 +779,8 @@ Proof: `TestAnOpenBatchHoldsRoom`,
 `TestNoBatchHoldsMoreThanThePartOfAll`,
 `TestABatchWithoutRoomIsRefusedUnread`,
 `TestABatchHoldsItsRoomUntilItEnds`,
-`TestABatchThatGoesOnKeepsItsRoom`.
+`TestABatchThatGoesOnKeepsItsRoom`,
+`TestABatchIsReadUpToItsOwnLimit`.
 
 **Who notices:** callers that submit many or large batches at the same time.
 **What to do:** after the `503`, wait for the time in `Retry-After` and send the batch

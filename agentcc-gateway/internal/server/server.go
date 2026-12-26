@@ -2091,8 +2091,6 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Limit batch request body to 10MB to prevent OOM.
-	const maxBatchBodySize = 10 << 20
 	limited := io.LimitReader(r.Body, maxBatchBodySize+1)
 
 	var body struct {

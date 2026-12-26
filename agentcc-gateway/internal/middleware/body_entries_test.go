@@ -1,9 +1,11 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +21,19 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/translation/gemini"
 )
 
+// brokenBodies have a colon, a bracket or a quote where JSON has none.
+var brokenBodies = []string{
+	`:`, `"a":1`, `{}:1`, `[]:`, `[1]:2`, `}:`, `{"a":1}}:`, `"messages":[{"a":1}]`, `[:]`, `{:}`, `{"messages":[{}]]:"`,
+}
+
 func TestCountEntries(t *testing.T) {
+	for _, body := range brokenBodies {
+		for _, lists := range entryLists {
+			if c := countEntries(lists, []byte(body)); c.keys < 1 {
+				t.Errorf("%s: %d keys, want what it has", body, c.keys)
+			}
+		}
+	}
 	type entries struct{ objects, strs, numbers int64 }
 	for name, c := range map[string]struct {
 		route, body, list string
@@ -65,6 +79,109 @@ func TestCountEntries(t *testing.T) {
 	if deep := countEntries(nil, []byte(strings.Repeat("[", 1<<20))); deep.objects[0] > 20000 {
 		t.Errorf("read %d levels, a decoder stops at 10,000", deep.objects[0])
 	}
+}
+
+// knownEntries counts the entries of lists in valid JSON with the tokens of a decoder:
+// the objects, lists and nulls, the strings, and the numbers and booleans.
+func knownEntries(t *testing.T, lists []entryList, body []byte) [][3]int64 {
+	type level struct {
+		list int // -1 for an object, len(lists) for a list without a name
+		key  string
+		next bool // the next token of an object is a value
+	}
+	counts, open := make([][3]int64, len(lists)+1), []level{{list: -1, next: true}}
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	for {
+		token, err := d.Token()
+		if err == io.EOF {
+			return counts
+		}
+		if err != nil {
+			t.Fatalf("valid JSON has no tokens: %v", err)
+		}
+		in, kind := &open[len(open)-1], 2
+		switch v := token.(type) {
+		case json.Delim:
+			if v == '}' || v == ']' {
+				open = open[:len(open)-1]
+				continue
+			}
+			kind = 0
+		case string:
+			if in.list < 0 && !in.next {
+				in.key, in.next = v, true
+				continue
+			}
+			kind = 1
+		case nil:
+			kind = 0
+		}
+		inner := level{list: -1}
+		if token == json.Delim('[') {
+			inner.list = len(lists)
+			for i, l := range lists {
+				if in.list < 0 && strings.EqualFold(l.name, in.key) {
+					inner.list = i
+					break
+				}
+			}
+		}
+		if in.list >= 0 {
+			counts[in.list][kind]++
+		}
+		in.next = false
+		if _, opens := token.(json.Delim); opens {
+			open = append(open, inner)
+		}
+	}
+}
+
+// The counter reads a body before anything has checked it.
+func FuzzCountEntries(f *testing.F) {
+	for _, body := range brokenBodies {
+		f.Add([]byte(body))
+	}
+	for _, body := range []string{
+		`{"mess\u0061ges":[{},null],"\u004dESSAGE\u017f":["a",1],"\\":[1],"\"messages\"":[{}],"\ud800":[2]}`,
+		`{"contents":[{"parts":[{"functionCall":{"args":{"a":[1,true]}}},"b"]}],"input":[[1,-2.5e3],[],"c"]}`,
+		`{"input":` + strings.Repeat("[", 9990) + strings.Repeat("]", 9990) + `}`,
+		strings.Repeat(`{"messages":[`, 6000),
+		`[]`, `null`, `"messages"`, ` 1 `,
+	} {
+		f.Add([]byte(body))
+	}
+	whole := `{"requests":[{"messages":[{"content":["\"]",{"type":"text"}],"tool_calls":[null,{}]}, 7 ],"stop":["a"]}],"tools":[]}`
+	for end := range len(whole) + 1 {
+		f.Add([]byte(whole[:end]))
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		valid := json.Valid(body)
+		for route, lists := range entryLists {
+			c := countEntries(lists, body)
+			for checks := NoChecks; checks <= RewritingChecks; checks++ {
+				if total, _, entries, each := c.memory(checks); total < 0 || entries < 0 || each < 0 {
+					t.Errorf("%s: %d bytes for %d entries of %d", route, total, entries, each)
+				}
+			}
+			if c.keys < 0 || c.maps < 0 {
+				t.Errorf("%s: %d keys, %d objects with keys", route, c.keys, c.maps)
+			}
+			var want [][3]int64
+			if valid {
+				want = knownEntries(t, lists, body)
+			}
+			for i := range len(lists) + 1 {
+				got := [3]int64{c.objects[i], c.strs[i], c.number[i]}
+				if min(got[0], got[1], got[2]) < 0 {
+					t.Errorf("%s: list %d has %v entries", route, i, got)
+				}
+				if valid && i < len(lists) && got != want[i] {
+					t.Errorf("%s: %s has %v entries, a decoder reads %v", route, lists[i].name, got, want[i])
+				}
+			}
+		}
+	})
 }
 
 // A long list of short entries is a multiple of its text once it is decoded. What it
@@ -271,16 +388,30 @@ func TestBodiesThatWaitForEntriesDoNotBlockEachOther(t *testing.T) {
 
 func TestTooManyEntries(t *testing.T) {
 	send, _ := entriesHandler(t, entriesLimit)
-	got := send(entriesRequest(entriesBody(100_000))).wants(t, http.StatusRequestEntityTooLarge)
-	for _, want := range []string{`"too_many_entries"`, `100000 in \"messages\"`, `at most 95325 are possible`} {
-		if !strings.Contains(got, want) {
-			t.Errorf("the answer has no %s: %s", want, got)
-		}
+	for name, entry := range map[string]string{
+		"empty": `{}`,
+		"short": `{"role":"user","content":"a"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := func(n int) string {
+				return `{"model":"m","messages":[` + strings.Repeat(entry+",", n-1) + entry + `]}`
+			}
+			got := send(entriesRequest(body(100_000))).wants(t, http.StatusRequestEntityTooLarge)
+			var refusal models.ErrorResponse
+			if err := json.Unmarshal([]byte(got), &refusal); err != nil {
+				t.Fatal(err)
+			}
+			var possible int
+			if _, err := fmt.Sscanf(refusal.Error.Message, `The request body has too many list entries: 100000 in "messages", and at most %d are possible`, &possible); err != nil || refusal.Error.Code != "too_many_entries" {
+				t.Fatalf("the answer names no number: %s", got)
+			}
+			// The number is one that runs, and not much less than what does.
+			call := send(entriesRequest(body(possible)))
+			close(call.end)
+			call.wants(t, http.StatusOK)
+			send(entriesRequest(body(possible+possible/50))).wants(t, http.StatusRequestEntityTooLarge)
+		})
 	}
-	// The number in the answer is one that runs.
-	call := send(entriesRequest(entriesBody(95_300)))
-	close(call.end)
-	call.wants(t, http.StatusOK)
 
 	// A batch may hold less than that, so its answer has no number.
 	h := MaxInFlightBodyBytes(entriesLimit, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -296,13 +427,28 @@ func TestTooManyEntries(t *testing.T) {
 	}
 }
 
+// The same body needs more room when the checks of its caller read or rewrite it.
+func TestChecksOfTheCallerNeedRoom(t *testing.T) {
+	body := entriesBody(60_000)
+	for checks, want := range map[CallerChecks]bool{NoChecks: true, RewritingChecks: false} {
+		h := MaxInFlightBodyBytes(entriesLimit, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if got := RoomForEntries(w, r, r.URL.Path, func() CallerChecks { return checks }, []byte(body)); got != want {
+				t.Errorf("with checks %d the body got room: %v, want %v", checks, got, want)
+			}
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), entriesRequest(body))
+	}
+}
+
 // A body that was read before the limit gets the answer at once.
 func TestEntriesOfAReadBodyDoNotWait(t *testing.T) {
 	send, budget := entriesHandler(t, entriesLimit)
 	running := send(entriesRequest(entriesBody(60_000)))
 	defer close(running.end)
-	for heldBy(budget()) < entriesLimit/4 {
-		time.Sleep(time.Millisecond)
+	for end := time.Now().Add(10 * time.Second); heldBy(budget()) < entriesLimit/4; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the first body got no room")
+		}
 	}
 	r := entriesRequest(entriesBody(60_000))
 	send(r.WithContext(WithBodyAlreadyRead(r.Context()))).wants(t, http.StatusServiceUnavailable)

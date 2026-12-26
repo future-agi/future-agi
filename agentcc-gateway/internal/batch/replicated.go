@@ -338,7 +338,9 @@ func (p *Processor) ResumeAs(ctx context.Context, caller Caller, batchID, traceI
 	}
 	prev, _ := p.runAsFor(m)
 	as.caller.room = prev.caller.room
-	p.callers.Store(m.ID, as)
+	if old, replaced := p.callers.Swap(m.ID, as); replaced && old.(runAs).createdNs != as.createdNs {
+		old.(runAs).caller.giveRoomBack() // of a batch under the same id that is no longer stored
+	}
 	p.unheldSince.Delete(m.ID)
 	if lease, err := p.replicated.Claim(ctx, m.ID, p.replicaID, p.leaseTTL); err == nil {
 		p.work.Go(func() { p.runShared(lease) })
@@ -945,7 +947,8 @@ func (p *Processor) forgetCaller(id string) {
 }
 
 // giveBackEnded forgets each batch that holds room here and ended without this replica:
-// another one finished it, it was never accepted, or it is no longer stored. One that is
+// another one finished it, it was never accepted, or it is no longer stored, also when a
+// later batch has its id. One that is
 // only leased keeps its room. The lease can be this replica's own from before the store
 // was away, and then the batch goes on here.
 func (p *Processor) giveBackEnded(ctx context.Context, unleased map[string]bool) {
@@ -958,7 +961,7 @@ func (p *Processor) giveBackEnded(ctx context.Context, unleased map[string]bool)
 		if err == nil && !m.Accepted {
 			_, _ = p.lookupUnaccepted(ctx, m) // ends it when its submit is over; the next pass sees that
 		}
-		if errors.Is(err, ErrNotFound) || err == nil && m.CompletedAt != nil {
+		if errors.Is(err, ErrNotFound) || err == nil && (m.CompletedAt != nil || m.CreatedAt.UnixNano() != v.(runAs).createdNs) {
 			// A new submit under the same key can have replaced it since.
 			if now, ok := p.callers.Load(id); ok && now.(runAs).createdNs == v.(runAs).createdNs {
 				p.forgetCaller(id)

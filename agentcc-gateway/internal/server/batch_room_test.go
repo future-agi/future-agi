@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 type noBatchBody struct{ t *testing.T }
@@ -137,22 +138,38 @@ func TestOpenBatchesHoldNothingWithoutALimit(t *testing.T) {
 func TestABatchThatDoesNotDecodeSaysWhy(t *testing.T) {
 	srv, keys, _ := newCallerAPITestServer(t, startHookUpstream(t, 0).URL)
 	_, key := keys.Create("batches", "owner", nil, nil, map[string]string{"org_id": "one"})
-	for body, want := range map[string]string{
-		`{"requests":[{"model":5}]}`:                           `invalid JSON: "model" must be a string, not a number.`,
-		`{"requests":[{"model":"m","max_tokens":1.5}]}`:        `invalid JSON: "max_tokens" must be a whole number without a decimal point or exponent.`,
-		`{"requests":[{"model":"m",}]}`:                        `invalid JSON: invalid character '}' looking for beginning of object key string`,
-		`{"requests":[5]}`:                                     `invalid JSON: the body must be a JSON object, not a number.`,
-		`{"requests":{}}`:                                      `invalid JSON: "requests" must be an array, not an object.`,
-		`{"requests":[{"model":"m"}`:                           `invalid JSON: unexpected EOF`,
-		`{"requests":[{"model":"m"}],"max_concurrency":"two"}`: `invalid JSON: "max_concurrency" must be an integer, not a string.`,
-		`{"requests":[{"model":"m"},null]}`:                    `requests must not contain null items`,
-		`{"requests":[{"model":"m"}],"requests":[null]}`:       `requests must not contain null items`,
-	} {
+	refusal := func(body string) string {
 		w := callerAPIReq(t, srv, http.MethodPost, "/v1/batches", key, body)
 		var answer struct{ Error struct{ Message string } }
 		_ = json.Unmarshal(w.Body.Bytes(), &answer)
-		if w.Code != http.StatusBadRequest || answer.Error.Message != want {
-			t.Errorf("%s = %d %q, want 400 %q", body, w.Code, answer.Error.Message, want)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", body, w.Code)
+		}
+		return answer.Error.Message
+	}
+	// How a field is named differs between versions of encoding/json, so the words are the
+	// ones for a list of plain chat requests.
+	for body, reason := range map[string]string{
+		`{"requests":[{"model":5}]}`:                           `must be a string, not a number.`,
+		`{"requests":[{"model":"m","max_tokens":1.5}]}`:        `must be a whole number without a decimal point or exponent.`,
+		`{"requests":[{"model":"m",}]}`:                        `invalid character '}'`,
+		`{"requests":[5]}`:                                     `object, not a number.`,
+		`{"requests":{}}`:                                      `"requests" must be an array, not an object.`,
+		`{"requests":[{"model":"m"}`:                           `unexpected EOF`,
+		`{"requests":[{"model":"m"}],"max_concurrency":"two"}`: `"max_concurrency" must be an integer, not a string.`,
+	} {
+		var plain struct {
+			Requests       []*models.ChatCompletionRequest `json:"requests"`
+			MaxConcurrency int                             `json:"max_concurrency"`
+		}
+		want := "invalid JSON: " + models.DescribeJSONError(json.NewDecoder(strings.NewReader(body)).Decode(&plain))
+		if got := refusal(body); got != want || !strings.Contains(got, reason) {
+			t.Errorf("%s = %q, want %q with %q", body, got, want, reason)
+		}
+	}
+	for _, body := range []string{`{"requests":[{"model":"m"},null]}`, `{"requests":[{"model":"m"}],"requests":[null]}`} {
+		if got := refusal(body); got != "requests must not contain null items" {
+			t.Errorf("%s = %q", body, got)
 		}
 	}
 }

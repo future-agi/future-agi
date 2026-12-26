@@ -12,17 +12,27 @@ import (
 
 // testRoom is the Room of one batch, held from its submit until it is given back. It
 // cannot be got again.
-type testRoom struct{ back atomic.Bool }
+type testRoom struct{ back atomic.Int32 }
 
 type inTestRoom struct{}
 
-func newTestRoom() *testRoom { return &testRoom{} }
+func newTestRoom(t *testing.T) *testRoom {
+	r := &testRoom{}
+	t.Cleanup(func() {
+		if n := r.back.Load(); n > 1 {
+			t.Errorf("the room was given back %d times, want once", n)
+		}
+	})
+	return r
+}
 
-func (r *testRoom) GiveBack() { r.back.Store(true) }
+func (r *testRoom) GiveBack() { r.back.Add(1) }
+
+func (r *testRoom) isGiven() bool { return r.back.Load() > 0 }
 
 func (r *testRoom) isHeld(t *testing.T, when string) {
 	t.Helper()
-	if r.back.Load() {
+	if r.isGiven() {
 		t.Errorf("the room is back %s, want it held", when)
 	}
 }
@@ -33,7 +43,7 @@ func (r *testRoom) ForItems(ctx context.Context) context.Context {
 
 func (r *testRoom) isBack(t *testing.T, when string) {
 	t.Helper()
-	waitFor(t, "the room to be back "+when, r.back.Load)
+	waitFor(t, "the room to be back "+when, r.isGiven)
 }
 
 // roomGate runs items that the test lets end. A cancel does not end them: what they keep
@@ -118,7 +128,7 @@ func submitIn(p *Processor, caller Caller, key string, requests []*models.ChatCo
 
 func TestABatchHoldsItsRoomUntilItEnds(t *testing.T) {
 	eachBatchStorage(t, func(t *testing.T, start func(BatchHandler) (*Processor, Caller), key string) {
-		gate, room := newRoomGate(), newTestRoom()
+		gate, room := newRoomGate(), newTestRoom(t)
 		p, caller := start(gate.handle)
 		b, err := submitIn(p, caller.WithRoom(room), key, namedRequests(3))
 		if err != nil {
@@ -138,7 +148,7 @@ func TestABatchHoldsItsRoomUntilItEnds(t *testing.T) {
 
 func TestACancelledBatchHoldsItsRoomUntilItsItemsEnd(t *testing.T) {
 	eachBatchStorage(t, func(t *testing.T, start func(BatchHandler) (*Processor, Caller), key string) {
-		gate, room := newRoomGate(), newTestRoom()
+		gate, room := newRoomGate(), newTestRoom(t)
 		p, caller := start(gate.handle)
 		b, err := submitIn(p, caller.WithRoom(room), key, namedRequests(3))
 		if err != nil {
@@ -158,7 +168,7 @@ func TestACancelledBatchHoldsItsRoomUntilItsItemsEnd(t *testing.T) {
 // An item that waits for credit keeps its request, also while no item runs.
 func TestABatchHoldsItsRoomWhileItsItemsWaitForCredit(t *testing.T) {
 	eachBatchStorage(t, func(t *testing.T, start func(BatchHandler) (*Processor, Caller), key string) {
-		c, room := newCredit(0, 0), newTestRoom()
+		c, room := newCredit(0, 0), newTestRoom(t)
 		p, caller := start(c.handle)
 		p.creditWait = quickWait
 		b, err := submitIn(p, caller.WithRoom(room), key, namedRequests(3))
@@ -183,22 +193,22 @@ func TestARetryWithTheSameKeyGivesItsRoomBack(t *testing.T) {
 		if key == "" {
 			return
 		}
-		gate, room := newRoomGate(), newTestRoom()
+		gate, room := newRoomGate(), newTestRoom(t)
 		p, caller := start(gate.handle)
 		b, err := submitIn(p, caller.WithRoom(room), key, namedRequests(2))
 		if err != nil {
 			t.Fatal(err)
 		}
 		gate.started(t)
-		retry, other := newTestRoom(), newTestRoom()
+		retry, other := newTestRoom(t), newTestRoom(t)
 		if got, err := submitIn(p, caller.WithRoom(retry), key, namedRequests(2)); err != nil || got.ID != b.ID {
 			t.Errorf("the retry = %+v, %v; want batch %s", got, err, b.ID)
 		}
 		if _, err := submitIn(p, caller.WithRoom(other), key, namedRequests(1)); !errors.Is(err, ErrIdempotencyKeyReused) {
 			t.Errorf("other requests under the key: %v", err)
 		}
-		if !retry.back.Load() || !other.back.Load() {
-			t.Errorf("back: the retry %v, the other %v; want both", retry.back.Load(), other.back.Load())
+		if !retry.isGiven() || !other.isGiven() {
+			t.Errorf("back: the retry %v, the other %v; want both", retry.isGiven(), other.isGiven())
 		}
 		room.isHeld(t, "after the retries")
 		close(gate.end)
@@ -246,24 +256,24 @@ func TestASubmitThatFailsGivesItsRoomBack(t *testing.T) {
 	} {
 		for _, key := range c.keys {
 			t.Run(name+"/key="+key, func(t *testing.T) {
-				p, room := c.start(t), newTestRoom()
+				p, room := c.start(t), newTestRoom(t)
 				if b, err := submitIn(p, roomCaller(room), key, namedRequests(2)); err == nil {
 					t.Fatalf("submitted %+v, want an error", b)
 				}
-				if !room.back.Load() {
+				if !room.isGiven() {
 					t.Error("the room is still held after the answer")
 				}
 			})
 		}
 	}
 	t.Run("nobody to own it", func(t *testing.T) {
-		room := newTestRoom()
+		room := newTestRoom(t)
 		p := NewProcessor(successHandler)
 		t.Cleanup(p.Stop)
 		if _, err := p.SubmitWithKeyAs(context.Background(), Caller{}.WithRoom(room), "key-1", "", namedRequests(1), 1); !errors.Is(err, ErrOwnerRequired) {
 			t.Fatal(err)
 		}
-		if !room.back.Load() {
+		if !room.isGiven() {
 			t.Error("the room is still held")
 		}
 	})
@@ -277,7 +287,7 @@ func TestALostLeaseGivesTheRoomBack(t *testing.T) {
 		return apiKeyTestCaller(t, p, k)
 	}
 	t.Run("replicated", func(t *testing.T) {
-		gate, room, store := newRoomGate(), newTestRoom(), newRepMemStore()
+		gate, room, store := newRoomGate(), newTestRoom(t), newRepMemStore()
 		p := replicaReapingEvery(t, gate.handle, store, time.Hour)
 		b, err := submitIn(p, start(p).WithRoom(room), "key-1", namedRequests(2))
 		if err != nil {
@@ -291,7 +301,7 @@ func TestALostLeaseGivesTheRoomBack(t *testing.T) {
 		room.isBack(t, "after the lease was lost")
 	})
 	t.Run("shared", func(t *testing.T) {
-		gate, room, store, clock := newRoomGate(), newTestRoom(), newMemStore(), newOwnerTicks()
+		gate, room, store, clock := newRoomGate(), newTestRoom(t), newMemStore(), newOwnerTicks()
 		p := newSharedReplica(t, store, "a", gate.handle, clock)
 		b, err := submitIn(p, start(p).WithRoom(room), "", namedRequests(2))
 		if err != nil {
@@ -412,7 +422,7 @@ func TestABatchThatGoesOnKeepsItsRoom(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 				store := &roomStore{ReplicatedStore: inner}
-				gate, room := newRoomGate(), newTestRoom()
+				gate, room := newRoomGate(), newTestRoom(t)
 				p, caller := roomReplica(t, gate.handle, store)
 				away(store).Store(true)
 				b, err := submitIn(p, caller.WithRoom(room), "key-1", namedRequests(3))
@@ -455,7 +465,7 @@ func TestABatchKeepsItsRoomWhileTheStoreIsAway(t *testing.T) {
 		}
 		store.noItems.Store(true)
 		store.noRelease.Store(true)
-		gate, room := newRoomGate(), newTestRoom()
+		gate, room := newRoomGate(), newTestRoom(t)
 		close(gate.end)
 		p, caller := roomReplica(t, gate.handle, store)
 		p.unheldGrace = 50 * time.Millisecond
@@ -496,7 +506,7 @@ func TestABatchWhoseEndIsNotStoredKeepsItsRoom(t *testing.T) {
 	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 		store := &roomStore{ReplicatedStore: inner}
 		store.noEnd.Store(true)
-		gate, room := newRoomGate(), newTestRoom()
+		gate, room := newRoomGate(), newTestRoom(t)
 		close(gate.end)
 		p, caller := roomReplica(t, gate.handle, store)
 		b, err := submitIn(p, caller.WithRoom(room), "key-1", namedRequests(3))
@@ -519,7 +529,7 @@ func TestABatchWithoutItsRequestsGivesItsRoomBack(t *testing.T) {
 		store := &roomStore{ReplicatedStore: inner}
 		store.noRequests.Store(true)
 		p, caller := roomReplica(t, successHandler, store)
-		room := newTestRoom()
+		room := newTestRoom(t)
 		b, err := submitIn(p, caller.WithRoom(room), "key-1", namedRequests(2))
 		if err != nil {
 			t.Fatal(err)
@@ -535,7 +545,7 @@ func TestABatchThatEndsElsewhereGivesItsRoomBack(t *testing.T) {
 	start := func(t *testing.T, inner ReplicatedStore) (*Processor, *roomStore, *roomGate, *testRoom, *Batch) {
 		store := &roomStore{ReplicatedStore: inner}
 		store.noClaims.Store(true)
-		gate, room := newRoomGate(), newTestRoom()
+		gate, room := newRoomGate(), newTestRoom(t)
 		close(gate.end)
 		p, caller := roomReplica(t, gate.handle, store)
 		b, err := submitIn(p, caller.WithRoom(room), "key-1", namedRequests(2))
@@ -554,8 +564,8 @@ func TestABatchThatEndsElsewhereGivesItsRoomBack(t *testing.T) {
 			waitDoneFor(t, other, callerTestKeyOrg, b.ID)
 			room.isHeld(t, "before this replica knows")
 			p.reapOnce(ctx)
-			if !room.back.Load() || gate.total() != 0 {
-				t.Errorf("back %v after %d items here; want it back after none", room.back.Load(), gate.total())
+			if !room.isGiven() || gate.total() != 0 {
+				t.Errorf("back %v after %d items here; want it back after none", room.isGiven(), gate.total())
 			}
 		})
 	})
@@ -586,7 +596,7 @@ func TestABatchThatEndsElsewhereGivesItsRoomBack(t *testing.T) {
 		}
 		store.gone.Store(true)
 		p.reapOnce(ctx)
-		if !room.back.Load() {
+		if !room.isGiven() {
 			t.Error("the room of a batch that is no longer stored is still held")
 		}
 	})
@@ -597,7 +607,7 @@ func TestABatchThatEndsElsewhereGivesItsRoomBack(t *testing.T) {
 		as.accepted = as.accepted.Add(-2 * p.maxAge)
 		p.callers.Store(b.ID, as)
 		p.forgetStaleCallers()
-		if !room.back.Load() {
+		if !room.isGiven() {
 			t.Error("the room of a batch past its age is still held")
 		}
 	})
@@ -608,7 +618,7 @@ func TestABatchOfUnknownOutcomeKeepsItsRoom(t *testing.T) {
 	ctx := context.Background()
 	submit := func(t *testing.T, store *confirmStore, gate *roomGate, key string) (*Processor, Caller, *testRoom, string) {
 		p, caller := roomReplica(t, gate.handle, store)
-		room := newTestRoom()
+		room := newTestRoom(t)
 		_, err := submitIn(p, caller.WithRoom(room), key, namedRequests(2))
 		var unknown *UnknownOutcomeError
 		if !errors.As(err, &unknown) {
@@ -646,8 +656,8 @@ func TestABatchOfUnknownOutcomeKeepsItsRoom(t *testing.T) {
 		inner.mu.Unlock()
 		p.reapOnce(ctx) // ends the batch
 		p.reapOnce(ctx)
-		if !room.back.Load() || gate.total() != 0 {
-			t.Errorf("back %v after %d items; want it back after none", room.back.Load(), gate.total())
+		if !room.isGiven() || gate.total() != 0 {
+			t.Errorf("back %v after %d items; want it back after none", room.isGiven(), gate.total())
 		}
 	})
 	t.Run("submitted again", func(t *testing.T) {
@@ -657,12 +667,12 @@ func TestABatchOfUnknownOutcomeKeepsItsRoom(t *testing.T) {
 			if err := inner.Discard(ctx, id, time.Now(), time.Hour); err != nil {
 				t.Fatal(err)
 			}
-			second := newTestRoom()
+			second := newTestRoom(t)
 			if b, err := submitIn(p, caller.WithRoom(second), "key-1", namedRequests(2)); err != nil || b.ID != id {
 				t.Fatalf("submitted again: %+v, %v; want batch %s", b, err, id)
 			}
 			gate.started(t)
-			if !room.back.Load() {
+			if !room.isGiven() {
 				t.Error("the first submit still holds room")
 			}
 			second.isHeld(t, "while its batch runs")
@@ -678,7 +688,7 @@ func TestAPassLeavesTheRoomOfANewerBatch(t *testing.T) {
 	store := &roomStore{ReplicatedStore: inner}
 	store.noClaims.Store(true)
 	p, caller := roomReplica(t, successHandler, store)
-	b, err := submitIn(p, caller.WithRoom(newTestRoom()), "key-1", namedRequests(1))
+	b, err := submitIn(p, caller.WithRoom(newTestRoom(t)), "key-1", namedRequests(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -686,7 +696,7 @@ func TestAPassLeavesTheRoomOfANewerBatch(t *testing.T) {
 	at := time.Now()
 	inner.batches[b.ID].meta.CompletedAt = &at
 	inner.mu.Unlock()
-	newer := newTestRoom()
+	newer := newTestRoom(t)
 	store.metaRead = func() {
 		p.callers.Store(b.ID, runAs{caller: caller.WithRoom(newer), accepted: at, createdNs: at.UnixNano()})
 	}
@@ -697,13 +707,53 @@ func TestAPassLeavesTheRoomOfANewerBatch(t *testing.T) {
 	}
 }
 
+// The store lost a batch, and has a later one under its id: the room of the first is back.
+func TestALaterBatchUnderTheSameIDFreesTheRoom(t *testing.T) {
+	ctx := context.Background()
+	for name, then := range map[string]func(t *testing.T, p *Processor, inner ReplicatedStore, caller Caller, id string){
+		"a resume here": func(t *testing.T, p *Processor, _ ReplicatedStore, caller Caller, id string) {
+			if _, err := p.ResumeAs(ctx, caller, id, ""); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"it runs elsewhere": func(t *testing.T, p *Processor, inner ReplicatedStore, _ Caller, id string) {
+			if _, err := inner.Claim(ctx, id, "another replica", time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			p.reapOnce(ctx)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
+				store := &roomStore{ReplicatedStore: inner}
+				store.noClaims.Store(true)
+				p, caller := roomReplica(t, successHandler, store)
+				room := newTestRoom(t)
+				b, err := submitIn(p, caller.WithRoom(room), "key-1", namedRequests(1))
+				if err != nil {
+					t.Fatal(err)
+				}
+				v, _ := p.callers.Load(b.ID)
+				first := v.(runAs)
+				first.createdNs--
+				p.callers.Store(b.ID, first)
+				room.isHeld(t, "before this replica knows")
+				then(t, p, inner, caller, b.ID)
+				if !room.isGiven() {
+					t.Error("the room of the first batch is still held")
+				}
+			})
+		})
+	}
+}
+
 // A resume on the replica that took the batch uses the room that the batch has there.
 func TestAResumedBatchKeepsItsRoom(t *testing.T) {
 	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 		ctx := context.Background()
 		store := &roomStore{ReplicatedStore: inner}
 		store.noClaims.Store(true)
-		gate, room := newRoomGate(), newTestRoom()
+		gate, room := newRoomGate(), newTestRoom(t)
 		p, caller := roomReplica(t, gate.handle, store)
 		b, err := submitIn(p, caller.WithRoom(room), "key-1", namedRequests(2))
 		if err != nil {

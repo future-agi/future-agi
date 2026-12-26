@@ -69,6 +69,9 @@ func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*htt
 				return
 			}
 			limit := bodyReadLimit(maxBodySize)
+			if r.URL.Path == "/v1/batches" {
+				limit = maxBatchBodySize
+			}
 			raw, err := peekBody(r, limit)
 			if err != nil {
 				r.Body = &unreadBody{Closer: r.Body, err: err}

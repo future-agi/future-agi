@@ -94,7 +94,8 @@ type entryCount struct {
 }
 
 // memory is what the entries cost once they are decoded, and which list costs most, if
-// it is one of the lists with a name.
+// it is one of the lists with a name. each is the share of one entry of that list in all
+// of it: the keys and the other lists come along with the entries.
 func (c *entryCount) memory(checks CallerChecks) (total int64, most entryList, entries, each int64) {
 	total = c.keys*keyMemory + c.maps*objectMemory
 	var highest int64
@@ -112,7 +113,7 @@ func (c *entryCount) memory(checks CallerChecks) (total int64, most entryList, e
 	if most.name == "" || c.maps*objectMemory > highest {
 		return total, entryList{}, 0, 0
 	}
-	return total, most, entries, highest / entries
+	return total, most, entries, (total + entries - 1) / entries
 }
 
 // These stand for an open object where an open list has its number.
@@ -130,7 +131,7 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 	asText := 0     // how many levels are open where the entries of a list stay text, 0 outside
 	afterKey := false
 	for i := 0; i < len(body); i++ {
-		in := inObject
+		in := inEntry // outside everything, there is nothing to count
 		if len(open) > 0 {
 			in = open[len(open)-1]
 		}
