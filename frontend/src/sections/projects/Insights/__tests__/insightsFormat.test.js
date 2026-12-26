@@ -20,7 +20,12 @@ import {
   runOutcome,
   runReadAny,
 } from "../insightsFormat";
-import { attributeError, facetChips } from "../insightsLenses";
+import {
+  ATTRIBUTE_KEY,
+  MAX_ATTRIBUTE_KEY_LENGTH,
+  attributeError,
+  facetChips,
+} from "../insightsLenses";
 import { sessionTracesLink, unitLink, userPageLink } from "../insightsLinks";
 
 describe("a run that ended without a report", () => {
@@ -254,7 +259,23 @@ describe("unit facets and links", () => {
   });
 
   it("checks attribute keys", () => {
+    expect(attributeError({ key: "a" }, [])).toBe("");
     expect(attributeError({ key: "asked_for_human" }, [])).toBe("");
+    expect(
+      attributeError({ key: "a".repeat(MAX_ATTRIBUTE_KEY_LENGTH) }, []),
+    ).toBe("");
+    expect(
+      attributeError({ key: "a".repeat(MAX_ATTRIBUTE_KEY_LENGTH + 1) }, []),
+    ).toMatch(/40 characters/);
+    expect(attributeError({ key: "asked_for_human_" }, [])).toMatch(
+      /underscore/i,
+    );
+    expect(attributeError({ key: "a_" }, [])).toMatch(/underscore/i);
+    expect(ATTRIBUTE_KEY.test("a".repeat(MAX_ATTRIBUTE_KEY_LENGTH))).toBe(true);
+    expect(ATTRIBUTE_KEY.test("a".repeat(MAX_ATTRIBUTE_KEY_LENGTH + 1))).toBe(
+      false,
+    );
+    expect(ATTRIBUTE_KEY.test("foo_")).toBe(false);
     expect(attributeError({ key: "Asked" }, [])).toMatch(/Lowercase/);
     const dup = [{ key: "a" }, { key: "a" }];
     expect(attributeError(dup[0], dup)).toMatch(/own key/);
