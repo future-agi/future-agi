@@ -67,6 +67,43 @@ describe("ConfirmDowngrade", () => {
     );
   });
 
+  it("names Pay-as-you-go where an older add-on ends there", async () => {
+    creditsAre("12.5");
+    renderWindow({
+      ...TO_DEVELOPER,
+      target_plan_display_name: "Pay-as-you-go",
+      proration_note: "You then move to Pay-as-you-go, not to Developer.",
+    });
+    expect(
+      await screen.findByText("Switch to Pay-as-you-go plan?"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("downgrade-credits-kept"),
+    ).toHaveTextContent(/What is left then stays yours on Pay-as-you-go\.$/);
+    expect(
+      screen.getByText("You then move to Pay-as-you-go, not to Developer."),
+    ).toBeInTheDocument();
+  });
+
+  it("gives the reason, and no way to confirm, when the plan can't be read", async () => {
+    const reason =
+      "Your plan cannot be read right now, so the day on which it would end cannot be shown.";
+    renderWindow(null, { previewError: reason });
+    expect(
+      await screen.findByTestId("downgrade-preview-error"),
+    ).toHaveTextContent(reason);
+    expect(
+      screen.getByRole("button", { name: "Downgrade Plan" }),
+    ).toBeDisabled();
+  });
+
+  it("promises no end of a period where the server has no preview", async () => {
+    renderWindow(null, { previewUnavailable: true });
+    const text = await screen.findByTestId("downgrade-preview-fallback");
+    expect(text).toHaveTextContent(/older Pay-as-you-go plan ends at once/);
+    expect(text).not.toHaveTextContent(/current billing period/);
+  });
+
   it("asks for the credits when the window opens, not after the preview", async () => {
     renderWindow(null, { previewLoading: true });
     await vi.waitFor(() => expect(axios.get).toHaveBeenCalled());
