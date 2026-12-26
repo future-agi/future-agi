@@ -94,9 +94,12 @@ func (id *givenID) UnmarshalJSON(data []byte) error {
 
 type geminiFunctionCall struct {
 	// ID is optional. A functionResponse with the same id answers this call.
-	ID   givenID         `json:"id,omitempty"`
-	Name string          `json:"name"`
-	Args json.RawMessage `json:"args"`
+	ID givenID `json:"id,omitempty"`
+	// named says that such a response comes, before the next call with this id
+	// (countTogether).
+	named bool
+	Name  string          `json:"name"`
+	Args  json.RawMessage `json:"args"`
 }
 
 type geminiFuncResponse struct {

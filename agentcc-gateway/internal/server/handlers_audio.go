@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -21,6 +22,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
+
+// maxSpeechAnswerBytes bounds the audio of one speech answer, as the limit of
+// Gemini's audio does.
+const maxSpeechAnswerBytes = 50 << 20
 
 // CreateSpeech handles POST /v1/audio/speech.
 func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
@@ -159,9 +164,14 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		}
 		defer audioStream.Close()
 
-		data, err := io.ReadAll(audioStream)
+		data, err := io.ReadAll(io.LimitReader(audioStream, maxSpeechAnswerBytes+1))
+		if err == nil && len(data) > maxSpeechAnswerBytes {
+			err = answer.ErrTooLarge
+		}
 		if err != nil {
 			switch {
+			case errors.Is(err, answer.ErrTooLarge):
+				return common.ReadError(err, http.StatusBadGateway, "speech response")
 			case errors.Is(err, context.Canceled):
 				return models.ErrInternal("speech response read canceled")
 			case common.ReadTimedOut(err):

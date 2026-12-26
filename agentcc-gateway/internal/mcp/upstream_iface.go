@@ -134,6 +134,9 @@ func (l *legacyClient) GetPrompt(ctx context.Context, name string, args json.Raw
 
 func (l *legacyClient) Healthy() bool { return l.c.Healthy() }
 
+// Unwrap is the Client underneath, which reads its server's lists on its own clock.
+func (l *legacyClient) Unwrap() *Client { return l.c }
+
 func (l *legacyClient) Fault() error { return l.c.Fault() }
 
 func (l *legacyClient) Close() error { return l.c.Close() }

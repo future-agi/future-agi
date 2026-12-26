@@ -181,6 +181,9 @@ type RequestContext struct {
 	// UnbuiltPrimary is the provider the request was routed to, when the
 	// gateway could not set it up and a model fallback took its place.
 	UnbuiltPrimary *UnbuiltProvider
+	// UnbuiltHops are the providers of the fallback models that it could not set
+	// up either, since the last attempt on record.
+	UnbuiltHops []*UnbuiltProvider
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
@@ -666,6 +669,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
 	clear(rc.removedSecretFingerprints)
@@ -722,6 +726,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
 	rc.ProviderUsage = nil

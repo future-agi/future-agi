@@ -97493,7 +97493,7 @@ export type AgentccAnalyticsOverviewParams = {
    */
   api_key_id?: string;
   /**
-   * Add what the answers served from the cache had cost.
+   * Answer only what the answers served from the cache had cost, without the other figures.
    */
   cache_savings?: boolean;
 };

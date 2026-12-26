@@ -34,6 +34,9 @@ from agentcc.validators import validate_safe_agentcc_name
 VALID_EVENTS = [e[0] for e in AgentccWebhook.EVENT_CHOICES]
 
 
+WEBHOOK_NAME_TAKEN = "A webhook with this name already exists."
+
+
 class AgentccWebhookSerializer(serializers.ModelSerializer):
     filters = NotificationFiltersSerializer(required=False)
 
@@ -63,6 +66,21 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
             "secret": {"write_only": True},
         }
 
+    def _refuse_taken_name(self, name):
+        webhook = self.instance if isinstance(self.instance, AgentccWebhook) else None
+        organization = (
+            webhook.organization if webhook else self.context.get("organization")
+        )
+        if organization is None:
+            return
+        taken = AgentccWebhook.no_workspace_objects.filter(
+            organization=organization, name=name, deleted=False
+        )
+        if webhook:
+            taken = taken.exclude(pk=webhook.pk)
+        if taken.exists():
+            raise serializers.ValidationError(WEBHOOK_NAME_TAKEN)
+
     def validate_events(self, value):
         if not isinstance(value, list):
             raise serializers.ValidationError("events must be a JSON array")
@@ -81,9 +99,11 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
 
     def validate_name(self, value):
         try:
-            return validate_safe_agentcc_name(value)
+            name = validate_safe_agentcc_name(value)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
+        self._refuse_taken_name(name)
+        return name
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

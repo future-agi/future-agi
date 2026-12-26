@@ -5,8 +5,14 @@ import { Typography, Stack, Button, Alert } from "@mui/material";
 import Section from "src/components/section";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
+import { formatUsdCents } from "src/sections/common/format/money";
 import { perRequest, val } from "../utils/analyticsHelpers";
-import { costTotal, EMPTY } from "../utils/formatters";
+import {
+  costTotal,
+  EMPTY,
+  formatCost,
+  formatExactCost,
+} from "../utils/formatters";
 import { useOrgConfig, useCreateOrgConfig } from "./hooks/useOrgConfig";
 import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
 import { useNavigate } from "react-router-dom";
@@ -28,6 +34,52 @@ function cacheEnforcementText(gatewayCacheOn) {
   if (gatewayCacheOn === undefined) return "Enforcement unknown";
   if (gatewayCacheOn) return null;
   return "Off on this gateway: saved, not applied (response caching is off on this gateway)";
+}
+
+// The savings as an estimate reads: to the cent from one cent up, in full below.
+// "At least" is cut to the cent, so that it stays true. "About" goes before it,
+// because an average can be more than what the answers had cost.
+function savingsText(savings) {
+  const uncounted = Number(savings?.uncounted_hits) || 0;
+  const { text } = costTotal(savings?.value, {
+    unpriced: uncounted,
+    requests: savings?.hits,
+  });
+  if (text === EMPTY) return EMPTY;
+  const isAverage = Number(savings.averaged_hits) > 0;
+  const isFloor = uncounted > 0 && !isAverage;
+  let amount = formatCost(savings.value);
+  if (Number(savings.value) >= 0.01)
+    amount = isFloor
+      ? formatExactCost(savings.value).replace(/(\.\d\d)\d+$/, "$1")
+      : formatUsdCents(savings.value);
+  if (isAverage) return `\u2248\u00a0${amount}`;
+  return isFloor ? `\u2265\u00a0${amount}` : amount;
+}
+
+// What the figure means, and which hits it leaves out.
+function savingsNote(savings) {
+  const hits = Number(savings?.hits) || 0;
+  const uncounted = Number(savings?.uncounted_hits) || 0;
+  const notes = [];
+  if (hits > uncounted)
+    notes.push(
+      Number(savings.averaged_hits) > 0
+        ? "Est. savings is about what the cached answers cost when they were paid for: requests of the same size had different costs, so their average counts."
+        : "Est. savings is what the cached answers cost when they were paid for.",
+    );
+  if (uncounted > 0) {
+    const which =
+      hits === 1
+        ? "the only cache hit"
+        : `${uncounted.toLocaleString()} of ${hits.toLocaleString()} cache hits`;
+    notes.push(
+      `${hits > uncounted ? "It" : "Est. savings"} leaves out ${which}: no paid request in the logs of the last 7 days matches ${
+        uncounted === 1 ? "it" : "them"
+      }.`,
+    );
+  }
+  return notes.join(" ");
 }
 
 // Providers > Cache: what the org's cache stores and applies, and the last
@@ -120,9 +172,10 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
 
   // What the cached answers cost when they were paid for. The server counts a
   // hit without such a request apart, and never guesses it: a floor then.
-  const savings = savingsRead.isError
-    ? undefined
-    : savingsRead.data?.cache_savings;
+  const savings =
+    overviewFailed || savingsRead.isError
+      ? undefined
+      : savingsRead.data?.cache_savings;
   let cacheHits = savings?.hits ?? val(overview?.cache_hits);
   if (cacheHits == null && cacheHitRate != null && totalRequests != null) {
     cacheHits = Math.round(
@@ -132,16 +185,13 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
     // No requests: no hits either, a true 0.
     if (Number(totalRequests) === 0) cacheHits = 0;
   }
-  const uncounted = Number(savings?.uncounted_hits) || 0;
-  const savingsDisplay = costTotal(savings?.value, {
-    unpriced: uncounted,
-    requests: savings?.hits,
-  });
-  let savingsNote = null;
-  if (savingsRead.isError && !overviewFailed)
-    savingsNote = "What the cache saved this week could not be worked out.";
-  else if (uncounted > 0)
-    savingsNote = `Est. savings leaves out ${uncounted.toLocaleString()} of ${Number(savings.hits).toLocaleString()} cache hits: no request of this week shows what their answers cost.`;
+  let failure = null;
+  if (overviewFailed)
+    failure = "The cache figures for the last 7 days could not be loaded.";
+  else if (savingsRead.isError)
+    failure =
+      "What the cache saved in the last 7 days could not be worked out.";
+  const note = savingsNote(savings);
 
   const servedFromCache = Number(cacheHits) > 0;
 
@@ -237,7 +287,7 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
         <Typography component="h2" typography="m3">
           Cache performance (last 7 days)
         </Typography>
-        {overviewFailed && (
+        {failure && (
           <Alert
             severity="warning"
             action={
@@ -245,13 +295,16 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
                 variant="outlined"
                 color="inherit"
                 size="small"
-                onClick={() => refetchOverview()}
+                onClick={() => {
+                  refetchOverview();
+                  savingsRead.refetch();
+                }}
               >
                 Try again
               </Button>
             }
           >
-            The cache figures for the last 7 days could not be loaded.
+            {failure}
           </Alert>
         )}
         <MetricStrip
@@ -284,13 +337,13 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
             {
               key: "savings",
               label: "Est. savings",
-              value: savingsDisplay.text,
+              value: savingsText(savings),
             },
           ]}
         />
-        {savingsNote && (
+        {note && (
           <Typography typography="s2" color="text.secondary">
-            {savingsNote}
+            {note}
           </Typography>
         )}
       </Stack>
