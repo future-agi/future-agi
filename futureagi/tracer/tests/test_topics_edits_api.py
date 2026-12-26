@@ -529,3 +529,155 @@ def test_a_move_of_named_sessions_moves_only_those(auth_client, observe_project)
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["result"]["moved"] == 2
     assert TopicAssignment.objects.filter(topic=refunds).count() == 2
+
+
+def live_rows(project):
+    from tracer.models.topics import TopicAssignment
+
+    return TopicAssignment.no_workspace_objects.filter(project=project, lens="want")
+
+
+def placed(project) -> dict:
+    """{unit id: (topic id, sub-topic id, placed by, distance)} now."""
+    return {
+        row.unit_id: (row.topic_id, row.sub_topic_id, row.assigned_by, row.distance)
+        for row in live_rows(project)
+    }
+
+
+@pytest.mark.parametrize("into", ["other", "topic"])
+def test_undoing_a_move_puts_each_session_back_exactly(
+    auth_client, observe_project, into
+):
+    """Undo returns a sorted session to its topic, subtopic, placer and
+    distance, and leaves one that had no place without one."""
+    from tracer.models.topics import TopicAssignment
+    from tracer.tests.test_topics_map_1_read import NOW, assign, fact
+
+    orders = topic(observe_project, "Orders")
+    late = topic(observe_project, "Late delivery", parent=orders)
+    refunds = topic(observe_project, "Refunds")
+    sorted_row = assign(
+        observe_project, "want", fact(observe_project, "u", NOW), orders, late
+    )
+    TopicAssignment.objects.filter(pk=sorted_row.pk).update(distance=0.25)
+    fact(observe_project, "v", NOW)
+    rows = live_rows(observe_project)
+    before = placed(observe_project)
+    response = edit(
+        auth_client,
+        observe_project,
+        "move_session",
+        unit_ids=["u", "v"],
+        into=str(refunds.id) if into == "topic" else None,
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert set(rows.values_list("assigned_by", flat=True)) == {"human"}
+    assert rows.count() == 2
+    assert not rows.filter(sub_topic=late).exists()
+    # The history shows the move, not the note of where each session was.
+    (item,) = read(auth_client, observe_project).json()["result"]["edits"]
+    assert sorted(item["payload"]["unit_ids"]) == ["u", "v"]
+    assert item["payload"]["from"] == {"u": str(orders.id), "v": None}
+    assert "was" not in item["payload"]
+
+    undo = edit(
+        auth_client,
+        observe_project,
+        "undo",
+        edit_id=response.json()["result"]["undo"]["edit_id"],
+    )
+
+    assert undo.status_code == status.HTTP_200_OK, undo.content
+    assert placed(observe_project) == before
+    assert before == {"u": (orders.id, late.id, "centroid", 0.25)}
+    assert rows.filter(sub_topic=late).count() == 1
+    # Both can be moved again.
+    again = edit(auth_client, observe_project, "move_session", unit_ids=["u", "v"])
+    assert again.status_code == status.HTTP_200_OK, again.content
+    assert rows.count() == 2
+
+
+def test_undoing_a_move_of_more_sessions_than_a_topic_notes_puts_all_back(
+    auth_client, observe_project, monkeypatch
+):
+    from tracer.models.topics import TopicAssignment
+    from tracer.services.topics import store
+    from tracer.tests.test_topics_map_1_read import NOW, assign, fact
+
+    monkeypatch.setattr(store, "MAX_NOTED", 1)
+    orders = topic(observe_project, "Orders")
+    late = topic(observe_project, "Late delivery", parent=orders)
+    billing = topic(observe_project, "Billing")
+    refunds = topic(observe_project, "Refunds")
+    for unit_id, parent, sub, distance in [
+        ("a", orders, late, 0.1),
+        ("b", orders, None, 0.2),
+        ("c", billing, None, 0.3),
+    ]:
+        row = assign(
+            observe_project, "want", fact(observe_project, unit_id, NOW), parent, sub
+        )
+        TopicAssignment.objects.filter(pk=row.pk).update(distance=distance)
+    before = placed(observe_project)
+    response = edit(
+        auth_client,
+        observe_project,
+        "move_session",
+        unit_ids=["a", "b", "c"],
+        into=str(refunds.id),
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    moved_to = live_rows(observe_project).values_list("topic_id", flat=True)
+    assert set(moved_to) == {refunds.id}
+
+    undo = edit(
+        auth_client,
+        observe_project,
+        "undo",
+        edit_id=response.json()["result"]["undo"]["edit_id"],
+    )
+
+    assert undo.status_code == status.HTTP_200_OK, undo.content
+    assert placed(observe_project) == before
+    assert before == {
+        "a": (orders.id, late.id, "centroid", 0.1),
+        "b": (orders.id, None, "centroid", 0.2),
+        "c": (billing.id, None, "centroid", 0.3),
+    }
+
+
+def test_a_move_whose_subtopic_changed_since_cannot_be_undone(
+    auth_client, observe_project
+):
+    from tracer.models.topics import TopicAssignment
+    from tracer.tests.test_topics_map_1_read import NOW, assign, fact
+
+    orders = topic(observe_project, "Orders")
+    late = topic(observe_project, "Late delivery", parent=orders)
+    refunds = topic(observe_project, "Refunds")
+    assign(observe_project, "want", fact(observe_project, "u", NOW), orders, late)
+    response = edit(
+        auth_client,
+        observe_project,
+        "move_session",
+        unit_ids=["u"],
+        into=str(refunds.id),
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    hidden = edit(auth_client, observe_project, "hide", topic_ids=ids(late))
+    assert hidden.status_code == status.HTTP_200_OK, hidden.content
+
+    undo = edit(
+        auth_client,
+        observe_project,
+        "undo",
+        edit_id=response.json()["result"]["undo"]["edit_id"],
+    )
+
+    assert undo.status_code == status.HTTP_409_CONFLICT, undo.content
+    assert undo.json()["code"] == "undo_stale"
+    row = TopicAssignment.no_workspace_objects.get(
+        project=observe_project, lens="want", unit_id="u", deleted=False
+    )
+    assert (row.topic_id, row.sub_topic_id) == (refunds.id, None)

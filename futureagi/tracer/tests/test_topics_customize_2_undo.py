@@ -312,21 +312,27 @@ def test_undoing_a_split_brings_the_source_back(auth_client, observe_project, re
     assert set(resorts.calls[-1]["topic_ids"]) == set(change["topic_ids"])
 
 
-def test_undoing_a_move_puts_the_session_back_by_hand(
+def test_undoing_a_move_recorded_without_a_note_places_by_hand(
     auth_client, observe_project, facts
 ):
     orders = topic(observe_project, "Orders")
     refunds = topic(observe_project, "Refunds")
-    facts.add_fact("s1", orders.id)
-    change = done(
-        auth_client,
-        observe_project,
-        "move_session",
-        session_id="s1",
-        into=str(refunds.id),
+    facts.add_fact("s1", refunds.id)
+    # A move recorded before moves noted where each session was.
+    old = TopicEdit.objects.create(
+        project=observe_project,
+        lens="want",
+        op="move_session",
+        payload={
+            "unit_ids": ["s1"],
+            "into": str(refunds.id),
+            "into_name": "Refunds",
+            "from": {"s1": str(orders.id)},
+            "skipped": [],
+        },
     )
 
-    body = undone(auth_client, observe_project, change)
+    body = undone(auth_client, observe_project, {"edit_id": str(old.id)})
 
     assert facts.assigned[-1] == ("s1", str(orders.id), "human", 0)
     # Moving sessions, and undoing it, keep the lens's version.
