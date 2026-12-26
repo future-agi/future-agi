@@ -10,7 +10,13 @@ import { apiFilterHasValue } from "src/sections/annotations/queues/utils/filter-
 
 // Helper function to format y-axis values with proper precision
 const formatYAxisValue = (value, money = false) => {
-  if (money) return formatExactMoney(value, { prefix: "" });
+  if (money)
+    return formatExactMoney(
+      typeof value === "number" && Number.isFinite(value)
+        ? Number(value.toPrecision(12))
+        : value,
+      { prefix: "" },
+    );
   if (value == null) return "0.00";
 
   const absValue = Math.abs(value);
