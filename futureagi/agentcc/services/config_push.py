@@ -2393,6 +2393,33 @@ def lock_org_payload(org_id: object) -> None:
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
 
 
+def _duplicate_virtual_server_id_error(mcp) -> str | None:
+    """Return an error string if two virtual MCP servers in ``mcp`` share an id."""
+    if not isinstance(mcp, dict):
+        return None
+    vservers = mcp.get("virtual_servers")
+    if vservers is None:
+        vservers = mcp.get("virtualServers")
+    if not isinstance(vservers, dict):
+        return None
+    seen: dict[str, str] = {}
+    for slug in sorted(vservers, key=str):
+        entry = vservers[slug]
+        if not isinstance(entry, dict):
+            continue
+        vs_id = entry.get("id")
+        if not isinstance(vs_id, str) or not vs_id:
+            continue
+        prior = seen.get(vs_id)
+        if prior is not None:
+            return (
+                f"mcp.virtual_servers.{slug}.id duplicates "
+                f"mcp.virtual_servers.{prior}.id"
+            )
+        seen[vs_id] = str(slug)
+    return None
+
+
 def validate_org_config(config, *, stored_routing=None):
     """
     Raise OrgConfigRejected if the gateway cannot accept `config`.
@@ -2411,6 +2438,8 @@ def validate_org_config(config, *, stored_routing=None):
     providers instead.
     """
     if reason := guardrail_check_config_error(config.guardrails):
+        raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
+    if reason := _duplicate_virtual_server_id_error(getattr(config, "mcp", None)):
         raise OrgConfigRejected(f"The gateway cannot accept this config: {reason}")
     from agentcc.services.model_fallback_bounds import validate_routing_fallbacks
 
