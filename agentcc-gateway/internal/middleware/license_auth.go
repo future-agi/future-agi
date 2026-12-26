@@ -264,9 +264,11 @@ func (w *usageMeterResponseWriter) Write(b []byte) (int, error) {
 }
 
 func (w *usageMeterResponseWriter) Flush() {
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
-	}
+	_ = w.FlushError()
+}
+
+func (w *usageMeterResponseWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func IsLicenseAuthorized(ctx context.Context) bool {
