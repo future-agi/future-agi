@@ -3710,7 +3710,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 code="gateway_mcp_disabled",
             )
         logger.warning(
-            f"mcp_{kind}_gateway_unavailable",
+            "mcp_gateway_unavailable",
+            kind=kind,
             org_id=str(org.id),
             status_code=e.status_code,
             error_code=e.error_code,
