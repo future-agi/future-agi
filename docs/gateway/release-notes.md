@@ -271,7 +271,7 @@ keep all logs, do nothing or clear the field.
 - **A tag budget from before the update refuses nothing new by itself.** It counts all
   these requests from the update on and shows the spend, but it blocks or throttles
   them only after somebody has changed it and saved, or let it. Until then it holds what
-  it held before, and the Budgets page says so: "Blocks tag:season only". What was
+  it held before, and the Budgets page says so: "Blocks only tag:season". What was
   counted since the update counts at once when it is saved. A budget that only warns
   needs no save. Once saved, a budget stays so, also when an older version of the
   settings is put back or brings a removed budget back.

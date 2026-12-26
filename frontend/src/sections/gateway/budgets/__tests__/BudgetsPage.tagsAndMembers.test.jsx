@@ -127,7 +127,7 @@ describe("Budgets page: tags", () => {
     expect(row("tags:season:winter").getByText("$6.00")).toBeInTheDocument();
     expect(row("tags:season:winter").getByText(WAITS)).toBeInTheDocument();
     expect(
-      row("tags:season:winter").getByText("Blocks tag:season only"),
+      row("tags:season:winter").getByText("Blocks only tag:season"),
     ).toBeVisible();
     expect(row("tags:season:summer").getByText("Blocks")).toBeVisible();
     expect(heightOf("tags:season:winter")).toBeGreaterThan(
@@ -146,7 +146,7 @@ describe("Budgets page: tags", () => {
     };
     renderPage();
     const throttled = row("tags:season:winter");
-    expect(throttled.getByText("Throttles tag:season only")).toBeVisible();
+    expect(throttled.getByText("Throttles only tag:season")).toBeVisible();
     expect(
       throttled.getByText(/^Throttles only .* Let it throttle all in Org/),
     ).toBeInTheDocument();
@@ -160,7 +160,7 @@ describe("Budgets page: tags", () => {
     renderPage();
     expect(screen.queryByTestId("ag-grid")).toBeNull();
     const card = within(screen.getByText(WAITS).closest("li"));
-    expect(card.getByText("Blocks tag:season only")).toBeInTheDocument();
+    expect(card.getByText("Blocks only tag:season")).toBeInTheDocument();
     expect(card.getByText("$6.00")).toBeInTheDocument();
   });
 

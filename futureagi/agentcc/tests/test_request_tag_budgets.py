@@ -155,7 +155,7 @@ def test_only_a_save_of_the_budget_itself_marks_it(
 def test_the_marks_of_removed_budgets_do_not_grow_without_end(organization):
     with patch("agentcc.services.request_tag_budgets.REMOVED_KEPT", 2):
         for day in ("day:1", "day:2", "day:3", "day:4"):
-            before = {"tags": {name: OLD for name in _held(organization)[-1:]}}
+            before = {"tags": dict.fromkeys(_held(organization)[-1:], OLD)}
             save_tag_budgets(organization, {"tags": {day: OLD}}, before)
 
     assert _held(organization) == ["day:2", "day:3", "day:4"]

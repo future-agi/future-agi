@@ -167,8 +167,7 @@ function orgPeriodText(period) {
 // block with a 429, log a warning, or past the limit allow only the set
 // number of requests a minute, counted on each gateway replica.
 function actionChip(row) {
-  const part =
-    row.waitsForSave && waitingTagWords(row.name, row.action).chip;
+  const part = row.waitsForSave && waitingTagWords(row.name, row.action).chip;
   if (row.action === "block") return { tone: "error", label: part || "Blocks" };
   if (row.action === "throttle")
     return { tone: "warning", label: part || "Throttles" };

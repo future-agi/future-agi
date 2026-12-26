@@ -86,7 +86,7 @@ test('GW-E2E-094: A tag budget from before the update refuses nothing until the 
       const answer = await tagged();
       expect(answer.status, answer.text).toBe(200);
     }
-    await chip(page, 'Blocks tag:project only');
+    await chip(page, 'Blocks only tag:project');
 
     await page.goto(ORG_CONFIG_BUDGETS_ROUTE);
     const editor = page.getByRole('dialog', { name: 'Edit organization config' });

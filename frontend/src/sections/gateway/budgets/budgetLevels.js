@@ -290,7 +290,8 @@ export function waitingTagWords(name, action) {
   const { holds, hold, held } = HOLDS[action] || HOLDS.block;
   const form = `tag:${String(name).split(":")[0]}`;
   return {
-    chip: `${holds} ${form} only`,
+    // A long name is cut at its end, so "only" comes before it.
+    chip: `${holds} only ${form}`,
     holdsNow: `${holds} only requests with the metadata ${form}. The others with this tag are counted since the update`,
     hold,
     held,
