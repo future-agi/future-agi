@@ -17,14 +17,14 @@ import (
 // otherReaders are the functions that read what a provider or an agent sends without
 // Read or Decode, and why that is right.
 var otherReaders = map[string]string{
-	"a2a/client.go readErrorBody":                          "64 KiB of an error text, not decoded",
-	"a2a/server.go HandleMessage":                          "the caller's request",
-	"accountpool/handlers.go decodeJSONBody":               "the caller's request",
-	"providers/bedrock/auth.go signRequest":                "our own request",
-	"providers/bedrock/stream.go readLength":               "one message, checked by readEventStreamMessage",
-	"providers/bedrock/translate.go downloadImageAsBase64": "a picture, not JSON",
-	"providers/gauth/gauth.go cacheResponse":               "at most 1 MiB, into two fields",
-	"providers/gemini/vertex_partner.go address":           "our own request",
+	"a2a/client.go readErrorBody":                "64 KiB of an error text, not decoded",
+	"a2a/server.go HandleMessage":                "the caller's request",
+	"accountpool/handlers.go decodeJSONBody":     "the caller's request",
+	"providers/bedrock/auth.go signRequest":      "our own request",
+	"providers/bedrock/named_files.go download":  "a picture, not JSON",
+	"providers/bedrock/stream.go readLength":     "one message, checked by readEventStreamMessage",
+	"providers/gauth/gauth.go cacheResponse":     "at most 1 MiB, into two fields",
+	"providers/gemini/vertex_partner.go address": "our own request",
 }
 
 // smallLimits are the limits of error texts and tokens, which are decoded into small structs.

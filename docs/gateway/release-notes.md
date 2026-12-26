@@ -1957,6 +1957,15 @@ Proof: `TestTranslateRequest_MergesManyToolMessages`,
 **Who notices:** agents that call many tools in one turn with a model on Bedrock.
 **What to do:** nothing.
 
+### Files that a call to Claude on Bedrock names by address have a limit
+
+- Files that a chat call to Claude on Amazon Bedrock names by address now count toward
+  a limit for one call, and their download ends with the call.
+
+Proof: `TestNamedFilesHaveOneLimitTogether`, `TestADownloadEndsWithItsCall`.
+
+**Who notices:** callers that send such files. **What to do:** nothing.
+
 ### Claude Code works with failover, retries, fallbacks and routing strategies
 
 - `/v1/messages` refused a request with beta headers, thinking, cache marks,
