@@ -223,7 +223,9 @@ def test_a_result_that_cannot_be_stored_does_not_hold_back_the_others(
     monkeypatch.setattr(eval_clustering, "_CLUSTER_BATCH_LIMIT", 1)
     monkeypatch.setattr(eval_clustering, "serving_available", lambda: True)
     monkeypatch.setattr(eval_clustering, "distill_eval_failure_phrases", lambda r: None)
-    monkeypatch.setattr(eval_clustering, "embed_texts", lambda t: [_EMBEDDING for _ in t])
+    monkeypatch.setattr(
+        eval_clustering, "embed_texts", lambda t: [_EMBEDDING for _ in t]
+    )
     monkeypatch.setattr(eval_clustering, "create_cluster", create)
 
     done = task.cluster_eval_results_task._original_func(str(project.id))

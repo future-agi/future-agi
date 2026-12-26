@@ -142,7 +142,10 @@ class TestTopicTests:
         made.cases.filter(position=1).update(scenario_key="not-saved-yet")
         unsaved = SimpleNamespace(
             documents={
-                "scenarios": [{"scenario_key": KEYS[0]}, {"scenario_key": "not-saved-yet"}]
+                "scenarios": [
+                    {"scenario_key": KEYS[0]},
+                    {"scenario_key": "not-saved-yet"},
+                ]
             }
         )
         monkeypatch.setattr(

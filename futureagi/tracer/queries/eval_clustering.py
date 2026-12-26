@@ -252,7 +252,7 @@ def get_unclustered_eval_results(
     activity can never grow unbounded and time out. ``skip`` leaves out the
     eval results this drain could not store, so they don't fill its batches.
     """
-    since =timezone.now() - timedelta(days=_CLUSTER_WINDOW_DAYS)
+    since = timezone.now() - timedelta(days=_CLUSTER_WINDOW_DAYS)
 
     # Project scope is the eval's *config* project — never the trace/session's.
     # Every candidate row has a config (``_FAILING_EVAL_Q`` requires it), the
