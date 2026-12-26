@@ -3173,6 +3173,15 @@ def _is_queue_manager(queue, user):
     return AnnotatorRole.MANAGER.value in annotation_queue_effective_roles(queue, user)
 
 
+def _should_scope_navigation_by_assignment(queue, user) -> bool:
+    """Whether Next/Prev for ``user`` is limited to items assigned to them."""
+    is_manager = _is_queue_manager(queue, user)
+    has_assignments = _queue_has_any_item_assignments(queue.pk)
+    if queue.auto_assign:
+        return has_assignments and not is_manager
+    return not is_manager or has_assignments
+
+
 def _can_configure_queue(queue, request):
     """Org/workspace admins, or queue managers who can write to the workspace.
 
@@ -7392,16 +7401,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             user=user,
             is_reviewer=is_review_mode,
         )
-        if user and queue and not is_review_mode:
-            has_queue_assignments = _queue_has_any_item_assignments(queue_id)
-            is_queue_manager = _is_queue_manager(queue, user)
-            should_scope_by_assignment = (
-                has_queue_assignments and not is_queue_manager
-                if queue.auto_assign
-                else (not is_queue_manager or has_queue_assignments)
-            )
-
-        if user and queue and not is_review_mode and should_scope_by_assignment:
+        if (
+            user
+            and queue
+            and not is_review_mode
+            and _should_scope_navigation_by_assignment(queue, user)
+        ):
             base_qs = _queue_item_user_scope(
                 base_qs,
                 user,
@@ -8123,14 +8128,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 user=request.user,
                 is_reviewer=is_review_navigation,
             )
-            if (
-                queue
-                and not queue.auto_assign
-                and not is_review_navigation
-                and (
-                    not _is_queue_manager(queue, request.user)
-                    or _queue_has_any_item_assignments(queue_id)
-                )
+            if not is_review_navigation and _should_scope_navigation_by_assignment(
+                queue, request.user
             ):
                 prev_qs = _queue_item_user_scope(
                     prev_qs,
