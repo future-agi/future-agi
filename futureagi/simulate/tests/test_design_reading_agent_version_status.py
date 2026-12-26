@@ -43,13 +43,16 @@ def _make_env_and_runtime(
     defn = AgentDefinition.no_workspace_objects.create(
         organization=org,
         workspace=ws,
-        name=f"agent-{uuid.uuid4().hex[:6]}",
-        created_by=user,
+        agent_name=f"agent-{uuid.uuid4().hex[:6]}",
+        inbound=True,
+        description="",
     )
     version = AgentVersion.no_workspace_objects.create(
         agent_definition=defn,
+        organization=org,
+        workspace=ws,
         version_number=1,
-        created_by=user,
+        description="",
     )
     job = HostedHarnessJob.no_workspace_objects.create(
         organization=org,
