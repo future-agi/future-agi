@@ -17,8 +17,8 @@ import (
 // earlier turn has called stays: then the client runs it.
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference
 func LeaveOutServerTools(body []byte, req *models.ChatCompletionRequest) (drops []string) {
-	if !bytes.Contains(body, []byte(`"tools"`)) {
-		return nil
+	if !slices.ContainsFunc(typesOfAnthropic, func(typ string) bool { return bytes.Contains(body, []byte(typ)) }) {
+		return nil // the body is not read a second time for nothing: it can hold large pictures
 	}
 	var asked struct {
 		Tools []struct {
@@ -58,6 +58,10 @@ func LeaveOutServerTools(body []byte, req *models.ChatCompletionRequest) (drops 
 	}
 	return drops
 }
+
+// typesOfAnthropic are the beginnings of every type that runByAnthropic knows, as a body
+// holds them.
+var typesOfAnthropic = []string{`"web_search_`, `"web_fetch_`, `"code_execution_`, `"mcp_toolset"`, `"tool_search_tool_`, `"advisor_`}
 
 // runByAnthropic is the family of a tool that Anthropic runs, "" for any other. It goes
 // into a header, so it never repeats the request's own text.

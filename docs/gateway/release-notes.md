@@ -1373,6 +1373,10 @@ To send a chat request without a fallback, add the header
 
 **Who notices:** Messages clients with a model of another provider that offer such a tool,
 for example a coding client that searches the web: it gets the model's own answer.
+Organizations with a tool policy: a tool that is left out is not judged or counted by it,
+so a `reject` of `web_search` no longer refuses such a request; the log names the tool.
+And when `strip` takes out the tool that `tool_choice` names, or the last tool, the choice
+goes with it, on chat and in translated requests. Providers refused the request before.
 **What to do:** use a Claude model over the Messages API for it, or offer the model a
 function of your own.
 
