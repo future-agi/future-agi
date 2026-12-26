@@ -30,8 +30,10 @@ Notes on the schema (the v2 ``spans`` table):
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import structlog
 
@@ -41,6 +43,10 @@ from tracer.services.clickhouse.client import (
     is_clickhouse_enabled,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.services.clickhouse.v2.trajectory_sql import PROMOTED_KEYS
+from tracer.services.user_attribute_contract import (
+    UNSUPPORTED_USER_ATTRIBUTE_PREFIXES,
+)
 from tracer.utils.skill_files_read import reserved_value_key, stored_file_attributes
 
 logger = structlog.get_logger(__name__)
@@ -605,6 +611,125 @@ def aggregate_attribute_over_traces(
         for value in _served_values(attr_key, [row[0]]):
             buckets.append(AttributeBucket(value=value, count=row[1]))
     return buckets
+
+
+@dataclass(frozen=True)
+class TraceProperty:
+    """A text attribute that sorts traces into groups: its values, each with
+    the traces that carry it on any span."""
+
+    key: str
+    values: dict[str, frozenset[str]]
+
+
+# What a span says and whom it is about sort no traces, and the bookkeeping of
+# the instrumentation does so in no useful way.
+_NO_PROPERTY = "|".join(
+    [
+        *(f"^{re.escape(prefix)}" for prefix in UNSUPPORTED_USER_ATTRIBUTE_PREFIXES),
+        *(f"^{re.escape(key)}$" for key in sorted(PROMOTED_KEYS)),
+        r"^gen_ai\.(prompt|completion)\.[0-9]",
+        r"^(fi|telemetry|otel)\.",
+        r"\.span\.kind$",
+        r"(^|[._])(id|ids|uuid)$",
+    ]
+)
+_MAX_GROUP_NAME = 60
+_MAX_PROPERTIES = 50
+PROPERTY_READ_TIMEOUT_MS = 5_000
+
+
+def properties_of_traces(
+    project_id: str,
+    trace_ids: Iterable[str],
+    *,
+    since: datetime,
+    until: datetime,
+    min_traces: int,
+) -> list[TraceProperty]:
+    """The text attributes that sort ``trace_ids`` into groups, by any live
+    span of a trace and regardless of capitals, as a list filtered by the same
+    value does. A group has at least ``min_traces`` traces.
+
+    An attribute is a property when most of the traces that have it are in such
+    a group: a free text or an id is another one each time. The most frequent
+    ``_MAX_PROPERTIES`` come back. ``since`` and ``until`` bound when the spans
+    began. ``ValueError`` without a project, ``TraceAttributesUnavailable``
+    when the read fails.
+    """
+    pid = _require_project(project_id)
+    ids = [str(t) for t in trace_ids if t]
+    if not ids or not is_clickhouse_enabled():
+        return []
+
+    query = """
+        SELECT key,
+               arrayFilter(one -> one.1 != '' AND length(one.2) >= %(min_traces)s,
+                           groupArray((shown, traces))) AS found,
+               length(arrayDistinct(arrayFlatten(groupArray(traces)))) AS carried,
+               length(arrayDistinct(arrayFlatten(
+                   arrayMap(one -> one.2, found)))) AS sorted
+        FROM (
+            SELECT key,
+                   lowerUTF8(if(lengthUTF8(value) <= %(max_name)s, value, ''))
+                       AS folded,
+                   any(if(lengthUTF8(value) <= %(max_name)s, value, '')) AS shown,
+                   groupUniqArray(toString(trace_id)) AS traces
+            FROM spans
+            ARRAY JOIN attrs_string.keys AS key, attrs_string.values AS value
+            PREWHERE project_id = %(pid)s
+              AND start_time >= toDateTime64(%(since)s, 6, 'UTC')
+              AND start_time < toDateTime64(%(until)s, 6, 'UTC')
+            WHERE is_deleted = 0 AND trace_id IN %(tids)s
+              AND NOT match(key, %(no_property)s)
+            GROUP BY key, folded
+        )
+        GROUP BY key
+        HAVING length(found) > 0 AND 2 * sorted >= carried
+        ORDER BY carried DESC, key
+        LIMIT %(max_keys)s
+    """
+    params = {
+        "pid": pid,
+        "tids": ids,
+        "since": since.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"),
+        "until": until.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"),
+        "min_traces": min_traces,
+        "max_name": _MAX_GROUP_NAME,
+        "no_property": _NO_PROPERTY,
+        "max_keys": _MAX_PROPERTIES,
+    }
+    try:
+        rows, _types, query_time_ms = ClickHouseClient().execute_read(
+            query,
+            params,
+            timeout_ms=PROPERTY_READ_TIMEOUT_MS,
+            settings={
+                **_read_settings(max_result_rows=_MAX_PROPERTIES),
+                "max_threads": 4,
+            },
+        )
+    except Exception as e:
+        logger.warning(
+            "ch_trace_properties_failed", error=str(e), trace_count=len(ids)
+        )
+        raise TraceAttributesUnavailable(TRACE_ATTRIBUTES_READ_FAILED) from e
+    logger.info(
+        "trace_properties_fetched",
+        trace_count=len(ids),
+        key_count=len(rows),
+        query_time_ms=query_time_ms,
+    )
+    found = []
+    for key, groups, *_ in rows:
+        values = {
+            served: frozenset(traces)
+            for value, traces in groups
+            for served in _served_values(key, [value])
+        }
+        if values:
+            found.append(TraceProperty(key=key, values=values))
+    return found
 
 
 def trace_ids_with_simulator_call_execution_id(

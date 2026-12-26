@@ -1930,6 +1930,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.span_attribute_lookups": {
         "aggregate_attribute_over_traces": _READS_THE_IDS_IT_IS_GIVEN,
+        "properties_of_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "list_attribute_keys_for_traces": filed(
             BY_ID_ALONE,
             CHILDREN_ATTRIBUTE_PICKERS,

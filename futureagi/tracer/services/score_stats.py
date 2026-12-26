@@ -15,6 +15,7 @@ from typing import Any
 # Two-sided 99 %. The page tests every score of a project at once, so the usual
 # 95 % would call one in twenty unchanged scores changed.
 CLEAR_Z = 2.576
+UNLIKELY = math.erfc(CLEAR_Z / math.sqrt(2))
 # Below this many answers in either period a change is never called clear.
 MIN_ANSWERS_TO_COMPARE = 20
 # The normal approximation of a share needs this many expected answers of each
@@ -219,6 +220,90 @@ def unusual_means(days: Sequence[Sequence[float]]) -> list[bool]:
     return flags
 
 
+def _error_together(traces: Sequence[Sequence[float]], center: float) -> float:
+    """The squared error of the mean of these answers about ``center``, with
+    the answers of each trace kept together."""
+    n, count = sum(len(values) for values in traces), len(traces)
+    return (
+        count
+        / (count - 1)
+        * math.fsum(
+            math.fsum(value - center for value in values) ** 2 for values in traces
+        )
+        / (n * n)
+    )
+
+
+def _mean(traces: Sequence[Sequence[float]]) -> float:
+    return math.fsum(value for values in traces for value in values) / sum(
+        len(values) for values in traces
+    )
+
+
+def _chance(apart: float, squared_error: float) -> float:
+    if apart == 0:
+        return 1.0
+    if squared_error <= 0:
+        return 0.0
+    return math.erfc(abs(apart) / math.sqrt(2 * squared_error))
+
+
+def chance_of_gap(
+    inside: Sequence[Sequence[float]], outside: Sequence[Sequence[float]]
+) -> float | None:
+    """How often chance alone would put the means of two groups of traces, each
+    given as its answers, as far apart as they are. The errors are taken about
+    the mean of all, so a small group that all said the same proves nothing by
+    having no spread."""
+    if min(len(inside), len(outside)) < 2:
+        return None
+    try:
+        center = _mean([*inside, *outside])
+        return _chance(
+            _mean(inside) - _mean(outside),
+            _error_together(inside, center) + _error_together(outside, center),
+        )
+    except OverflowError:
+        return None
+
+
+def chance_of_shift(
+    inside: Sequence[Sequence[float]],
+    inside_before: Sequence[Sequence[float]],
+    outside: Sequence[Sequence[float]],
+    outside_before: Sequence[Sequence[float]],
+) -> float | None:
+    """How often chance alone would make one group move as differently from
+    another as it did: what fell while the rest rose."""
+    groups = (inside, inside_before, outside, outside_before)
+    if min(len(group) for group in groups) < 2:
+        return None
+    try:
+        means = [_mean(group) for group in groups]
+        values = [value for group in groups for one in group for value in one]
+        spread = max(values) - min(values)
+        # A group that all said the same is one answer from having a spread.
+        errors = [
+            max(
+                _error_together(group, mean),
+                (spread / sum(len(one) for one in group)) ** 2,
+            )
+            for group, mean in zip(groups, means, strict=True)
+        ]
+        return _chance(
+            (means[0] - means[1]) - (means[2] - means[3]), math.fsum(errors)
+        )
+    except OverflowError:
+        return None
+
+
+def is_unlikely(chance: float | None, tried: int) -> bool:
+    """Whether a finding stands that chance alone would give with ``chance``,
+    when it is one of ``tried``: with a hundred tries, one in a hundred
+    unlikely ones is likely."""
+    return chance is not None and chance * tried <= UNLIKELY
+
+
 def is_apart(gaps: Sequence[float], tried: int) -> bool:
     """Whether one person's answers are further from those of others on the same
     things than chance explains. ``gaps`` holds the difference on each thing,
@@ -232,10 +317,7 @@ def is_apart(gaps: Sequence[float], tried: int) -> bool:
         variance = math.fsum((gap - mean) ** 2 for gap in gaps) / (n - 1)
     except OverflowError:
         return False
-    if variance <= 0:
-        return mean != 0
-    z = abs(mean) / math.sqrt(variance / n)
-    return math.erfc(z / math.sqrt(2)) * tried <= math.erfc(CLEAR_Z / math.sqrt(2))
+    return is_unlikely(_chance(mean, variance / n), tried)
 
 
 def _expected_all_same(counts: Sequence[int], answers: int) -> float:

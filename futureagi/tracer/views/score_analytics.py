@@ -15,6 +15,8 @@ from tracer.serializers.score_analytics import (
     ScoreAnalyticsResponseSerializer,
     ScoreOverviewQuerySerializer,
     ScoreOverviewResponseSerializer,
+    ScoreWhereQuerySerializer,
+    ScoreWhereSerializer,
     ScoreWrittenPageSerializer,
     ScoreWrittenQuerySerializer,
 )
@@ -25,6 +27,7 @@ from tracer.services.score_analytics import (
 )
 from tracer.services.score_details import score_report, written_page
 from tracer.services.score_overview import score_overview
+from tracer.services.score_where import score_where
 from tracer.utils.workspace_scope import (
     get_request_organization,
     project_queryset_for_request,
@@ -132,6 +135,37 @@ class ScoreWrittenView(APIView):
             limit=query["limit"],
         )
         return gm.success_response(ScoreWrittenPageSerializer(page).data)
+
+
+class ScoreWhereView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        query_serializer=ScoreWhereQuerySerializer,
+        responses={200: ScoreWhereSerializer, **ERROR_RESPONSES},
+        operation_id="score_analytics_where",
+    )
+    def get(self, request):
+        """The result of one score by the attributes of the scored traces (a
+        topic, a model): each value against the rest, now and before."""
+        gm = GeneralMethods(request=request)
+        query = request.validated_query_data
+        organization, project = _project_for(request, query["project_id"])
+        if organization is None or project is None:
+            return gm.not_found(PROJECT_NOT_FOUND)
+        label = project_label(project, organization, query["label_id"])
+        if label is None:
+            return gm.not_found(SCORE_NOT_FOUND)
+        report = score_where(
+            project,
+            organization,
+            label,
+            start=query["start_date"],
+            end=query["end_date"],
+            filters=_score_filters(query),
+            category=query.get("category"),
+        )
+        return gm.success_response(ScoreWhereSerializer(report).data)
 
 
 class ScoreOverviewView(APIView):

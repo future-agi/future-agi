@@ -164,6 +164,7 @@ from tracer.views.saved_view import SavedViewViewSet
 from tracer.views.score_analytics import (
     ScoreAnalyticsView,
     ScoreOverviewView,
+    ScoreWhereView,
     ScoreWrittenView,
 )
 from tracer.views.shared_link import (
@@ -292,6 +293,11 @@ urlpatterns = [
         "score-analytics/overview/",
         ScoreOverviewView.as_view(),
         name="score-analytics-overview",
+    ),
+    path(
+        "score-analytics/where/",
+        ScoreWhereView.as_view(),
+        name="score-analytics-where",
     ),
     path(
         "score-analytics/written/",

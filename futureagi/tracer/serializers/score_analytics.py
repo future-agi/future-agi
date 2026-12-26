@@ -504,6 +504,84 @@ class ScoreWrittenQuerySerializer(serializers.Serializer):
         return validate_score_window(attrs)
 
 
+class ScoreWhereQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    label_id = serializers.UUIDField()
+    start_date = serializers.DateTimeField(required=False)
+    end_date = serializers.DateTimeField(required=False)
+    score_source = serializers.ChoiceField(
+        choices=[source.value for source in ScoreSource], required=False
+    )
+    source_type = serializers.ChoiceField(
+        choices=list(OBSERVE_SOURCE_TYPES), required=False
+    )
+    annotator_id = serializers.UUIDField(required=False)
+    category = serializers.CharField(
+        required=False,
+        max_length=1000,
+        help_text="Of a categorical score: the category the results are about.",
+    )
+
+    def validate(self, attrs):
+        return validate_score_window(attrs)
+
+
+class ScoreWhereItemsSerializer(serializers.Serializer):
+    traces = serializers.IntegerField(help_text="Traces that were scored themselves.")
+    of_spans = serializers.IntegerField(
+        help_text="Traces of which a span was scored."
+    )
+
+
+class ScoreWhereValueSerializer(serializers.Serializer):
+    """The answers about the traces that have one value of an attribute, set
+    against all other answers."""
+
+    value = serializers.CharField()
+    now = ScoreBeforeSerializer()
+    before = ScoreBeforeSerializer(allow_null=True)
+    rest = ScoreBeforeSerializer()
+    rest_before = ScoreBeforeSerializer(allow_null=True)
+    differs = serializers.BooleanField(
+        help_text="Whether the result differs from that of the rest by more "
+        "than chance explains, with all that were tried counted in."
+    )
+    moved = serializers.BooleanField(
+        help_text="Whether it moved otherwise than the rest since the period "
+        "before, in the same sense."
+    )
+    items = ScoreWhereItemsSerializer()
+
+
+class ScoreWhereKeySerializer(serializers.Serializer):
+    key = serializers.CharField()
+    values = ScoreWhereValueSerializer(many=True)
+
+
+class ScoreWhereTopSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    value = serializers.CharField()
+
+
+class ScoreWhereSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=["ok", "no_result", "too_few", "too_many", "unavailable"],
+        help_text="Why nothing is sorted: the score is text, has too few "
+        "answers about traces, or too many traces to read, or the read failed.",
+    )
+    tried = serializers.IntegerField(
+        help_text="How many comparisons were made: a finding has to be unlikely "
+        "among all of them."
+    )
+    keys = ScoreWhereKeySerializer(
+        many=True, help_text="The attribute with what stands out most first."
+    )
+    top = ScoreWhereTopSerializer(
+        allow_null=True,
+        help_text="What stands out most, where anything does.",
+    )
+
+
 class ScoreWrittenPageSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     written = ScoreWrittenSerializer(many=True)
