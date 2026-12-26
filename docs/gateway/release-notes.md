@@ -1390,16 +1390,26 @@ Proof: `TestOwnKeyPrefixedModelReachesTheHostAsItsOwnID`, `TestGenAISlashNameIsH
   answer are no longer byte for byte those of a call that passes through.
 - A chain saved for the whole id still wins. `deepseek/deepseek-r1` on OpenRouter
   is a name of its own, as for model timeouts above.
-- `POST /v1/messages` to an Anthropic provider of your own is different: a call
-  under the whole id still goes to it as written, without a fallback, as before.
-  A chain saved for the whole id still runs there, and with it the request is
-  translated.
+- `POST /v1/messages` to an Anthropic provider of your own: a call under the whole id
+  runs the chain of the plain name too, and still goes out as it is written. When its
+  provider answers, the request and the answer are byte for byte those of a call without
+  a chain. The next model must have a provider that speaks the Messages API; another one
+  is passed over. With a maximum cost for a call (`managed_models.max_call_cost_usd`), or
+  for a request that needs computer use, no chain runs there. A chain saved for the whole
+  id still runs as before, and with it the request is translated.
+- A stream on `/v1/messages` that breaks before its first event asks the next model of
+  such a chain. When that fails too, the answer is an HTTP error, where a call without a
+  chain gets status 200 and an error event.
+- A refusal of a call with a chain on `/v1/messages`, not streamed, names the provider
+  that refused it in `x-agentcc-provider`, as one without a chain does.
 - The models a chain may reach do not change: the key's models, providers,
   groups and budgets are checked on every one of them, as before.
 
 Proof: `TestFallbackChainCoversTheModelNamedWithItsProvider`,
 `TestModelFallbackServesTheModelNamedWithItsProvider`,
-`TestMessagesUnderTheFullIDPassThroughAsWritten`
+`TestMessagesUnderTheFullIDPassThroughAsWritten`,
+`TestMessagesFallbackRunsForEitherNameOfTheModel`,
+`TestAPlainChainChangesNoMessagesAnswerThatItCannotHelp`
 
 **Who notices:** an organization with a chain that calls the model as
 `provider/model`: when that provider fails, the next model answers and its
@@ -1407,7 +1417,7 @@ price applies. That holds for a request with `provider.allow_fallbacks: false`
 too: it limits the providers of a model, not the chain. **What to do:** look for chains
 that were saved with the provider in another letter case and never ran; delete those
 that you do not want.
-To send a chat request without a fallback, add the header
+To send a request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
 ### Clients of the Gemini API are told how long to wait
