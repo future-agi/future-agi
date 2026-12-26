@@ -1510,7 +1510,7 @@ describe("saved WidgetEditor granularity preservation", () => {
       "line",
     );
     const beforeCalls = h.query.mutate.mock.calls.length;
-    fireEvent.click(screen.getByText("30m"));
+    fireEvent.click(screen.getByText("30 mins"));
     await waitFor(
       () =>
         expect(h.query.mutate.mock.calls.length).toBeGreaterThan(beforeCalls),
