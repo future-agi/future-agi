@@ -30,8 +30,9 @@ display name is reserved today, for example because a word was added to the list
 the Hub if need be. A display name stays until its owner changes it.
 
 `python manage.py omega_hub_other_scripts` only reads too and needs no prefix. It lists the versions on
-the Hub with a script that is not on the short list of today, or with a settings file of a package
-manager. Look at each of them, and yank it if need be. Then run
+the Hub with a script that is not on the short list of today, with a settings file of a package
+manager, or with an Omega package that its `package.json` does not ask for by the published name, such as
+`@omega/core ^1`. Look at each of them, and yank it if need be. Then run
 `python manage.py omega_hub_start_lines --again` with the prefix: a page whose version has another
 script shows no install line any more. A version that was taken off the Hub is not listed. Run both
 again after one is put back.

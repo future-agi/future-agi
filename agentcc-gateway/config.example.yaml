@@ -96,7 +96,8 @@ server:
 #                   remote, 10 local.
 #   queue_timeout   the longest a call waits for a free slot. Unset:
 #                   provider_defaults.queue_timeout below, else 5s.
-# A value a provider sets always wins. A call still without a slot after
+# A value a provider sets always wins. A slot that comes free goes to the
+# organization with the fewest calls at the entry. A call still without a slot after
 # queue_timeout is answered 503 with error code provider_busy and
 # Retry-After: 1. It was never sent upstream, so it is not charged, and it
 # moves to a fallback only in the same billing mode (BYOK or managed). The

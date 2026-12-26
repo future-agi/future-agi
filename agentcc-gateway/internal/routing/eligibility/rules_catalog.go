@@ -134,7 +134,7 @@ func hasUnsignedToolCall(req *models.ChatCompletionRequest, aggregator bool) boo
 	}
 	for i := range req.Messages {
 		m := &req.Messages[i]
-		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+		if m.Role != "assistant" || !m.HasCalls() {
 			continue
 		}
 		// Gemini signs a parallel-call group, not every sibling. Never carry

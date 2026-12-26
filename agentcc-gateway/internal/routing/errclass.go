@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -502,6 +503,40 @@ func isInvalidModelError(e *models.APIError) bool {
 	return false
 }
 
+// modelGonePhrase is a sentence about the model itself that says it is not there. One
+// about a file or a parameter only names the model further on.
+var modelGonePhrase = regexp.MustCompile(`^(the |this )?(requested )?model:?( \S+)? (does not exist|(has been|was|is) (deprecated|shut down|retired|decommissioned)|is no longer available)`)
+
+// IsModelGone reports whether e is a provider's answer that it does not have the
+// model, or no longer. It is narrower than isInvalidModelError, which also takes a
+// request that does not fit the model. The provider's code decides; its words count
+// only when it sent no code of its own. A key, a rate or an access that is missing, or an
+// organization that has to verify itself, says that the model is there.
+func IsModelGone(e *models.APIError) bool {
+	if e == nil || e.ProviderStatus < http.StatusBadRequest || e.ProviderStatus >= http.StatusInternalServerError ||
+		isContentFilter(e) || isContextLength(e) {
+		return false
+	}
+	switch e.ProviderStatus {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(e.Message))
+	if strings.Contains(msg, "verif") {
+		return false
+	}
+	switch code := strings.ToLower(strings.TrimSpace(e.Code)); {
+	case code == "model_not_found" || code == "model_decommissioned" || code == "model_deprecated" || code == "deprecated_model":
+		return true
+	case code != "" && code != strconv.Itoa(e.ProviderStatus) && !strings.HasPrefix(code, "provider_"):
+		return false
+	}
+	if e.Param != nil && *e.Param != "" && !strings.EqualFold(*e.Param, "model") {
+		return false
+	}
+	return modelGonePhrase.MatchString(msg)
+}
+
 // IsContentModerationBlock reports whether e says that content moderation
 // flagged the input: by its code or message, or by the provider's own mark.
 func IsContentModerationBlock(e *models.APIError) bool {
@@ -535,8 +570,8 @@ func isBadRequestAuthError(e *models.APIError) bool {
 // ShouldAutoFallback reports whether err should advance an auto-routed request
 // to its next eligible candidate. Because auto chose the provider and model,
 // provider-side failures (401/402/403 auth, billing, or model-access blocks,
-// 404 missing model/endpoint, 400 invalid-model or API-key auth rejections,
-// 429, 5xx, timeouts, network errors, and open circuits) fall back, while
+// 404 missing model/endpoint, any answer that the model is gone (IsModelGone), 400
+// invalid-model or API-key auth rejections, 429, 5xx, timeouts, network errors, and open circuits) fall back, while
 // client cancellations, content-filter refusals, gateway refusals, and genuine
 // client payload errors do not.
 func ShouldAutoFallback(err error) bool {
@@ -553,6 +588,9 @@ func ShouldAutoFallback(err error) bool {
 	}
 	if hasAPI && (apiErr.IsLocalAdmission() || apiErr.IsJSONBodyRefusal() || apiErr.Refusal != nil) {
 		return false
+	}
+	if hasAPI && IsModelGone(apiErr) {
+		return true
 	}
 
 	class, origin := ClassifyError(err, 0)

@@ -66,6 +66,7 @@ func (h *Handlers) admitRoute(rc *models.RequestContext, orgCfg *tenant.OrgConfi
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
 		return apiErr
 	}
+	h.noteEndedModel(rc, orgCfg, rc.Provider, model)
 	return h.orgPolicyRefusal(rc, orgCfg, rc.Provider, model, p)
 }
 
