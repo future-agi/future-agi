@@ -98,7 +98,8 @@ class Command(BaseCommand):
             return
         self.stdout.write(
             f"applied: {summary['applied']} of {len(summary['actions'])}, "
-            f"skipped (window changed): {summary['skipped']}"
+            f"skipped (window changed): {summary['skipped']}, "
+            f"pg_traces_deleted: {summary['pg_traces_deleted']}"
         )
         if summary["stopped"] == "budget":
             self.stdout.write("stopped: the --max-gb budget is used up")

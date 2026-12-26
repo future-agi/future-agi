@@ -18,12 +18,13 @@ import uuid
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from tfc.constants.roles import OrganizationRoles
-from tracer.models.observation_span import ObservationSpan
+from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
 
@@ -363,6 +364,180 @@ def retire_trace_comments(project, trace_ids) -> int:
             project_id=project.id, trace_id__in=trace_ids
         ).values("id"),
     )
+
+
+_PG_SOFT_DELETE_CHUNK = 1000
+
+
+def _parse_uuids(values) -> list[uuid.UUID]:
+    parsed: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for raw in values or ():
+        if isinstance(raw, uuid.UUID):
+            parsed_id = raw
+        else:
+            try:
+                parsed_id = uuid.UUID(str(raw))
+            except (ValueError, TypeError, AttributeError):
+                continue
+        if parsed_id not in seen:
+            seen.add(parsed_id)
+            parsed.append(parsed_id)
+    return parsed
+
+
+def soft_delete_project_traces(
+    project_id,
+    *,
+    trace_ids=(),
+    session_ids=(),
+    now=None,
+    queue_ch_tombstones: bool = False,
+) -> list[str]:
+    """Soft-delete live Postgres traces of ``project_id`` matching ``trace_ids``
+    or ``session_ids``, with their same-project descendants.
+
+    Non-UUID values are ignored so callers carrying only collector-style ids
+    skip Postgres without querying. Set ``queue_ch_tombstones=False`` when the
+    caller is already tombstoning the ClickHouse spans for these traces.
+    """
+    from tracer.models.trace_annotation import TraceAnnotation
+    from tracer.services.analysis_retention import retire_analysis_sources
+    from tracer.services.attachments.retention import tombstone_deleted_traces
+    from tracer.services.eval_tasks.entries import soft_delete_eval_results
+
+    project_uuids = _parse_uuids([project_id])
+    if not project_uuids:
+        return []
+    project_uuid = project_uuids[0]
+    trace_uuids = _parse_uuids(trace_ids)
+    session_uuids = _parse_uuids(session_ids)
+    if not trace_uuids and not session_uuids:
+        return []
+
+    deleted_at = now or timezone.now()
+    deleted_ids: list[str] = []
+    trace_chunks: list[list[uuid.UUID]] = [
+        trace_uuids[start : start + _PG_SOFT_DELETE_CHUNK]
+        for start in range(0, len(trace_uuids), _PG_SOFT_DELETE_CHUNK)
+    ] or [[]]
+
+    for index, trace_chunk in enumerate(trace_chunks):
+        chunk_session_uuids = session_uuids if index == 0 else []
+        match = Q()
+        if trace_chunk:
+            match |= Q(id__in=trace_chunk)
+        if chunk_session_uuids:
+            match |= Q(session_id__in=chunk_session_uuids)
+
+        while True:
+            with transaction.atomic(using="default"):
+                project = (
+                    Project._base_manager.using("default")
+                    .select_for_update(no_key=True)
+                    .filter(pk=project_uuid)
+                    .only("id", "organization_id")
+                    .first()
+                )
+                if project is None:
+                    return deleted_ids
+                traces = list(
+                    Trace.no_workspace_objects.using("default")
+                    .select_for_update(of=("self",))
+                    .filter(match, project_id=project_uuid, deleted=False)
+                    .order_by("pk")
+                    .only("id", "project_id", "session_id")[:_PG_SOFT_DELETE_CHUNK]
+                )
+                if not traces:
+                    break
+
+                found_ids = [trace.id for trace in traces]
+                found_session_ids = list(
+                    {trace.session_id for trace in traces if trace.session_id}
+                    | set(chunk_session_uuids)
+                )
+
+                span_ids = list(
+                    ObservationSpan.no_workspace_objects.using("default")
+                    .filter(
+                        project_id=project_uuid,
+                        trace_id__in=found_ids,
+                        deleted=False,
+                    )
+                    .select_for_update(of=("self",))
+                    .order_by("pk")
+                    .values_list("pk", flat=True)
+                )
+                if span_ids:
+                    ObservationSpan.no_workspace_objects.using("default").filter(
+                        pk__in=span_ids,
+                        project_id=project_uuid,
+                    ).update(deleted=True, deleted_at=deleted_at)
+
+                retire_analysis_sources(
+                    project_id=project_uuid,
+                    trace_ids=found_ids,
+                    session_ids=found_session_ids,
+                )
+
+                config_scope = Q(custom_eval_config__isnull=True) | Q(
+                    custom_eval_config__project_id=project_uuid,
+                )
+                pg_span = ObservationSpan._base_manager.using("default").filter(
+                    pk=OuterRef("observation_span_id")
+                )
+                owned_span = pg_span.filter(
+                    project_id=project_uuid, trace_id=OuterRef("trace_id")
+                )
+                soft_delete_eval_results(
+                    EvalLogger.no_workspace_objects.using("default")
+                    .filter(
+                        config_scope,
+                        ~Exists(pg_span) | Exists(owned_span),
+                        trace_id__in=found_ids,
+                        trace__project_id=project_uuid,
+                    )
+                    .order_by("pk")
+                )
+
+                try:
+                    with transaction.atomic(using="default"):
+                        TraceAnnotation.no_workspace_objects.using("default").filter(
+                            Q(annotation_label__project_id=project_uuid)
+                            | Q(
+                                annotation_label__project__isnull=True,
+                                annotation_label__organization_id=project.organization_id,
+                            ),
+                            trace_id__in=found_ids,
+                            deleted=False,
+                        ).update(deleted=True, deleted_at=deleted_at)
+                except Exception:
+                    logger.warning(
+                        "trace_annotation_soft_delete_failed",
+                        project_id=str(project_uuid),
+                        n_traces=len(found_ids),
+                    )
+
+                Trace.no_workspace_objects.using("default").filter(
+                    id__in=found_ids,
+                    project_id=project_uuid,
+                    deleted=False,
+                ).update(deleted=True, deleted_at=deleted_at)
+
+                retire_trace_comments(project, found_ids)
+                tombstone_deleted_traces(traces)
+
+                if queue_ch_tombstones:
+                    from tracer.services.clickhouse.v2 import span_writer
+
+                    span_writer.retire_trace_spans_on_commit(project_uuid, found_ids)
+
+                deleted_ids.extend(str(trace_id) for trace_id in found_ids)
+
+            if len(found_ids) < _PG_SOFT_DELETE_CHUNK:
+                break
+
+    return deleted_ids
 
 
 def delete_traces(

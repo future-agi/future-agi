@@ -2455,6 +2455,18 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "latest_physical_span_rows_sql": _SESSION_OR_USER,
     },
     "tracer.services.clickhouse.v2.retention": {
+        "_iter_span_trace_pairs": filed(
+            NOT_A_USER_READ,
+            why="operator trace retention command (manage.py ch_trace_retention)",
+        ),
+        "_live_ch_trace_ids": filed(
+            NOT_A_USER_READ,
+            why="operator trace retention command (manage.py ch_trace_retention)",
+        ),
+        "_spans_mutation_may_be_pending": filed(
+            NOT_A_USER_READ,
+            why="operator trace retention command (manage.py ch_trace_retention)",
+        ),
         "execute": filed(
             NOT_A_USER_READ,
             why="operator trace retention command (manage.py ch_trace_retention)",
@@ -5219,6 +5231,11 @@ SOFT_PROJECT_COLUMNS = {
     "tracer.DatasetImportRequest.project_id": (
         "dataset import request dedupe record written only by dataset import "
         "views/tasks, never a simulated run"
+    ),
+    "tracer.RetentionPendingTrace.project_id": (
+        "pending Postgres trace retirement staged only by operator trace "
+        "retention (manage.py ch_trace_retention --apply); never written by a "
+        "simulated run"
     ),
     "tracer.SharedLink.trace_project_id": (
         "project ID pinned when creating a trace/session/feed share link; "

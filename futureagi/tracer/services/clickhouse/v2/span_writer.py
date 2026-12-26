@@ -266,15 +266,15 @@ def retire_session_spans_on_commit(project_id, session_ids):
 
     Only the CH-only (collector) session delete calls this; the PG session
     delete keeps its flag-gated ``retire_trace_spans_on_commit``. A CH-only
-    session has no PG ``TraceSession`` and its delete soft-deletes no PG
-    trace, so without tombstones the deleted session stays in the
-    span-derived reads (list, count, export). Hence this is not gated on the
-    span dual-write flag, only on ClickHouse being configured. Every live
-    ClickHouse trace of the session is tombstoned, including one that also
-    has a PG ``Trace`` row stamped with the session id (that row is left as
-    it is). As with traces, the commit callback only queues
-    ``tombstone_session_spans_task``: membership is read and tombstones are
-    written in the retried worker, never on the request.
+    session has no PG ``TraceSession`` and its delete may leave remapped alias
+    or ClickHouse-linked traces behind, so without tombstones the deleted
+    session stays in the span-derived reads (list, count, export). Hence this
+    is not gated on the span dual-write flag, only on ClickHouse being
+    configured. Every live ClickHouse trace of the session is tombstoned and
+    any matching Postgres ``Trace`` row of the project is soft-deleted too, so
+    trace list and trace detail stay in agreement. As with traces, the commit
+    callback only queues ``tombstone_session_spans_task``: membership is read
+    and tombstones are written in the retried worker, never on the request.
     """
     from tracer.services.clickhouse.v2 import collector_tombstones
 
@@ -304,23 +304,28 @@ def retire_session_spans_on_commit(project_id, session_ids):
 
 
 def tombstone_session_spans(project_id, session_ids):
-    """Tombstone every live ClickHouse span of the traces in these sessions.
+    """Tombstone every live ClickHouse span of the traces in these sessions
+    and soft-delete any matching Postgres ``Trace`` rows of the project.
 
     The body of ``tombstone_session_spans_task``. Each id is widened to its
     ``trace_session_id_remap`` group (collector spans may carry a new id while
     the session was deleted under its survivor id). Membership is the public
     session delete's (``clickhouse_session_trace_ids``), read a page of
     ``_TOMBSTONE_TASK_TRACES`` at a time; tombstoned traces drop out of the
-    next page. A full page that repeats the previous one (a lagging replica)
-    or a session still holding traces after ``_SESSION_TOMBSTONE_PAGES``
-    pages raises, so the worker retries later and continues where it stopped.
-    Failures are logged with counts and the error class only and raised
-    without their message. Returns the number of tombstones written.
+    next page. Matching Postgres ``Trace`` rows are soft-deleted before their
+    ClickHouse spans are tombstoned so a transient Postgres failure retries
+    while ClickHouse still reports the session's trace ids. A full page that
+    repeats the previous one (a lagging replica) or a session still holding
+    traces after ``_SESSION_TOMBSTONE_PAGES`` pages raises, so the worker
+    retries later and continues where it stopped. Failures are logged with
+    counts and the error class only and raised without their message. Returns
+    the number of tombstones written.
     """
     from tracer.services.clickhouse.v2 import get_reader
     from tracer.services.public_query.session_traces import (
         clickhouse_session_trace_ids,
     )
+    from tracer.services.trace_delete import soft_delete_project_traces
 
     ids = list(dict.fromkeys(str(sid) for sid in session_ids if sid))
     written = 0
@@ -343,12 +348,18 @@ def tombstone_session_spans(project_id, session_ids):
                     break
                 if trace_ids == previous:
                     raise RuntimeError("session tombstones are not visible yet")
+                soft_delete_project_traces(
+                    project_id,
+                    trace_ids=trace_ids,
+                    session_ids=[session_id],
+                )
                 written += tombstone_trace_spans(project_id, trace_ids)
                 if len(trace_ids) < _TOMBSTONE_TASK_TRACES:
                     break
                 previous = trace_ids
             else:
                 raise RuntimeError("session still holds traces")
+        soft_delete_project_traces(project_id, session_ids=members)
     except Exception as exc:  # noqa: BLE001 - raised again without the message
         log.warning(
             "session_span_tombstone_failed",
