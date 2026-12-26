@@ -471,9 +471,12 @@ export function whereMissing({ status, keys }) {
     return "What the scored traces are about could not be read just now.";
   if (status !== "ok") return "Too few scored traces to sort into groups.";
   if (whereShown(keys).length) return "";
-  if (keys.length)
+  if (keys.length === 1)
     return `Only ${keys[0].key} “${keys[0].values[0].value}” has 20 answers and more, and it is not clearly apart from the rest.`;
-  return "No attribute sorts the scored traces into groups of 20 answers and more. Send one with each trace, such as its topic or the customer's plan, and this shows where the score is high and where it is low.";
+  if (keys.length)
+    return "No group of 20 answers and more is clearly apart from the rest.";
+  // Whether the traces carry none, or too few carry the same, is not known.
+  return "No attribute sorts these traces into groups of 20 answers and more. A longer range can hold some; else send one with each trace, such as its topic or the customer's plan.";
 }
 
 /** How far one person is from the others on the same things: "0.8 stars below

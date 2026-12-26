@@ -124,6 +124,9 @@ function Groups({ entry, report, linksOfGroup }) {
   const say = (value) => measureValue(distribution, value, scale);
   const measure = measureName(distribution, headline.category);
   const drawn = hasLine(distribution, scale);
+  const isNamed = entry.values.some(
+    (one) => whereNote(one, distribution, scale).text,
+  );
   return (
     <>
       <Box
@@ -219,12 +222,22 @@ function Groups({ entry, report, linksOfGroup }) {
       <Notes
         notes={[
           drawn && {
-            text: `The line down: all together, ${say(headline.value)}. Thin lines: the same group in ${beforeText(
-              details.before_window,
-            )}.`,
+            text: [
+              `Vertical line: all together, ${say(headline.value)}.`,
+              entry.values.some((one) => one.before) &&
+                `Thin lines: the same group in ${beforeText(
+                  details.before_window,
+                )}.`,
+            ]
+              .filter(Boolean)
+              .join(" "),
             ...WIDE,
           },
-          "What is said beside a group is more than chance explains, with all groups counted in. Groups of fewer than 20 answers are left out.",
+          `${
+            isNamed
+              ? "What is said beside a group is more than chance explains."
+              : "No group is further from the rest than chance explains."
+          } Groups of fewer than 20 answers are left out.`,
         ]}
       />
     </>
@@ -245,7 +258,7 @@ export default function Where({ found, report, linksOfGroup }) {
   const entry = keys.find(({ key }) => key === picked) ?? keys[0];
   return (
     <Part
-      title="Where"
+      title="Where it is high and low"
       aside={
         keys.length > 1 && (
           <TextField

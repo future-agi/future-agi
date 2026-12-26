@@ -978,7 +978,7 @@ describe("one score", () => {
     one(report);
     expect(screen.getAllByTestId("score-line")).toHaveLength(2);
     expect(
-      screen.getByText("The line down: all together, 3.9."),
+      screen.getByText("Vertical line: all together, 3.9."),
     ).toBeInTheDocument();
     expect(screen.getAllByTestId("score-apart")).toHaveLength(1);
     const [ben] = screen.getAllByTestId("score-giver");
@@ -1077,7 +1077,41 @@ describe("one score", () => {
     const { unmount } = one(many());
     expect(await screen.findAllByTestId("score-group")).toHaveLength(2);
     expect(screen.queryByTestId("score-stands-out")).toBeNull();
+    expect(
+      screen.getByText(/^What is said beside a group is more than chance/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Vertical line: all together, 65%. Thin lines: the same group in the 30 days before.",
+      ),
+    ).toBeInTheDocument();
     unmount();
+    // No group named, and none with a past: neither is explained.
+    const quiet = sorted({
+      top: null,
+      keys: [
+        {
+          key: "topic",
+          values: [
+            group("Delivery", period(177, 0.64), { before: null }),
+            group("Refunds", period(80, 0.7), { before: null }),
+          ],
+        },
+      ],
+    });
+    get.mockResolvedValue({ data: { result: quiet } });
+    const { unmount: leave } = one(many());
+    expect(
+      await screen.findByText(
+        "No group is further from the rest than chance explains. Groups of fewer than 20 answers are left out.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole("region", { name: "Where it is high and low" }),
+      ).getByText("Vertical line: all together, 65%."),
+    ).toBeInTheDocument();
+    leave();
     get.mockResolvedValue({
       data: { result: { status: "too_many", tried: 0, top: null, keys: [] } },
     });
@@ -1096,7 +1130,9 @@ describe("one score", () => {
       }),
     ]) {
       const { unmount } = one(report);
-      expect(screen.queryByRole("region", { name: "Where" })).toBeNull();
+      expect(
+        screen.queryByRole("region", { name: "Where it is high and low" }),
+      ).toBeNull();
       unmount();
     }
     expect(get).not.toHaveBeenCalled();

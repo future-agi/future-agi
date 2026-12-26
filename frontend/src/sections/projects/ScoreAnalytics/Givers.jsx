@@ -153,7 +153,7 @@ export default function Givers({ report, linksOf }) {
         <Notes
           notes={[
             {
-              text: `The line down: all together, ${say(headline.value)}.`,
+              text: `Vertical line: all together, ${say(headline.value)}.`,
               display: { xs: "none", sm: "block" },
             },
           ]}
