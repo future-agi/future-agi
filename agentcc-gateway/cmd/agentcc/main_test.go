@@ -57,7 +57,7 @@ func offlineTestLookupIP(host string) ([]net.IP, error) {
 	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
 		return []net.IP{net.ParseIP("127.0.0.1")}, nil
 	}
-	if strings.HasSuffix(h, "-aiplatform.googleapis.com") {
+	if strings.HasSuffix(h, "-aiplatform.googleapis.com") || h == "example.com" || strings.HasSuffix(h, ".example.com") {
 		return []net.IP{net.ParseIP("203.0.113.10")}, nil
 	}
 	switch h {
