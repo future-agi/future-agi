@@ -105,9 +105,10 @@ type ReplicatedStore interface {
 	Discard(ctx context.Context, id string, at time.Time, retention time.Duration) error
 	// Meta returns the batch's state, or ErrNotFound.
 	Meta(ctx context.Context, id string) (*Meta, error)
-	// Results returns the results written so far, by item index, in steps: from
-	// index from on, and where the next step starts (total when it is the last).
-	Results(ctx context.Context, id string, from, total int) (map[int]*Result, int, error)
+	// Results returns the JSON of the results written so far, by item index, in
+	// steps: from index from on, and where the next step starts (total when it is
+	// the last).
+	Results(ctx context.Context, id string, from, total int) (map[int][]byte, int, error)
 	// Started returns the indexes of items already sent upstream.
 	Started(ctx context.Context, id string) (map[int]bool, error)
 	// Requests returns the batch's requests, or ErrNotFound once the batch is

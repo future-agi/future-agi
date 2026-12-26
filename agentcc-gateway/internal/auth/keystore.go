@@ -208,6 +208,11 @@ type KeyStore struct {
 	delegation    delegatedEligibility
 	revocation    *keyRevocationCheck                                     // guarded by mu; nil only in single-instance mode
 	sharedLookup  func(ctx context.Context, hash string) (*APIKey, error) // guarded by mu; nil in single-instance mode
+	// orgsMet are the organizations whose keys were ever here, listMet whether a
+	// control-plane list was, and onNewOrg what SetOnNewOrg set. Guarded by mu.
+	orgsMet  map[string]struct{}
+	listMet  bool
+	onNewOrg func(orgID string, since time.Time)
 	// gone holds, by hash, the keys that a key sync removed, with the time its list
 	// was fetched, for as long as another replica's copy of one can last: the list
 	// decides over the copy. Guarded by mu.
@@ -632,6 +637,7 @@ func (ks *KeyStore) lookupOrFetch(ctx context.Context, hash string) *APIKey {
 	}
 	fetched.takeLimitsFromMetadata()
 	ks.markAddedLocked(fetched)
+	ks.meetOrgLocked(fetched.Metadata["org_id"], ks.now())
 	ks.byHash[hash] = fetched
 	ks.byID[fetched.ID] = fetched
 	return fetched
@@ -866,6 +872,7 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	ks.markAddedLocked(key)
 
 	key.MetadataEnforcement = metadataEnforcementOrOff(enforcementMode)
+	ks.meetOrgLocked(key.Metadata["org_id"], ks.now())
 	ks.byHash[hash] = key
 	ks.byID[id] = key
 
@@ -1487,6 +1494,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		key.mintedAt = ks.now()
 		ks.markAddedLocked(key)
 
+		ks.meetOrgLocked(key.Metadata["org_id"], ks.now())
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
 		ks.indexPrevLocked(key)
@@ -1666,6 +1674,7 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		}
 	}
 
+	ks.meetListLocked(keys)
 	for _, sk := range keys {
 		if sk.KeyHash == "" || refused[sk.ID] {
 			continue
@@ -1806,6 +1815,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 	// Load the new set from the control plane.
 	requireOwner := ks.latched733
 	loaded := 0
+	ks.meetListLocked(keys)
 	for _, sk := range keys {
 		if sk.KeyHash == "" || refused[sk.ID] {
 			continue
