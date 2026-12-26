@@ -512,7 +512,9 @@ describe("Annotation scores", () => {
 
   it("names the giver beside the scores that one did not give", () => {
     hook.list = ok(
-      overview([overviewRow("t")], { unscored: [{ id: "c", name: "Verdict" }] }),
+      overview([overviewRow("t")], {
+        unscored: [{ id: "c", name: "Verdict" }],
+      }),
     );
     const { unmount } = renderView(`${PAGE}?source=end_user`);
     expect(
