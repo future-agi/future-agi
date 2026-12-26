@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { budgetsEnabled } from "../budgets/budgetLevels";
+import { MAX_MODEL_FALLBACKS } from "../fallbacks/fallbackLimits";
+import { extractChannels } from "../monitoring/alertingModel";
 import { isModelTimeout } from "./modelTimeoutLimits";
 
 // What stands in the entry field of a list and was not added with Enter or
@@ -13,7 +15,8 @@ export const NOTHING_TYPED = Object.freeze({});
 export function useTyped(editorTyped, onTypedChange) {
   const [own, setOwn] = useState(NOTHING_TYPED);
   const typed = editorTyped ?? own;
-  const type = (values) => (onTypedChange ?? setOwn)({ ...typed, ...values });
+  const type = (values) =>
+    (onTypedChange ?? setOwn)((latest) => ({ ...latest, ...values }));
   return [typed, type];
 }
 
@@ -47,6 +50,9 @@ const BUDGET_SCOPES = [
 /** The key of a budget name, or of a model limit below the budget `name`. */
 export const budgetField = (level, name) =>
   name === undefined ? `budget.${level}` : `budget.${level}.${name}`;
+
+/** The key of the model chosen as the next fallback of `primary`. */
+export const fallbackField = (primary) => `fallback.${primary}`;
 
 const text = (value) => String(value ?? "").trim();
 const has = (object, name) =>
@@ -85,6 +91,15 @@ function withTypedRouting(routing, typed) {
     const rule = routing[section] || routing[older];
     const typedRule = withLists(rule, lists, typed, statusCode);
     if (typedRule !== rule) next[section] = typedRule;
+  }
+  const chains = routing.model_fallbacks || routing.modelFallbacks || {};
+  for (const [primary, backups] of Object.entries(chains)) {
+    const backup = typed[fallbackField(primary)];
+    if (backup && backups.length < MAX_MODEL_FALLBACKS)
+      next.model_fallbacks = {
+        ...(next.model_fallbacks || chains),
+        [primary]: [...backups, backup],
+      };
   }
   const model = text(typed.timeoutModel);
   const timeout = text(typed.timeout);
@@ -133,7 +148,7 @@ function unfinishedRouting(routing, typed) {
   if (timeout && !model)
     return "Choose a model for the model timeout in Routing, or clear the time.";
   if (model && !timeout)
-    return `Give "${model}" in Routing, Model timeouts, a time such as 60s or 2m, or choose None.`;
+    return `Give "${model}" in Routing > Model timeouts a time such as 60s or 2m, or choose None.`;
   return null;
 }
 
@@ -145,27 +160,27 @@ function namesToFillIn({ budgets, cost_tracking: cost, alerting, ...draft }) {
   const names = [];
   if (budgetsEnabled(budgets || {})) {
     for (const [level, title] of BUDGET_SCOPES) {
-      const place = `Budgets, ${title}`;
+      const place = `Budgets > ${title}`;
       names.push([budgetField(level), budgets?.[level], place, "limit"]);
       for (const [name, entry] of Object.entries(budgets?.[level] || {}))
         names.push([
           budgetField(level, name),
           entry?.per_model || entry?.perModel,
-          `${place}, ${name}`,
+          `${place} > ${name}`,
           "limit",
         ]);
     }
   }
   if (cost?.enabled) {
     const prices = cost.custom_pricing || cost.customPricing;
-    names.push(["pricedModel", prices, "Budgets, Custom pricing", "price"]);
+    names.push(["pricedModel", prices, "Budgets > Custom pricing", "price"]);
   }
   if (alerting?.enabled) {
-    const channels = (alerting.channels || []).map(({ name }) => [name, true]);
+    const channels = extractChannels({ alerting }).map((ch) => [ch?.name, ch]);
     names.push([
       "channel",
       Object.fromEntries(channels),
-      "Alerting, Notification channels",
+      "Alerting > Notification channels",
       "address",
     ]);
   }
@@ -197,7 +212,7 @@ export function unfinishedEntry(draft, typed) {
   for (const [field, entries, place, missing] of namesToFillIn(draft)) {
     const name = text(typed[field]);
     if (name && !has(entries, name))
-      return `"${name}" in ${place}, has no ${missing} yet. Add it and fill it in, or clear the field.`;
+      return `"${name}" in ${place} has no ${missing} yet. Add it and fill it in, or clear the field.`;
   }
   if (
     draft.privacy?.enabled &&

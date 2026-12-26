@@ -32,6 +32,10 @@ import {
   isAlertDuration,
 } from "../constants/alerting";
 import SecretField, { isMaskedSecret } from "../components/SecretField";
+import {
+  extractAlertRules,
+  extractChannels,
+} from "../monitoring/alertingModel";
 import { useTyped } from "./typedEntries";
 
 const CONDITIONS = [
@@ -55,8 +59,8 @@ const AlertingConfigTab = ({
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const config = alerting || {};
-  const rules = config.rules || [];
-  const channels = config.channels || [];
+  const rules = extractAlertRules({ alerting: config }).filter(Boolean);
+  const channels = extractChannels({ alerting: config }).filter(Boolean);
 
   const [typed, type] = useTyped(editorTyped, onTypedChange);
   const newChannelName = typed.channel ?? "";

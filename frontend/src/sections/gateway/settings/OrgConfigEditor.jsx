@@ -222,6 +222,7 @@ const ScopedOrgConfigEditor = ({
   const admissionBusy = draftOpen || admissionSaving;
   const draftNoticeId = useId();
   const alertErrorId = useId();
+  const unfinishedId = useId();
   const [applyBusy, setApplyBusy] = useState(false);
   const [receipt, setReceipt] = useState(savedReceipt);
   const queryClient = useQueryClient();
@@ -965,6 +966,7 @@ const ScopedOrgConfigEditor = ({
         )}
         {canEdit && unfinished && (
           <Typography
+            id={unfinishedId}
             variant="caption"
             color="error.main"
             sx={{ minWidth: 0, mr: "auto" }}
@@ -991,7 +993,14 @@ const ScopedOrgConfigEditor = ({
             variant="contained"
             color="primary"
             onClick={handleSave}
-            aria-describedby={budgetAlert.blocksSave ? alertErrorId : undefined}
+            aria-describedby={
+              [
+                budgetAlert.blocksSave && alertErrorId,
+                unfinished && unfinishedId,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             sx={{ flexShrink: 0 }}
             disabled={
               budgetAlert.blocksSave ||

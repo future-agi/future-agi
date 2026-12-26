@@ -12,13 +12,13 @@ import {
   Chip,
   Button,
   IconButton,
-  Autocomplete,
   MenuItem,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { useProviderHealth } from "../providers/hooks/useGatewayConfig";
+import ModelNameField from "./ModelNameField";
 import { useTyped } from "./typedEntries";
 
 const ModelMapConfigTab = ({
@@ -172,33 +172,16 @@ const ModelMapConfigTab = ({
           alignItems={{ xs: "stretch", sm: "center" }}
           sx={(theme) => ({ [theme.breakpoints.up("sm")]: fieldRowSx })}
         >
-          {/* It empties its text without an event when it mounts: what was
-              typed before a change of tab stays. */}
-          <Autocomplete
+          <ModelNameField
             className={FIELD_ROW_KEEP}
-            freeSolo
             options={availableModels.filter((m) => !map[m])}
-            inputValue={newModelName}
-            onInputChange={(e, val) => e && type({ mapModel: val })}
-            onChange={(_, val) => {
-              if (val) {
-                type({ mapModel: val });
-              }
+            value={newModelName}
+            onChange={(mapModel) => type({ mapModel })}
+            onEnter={addMapping}
+            fieldProps={{
+              label: "Model name",
+              placeholder: "Model name (e.g. gpt-5-mini)",
             }}
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                size="small"
-                label="Model name"
-                placeholder="Model name (e.g. gpt-5-mini)"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addMapping();
-                  }
-                }}
-              />
-            )}
             sx={{ width: 220 }}
           />
           <Icon icon="solar:arrow-right-linear" width={14} />

@@ -120,7 +120,7 @@ describe("R3-CONTROLS-12 configured model-map targets", () => {
     expect(onTypedChange).not.toHaveBeenCalled();
     providerQuery = { data: { providers: [] }, isLoading: false };
     view.rerender(tab());
-    expect(onTypedChange).toHaveBeenCalledWith({
+    expect(onTypedChange.mock.lastCall[0](typed)).toEqual({
       mapModel: "fast",
       mapProvider: "",
     });

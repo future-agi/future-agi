@@ -13,11 +13,11 @@ import {
   Accordion,
   AccordionSummary,
   AccordionDetails,
-  Autocomplete,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
+import ModelNameField from "./ModelNameField";
 import { useTyped } from "./typedEntries";
 
 // What each override does on the gateway (modeldb/orgdb, the cost and
@@ -159,33 +159,16 @@ const ModelDatabaseConfigTab = ({
       {/* Add model */}
       <Box sx={{ mb: 3 }}>
         <Stack direction="row" spacing={1} alignItems="center" sx={fieldRowSx}>
-          {/* It empties its text without an event when it mounts: what was
-              typed before a change of tab stays. */}
-          <Autocomplete
+          <ModelNameField
             className={FIELD_ROW_KEEP}
-            freeSolo
             options={availableModels.filter((m) => !overrides[m])}
-            inputValue={newModelId}
-            onInputChange={(e, val) => e && type({ override: val })}
-            onChange={(_, val) => {
-              if (val) {
-                type({ override: val });
-              }
+            value={newModelId}
+            onChange={(override) => type({ override })}
+            onEnter={addModel}
+            fieldProps={{
+              label: "Add model override",
+              placeholder: "Model ID (e.g. gpt-5.2, claude-sonnet-4-6)",
             }}
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                size="small"
-                label="Add model override"
-                placeholder="Model ID (e.g. gpt-5.2, claude-sonnet-4-6)"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addModel();
-                  }
-                }}
-              />
-            )}
             sx={{ flex: 1 }}
           />
           <Button

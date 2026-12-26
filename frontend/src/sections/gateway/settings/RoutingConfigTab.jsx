@@ -441,8 +441,8 @@ const RoutingConfigTab = ({
         </Typography>
       ) : (
         <Typography typography="s1" color="text.secondary">
-          Choose a model, then select Add fallback to append it. Only added
-          models are saved.
+          Choose a model as New fallback. It is saved at the end of its chain;
+          select Add fallback to choose one more.
         </Typography>
       )}
 
@@ -457,6 +457,8 @@ const RoutingConfigTab = ({
             handleFallbackChange(newPrimary, newFbs, primary)
           }
           onRemoveChain={() => handleRemoveChain(primary)}
+          typed={editorTyped}
+          onTypedChange={onTypedChange}
         />
       ))}
 

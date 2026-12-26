@@ -1,7 +1,14 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import userEvent from "@testing-library/user-event";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import OrgConfigEditor from "./OrgConfigEditor";
 import { orgConfigSections } from "./orgConfigSections";
 import { budgetField, unfinishedEntry, withTypedEntries } from "./typedEntries";
@@ -279,9 +286,10 @@ describe("a typed entry of the other tabs that was not added", () => {
     const onClose = open("model_database");
     type("Add model override", "my-model");
     const sentence =
-      '"my-model" in Model database, has no value yet. Add it and fill it in, or clear the field.';
+      '"my-model" in Model database has no value yet. Add it and fill it in, or clear the field.';
     expect(screen.getByText(sentence)).toBeInTheDocument();
     expect(save()).toBeDisabled();
+    expect(save()).toHaveAccessibleDescription(sentence);
     fireEvent.click(screen.getByRole("tab", { name: "Security" }));
     type("IP or CIDR", "203.0.113.7");
     fireEvent.click(screen.getByRole("tab", { name: "Model database" }));
@@ -309,7 +317,7 @@ describe("a typed entry of the other tabs that was not added", () => {
     press("Add");
     expect(screen.getByLabelText("Input $/MTok")).toHaveValue(3);
     type("Model", "my-model");
-    const sentence = /"my-model" in Budgets, Custom pricing, has no price yet/;
+    const sentence = /"my-model" in Budgets > Custom pricing has no price yet/;
     expect(screen.getByText(sentence)).toBeInTheDocument();
     expect(save()).toBeDisabled();
     press("Add");
@@ -330,25 +338,127 @@ describe("a typed entry of the other tabs that was not added", () => {
     });
     type("Channel name", "ops");
     expect(
-      screen.getByText(/"ops" in Alerting, .* no address yet/),
+      screen.getByText(/"ops" in Alerting > .* has no address yet/),
     ).toBeInTheDocument();
     expect(save()).toBeDisabled();
     type("Channel name", "");
     fireEvent.click(screen.getByRole("tab", { name: "Budgets" }));
     type("Team name", "beta");
     expect(
-      screen.getByText(/"beta" in Budgets, Team budgets, has no limit/),
+      screen.getByText(/"beta" in Budgets > Team budgets has no limit/),
     ).toBeInTheDocument();
     type("Team name", "");
     press("Team budgets");
     press("Add model limit");
     type("Model", "gpt-5.2");
     expect(
-      screen.getByText(/"gpt-5.2" in Budgets, .*, alpha, has no limit/),
+      screen.getByText(/"gpt-5.2" in Budgets > .* > alpha has no limit/),
     ).toBeInTheDocument();
     expect(save()).toBeDisabled();
     type("Model", "");
     expect(save()).toBeEnabled();
+  });
+});
+
+// Chrome sends one Enter to the text field and to the list of suggestions.
+describe("a model that was added with Enter and removed again", () => {
+  const remove = async (user, name) => {
+    await user.click(screen.getByRole("button", { name }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: /Remove/ })).getByRole(
+        "button",
+        { name: /Remove/ },
+      ),
+    );
+    // The window is out of reach until the question has closed.
+    await screen.findByRole("button", { name: "Save and activate" });
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  };
+  const COSTS = { ...CONFIG, cost_tracking: { enabled: true } };
+  const TEAM = {
+    ...CONFIG,
+    budgets: { enabled: true, teams: { alpha: { limit: 5 } } },
+  };
+
+  it.each([
+    ["model_map", CONFIG, "Model name", "Remove model mapping fast"],
+    [
+      "model_database",
+      CONFIG,
+      "Add model override",
+      "Remove model override fast",
+    ],
+    ["budgets", COSTS, "Model", "Remove custom pricing fast"],
+    ["budgets", TEAM, "Model", "Remove model limit fast"],
+  ])("stays removed: %s, %#", async (tab, config, label, removal) => {
+    const user = userEvent.setup();
+    const onClose = open(tab, config);
+    if (tab === "model_map") {
+      await waitFor(() =>
+        expect(
+          screen.getByRole("combobox", { name: "Configured provider" }),
+        ).not.toHaveAttribute("aria-disabled"),
+      );
+      await choose("Configured provider", /openai/);
+    }
+    if (config === TEAM) {
+      press("Team budgets");
+      press("Add model limit");
+    }
+    await user.type(screen.getByLabelText(label), "fast{Enter}");
+    await remove(user, removal);
+    if (config !== TEAM) expect(screen.getByLabelText(label)).toHaveValue("");
+    expect(save()).toBeEnabled();
+    await user.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(JSON.stringify(post.mock.calls)).not.toContain("fast");
+  });
+
+  it("takes the marked suggestion with Enter, not the half-typed text", async () => {
+    const user = userEvent.setup();
+    open("budgets", COSTS);
+    const field = screen.getByLabelText("Model");
+    await user.type(field, "gpt-5{ArrowDown}{Enter}");
+    expect(field).toHaveValue("gpt-5-mini");
+    expect(screen.queryByRole("button", { name: /Remove custom/ })).toBeNull();
+    await user.type(field, "{Enter}");
+    expect(
+      screen.getByRole("button", { name: "Remove custom pricing gpt-5-mini" }),
+    ).toBeInTheDocument();
+    expect(field).toHaveValue("");
+  });
+});
+
+describe("a fallback that was chosen and not added", () => {
+  it("is saved at the end of its chain, and can be taken back", async () => {
+    const onClose = open("routing", {
+      ...CONFIG,
+      routing: { model_fallbacks: { a: ["b"], c: ["d"] } },
+    });
+    await choose("New fallback for a", "gpt-5.2");
+    await choose("New fallback for c", "gpt-5-mini");
+    await choose("New fallback for c", "None");
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sent().routing.model_fallbacks).toEqual({ a: ["b", "gpt-5.2"] });
+  });
+});
+
+describe("alert channels as other writers store them", () => {
+  it.each([
+    [{ ops: { type: "webhook", url: "https://hooks.example/a" } }],
+    [[null, { name: "ops", type: "webhook", url: "https://hooks.example/a" }]],
+  ])("open the editor: %j", async (channels) => {
+    open("routing", { ...CONFIG, alerting: { enabled: true, channels } });
+    expect(save()).toBeEnabled();
+    fireEvent.click(screen.getByRole("tab", { name: "Alerting" }));
+    expect(
+      screen.getByRole("button", { name: "Remove alert channel ops" }),
+    ).toBeInTheDocument();
+    type("Channel name", "ops");
+    expect(save()).toBeEnabled();
+    type("Channel name", "night");
+    expect(save()).toBeDisabled();
   });
 });
 
