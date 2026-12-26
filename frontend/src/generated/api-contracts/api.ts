@@ -2802,6 +2802,7 @@ import type {
   TopicAlertCreateRequestApi,
   TopicAlertDeletedResponseApi,
   TopicAlertListResponseApi,
+  TopicAlertNowResponseApi,
   TopicAlertResponseApi,
   TopicAlertUpdateRequestApi,
   TopicAssignmentsLookupRequestApi,
@@ -3038,6 +3039,7 @@ import type {
   TracerSqlQueryDownloadParams,
   TracerSqlQueryListParams,
   TracerSqlQueryReadParams,
+  TracerTopicsAlertsLevelListParams,
   TracerTopicsAlertsListParams,
   TracerTopicsChangesListParams,
   TracerTopicsConcentrationListParams,
@@ -168186,6 +168188,100 @@ export const tracerTopicsAlertsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(topicAlertCreateRequestApi),
+    },
+  );
+};
+
+export type tracerTopicsAlertsLevelListResponse200 = {
+  data: TopicAlertNowResponseApi;
+  status: 200;
+};
+
+export type tracerTopicsAlertsLevelListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerTopicsAlertsLevelListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerTopicsAlertsLevelListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerTopicsAlertsLevelListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerTopicsAlertsLevelListResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerTopicsAlertsLevelListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409>;
+};
+
+export type tracerTopicsAlertsLevelListResponseSuccess =
+  tracerTopicsAlertsLevelListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerTopicsAlertsLevelListResponseError = (
+  | tracerTopicsAlertsLevelListResponse400
+  | tracerTopicsAlertsLevelListResponse402
+  | tracerTopicsAlertsLevelListResponse403
+  | tracerTopicsAlertsLevelListResponse404
+  | tracerTopicsAlertsLevelListResponse409
+  | tracerTopicsAlertsLevelListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerTopicsAlertsLevelListResponse =
+  | tracerTopicsAlertsLevelListResponseSuccess
+  | tracerTopicsAlertsLevelListResponseError;
+
+export const getTracerTopicsAlertsLevelListUrl = (
+  params: TracerTopicsAlertsLevelListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/topics/alerts/level/?${stringifiedParams}`
+    : `/tracer/topics/alerts/level/`;
+};
+
+/**
+ * What an alert on the topic would judge if it was saved now: the
+measure as the hourly check reads it, on how many days, or that the
+topic holds too few sessions to judge.
+ */
+export const tracerTopicsAlertsLevelList = async (
+  params: TracerTopicsAlertsLevelListParams,
+  options?: RequestInit,
+): Promise<tracerTopicsAlertsLevelListResponse> => {
+  return apiMutator<tracerTopicsAlertsLevelListResponse>(
+    getTracerTopicsAlertsLevelListUrl(params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

@@ -151837,6 +151837,105 @@
             },
             "parameters": []
         },
+        "/tracer/topics/alerts/level/": {
+            "get": {
+                "operationId": "tracer_topics_alerts_level_list",
+                "description": "What an alert on the topic would judge if it was saved now: the\nmeasure as the hourly check reads it, on how many days, or that the\ntopic holds too few sessions to judge.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "topic_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "kind",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "enum": [
+                            "measure_below",
+                            "measure_above",
+                            "volume_below"
+                        ]
+                    },
+                    {
+                        "name": "measure",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "resolution_rate",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "threshold",
+                        "in": "query",
+                        "required": false,
+                        "type": "number",
+                        "default": 0.0
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicAlertNowResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/topics/alerts/{alert_id}/": {
             "patch": {
                 "operationId": "tracer_topics_alerts_partial_update",
@@ -392793,6 +392892,25 @@
             },
             "x-nullable": true
         },
+        "TopicMaker": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
         "TopicAlertRow": {
             "required": [
                 "id",
@@ -392809,6 +392927,7 @@
                 "last_value",
                 "fires_now",
                 "level",
+                "made_by",
                 "created_at"
             ],
             "type": "object",
@@ -392889,6 +393008,9 @@
                 },
                 "level": {
                     "$ref": "#/definitions/TopicAlertLevel"
+                },
+                "made_by": {
+                    "$ref": "#/definitions/TopicMaker"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -393025,6 +393147,39 @@
                 },
                 "result": {
                     "$ref": "#/definitions/TopicAlert"
+                }
+            }
+        },
+        "TopicAlertNow": {
+            "required": [
+                "value",
+                "level"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "level": {
+                    "$ref": "#/definitions/TopicAlertLevel"
+                }
+            }
+        },
+        "TopicAlertNowResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/TopicAlertNow"
                 }
             }
         },
@@ -403183,7 +403338,9 @@
                 "status",
                 "question",
                 "run_id",
+                "answers_id",
                 "shared",
+                "made_by",
                 "created_at"
             ],
             "type": "object",
@@ -403212,9 +403369,18 @@
                     "format": "uuid",
                     "x-nullable": true
                 },
+                "answers_id": {
+                    "title": "Answers id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "shared": {
                     "title": "Shared",
                     "type": "boolean"
+                },
+                "made_by": {
+                    "$ref": "#/definitions/TopicMaker"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -403232,6 +403398,7 @@
                 "expected_rows",
                 "filling",
                 "filters",
+                "made_by",
                 "created_at"
             ],
             "type": "object",
@@ -403262,10 +403429,39 @@
                     "title": "Filters",
                     "type": "string"
                 },
+                "made_by": {
+                    "$ref": "#/definitions/TopicMaker"
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
                     "format": "date-time"
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicLoopEpoch": {
+            "required": [
+                "state",
+                "fix_run_id"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "won",
+                        "no_fix",
+                        "ended"
+                    ]
+                },
+                "fix_run_id": {
+                    "title": "Fix run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -403279,7 +403475,11 @@
                 "waiting",
                 "drafting",
                 "to_review",
+                "to_save",
                 "added",
+                "held_ids",
+                "left_ids",
+                "epoch",
                 "created_at"
             ],
             "type": "object",
@@ -403315,9 +403515,30 @@
                     "title": "To review",
                     "type": "integer"
                 },
+                "to_save": {
+                    "title": "To save",
+                    "type": "integer"
+                },
                 "added": {
                     "title": "Added",
                     "type": "integer"
+                },
+                "held_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "left_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "epoch": {
+                    "$ref": "#/definitions/TopicLoopEpoch"
                 },
                 "created_at": {
                     "title": "Created at",

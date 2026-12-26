@@ -198268,6 +198268,10 @@ export const TracerTopicsAlertsListResponse = zod.object({
           needed: zod.number(),
           days: zod.number(),
         }),
+        made_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
         created_at: zod.string().min(1),
       }),
     ),
@@ -198358,7 +198362,52 @@ export const TracerTopicsAlertsCreateResponse = zod.object({
         needed: zod.number(),
         days: zod.number(),
       }),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
       created_at: zod.string().min(1),
+    }),
+  }),
+});
+
+/**
+ * What an alert on the topic would judge if it was saved now: the
+measure as the hourly check reads it, on how many days, or that the
+topic holds too few sessions to judge.
+ */
+export const tracerTopicsAlertsLevelListQueryMeasureDefault = `resolution_rate`;
+export const tracerTopicsAlertsLevelListQueryMeasureMax = 128;
+
+export const tracerTopicsAlertsLevelListQueryThresholdDefault = 0;
+
+export const TracerTopicsAlertsLevelListQueryParams = zod.object({
+  project_id: zod.guid(),
+  topic_id: zod.guid(),
+  kind: zod.enum(["measure_below", "measure_above", "volume_below"]),
+  measure: zod
+    .string()
+    .min(1)
+    .max(tracerTopicsAlertsLevelListQueryMeasureMax)
+    .default(tracerTopicsAlertsLevelListQueryMeasureDefault),
+  threshold: zod
+    .number()
+    .default(tracerTopicsAlertsLevelListQueryThresholdDefault),
+});
+
+export const tracerTopicsAlertsLevelListResponseStatusDefault = true;
+
+export const TracerTopicsAlertsLevelListResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerTopicsAlertsLevelListResponseStatusDefault),
+  result: zod.object({
+    value: zod.number(),
+    level: zod.object({
+      judged: zod.boolean(),
+      units: zod.number(),
+      needed: zod.number(),
+      days: zod.number(),
     }),
   }),
 });
@@ -198428,6 +198477,10 @@ export const TracerTopicsAlertsPartialUpdateResponse = zod.object({
         units: zod.number(),
         needed: zod.number(),
         days: zod.number(),
+      }),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
       }),
       created_at: zod.string().min(1),
     }),
@@ -202484,7 +202537,12 @@ export const TracerTopicsLoopListResponse = zod.object({
       status: zod.string().min(1),
       question: zod.string(),
       run_id: zod.guid(),
+      answers_id: zod.guid(),
       shared: zod.boolean(),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
       created_at: zod.iso.datetime({ offset: true }),
     }),
     dataset: zod.object({
@@ -202494,6 +202552,10 @@ export const TracerTopicsLoopListResponse = zod.object({
       expected_rows: zod.number(),
       filling: zod.boolean(),
       filters: zod.string(),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
       created_at: zod.iso.datetime({ offset: true }),
     }),
     tests: zod.array(
@@ -202505,7 +202567,14 @@ export const TracerTopicsLoopListResponse = zod.object({
         waiting: zod.number(),
         drafting: zod.number(),
         to_review: zod.number(),
+        to_save: zod.number(),
         added: zod.number(),
+        held_ids: zod.array(zod.string().min(1)),
+        left_ids: zod.array(zod.string().min(1)),
+        epoch: zod.object({
+          state: zod.enum(["running", "won", "no_fix", "ended"]),
+          fix_run_id: zod.guid(),
+        }),
         created_at: zod.iso.datetime({ offset: true }),
       }),
     ),

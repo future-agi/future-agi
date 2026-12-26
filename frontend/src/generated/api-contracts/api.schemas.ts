@@ -84988,6 +84988,11 @@ export interface TopicAlertLevelApi {
   days: number;
 }
 
+export interface TopicMakerApi {
+  id: string;
+  name: string;
+}
+
 export interface TopicAlertRowApi {
   /** @minLength 1 */
   id: string;
@@ -85009,6 +85014,7 @@ export interface TopicAlertRowApi {
   last_value: number;
   fires_now: boolean;
   level: TopicAlertLevelApi;
+  made_by: TopicMakerApi;
   /** @minLength 1 */
   created_at: string;
 }
@@ -85063,6 +85069,16 @@ export interface TopicAlertApi {
 export interface TopicAlertResponseApi {
   status?: boolean;
   result: TopicAlertApi;
+}
+
+export interface TopicAlertNowApi {
+  value: number;
+  level: TopicAlertLevelApi;
+}
+
+export interface TopicAlertNowResponseApi {
+  status?: boolean;
+  result: TopicAlertNowApi;
 }
 
 export type TopicAlertUpdateRequestApiKind =
@@ -88779,7 +88795,9 @@ export interface TopicLoopEvalApi {
   status: string;
   question: string;
   run_id: string;
+  answers_id: string;
   shared: boolean;
+  made_by: TopicMakerApi;
   created_at: string;
 }
 
@@ -88791,7 +88809,23 @@ export interface TopicLoopDatasetApi {
   expected_rows: number;
   filling: boolean;
   filters: string;
+  made_by: TopicMakerApi;
   created_at: string;
+}
+
+export type TopicLoopEpochApiState =
+  (typeof TopicLoopEpochApiState)[keyof typeof TopicLoopEpochApiState];
+
+export const TopicLoopEpochApiState = {
+  running: "running",
+  won: "won",
+  no_fix: "no_fix",
+  ended: "ended",
+} as const;
+
+export interface TopicLoopEpochApi {
+  state: TopicLoopEpochApiState;
+  fix_run_id: string;
 }
 
 export interface TopicLoopTestsApi {
@@ -88803,7 +88837,11 @@ export interface TopicLoopTestsApi {
   waiting: number;
   drafting: number;
   to_review: number;
+  to_save: number;
   added: number;
+  held_ids: string[];
+  left_ids: string[];
+  epoch: TopicLoopEpochApi;
   created_at: string;
 }
 
@@ -108533,6 +108571,27 @@ export type TracerTopicsAlertsListParams = {
   project_id: string;
   topic_id?: string;
 };
+
+export type TracerTopicsAlertsLevelListParams = {
+  project_id: string;
+  topic_id: string;
+  kind: TracerTopicsAlertsLevelListKind;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  measure?: string;
+  threshold?: number;
+};
+
+export type TracerTopicsAlertsLevelListKind =
+  (typeof TracerTopicsAlertsLevelListKind)[keyof typeof TracerTopicsAlertsLevelListKind];
+
+export const TracerTopicsAlertsLevelListKind = {
+  measure_below: "measure_below",
+  measure_above: "measure_above",
+  volume_below: "volume_below",
+} as const;
 
 export type TracerTopicsChangesListParams = {
   project_id: string;
