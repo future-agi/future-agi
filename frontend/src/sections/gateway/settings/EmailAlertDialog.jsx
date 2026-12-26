@@ -35,7 +35,7 @@ import {
   useUpdateEmailAlert,
   useTestEmailAlert,
 } from "./hooks/useEmailAlerts";
-import { EVENT_OPTIONS } from "./emailAlertEvents";
+import { CERTIFICATE_UNVERIFIED, EVENT_OPTIONS } from "./emailAlertEvents";
 import { smallFieldSx } from "../components/frame/fieldRow";
 
 // Full timing detail behind the info tip under the event checkboxes.
@@ -437,6 +437,14 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
 
       <DialogContent dividers>
         <Stack spacing={2.5} sx={{ pt: 1 }}>
+          {alert?.last_error && (
+            <Alert severity="error" sx={{ overflowWrap: "anywhere" }}>
+              Last delivery failed: {alert.last_error}
+            </Alert>
+          )}
+          {alert?.certificate_unverified && (
+            <Alert severity="warning">{CERTIFICATE_UNVERIFIED}</Alert>
+          )}
           <FormField
             control={control}
             name="name"
@@ -724,6 +732,17 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       </DialogContent>
 
       <DialogActions sx={{ px: 3, py: 2 }}>
+        {/* The form is long: the field that keeps the button off can be out of
+            sight. */}
+        {formState.errors.recipients && (
+          <Typography
+            typography="s3"
+            color="error.main"
+            sx={{ mr: "auto", minWidth: 0, overflowWrap: "anywhere" }}
+          >
+            {`Recipients: ${formState.errors.recipients.message}`}
+          </Typography>
+        )}
         {isEdit && (
           <LoadingButton
             variant="outlined"

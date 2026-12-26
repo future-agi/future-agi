@@ -5,6 +5,7 @@ import ssl
 from datetime import UTC, datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import formatdate, make_msgid, parseaddr
 
 import requests
 
@@ -103,62 +104,15 @@ def alert_email_worker_available():
     return available
 
 
-def send_alert_email(
-    alert, event_type, context=None, recipient_override=None, check_cooldown=True
-):
-    """Send an alert email using the configured provider.
-
-    Args:
-        alert: AgentccEmailAlert instance.
-        event_type: The event type string that triggered this alert.
-        context: Optional dict with event-specific details.
-        recipient_override: Optional single email address for test sends.
-        check_cooldown: False when the caller has already started the cooldown.
-
-    Returns:
-        dict with success status and any error message.
-    """
-    recipients = [recipient_override] if recipient_override else alert.recipients
-    if not recipients:
-        return {"success": False, "error": "No recipients configured."}
-
-    # Decrypt provider config
-    config = {}
-    if alert.encrypted_config:
-        try:
-            config = CredentialManager.decrypt(bytes(alert.encrypted_config))
-        except Exception:
-            return {"success": False, "error": "Invalid provider configuration."}
-
-    # Check cooldown
-    if check_cooldown and not recipient_override and alert.last_triggered_at:
-        elapsed = (datetime.now(UTC) - alert.last_triggered_at).total_seconds()
-        if elapsed < alert.cooldown_minutes * 60:
-            return {"success": False, "error": "Alert is in cooldown period."}
-
+def send_alert_email(alert, event_type, context=None):
+    """Send one event as an email of its own (send_alert_email_activity)."""
     subject = f"[Agentcc] Alert: {event_type.replace('.', ' ').title()}"
     body = _render_email_body(alert.name, event_type, context or {})
-
-    try:
-        if alert.provider == "sendgrid":
-            result = _send_via_sendgrid(config, recipients, subject, body)
-        elif alert.provider == "resend":
-            result = _send_via_resend(config, recipients, subject, body)
-        elif alert.provider == "smtp":
-            result = _send_via_smtp(config, recipients, subject, body)
-        else:
-            return {"success": False, "error": f"Unknown provider: {alert.provider}"}
-
-        # Update last_triggered_at on success (skip for test sends)
-        if result.get("success") and not recipient_override:
-            alert.last_triggered_at = datetime.now(UTC)
-            alert.save(update_fields=["last_triggered_at"])
-
-        return result
-
-    except Exception as e:  # noqa: BLE001 - alert delivery is best-effort
-        logger.warning("Failed to send alert email (%s)", type(e).__name__)
-        return {"success": False, "error": EMAIL_DELIVERY_ERROR}
+    result = deliver_email(alert, alert.recipients, subject, body)
+    if result.get("success"):
+        alert.last_triggered_at = datetime.now(UTC)
+        alert.save(update_fields=["last_triggered_at"])
+    return result
 
 
 def _render_email_body(alert_name, event_type, context):
@@ -197,6 +151,9 @@ def _render_email_body(alert_name, event_type, context):
     """
 
 
+PROVIDER_TIMEOUT = 15
+
+
 def _send_via_sendgrid(config, recipients, subject, body):
     """Send email via SendGrid API."""
     api_key = config.get("api_key", "")
@@ -219,7 +176,7 @@ def _send_via_sendgrid(config, recipients, subject, body):
             "subject": subject,
             "content": [{"type": "text/html", "value": body}],
         },
-        timeout=15,
+        timeout=PROVIDER_TIMEOUT,
     )
 
     if resp.status_code in (200, 202):
@@ -250,7 +207,7 @@ def _send_via_resend(config, recipients, subject, body):
             "subject": subject,
             "html": body,
         },
-        timeout=15,
+        timeout=PROVIDER_TIMEOUT,
     )
 
     if resp.status_code in (200, 201):
@@ -261,8 +218,14 @@ def _send_via_resend(config, recipients, subject, body):
     }
 
 
-def _send_via_smtp(config, recipients, subject, body):
-    """Send email via SMTP."""
+# In the saved settings of an SMTP alert: true for a new one, and once its connection was
+# changed (serializers.email_alert).
+VERIFY_CERTIFICATE = "verify_certificate"
+
+
+def _send_via_smtp(config, recipients, subject, body, known_unverified=False):
+    """Send email via SMTP. ``known_unverified``: the certificate could not be verified
+    the last time, and the settings do not ask for it."""
     host = config.get("host", "")
     port = config.get("port", 587)
     username = config.get("username", "")
@@ -289,22 +252,75 @@ def _send_via_smtp(config, recipients, subject, body):
     msg["Subject"] = subject
     msg["From"] = from_email
     msg["To"] = ", ".join(recipients)
+    msg["Date"] = formatdate(usegmt=True)
+    domain = parseaddr(from_email)[1].rpartition("@")[2]
+    msg["Message-ID"] = make_msgid(domain=domain or None)
     msg.attach(MIMEText(body, "html"))
 
-    server = None
+    def send(tls):
+        _smtp_session(
+            (addresses[0], port_int, clean_host.rstrip(".")),
+            tls,
+            (username, password),
+            (from_email, recipients, msg.as_string()),
+        )
+
+    must_verify = config.get(VERIFY_CERTIFICATE) is True
     try:
-        server = smtplib.SMTP(addresses[0], port_int, timeout=15)
-        server.__dict__["_host"] = clean_host.rstrip(".")
-        if use_tls:
-            server.starttls()
-        if username and password:
-            server.login(username, password)
-        server.sendmail(from_email, recipients, msg.as_string())
-        return {"success": True}
+        if must_verify or not (use_tls and known_unverified):
+            try:
+                send(ssl.create_default_context() if use_tls else None)
+                return {"success": True}
+            except ssl.SSLCertVerificationError:
+                if must_verify:
+                    raise
+        # An alert from before the certificate was part of its settings goes on until
+        # its connection is changed. The page says so.
+        unverified = ssl.create_default_context()
+        unverified.check_hostname = False
+        unverified.verify_mode = ssl.CERT_NONE
+        send(unverified)
+        return {"success": True, "certificate_unverified": True}
     except OSError as exc:
         # smtplib.SMTPException and ssl.SSLError subclass OSError.
         logger.warning("Failed to send alert email via SMTP (%s)", type(exc).__name__)
-        return {"success": False, "error": EMAIL_DELIVERY_ERROR}
+        return {"success": False, "error": _failure_reason("smtp", exc)}
+
+
+def _watch_hand_over(server):
+    """A list that gets an entry once the server has the whole mail: smtplib sends its
+    commands as text and the mail as bytes, up to the line that ends it."""
+    handed_over, send = [], server.send
+
+    def watched(data):
+        send(data)
+        if isinstance(data, bytes) and data.endswith(b"\r\n.\r\n"):
+            handed_over.append(True)
+
+    server.send = watched
+    return handed_over
+
+
+def _smtp_session(target, tls, login, mail):
+    """One connection to the checked address of an SMTP server, for one mail. ``tls``:
+    the context for STARTTLS, None without."""
+    address, port, host = target
+    server = None
+    try:
+        server = smtplib.SMTP(address, port, timeout=PROVIDER_TIMEOUT)
+        handed_over = _watch_hand_over(server)
+        server.__dict__["_host"] = host  # the name that the certificate is for
+        if tls is not None:
+            server.starttls(context=tls)
+        if all(login):
+            server.login(*login)
+        try:
+            server.sendmail(*mail)
+        except smtplib.SMTPServerDisconnected as exc:
+            # The server has the whole mail and is slow to say so. Sending it again
+            # would bring it twice.
+            if not (handed_over and isinstance(exc.__context__, TimeoutError)):
+                raise
     finally:
         if server:
             try:
@@ -317,10 +333,10 @@ def _send_via_smtp(config, recipients, subject, body):
 def send_alert_email_activity(alert_id, event_type, context):
     """Send one alert email off the request path.
 
-    Log ingestion started the alert's cooldown when it fired, so this sends
-    without checking it again, and a provider that fails is not retried until
-    the cooldown ends. A failed send is kept on the alert as its last delivery
-    error; a sent one clears it.
+    Nothing starts it any more (alert_dispatcher sends the events of the log): it
+    sends what a version before that had queued when the server was updated. Its
+    cooldown had started then. A failed send is kept on the alert as its last
+    delivery error; a sent one clears it.
     """
     from agentcc.models import AgentccEmailAlert
 
@@ -329,7 +345,7 @@ def send_alert_email_activity(alert_id, event_type, context):
     ).first()
     if alert is None:
         return
-    result = send_alert_email(alert, event_type, context, check_cooldown=False)
+    result = send_alert_email(alert, event_type, context)
     if result.get("success"):
         clear_delivery_error(alert.id)
         return
@@ -362,6 +378,13 @@ SMTP_AUTH_FAILED = "The SMTP server did not accept the username and password."
 
 SMTP_REFUSED = "The SMTP server refused the sender, a recipient or the message."
 
+SMTP_CERTIFICATE_UNVERIFIED = (
+    "The certificate of the SMTP server could not be verified, so nothing was sent. It "
+    "has ended, is for another host name, or comes from an authority that this "
+    "installation does not know. For an authority of your own, set SSL_CERT_FILE for "
+    "the service that sends alerts."
+)
+
 PROVIDER_REFUSED = (
     "The email provider refused the request. Check the API key and the from address."
 )
@@ -383,17 +406,22 @@ _PUBLIC_ERRORS = frozenset(
         SMTP_CONNECT_FAILED,
         SMTP_AUTH_FAILED,
         SMTP_REFUSED,
+        SMTP_CERTIFICATE_UNVERIFIED,
         PROVIDER_REFUSED,
         PROVIDER_UNREACHABLE,
         SEND_FAILED,
+        SMTP_PRIVATE_HOST_ERROR,
     }
 )
 
 
 def public_error(error):
     """What a user may be shown, and last_error may hold, for a failed send:
-    this module's fixed message for it, else SEND_FAILED. Never the provider's
-    or the server's own text (an older last_error may still hold one)."""
+    this module's fixed message for it, a provider's HTTP status, else SEND_FAILED.
+    Never the provider's or the server's own text (an older last_error may still hold
+    one)."""
+    if _PROVIDER_HTTP_ERROR.match(str(error or "")):
+        return safe_delivery_error(error)
     return error if error in _PUBLIC_ERRORS else SEND_FAILED
 
 
@@ -412,6 +440,8 @@ def _failure_reason(provider, exc):
         return SMTP_REFUSED
     if isinstance(exc, smtplib.SMTPConnectError):
         return SMTP_CONNECT_FAILED
+    if provider == "smtp" and isinstance(exc, ssl.SSLCertVerificationError):
+        return SMTP_CERTIFICATE_UNVERIFIED
     if isinstance(exc, requests.RequestException):
         return PROVIDER_UNREACHABLE
     if isinstance(exc, smtplib.SMTPException | ssl.SSLError):
@@ -436,6 +466,29 @@ def send_alert_digest(alert, pending):
     return deliver_email(alert, alert.recipients, subject, body)
 
 
+def send_test_email(alert, recipient=None):
+    """Send a test email through the alert's stored provider now, to its recipients or
+    to ``recipient``. The cooldown neither stops it nor starts with it: the first real
+    event after a test is sent. One that works ends the wait of the failed sends."""
+    from agentcc.services.alert_dispatcher import note_certificate, note_working
+
+    result = deliver_email(
+        alert,
+        [recipient] if recipient else alert.recipients,
+        f"[Agentcc] Alert: {event_label('test.email')}",
+        _render_email_body(
+            alert.name,
+            "test.email",
+            {"message": "This is a test email from Agentcc Gateway."},
+        ),
+        check_certificate=True,
+    )
+    note_certificate(alert, result)
+    if result.get("success"):
+        note_working(alert)
+    return result
+
+
 def event_label(event_type):
     from agentcc.models.email_alert import AgentccEmailAlert
 
@@ -444,13 +497,13 @@ def event_label(event_type):
     return labels.get(event_type) or str(event_type).replace(".", " ").title()
 
 
-def deliver_email(alert, recipients, subject, body):
+def deliver_email(alert, recipients, subject, body, check_certificate=False):
     """Send one email through the alert's stored provider (SMTP, SendGrid, Resend).
 
-    Never raises: a failure comes back as {"success": False, "error", "detail"},
-    where "error" is one of this module's fixed messages (public_error) and
-    "detail", when there is one, the provider's or the server's own text for
-    the server log only.
+    Never raises: a failure comes back as {"success": False, "error"}, where "error" is
+    one of this module's fixed messages or a provider's HTTP status (public_error). The
+    provider's or the server's own text goes nowhere. ``check_certificate``: try to verify
+    the certificate of a mail server again that could not be verified the last time.
     """
     if not recipients:
         return {"success": False, "error": NO_RECIPIENTS}
@@ -468,32 +521,43 @@ def deliver_email(alert, recipients, subject, body):
         elif alert.provider == "resend":
             result = _send_via_resend(config, recipients, subject, body)
         elif alert.provider == "smtp":
-            result = _send_via_smtp(config, recipients, subject, body)
+            known_unverified = (alert.dispatch_state or {}).get(
+                "certificate_unverified"
+            )
+            result = _send_via_smtp(
+                config,
+                recipients,
+                subject,
+                body,
+                known_unverified=bool(known_unverified) and not check_certificate,
+            )
         else:
-            result = {
-                "success": False,
-                "error": SEND_FAILED,
-                "detail": f"Unknown provider: {alert.provider}",
-            }
+            result = {"success": False, "error": SEND_FAILED}
+    except requests.ReadTimeout:
+        # The provider has the whole request (as in _smtp_session).
+        return {"success": True}
     except Exception as e:
-        logger.warning(
-            "alert_email_provider_failed",
-            extra={"alert_id": str(alert.id), "provider": alert.provider},
-            exc_info=True,
-        )
-        return {
-            "success": False,
-            "error": _failure_reason(alert.provider, e),
-            "detail": f"{type(e).__name__}: {e}",
-        }
+        # The class only: the text, which can quote a password, is for the caller.
+        logger.warning("Failed to send alert email (%s)", type(e).__name__)
+        return {"success": False, "error": _failure_reason(alert.provider, e)}
     if result.get("success"):
         return result
-    error = result.get("error")
-    return {
-        "success": False,
-        "error": public_error(error),
-        "detail": result.get("detail") or error,
-    }
+    return {"success": False, "error": public_error(result.get("error"))}
+
+
+def _budget_rows(budgets, more):
+    """One row for each budget: when it was first used up, and what the gateway said."""
+    listed = sorted(budgets.values(), key=lambda b: b.get("at") or "")
+    rows = {}
+    for number, budget in enumerate(listed, start=1):
+        context = budget.get("context") or {}
+        said = context.get("error_message") or context.get("error_code") or ""
+        whose = context.get("api_key_name") or context.get("api_key_id")
+        parts = [budget.get("at") or "", said, f"key {whose}" if whose else ""]
+        rows[f"Budget {number}"] = ", ".join(str(part) for part in parts if part)
+    if more:
+        rows["More"] = f"and {more} more, named in the next email"
+    return rows
 
 
 def _render_digest_body(alert, items):
@@ -515,6 +579,13 @@ def _render_digest_body(alert, items):
             "Last seen (UTC)": item.get("last_at") or "",
             **(item.get("context") or {}),
         }
+        budgets = item.get("budgets")
+        if budgets:
+            rows = {
+                "Event": rows["Event"],
+                count_label: rows[count_label],
+                **_budget_rows(budgets, item.get("more")),
+            }
         cells = "".join(
             f"<tr><td style='padding:4px 8px;font-weight:bold'>{html.escape(str(k))}</td>"
             f"<td style='padding:4px 8px'>{html.escape(str(v))}</td></tr>"

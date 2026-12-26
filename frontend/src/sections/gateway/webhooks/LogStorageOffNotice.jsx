@@ -11,7 +11,7 @@ import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 // Org config > Security holds the request log storage mode.
 const LOG_STORAGE_HREF = `${paths.dashboard.gateway.settings}?tab=org-config&section=security`;
 
-function Notice({ gatewayId }) {
+function Notice({ gatewayId, children, testId }) {
   const { data } = useGatewayConfig(gatewayId, {
     meta: { errorHandled: true },
   });
@@ -21,9 +21,8 @@ function Notice({ gatewayId }) {
   if (!isOff) return null;
 
   return (
-    <Alert severity="warning" data-testid="webhooks-log-storage-off">
-      Request logging is off, so requests, errors, guardrails and budgets send
-      no webhooks. Only Batch completed is sent. Check{" "}
+    <Alert severity="warning" data-testid={testId}>
+      {children} Check{" "}
       <Link
         color="text.link"
         component={RouterLink}
@@ -38,13 +37,30 @@ function Notice({ gatewayId }) {
   );
 }
 
-Notice.propTypes = { gatewayId: PropTypes.string.isRequired };
+Notice.propTypes = {
+  gatewayId: PropTypes.string.isRequired,
+  children: PropTypes.node.isRequired,
+  testId: PropTypes.string.isRequired,
+};
 
 /**
- * The gateway makes its webhook events from request logs, so without them the
- * webhooks on this page stay silent although each one reads Active.
+ * The gateway makes its webhook events and alert emails from request logs, so
+ * without them the webhooks and alerts of a page stay silent although each one
+ * reads Active. `children` says what is not sent; the default is the webhooks'.
  */
-export default function LogStorageOffNotice() {
+export default function LogStorageOffNotice({
+  children = "Request logging is off, so requests, errors, guardrails and budgets send no webhooks. Only Batch completed is sent.",
+  testId = "webhooks-log-storage-off",
+}) {
   const gatewayId = useContext(GatewayContext)?.gatewayId;
-  return gatewayId ? <Notice gatewayId={gatewayId} /> : null;
+  return gatewayId ? (
+    <Notice gatewayId={gatewayId} testId={testId}>
+      {children}
+    </Notice>
+  ) : null;
 }
+
+LogStorageOffNotice.propTypes = {
+  children: PropTypes.node,
+  testId: PropTypes.string,
+};

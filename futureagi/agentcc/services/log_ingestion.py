@@ -532,106 +532,83 @@ def _dispatch_webhook_events(org, logs, keys=None):
 
 
 def _send_email_alerts(org, logs, keys=None):
-    """Start an email for each active alert of the org whose events a log
-    entry raises, at most once per the alert's cooldown.
+    """Record the events that the entries raise on each active alert of the org whose
+    filters let them through (alert_dispatcher).
 
-    The cooldown starts here, when the alert fires: a conditional update claims
-    it, so two ingests cannot both send, and a provider that keeps failing is
-    not retried on every batch. The send runs as a background activity, so
-    ingestion never waits on a mail provider. If that activity cannot be
-    started (no Temporal), the claim is handed back so the cooldown is not
-    spent on an email that was never sent, and the failure is kept on the
-    alert as its last delivery error.
-
-    The events that need a threshold (error.rate_spike, latency.spike,
-    cost.threshold) are not sent: an alert has no threshold to compare with.
+    The dispatcher sends them off the request path, at most once per cooldown. What
+    comes during the cooldown waits for the next email. The events that need a
+    threshold (error.rate_spike, latency.spike, cost.threshold) are not raised by an
+    entry: the every-minute evaluator records them.
     """
-    from django.db.models import Q
-
     from agentcc.models import AgentccEmailAlert
-    from agentcc.services.email_sender import (
-        dispatch_error_message,
-        record_delivery_error,
-        send_alert_email_activity,
+    from agentcc.services.alert_dispatcher import (
+        REQUEST_EVENTS,
+        record_request_events,
     )
-    from agentcc.services.notification_filters import matches, route_fields
+    from agentcc.services.notification_filters import matches
 
-    now = datetime.now(UTC)
     alerts = list(
         AgentccEmailAlert.no_workspace_objects.filter(
             organization=org, is_active=True, deleted=False
         )
     )
     keys = keys or _EntryKeys(org, logs)
+    events_by_alert = {}
     for alert in alerts:
-        wanted = set(alert.events or [])
+        wanted = set(alert.events or []).intersection(REQUEST_EVENTS)
+        if not wanted:
+            continue
         # An alert emails only about the keys, metadata and status
         # classes its filters name.
-        fired = next(
-            (
-                (event_type, entry)
-                for entry in logs
-                if isinstance(entry, dict)
-                for event_type in _event_types(entry)
-                if event_type in wanted
-                and matches(alert.filters, entry, event_type, keys.of(entry))
-            ),
-            None,
+        events = [
+            _alert_event(event_type, entry, alert.filters, keys.of(entry))
+            for entry in logs
+            if isinstance(entry, dict)
+            for event_type in _event_types(entry)
+            if event_type in wanted
+            and matches(alert.filters, entry, event_type, keys.of(entry))
+        ]
+        if events:
+            events_by_alert[alert.id] = events
+    if events_by_alert:
+        record_request_events(org, events_by_alert)
+
+
+def _alert_event(event_type, entry, filters, key):
+    """One event as alert_dispatcher records it: what the email says about it."""
+    from agentcc.services.notification_filters import route_fields
+
+    routed = route_fields(entry, filters, *key)
+    context = {
+        field: entry.get(field)
+        for field in (
+            "request_id",
+            "model",
+            "provider",
+            "status_code",
+            "error_code",
+            "error_message",
         )
-        if fired is None:
-            continue
-        event_type, entry = fired
-        cooled = Q(last_triggered_at__isnull=True) | Q(
-            last_triggered_at__lte=now - timedelta(minutes=alert.cooldown_minutes)
+    } | {
+        # Whose request it was, where known.
+        field: routed[field]
+        for field in (
+            "api_key_id",
+            "api_key_name",
+            "application",
+            "service",
+            "status_class",
         )
-        claimed = (
-            AgentccEmailAlert.no_workspace_objects.filter(id=alert.id)
-            .filter(cooled)
-            .update(last_triggered_at=now)
-        )
-        if not claimed:
-            continue
-        routed = route_fields(entry, alert.filters, *keys.of(entry))
-        try:
-            send_alert_email_activity.apply_async(
-                args=(
-                    str(alert.id),
-                    event_type,
-                    {
-                        "request_id": entry.get("request_id", ""),
-                        "model": entry.get("model", ""),
-                        "provider": entry.get("provider", ""),
-                        "status_code": entry.get("status_code", ""),
-                        "error_code": entry.get("error_code", ""),
-                        "error_message": entry.get("error_message", ""),
-                        # Whose request it was, where known.
-                        **{
-                            field: routed[field]
-                            for field in (
-                                "api_key_id",
-                                "api_key_name",
-                                "application",
-                                "service",
-                                "status_class",
-                            )
-                            if routed[field]
-                        },
-                    },
-                ),
-                dispatch_timeout_seconds=5,
-            )
-        except Exception as exc:
-            logger.exception(
-                "email_alert_dispatch_failed",
-                alert_id=str(alert.id),
-                event_type=event_type,
-            )
-            # Only while the claim is still ours: a later ingest that claimed
-            # the alert again keeps its own timestamp.
-            AgentccEmailAlert.no_workspace_objects.filter(
-                id=alert.id, last_triggered_at=now
-            ).update(last_triggered_at=alert.last_triggered_at)
-            record_delivery_error(alert.id, dispatch_error_message(exc))
+    }
+    event = {
+        "event": event_type,
+        "at": _entry_time(entry).isoformat(),
+        "context": {field: value for field, value in context.items() if value},
+    }
+    if event_type == "budget.exceeded":
+        event["budget_key"] = _budget_dedupe_key(entry)
+        event["budget_key_expires"] = _budget_key_expiry(entry)
+    return event
 
 
 MAX_BODY_SIZE = 65536  # 64KB

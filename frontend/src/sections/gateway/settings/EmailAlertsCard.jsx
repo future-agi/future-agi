@@ -13,13 +13,20 @@ import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
 import CustomTooltip from "src/components/tooltip";
+import { useOrganization } from "src/contexts/OrganizationContext";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 
 import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
 import { GatewayEmptyState, GatewayGrid } from "../components/frame";
+import WhyDisabled from "../components/WhyDisabled";
+import {
+  WORKSPACE_WRITE_LEVEL,
+  WORKSPACE_WRITE_ONLY,
+} from "../constants/gatewayAdmin";
+import LogStorageOffNotice from "../webhooks/LogStorageOffNotice";
 import EmailAlertDialog from "./EmailAlertDialog";
-import { EVENT_OPTIONS } from "./emailAlertEvents";
+import { CERTIFICATE_UNVERIFIED, EVENT_OPTIONS } from "./emailAlertEvents";
 import {
   useDeleteEmailAlert,
   useEmailAlerts,
@@ -42,7 +49,8 @@ const Cell = ({ children }) => (
 );
 Cell.propTypes = { children: PropTypes.node };
 
-// The alert's name, when it was last sent and its last failed delivery.
+// The alert's name, when it was last sent, its last failed delivery and what is
+// wrong with its mail server.
 function NameCell({ data }) {
   return (
     <Stack justifyContent="center" sx={{ height: 1, minWidth: 0 }}>
@@ -73,6 +81,11 @@ function NameCell({ data }) {
             {`: ${data.last_error}`}
           </Typography>
         </OverflowTooltip>
+      )}
+      {data.certificate_unverified && (
+        <Typography typography="s3" color="warning.main" noWrap>
+          Certificate not verified
+        </Typography>
       )}
     </Stack>
   );
@@ -180,12 +193,15 @@ EventsCell.propTypes = { value: PropTypes.array };
 function ActiveCell({ data, context }) {
   return (
     <Cell>
-      <Switch
-        size="small"
-        checked={data.is_active !== false}
-        onChange={() => context.onToggle(data)}
-        inputProps={{ "aria-label": `${data.name} active` }}
-      />
+      <WhyDisabled reason={context.readOnly}>
+        <Switch
+          size="small"
+          checked={data.is_active !== false}
+          disabled={Boolean(context.readOnly)}
+          onChange={() => context.onToggle(data)}
+          inputProps={{ "aria-label": `${data.name} active` }}
+        />
+      </WhyDisabled>
     </Cell>
   );
 }
@@ -196,36 +212,40 @@ ActiveCell.propTypes = { data: PropTypes.object, context: PropTypes.object };
 // (Delete asks first).
 function RowActions({ data, context }) {
   return (
-    <Stack direction="row" gap={0.5} alignItems="center" sx={{ height: 1 }}>
-      <Button
-        size="small"
-        variant="outlined"
-        onClick={() => context.onTest(data)}
-        disabled={context.testing}
-        aria-label={`Send a test email for ${data.name}`}
-        sx={{ whiteSpace: "nowrap" }}
-      >
-        Send test
-      </Button>
-      <Tooltip title="Edit">
-        <IconButton
+    <WhyDisabled reason={context.readOnly}>
+      <Stack direction="row" gap={0.5} alignItems="center" sx={{ height: 1 }}>
+        <Button
           size="small"
-          aria-label={`Edit ${data.name}`}
-          onClick={() => context.onEdit(data)}
+          variant="outlined"
+          onClick={() => context.onTest(data)}
+          disabled={context.testing || Boolean(context.readOnly)}
+          aria-label={`Send a test email for ${data.name}`}
+          sx={{ whiteSpace: "nowrap" }}
         >
-          <Glyph name="edit" />
-        </IconButton>
-      </Tooltip>
-      <Tooltip title="Delete">
-        <IconButton
-          size="small"
-          aria-label={`Delete ${data.name}`}
-          onClick={() => context.onDelete(data)}
-        >
-          <Glyph name="delete" />
-        </IconButton>
-      </Tooltip>
-    </Stack>
+          Send test
+        </Button>
+        <Tooltip title="Edit">
+          <IconButton
+            size="small"
+            aria-label={`Edit ${data.name}`}
+            disabled={Boolean(context.readOnly)}
+            onClick={() => context.onEdit(data)}
+          >
+            <Glyph name="edit" />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title="Delete">
+          <IconButton
+            size="small"
+            aria-label={`Delete ${data.name}`}
+            disabled={Boolean(context.readOnly)}
+            onClick={() => context.onDelete(data)}
+          >
+            <Glyph name="delete" />
+          </IconButton>
+        </Tooltip>
+      </Stack>
+    </WhyDisabled>
   );
 }
 RowActions.propTypes = { data: PropTypes.object, context: PropTypes.object };
@@ -295,6 +315,13 @@ export default function EmailAlertsCard() {
   const { mutate: updateAlert } = useUpdateEmailAlert();
   const { mutate: deleteAlert } = useDeleteEmailAlert();
   const { mutate: testAlert, isPending: testing } = useTestEmailAlert();
+  // The server refuses a change by a Viewer of the organization
+  // (GATEWAY_SETTINGS_WRITE_PERMISSION).
+  const { orgLevel } = useOrganization();
+  const readOnly =
+    orgLevel && Number(orgLevel) < WORKSPACE_WRITE_LEVEL
+      ? WORKSPACE_WRITE_ONLY
+      : null;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingAlert, setEditingAlert] = useState(null);
   const [deleting, setDeleting] = useState(null);
@@ -303,6 +330,8 @@ export default function EmailAlertsCard() {
   const noWorker = alerts.some(
     (alert) => alert.delivery_worker_available === false,
   );
+
+  const unverified = alerts.filter((alert) => alert.certificate_unverified);
 
   const openDialog = (alert) => {
     setEditingAlert(alert);
@@ -339,15 +368,18 @@ export default function EmailAlertsCard() {
         actions={
           !isError &&
           (isLoading || alerts.length > 0) && (
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              startIcon={<Glyph name="add" />}
-              onClick={() => openDialog(null)}
-            >
-              Add alert
-            </Button>
+            <WhyDisabled reason={readOnly}>
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                startIcon={<Glyph name="add" />}
+                disabled={Boolean(readOnly)}
+                onClick={() => openDialog(null)}
+              >
+                Add alert
+              </Button>
+            </WhyDisabled>
           )
         }
       >
@@ -360,6 +392,24 @@ export default function EmailAlertsCard() {
             No Temporal worker is sending alert emails, so events send none
             (Send test still works). Start Temporal and a worker for the default
             queue.
+          </Alert>
+        )}
+        {alerts.length > 0 && (
+          <Box sx={{ mb: 1.5, "&:empty": { display: "none" } }}>
+            <LogStorageOffNotice testId="gateway-email-alerts-log-storage-off">
+              Request logging is off, so requests, errors, guardrails and
+              budgets send no emails. Send test still works.
+            </LogStorageOffNotice>
+          </Box>
+        )}
+        {unverified.length > 0 && (
+          <Alert
+            severity="warning"
+            sx={{ mb: 1.5, overflowWrap: "anywhere" }}
+            data-testid="gateway-email-alerts-certificate"
+          >
+            {unverified.map((alert) => alert.name).join(", ")}:{" "}
+            {CERTIFICATE_UNVERIFIED}
           </Alert>
         )}
         {isLoading && <ContentSkeleton rows={3} label="Loading email alerts" />}
@@ -385,7 +435,7 @@ export default function EmailAlertsCard() {
           <GatewayEmptyState
             icon="settings"
             actionLabel="Add alert"
-            onAction={() => openDialog(null)}
+            onAction={readOnly ? undefined : () => openDialog(null)}
             title="No email alerts configured"
             description="Set up email alerts to get notified about budget overages, errors, guardrail triggers, and more."
           />
@@ -399,6 +449,7 @@ export default function EmailAlertsCard() {
             height={alerts.length * ROW_HEIGHT + 42}
             rowHeight={ROW_HEIGHT}
             context={{
+              readOnly,
               onTest: sendTest,
               testing,
               onEdit: openDialog,

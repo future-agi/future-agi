@@ -2,6 +2,8 @@
 Alerts list says when no Temporal worker is there to send it."""
 
 from datetime import timedelta
+from email import message_from_string
+from email.utils import parsedate_to_datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -9,7 +11,7 @@ from django.core.cache import cache
 from django.utils import timezone
 
 from agentcc.models import AgentccAPIKey, AgentccEmailAlert
-from agentcc.services import email_sender
+from agentcc.services import alert_dispatcher, email_sender
 from agentcc.services.email_sender import (
     ALERT_EMAIL_QUEUE,
     WORKER_STATUS_CACHE_KEY,
@@ -22,7 +24,7 @@ from agentcc.services.log_ingestion import ingest_request_logs
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
 ALERTS_URL = "/agentcc/email-alerts/"
-START = "agentcc.services.email_sender.send_alert_email_activity.apply_async"
+START = "tfc.temporal.drop_in.runner.start_activity"
 SECRET = "SG.SyntheticSecretKey1234567890"
 
 
@@ -49,6 +51,29 @@ def alert(organization):
     )
 
 
+def test_a_provider_status_is_shown_and_its_answer_is_not():
+    refused = f'SendGrid error (HTTP 401): {{"errors":"bad key {SECRET}"}}'
+    assert email_sender.public_error(refused) == "SendGrid error (HTTP 401)."
+    assert email_sender.public_error(f"bad key {SECRET}") == email_sender.SEND_FAILED
+
+
+def test_an_smtp_mail_has_a_date_and_an_id(alert):
+    config = {"host": "smtp.example.com", "from_email": "Ops <alerts@example.com>"}
+    with (
+        patch.object(
+            email_sender,
+            "resolve_public_smtp_target",
+            return_value=("smtp.example.com", 587, ["192.0.2.1"]),
+        ),
+        patch.object(email_sender.smtplib, "SMTP") as smtp,
+    ):
+        result = email_sender._send_via_smtp(config, ["a@example.com"], "s", "<p>b</p>")
+    assert result == {"success": True}
+    mail = message_from_string(smtp.return_value.sendmail.call_args.args[2])
+    assert parsedate_to_datetime(mail["Date"]).tzinfo is not None
+    assert mail["Message-ID"].endswith("@example.com>")
+
+
 def _error_event(organization, request_id):
     return {
         "request_id": request_id,
@@ -60,27 +85,139 @@ def _error_event(organization, request_id):
     }
 
 
-def test_error_event_sends_one_email_and_starts_the_cooldown(organization, alert):
-    """Temporal up: an error.occurred event queues exactly one send and stamps
-    last_triggered_at; another event inside the cooldown queues none."""
-    with patch(START) as start:
-        ingest_request_logs([_error_event(organization, "up-1")])
-        assert start.call_count == 1
-        alert_id, event_type, context = start.call_args.kwargs["args"]
-        assert (alert_id, event_type) == (str(alert.id), "error.occurred")
-        assert context["request_id"] == "up-1"
-        alert.refresh_from_db()
-        assert alert.last_triggered_at is not None
-        assert alert.last_error is None
+@pytest.fixture
+def mails():
+    """The (subject, body, recipients) of each email that went to the provider."""
+    sent = []
 
-        ingest_request_logs([_error_event(organization, "up-2")])
-        assert start.call_count == 1
+    def send(config, recipients, subject, body):
+        sent.append((subject, body, recipients))
+        return {"success": True}
+
+    with patch.object(email_sender, "_send_via_sendgrid", side_effect=send):
+        yield sent
 
 
-def test_dispatch_failure_is_kept_on_the_alert_without_the_exception_text(
-    organization, alert
+def _at_once(name, args, **kwargs):
+    alert_dispatcher.dispatch_pending(org_id=args[0])
+
+
+def _later(alert, minutes):
+    """One tick of the every-minute schedule, that much later."""
+    AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
+        last_triggered_at=timezone.now() - timedelta(minutes=minutes)
+    )
+    alert_dispatcher.evaluate_email_alerts()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_events_in_the_cooldown_go_out_together_in_the_next_email(
+    organization, alert, mails
 ):
-    """Temporal down: the failure shows on the alert and the cooldown is kept."""
+    """The first event is sent at once. Those that come while its cooldown runs, of
+    another kind too, are one email when it is over."""
+    alert.events = ["error.occurred", "guardrail.triggered"]
+    alert.save(update_fields=["events"])
+    with patch(START, side_effect=_at_once) as start:
+        ingest_request_logs([_error_event(organization, "first")])
+        assert len(mails) == 1 and "first" in mails[0][1]
+        alert.refresh_from_db()
+        assert alert.last_triggered_at is not None and alert.last_error in (None, "")
+
+        ingest_request_logs(
+            [
+                _error_event(organization, "second"),
+                {
+                    **_error_event(organization, "blocked"),
+                    "status_code": 403,
+                    "guardrail_triggered": True,
+                },
+            ]
+        )
+        ingest_request_logs([_error_event(organization, "last")])
+        assert len(mails) == 1
+        assert start.call_count == 1  # nothing to start before the cooldown ends
+
+        _later(alert, 4)
+        assert len(mails) == 1
+        _later(alert, 6)
+    assert len(mails) == 2
+    subject, body, _ = mails[1]
+    assert "Error Occurred" in subject and "Guardrail Triggered" in subject
+    assert "last" in body and "blocked" in body and "first" not in body
+    alert.refresh_from_db()
+    assert alert.dispatch_state["pending"] == {}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_test_email_leaves_the_cooldown_alone(
+    auth_client, organization, alert, mails
+):
+    """Two tests in a row are sent, and the first real event after them too."""
+    for _ in range(2):
+        response = auth_client.post(f"{ALERTS_URL}{alert.id}/test/", {}, format="json")
+        assert response.status_code == 200, response.json()
+    alert.refresh_from_db()
+    assert len(mails) == 2 and alert.last_triggered_at is None
+    with patch(START, side_effect=_at_once):
+        ingest_request_logs([_error_event(organization, "real")])
+    assert len(mails) == 3 and "real" in mails[2][1]
+    # Nor does a cooldown that runs stop a test, here one to a single address.
+    response = auth_client.post(
+        f"{ALERTS_URL}{alert.id}/test/",
+        {"recipient_override": "me@example.com"},
+        format="json",
+    )
+    assert response.status_code == 200 and len(mails) == 4
+    assert mails[2][2] == ["ops@example.com"] and mails[3][2] == ["me@example.com"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_alert_that_cannot_keep_its_event_does_not_stop_another(
+    organization, alert, mails
+):
+    other = AgentccEmailAlert.objects.create(
+        organization=organization,
+        name="another",
+        recipients=["other@example.com"],
+        events=["error.occurred"],
+        provider="sendgrid",
+    )
+    record, broken = alert_dispatcher._record, []
+
+    def fail_once(alert_ids, events):
+        if not broken:
+            broken.extend(alert_ids)
+            raise RuntimeError("no connection")
+        return record(alert_ids, events)
+
+    with (
+        patch.object(alert_dispatcher, "_record", side_effect=fail_once),
+        patch(START, side_effect=_at_once),
+    ):
+        ingest_request_logs([_error_event(organization, "for-both")])
+    kept = ({alert.id, other.id} - set(broken)).pop()
+    assert [mail[2] for mail in mails] == [
+        AgentccEmailAlert.no_workspace_objects.get(id=kept).recipients
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_used_up_budget_is_one_email_for_its_period(organization, alert, mails):
+    alert.events, alert.cooldown_minutes = ["budget.exceeded"], 0
+    alert.save(update_fields=["events", "cooldown_minutes"])
+    refused = {"status_code": 402, "error_code": "budget_exceeded"}
+    with patch(START, side_effect=_at_once):
+        for request in ("one", "two"):
+            ingest_request_logs([{**_error_event(organization, request), **refused}])
+    assert len(mails) == 1 and "one" in mails[0][1]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dispatch_failure_is_kept_on_the_alert_without_the_exception_text(
+    organization, alert, mails
+):
+    """Temporal down: the failure shows on the alert, and the event waits."""
     with patch(START, side_effect=RuntimeError(f"connect failed key={SECRET}")):
         ingest_request_logs([_error_event(organization, "down-1")])
 
@@ -91,6 +228,10 @@ def test_dispatch_failure_is_kept_on_the_alert_without_the_exception_text(
     assert f"'{ALERT_EMAIL_QUEUE}' queue" in alert.last_error
     assert SECRET not in alert.last_error
     assert "connect failed" not in alert.last_error
+
+    alert_dispatcher.evaluate_email_alerts()
+    alert.refresh_from_db()
+    assert len(mails) == 1 and "down-1" in mails[0][1] and not alert.last_error
 
 
 def test_provider_failure_is_kept_and_a_sent_email_clears_it(alert):

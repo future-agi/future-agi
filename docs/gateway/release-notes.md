@@ -2553,6 +2553,49 @@ faster. A script that sent `limit` to this endpoint now gets that many
 versions, or a 400 above 100; it was ignored before. **What to do:** such a
 script must follow `next_before_version`, or leave `limit` out.
 
+### Email alerts say when a mail server's certificate cannot be verified
+
+An email alert over SMTP with TLS works as `docs/gateway/alerts.md` describes: when the
+certificate of the mail server cannot be verified, nothing is sent, and the alert and
+**Send test** say why. This holds for a new alert, and for one that exists once its host,
+port, username, password or TLS changes. Until then it goes on as it is, whatever else is
+edited, and a notice above **Email alerts** says what to do.
+
+Proof: `test_email_alert_certificate.py`.
+
+**Who notices:** companies whose mail server has a certificate of an authority of their
+own, or one that has ended. **What to do:** set `SSL_CERT_FILE` for the service that sends
+alerts, then use **Send test**.
+
+### Email alerts send every event, also those of the cooldown
+
+- **Error Occurred**, **Guardrail Triggered** and **Budget Exceeded:** what came while the
+  cooldown of an alert ran was lost. It goes out together now, in one email within a
+  minute after the cooldown, as the page always said. The first event is sent at once, as
+  before.
+- A failed send is tried again after 5 minutes, and then less and less often, up to once
+  an hour. The event was lost with the first failure.
+- **Send test** starts no cooldown any more, and none stops it. The first real event after
+  a test was never sent. A test that works also ends the wait after a failed send.
+- A used-up budget is told once for its period, as with webhooks, and not once for each
+  cooldown. An email names each budget that was used up since the last one, up to ten,
+  and the next email names the rest.
+- A mail server or provider that has the whole email and is slow to answer does not get it
+  again.
+- Events that an alert no longer names, and those that waited when it was switched off, are
+  not sent.
+- When a mail server cannot be reached, refuses the password or refuses the message, the
+  page says which. Emails have a date and an id.
+- The card says that no such email comes while request logging is off. A Viewer finds its
+  buttons switched off; the server refused them.
+
+Proof: `test_events_in_the_cooldown_go_out_together_in_the_next_email`,
+`test_a_test_email_leaves_the_cooldown_alone`, `test_email_alert_waiting.py`,
+`EmailAlertDialog.R7Alerts.test.jsx`.
+
+**Who notices:** everybody with an email alert for these events.
+**What to do:** nothing.
+
 ### The cost of a background response is booked when its answer is read
 
 - The first `GET /v1/responses/{id}` that finds a background response finished

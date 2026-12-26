@@ -13,7 +13,7 @@ from agentcc.serializers.email_alert import (
 )
 from agentcc.services.email_sender import (
     alert_email_worker_available,
-    send_alert_email,
+    send_test_email,
 )
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -130,12 +130,7 @@ class AgentccEmailAlertViewSet(
                 return self._gm.bad_request(serializer.errors)
 
             recipient_override = serializer.validated_data.get("recipient_override")
-            result = send_alert_email(
-                alert=instance,
-                event_type="test.email",
-                context={"message": "This is a test email from Agentcc Gateway."},
-                recipient_override=recipient_override,
-            )
+            result = send_test_email(instance, recipient_override)
 
             if result.get("success"):
                 return self._gm.success_response(

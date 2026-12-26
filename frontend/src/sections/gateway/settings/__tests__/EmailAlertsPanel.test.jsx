@@ -34,6 +34,9 @@ vi.mock("../EmailAlertDialog", () => ({
     ) : null;
   },
 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
+}));
 vi.mock("../hooks/useEmailAlerts", () => ({
   useEmailAlerts: () => ({ data: state.alerts, isLoading: state.isLoading }),
   useUpdateEmailAlert: () => ({ mutate: state.update }),
@@ -160,6 +163,30 @@ describe("Email alerts on General", () => {
     expect(container).toHaveTextContent(
       /Last delivery failed .*: SMTP 535 authentication failed/,
     );
+  });
+
+  it("says above the table, whole, which alerts use an unverified certificate", () => {
+    state.alerts = [
+      { ...ALERT, last_error: null, certificate_unverified: true },
+      { ...ALERT, id: "a2", name: "Budgets", certificate_unverified: true },
+      { ...ALERT, id: "a3", name: "Latency", certificate_unverified: false },
+    ];
+    render(<EmailAlertsCard />);
+    expect(
+      screen.getByTestId("gateway-email-alerts-certificate"),
+    ).toHaveTextContent(
+      /^Errors to on-call, Budgets: The mail server's certificate .* setting changes\.$/,
+    );
+    const Name = column("Name").cellRenderer;
+    render(<Name data={state.alerts[0]} />);
+    expect(screen.getByText("Certificate not verified")).toBeInTheDocument();
+  });
+
+  it("says nothing of certificates when each one is verified", () => {
+    render(<EmailAlertsCard />);
+    expect(
+      screen.queryByTestId("gateway-email-alerts-certificate"),
+    ).not.toBeInTheDocument();
   });
 
   it("warns when no Temporal worker is there to send event emails", () => {
