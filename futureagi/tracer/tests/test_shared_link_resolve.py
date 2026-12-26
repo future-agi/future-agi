@@ -456,6 +456,30 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
     ]
 
 
+@pytest.mark.django_db
+def test_shared_dashboard_resolves_topics_widget_chart_type(
+    api_client,
+    auth_client,
+    workspace,
+    user,
+):
+    from tracer.services.topics.dashboard_widget import add_view
+
+    added = add_view(workspace=workspace, user=user, view="moved")
+    dashboard = Dashboard.objects.get(id=added["dashboard_id"])
+
+    response = _share_dashboard(auth_client, dashboard)
+    assert response.status_code == status.HTTP_201_CREATED
+    resolved = api_client.get(f"/tracer/shared/{response.json()['result']['token']}/")
+
+    assert resolved.status_code == status.HTTP_200_OK
+    data = resolved.json()["data"]
+    _assert_shared_dashboard_keys(data)
+    assert [(w["name"], w["chart_config"]) for w in data["widgets"]] == [
+        ("What moved this week", {"chart_type": "topics"})
+    ]
+
+
 def _shared_metric(metric):
     from tracer.views.shared_link import _serialize_shared_dashboard_metric
 
