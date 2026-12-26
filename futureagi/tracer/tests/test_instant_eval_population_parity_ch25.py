@@ -20,6 +20,7 @@ import pytest
 
 from tracer.models.insights import InsightRun, InsightUnit
 from tracer.services import instant_eval_users as users_service
+from tracer.services.clickhouse import exact_graph_reads
 from tracer.services.clickhouse.list_cursor import ListCursor
 from tracer.services.clickhouse.v2.dispatch import get_v2_class
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
@@ -70,6 +71,13 @@ def _more_than(column_id, value):
             "filter_value": value,
         },
     }
+
+
+def _hash_filter(op, value=None):
+    config = {"filter_type": "text", "filter_op": op, "col_type": "SYSTEM_METRIC"}
+    if value is not None:
+        config["filter_value"] = value
+    return {"column_id": "user_id_hash", "filter_config": config}
 
 
 @pytest.fixture
@@ -343,7 +351,11 @@ def test_users_decided_in_the_lists_statement_equal_its_page_total(
     for filters, truth in [
         ([WINDOW], {"U1", "U2", "U3", "U4"}),
         ([WINDOW, _more_than("num_traces", 2)], {"U1", "U4"}),
+        # Every seeded user stores the empty hash, which means no hash.
+        ([WINDOW, _hash_filter("is_null")], {"U1", "U2", "U3", "U4"}),
+        ([WINDOW, _hash_filter("is_not_null")], set()),
     ]:
+        assert users_service._UsersView(project_id, filters, None).in_sql
         population = users_service.count_users(project_id, filters)
         listed = _users_manager(observe_project, filters).list_payload(
             page_size=50, current_page=0
@@ -358,6 +370,55 @@ def test_users_decided_in_the_lists_statement_equal_its_page_total(
             == {str(r["end_user_id"]) for r in listed["table"]}
             == {seeded[name] for name in truth}
         )
+
+
+def test_users_hash_filters_select_the_same_users_on_the_list_and_graph(
+    ch_client, seeded, observe_project
+):
+    project_id = str(observe_project.id)
+    # U1 gets a hash; every other user keeps the empty default.
+    ch_client.execute(
+        "INSERT INTO end_users (project_id, end_user_id, organization_id, "
+        "user_id, user_id_type, user_id_hash, first_seen, version) VALUES",
+        [
+            (
+                observe_project.id,
+                uuid.UUID(seeded["U1"]),
+                observe_project.organization_id,
+                "user-U1",
+                "string",
+                "hash-1",
+                WINDOW_START - timedelta(days=10),
+                datetime.now(UTC) + timedelta(days=1),
+            )
+        ],
+    )
+
+    def listed(filters):
+        payload = _users_manager(observe_project, filters).list_payload(
+            page_size=50, current_page=0
+        )
+        return {str(row["end_user_id"]) for row in payload["table"]}
+
+    def graph(filters):
+        sql, params, _ = exact_graph_reads._user_id_membership_sql(
+            project_id=project_id,
+            filters=filters,
+            start_date=WINDOW_START,
+            end_date=WINDOW_END,
+            all_snapshot_users=True,
+        )
+        return {str(row[0]) for row in ch_client.execute(sql, params)}
+
+    everyone = {seeded[name] for name in ("U1", "U2", "U3", "U4")}
+    assert listed([WINDOW]) == graph([WINDOW]) == everyone
+    for op, value, truth in [
+        ("is_null", None, everyone - {seeded["U1"]}),
+        ("is_not_null", None, {seeded["U1"]}),
+        ("not_equals", "hash-1", set()),
+    ]:
+        filters = [WINDOW, _hash_filter(op, value)]
+        assert listed(filters) == graph(filters) == truth, op
 
 
 def test_users_decided_per_user_equal_every_user_the_list_publishes(

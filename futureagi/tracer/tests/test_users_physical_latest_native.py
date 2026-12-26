@@ -68,7 +68,7 @@ def users_engine(engine):  # noqa: F811 -- fixture injection
     execute("""CREATE TABLE end_users (
         project_id UUID, organization_id UUID, end_user_id UUID,
         user_id String, user_id_type String DEFAULT 'custom',
-        user_id_hash UInt64 DEFAULT 0, first_seen DateTime64(6, 'UTC'),
+        user_id_hash String DEFAULT '', first_seen DateTime64(6, 'UTC'),
         version DateTime64(6, 'UTC'), is_deleted UInt8 DEFAULT 0
     ) ENGINE=ReplacingMergeTree(version) ORDER BY (project_id, end_user_id)""")
     execute("""CREATE TABLE end_user_id_remap (

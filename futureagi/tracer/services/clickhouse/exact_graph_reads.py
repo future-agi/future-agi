@@ -5133,7 +5133,7 @@ def _user_aggregate_source_sql(
             usm.last_active AS last_active,
             ud.project_id AS project_id,
             ud.user_id_type AS user_id_type,
-            ud.user_id_hash AS user_id_hash,
+            nullIf(ud.user_id_hash, '') AS user_id_hash,
             usm.end_user_id AS end_user_id,
             {eval_columns}
             {final_trace_ids_select}

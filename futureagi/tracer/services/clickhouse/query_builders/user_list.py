@@ -1907,7 +1907,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 xu.last_active AS last_active,
                 eu.project_id AS project_id,
                 eu.user_id_type AS user_id_type,
-                eu.user_id_hash AS user_id_hash,
+                nullIf(eu.user_id_hash, '') AS user_id_hash,
                 eu.end_user_id AS end_user_id
             FROM searched_end_users AS eu
             INNER JOIN exact_usage AS xu ON xu.end_user_id = eu.end_user_id
@@ -3095,7 +3095,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 xu.last_active AS last_active,
                 eu.project_id AS project_id,
                 eu.user_id_type AS user_id_type,
-                eu.user_id_hash AS user_id_hash,
+                nullIf(eu.user_id_hash, '') AS user_id_hash,
                 eu.end_user_id AS end_user_id
             FROM filtered_end_users AS eu
             INNER JOIN exact_usage AS xu ON xu.end_user_id = eu.end_user_id

@@ -164,7 +164,7 @@ def test_user_rollup_cursor_keeps_string_tie_order_across_pages(
             organization_id UUID,
             user_id String,
             user_id_type String DEFAULT 'string',
-            user_id_hash UInt64 DEFAULT cityHash64(user_id),
+            user_id_hash String DEFAULT toString(cityHash64(user_id)),
             first_seen DateTime64(6, 'UTC'),
             version UInt64,
             is_deleted UInt8

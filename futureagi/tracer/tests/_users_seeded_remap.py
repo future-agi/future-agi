@@ -65,3 +65,23 @@ def base_ref_sql(sql):
     assert "eu_remap_seed" not in reverted
     assert "optimize_move_to_prewhere_if_final" not in reverted
     return reverted
+
+
+# The base_rows projection now treats an empty hash as no hash; this is the
+# only change to the statement since the pins.
+ORACLE_USER_ID_HASH_REGION = "eu.user_id_hash AS user_id_hash"
+NULLABLE_USER_ID_HASH_REGION = "nullIf(eu.user_id_hash, '') AS user_id_hash"
+
+
+def with_nullable_hash(sql: str) -> str:
+    """A pinned oracle statement with the head's base_rows hash projection."""
+
+    assert sql.count(ORACLE_USER_ID_HASH_REGION) == 1
+    return sql.replace(ORACLE_USER_ID_HASH_REGION, NULLABLE_USER_ID_HASH_REGION)
+
+
+def without_nullable_hash(sql: str) -> str:
+    """A head statement with the pinned oracle's base_rows hash projection."""
+
+    assert sql.count(NULLABLE_USER_ID_HASH_REGION) == 1
+    return sql.replace(NULLABLE_USER_ID_HASH_REGION, ORACLE_USER_ID_HASH_REGION)
