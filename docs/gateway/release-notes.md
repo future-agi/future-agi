@@ -747,6 +747,62 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
 
+### Long lists count for the memory they use
+
+- A request with a long list of short entries takes more memory than its text. The
+  gateway now counts these entries in `server.max_in_flight_body_bytes`: messages,
+  content parts, tools, stop words, inputs, prompts and the calls of a batch. Such
+  a request waits for room like a larger one. Normal messages need no more than
+  their text.
+- With more entries than the gateway has room for, the answer is
+  `413 too_many_entries`. It names the list, its number of entries and how many are
+  possible.
+- Batches and Google's `generateContent` with more than 16 KiB now also wait for
+  their turn to be decoded (`server.max_waiting_bodies`).
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+  `server.max_waiting_bodies: 0` does not.
+
+Proof: `TestEntriesCountForWhatTheyKeep`,
+`TestEntriesWaitForRoom`,
+`TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
+`TestTooManyEntries`,
+`TestNormalTextsNeedNoRoomForEntries`,
+`TestEntriesNeedRoomOnEveryRoute`,
+`TestBodyLineWhoWaits`.
+
+**Who notices:** callers that send very many short entries in one list.
+**What to do:** after a `413 too_many_entries`, send the entries in more than one
+request, or give the gateway more memory.
+
+### Open batches count for the memory they keep
+
+- A batch now counts in `server.max_in_flight_body_bytes` from its submit until its
+  last item has ended. It counts for the requests that it keeps, and for the items that
+  run at once.
+- Open batches hold at most half of this room together. Those of one organization hold
+  at most half of what one organization may hold. A batch larger than that runs when its
+  organization has no other one open.
+- One batch holds at most half of this room, or as much as its text needs if that is
+  more. One that needs more for its list entries gets `413 too_many_entries`.
+- A batch that finds no room gets `503 server_overloaded` with `Retry-After: 30`.
+- The items of a batch need no room of their own.
+- A batch larger than 10 MiB now gets `413 request_too_large`, no longer `400`.
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+
+Proof: `TestAnOpenBatchHoldsRoom`,
+`TestBatchesHoldAPartOfTheRoom`,
+`TestCallsHaveRoomBesideBatches`,
+`TestNoBatchHoldsMoreThanThePartOfAll`,
+`TestABatchWithoutRoomIsRefusedUnread`,
+`TestABatchHoldsItsRoomUntilItEnds`,
+`TestABatchThatGoesOnKeepsItsRoom`,
+`TestABatchIsReadUpToItsOwnLimit`.
+
+**Who notices:** callers that submit many or large batches at the same time. A batch
+larger than 10 MiB is now always refused, also when the part over the limit is white space.
+**What to do:** after the `503`, wait for the time in `Retry-After` and send the batch
+again. After the `413`, send it as several smaller batches.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the
@@ -1314,8 +1370,8 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   address. So on `/v1/responses` and on chat, `mcp` in the list of denied tools keeps
   servers out. A server's own name keeps out only one that is called so.
 - On `/v1/responses`, a denied name that the request gives for a tool of a server does not
-  reach the provider, which calls such tools on its own. `reject` refuses the request with
-  403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
+  reach the provider, which calls such tools on its own. `reject` refuses the request
+  with 403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
   left. It takes the name out of `require_approval` too: a `never` filter goes with its
   last name, and when no filter is left, every call needs approval. The choice of such a
   tool, and a yes to a call of it, are refused.
