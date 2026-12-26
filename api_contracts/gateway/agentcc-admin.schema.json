@@ -2392,7 +2392,7 @@
     },
     "MCPServerOrgConfig": {
       "type": "object",
-      "description": "One upstream MCP server, keyed by a server id matching ^[a-z0-9][a-z0-9_-]{0,47}$. Defaults: era auto, trusted_annotations false, timeout_ms 30000, tools_cache_ttl_seconds 300, propagate_depth false, enabled true. There is no private_network key: private egress is the operator list mcp.egress.private_allow.",
+      "description": "One upstream MCP server, keyed by a server id matching ^[a-z0-9][a-z0-9_-]{0,47}$. Defaults: era auto, trusted_annotations false, timeout_ms 290000, tools_cache_ttl_seconds 300, propagate_depth false, enabled true. There is no private_network key: private egress is the operator list mcp.egress.private_allow.",
       "additionalProperties": false,
       "properties": {
         "url": {

@@ -7,6 +7,25 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A tool of a connected server may take minutes
+
+- A tool call through the gateway ended after 30 seconds, while its work went on at the
+  tool's server. It may take 290 seconds now. That is a little less than the five minutes
+  of `server.write_timeout` and of many proxies, so the caller gets the gateway's answer.
+- The answer to a call that runs out of time says how long the gateway waited, and that the
+  work may still be going on. It was "context deadline exceeded".
+- `timeout_ms` of a server and the operator's `mcp.tool_call_timeout` count as before when
+  they are set. An Owner or Admin sets it on the pages now, in seconds, when they add or
+  edit a server.
+- Try a tool on the pages still waits 45 seconds.
+
+Proof: `TestUpstreamErrorCodeKept`, `TestATimeLimitInWords`, `TestMCPAccessorDefaults`,
+`AddMCPServerDialog.timeLimit.test.jsx`.
+
+**Who notices:** people whose agents use tools that make reports, builds or long searches.
+An agent waits longer for a server that hangs. **What to do:** nothing. For another limit
+edit the server, or set `mcp.tool_call_timeout` for those of the configuration file.
+
 ### A call on credits that ended before it was settled is charged later
 
 - A call on credits that ended before it was settled is charged later, once. When the

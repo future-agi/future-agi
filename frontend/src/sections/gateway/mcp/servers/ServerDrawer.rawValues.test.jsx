@@ -148,3 +148,11 @@ describe("ServerDrawer values in words (A6)", () => {
     expect(value("Authentication")).toBe("Stored credential, revoked");
   });
 });
+
+it.each([
+  [{}, "290 seconds"],
+  [{ timeout_ms: 90000 }, "90 seconds"],
+])("says how long one call may take with %j", (config, words) => {
+  mount(rowWith(config));
+  expect(value("Time limit for one call")).toBe(words);
+});

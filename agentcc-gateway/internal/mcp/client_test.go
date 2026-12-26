@@ -1459,8 +1459,9 @@ func TestUpstreamErrorCodeKept(t *testing.T) {
 
 	slow := newFakeUpstream(t, "/mcp", func(f *fakeUpstream) { f.onCall = slowCall(time.Second) })
 	s2, session2 := gatewayWith(t, "slow", slow, ClientConfig{}, 100*time.Millisecond)
-	if _, obj := denialOf(t, callGateway(t, s2, session2, "slow_echo", "", nil)); obj.Metadata.(map[string]any)["attribution"] != "timeout" {
-		t.Errorf("a call past tool_call_timeout: %+v, want attribution timeout", obj)
+	const late = "tool call failed: the server gave no answer within 0.1 seconds. The work may still be going on there"
+	if _, obj := denialOf(t, callGateway(t, s2, session2, "slow_echo", "", nil)); obj.Metadata.(map[string]any)["attribution"] != "timeout" || obj.Message != late {
+		t.Errorf("a call past tool_call_timeout: %+v, want attribution timeout and %q", obj, late)
 	}
 
 	gone := newFakeUpstream(t, "/mcp", nil)
@@ -1470,6 +1471,17 @@ func TestUpstreamErrorCodeKept(t *testing.T) {
 	gone.shutdown()
 	if _, obj := denialOf(t, callGateway(t, s3, session3, "gone_echo", "", nil)); obj.Metadata.(map[string]any)["attribution"] != "network" {
 		t.Errorf("a call to a closed upstream: %+v, want attribution network", obj)
+	}
+}
+
+func TestATimeLimitInWords(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		time.Second: "1 second", 90 * time.Second: "90 seconds", 290 * time.Second: "290 seconds",
+		time.Minute: "60 seconds", 5 * time.Minute: "5 minutes", 1500 * time.Millisecond: "1.5 seconds",
+	} {
+		if got := inWords(d); got != want {
+			t.Errorf("%s reads %q, want %q", d, got, want)
+		}
 	}
 }
 
