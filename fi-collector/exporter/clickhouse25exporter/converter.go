@@ -195,6 +195,7 @@ func hasOpenRouterAttrPrefix(key string) bool {
 var spanKindAttrKeys = []string{
 	"fi.span.kind",            // FI
 	"gen_ai.span.kind",        // OTEL GenAI
+	"traceloop.span.kind",     // OpenLLMetry decorators
 	"llm.request.type",        // OpenLLMetry
 	"openinference.span.kind", // OpenInference
 }
@@ -215,6 +216,10 @@ var spanKindSynonyms = map[string]string{
 	"execute_tool":     "tool",
 	"invoke":           "chain",
 	"invoke_agent":     "agent",
+	"completion":       "llm",      // OpenLLMetry llm.request.type
+	"rerank":           "reranker", // OpenLLMetry llm.request.type
+	"workflow":         "chain",    // OpenLLMetry traceloop.span.kind
+	"task":             "chain",    // OpenLLMetry traceloop.span.kind
 }
 
 // resolveObservationType mirrors Python get_observation_type ∘ normalize_span_kind:

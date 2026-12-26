@@ -17,6 +17,7 @@ CONTRACT = json.loads(files(__package__).joinpath("profiles.json").read_text())
 KIND_KEYS = (
     "fi.span.kind",
     "gen_ai.span.kind",
+    "traceloop.span.kind",
     "llm.request.type",
     "openinference.span.kind",
 )

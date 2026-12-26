@@ -629,5 +629,24 @@
       "session.id": "fallback",
       "fi.normalization.profile": "gemini-cli-tracer-v1"
     }
+  },
+  {
+    "name": "traceloop-span-kind-is-explicit-kind",
+    "scope": {
+      "name": "github.copilot",
+      "version": "1.0.98"
+    },
+    "attributes": {
+      "gen_ai.operation.name": "invoke_agent",
+      "traceloop.span.kind": "workflow"
+    },
+    "expected": {
+      "gen_ai.operation.name": "invoke_agent",
+      "traceloop.span.kind": "workflow",
+      "fi.normalization.profile": "github-copilot-cli-1.0.98",
+      "fi.usage.contribution": "none",
+      "fi.usage.scope": "turn",
+      "fi.cost.kind": "unknown"
+    }
   }
 ]
