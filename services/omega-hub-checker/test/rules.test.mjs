@@ -113,7 +113,7 @@ test("an entry's scripts are from a short list", () => {
   assert.ok(many[0].message.length < 400);
 });
 
-test("one package.json means one thing to every package manager", () => {
+test("a package.json has each key once", () => {
   const found = (text) => rulesOf(dependencyFindings(new Map([["package.json", Buffer.from(text)]])));
   for (const text of [
     '{"scripts":{"test":"a"},"scripts":{}}', '{"scripts":{"test":"a","test":"b"}}', '{"type":"module","\\u0074ype":"module"}',

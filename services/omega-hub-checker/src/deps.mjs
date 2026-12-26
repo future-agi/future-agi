@@ -13,7 +13,7 @@ const STEERS = ["overrides", "resolutions", "workspaces", "bundleDependencies", 
 /** The published package of an Omega package: "@omega/core": "npm:@future-agi/omega-core@^1". */
 const published = (name) => `npm:@future-agi/omega-${name.slice("@omega/".length)}@`;
 
-/** A key that stands twice at one level of this JSON text, or null. Package managers do not agree which one counts. */
+/** A key that stands twice at one level of this JSON text, or null. A package.json has each key once, so that everybody reads the same one. */
 function repeatedKey(text) {
   const open = [];
   for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\],]/g)) {
@@ -32,8 +32,8 @@ function repeatedKey(text) {
   return null;
 }
 
-/** D1: what makes one package.json mean two things. */
-function doubleMeaning(rel, text, pkg) {
+/** D1: each key once, and no `__proto__`. */
+function keyFindings(rel, text, pkg) {
   const out = [];
   const twice = repeatedKey(text);
   if (twice !== null) out.push(block("dependencies", "D1", rel, `${JSON.stringify(twice.slice(0, 40))} stands twice at one level`, { fix: "keep one of them" }));
@@ -63,7 +63,7 @@ export function dependencyFindings(files) {
       let pkg;
       try {
         pkg = JSON.parse(data.toString("utf8"));
-        out.push(...doubleMeaning(rel, data.toString("utf8"), pkg));
+        out.push(...keyFindings(rel, data.toString("utf8"), pkg));
       } catch {
         out.push(block("dependencies", "D1", rel, "package.json does not parse", { fix: "fix the JSON" }));
         continue;

@@ -116,6 +116,23 @@ def other_scripts(files: dict[str, bytes]) -> list[str]:
     return sorted(found)
 
 
+def other_places(files: dict[str, bytes]) -> list[str]:
+    """The Omega packages that the package.json files of an entry do not ask for by their published
+    names. The checker refuses them in an upload; the lines on a page always say both names."""
+    found = set()
+    for path, data in files.items():
+        package = json.loads(data) if _name(path) == "package.json" else None
+        for field in ASKED:
+            names = package.get(field) if isinstance(package, dict) else None
+            for name, asked in names.items() if isinstance(names, dict) else ():
+                short = name.removeprefix(SCOPE)
+                if short != name and not str(asked).startswith(
+                    f"npm:@future-agi/omega-{short}@"
+                ):
+                    found.add(f"{path}: {name} {str(asked)[:80]}")
+    return sorted(found)
+
+
 def _imported(code: bytes) -> set[str]:
     """The Omega packages that this code imports."""
     names, before, at = set(), b"", 0

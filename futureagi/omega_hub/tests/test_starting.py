@@ -169,6 +169,24 @@ def test_the_checker_and_the_registry_have_the_same_lists():
     assert names("STEERS") == set(starting.STEERS)
 
 
+def test_the_command_lists_versions_that_ask_for_a_package_by_its_short_name(world):
+    """Such a version keeps its lines on the page: they always say both names."""
+    asked = {
+        "dependencies": {"@omega/core": "^1"},
+        "devDependencies": {"@omega/memory": "npm:@future-agi/omega-memory@^1"},
+    }
+    assert _with(world, {"package.json": json.dumps(asked)})["packages"] == [
+        CORE,
+        "@omega/memory@npm:@future-agi/omega-memory@^1",
+    ]
+    out = StringIO()
+    call_command("omega_hub_other_scripts", stdout=out)
+    assert out.getvalue().splitlines() == [
+        "future-agi/first-agent@1.0.0  listed  package.json: @omega/core ^1",
+        "1 version(s) looked at, 1 to look into",
+    ]
+
+
 def test_the_command_lists_versions_with_other_scripts(world):
     """What is on the Hub already stays there; a maintainer looks at it."""
     odd = json.dumps({"scripts": {"test": "x", "deploy": "x"}})
