@@ -27,6 +27,14 @@ class ObserveDatasetSerializer(serializers.ModelSerializer):
         return Dataset.no_workspace_objects.create(**validated_data)
 
 
+def _require_project_for_select_all(attrs: dict) -> None:
+    # The select-all resolver is per project; without one it finds no rows.
+    if attrs.get("select_all") and not attrs.get("project"):
+        raise serializers.ValidationError(
+            {"project": "Send the project with select all."}
+        )
+
+
 class AddToNewDatasetObserveSerializer(serializers.Serializer):
     span_ids = serializers.ListField(child=serializers.CharField(), required=False)
     trace_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
@@ -47,8 +55,8 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
     # as exclusions. Omitted means the legacy whole-project select-all.
     filters = serializers.ListField(child=serializers.DictField(), required=False)
     # A trace/span/session belongs to a project, so the view derives `project`
-    # when the client doesn't send one. Still required for `select_all` (it's
-    # the scope bound).
+    # when the client doesn't send one. Required for `select_all` (it's the
+    # scope bound), enforced in validate().
     project = serializers.UUIDField(required=False)
 
     def validate_mapping_config(self, value):
@@ -66,6 +74,7 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"session_ids": "Send session ids without trace ids."}
             )
+        _require_project_for_select_all(attrs)
         return attrs
 
 
@@ -90,3 +99,7 @@ class AddToExistingDatasetObserveSerializer(serializers.Serializer):
         child=serializers.DictField(), required=False
     )
     dataset_id = serializers.UUIDField(required=True)
+
+    def validate(self, attrs):
+        _require_project_for_select_all(attrs)
+        return attrs

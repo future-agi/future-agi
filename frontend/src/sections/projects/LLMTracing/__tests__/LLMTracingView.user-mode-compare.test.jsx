@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
 import LLMTracingView from "../LLMTracingView";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
@@ -28,6 +29,8 @@ const harness = vi.hoisted(() => ({
   llmTracingState: {},
   params: { userId: "user-1" },
   selectedTraceRowIds: [],
+  traceSelectAll: false,
+  addDatasetProps: [],
   urlParams: new Map(),
   urlListeners: new Set(),
   toolbarProps: [],
@@ -126,6 +129,7 @@ vi.mock("../states", async () => {
   };
   const subscribe = () => () => {};
   let cachedRowIds = null;
+  let cachedSelectAll = false;
   let cachedSnapshot = {
     toggledNodes: [],
     selectAll: false,
@@ -134,11 +138,15 @@ vi.mock("../states", async () => {
     totalRowCountIsLowerBound: false,
   };
   const getTraceSnapshot = () => {
-    if (cachedRowIds !== harness.selectedTraceRowIds) {
+    if (
+      cachedRowIds !== harness.selectedTraceRowIds ||
+      cachedSelectAll !== harness.traceSelectAll
+    ) {
       cachedRowIds = harness.selectedTraceRowIds;
+      cachedSelectAll = harness.traceSelectAll;
       cachedSnapshot = {
         toggledNodes: harness.selectedTraceRowIds,
-        selectAll: false,
+        selectAll: harness.traceSelectAll,
         totalRowCount: harness.selectedTraceRowIds.length,
         totalRowCountLowerBound: harness.selectedTraceRowIds.length,
         totalRowCountIsLowerBound: false,
@@ -303,7 +311,14 @@ vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
   default: () => null,
 }));
 vi.mock("src/components/traceDetailDrawer/addToDataset/add-dataset", () => ({
-  default: () => null,
+  default: (props) => {
+    harness.addDatasetProps.push(props);
+    return null;
+  },
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/components/traceDetailDrawer/AnnotateDrawer", () => ({
   default: () => null,
@@ -369,6 +384,8 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
     harness.params = { userId: "user-1" };
     harness.urlParams.clear();
     harness.toolbarProps = [];
+    harness.traceSelectAll = false;
+    harness.addDatasetProps = [];
     harness.selectedTraceRowIds = [
       getTraceGridRowId(
         { project_id: "proj-alpha", trace_id: "trace-shared" },
@@ -419,6 +436,63 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
 
   afterEach(() => {
     harness.selectedTraceRowIds = [];
+    harness.traceSelectAll = false;
+  });
+
+  const renderUserMode = () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme={createTheme()}>
+          <React.Suspense fallback={null}>
+            <LLMTracingView mode="user" userIdForUserMode="user-1" />
+          </React.Suspense>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+  };
+
+  it("refuses Move to dataset for a header select-all on the user page", async () => {
+    harness.traceSelectAll = true;
+    harness.selectedTraceRowIds = [];
+    renderUserMode();
+
+    await waitFor(() => {
+      expect(harness.toolbarProps.length).toBeGreaterThan(0);
+      expect(harness.addDatasetProps.length).toBeGreaterThan(0);
+    });
+    act(() => {
+      harness.toolbarProps.at(-1).onBulkAction("dataset");
+    });
+
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Select-all across projects can't be added to a dataset. Pick specific items.",
+      { variant: "info" },
+    );
+    expect(harness.addDatasetProps.at(-1).actionToDataset).toBe(false);
+  });
+
+  it("opens Move to dataset for picked rows on the user page", async () => {
+    renderUserMode();
+
+    await waitFor(() => {
+      expect(harness.toolbarProps.length).toBeGreaterThan(0);
+      expect(harness.addDatasetProps.length).toBeGreaterThan(0);
+    });
+    act(() => {
+      harness.toolbarProps.at(-1).onBulkAction("dataset");
+    });
+
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Select-all across projects can't be added to a dataset. Pick specific items.",
+      expect.anything(),
+    );
+    await waitFor(() =>
+      expect(harness.addDatasetProps.at(-1).actionToDataset).toBe(true),
+    );
+    expect(harness.addDatasetProps.at(-1).selectAll).toBe(false);
   });
 
   it("preserves distinct (project_id, trace_id) pairs when comparing same trace_id across projects with observeId === null", async () => {

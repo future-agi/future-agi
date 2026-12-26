@@ -5390,6 +5390,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   );
                   return;
                 }
+                // Dataset select-all resolves rows within one project; the
+                // user page spans projects and has none to send.
+                if (isSelectAll && isUserMode && actionId === "dataset") {
+                  enqueueSnackbar(
+                    "Select-all across projects can't be added to a dataset. Pick specific items.",
+                    { variant: "info" },
+                  );
+                  return;
+                }
                 const activeFilterMode =
                   selectedTab === "trace"
                     ? effectiveFilterSelectionMode

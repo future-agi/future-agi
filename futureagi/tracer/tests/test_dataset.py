@@ -1059,11 +1059,21 @@ class TestAddToExistingDatasetAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     @pytest.mark.parametrize(
-        "selection_payload",
+        "selection_payload,expected_error",
         [
-            {"trace_ids": ["00000000-0000-4000-8000-000000000001"]},
-            {"span_ids": ["00000000-0000-4000-8000-000000000002"]},
-            {"select_all": True, "project": None},
+            (
+                {"trace_ids": ["00000000-0000-4000-8000-000000000001"]},
+                "No rows match the selection.",
+            ),
+            (
+                {"span_ids": ["00000000-0000-4000-8000-000000000002"]},
+                "No rows match the selection.",
+            ),
+            # The user page sends select-all with no project.
+            (
+                {"select_all": True, "project": None, "filters": [], "trace_ids": []},
+                "Send the project with select all.",
+            ),
         ],
     )
     def test_empty_resolved_selection_adds_no_columns(
@@ -1073,6 +1083,7 @@ class TestAddToExistingDatasetAPI:
         dataset_columns,
         observe_project,
         selection_payload,
+        expected_error,
     ):
         before_count = Column.no_workspace_objects.filter(
             dataset=dataset, deleted=False
@@ -1098,7 +1109,7 @@ class TestAddToExistingDatasetAPI:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "No rows match the selection." in str(response.json())
+        assert expected_error in str(response.json())
         assert (
             Column.no_workspace_objects.filter(dataset=dataset, deleted=False).count()
             == before_count
@@ -1144,6 +1155,34 @@ class TestAddToExistingDatasetAPI:
             organization=organization,
             name="Empty Selection Orphan Check",
             deleted=False,
+        ).exists()
+
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_add_to_new_dataset_select_all_without_project_is_refused(
+        self, mock_check_allowed, auth_client, organization
+    ):
+        # The user page sends select-all with no project.
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        response = auth_client.post(
+            "/tracer/dataset/add_to_new_dataset/",
+            {
+                "new_dataset_name": "Select All Without Project",
+                "select_all": True,
+                "filters": [],
+                "trace_ids": [],
+                "source_kind": "trace",
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input", "data_type": "text"}
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Send the project with select all." in str(response.json())
+        assert not Dataset.no_workspace_objects.filter(
+            organization=organization,
+            name="Select All Without Project",
         ).exists()
 
     def test_column_not_found(self, auth_client, dataset, observe_spans):
