@@ -1141,6 +1141,20 @@ const twoColumns = {
       overscrollBehavior: "contain",
       overflowAnchor: "none",
     },
+    // What was scrolled under the bar fades out there, as the claim does above
+    // its foot, for a line cut in half looks like a mistake.
+    "& .talk[data-under]::before": {
+      content: '""',
+      display: "block",
+      position: "sticky",
+      zIndex: 3,
+      top: 0,
+      height: 28,
+      mb: "-28px",
+      background: (theme) =>
+        `linear-gradient(${theme.palette.background.paper} 6px, transparent)`,
+      pointerEvents: "none",
+    },
     "& .col": { maxWidth: 592, p: "20px 56px 32px" },
     // The arrow of a fold hangs in the margin, so its words start where all
     // others do.

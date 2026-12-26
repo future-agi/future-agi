@@ -217,6 +217,7 @@ export default function useReaderPlace({
     const sc = scroller();
     if (!sc) return;
     kept.top = sc.scrollTop;
+    if (wide) sc.toggleAttribute("data-under", sc.scrollTop > 4);
     const claim = find(".claim");
     if (!wide && !isLow() && claim) {
       const gone = bottomOf(claim) <= topOf(root.current) + BAR + STUCK + 1;
