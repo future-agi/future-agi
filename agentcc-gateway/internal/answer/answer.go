@@ -131,14 +131,16 @@ func (s *scan) Write(p []byte) (int, error) {
 				continue // the rest of a number, true, false or null
 			}
 			s.newEntry = c == '['
-			s.inString = c == '"'
-			if len(s.open) == 1 {
-				if s.inString {
+			switch {
+			case c == '"':
+				s.inString = true
+				if len(s.open) == 1 {
 					s.key, s.inKey = s.key[:0], true
 				}
-				s.tokenIDs = c == '[' && string(s.key) == promptTokenIDs
-			}
-			if opens {
+			case opens:
+				if len(s.open) == 1 {
+					s.tokenIDs = c == '[' && string(s.key) == promptTokenIDs
+				}
 				s.open = append(s.open, c)
 			}
 		}
@@ -153,9 +155,7 @@ func (s *scan) Write(p []byte) (int, error) {
 func (s *scan) entry(number bool) int64 {
 	depth := len(s.open)
 	switch {
-	case number && depth == 2 && s.tokenIDs:
-		return deepNumberMemory
-	case number && depth < len(numberMemory):
+	case number && depth < len(numberMemory) && !(depth == 2 && s.tokenIDs):
 		return numberMemory[depth]
 	case number:
 		return deepNumberMemory
