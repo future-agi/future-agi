@@ -40,6 +40,7 @@ from model_hub.models.choices import AnnotationTypeChoices, ScoreSource
 from model_hub.models.score import Score
 from tracer.services import score_analytics as base
 from tracer.services.score_stats import (
+    is_ahead,
     mean_change,
     moments,
     repeats,
@@ -280,20 +281,87 @@ def trend_details(
 # ── the number read first, and the period before ────────────────────────────
 
 
-def headline(label: Any, distribution: dict[str, Any]) -> dict[str, Any]:
+def headline(
+    label: Any,
+    distribution: dict[str, Any],
+    answers: Counter[Any],
+    follow: str | None = None,
+) -> dict[str, Any]:
     """The number people read first: the share of thumbs up, the average, or
-    the share of the answer given most often."""
+    the share of the category ``follow``; without one, of that given most
+    often, with the ``second`` where chance alone could have put it first.
+
+    ``answers`` counts how often each answer was given."""
     n, kind = distribution["n"], distribution["kind"]
     if not n or kind == "text":
-        return {"value": None, "category": None}
+        return {"value": None, "category": None, "second": None}
     if kind == "numeric":
-        return {"value": distribution["mean"], "category": None}
-    categories = distribution["categories"]
+        return {"value": distribution["mean"], "category": None, "second": None}
+    counts = {entry["value"]: entry["count"] for entry in distribution["categories"]}
+    second = None
     if label.type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
-        top = next(entry for entry in categories if entry["value"] == "up")
+        top = "up"
+    elif follow is not None:
+        top = follow
     else:
-        top = max(categories, key=lambda entry: entry["count"])
-    return {"value": top["count"] / n, "category": top["value"]}
+        top, *others = sorted(counts, key=lambda value: -counts[value])
+        if others and not is_ahead(
+            sum(n for chosen, n in answers.items() if top in chosen),
+            sum(n for chosen, n in answers.items() if others[0] in chosen),
+            sum(n for chosen, n in answers.items() if {top, others[0]} <= {*chosen}),
+        ):
+            second = {"value": counts[others[0]] / n, "category": others[0]}
+    return {"value": counts.get(top, 0) / n, "category": top, "second": second}
+
+
+def categories_given(labels: Iterable[Any], queryset: Any) -> dict[str, Counter[str]]:
+    """How often each category of ``labels`` was given in ``queryset``, by the
+    label's id. One grouped read, and none without a categorical label."""
+    categorical = {
+        str(label.id): label
+        for label in labels
+        if label.type == AnnotationTypeChoices.CATEGORICAL.value
+    }
+    counts: dict[str, Counter[str]] = {key: Counter() for key in categorical}
+    if not categorical:
+        return counts
+    for label_id, value, n in (
+        queryset.filter(label__in=list(categorical))
+        .order_by()
+        .values_list("label_id", "value")
+        .annotate(n=Count("pk"))
+    ):
+        for chosen in base.categorical_values(value, categorical[str(label_id)].type):
+            counts[str(label_id)][chosen] += n
+    return counts
+
+
+def given_most(label: Any, given: Counter[str] | None) -> str | None:
+    """The category everyone gives most, for the numbers of one giver: only
+    about the same one can they be set against all."""
+    if not given:
+        return None
+    return max(base.label_categories(label, given), key=lambda value: given[value])
+
+
+def shares_of(
+    label: Any, distribution: dict[str, Any], answers: Counter[Any]
+) -> list[float]:
+    """The share of ``answers`` in each bar of ``distribution``, to set the
+    bars of another period against; none for ranges of numbers, whose edges
+    follow the answers they were made of."""
+    n = answers.total()
+    if not n or label.type == AnnotationTypeChoices.NUMERIC.value:
+        return []
+    if label.type == AnnotationTypeChoices.STAR.value:
+        stars: Counter[int] = Counter()
+        for value, count in answers.items():
+            stars[base.star_of(value)] += count
+        return [stars[bucket["lower"]] / n for bucket in distribution["buckets"]]
+    return [
+        sum(count for chosen, count in answers.items() if entry["value"] in chosen) / n
+        for entry in distribution["categories"]
+    ]
 
 
 def label_scale(label: Any) -> dict[str, float | None]:
@@ -1035,8 +1103,10 @@ def score_report(
     filters: dict[str, Any] | None = None,
     bins: int = base.DEFAULT_BINS,
     tz: tzinfo,
+    category: str | None = None,
 ) -> dict[str, Any]:
-    """``score_analytics`` with the details above for the score in ``label``.
+    """``score_analytics`` with the details above for the score in ``label``,
+    about ``category`` where it has several.
 
     A score given more often in the range than one read covers is not refused:
     its latest answers are counted, and ``counted_from`` (also the start of
@@ -1088,7 +1158,29 @@ def score_report(
     distribution["category_items"] = (
         category_items(distribution["categories"], answers) if categorical else []
     )
-    top = headline(label, distribution)
+    narrowed = filters.get("score_source") or filters.get("annotator_id")
+    everyone = base.project_scores(
+        project,
+        organization,
+        start=start,
+        end=end,
+        filters={
+            key: value
+            for key, value in filters.items()
+            if key not in ("score_source", "annotator_id")
+        },
+    ).filter(label=label)
+    counts = Counter(answer.value for answer in answers)
+    follow = None
+    if label.type == AnnotationTypeChoices.CATEGORICAL.value:
+        known = {entry["value"] for entry in distribution["categories"]}
+        known.update(answer_form(label)["choices"])
+        if category in known:
+            follow = category
+        elif narrowed:
+            [given] = categories_given([label], everyone).values()
+            follow = category if category in given else given_most(label, given)
+    top = headline(label, distribution, counts, follow)
     trend_details(
         report["trend"],
         answers,
@@ -1107,11 +1199,9 @@ def score_report(
     except base.ScoreAnalyticsReadBoundExceeded:
         # The range itself is within the bound: it stands without a comparison.
         before_rows = None
+    before_answers = answers_of(label, before_rows or ())
     before, change = compare_periods(
-        label,
-        top["category"],
-        trace_counts(answers),
-        trace_counts(answers_of(label, before_rows or ())),
+        label, top["category"], trace_counts(answers), trace_counts(before_answers)
     )
 
     queryset = scores(start, end)
@@ -1142,7 +1232,6 @@ def score_report(
     ]
     add_comments(differences)
     add_titles(project, [entry["item"] for entry in (*written, *differences)])
-    narrowed = filters.get("score_source") or filters.get("annotator_id")
     report["details"] = {
         "headline": top,
         "scale": label_scale(label),
@@ -1151,23 +1240,14 @@ def score_report(
         "before": before,
         "before_window": {"start": before_start, "end": before_end},
         "before_too_many": before_rows is None,
+        "before_shares": shares_of(
+            label, distribution, Counter(answer.value for answer in before_answers)
+        ),
         "change": change,
         "people": _listed(people),
         "people_total": len(people),
         # The choices of whose answers to look at stay while one is chosen.
-        "given_by": given_by(
-            base.project_scores(
-                project,
-                organization,
-                start=start,
-                end=end,
-                filters={
-                    key: value
-                    for key, value in filters.items()
-                    if key not in ("score_source", "annotator_id")
-                },
-            ).filter(label=label)
-        )
+        "given_by": given_by(everyone)
         if narrowed
         else [
             {key: entry[key] for key in ("score_source", "annotator_id", "name", "n")}

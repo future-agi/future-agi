@@ -60,6 +60,10 @@ def _words(client, project, label, **params):
     )
 
 
+def _head(value, category=None, second=None):
+    return {"value": value, "category": category, "second": second}
+
+
 def _options(*names):
     return {
         "options": [{"label": name} for name in names],
@@ -154,17 +158,17 @@ class TestOverview:
         assert [row["n"] for row in result["scores"]] == [4, 3, 2, 2]
         assert result["n"] == 11
         assert result["items"] == {"traces": 11, "spans": 0, "sessions": 0}
-        assert rows["thumbs"]["headline"] == {"value": 0.75, "category": "up"}
+        assert rows["thumbs"]["headline"] == _head(0.75, "up")
         assert rows["thumbs"]["spread"] == [
             {"value": "up", "lower": None, "upper": None, "count": 3},
             {"value": "down", "lower": None, "upper": None, "count": 1},
         ]
-        assert rows["stars"]["headline"] == {"value": 4.0, "category": None}
+        assert rows["stars"]["headline"] == _head(4.0)
         assert rows["stars"]["scale"] == {"min": 1, "max": 5}
         assert [bar["count"] for bar in rows["stars"]["spread"]] == [0, 0, 1, 1, 1]
         assert rows["verdict"]["headline"]["value"] == 0.5
         assert rows["why"]["latest"] == "the newest"
-        assert rows["why"]["headline"] == {"value": None, "category": None}
+        assert rows["why"]["headline"] == _head(None)
         assert result["unscored"] == []
         assert result["last_at"] is None
 
@@ -453,7 +457,7 @@ class TestOverview:
             "scores"
         ]
         assert row["n"] == 1
-        assert row["headline"] == {"value": 0.0, "category": "up"}
+        assert row["headline"] == _head(0.0, "up")
 
     def test_the_choice_of_givers_stays_while_one_is_chosen(
         self, auth_client, project, thumbs_label, star_label, make_reviewer
@@ -754,6 +758,81 @@ class TestOneScore:
             )
         ] == [("pass", 2, 2), ("fail", 1, 1)]
 
+    def _verdicts(self, label, project, *given, at=DAY, annotator=None):
+        for value, times in given:
+            for _ in range(times):
+                _score(
+                    label,
+                    {"selected": [value]},
+                    project=project,
+                    created_at=at,
+                    annotator=annotator,
+                )
+
+    def test_two_categories_that_chance_could_have_put_first(
+        self, auth_client, project, category_label
+    ):
+        def head():
+            details = _one(auth_client, project, category_label)["details"]
+            [row] = _result(_overview(auth_client, project))["scores"]
+            assert row["headline"] == details["headline"]
+            return details["headline"]
+
+        self._verdicts(category_label, project, ("pass", 13), ("fail", 12))
+        assert head() == _head(0.52, "pass", {"value": 0.48, "category": "fail"})
+        # Forty more leave no doubt.
+        self._verdicts(category_label, project, ("pass", 40))
+        assert head() == _head(pytest.approx(53 / 65), "pass")
+
+    def test_the_numbers_are_about_the_category_one_asks_for(
+        self, auth_client, project, category_label
+    ):
+        self._verdicts(category_label, project, ("pass", 40), ("fail", 10))
+        self._verdicts(category_label, project, ("pass", 20), ("fail", 60), at=BEFORE)
+
+        def details(**params):
+            return _one(auth_client, project, category_label, **params)["details"]
+
+        fail = details(category="fail")
+        assert fail["headline"] == _head(0.2, "fail")
+        assert fail["before"] == {"n": 80, "value": 0.75}
+        assert fail["change"]["delta"] == pytest.approx(-0.55)
+        assert fail["change"]["clear"] is True
+        assert [entry["value"] for entry in fail["people"]] == [0.2]
+        # The period before of every bar, whichever is asked for.
+        assert fail["before_shares"] == details()["before_shares"] == [0.25, 0.75]
+        # One the score does not have is no question.
+        assert details(category="maybe")["headline"]["category"] == "pass"
+
+    def test_one_giver_is_measured_by_what_everyone_says_most(
+        self, auth_client, project, category_label, make_reviewer
+    ):
+        asha, ben = make_reviewer("Asha"), make_reviewer("Ben")
+        self._verdicts(category_label, project, ("pass", 30), annotator=asha)
+        self._verdicts(
+            category_label, project, ("pass", 2), ("fail", 8), annotator=ben
+        )
+        own = {"annotator_id": str(ben.id)}
+        details = _one(auth_client, project, category_label, **own)["details"]
+        assert details["headline"] == _head(0.2, "pass")
+        [row] = _result(_overview(auth_client, project, **own))["scores"]
+        assert row["headline"] == details["headline"]
+        asked = _one(auth_client, project, category_label, category="fail", **own)
+        assert asked["details"]["headline"] == _head(0.8, "fail")
+
+    def test_the_stars_of_the_period_before(
+        self, auth_client, project, star_label, numeric_label
+    ):
+        for rating, at in ((5, DAY), (4, BEFORE), (4, BEFORE), (3.6, BEFORE)):
+            _score(star_label, {"rating": rating}, project=project, created_at=at)
+        details = _one(auth_client, project, star_label)["details"]
+        assert details["before_shares"] == [0, 0, 0, 1, 0]
+        # The ranges of a number follow its answers: another period has others.
+        for at in (DAY, BEFORE):
+            _score(numeric_label, {"value": 4}, project=project, created_at=at)
+        details = _one(auth_client, project, numeric_label)["details"]
+        assert details["before_shares"] == []
+
     def test_a_day_is_the_readers_day(self, auth_client, project, numeric_label):
         # 20:00 in London on the 3rd is 01:30 on the 4th in Kolkata.
         late = datetime(2026, 11, 3, 20, 0, tzinfo=UTC)
@@ -857,7 +936,7 @@ class TestOneScore:
                 created_at=BEFORE,
             )
         details = _one(auth_client, project, thumbs_label)["details"]
-        assert details["headline"] == {"value": 0.4, "category": "up"}
+        assert details["headline"] == _head(0.4, "up")
         assert details["before"] == {"n": 50, "value": 0.9}
         assert details["change"]["clear"] is True
         assert details["change"]["better"] is False
@@ -1061,7 +1140,7 @@ class TestOneScore:
         assert datetime.fromisoformat(details["last_at"]) == long_ago + timedelta(
             days=2
         )
-        assert details["headline"] == {"value": None, "category": None}
+        assert details["headline"] == _head(None)
         assert details["people"] == []
 
     def test_no_score_named_no_details(self, auth_client, project, thumbs_label):

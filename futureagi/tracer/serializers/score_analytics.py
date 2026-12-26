@@ -50,6 +50,15 @@ class ScoreAnalyticsQuerySerializer(serializers.Serializer):
         choices=list(OBSERVE_SOURCE_TYPES), required=False
     )
     annotator_id = serializers.UUIDField(required=False)
+    category = serializers.CharField(
+        required=False,
+        max_length=1000,
+        help_text=(
+            "Of a categorical score: the category the headline, the change, the "
+            "people and the trend are about. Without it, or where the score has "
+            "no such category, the one given most often."
+        ),
+    )
     bins = serializers.IntegerField(
         required=False, min_value=1, max_value=MAX_BINS, default=DEFAULT_BINS
     )
@@ -130,11 +139,21 @@ class ScoreItemRefSerializer(serializers.Serializer):
     title = serializers.CharField(allow_null=True)
 
 
+class ScoreSecondSerializer(serializers.Serializer):
+    value = serializers.FloatField()
+    category = serializers.CharField()
+
+
 class ScoreHeadlineSerializer(serializers.Serializer):
     """The number read first: an average, or the share (0 to 1) of ``category``."""
 
     value = serializers.FloatField(allow_null=True)
     category = serializers.CharField(allow_null=True)
+    second = ScoreSecondSerializer(
+        allow_null=True,
+        help_text="The category given next most often, where chance alone could "
+        "have put it first: neither stands out then.",
+    )
 
 
 class ScoreBeforeSerializer(serializers.Serializer):
@@ -415,6 +434,12 @@ class ScoreDetailsSerializer(serializers.Serializer):
     before = ScoreBeforeSerializer(allow_null=True)
     before_window = ScoreAnalyticsWindowSerializer()
     before_too_many = serializers.BooleanField()
+    before_shares = serializers.ListField(
+        child=serializers.FloatField(),
+        help_text="The share of the answers of the period before for each star "
+        "or category of the distribution, in the same order. Empty where there "
+        "is no such answer, and for other kinds of score.",
+    )
     change = ScoreChangeSerializer(allow_null=True)
     people = ScoreGiverSerializer(many=True)
     people_total = serializers.IntegerField()

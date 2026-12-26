@@ -94,6 +94,14 @@ def share_change(
     return {"delta": delta, "clear": clear}
 
 
+def is_ahead(first: int, second: int, both: int) -> bool:
+    """Whether one answer was given more often than another by more than chance
+    explains. ``both`` gave the two together, which says nothing about which
+    is ahead."""
+    first, second = first - both, second - both
+    return first > second and first - second >= CLEAR_Z * math.sqrt(first + second)
+
+
 def moments(counts: Iterable[tuple[float, int]]) -> dict[str, float | int | None]:
     """n, mean and sample variance of ``(value, how many)`` pairs. The mean or
     the variance is None where it does not fit a float."""

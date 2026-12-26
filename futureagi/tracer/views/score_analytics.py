@@ -86,6 +86,7 @@ class ScoreAnalyticsView(APIView):
                 filters=_score_filters(query),
                 bins=query["bins"],
                 tz=ZoneInfo(query["timezone"]),
+                category=query.get("category"),
             )
         except ScoreAnalyticsReadBoundExceeded as exc:
             logger.info(

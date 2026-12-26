@@ -22,8 +22,10 @@ from model_hub.models.score import Score
 from tracer.services import score_analytics as base
 from tracer.services.score_details import (
     ITEM_KINDS,
+    categories_given,
     compare_periods,
     given_by,
+    given_most,
     headline,
     label_scale,
     last_scored_at,
@@ -205,6 +207,7 @@ def _row(
     latest: str | None,
     before_complete: bool,
     differing: dict[str, int],
+    follow: str | None,
 ) -> dict[str, Any]:
     kind = base.kind_of(label.type)
     now = _answers(traces)
@@ -226,7 +229,7 @@ def _row(
             {"value": value, "count": observed.get(value, 0)}
             for value in base.label_categories(label, observed)
         ]
-    top = headline(label, distribution)
+    top = headline(label, distribution, now, follow)
     earlier, change = (
         compare_periods(label, top["category"], traces, traces_before)
         if before_complete
@@ -263,23 +266,22 @@ def _everyone(
     start: datetime,
     end: datetime,
     filters: dict[str, Any],
-) -> list[dict[str, Any]]:
-    """Who gave the scores the page counts when nobody is picked: the choices
-    of whose scores to look at stay while one is chosen."""
+) -> Any:
+    """The scores the page counts when nobody is picked: the choices of whose
+    scores to look at stay while one is chosen, and one giver's categories are
+    set against those of all."""
     cut = _cut_at(project, start=before_start, end=end, rows=OVERVIEW_MAX_ROWS)
-    return given_by(
-        base.project_scores(
-            project,
-            organization,
-            start=max(start, cut) if cut else start,
-            end=end,
-            filters={
-                key: value
-                for key, value in filters.items()
-                if key not in ("score_source", "annotator_id")
-            },
-        ).filter(label_id__in=list(label_ids))
-    )
+    return base.project_scores(
+        project,
+        organization,
+        start=max(start, cut) if cut else start,
+        end=end,
+        filters={
+            key: value
+            for key, value in filters.items()
+            if key not in ("score_source", "annotator_id")
+        },
+    ).filter(label_id__in=list(label_ids))
 
 
 def score_overview(
@@ -378,9 +380,16 @@ def score_overview(
             if text is not None:
                 latest[key] = " ".join(text.split())[:MAX_LATEST_TEXT]
 
+    everyone = (
+        _everyone(project, organization, by_id, before_start, start, end, filters)
+        if filters
+        else None
+    )
+    narrowed = filters.get("score_source") or filters.get("annotator_id")
+    categories = categories_given(labels, everyone) if narrowed else {}
     sources: Counter[str] = Counter()
     people: set[str] = set()
-    everyone: Counter[tuple[str, str | None]] = Counter()
+    givers: Counter[tuple[str, str | None]] = Counter()
     for key, label in by_id.items():
         now = counts[key, "now"]
         if not sum(now.values()):
@@ -395,20 +404,19 @@ def score_overview(
                 latest.get(key),
                 before_complete,
                 {"differ": differ[key], "tied": tied[key]},
+                given_most(label, categories.get(key)),
             )
         )
         for source, person, n, _ in given[key]:
             sources[source] += n
-            everyone[source, person] += n
+            givers[source, person] += n
             if person:
                 people.add(person)
     report["scores"].sort(key=lambda row: (-row["n"], row["label"]["name"].lower()))
     report["n"] = sum(row["n"] for row in report["scores"])
     report["people"] = len(people)
     report["given_by"] = (
-        _everyone(project, organization, by_id, before_start, start, end, filters)
-        if filters
-        else named_givers(everyone)
+        named_givers(givers) if everyone is None else given_by(everyone)
     )
     report["sources"] = [
         {"score_source": source, "n": n} for source, n in sources.most_common()

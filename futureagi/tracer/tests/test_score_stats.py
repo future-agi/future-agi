@@ -5,6 +5,7 @@ import random
 import pytest
 
 from tracer.services.score_stats import (
+    is_ahead,
     mean_change,
     mean_gap,
     moments,
@@ -111,6 +112,18 @@ class TestChange:
         assert result == {"n": 30, "mean": None, "variance": None}
         assert mean_change(result, moments([(1.0, 30)])) is None
         assert moments([]) == {"n": 0, "mean": None, "variance": None}
+
+
+class TestAhead:
+    def test_one_more_answer_puts_nothing_ahead(self):
+        assert is_ahead(26, 25, 0) is False
+        assert is_ahead(25, 25, 0) is False
+        assert is_ahead(96, 52, 0) is True
+
+    def test_those_who_named_both_do_not_count(self):
+        assert is_ahead(75, 45, 0) is True
+        assert is_ahead(75, 45, 44) is True
+        assert is_ahead(48, 42, 40) is False
 
 
 class TestRepeats:
