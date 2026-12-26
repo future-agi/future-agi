@@ -23,7 +23,7 @@ topic monitor.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 import structlog
@@ -937,14 +937,18 @@ def _under_since(previous: dict | None, now) -> datetime | None:
     return parse_datetime(str(since)) if since else None
 
 
-def _topic_url(project_id, lens, topic_id=None) -> str:
+def _topic_url(project_id, lens, topic_id=None, *, days=None) -> str:
+    """The topic's page, on the ``days`` an alert judged: its own last week may
+    hold none of the topic by the time somebody reads the message."""
     # Read outside the app: APP_URL is a host without a scheme.
     base = (getattr(settings, "APP_BASE_URL", "") or "").rstrip("/")
-    if topic_id:
-        return (
-            f"{base}/dashboard/topics/{project_id}/topic/{lens}/{topic_id}?source=live"
-        )
-    return f"{base}/dashboard/topics/{project_id}?lens={lens}"
+    if not topic_id:
+        return f"{base}/dashboard/topics/{project_id}?lens={lens}"
+    page = f"{base}/dashboard/topics/{project_id}/topic/{lens}/{topic_id}?source=live"
+    if days is None:
+        return page
+    start, end = (at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") for at in days)
+    return f"{page}&start={start}&end={end}"
 
 
 def _fire(
@@ -1087,13 +1091,14 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     window_start = now - WINDOW
     window = (window_start, now)
     base = (now - BASE_WINDOW[0], now - BASE_WINDOW[1])
-    link = _topic_url(monitor.project_id, lens, topic_id)
+    link = _topic_url(monitor.project_id, lens, topic_id, days=window)
 
     if kind in LEVEL_KINDS:
         value, n, span, _ = level_reading(project, topic_id, lens, measure_id, now)
         if value is None:
             return None
         window_start = now - span
+        link = _topic_url(monitor.project_id, lens, topic_id, days=(window_start, now))
         over = span_words(span)
         higher = above_word(measure_id) == "back above"
         good = ""
@@ -1194,6 +1199,7 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         quiet = growth.all_words(line / threshold - 1, many) if threshold else ""
         beside = f", {quiet}" if line <= threshold * (1 - growth.ALL_MOVED) else ""
         good = f"{where} is back under {count_line(threshold, one, many)}"
+        link = _topic_url(monitor.project_id, lens, topic_id, days=(now - span, now))
         message = (
             f"{good}: {count_words(value)} a day "
             f"over the last {span_words(span)}{beside}.\n{link}"

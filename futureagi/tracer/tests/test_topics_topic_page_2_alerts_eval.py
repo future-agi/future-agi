@@ -136,6 +136,11 @@ def fired(monitor) -> int:
     return UserAlertMonitorLog.objects.filter(alert=monitor).count()
 
 
+def _stamp(at) -> str:
+    """A time as a page's address says it."""
+    return f"{at:%Y-%m-%dT%H:%M:%SZ}"
+
+
 def test_measure_below_fires_once_a_day(observe_project, monkeypatch, senders):
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
@@ -216,6 +221,8 @@ def test_a_small_topic_is_judged_on_more_days(
 
     assert fired(watch) == 1
     assert f"is 50% over the last {over} (" in senders.messages[0]
+    since = _stamp(NOW - timedelta(days=days))
+    assert senders.messages[0].endswith(f"&start={since}&end={_stamp(NOW)}")
 
 
 def test_the_same_days_are_not_sent_about_twice(observe_project, monkeypatch, senders):
@@ -453,13 +460,15 @@ def test_an_alert_leads_to_its_topic_and_good_news_is_no_alarm(
 
     run(watch)
 
+    # The page opens on the days that were judged, whenever that is.
     page = (
         f"https://app.example.test/dashboard/topics/{observe_project.id}"
         f"/topic/want/{refunds.id}?source=live"
+        f"&start={_stamp(NOW - timedelta(days=1))}&end={_stamp(NOW)}"
     )
     [mail] = mailoutbox
     [(html, _)] = [part for part in mail.alternatives if part[1] == "text/html"]
-    assert f'href="{page}"' in html
+    assert f'href="{page.replace("&", "&amp;")}"' in html
     assert "Open topic" in html
     assert "Open monitor" not in html
     [message] = slack
