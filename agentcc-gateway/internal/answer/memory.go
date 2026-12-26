@@ -126,16 +126,20 @@ func Sent(ctx context.Context) {
 // Elapsed is time.Since(start) for a call of the request of ctx, less the time for which
 // its answers have waited for memory since then: what the provider needed.
 func Elapsed(ctx context.Context, start time.Time) time.Duration {
+	return time.Since(start) - Waited(ctx, start)
+}
+
+// Waited is how long the answers of the request of ctx have waited for memory since start.
+func Waited(ctx context.Context, start time.Time) (all time.Duration) {
 	h := holderOf(ctx)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	elapsed := time.Since(start)
 	for _, w := range h.waits {
 		if !w.from.Before(start) {
-			elapsed -= w.time
+			all += w.time
 		}
 	}
-	return elapsed
+	return all
 }
 
 // InFull reports whether the last answer of the request of ctx was read to its end. Then

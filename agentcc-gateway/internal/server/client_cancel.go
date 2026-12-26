@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -14,7 +16,7 @@ func (h *Handlers) recordProviderSignals(ctx context.Context, rc *models.Request
 	}
 	if router := h.registry.Router(); router != nil {
 		if d, ok := rc.Timings["provider"]; ok {
-			router.RecordLatency(rc.Provider, d)
+			router.RecordLatency(rc.Provider, d-answer.Waited(ctx, time.Time{}))
 		}
 	}
 	h.recordProviderHealth(rc)

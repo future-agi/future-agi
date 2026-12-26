@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
@@ -310,7 +311,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	// and only for the operator's own instance (recordProviderOutcome).
 	stampProvider(rc, err, providerID)
 	if known == nil {
-		h.recordProviderOutcome(ctx, p, time.Since(started), err)
+		h.recordProviderOutcome(ctx, p, answer.Elapsed(ctx, started), err)
 		h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)
 	}
 	if err == nil {
