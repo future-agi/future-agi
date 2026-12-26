@@ -42,6 +42,7 @@ type runtimePolicyAudit struct {
 	mu        sync.Mutex
 	results   []models.GuardrailResult
 	usage     *models.Usage
+	flags     models.RequestFlags
 	finalized chan struct{}
 }
 
@@ -54,6 +55,7 @@ func (a *runtimePolicyAudit) ProcessResponse(_ context.Context, rc *models.Reque
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.results = append([]models.GuardrailResult(nil), rc.GuardrailResults...)
+	a.flags = rc.Flags
 	if rc.Response != nil && rc.Response.Usage != nil {
 		usage := *rc.Response.Usage
 		a.usage = &usage

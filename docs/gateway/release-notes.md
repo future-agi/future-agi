@@ -48,7 +48,12 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
   reads the listed name. A second provider of the model that an alias stands for is not
   checked again.
 - On `/v1/responses` a policy reads the name that the caller asked for, also when it is an
-  alias of another model. A second provider of that model is not checked again.
+  alias of another model, and a rule that denies the model that routing chose holds too, as
+  on chat. A second provider of that model is not checked again.
+- A rule that allows only the alias still answers such a call. The timeline of the request in
+  the log then says that the chosen model is not among those that the rule allows. That
+  is no match: the request does not count as triggered, no alert is raised, and the headers
+  of the answer do not show it.
 - A fallback model that the policy refuses ends the request with 403. It is not tried
   again at another provider, and no other fallback model is tried after it.
 - A policy that is only watched runs its checks for the second model on chat and on
@@ -70,12 +75,18 @@ Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
 `TestKeyPolicy_ChecksASecondModelOnEveryAPI`,
 `TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent`,
 `TestKeyPolicy_AnotherChangeAfterTheCheckIsNotLetThrough`,
-`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`.
+`TestKeyPolicy_RefusesRoutingFieldsThatItCannotCheckBeforeTheCall`,
+`TestKeyPolicy_ResponsesReadsTheRoutedModelToo`,
+`TestKeyPolicy_ResponsesReadsTheRoutedModelWithoutItsProvider`,
+`TestCheckRoutedTellsARuleThatNamesTheModelFromAListOfAllowedOnes`.
 
 **Who notices:** organizations with an enforced policy that blocks on a key, whose
-calls were refused with `input_guardrail_unsupported`. **What to do:** nothing. An
-application that sends routing fields for OpenRouter with such a key leaves them
-out, or uses a key without the policy.
+calls were refused with `input_guardrail_unsupported`; and organizations whose policy
+denies a model by its name while an application asks for it on `/v1/responses` by an
+alias: the rule now holds for that call. **What to do:** nothing in the first case. In the
+second, take the model out of the rule if the alias may go on. An application that sends
+routing fields for OpenRouter with such a key leaves them out, or uses a key without the
+policy.
 
 ### A changed gateway key takes effect on every gateway
 

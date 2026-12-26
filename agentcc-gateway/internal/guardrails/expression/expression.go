@@ -21,6 +21,7 @@ type ExpressionGuardrail struct {
 	expr    string
 	message string
 	parsed  node
+	cases   [][]condition // of a rule that reads the model, for CheckRouted
 }
 
 // New creates an ExpressionGuardrail from config.
@@ -38,6 +39,7 @@ func New(name string, cfg map[string]interface{}) *ExpressionGuardrail {
 		parsed, err := parse(g.expr)
 		if err == nil {
 			g.parsed = parsed
+			g.cases = modelCases(parsed)
 		} else {
 			// Not the rule itself: it can name customers' models and teams.
 			slog.Warn("guardrail expression cannot be read, the check passes everything", "guardrail", name)
@@ -67,14 +69,18 @@ func (g *ExpressionGuardrail) Check(ctx context.Context, input *guardrails.Check
 		return &guardrails.CheckResult{Pass: true}
 	}
 
-	env := buildEnv(input)
-	result := eval(g.parsed, env)
-
-	triggered, _ := toBool(result)
-	if !triggered {
+	if !triggers(g.parsed, buildEnv(input)) {
 		return &guardrails.CheckResult{Pass: true, Score: 0.0}
 	}
+	return g.refusal()
+}
 
+func triggers(n node, e env) bool {
+	triggered, _ := toBool(eval(n, e))
+	return triggered
+}
+
+func (g *ExpressionGuardrail) refusal() *guardrails.CheckResult {
 	return &guardrails.CheckResult{
 		Pass:    false,
 		Score:   1.0,

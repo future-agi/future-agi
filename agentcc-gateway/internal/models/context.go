@@ -28,6 +28,8 @@ type GuardrailResult struct {
 	Mode        string  `json:"mode,omitempty"`
 	Outcome     string  `json:"outcome,omitempty"`
 	WouldAction string  `json:"would_action,omitempty"`
+	// LogOnly is a note for the request's log. No header of the answer shows it.
+	LogOnly bool `json:"-"`
 }
 
 // ToolCallGuardResult is what the tool-call guardrail did to a response's tool

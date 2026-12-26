@@ -190,6 +190,10 @@ type CheckResult struct {
 	// out before it had read every place outside the messages. The messages are
 	// done, so the request goes on, and it is recorded (recordedResult).
 	Unread bool `json:"-"`
+
+	// Unlisted, set by a check that passes, says that its rule does not list the model
+	// that routing chose (RoutedModelCheck). It is noted in the log (noteUnlisted).
+	Unlisted bool `json:"-"`
 }
 
 // Guardrail is the interface that all guardrail implementations must satisfy.
