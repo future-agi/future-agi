@@ -282,5 +282,11 @@ func (t *timeoutClient) finish(ctx context.Context, err error) error {
 	if !current {
 		return e.credentialRequired("superseded")
 	}
+	// The server took the credential when the connection was made, and refuses it
+	// now. The connection stays: another call may still run on it, and the server
+	// may refuse this call only.
+	if err != nil && !t.user && e.spec().stored() && mcp.StoredFailure(err) == mcp.StoredRefused {
+		return e.credentialRequired(mcp.StoredRefused)
+	}
 	return err
 }
