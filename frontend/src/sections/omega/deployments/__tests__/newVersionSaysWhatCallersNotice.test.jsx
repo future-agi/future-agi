@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,10 +27,10 @@ const GOES_ON =
 const PUBLIC = { url: "https://greeter.example.test", urlReach: "network" };
 
 /** The settings step of a new version of a deployment that the server describes so. */
-async function settingsOf(over, get) {
+async function settingsOf(over) {
   renderDeployments(<DeploymentNewPage />, {
     api: fakeApi({
-      get: get ?? vi.fn(async () => detailView({ ...PUBLIC, ...over })),
+      get: vi.fn(async () => detailView({ ...PUBLIC, ...over })),
     }),
     route: `/dashboard/deployments/new?deployment=${ID}`,
   });
@@ -76,5 +76,29 @@ describe("the form for a new version", () => {
       ),
     );
     expect(hint).not.toHaveTextContent(GAP);
+  });
+
+  it("says neither for a name that was typed until its deployment has been read", async () => {
+    let answer;
+    const get = vi.fn(() => new Promise((read) => (answer = read)));
+    renderDeployments(<DeploymentNewPage />, {
+      api: fakeApi({ get }),
+      route: "/dashboard/deployments/new",
+    });
+    await userEvent.click(await screen.findByTestId("sample-use"));
+    await screen.findByTestId("bundle-summary");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    const name = screen.getByTestId("deployment-name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "greeter");
+    const hint = await screen.findByText(/Deploys revision 3 of greeter\./);
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    expect(hint).not.toHaveTextContent(GAP);
+    expect(hint).not.toHaveTextContent(GOES_ON);
+
+    await act(async () =>
+      answer(detailView({ ...PUBLIC, rollbackContinuity: "continuous" })),
+    );
+    await waitFor(() => expect(hint).toHaveTextContent(GOES_ON));
   });
 });
