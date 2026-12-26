@@ -8,10 +8,12 @@ import {
   CHOICES,
   FAILING_CAP,
   PASSING_CAP,
+  caseCounts,
   counted,
   environmentNews,
   environmentSituation,
   expectedCases,
+  sharedMost,
   takesCases,
   testTotals,
   testsState,
@@ -35,12 +37,19 @@ import {
  * built, waiting for an answer, stopped), else the dataset, which needs
  * nothing. Where environments can't be run, only what is there leads to them.
  */
-function firstChoice({ asked, dataset, tests, environments, runnerReady }) {
+function firstChoice({
+  asked,
+  dataset,
+  tests,
+  shared,
+  environments,
+  runnerReady,
+}) {
   if (asked) return asked;
   const { inside, to_review: review, to_save: unsaved } = testTotals(tests);
   if (review + unsaved > 0) return CHOICES.environment;
   if (dataset) return CHOICES.dataset;
-  if (inside > 0) return CHOICES.environment;
+  if (inside + sharedMost(shared).sessions > 0) return CHOICES.environment;
   if (!runnerReady) return CHOICES.dataset;
   const list = environments ?? [];
   const news = environmentNews(environmentSituation({ environments: list }));
@@ -55,7 +64,7 @@ const SITUATION_NOTES = {
 };
 
 /** What the environment choice costs, or how far it got, at its right. */
-function environmentNote(tests, state) {
+function environmentNote({ tests, shared }, state) {
   const {
     added,
     drafting,
@@ -72,6 +81,8 @@ function environmentNote(tests, state) {
   if (unsaved > 0) return { state: `${formatCount(unsaved)} to save` };
   if (drafting > 0) return { state: "Being drafted" };
   if (waiting > 0) return { state: "Not drafted yet" };
+  const { sessions } = sharedMost(shared);
+  if (sessions > 0) return { state: `${formatCount(sessions)} there already` };
   return { state: SITUATION_NOTES[state.situation?.kind] ?? "Uses credits" };
 }
 
@@ -91,12 +102,13 @@ function TestsDrawer({
   onOpen,
   onClose,
 }) {
-  const { dataset = null, tests = [] } = loop.data ?? {};
+  const { dataset = null, tests = [], shared = [] } = loop.data ?? {};
   const [choice, setChoice] = useState(() =>
     firstChoice({
       asked,
       dataset,
       tests,
+      shared,
       environments: environments.data,
       runnerReady,
     }),
@@ -111,11 +123,13 @@ function TestsDrawer({
     topic,
     lens,
     window,
-    // As many more as an environment was sent, to find those it was not.
-    beyond: Math.max(0, ...tests.map((one) => one.sent)),
+    // As many more as an environment has, to find those it has not.
+    beyond:
+      Math.max(0, ...tests.map((one) => one.sent)) +
+      sharedMost(shared).sessions,
     enabled: true,
   });
-  const shared = {
+  const common = {
     projectId,
     topic,
     lens,
@@ -126,10 +140,11 @@ function TestsDrawer({
     cases,
     onClose,
   };
-  const datasetProps = useDatasetChoice({ ...shared, made: dataset, onOpen });
+  const datasetProps = useDatasetChoice({ ...common, made: dataset, onOpen });
   const { dialogs, ...environmentProps } = useEnvironmentChoice({
-    ...shared,
+    ...common,
     tests,
+    shared,
     state,
     simulation,
   });
@@ -161,7 +176,7 @@ function TestsDrawer({
                 value: CHOICES.environment,
                 title: "Environment",
                 text: "The cases as tests your agent is run against.",
-                ...environmentNote(tests, state),
+                ...environmentNote({ tests, shared }, state),
               },
             ]}
           />
@@ -213,6 +228,8 @@ export default function TestsStep({
   const { done, text } = testsState({
     dataset: made?.dataset,
     tests: made?.tests,
+    shared: made?.shared,
+    wrong: caseCounts(topic, lens).wrong,
     situation:
       environments.data && runnerReady
         ? environmentSituation({ environments: environments.data })

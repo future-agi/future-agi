@@ -296,8 +296,25 @@ describe("Build tests, as an environment", () => {
     const all = wrong.slice(1);
     expect(
       nextTests(wrong, { held_ids: all.slice(2), left_ids: all.slice(0, 2) }),
-    ).toEqual({ ids: [uuid(0), uuid(1)], sent: 60, again: true });
+    ).toEqual({ ids: [uuid(0), uuid(1)], sent: 60, there: 0, again: true });
     expect(nextTests(wrong, { held_ids: all, left_ids: [] }).ids).toEqual([]);
+
+    // None that is there through another topic: it takes no session twice.
+    expect(
+      nextTests(
+        all,
+        { held_ids: [uuid(0)], left_ids: [uuid(1), uuid(2)] },
+        {
+          session_ids: all.slice(2, 59).map((id) => id.toUpperCase()),
+        },
+      ),
+    ).toEqual({ ids: [uuid(59)], sent: 2, there: 57, again: false });
+    expect(nextTests(all, null, { session_ids: all })).toEqual({
+      ids: [],
+      sent: 0,
+      there: 60,
+      again: false,
+    });
     expect(simulateTip({ one: "run", many: "runs" })).toBe(
       "Adds up to 50 runs as tests in your environment, to try a fix on",
     );
@@ -380,6 +397,34 @@ describe("the Build tests tile", () => {
     expect(testsState({ tests: tests({ added: 1 }), situation }).text).toBe(
       "Environment",
     );
+  });
+
+  it("is done through other topics once none is left to add", () => {
+    const there = (sessions, tests) => ({
+      shared: [
+        {
+          environment_id: "e1",
+          session_ids: Array.from({ length: sessions }, (_, n) => `s${n}`),
+          tests,
+        },
+      ],
+      wrong: 43,
+    });
+    expect(testsState(there(41, 41))).toEqual({
+      done: false,
+      text: "41 already in an environment",
+    });
+    expect(testsState(there(43, 43))).toEqual({
+      done: true,
+      text: "Environment",
+    });
+    // Drafts are no tests yet, and nothing wrong needs none.
+    expect(testsState(there(43, 40)).done).toBe(false);
+    expect(testsState({ ...there(3, 3), wrong: 0 }).done).toBe(false);
+    // What the topic made itself is said first.
+    expect(
+      testsState({ ...there(41, 41), tests: tests({ to_save: 2 }) }).text,
+    ).toBe("2 tests to save");
   });
 
   it("says what a person does next with the tests of an environment", () => {

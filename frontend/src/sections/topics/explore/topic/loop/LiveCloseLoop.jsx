@@ -21,6 +21,7 @@ import {
   STEP_IDS,
   TRACKED_STEPS,
   askedStep,
+  caseCounts,
   filterWords,
   fixLine,
   fixTip,
@@ -130,8 +131,12 @@ export default function LiveCloseLoop({
   const made = loop.data;
   const done = {
     [STEP_IDS.eval]: Boolean(made?.eval) && made.eval.status !== "paused",
-    [STEP_IDS.tests]: testsState({ dataset: made?.dataset, tests: made?.tests })
-      .done,
+    [STEP_IDS.tests]: testsState({
+      dataset: made?.dataset,
+      tests: made?.tests,
+      shared: made?.shared,
+      wrong: caseCounts(topic, lens).wrong,
+    }).done,
     [STEP_IDS.watch]: watched?.status === "on",
   };
   const nDone = tracked.filter((id) => done[id]).length;

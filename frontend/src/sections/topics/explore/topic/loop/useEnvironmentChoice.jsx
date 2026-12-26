@@ -110,17 +110,19 @@ export function useEnvironmentSituation({ projectId, environments, enabled }) {
 }
 
 /**
- * "32 that went wrong", "50 of 120 that went wrong"; after a hand-over "50
- * more of 70 that went wrong", and at the end those left out there before.
+ * "32 that went wrong", "50 of 120 that went wrong"; after those that are
+ * there "50 more of 70 that went wrong", and at the end those left out there
+ * before.
  */
 function sentWords(next, topic, lens) {
   const words = lens === SHORT ? "that show it" : "that went wrong";
   const count = formatCount(next.ids.length);
   if (next.again) return `${count} left out there before. No other ${words}`;
-  const rest = caseCounts(topic, lens).wrong - next.sent;
+  const before = next.sent + next.there;
+  const rest = caseCounts(topic, lens).wrong - before;
   return [
     count,
-    next.sent > 0 && "more",
+    before > 0 && "more",
     rest > next.ids.length && `of ${formatCount(rest)}`,
     words,
   ]
@@ -165,8 +167,9 @@ const TODO_LABELS = {
 /**
  * What the drawer shows for the environment choice: ConfirmStepDrawer's
  * props, and `dialogs`, which open over it. `tests` is what the topic's
- * sessions became already (useTopicLoop), `state` the project's situation
- * (useEnvironmentSituation) and `simulation` what a finished run found.
+ * sessions became already, `shared` those that are there through another topic
+ * (useTopicLoop), `state` the project's situation (useEnvironmentSituation)
+ * and `simulation` what a finished run found.
  */
 export function useEnvironmentChoice({
   projectId,
@@ -178,6 +181,7 @@ export function useEnvironmentChoice({
   filterText,
   cases,
   tests,
+  shared,
   state,
   simulation,
   onClose,
@@ -230,10 +234,17 @@ export function useEnvironmentChoice({
   )?.environment_id;
   const target =
     ready.find((env) => env.id === (picked ?? sentTo)) ?? ready[0] ?? null;
-  // The next ones for it, after those it was sent already.
+  // The next ones for it, after those that are there already.
+  const entryOf = (list, id) =>
+    (list ?? []).find((one) => one.environment_id === id);
+  const sharedLine = (one) =>
+    one
+      ? ` · ${counted(one.session_ids.length, units)} there through another topic`
+      : "";
   const next = nextTests(
     cases.data?.failing,
-    (tests ?? []).find((one) => one.environment_id === target?.id),
+    entryOf(tests, target?.id),
+    entryOf(shared, target?.id),
   );
   const { ids } = next;
   const send = () => {
@@ -347,7 +358,7 @@ export function useEnvironmentChoice({
               >
                 {one.environment_name}
               </InlineLink>
-              {` · ${testsLine(one, units)}`}
+              {` · ${testsLine(one, units)}${sharedLine(entryOf(shared, one.environment_id))}`}
             </>
           ),
         })),
@@ -546,6 +557,11 @@ export function useEnvironmentChoice({
   const lost = (tests ?? []).filter(
     (one) => one.sent > 0 && testTotals([one]).inside === 0,
   );
+  // None is left to send where other topics sent them all.
+  const covered = !ids.length && next.there > 0;
+  const none = unclear
+    ? `Nobody can tell how these ${units.many} ended, so there is no case to test.`
+    : `No ${units.many} of this topic went wrong in this window.`;
   return {
     dialogs,
     loading: cases.isLoading,
@@ -557,6 +573,14 @@ export function useEnvironmentChoice({
         value: ids.length ? sentWords(next, topic, lens) : "None",
       },
       ...(filterText ? [{ label: "Only where", value: filterText }] : []),
+      ...(next.there > 0
+        ? [
+            {
+              label: "There already",
+              value: `${counted(next.there, units)}, through another topic`,
+            },
+          ]
+        : []),
       ...(ready.length === 1
         ? [{ label: "Goes to", value: nameOf(target) }]
         : []),
@@ -606,17 +630,24 @@ export function useEnvironmentChoice({
         </Typography>
       </>
     ),
-    notice:
-      cases.data && !ids.length
-        ? unclear
-          ? `Nobody can tell how these ${units.many} ended, so there is no case to test.`
-          : `No ${units.many} of this topic went wrong in this window.`
+    notice: covered
+      ? `Every ${units.one} of this topic that went wrong in this window is in “${nameOf(target)}” already, through another topic. It takes none of them twice.`
+      : cases.data && !ids.length
+        ? none
         : null,
+    noticeSeverity: covered ? "info" : undefined,
     cancelLabel: made.length ? "Back" : "Cancel",
     onCancel: made.length ? () => setAdding(false) : undefined,
-    confirmLabel: "Add to environment",
-    confirmTip: `Hands ${counted(ids.length, units)} to ${nameOf(target)}.`,
-    confirmDisabled: !ids.length,
-    onConfirm: send,
+    ...(covered
+      ? {
+          confirmLabel: "Open environment",
+          onConfirm: () => openIn(scenariosPath(target.id), target.id),
+        }
+      : {
+          confirmLabel: "Add to environment",
+          confirmTip: `Hands ${counted(ids.length, units)} to ${nameOf(target)}.`,
+          confirmDisabled: !ids.length,
+          onConfirm: send,
+        }),
   };
 }

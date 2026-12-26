@@ -97,10 +97,21 @@ class TopicLoopTestsSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
 
 
+class TopicLoopSharedSerializer(serializers.Serializer):
+    environment_id = serializers.UUIDField()
+    environment_name = serializers.CharField()
+    # The topic's sessions that went wrong and are there through another topic
+    # or a pick in Observe, and how many of them are tests rather than drafts.
+    session_ids = serializers.ListField(child=serializers.CharField())
+    tests = serializers.IntegerField()
+
+
 class TopicLoopSerializer(serializers.Serializer):
     eval = TopicLoopEvalSerializer(allow_null=True)
     dataset = TopicLoopDatasetSerializer(allow_null=True)
     tests = TopicLoopTestsSerializer(many=True)
+    # An environment takes no session twice, so these can't be sent again.
+    shared = TopicLoopSharedSerializer(many=True)
 
 
 class TopicLoopResponseSerializer(serializers.Serializer):

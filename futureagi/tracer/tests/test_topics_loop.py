@@ -418,7 +418,7 @@ class TestRoute:
         result = response.json()["result"]
         assert result["eval"]["id"] == str(live.id)
         assert result["dataset"]["id"] == str(made.id)
-        assert result["tests"] == []
+        assert (result["tests"], result["shared"]) == ([], [])
 
     def test_waits_for_topics_to_be_live(self, auth_client, observe_project):
         refunds = _topics.topic(observe_project, "Refunds")

@@ -445,14 +445,18 @@ const lowered = (ids) => new Set((ids ?? []).map((id) => id.toLowerCase()));
 /**
  * The next of the topic's failing cases for an environment, at most 50, after
  * those it was sent already (`one`, the environment's entry of the loop
- * read): `{ids, sent, again}`. `sent` is how many of `failing` were sent.
- * Once every one was, those that were left out there (a draft rejected, a
+ * read) and those that are there through another topic (`others`, its entry of
+ * `shared`), which it takes no second time: `{ids, sent, there, again}`.
+ * `sent` is how many of `failing` the topic sent and `there` how many others
+ * did. Once every one is there, those that were left out (a draft rejected, a
  * test removed) can go again, and `again` says so.
  */
-export function nextTests(failing, one = null) {
+export function nextTests(failing, one = null, others = null) {
   const held = lowered(one?.held_ids);
   const left = lowered(one?.left_ids);
-  const ids = (failing ?? []).filter((id) => UUID.test(id));
+  const shared = lowered(others?.session_ids);
+  const all = (failing ?? []).filter((id) => UUID.test(id));
+  const ids = all.filter((id) => !shared.has(id.toLowerCase()));
   const wasSent = (id) =>
     held.has(id.toLowerCase()) || left.has(id.toLowerCase());
   const fresh = ids.filter((id) => !wasSent(id));
@@ -460,7 +464,20 @@ export function nextTests(failing, one = null) {
   return {
     ids: (fresh.length ? fresh : again).slice(0, TESTS_CAP),
     sent: ids.length - fresh.length,
+    there: all.length - ids.length,
     again: !fresh.length && again.length > 0,
+  };
+}
+
+/**
+ * The most of the topic's sessions one environment has through another topic
+ * or a pick in Observe: `{sessions, tests}`, `tests` those that are tests.
+ */
+export function sharedMost(shared) {
+  const most = (read) => Math.max(0, ...(shared ?? []).map(read));
+  return {
+    sessions: most((one) => one.session_ids.length),
+    tests: most((one) => one.tests),
   };
 }
 
@@ -653,14 +670,18 @@ export const environmentNews = (situation) =>
 /**
  * The Build tests tile: `{done, text}`. Done once a dataset is built or a
  * session is a test in an environment that a run takes; what waits there is
- * said beside it, or alone when nothing is done yet. Null text: nothing was
- * started.
+ * said beside it, or alone when nothing is done yet. Sessions that are tests
+ * through another topic (`shared`) make it done once they are all of the
+ * `wrong` ones, for then none is left to add. Null text: nothing was started.
  */
-export function testsState({ dataset, tests, situation }) {
+export function testsState({ dataset, tests, shared, wrong = 0, situation }) {
   const totals = testTotals(tests);
-  const made = [dataset && "dataset", totals.added > 0 && "environment"].filter(
-    Boolean,
-  );
+  const there = sharedMost(shared);
+  const covered = wrong > 0 && there.tests >= wrong;
+  const made = [
+    dataset && "dataset",
+    (totals.added > 0 || covered) && "environment",
+  ].filter(Boolean);
   const pending =
     totals.to_review > 0
       ? `${counted(totals.to_review, DRAFT)} to review`
@@ -678,7 +699,12 @@ export function testsState({ dataset, tests, situation }) {
       done: true,
       text: [capital(made.join(" and ")), pending].filter(Boolean).join(" · "),
     };
-  return { done: false, text: capital(pending) };
+  const said =
+    pending ??
+    (there.sessions > 0
+      ? `${formatCount(there.sessions)} already in an environment`
+      : null);
+  return { done: false, text: capital(said) };
 }
 
 // ---- Track -----------------------------------------------------------------

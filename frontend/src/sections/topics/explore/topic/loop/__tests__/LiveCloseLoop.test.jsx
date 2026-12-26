@@ -517,10 +517,7 @@ describe("Close the loop's head", () => {
       ["an eval", () => (h.made = { eval: EVAL })],
       ["a dataset", () => (h.made = { dataset: BUILT })],
       ["tests", () => (h.made = { tests: [{ ...SENT, added: 3 }] })],
-      [
-        "an alert",
-        () => h.alerts.mockReturnValue({ data: { alerts: [ON] } }),
-      ],
+      ["an alert", () => h.alerts.mockReturnValue({ data: { alerts: [ON] } })],
     ])("shows %s that is there", (_what, make) => {
       make();
       mount({ topic: quiet, goal: null });
@@ -1191,6 +1188,59 @@ describe("Build tests", () => {
       expect(panel).toHaveTextContent("Support env · 2 tests, from 3 sessions");
     });
 
+    describe("where another topic sent some of them", () => {
+      const others = (...ids) => [
+        {
+          environment_id: "env-1",
+          environment_name: "Support env",
+          session_ids: ids,
+          tests: ids.length,
+        },
+      ];
+
+      it("offers the rest, and says how many are there", async () => {
+        h.made = { shared: others(uuid(1), uuid(2)) };
+        const panel = await openTests();
+        expect(tile("Build tests")).toHaveTextContent(
+          "2 already in an environment",
+        );
+        expect(choice(panel, "Environment")).toBeChecked();
+        expect(panel).toHaveTextContent("1 more of 45 that went wrong");
+        expect(panel).toHaveTextContent("2 sessions, through another topic");
+        click(panel, "Add to environment");
+        expect(routerState().ids).toEqual([uuid(3)]);
+      });
+
+      it("counts them beside its own, and never offers them", async () => {
+        h.made = {
+          tests: [{ ...SENT, sent: 1, added: 1, held_ids: [uuid(1)] }],
+          shared: others(uuid(2), uuid(3)),
+        };
+        const panel = await openTests();
+        expect(panel).toHaveTextContent(
+          "Support env · 1 test · 2 sessions there through another topic",
+        );
+        expect(
+          within(panel).getByRole("button", { name: "Add more" }),
+        ).toBeDisabled();
+      });
+
+      it("says so when they are all there, and leads to them", async () => {
+        h.made = { shared: others(uuid(1), uuid(2), uuid(3)) };
+        const panel = await openTests({
+          topic: { ...topic, outcomes: { resolved: 73, unresolved: 3 } },
+        });
+        expect(tile("Build tests")).toHaveAttribute("data-step-done", "true");
+        expect(panel).toHaveTextContent(
+          "is in “Support env” already, through another topic",
+        );
+        click(panel, "Open environment");
+        expect(where()).toBe(
+          "/dashboard/simulate/environments/env-1?tab=scenarios",
+        );
+      });
+    });
+
     it.each([
       [
         { to_save: 11 },
@@ -1424,9 +1474,9 @@ describe("Track", () => {
     mount({ topic: few, goal: 0.95 });
     fireEvent.click(tile("Track"));
     const panel = await drawer("Track");
-    expect(within(panel).getByLabelText("Resolution back above (%)")).toHaveValue(
-      45,
-    );
+    expect(
+      within(panel).getByLabelText("Resolution back above (%)"),
+    ).toHaveValue(45);
     expect(panel).toHaveTextContent(
       "41% resolved over the last 14 days. The alert sends at 56% or more: closer to 45% could be chance.",
     );

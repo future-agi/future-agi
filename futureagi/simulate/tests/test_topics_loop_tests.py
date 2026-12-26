@@ -18,6 +18,7 @@ from simulate.models import (
     EvidenceImportCase,
     HarnessSuiteMember,
 )
+from simulate.selectors.error_feed_evidence import imported_observe_sources
 from simulate.serializers.evidence_import import EvidenceImportCreateSerializer
 from simulate.services.evidence_import import create_evidence_import
 from simulate.services.harness_versioning import drafts
@@ -36,7 +37,13 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 )
 from simulate.views.harness_environment import HarnessEnvironmentViewSet
 from tracer.models.project import Project
-from tracer.models.topics import Topic, TopicStatus
+from tracer.models.topics import (
+    FactOutcome,
+    Topic,
+    TopicAssignment,
+    TopicSessionFact,
+    TopicStatus,
+)
 from tracer.services.topics import loop
 
 Status = EvidenceImportCase.Status
@@ -90,6 +97,21 @@ def _sent(environment, project, topic, statuses, *, sources=None, repeats=()):
         for n, status in enumerate(statuses)
     )
     return made
+
+
+def _sorted_into(topic, session_id, outcome=FactOutcome.UNRESOLVED):
+    """A reading of the session that puts it in the topic."""
+    fact = TopicSessionFact.objects.create(
+        project=topic.project, unit_id=session_id, outcome=outcome
+    )
+    TopicAssignment.objects.create(
+        project=topic.project,
+        lens=topic.lens,
+        fact=fact,
+        unit_id=session_id,
+        started_at=fact.started_at,
+        topic=topic,
+    )
 
 
 @pytest.mark.django_db
@@ -293,7 +315,58 @@ class TestTopicTests:
         _sent(environment, project, refunds, [Status.ADDED])
         environment.delete()
 
-        assert loop.loop_of(project, refunds.id)["tests"] == []
+        found = loop.loop_of(project, refunds.id)
+        assert (found["tests"], found["shared"]) == ([], [])
+
+    def test_sessions_there_through_another_topic_are_named(self, environment, project):
+        """Simulate takes no session twice, so the topic can't send them."""
+        names = ["added", "drafted", "rejected", "went right", "not of the topic"]
+        sources = {name: str(uuid.uuid4()) for name in names}
+        _sent(
+            environment,
+            project,
+            _topic(project, "Billing"),
+            [
+                Status.ADDED,
+                Status.DRAFTED,
+                Status.REJECTED,
+                Status.ADDED,
+                Status.ADDED,
+            ],
+            sources=list(sources.values()),
+        )
+        refunds = _topic(project)
+        for name in names[:4]:
+            _sorted_into(
+                refunds,
+                sources[name],
+                FactOutcome.RESOLVED
+                if name == "went right"
+                else FactOutcome.UNRESOLVED,
+            )
+
+        found = loop.loop_of(project, refunds.id)
+
+        assert found["tests"] == []
+        [shared] = found["shared"]
+        assert shared["environment_id"] == str(environment.id)
+        assert shared["environment_name"]
+        assert shared["session_ids"] == sorted([sources["added"], sources["drafted"]])
+        assert shared["tests"] == 1
+        # They are those Simulate's own list marks as there.
+        assert set(
+            imported_observe_sources(
+                environment, project, [sources[name] for name in names[:3]]
+            )
+        ) == set(shared["session_ids"])
+
+    def test_sessions_the_topic_sent_itself_are_not_shared(self, environment, project):
+        refunds = _topic(project)
+        made = _sent(environment, project, refunds, [Status.ADDED, Status.DRAFTED])
+        for source_id in made.cases.values_list("source_id", flat=True):
+            _sorted_into(refunds, source_id)
+
+        assert loop.loop_of(project, refunds.id)["shared"] == []
 
     @pytest.mark.parametrize(
         ("run_state", "said"),

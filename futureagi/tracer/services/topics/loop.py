@@ -528,12 +528,79 @@ def topic_tests(project, ids: list[str]) -> list[dict]:
     return tests
 
 
+def topic_shared(project, ids: list[str], tests: list[dict]) -> list[dict]:
+    """For each environment, newest hand-over first, the topic's sessions that
+    went wrong and are there through another topic or a pick in Observe: their
+    ``session_ids``, and how many of them are ``tests`` rather than drafts.
+    Simulate takes none of them a second time (``imported_observe_sources``),
+    so the topic can't send them. What it sent itself is in ``tests``
+    (``topic_tests``) alone."""
+    try:
+        from simulate.models.evidence_import import EvidenceImport, EvidenceImportCase
+    except ImportError:
+        return []
+    from simulate.selectors.error_feed_evidence import imported_observe_sources
+    from simulate.services.harness_environment import environment_name
+
+    lens = Topic.all_objects.filter(id=ids[0]).values_list("lens", flat=True).first()
+    newest = list(
+        EvidenceImport.no_workspace_objects.filter(
+            organization_id=project.organization_id,
+            project_id=project.id,
+            environment__deleted=False,
+        )
+        .select_related("environment")
+        .order_by("environment_id", "-created_at")
+        .distinct("environment_id")[:MAX_IMPORTS]
+    )
+    held = {one["environment_id"]: set(one["held_ids"]) for one in tests}
+    shared = []
+    for one in sorted(newest, key=lambda one: one.created_at, reverse=True):
+        own = held.get(str(one.environment_id), set())
+        there = {
+            store.canonical_unit_id(source_id): source_id
+            for source_id in EvidenceImportCase.no_workspace_objects.filter(
+                evidence_import__environment_id=one.environment_id,
+                evidence_import__project_id=project.id,
+                evidence_import__deleted=False,
+                variant=0,
+            ).values_list("source_id", flat=True)
+            if source_id not in own
+        }
+        if not there:
+            continue
+        outcomes = store.assignments(
+            project, lens, topic_ids=ids, unit_ids=set(there)
+        ).values_list("unit_id", "fact__outcome")
+        states = imported_observe_sources(
+            one.environment,
+            project,
+            [
+                there[unit_id]
+                for unit_id, outcome in outcomes
+                if case_result(lens, outcome) == WRONG
+            ],
+        )
+        if states:
+            shared.append(
+                {
+                    "environment_id": str(one.environment_id),
+                    "environment_name": environment_name(one.environment),
+                    "session_ids": sorted(states),
+                    "tests": sum(state == "added" for state in states.values()),
+                }
+            )
+    return shared
+
+
 def loop_of(project, topic_id, *, workspace=None) -> dict:
     """What the loop made for the topic, each None (or empty) when there is
     none."""
     ids = topic_ids(project, topic_id)
+    tests = topic_tests(project, ids)
     return {
         "eval": topic_eval(project, ids),
         "dataset": topic_dataset(project, ids, workspace=workspace),
-        "tests": topic_tests(project, ids),
+        "tests": tests,
+        "shared": topic_shared(project, ids, tests),
     }
