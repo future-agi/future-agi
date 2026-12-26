@@ -13,6 +13,7 @@ import {
 } from "./readerText";
 import {
   adds,
+  cap,
   clock,
   dateOf,
   endingOf,
@@ -399,11 +400,15 @@ const SAYS = {
 /** The one sentence the page itself vouches for, up to "turn 2.". */
 export const checkedWords = (found) => `Checked: ${SAYS[found.kind](found)}`;
 
-/** The reason after "Broke here", only when it adds something. */
-export const reasonOf = (model) =>
-  adds(model.diagnosis?.mode, model.title, model.why)
-    ? model.diagnosis.mode
+/** The reason after "Broke here", only where the reading has no sentence:
+ * beside one the stored reason says the same again in the words of the
+ * trade. */
+export const reasonOf = (model) => {
+  const { mode = "", sentence = "" } = model.diagnosis ?? {};
+  return !sentence.trim() && adds(mode, model.title, model.why)
+    ? cap(mode)
     : "";
+};
 
 /** What stands under "Broke here" when its words can't be marked: `{lost}`
  * when the quoted words are not in the reply, `{none, back, first}` when the

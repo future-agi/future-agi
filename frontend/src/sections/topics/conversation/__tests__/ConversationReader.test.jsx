@@ -89,7 +89,7 @@ describe("a conversation that broke", () => {
     ).toBeVisible();
     expect(
       screen.getByRole("heading", { level: 4, name: /^Broke here/ }),
-    ).toHaveTextContent("Broke here: claimed an action that did not happen");
+    ).toHaveTextContent(/^Broke here$/);
     // The words of the reply that broke are marked red, with their letter.
     const mark = words().querySelector("mark.q.red");
     expect(mark).toHaveAttribute("data-v", "A");

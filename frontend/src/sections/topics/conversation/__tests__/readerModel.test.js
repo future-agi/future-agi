@@ -170,11 +170,13 @@ describe("what the reader says of a conversation", () => {
     ]);
   });
 
-  it("gives the stored reason only where it adds something", () => {
-    expect(reasonOf(read(refund()))).toBe(
-      "claimed an action that did not happen",
+  it("gives the stored reason only where no sentence says it", () => {
+    expect(reasonOf(read(refund()))).toBe("");
+    const bare = found({ sentence: "" });
+    expect(reasonOf(read(refund({ diagnosis: bare })))).toBe(
+      "Claimed an action that did not happen",
     );
-    const same = found({ mode: "refund claimed too early" });
+    const same = found({ sentence: "", mode: "refund claimed too early" });
     expect(reasonOf(read(refund({ diagnosis: same })))).toBe("");
   });
 });
