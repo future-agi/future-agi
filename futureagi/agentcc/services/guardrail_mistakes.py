@@ -5,8 +5,10 @@ than its author means.
 A save refuses such a text when it is new and its check can never match a request
 (``new_check_error``). A text that the organization has stored anywhere is never
 refused, on no way of saving: it was accepted, and has to be able to stay, to come
-back with an older version, and to be sent along with another change. The answers
-name every mistake of a check that is on (``guardrail_notes``).
+back with an older version, and to be sent along with another change. In a policy on a
+key a pattern that cannot run stops every call with the key, so there only what stands
+in such a policy already counts as stored. The answers name every mistake of a check
+that is on (``guardrail_notes``).
 """
 
 from __future__ import annotations
@@ -14,7 +16,10 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from typing import Any, NamedTuple
 
+from pydantic import ValidationError
+
 from accounts.models.organization import Organization
+from agentcc.contracts.gateway_admin import GuardrailCheck
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
     canonical_check_name,
@@ -29,12 +34,21 @@ from agentcc.guardrail_expression import (
 from agentcc.guardrail_patterns import pattern_mistake
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.services.config_push import _RULE_PROVIDER_DEFAULTS, _RULE_TO_REGISTRY
+from agentcc.services.config_push import (
+    _RULE_PROVIDER_DEFAULTS,
+    _RULE_TO_REGISTRY,
+    _build_key_policies,
+    _load_guardrail_policies,
+)
 from agentcc.services.guardrail_env_refs import GATEWAY_BUILTIN_CHECKS
 
 _PATTERNS = ("deny_patterns", "require_patterns")
 _LISTS = ("checks", "rules")
 _LENGTHS = ("min_message_length", "max_message_length", "max_total_length")
+_INLINE = ("key_policies", "keyPolicies")
+# Where a check stands: in the organization's settings, in a policy on a key, or in one
+# that the settings hold themselves.
+_EVERYWHERE, _ON_A_KEY, _INLINE_ON_A_KEY = range(3)
 
 
 class _Mistake(NamedTuple):
@@ -119,14 +133,26 @@ def _judged(name: str, config: Any, on_a_key: bool = False) -> _Judged | None:
     return _Judged(mistakes, acts, works) if mistakes else None
 
 
+def _is_on(value: Any, place: int) -> bool:
+    """Whether the gateway gets this ``enabled`` as on. Its contract reads "false" and 0
+    as off, too. A policy on a key takes what is neither true nor false as on
+    (config_push._project_key_check)."""
+    if place == _ON_A_KEY and not isinstance(value, bool):
+        return True
+    try:
+        return bool(GuardrailCheck.model_validate({"enabled": value}).enabled)
+    except ValidationError:
+        return True
+
+
 def _checks_that_are_on(
-    section: Any, on_a_key: bool = False
-) -> Iterator[tuple[str, Any, bool]]:
-    """(name, config, whether it is in a policy on a key) of each check that is on in a
-    guardrails section or a policy: its
-    ``checks``, its ``rules``, and those of its inline key policies. The gateway takes
-    an entry of a map as off until it says ``enabled``, and a row of a list as on until
-    it says something else. What a push leaves out is not on (config_push)."""
+    section: Any, place: int = _EVERYWHERE
+) -> Iterator[tuple[str, Any, int]]:
+    """(name, config, place) of each check that is on in a guardrails section or a
+    policy: its ``checks``, its ``rules``, and those of its inline key policies. The
+    gateway takes an entry of a map as off until it says ``enabled``, and a row of a
+    list as on until it says something else. What a push leaves out is not on
+    (config_push)."""
     if not isinstance(section, Mapping):
         return
     checks = section.get("checks")
@@ -152,25 +178,54 @@ def _checks_that_are_on(
                 continue
             if field == "rules" and _RULE_TO_REGISTRY.get(name, name) in listed:
                 continue
-            if row.get("enabled", unless_said) not in (None, False):
-                yield name, row.get("config"), on_a_key
-    for field in ("key_policies", "keyPolicies"):
+            if _is_on(row.get("enabled", unless_said), place):
+                yield name, row.get("config"), place
+    # They go along beside a map of checks, or where neither checks nor rules are a list.
+    if fields == _LISTS and (checks or isinstance(section.get("rules"), list)):
+        return
+    for field in _INLINE:
         policies = section.get(field)
         for policy in policies if isinstance(policies, list) else []:
-            yield from _checks_that_are_on(policy, on_a_key=True)
+            yield from _checks_that_are_on(policy, _INLINE_ON_A_KEY)
 
 
-def _stored_texts(organization: Organization) -> set[str]:
+def _with_mistakes(
+    section: Any, org_id: Any, place: int
+) -> Iterator[tuple[str, _Judged]]:
+    """(name, what it has of mistakes) of each check that is on and has one. The
+    policies on a key that the settings hold do not run while the organization has an
+    active one of its own: a push sends that in their place."""
+    replaced: bool | None = None
+    for name, config, stands in _checks_that_are_on(section, place):
+        judged = _judged(name, config, on_a_key=stands != _EVERYWHERE)
+        if judged is None:
+            continue
+        if stands == _INLINE_ON_A_KEY and org_id:
+            if replaced is None:
+                policies = _load_guardrail_policies(org_id)
+                replaced = bool(_build_key_policies(org_id, policies))
+            if replaced:
+                continue
+        yield name, judged
+
+
+def _stored_texts(organization: Organization, on_a_key: bool) -> set[str]:
     """Every rule and pattern that stands anywhere in the organization's stored
-    guardrails: on or off, in a policy, an inline key policy or an older version."""
+    guardrails: on or off, in a policy, an inline key policy or an older version.
+    ``on_a_key``: only those in a policy on a key."""
     texts: set[str] = set()
     versions = AgentccOrgConfig.no_workspace_objects.filter(
         organization=organization, deleted=False
     ).values_list("guardrails", flat=True)
     policies = AgentccGuardrailPolicy.no_workspace_objects.filter(
         organization=organization, deleted=False
-    ).values_list("checks", flat=True)
-    left: list[Any] = [*versions.iterator(), *policies.iterator()]
+    )
+    left: list[Any] = [*versions.iterator()]
+    if on_a_key:
+        policies = policies.filter(scope=AgentccGuardrailPolicy.SCOPE_KEY)
+        sections = [section for section in left if isinstance(section, dict)]
+        left = [section.get(field) for section in sections for field in _INLINE]
+    left.extend(policies.values_list("checks", flat=True).iterator())
     while left:
         value = left.pop()
         if isinstance(value, list):
@@ -198,15 +253,17 @@ def new_check_error(
     or a pattern that is new, and with it can never match a request. A save of a part is
     judged by what it makes of the whole check, so ``guardrails`` is the merged value:
     what was there before is among the stored texts."""
-    stored: set[str] | None = None
-    for name, config, keyed in _checks_that_are_on(guardrails, on_a_key):
-        judged = _judged(name, config, keyed)
-        if judged is None or judged.acts != NEVER:
+    stored: dict[bool, set[str]] = {}
+    org_id = getattr(organization, "id", None)
+    place = _ON_A_KEY if on_a_key else _EVERYWHERE
+    for name, judged in _with_mistakes(guardrails, org_id, place):
+        if judged.acts != NEVER:
             continue
-        if stored is None:
-            stored = _stored_texts(organization) if organization else set()
+        keyed = judged.cannot_run
+        if organization and keyed not in stored:
+            stored[keyed] = _stored_texts(organization, keyed)
         for text, says in judged.mistakes:
-            if text not in stored:
+            if text not in stored.get(keyed, ()):
                 what = "cannot run in a policy on a key"
                 if not judged.cannot_run:
                     what = "would never match a request"
@@ -214,13 +271,14 @@ def new_check_error(
     return None
 
 
-def guardrail_notes(guardrails: Any, on_a_key: bool = False) -> list[str]:
+def guardrail_notes(
+    guardrails: Any, on_a_key: bool = False, org_id: Any = None
+) -> list[str]:
     """One sentence for each check that is on and has a mistake: what is wrong, and
     what the check does all the same."""
     notes: list[str] = []
-    for name, config, keyed in _checks_that_are_on(guardrails, on_a_key):
-        if (judged := _judged(name, config, keyed)) is None:
-            continue
+    place = _ON_A_KEY if on_a_key else _EVERYWHERE
+    for name, judged in _with_mistakes(guardrails, org_id, place):
         says = "; ".join(mistake.says for mistake in judged.mistakes[:5]).rstrip(".")
         if judged.cannot_run:
             note = (

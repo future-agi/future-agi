@@ -176,11 +176,11 @@ func ScoreComplexity(req *models.ChatCompletionRequest) int {
 
 func complexityScore(req *models.ChatCompletionRequest, weights map[string]float64) int {
 	var totalScore float64
-	totalScore += weights["token_count"] * float64(scoreTokenCount(req.Messages))
+	totalScore += weights["token_count"] * float64(scoreTokenCount(req.RequiredMessages()))
 	totalScore += weights["message_count"] * float64(scoreMessageCount(len(req.Messages)))
 	totalScore += weights["system_prompt_length"] * float64(scoreSystemPrompt(req.Messages))
 	totalScore += weights["tool_count"] * float64(scoreToolCount(len(req.Tools)))
-	totalScore += weights["multimodal"] * float64(scoreMultimodal(req.Messages))
+	totalScore += weights["multimodal"] * float64(scoreMultimodal(req.RequiredMessages()))
 	totalScore += weights["keyword_heuristics"] * float64(scoreKeywords(req.Messages))
 	totalScore += weights["structured_output"] * float64(scoreStructuredOutput(req))
 	totalScore += weights["max_tokens"] * float64(scoreMaxTokens(req.MaxTokens))

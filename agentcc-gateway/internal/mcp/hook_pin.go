@@ -96,7 +96,7 @@ func (OrgPins) CheckCall(cc *CallContext) *Denial {
 	if !v.Held {
 		return nil
 	}
-	return pinQuarantined(cc.Tool.ExposedName, v, sub.Revision)
+	return withAdminRule(cc, pinQuarantined(cc.Tool.ExposedName, v, sub.Revision), ruleReview)
 }
 
 // FilterList drops every listed tool pinning holds and marks one mode warn

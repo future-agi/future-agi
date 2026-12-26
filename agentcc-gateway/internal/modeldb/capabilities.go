@@ -37,7 +37,7 @@ func (c *CapabilityFlags) ValidateRequest(req *models.ChatCompletionRequest) (st
 	}
 
 	// Check vision (image content in messages).
-	if hasImageContent(req.Messages) && !c.Vision && !c.VisionUnstated {
+	if hasImageContent(req.RequiredMessages()) && !c.Vision && !c.VisionUnstated {
 		return "model does not support vision / image input", false
 	}
 

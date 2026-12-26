@@ -11,10 +11,14 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 	return models.RouteCohere, models.OmittedParams(models.RouteCohere, req)
 }
 
-// AddsParts reports whether a chat client's request goes out with more than it did
-// before: its schema, which was left out (server/added_parts.go).
-func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+// AddsSchema reports whether a chat client's schema goes out, which was left out
+// before, and AddsParts whether pictures do (server/added_parts.go).
+func (p *Provider) AddsSchema(req *models.ChatCompletionRequest) bool {
 	return req.TranslatedFrom == "" && models.CohereAnswerSchema(req) != nil
+}
+
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+	return models.AddsParts(models.RouteCohere, req)
 }
 
 // DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas:

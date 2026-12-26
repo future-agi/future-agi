@@ -831,7 +831,7 @@
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
-  "internal/redisstate/budget.go|*BudgetStore.RecordSpend|Do": {
+  "internal/redisstate/budget.go|*BudgetStore.RecordSpendOnce|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },

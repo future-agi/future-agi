@@ -3,11 +3,19 @@
 import json
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from agentcc.guardrail_patterns import UNICODE_CLASSES, pattern_mistake
-from agentcc.services.guardrail_mistakes import guardrail_notes
+from agentcc.guardrail_patterns import (
+    REFUSED_CLASSES,
+    UNICODE_CLASSES,
+    pattern_mistake,
+)
+from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services.config_push import _transform_guardrails
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
 
 CASES = json.loads(
     (
@@ -19,6 +27,7 @@ CASES = json.loads(
 
 def test_the_app_knows_the_class_names_that_the_gateway_test_checks():
     assert set(CASES["classes"]) == UNICODE_CLASSES
+    assert set(CASES["refused_classes"]) == REFUSED_CLASSES < UNICODE_CLASSES
 
 
 @pytest.mark.parametrize("pattern", CASES["compiles"])
@@ -29,10 +38,6 @@ def test_a_pattern_that_compiles_has_no_mistake(pattern):
 @pytest.mark.parametrize("case", CASES["refused"], ids=lambda case: case["pattern"])
 def test_a_pattern_that_does_not_compile_says_why(case):
     assert pattern_mistake(case["pattern"]) == case["says"]
-
-
-def test_a_class_that_only_some_versions_of_go_take_is_not_called_wrong():
-    assert pattern_mistake(r"\p{Old_Persian}") is None
 
 
 @pytest.mark.parametrize("part", ["(", "[a", "a{2}", r"\p{Greek}", "[[:alpha:]]", "x|"])
@@ -62,7 +67,101 @@ FINE = {"enabled": True, "config": {"expression": 'request.user == "x"'}}
         ({"rules": [{"name": "cap", **BAD, "enabled": None}]}, False),
         ({"rules": [{"name": "cap", "config": BAD["config"]}]}, True),
         ({"checks": {"cap": {**BAD, "enabled": None}}}, False),
+        # The gateway's contract reads these as off, and "true" as on.
+        ({"rules": [{"name": "cap", **BAD, "enabled": "false"}]}, False),
+        ({"checks": {"cap": {**BAD, "enabled": 0}}}, False),
+        ({"checks": {"cap": {**BAD, "enabled": "true"}}}, True),
     ],
 )
 def test_only_a_check_that_the_gateway_runs_is_named(section, named):
     assert bool(guardrail_notes(section)) is named
+
+
+INLINE = [
+    {
+        "id": "p",
+        "key_ids": ["k"],
+        "checks": {
+            "input-validation": {
+                "enabled": True,
+                "config": {"deny_patterns": ["night", r"\p{Script=Greek}"]},
+            }
+        },
+    }
+]
+
+
+@pytest.mark.parametrize(
+    ("beside", "runs"),
+    [
+        ({}, True),
+        ({"checks": {}}, True),
+        ({"checks": {"fine": FINE}}, True),
+        ({"checks": {"fine": FINE}, "rules": [{"name": "a", **FINE}]}, True),
+        ({"rules": [{"name": "a", **FINE}]}, False),
+        ({"rules": []}, False),
+        ({"checks": [{"name": "a", **FINE}]}, False),
+    ],
+)
+def test_a_policy_on_a_key_in_the_settings_is_judged_when_it_is_pushed(beside, runs):
+    section = {**beside, "key_policies": INLINE}
+    assert ("key_policies" in _transform_guardrails(section)) is runs
+    assert bool(guardrail_notes(section)) is runs
+    assert bool(new_check_error(section, None)) is runs
+
+
+def _policy(organization, scope, pattern, **more):
+    config = {"deny_patterns": ["night", pattern]}
+    checks = [{"name": "input-validation", "enabled": True, "config": config}]
+    return AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=organization, name=pattern, scope=scope, checks=checks, **more
+    )
+
+
+@pytest.mark.django_db
+def test_the_organizations_own_policy_on_a_key_takes_the_place_of_one_in_the_settings(
+    user,
+):
+    organization, section = user.organization, {"key_policies": INLINE}
+    built = "agentcc.services.guardrail_mistakes._build_key_policies"
+    with patch(built, return_value=[]):
+        assert guardrail_notes(section, org_id=organization.id)
+        assert "cannot run in a policy" in new_check_error(section, organization)
+    with patch(built, return_value=[{"id": "own"}]):
+        assert not guardrail_notes(section, org_id=organization.id)
+        assert new_check_error(section, organization) is None
+
+
+@pytest.mark.django_db
+def test_on_a_key_only_what_a_policy_on_a_key_has_counts_as_stored(user):
+    """Elsewhere the rest of the check works. There the same pattern stops every call."""
+    organization = user.organization
+    elsewhere, there, inline = r"\p{A=B}", r"\p{C=D}", r"\p{E=F}"
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=False,
+        guardrails={
+            "rules": [
+                {"name": "input-validation", "config": {"deny_patterns": [elsewhere]}}
+            ],
+            "key_policies": [
+                {
+                    "checks": {
+                        "input-validation": {"config": {"deny_patterns": [inline]}}
+                    }
+                }
+            ],
+        },
+    )
+    _policy(organization, AgentccGuardrailPolicy.SCOPE_KEY, there, is_active=False)
+
+    def error(pattern, on_a_key):
+        config = {"deny_patterns": [pattern]}
+        section = {"checks": [{"name": "input-validation", "config": config}]}
+        return new_check_error(section, organization, "checks", on_a_key=on_a_key)
+
+    assert "cannot run in a policy on a key" in error(elsewhere, True)
+    for pattern, on_a_key in ((there, True), (inline, True), (elsewhere, False)):
+        assert error(pattern, on_a_key) is None
+    assert "would never match" in error(r"\p{G=H}", False)

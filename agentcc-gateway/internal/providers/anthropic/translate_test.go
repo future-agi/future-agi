@@ -1690,6 +1690,7 @@ func TestMapStopReason(t *testing.T) {
 		{"tool_use", "tool_calls"},
 		{"refusal", "content_filter"},
 		{"model_context_window_exceeded", "length"},
+		{"schema_enforcement_failed", "length"},
 		{"", "stop"},
 		{"something_unknown", "stop"},
 	}

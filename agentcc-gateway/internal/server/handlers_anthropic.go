@@ -148,10 +148,15 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// A routed request goes through the translation, which can take it to any
 	// provider. One that the translation cannot carry stays as it is written: the
 	// retries, the failover and the fallbacks run around the pass-through
-	// (messagesChain), over the providers that speak the Messages API.
-	passedChain := native && !managed && routed && !rc.Routing.ComputerUse.Required && messagesNeedsPassThrough(body, anthropicHeaders)
+	// (messagesChain), over the providers that speak the Messages API. So does one
+	// whose only chain is that of the model without its provider: it is not
+	// translated for it (messagesRoutingChain). An organization's maximum for a call
+	// would refuse it then (below), so it goes out alone there.
+	plainChain := !routed && h.onlyPlainFallbackPlan(rc, rc.FallbackRoute()) && orgCfg.ManagedPolicy().MaxCallCostUSD == nil
+	passedChain := native && !managed && !rc.Routing.ComputerUse.Required &&
+		(plainChain || routed && messagesNeedsPassThrough(body, anthropicHeaders))
 	nativePassThrough := native && !managed && !routed || passedChain
-	if routed || !nativePassThrough {
+	if routed || passedChain || !nativePassThrough {
 		// As on chat, a short timeout of the first model ends its attempt only
 		// (withModelAttemptTimeout), and the request keeps time for the models
 		// after it. A single pass-through call keeps the short one.
@@ -568,7 +573,11 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, err)
-		writeAnthropicErrorFromError(w, h.messagesFailure(w, rc, chain, err))
+		failure := h.messagesFailure(w, rc, chain, err)
+		if chain != nil {
+			h.nameRefusingProvider(w, rc, err, failure)
+		}
+		writeAnthropicErrorFromError(w, failure)
 		return
 	}
 
@@ -845,8 +854,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		held = newHeldStream(w)
 		answer.holdAll()
 	}
+	var errs *passedOnErrors // the client's writer, once the stream has started
 	finalize := func(detach bool) {
 		closeStream()
+		if errs != nil {
+			holdTail(held, errs.ended())
+		}
 		applyAnthropicStreamUsage(rc, &usage, output.chars)
 		chain.ended(ctx, nativeReason != capbudget.NativeCompleted, clientGone)
 		chain.book(rc)
@@ -857,6 +870,10 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
+		if errs != nil {
+			errs.settled(rc)
+			held.chargeFailure(rc)
+		}
 	}
 
 	// If upstream answered with a status of 300 or above, an error status or a
@@ -896,6 +913,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		return
 	}
 	flusher.Flush()
+	errs = newPassedOnErrors(w, flusher, rc)
+	defer errs.ended()
+	w, flusher = errs, errs
 
 	// Relay the stream one event at a time, each as it arrived. The
 	// boundaries let the relay act on message_stop and on an error event the
@@ -964,12 +984,14 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			rc.AddError(anthropicUpstreamStreamError(ev.Data()))
 			held.failedWith(ev.Raw)
+			errs.failed()
 		} else if anthropicUnnamedErrorFrame(ev) {
 			// An error frame with no event: line is relayed as sent too,
 			// its credentials removed.
 			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			held.failedWith(ev.Raw)
+			errs.failed()
 		} else {
 			// Bytes that are not SSE framing (a raw JSON error body, plain
 			// text), and a frame that is not one of the stream's events, are

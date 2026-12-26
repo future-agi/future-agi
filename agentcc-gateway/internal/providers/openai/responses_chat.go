@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -192,6 +193,9 @@ func (o OverResponses) Stream(ctx context.Context, req *models.ChatCompletionReq
 		if !ok {
 			continue
 		}
+		if err := answer.Check(data); err != nil {
+			return common.ReadError(err, 0, "responses stream read")
+		}
 		var ev responsesStreamEvent
 		if err := json.Unmarshal([]byte(data), &ev); err != nil {
 			slog.Warn("failed to parse responses stream event", models.ErrorTypeAttr(err), "provider", o.ProviderID)
@@ -353,7 +357,7 @@ type responsesFunctionCall struct {
 type responsesFunctionCallOutput struct {
 	Type   string `json:"type"`
 	CallID string `json:"call_id"`
-	Output string `json:"output"`
+	Output any    `json:"output"` // text, or a list of responsesContent
 }
 
 type responsesFunctionTool struct {
@@ -441,7 +445,7 @@ func responsesRequestFor(req *models.ChatCompletionRequest, stream bool, model s
 		return nil, err
 	}
 	out.ToolChoice = choice
-	messages := models.NormalizeLegacyFunctionCalls(req.Messages)
+	messages := models.MessagesFor(models.RouteResponses, req)
 	for _, m := range messages {
 		if m.Role == "assistant" {
 			for _, tc := range m.ToolCalls {
@@ -580,14 +584,14 @@ func responsesTextFormat(rf *models.ResponseFormat) json.RawMessage {
 func responsesInput(m models.Message) ([]any, *models.APIError) {
 	switch m.Role {
 	case "tool":
-		text, err := toolOutputText(m.Content)
+		output, err := toolOutput(m)
 		if err != nil {
 			return nil, err
 		}
 		return []any{responsesFunctionCallOutput{
 			Type:   "function_call_output",
 			CallID: m.ToolCallID,
-			Output: text,
+			Output: output,
 		}}, nil
 	case "assistant":
 		content, err := assistantContent(m.Content)
@@ -734,8 +738,16 @@ func assistantContent(raw json.RawMessage) ([]responsesContent, *models.APIError
 	return out, nil
 }
 
-// toolOutputText joins the text of a tool message, the only content a
-// function call output carries.
+// toolOutput is what a function call output carries: text, or a list when the
+// result has pictures or files in it.
+func toolOutput(m models.Message) (any, *models.APIError) {
+	if models.HasMedia(m) {
+		return inputContent(m.Content)
+	}
+	return toolOutputText(m.Content)
+}
+
+// toolOutputText joins the text of a tool message.
 func toolOutputText(raw json.RawMessage) (string, *models.APIError) {
 	parts, ok := contentParts(raw)
 	if !ok {
@@ -1257,7 +1269,7 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 // ChatRouteDrops names the settings omitted by a valid Responses attempt.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
 	if !p.ChatNeedsResponses(req) {
-		return "", nil
+		return common.ChatCompletionsRouteDrops(req)
 	}
 	return models.RouteResponses, p.overResponses().Drops(req)
 }

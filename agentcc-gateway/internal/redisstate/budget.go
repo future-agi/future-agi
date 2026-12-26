@@ -2,6 +2,7 @@ package redisstate
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"math"
@@ -100,20 +101,25 @@ func microsToUSD(micros int64) float64 {
 // setting TTL on first write. Values are integer microdollars.
 //
 // KEYS[1] = budget hash key
-// KEYS[2] = operation receipt key (present only when ARGV[4] > 0)
+// KEYS[2] = operation receipt key when ARGV[4] > 0, else the booking's marker, if any
 // ARGV[1] = cost in microdollars (int)
 // ARGV[2] = model field name ("model:<name>") or "" for no model
 // ARGV[3] = TTL in seconds (0 = no expiry)
 // ARGV[4] = receipt TTL in seconds (0 = not an operation, no receipt)
+// ARGV[5] = the marker's life in seconds
 //
-// Returns the new total spend in microdollars. A replayed operation returns
-// the current total without applying its delta again.
+// Returns the new total spend in microdollars. A replayed operation or booking
+// returns the current total without applying its delta again.
 var recordSpendScript = redis.NewScript(`
 local key = KEYS[1]
 local model_field = ARGV[2]
 local ttl = tonumber(ARGV[3])
 local receipt_ttl = tonumber(ARGV[4] or '0')
-if receipt_ttl > 0 and redis.call('HEXISTS', KEYS[2], key) == 1 then
+if receipt_ttl > 0 then
+    if redis.call('HEXISTS', KEYS[2], key) == 1 then
+        return redis.call('HGET', key, 'total') or '0'
+    end
+elseif KEYS[2] and redis.call('EXISTS', KEYS[2]) == 1 then
     return redis.call('HGET', key, 'total') or '0'
 end
 
@@ -129,7 +135,9 @@ if ttl > 0 then
         redis.call('EXPIRE', key, ttl)
     end
 end
-if receipt_ttl > 0 then
+if receipt_ttl == 0 then
+    if KEYS[2] and ARGV[1] ~= '0' then redis.call('SET', KEYS[2], '1', 'EX', ARGV[5]) end
+else
     redis.call('HSET', KEYS[2], key, ARGV[1])
     if redis.call('TTL', KEYS[2]) < receipt_ttl then
         redis.call('EXPIRE', KEYS[2], receipt_ttl)
@@ -204,6 +212,12 @@ return redis.call('HGET', key, 'total')
 // RecordSpend records cost to a budget counter in Redis.
 // Returns the new total spend in USD, or (-1, false) if unavailable.
 func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost float64) (float64, bool) {
+	return s.RecordSpendOnce(rand.Text(), org, level, key, period, model, cost)
+}
+
+// RecordSpendOnce is RecordSpend for a caller that sends a cost again when it had no
+// answer: the same id counts once while its marker stays (bookingLife).
+func (s *BudgetStore) RecordSpendOnce(id, org, level, key, period, model string, cost float64) (float64, bool) {
 	if s.client == nil || !s.client.Available() {
 		return -1, false
 	}
@@ -217,6 +231,11 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 	ttl := budgetTTL(period)
 	ttlSec := int64(ttl.Seconds())
 	keys, receiptSec := s.receiptKeys(redisKey, period)
+	// In braces: a Redis in cluster mode runs a script only on keys of one slot. For a
+	// name with a brace of its own there is no such marker.
+	if receiptSec == 0 && !strings.Contains(redisKey[len(s.prefix):], "}") {
+		keys = append(keys, s.prefix+"sent:{"+redisKey+"}:"+id)
+	}
 
 	var newTotal int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -225,7 +244,7 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
 		res, err := recordSpendScript.Run(ctx, rdb,
 			keys,
-			costMicros, modelField, ttlSec, receiptSec,
+			costMicros, modelField, ttlSec, receiptSec, s.client.bookingLife(),
 		).Int64()
 		if err != nil {
 			return err

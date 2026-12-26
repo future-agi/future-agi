@@ -2,19 +2,33 @@ package models
 
 import (
 	"bytes"
+	"context"
+	"slices"
 	"sync/atomic"
 )
 
-// The gateway adds a part to a client's request that it used to leave out without
-// a word: the schema of the answer. No list says for certain which provider and
-// model takes which one. So an attempt has two forms and no third. The first has
-// the schema. The earlier one is the request as the gateway sent it before it added
-// anything, byte for byte (WithoutAddedParts): it goes out when the provider refuses
-// the first, and at once when it is known that it would. The worst that can happen
-// to a request is that it goes out as before, a little later.
+// The gateway adds parts to a client's request that it used to leave out without a
+// word: the schema of the answer, pictures in the result of a tool, the mark of one
+// that failed. No list says for certain which provider and model takes which of them.
+// So an attempt has two forms. The first has each part, unless it is known that it
+// would be refused: then that part is as it was before. The earlier form is the
+// request as the gateway sent it before it added anything, byte for byte
+// (WithoutAddedParts): it goes out when the provider refuses the first. The worst
+// that can happen to a request is that it goes out as before, a little later.
 
 // WithoutAddedParts is req in the earlier form. req is not changed.
 func WithoutAddedParts(req *ChatCompletionRequest) *ChatCompletionRequest {
+	before := *WithEarlierSchema(req)
+	before.AsBefore = true
+	if req.TranslatedFrom == "google" {
+		return WithoutResultPictures(&before)
+	}
+	return &before
+}
+
+// WithEarlierSchema is req with the schema of its answer as it went out before, or
+// without one, and with every other part.
+func WithEarlierSchema(req *ChatCompletionRequest) *ChatCompletionRequest {
 	before := *req
 	before.SchemaAsBefore = true
 	if req.TranslatedFrom != "" {
@@ -41,6 +55,16 @@ func (r *ChatCompletionRequest) RequiredFormat() *ResponseFormat {
 	return r.ResponseFormat
 }
 
+// RequiredMessages is the messages that a model must be able to take, and that the
+// gateway's own limits count. The pictures in a Gemini client's function responses are
+// sent where they can be, and nobody is refused, or gets another model, for them.
+func (r *ChatCompletionRequest) RequiredMessages() []Message {
+	if r.TranslatedFrom == "google" {
+		return WithoutResultPictures(r).Messages
+	}
+	return r.Messages
+}
+
 // AnswerSchemaPart names the schema of a translated request that was left out, as
 // the translators name a field that has no place.
 const AnswerSchemaPart = "response_schema_unsupported"
@@ -57,6 +81,26 @@ type SentForm struct {
 type SentForms struct{ latest atomic.Pointer[SentForm] }
 
 func (s *SentForms) Set(form SentForm) { s.latest.Store(&form) }
+
+type sentFormsKey struct{}
+
+// WithSentForms returns ctx for an attempt that writes its forms to sent.
+func WithSentForms(ctx context.Context, sent *SentForms) context.Context {
+	return context.WithValue(ctx, sentFormsKey{}, sent)
+}
+
+// LeaveOut is called by an adapter that could not send parts of req after all, such as
+// a picture behind an address that does not answer. The answer names them.
+func LeaveOut(ctx context.Context, req *ChatCompletionRequest, parts ...string) {
+	sent, _ := ctx.Value(sentFormsKey{}).(*SentForms)
+	form := sent.Get()
+	if form == nil || len(parts) == 0 {
+		return
+	}
+	without := *form
+	without.LeftOut = append(slices.Clone(form.LeftOut), RouteNotes(req, slices.Clone(parts))...)
+	sent.Set(without)
+}
 
 // SentRequest is the request as the latest call sent it, which can lack a part that
 // was left out, for an estimate of what the provider read.

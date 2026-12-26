@@ -19,7 +19,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
-// An attempt that carries a schema that the gateway added has two forms
+// An attempt that carries a part that the gateway added has two forms
 // (models/added_parts.go). They are made here, from the client's own request and
 // for this provider and model alone, so that nothing that was left out or added
 // for one attempt goes along to the next. Each has the time that the attempt has.
@@ -30,34 +30,61 @@ type attemptForms struct {
 	first   models.SentForm
 	earlier *models.SentForm
 	asked   schemaSent
+	schema  bool // the first form adds the schema
+	more    bool // it adds other parts
 
 	started time.Time
 	within  time.Duration // the time that the attempt has, or unlimited
 }
 
-// partsAdder is an adapter that can carry more of a chat client's own request
-// than it did before.
+// schemaAdder is an adapter that sends the schema of a chat client's own request in
+// another way than before, and partsAdder one that sends more than before of a tool
+// result, or of a setting.
+type schemaAdder interface {
+	AddsSchema(*models.ChatCompletionRequest) bool
+}
+
 type partsAdder interface {
 	AddsParts(*models.ChatCompletionRequest) bool
 }
 
 func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) attemptForms {
-	forms := attemptForms{first: models.SentForm{Request: req}}
-	adder, _ := provider.(partsAdder)
+	first, earlier := models.SentForm{Request: req}, models.SentForm{Request: models.WithoutAddedParts(req)}
+	forms := attemptForms{started: time.Now(), within: timeOf(ctx)}
+	adder, _ := provider.(schemaAdder)
 	translated := req.TranslatedFrom != "" && !models.SameFormat(req.ResponseFormat, req.FormatBefore)
-	if !translated && (adder == nil || !adder.AddsParts(req)) {
-		return forms
+	if translated || adder != nil && adder.AddsSchema(req) {
+		forms.asked = schemaSentOf(rc, provider, req)
+		if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
+			earlier.LeftOut = []string{models.AnswerSchemaPart}
+		}
+		if !h.schemas.documentedBy(provider) || h.schemas.refused(forms.asked, forms.within) || translated && !h.takesSchema(rc, provider, req) {
+			first = models.SentForm{Request: models.WithEarlierSchema(req), LeftOut: slices.Clone(earlier.LeftOut)}
+		} else {
+			forms.schema = true
+		}
 	}
-	earlier := models.SentForm{Request: models.WithoutAddedParts(req)}
-	if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
-		earlier.LeftOut = []string{models.AnswerSchemaPart}
+	if req.TranslatedFrom == "google" { // its translation left the pictures out
+		if without := models.WithoutResultPictures(first.Request); without != first.Request {
+			earlier.LeftOut = append(earlier.LeftOut, models.ResultPicturesPart)
+			if forms.more = h.takesPictures(rc, req); !forms.more {
+				first = models.SentForm{Request: without, LeftOut: append(first.LeftOut, models.ResultPicturesPart)}
+			}
+		}
 	}
-	forms.asked, forms.started, forms.within = schemaSentOf(rc, provider, req), time.Now(), timeOf(ctx)
-	if failedHere(rc, req) || !h.schemas.documentedBy(provider) || h.schemas.refused(forms.asked, forms.within) || translated && !h.takesSchema(rc, provider, req) {
-		forms.first = earlier
-		return forms
+	if parts, ok := provider.(partsAdder); ok {
+		forms.more = parts.AddsParts(first.Request)
 	}
-	forms.earlier = &earlier
+	if !forms.schema && !forms.more { // nothing is added
+		return attemptForms{first: first}
+	}
+	if forms.more {
+		forms.asked = schemaSentOf(rc, provider, req)
+	}
+	if failedHere(rc, req) || forms.more && h.schemas.refused(forms.asked.anyPart(), forms.within) {
+		return attemptForms{first: earlier}
+	}
+	forms.first, forms.earlier = first, &earlier
 	return forms
 }
 
@@ -152,14 +179,20 @@ func timeOf(ctx context.Context) time.Duration {
 // tookTooLong remembers that a request with what forms adds was not answered in time.
 // Nobody knows how long the model would have needed without it, so for a while nothing
 // of the kind is sent there: no schema, whatever it is, for some callers write a new
-// one for each request. That holds for requests with as little time: a caller with a
-// limit of a second does not decide for the others.
+// one for each request, and no other part, for a picture stays in the conversation. That
+// holds for requests with as little time: a caller with a limit of a second does not
+// decide for the others.
 func (h *Handlers) tookTooLong(forms attemptForms) {
 	within := forms.within
 	if time.Since(forms.started) < within/10*9 { // the provider's own limit
 		within = unlimited
 	}
-	h.schemas.refuse(forms.asked.anySchema(), schemaKept, within)
+	if forms.schema {
+		h.schemas.refuse(forms.asked.anySchema(), schemaKept, within)
+	}
+	if forms.more {
+		h.schemas.refuse(forms.asked.anyPart(), schemaKept, within)
+	}
 }
 
 // sendChat makes an attempt's call, and once more in the earlier form when the
@@ -168,6 +201,7 @@ func (h *Handlers) sendChat(ctx context.Context, rc *models.RequestContext, prov
 	call func(context.Context, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error)) (*models.ChatCompletionResponse, error) {
 	forms, sent := h.formsOf(ctx, rc, provider, req), sentFormsOf(rc)
 	sent.Set(forms.first)
+	ctx = models.WithSentForms(ctx, sent)
 	resp, err := call(ctx, forms.first.Request)
 	if forms.earlier == nil {
 		return resp, err
@@ -210,6 +244,7 @@ func (h *Handlers) startStream(begin, live context.Context, rc *models.RequestCo
 	open streamCall, wait func(context.Context, <-chan models.StreamChunk, <-chan error) error) error {
 	forms, sent := h.formsOf(begin, rc, provider, req), sentFormsOf(rc)
 	sent.Set(forms.first)
+	live = models.WithSentForms(live, sent)
 	if forms.earlier == nil {
 		chunks, errs := open(live, forms.first.Request)
 		return wait(begin, chunks, errs)
@@ -246,11 +281,19 @@ type schemaSent struct {
 	model    string
 	tools    bool
 	schema   [sha256.Size]byte
+	other    bool // it stands for the other parts that the gateway adds
 }
 
-// anySchema stands for each schema that is sent there.
+// anySchema stands for each schema that is sent there, and anyPart for each picture and
+// whatever else is added.
 func (s schemaSent) anySchema() schemaSent {
 	s.tools, s.schema = false, [sha256.Size]byte{}
+	return s
+}
+
+func (s schemaSent) anyPart() schemaSent {
+	s = s.anySchema()
+	s.other = true
 	return s
 }
 
@@ -327,8 +370,8 @@ func (s *sentSchemas) refused(sent schemaSent, within time.Duration) bool {
 }
 
 // noteEarlierForm is told why the first form was given up and how the earlier one
-// ended. When that was refused too, the schema was not the reason, nor when the whole
-// request was too long.
+// ended. When that was refused too, or something else was added, the schema need not be
+// the reason, nor when the whole request was too long.
 func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms, first, second error) {
 	provider := ""
 	if rc != nil {
@@ -340,7 +383,7 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 		h.tookTooLong(forms)
 		return
 	}
-	if second != nil || tooLong(first) {
+	if !forms.schema || forms.more || second != nil || tooLong(first) {
 		return
 	}
 	switch status, _ := statusOf(first); {
@@ -392,6 +435,16 @@ func (h *Handlers) takesSchema(rc *models.RequestContext, provider providers.Pro
 	info := h.modelOf(rc, req)
 	return info != nil && info.Capabilities.ResponseSchema && rootFits(schema, req.Model) &&
 		!(len(req.Tools) > 0 && schemaBesideToolsRefused(provider, req.Model))
+}
+
+// takesPictures reports whether the pictures in a Gemini client's function responses
+// go out in the first form: the model is known to take pictures, by the catalogue or
+// the organization's Model Database.
+func (h *Handlers) takesPictures(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
+	if info := h.modelOf(rc, req); info != nil {
+		return info.Capabilities.Vision
+	}
+	return models.KnownForPictures(req.Model)
 }
 
 // leavesSchemaOut reports whether the adapter has no way to send this schema.
