@@ -69,25 +69,29 @@ const NONE = new Set();
 
 // The number of a turn stands beside what the user said, so the eye does not
 // cross the column for it. Its time shows only after a pause of five minutes
-// or on another day; else on hover and focus, without taking room.
+// or on another day; else on hover and focus, without taking room. One column
+// has no room for it beside the number: there the number's tooltip has it.
 function Numbered({ x }) {
-  const { model } = useReader();
+  const { model, wide } = useReader();
   const before = model.turns[x.n - 2]?.at;
   const other = x.at && before && !sameDay(before, x.at);
-  const pause = x.at && before && x.at - before >= PAUSE;
+  const stands = other || (x.at && before && x.at - before >= PAUSE);
+  const full = x.at ? moment(x.at) : "";
   return (
     <p className="no" aria-hidden="true">
-      {x.at && (
-        <Tooltip title={moment(x.at)} arrow>
+      {x.at && (stands || wide) && (
+        <Tooltip title={full} arrow>
           <time
             dateTime={x.at.toISOString()}
-            className={other || pause ? undefined : "quiet"}
+            className={stands ? undefined : "quiet"}
           >
             {`${other ? `${dayOf(x.at)}, ` : ""}${clock(x.at)}`}
           </time>
         </Tooltip>
       )}
-      <b>{x.no}</b>
+      <Tooltip title={stands || wide ? "" : full} arrow>
+        <b>{x.no}</b>
+      </Tooltip>
     </p>
   );
 }
