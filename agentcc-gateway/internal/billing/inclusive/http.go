@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -51,7 +53,7 @@ func (a HTTPAdapters) send(ctx context.Context, method, target, token string, bo
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("reconciliation HTTP status %d", res.StatusCode)
+		return nil, statusError{res.StatusCode, res.Header.Get("Retry-After")}
 	}
 	data, e := io.ReadAll(io.LimitReader(res.Body, 1<<20+1))
 	if e != nil || len(data) > 1<<20 {
@@ -85,7 +87,10 @@ func (a HTTPAdapters) Generation(ctx context.Context, id string) (Generation, er
 		return Generation{}, fmt.Errorf("invalid generation response")
 	}
 	g := Generation{ID: response.Data.ID, Model: response.Data.Model, CostUSD: string(response.Data.Cost)}
-	if g.ID != id || g.Model == "" {
+	if g.ID != "" && g.ID != id {
+		return Generation{}, errOtherGeneration
+	}
+	if g.ID == "" || g.Model == "" {
 		return Generation{}, fmt.Errorf("generation identity mismatch")
 	}
 	if _, _, e = Charge(g.CostUSD); e != nil {
@@ -93,6 +98,51 @@ func (a HTTPAdapters) Generation(ctx context.Context, id string) (Generation, er
 	}
 	return g, nil
 }
+
+// statusError is an answer other than a 2xx.
+type statusError struct {
+	code       int
+	retryAfter string
+}
+
+func (e statusError) Error() string { return fmt.Sprintf("reconciliation HTTP status %d", e.code) }
+
+var errOtherGeneration = errors.New("generation identity mismatch")
+
+// ErrNoCost says that the provider will not tell this cost, however often it is asked.
+var ErrNoCost = errors.New("the provider does not tell the cost of this generation")
+
+// TooManyLookupsError says that the provider refused the lookup only because there
+// were too many. RetryAfter is how long it asks to wait, 0 when it does not say.
+type TooManyLookupsError struct{ RetryAfter time.Duration }
+
+func (e TooManyLookupsError) Error() string { return "too many cost lookups" }
+
+// GenerationCost asks once for the cost of generation id, in upstream micros. An
+// error that is not ErrNoCost means not yet. The provider may still change a cost
+// that it told, and it can be 0 before it is known.
+func (a HTTPAdapters) GenerationCost(ctx context.Context, id string) (int64, error) {
+	g, err := a.Generation(ctx, id)
+	if err != nil {
+		var status statusError
+		refused := errors.As(err, &status) &&
+			(status.code == http.StatusBadRequest || status.code == http.StatusUnauthorized || status.code == http.StatusForbidden)
+		if refused || errors.Is(err, errOtherGeneration) {
+			return 0, fmt.Errorf("%w: %w", ErrNoCost, err)
+		}
+		if status.code == http.StatusTooManyRequests {
+			seconds, err := strconv.ParseUint(status.retryAfter, 10, 16)
+			if err != nil {
+				seconds = 0
+			}
+			return 0, TooManyLookupsError{RetryAfter: time.Duration(seconds) * time.Second}
+		}
+		return 0, err
+	}
+	upstream, _, err := Charge(g.CostUSD)
+	return upstream, err
+}
+
 func (a HTTPAdapters) Refund(ctx context.Context, org, request string, micros int64, reason string) error {
 	if a.RefundToken == nil || micros <= 0 || org == "" || request == "" {
 		return fmt.Errorf("invalid refund request")

@@ -82,6 +82,7 @@ type BillingState struct {
 	AdmissionCaptured   bool
 	HoldMicros          int64
 	Reserved            bool
+	WaitsForCost        bool  // the call has ended and is settled later (billing/finalcost)
 	HoldUnconfirmed     bool  // the ledger may have taken a hold the gateway got no answer for
 	BesideUncovered     bool  // the last hold was refused only because another uncovered call of the org runs
 	InclusiveHoldMicros int64 // current attempt's bound, not the request sum

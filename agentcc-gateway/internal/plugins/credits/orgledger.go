@@ -66,6 +66,14 @@ func (o *OrgLedger) Void(ctx context.Context, org, holdID string, rec billing.Se
 	return o.l.Void(ctx, org, holdID, rec)
 }
 
+// KeepWaiting is billing.Ledger.KeepWaiting.
+func (o *OrgLedger) KeepWaiting(ctx context.Context, org, holdID string, ttl time.Duration) (bool, error) {
+	if o.l == nil {
+		return false, billing.ErrUnavailable
+	}
+	return o.l.KeepWaiting(ctx, org, holdID, ttl)
+}
+
 // voidReplayer voids what a SettlementRetryQueue replays.
 type voidReplayer struct{ *OrgLedger }
 

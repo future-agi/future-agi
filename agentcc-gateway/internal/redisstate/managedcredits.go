@@ -136,6 +136,21 @@ func (s *ManagedCreditStore) Settle(ctx context.Context, org, holdID string, rec
 	return s.finish(ctx, org, holdID, rec, rec.BilledMicros)
 }
 
+// KeepWaiting implements billing.Ledger.
+func (s *ManagedCreditStore) KeepWaiting(ctx context.Context, org, holdID string, ttl time.Duration) (held bool, err error) {
+	if err := validOrg(org); err != nil {
+		return false, err
+	}
+	k, now := s.keys(org), s.now()
+	err = s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
+		var err error
+		held, err = keepWaitingScript.Run(ctx, rdb, []string{k.acct, k.holds, k.holdexp},
+			holdID, now.Add(ttl).UnixMilli(), now.UnixMilli()).Bool()
+		return err
+	})
+	return held, err
+}
+
 // Void implements billing.Ledger: VOID, writing rec as a void record.
 func (s *ManagedCreditStore) Void(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
 	rec.Kind = billing.KindVoid
@@ -381,7 +396,33 @@ if left >= micros then return state('in_flight') end
 return state('insufficient')
 `)
 
-// settleScript is SETTLE and VOID, once per hold id: release hold ARGV[1],
+// keepWaitingScript is KEEPWAITING: the hold ARGV[1] lives until ARGV[2] (ms) at least.
+// Its call goes from the account's field uncovered to waiting, unless the call named
+// there still holds at ARGV[3], now (ms). It is then the field waiting_next, and SETTLE
+// of the other call moves it. RESERVE reads neither field. A hold without an expiry
+// belongs to an owned request and is not touched.
+//
+// KEYS: acct, holds, holdexp.
+var keepWaitingScript = redis.NewScript(`
+local id = ARGV[1]
+local expires = redis.call('ZSCORE', KEYS[3], id)
+if not expires or redis.call('HEXISTS', KEYS[2], id) == 0 then return 0 end
+if tonumber(expires) < tonumber(ARGV[2]) then redis.call('ZADD', KEYS[3], ARGV[2], id) end
+local place = redis.call('HMGET', KEYS[1], 'uncovered', 'waiting')
+if place[1] == id then
+  local other = place[2] and redis.call('ZSCORE', KEYS[3], place[2])
+  if not other or tonumber(other) <= tonumber(ARGV[3]) then
+    redis.call('HDEL', KEYS[1], 'uncovered', 'uncovered_until', 'waiting_next')
+    redis.call('HSET', KEYS[1], 'waiting', id)
+  else
+    redis.call('HSET', KEYS[1], 'waiting_next', id)
+  end
+end
+return 1
+`)
+
+// settleScript is SETTLE and VOID, once per hold id: release hold ARGV[1], give back
+// the place of the call in waiting_next when ARGV[1] was waiting (KEEPWAITING),
 // add ARGV[2] micros to spent (overshoot allowed; 0 for a void), XADD the
 // record (ARGV[5] on, field value pairs) to the outbox and set the settled
 // marker for ARGV[3] seconds. When ARGV[4] is 1 (a managed tool spend) the
@@ -397,6 +438,14 @@ var settleScript = redis.NewScript(luaState + `
 if redis.call('EXISTS', KEYS[6]) == 1 then return redis.error_reply('ownership changed; retry owned settlement') end
 if redis.call('EXISTS', KEYS[4]) == 1 then return state('duplicate') end
 release(ARGV[1])
+local place = redis.call('HMGET', KEYS[1], 'uncovered', 'waiting', 'waiting_next')
+if place[2] == ARGV[1] and place[3] then
+  if place[1] == place[3] then
+    redis.call('HDEL', KEYS[1], 'uncovered', 'uncovered_until')
+    redis.call('HSET', KEYS[1], 'waiting', place[3])
+  end
+  redis.call('HDEL', KEYS[1], 'waiting_next')
+end
 local status = 'ok'
 local loss = 0
 if redis.call('EXISTS', KEYS[1]) == 0 then

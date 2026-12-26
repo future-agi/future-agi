@@ -8,6 +8,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
@@ -65,6 +66,8 @@ type Plugin struct {
 	// noFiles reports that a model takes no files, so that a PDF for it is read for
 	// a fee; nil or false is not known.
 	noFiles func(providerID, model string) bool
+	// bookers count a call's cost after this plugin (SetBookers).
+	bookers []finalcost.Booker
 	// unknownMax is the models whose missing maximum output was logged.
 	unknownMax sync.Map
 }

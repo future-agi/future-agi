@@ -154,6 +154,12 @@ type Ledger interface {
 	// Void releases holdID's hold and appends rec as a void record (zero
 	// amounts), at most once per hold id.
 	Void(ctx context.Context, org, holdID string, rec Settlement) (SettleResult, error)
+	// KeepWaiting lets the hold of a call that has ended, and waits for its cost, live
+	// for ttl from now, when that is longer than it would. If the call has the org's
+	// place for an uncovered call, it gives the place back, unless another call that
+	// gave it back still waits. It then gives the place back when that one is settled or
+	// voided. held is false when holdID holds nothing any more.
+	KeepWaiting(ctx context.Context, org, holdID string, ttl time.Duration) (held bool, err error)
 	// Grant applies a granted push: granted only when push.Version is newer
 	// than the stored version, and spent = max(spent, floor) always. It
 	// creates a missing account.
