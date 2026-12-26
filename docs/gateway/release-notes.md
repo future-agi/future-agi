@@ -116,6 +116,35 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 
 **Who notices:** programs that read `GET /v1/key`. **What to do:** nothing.
 
+### A new guardrail check that can never match a request is refused when it is saved
+
+- A new check with an `expression` that the gateway cannot read, or whose patterns
+  are all ones it cannot compile, is refused with the place of the mistake, such as
+  "a value is missing at the end". Before, it was saved, shown as on, and never
+  matched a request.
+- A check with a mistake that a request can match is saved as before. The answer names
+  the mistake in `guardrail_notes`. When only a part of a check is sent, the check
+  is judged as it stands after the save.
+- A rule or pattern that the organization has stored already is never refused, in no
+  version, policy or check, on or off, except patterns in key policies, which were
+  checked before. Nothing about it changes.
+- The Rules and Policies pages and the answers name every saved check with a mistake,
+  and say what is known of it: that it never matches a request, that it acts on every
+  call, that the rest works, or that it may let through or block other calls than you
+  mean.
+- `guardrail-configs/validate-cel` names the mistakes that the gateway finds. An
+  unknown field of `request` is none, because a request may have fields of its own.
+  It can answer `valid: false` for a rule that a save still takes, with a note.
+- The gateway writes a warning with the name of a check whose rule it cannot read.
+
+Proof: `TestSavedRulesActAsTheAppSays`,
+`test_a_new_check_that_would_never_act_is_refused`,
+`test_a_part_is_judged_with_what_is_stored`,
+`test_a_stored_text_is_refused_on_no_way`.
+
+**Who notices:** programs that save expression rules or patterns. **What to do:**
+correct what the answer names. For older checks, open Guardrails > Rules.
+
 ### Daily caps cannot be turned on by API either
 
 - `budgets.admission_caps_enabled: true` is refused with HTTP `400` by every call that
@@ -221,6 +250,46 @@ lists them as `payload_unavailable`. Before going back to an older version, look
 at the numbers of waiting events (`waitingCount`): with more than 1,000 kept for
 one organization, the older version can neither send, give up nor take events for
 it. Delete triggers until fewer are left; that drops their events.
+
+### An event that was not delivered can be sent again
+
+- `POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive`
+  sends a failed event once more, for example when the plan limit that refused it
+  was raised. It answers 202. The body is optional: `{"by": "..."}` names who
+  asked, and the list of deliveries says it (`sentAgain`).
+- The event keeps its delivery id, so a receiver that did take it answers for the
+  run it has already started. When the receiver is away, the event waits like any
+  other.
+- A failed event is kept for this until 24 hours after it came
+  (`sendAgainUntil` in the list), and is forgotten earlier when its trigger, its
+  connection or its organization is deleted, or when the connection has another
+  account, key, owner or destination. After that the answer is 409
+  `delivery_not_kept`. Test events are not kept, nor are events that were
+  rejected.
+- While the connection is switched off or has to be signed in again, the request
+  is refused (409 `connector_not_connected`) and the event stays kept.
+- Kept events take only what the events that wait leave free of the limits above.
+  When there is no room the oldest go first, after the delivery records that are
+  older than a day, and new events are not refused for them. An organization
+  holds no more than before.
+- While the trigger is switched off the request is refused (409
+  `trigger_disabled`).
+- When an organization is erased, `trigger_events` counts the kept events too.
+- An older gateway reads the stored state, and drops what is kept with its next
+  change of it. The sealed content of these events then expires by itself within
+  about a day, also when their trigger or organization is deleted meanwhile.
+
+Proof: `TestTriggerRefusedEventCanBeSentAgain`,
+`TestTriggerSentAgainWaitsForAReceiverThatIsAway`,
+`TestTriggerKeptEventGoesInTime`, `TestTriggerSwitchedOffSendsNothingAgain`,
+`TestTriggerSendAgainRefusals`, `TestTriggerNotKept`,
+`TestTriggerKeptEventsMakeRoom`, `TestTriggerKeptEventsLeaveAFullSnapshot`,
+`TestTriggerOldReceiptsGoBeforeKeptEvents`,
+`TestTriggerKeptEventOutlivesItsConnection`,
+`TestTriggerKeptMeanwhileKeepsItsBody`, `TestControlPlaneTellsAConnectionThatIsOff`,
+`TestTriggerOlderGatewayReadsKeptEvents`, `TestTriggerKeptEventsStayWhole`.
+
+**Who notices:** owners who look at a trigger's deliveries. **What to do:** nothing.
 
 ### "Resources and prompts" lists what the MCP servers offer
 
@@ -873,12 +942,17 @@ wait, and some get this 503.
 - With more entries than the gateway has room for, the answer is
   `413 too_many_entries`. It names the list, its number of entries and how many are
   possible.
-- Batches and Google's `generateContent` with more than 16 KiB now also wait for
-  their turn to be decoded (`server.max_waiting_bodies`).
+- This also holds for token counts (`/v1/count_tokens`, `/v1/messages/count_tokens`
+  and Google's `countTokens`), `/v1/rerank`, `/v1/search`, Google's `embedContent`,
+  assistants, threads and vector stores.
+- These routes, batches and Google's `generateContent` now also wait for their turn
+  to be decoded when a body has more than 16 KiB (`server.max_waiting_bodies`).
 - `server.max_in_flight_body_bytes: 0` turns the count off.
   `server.max_waiting_bodies: 0` does not.
 
 Proof: `TestEntriesCountForWhatTheyKeep`,
+`TestAnEntryCountsForWhatItsCheckNeeds`,
+`TestAnEntryOfTheWrongTypeCounts`,
 `TestEntriesWaitForRoom`,
 `TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
 `TestTooManyEntries`,
@@ -1055,8 +1129,7 @@ Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
   caller was told what the provider asked for, up to days.
 - Retries and failover judge both kinds of request by the provider's own status. 502 is
   in the retry list when an organization names no list of its own. It no longer repeats
-  an unstreamed request that the provider refused with 402, 408, 409, 413, 418, 422 or
-  451. A provider's 408 counts as a timeout for both, so with `on_timeout` it moves to
+  an unstreamed request that the provider refused with 402, 408, 409, 413, 418, 422 or 451. A provider's 408 counts as a timeout for both, so with `on_timeout` it moves to
   the next provider.
 
 Proof: `TestAProvidersRefusalReadsTheSameInEveryForm`,
@@ -1486,26 +1559,37 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
 - With a tool policy, a request over `/v1/responses` that offered a custom tool (such as
   `apply_patch` of a coding agent) or an MCP server was refused as a whole. Both are
   read now, with their calls, the questions whether a server may be called, and the
-  compaction items. On this route a list names a custom tool by its own name or all of
-  them by `custom`, and a server by `mcp:<server_label>` or all of them by `mcp`. On
-  chat, a custom tool and an MCP server go by `custom` and `mcp` only. On
-  `/v1/messages`, a server goes by `mcp:<name>` only.
+  compaction items.
+- On chat and on `/v1/responses`, a list names a custom tool by its own name or all of
+  them by `custom`. On `/v1/messages` a custom tool goes by its own name only, as every
+  tool of the caller does there: `custom` does nothing.
+- On chat, `/v1/messages` and `/v1/responses`, a list names a server by `mcp:<its name>`
+  or all of them by `mcp`. On chat and `/v1/responses` its name is `server_label`. Before,
+  chat knew only `custom` and `mcp`, and `/v1/messages` only `mcp:<name>`.
 - The label of a server is what the caller writes, and the gateway does not look at the
-  address. So on `/v1/responses` and on chat, `mcp` in the list of denied tools keeps
-  servers out. A server's own name keeps out only one that is called so.
-- On `/v1/responses`, a denied name that the request gives for a tool of a server does not
-  reach the provider, which calls such tools on its own. `reject` refuses the request
-  with 403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
+  address. So `mcp` in the list of denied tools keeps servers out. A server's own name
+  keeps out only one that is called so.
+- A denied name that the request gives for a tool of a server does not reach the
+  provider, which calls such tools on its own. `reject` refuses the request with 403.
+  `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
   left. It takes the name out of `require_approval` too: a `never` filter goes with its
-  last name, and when no filter is left, every call needs approval. The choice of such a
-  tool, and a yes to a call of it, are refused.
+  last name, and when no filter is left, every call needs approval. On `/v1/messages`
+  the names are in `tool_configuration`.
+- On `/v1/responses`, the choice of such a tool, and a yes to a call of it, are refused
+  too. On chat and on `/v1/messages` they are not looked at: `tool_choice` with the name
+  of a denied tool of a server goes to the provider. Keep the server out there with `mcp`.
 - An entry without `allowed_tools` offers all tools of its server, and the policy does not
   know which. A denied name does not hold for it, unless `require_approval` names the tool:
   then `strip` takes the whole entry out.
-- On chat and on `/v1/messages`, the names inside a server's entry are not looked at. Keep
-  the server out there with `mcp` (chat) or `mcp:<name>` (Messages).
+- Where a list denies tools, an entry whose names cannot be read is refused with 400. On
+  chat these are a custom tool or a server with a field that stands there twice, a list of
+  a server's tools that is no list of names, and a server that names tools and has no
+  `server_label`. On `/v1/messages` and `/v1/responses` it is such a list.
 - A yes to a call needs its question, in the request or in the previous response. Where a
   list denies tools, a yes without it is refused.
+- The request log counts the tools of servers that were taken out, in
+  `tool_names_filtered`, beside the entries in `tools_filtered`. A tool that stands in
+  several lists of one server counts once.
 - The calls of a provider's tool or an MCP server that the request no longer offers are
   no reason to refuse it. The calls of a tool that is taken out are, unless another tool
   that stays makes such calls too, as with two web search tools.
@@ -1517,10 +1601,14 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   provider's tool, that the gateway does not know is refused with any tool policy.
   **What to do** there: leave the forbidden tool out of the request.
 
-**Who notices:** organizations with a tool policy. **What to do:** with a list of denied
-tools only, custom tools and MCP servers on `/v1/responses` now reach the provider. Add
-`custom` or `mcp` to the list to keep them out as before. With a list of allowed tools,
-name the custom tools and MCP servers of your agents in it; the others are taken out.
+**Who notices:** organizations with a tool policy. **What to do:** check the lists for
+the words `custom` and `mcp`, for `mcp:` names and for the names of custom tools: they now
+hold as said above. A conversation on `/v1/messages` that has called a server before is
+refused with 400 from now on when a list with `mcp` takes that server out: start a new one,
+or allow the server. With a list of denied tools only, custom tools and MCP servers on
+`/v1/responses` now reach the provider. Add `custom` or `mcp` to the list to keep them out
+as before. With a list of allowed tools, name the custom tools and MCP servers of your
+agents in it; the others are taken out.
 
 Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
 `TestNativeStripReadsTheCallsOfTheProvidersOwnTools`,
@@ -1531,7 +1619,10 @@ Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
 `TestNativeStripKeepsTheCallsThatAToolThatStaysMakes`,
 `TestPolicyNamesCustomToolsAndMCPServersOfResponses`,
 `TestPolicyDeniesAToolThatTheRequestNamesOnAServer`,
-`TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider`.
+`TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider`,
+`TestAListMeansTheSameOnEveryRoute`, `TestChatToolsWithoutAReadableName`,
+`TestAServerListThatCannotBeReadIsRefusedOnlyWhereAListDenies`,
+`TestADeniedNameThatStandsOftenIsOneToolAndTakesNoTime`.
 
 ### The action `redact` applies on every route
 
@@ -5156,6 +5247,25 @@ Proof: `TestFailedStreamOverTheResponsesAPICostsTheTokensItReports`,
 managed credits, and gateway keys with a budget on an own provider key: the budget is used
 up faster by such calls. Also budgets of keys with streamed calls to GPT-5.6 and GPT-6
 that write long prompts to the cache. They all show the true cost. **What to do:**
+nothing.
+
+### The rest of what a provider reports about a call
+
+- A streamed call of a Gemini client that goes over the Responses API, and one on a
+  connected subscription account, can end with an error after a part of the answer. Their
+  recorded cost is that of the tokens the provider reports now. It was estimated from the
+  visible text, so it rises. A call that fails before that costs nothing, as before.
+- A token count that is written as `1200.0` or `"1200"` is read in every chat, completion
+  and `/v1/responses` answer. A chat answer with such a count ended in a 502, and a
+  `/v1/responses` call on an organization's own provider key had no cost. A count that
+  cannot be read is estimated.
+
+Proof: `TestFailedStreamOnAnOwnKeyIsRecordedAtTheTokensItReports`,
+`TestAFailedAccountStreamTellsWhatItUsed`, `TestCountsInAnotherFormArePriced`.
+
+**Who notices:** organizations whose Gemini clients call OpenAI models with tools, or that
+use a connected subscription account, when a provider fails in the middle of an answer.
+Nothing is charged for either: the recorded cost shows the true use. **What to do:**
 nothing.
 
 ### A charge on a prepaid key counts once

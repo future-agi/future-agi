@@ -13,9 +13,11 @@ const simulationSx = {
 const SOURCE_CONFIG = {
   dataset_row: { label: "Dataset Row", color: "primary" },
   trace: { label: "Trace", color: "secondary" },
+  trace_session: { label: "Session", color: "warning" },
   observation_span: { label: "Span", color: "info" },
   prototype_run: { label: "Prototype", color: "success" },
   call_execution: { label: "Simulation", sx: simulationSx },
+  pairwise: { label: "Pairwise", color: "default" },
 };
 
 export default function SourceBadge({ sourceType }) {

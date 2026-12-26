@@ -230,6 +230,7 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 		if removed := snapshot.Len() - prepared.Len(); removed > 0 {
 			rc.Metadata["tools_filtered"] = strconv.Itoa(removed)
 		}
+		noteRemovedNames(rc, snapshot.NamedCount()-prepared.NamedCount())
 	}
 	if current, ok := view.(*toolview.NativeRequest); ok {
 		state.owner = current

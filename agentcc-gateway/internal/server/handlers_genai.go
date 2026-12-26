@@ -101,7 +101,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	applyCacheHeaders(rc, r)
 
 	// Read request body.
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		genaifmt.WriteAPIError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
@@ -1146,8 +1146,12 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)
 
+	var failure *models.APIError // the provider's, which can tell what the call used
 	finalize := func(detach bool) {
 		applyCanonicalStreamUsage(rc, usageCh)
+		if failure != nil {
+			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
+		}
 		// After the usage: the tee has finished writing the capture.
 		giveChecksTheStreamedAnswer(rc, capture)
 		held.beforeChecks(rc, capture.complete())
@@ -1283,6 +1287,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				// and its code is provider text too: the log records it
 				// through rc.LoggedError, redacting request credentials.
 				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(providerErr))
+				errors.As(providerErr, &failure)
 				fail(genaiStreamEndError(ctx, ctx, rc, providerErr), ctx.Err() != nil)
 				return
 			}

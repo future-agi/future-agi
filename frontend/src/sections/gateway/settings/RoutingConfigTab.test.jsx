@@ -189,7 +189,9 @@ describe("BP-14 org routing chain editing", () => {
     render(<Draft chains={{ A: ["B"] }} />);
     const add = screen.getByRole("button", { name: "Add fallback" });
     expect(add).toBeDisabled();
-    expect(screen.getByText(/Only added models are saved/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/It is saved at the end of its chain/),
+    ).toBeInTheDocument();
     add.click();
     expect(onChange).not.toHaveBeenCalled();
     await userEvent.click(
