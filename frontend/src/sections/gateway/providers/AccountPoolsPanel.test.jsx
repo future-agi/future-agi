@@ -391,7 +391,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     // It says what happens here, and that the provider is not asked.
     expect(
       screen.getByText(
-        /Its stored sign-in is removed here\. To end it at the provider too, sign out there\./,
+        /Its stored sign-in is removed here\. To end it at the provider too, remove this app's access in your account settings there\./,
       ),
     ).toBeInTheDocument();
     await userEvent.click(confirmBtn);

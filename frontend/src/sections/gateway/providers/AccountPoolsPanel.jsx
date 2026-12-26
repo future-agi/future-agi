@@ -1313,7 +1313,7 @@ export default function AccountPoolsPanel({
         title="Disconnect subscription"
         content={
           removeTarget
-            ? `Disconnect "${removeTarget.label || removeTarget.provider}"? Its stored sign-in is removed here. To end it at the provider too, sign out there.`
+            ? `Disconnect "${removeTarget.label || removeTarget.provider}"? Its stored sign-in is removed here. To end it at the provider too, remove this app's access in your account settings there.`
             : ""
         }
         action={
