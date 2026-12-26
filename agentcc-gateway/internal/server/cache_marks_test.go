@@ -61,7 +61,11 @@ func TestCacheMarksReachBedrock(t *testing.T) {
 			`{"toolResult":{"toolUseId":"t2","content":[{"text":"two"}]}},` + point + `]`,
 			`{"image":{"format":"png","source":{"bytes":"iVBORw0KGgo="}}},` + point + `]`,
 		}, 6, ""},
-		{"Nova", "us.amazon.nova-pro-v1:0", converseAnswer, aws, []string{`{"text":"The rules."},` + hourPoint}, 5, "cache_control"},
+		{"a Claude that keeps five minutes only", "us.anthropic.claude-sonnet-4-20250514-v1:0", converseAnswer, aws, []string{
+			`{"toolSpec":{"name":"find","inputSchema":{"json":{"type":"object"}}}},` + point + `]`,
+			`{"text":"The rules."},` + point,
+		}, 6, "cache_control"},
+		{"Nova", "us.amazon.nova-pro-v1:0", converseAnswer, aws, []string{`{"text":"The rules."},` + point}, 5, "cache_control"},
 		{"another model on Bedrock", "us.meta.llama4-maverick-17b-instruct-v1:0", converseAnswer, aws, []string{`"system":[{"text":"You help.The rules."}]`}, 0, "cache_control"},
 		{"OpenAI", "gpt-4o", chatAnswer, openai, []string{`"content":"A long document. What is in it?"`}, 1, "cache_control"},
 	} {

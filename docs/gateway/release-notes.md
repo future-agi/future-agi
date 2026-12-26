@@ -1039,7 +1039,8 @@ To send a chat request without a fallback, add the header
 - They go to Claude, over InvokeModel and Converse, and to Nova, which takes none on a
   tool, at the place where the client put them: in the system text, on a tool, a text, a
   picture, a tool call or a tool result. A mark on the whole request goes to its last
-  message. `"ttl": "1h"` is kept, and the hold of a managed price counts with it.
+  message. `"ttl": "1h"` is kept for Claude from 4.5 on; the others keep five minutes. The hold
+  of a managed price counts with the hour.
 - The same marks were left out of a request to Claude that is translated on its way,
   except those of the system text.
 - A model that refuses them gets the request once more as before.

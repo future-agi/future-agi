@@ -39,7 +39,9 @@ func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 	messages := withoutParts(req, addedMedia(route, req))
 	switch {
 	case TakesCacheMarks(route, req):
-		messages = withCacheMarks(messages)
+		if messages = withCacheMarks(messages); route == RouteBedrock {
+			messages = withBedrockTTLs(req.Model, messages)
+		}
 	case route == RouteBedrock:
 		messages = withoutCacheMarks(messages)
 	}

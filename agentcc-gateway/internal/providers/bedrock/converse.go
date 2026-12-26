@@ -214,8 +214,6 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	modelID := askedModelID(req.Model)
 	cr := &converseRequest{}
 
-	marks := models.TakesCacheMarks(models.RouteBedrock, req)
-
 	cfg := converseInference{Temperature: req.Temperature, TopP: req.TopP}
 	switch {
 	case req.MaxTokens != nil:
@@ -286,10 +284,8 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 					Strict:      t.Function.Strict,
 				},
 			})
-			if marks && models.BedrockTakesToolMark(modelID) {
-				if point := cachePoint(t.CacheMark.Control()); point != nil {
-					tc.Tools = append(tc.Tools, converseTool{CachePoint: point})
-				}
+			if point := cachePoint(models.BedrockToolMark(req, t)); point != nil {
+				tc.Tools = append(tc.Tools, converseTool{CachePoint: point})
 			}
 		}
 		if len(tc.Tools) > 0 {

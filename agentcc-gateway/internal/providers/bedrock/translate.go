@@ -291,9 +291,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 				InputSchema: t.Function.Parameters,
 				Strict:      t.Function.Strict,
 			})
-			if models.TakesCacheMarks(models.RouteBedrock, req) {
-				br.Tools[len(br.Tools)-1].CacheControl = t.CacheMark.Control()
-			}
+			br.Tools[len(br.Tools)-1].CacheControl = models.BedrockToolMark(req, t)
 		}
 	}
 

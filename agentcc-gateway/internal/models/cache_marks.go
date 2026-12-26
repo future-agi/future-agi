@@ -104,11 +104,58 @@ var cacheControl = []byte(`"cache_control"`)
 func leavesCacheMarks(route ChatRoute, req *ChatCompletionRequest) bool {
 	switch {
 	case route == RouteBedrock && TakesCacheMarks(route, req): // Nova has none on a tool
-		return !BedrockTakesToolMark(req.Model) && slices.ContainsFunc(req.Tools, func(t Tool) bool { return t.CacheMark != nil })
+		return !BedrockTakesToolMark(req.Model) && slices.ContainsFunc(req.Tools, func(t Tool) bool { return t.CacheMark != nil }) ||
+			req.AsksHourWrite() && bedrockTTL(req.Model, "1h") == ""
 	case route == RouteChat, route == RouteMessages, route == RouteMiniMax: // those of the system text go in its content
 		return !TakesCacheMarks(route, req) && req.someMark(func(_ CacheMark, role string) bool { return role != "system" })
 	}
 	return hasCacheMarks(req)
+}
+
+// BedrockToolMark is the cache_control of a tool for Bedrock, nil for none.
+func BedrockToolMark(req *ChatCompletionRequest, tool Tool) json.RawMessage {
+	if tool.CacheMark == nil || !TakesCacheMarks(RouteBedrock, req) || !BedrockTakesToolMark(req.Model) {
+		return nil
+	}
+	mark := *tool.CacheMark
+	mark.TTL = bedrockTTL(req.Model, mark.TTL)
+	return mark.Control()
+}
+
+// bedrockTTL is the time of a mark for Bedrock: an hour for a Claude from 4.5 on, and
+// "" for the usual five minutes. Bedrock can refuse any other where it is written.
+func bedrockTTL(model, ttl string) string {
+	family, version := claudeVersion(model)
+	older := family == "" || family[0] <= '9' // its version stands before the family
+	if ttl == "1h" && !older && version >= 405 {
+		return ttl
+	}
+	return ""
+}
+
+// withBedrockTTLs is messages with the times that Bedrock takes.
+func withBedrockTTLs(model string, messages []Message) []Message {
+	messages = slices.Clone(messages)
+	for i := range messages {
+		m := &messages[i]
+		m.CacheMarks = slices.Clone(m.CacheMarks)
+		for j := range m.CacheMarks {
+			m.CacheMarks[j].TTL = bedrockTTL(model, m.CacheMarks[j].TTL)
+		}
+		if !bytes.Contains(m.Content, []byte(`"ttl"`)) {
+			continue
+		}
+		m.Content = eachPart(m.Content, func(_, _ int, part map[string]json.RawMessage) bool {
+			var mark CacheMark
+			if json.Unmarshal(part["cache_control"], &mark) != nil || mark.TTL == "" {
+				return false
+			}
+			mark.TTL = bedrockTTL(model, mark.TTL)
+			part["cache_control"] = mark.Control()
+			return true
+		})
+	}
+	return messages
 }
 
 // BedrockTakesToolMark reports whether the model takes a cache point among the tools.
