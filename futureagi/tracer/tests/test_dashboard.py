@@ -14556,7 +14556,9 @@ class TestDashboardQueryValidation:
             trace_type="observe",
             metadata={},
         )
-        soft_delete_projects(Project.no_workspace_objects.filter(id=deleted.id))
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=deleted.id), "observe"
+        )
 
         scoped = _materialize_dashboard_query_scope(
             {
@@ -14590,7 +14592,9 @@ class TestDashboardQueryValidation:
             trace_type="observe",
             metadata={},
         )
-        soft_delete_projects(Project.no_workspace_objects.filter(id=deleted.id))
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=deleted.id), "observe"
+        )
 
         scoped = _materialize_dashboard_query_scope(
             {
@@ -14633,7 +14637,9 @@ class TestDashboardQueryValidation:
             trace_type="observe",
             metadata={},
         )
-        soft_delete_projects(Project.no_workspace_objects.filter(id=other_deleted.id))
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=other_deleted.id), "observe"
+        )
 
         with pytest.raises(DashboardQueryScopeError):
             _materialize_dashboard_query_scope(
@@ -14667,7 +14673,9 @@ class TestDashboardQueryValidation:
             trace_type="observe",
             metadata={},
         )
-        soft_delete_projects(Project.no_workspace_objects.filter(id=deleted.id))
+        soft_delete_projects(
+            Project.no_workspace_objects.filter(id=deleted.id), "observe"
+        )
         mock_analytics_cls.return_value.execute_ch_query.return_value = MagicMock(
             data=[]
         )
