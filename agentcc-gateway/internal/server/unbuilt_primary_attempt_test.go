@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,8 +24,29 @@ import (
 // does for a provider that refuses the connection: the log said that the
 // fallback was the first and only choice.
 func TestFallbackNamesTheProviderThatCouldNotBeSetUp(t *testing.T) {
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
+	// Keep the listener bound for the entire test so no concurrent test server
+	// can claim the port; accepting and closing each TCP connection produces an
+	// immediate upstream network error every time.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropDone := make(chan struct{})
+	go func() {
+		defer close(dropDone)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-dropDone
+	})
+	refusedURL := "http://" + ln.Addr().String()
 	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
 	defer down.Close()
 	spare := startAttemptUpstream(t, `{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}`, "")
@@ -46,7 +68,7 @@ func TestFallbackNamesTheProviderThatCouldNotBeSetUp(t *testing.T) {
 		},
 	})
 	cache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
-		"refuses": {BaseURL: closed.URL + "/v1", APIFormat: "openai"},
+		"refuses": {BaseURL: refusedURL + "/v1", APIFormat: "openai"},
 		"down":    {BaseURL: down.URL + "/v1", APIFormat: "openai"},
 		"spare":   {BaseURL: spare.URL + "/v1", APIFormat: "openai"},
 	}, false)
