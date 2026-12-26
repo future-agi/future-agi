@@ -190,6 +190,13 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   are all ones it cannot compile, is refused with the place of the mistake, such as
   "a value is missing at the end". Before, it was saved, shown as on, and never
   matched a request.
+- Patterns are read as the gateway's Go reads them. Named are also a class that Go does
+  not have (`\p{Script=Greek}` is written `\p{Greek}`), a group name with another sign
+  than letters, digits and `_`, a `\x` without two hex digits, and repetitions inside
+  one another that are more than 1000 together.
+- In a policy on a key one such pattern stops the whole check, and calls with the key are
+  refused while the policy is enforced and the check blocks, unless guardrails fail
+  open. The note says so, and a new pattern of this kind is refused there.
 - A check with a mistake that a request can match is saved as before. The answer names
   the mistake in `guardrail_notes`. When only a part of a check is sent, the check
   is judged as it stands after the save.
@@ -206,6 +213,7 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 - The gateway writes a warning with the name of a check whose rule it cannot read.
 
 Proof: `TestSavedRulesActAsTheAppSays`,
+`TestPatternsCompileAsTheAppSays`,
 `test_a_new_check_that_would_never_act_is_refused`,
 `test_a_part_is_judged_with_what_is_stored`,
 `test_a_stored_text_is_refused_on_no_way`.
@@ -378,13 +386,32 @@ Proof: `TestTriggerRefusedEventCanBeSentAgain`,
 - What the default virtual server leaves out is not served: an item of a server that it
   does not have, and a prompt whose flat name is already in use. The page says which
   setting it is.
+- Two prompts of one server can have the same name for the gateway, which reads every sign
+  but letters, digits, `_`, `.` and `-` as `_` and does not tell capitals apart. The one
+  that is served opens. The other one says so, and never shows the text of the first.
 - What agents and other MCP clients list and read has not changed.
 
 Proof: `TestMCPAdminOpensEachListedItem`, `TestMCPAdminOpensNothingElse`,
-`TestGatewayMCPResourcesAndPrompts`.
+`TestMCPAdminOpensPromptsWithLikeNames`, `TestGatewayMCPResourcesAndPrompts`.
 
 **Who notices:** people who open Gateway > MCP > Resources and prompts, or a
 server's details. **What to do:** nothing.
+
+### Try a tool says why a listed tool is not served
+
+- A tool that the organization's default virtual server does not serve was refused with
+  "The gateway doesn't list this tool", next to the list that shows it. The answer now
+  has the code `mcp_tool_not_served` and says which it is: the virtual server does not
+  have the tool's server, leaves the tool out, serves it under another name, or another
+  tool has its name.
+- Such a tool does not run, as before. What agents and other MCP clients are answered
+  has not changed.
+
+Proof: `TestAdminTryToolNamesTheSettingThatKeepsAToolOut`,
+`test_a_listed_tool_that_is_not_served_names_the_setting`.
+
+**Who notices:** people who use Try a tool. Programs that read its answers get status 409
+in place of 404 for these tools. **What to do:** nothing.
 
 ### A wrong provider key is noticed in more cases
 
