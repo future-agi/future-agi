@@ -208,6 +208,7 @@ type RequestContext struct {
 	// FormAt answers FirstForm, nil for a request to which the gateway adds nothing
 	// before its cost is known. HeldWithout is what it left out because it was refused
 	// lately: no attempt of the request sends that, for it is not in the hold.
+	// The attempts of a request run one after the other, so neither needs a lock.
 	FormAt      func(providerID, model string) *ChatCompletionRequest `json:"-"`
 	HeldWithout map[any]bool                                          `json:"-"`
 
