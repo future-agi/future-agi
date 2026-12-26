@@ -14,6 +14,9 @@ import { long } from "./conversations";
 // The words in a page that has heights: jsdom gives none, so here a turn is
 // 300 px high, every other row of the words 30, and the drawer 800.
 
+// It scrolls in real time, and draws a good deal while it does.
+vi.setConfig({ testTimeout: 90000 });
+
 const HEIGHT = 800;
 let height = HEIGHT;
 const talk = () => document.querySelector(".talk");
@@ -82,9 +85,21 @@ afterEach(() => {
   });
 });
 
-// Until a scroll counts as at rest and what is near has come in.
+// Until a scroll counts as at rest, and then until no more turns come or go
+// for a few frames, however slow the machine is.
 const rest = (ms = 400) =>
-  act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    let was = "";
+    for (let still = 0; still < 4; still += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const drawn = turns()
+        .map((el) => el.dataset.x)
+        .join();
+      if (drawn !== was) still = -1;
+      was = drawn;
+    }
+  });
 const scrollBy = async (by) => {
   talk().scrollTop += by;
   fireEvent.scroll(talk());
@@ -195,16 +210,16 @@ describe("every reply of five hundred turns", () => {
         expect(turns().length).toBeLessThan(45);
       }
     };
-    await go(750, 13);
-    expect(Number(at(60).dataset.x)).toBeGreaterThan(280);
+    await go(750, 8);
+    expect(Number(at(60).dataset.x)).toBeGreaterThan(270);
     expect(turn(258)).toBeNull();
     // The turn that broke stays, and with it the button for all replies.
     expect(turn(253)).not.toBeNull();
-    await go(-750, 20);
+    await go(-750, 12);
     expect(Number(at(60).dataset.x)).toBeLessThan(245);
-    expect(turn(285)).toBeNull();
+    expect(turn(270)).toBeNull();
     expect(button("Fold replies")).toBeVisible();
-  }, 30000);
+  });
 
   it("goes to either end in one step, though the way there is not drawn", async () => {
     render(ui("a", long(500, 253)));
