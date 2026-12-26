@@ -1464,6 +1464,19 @@ that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
+### An answer that never matched its schema does not say `stop`
+
+- A Claude model can end with `schema_enforcement_failed`: its answer never matched the
+  schema of the request, and the JSON can be cut short or absent. Clients of chat
+  completions read `stop`. They read `length` now, as from Anthropic's own API for
+  OpenAI's clients, streamed or not, and Gemini clients read `MAX_TOKENS`. Clients of
+  `/v1/messages` get the reason as Anthropic sent it, as before.
+- Such an answer is not kept in the response cache, because the same request can succeed.
+
+**Who notices:** clients that ask a Claude model for JSON with a schema or offer it strict
+tools. OpenAI's helpers `parse()` and `stream()` raise their own error for `length`.
+**What to do:** send the request again when an answer ends with `length`.
+
 ### Clients of the Gemini API are told how long to wait
 
 - When Gemini refuses a call that the gateway passes on as it came, such as one over a
