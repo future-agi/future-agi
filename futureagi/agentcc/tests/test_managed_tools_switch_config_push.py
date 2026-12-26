@@ -16,9 +16,11 @@ from agentcc.services.config_push import (
     validate_org_config,
 )
 from agentcc.services.managed_tool_usage import (
+    GatewayPushError,
     apply_settings_change,
     settings_for,
 )
+from agentcc.views.managed_tool_usage import ManagedToolSettingsView
 
 
 class ManagedToolsSwitchConfigPushTests(TestCase):
@@ -109,3 +111,54 @@ class ManagedToolsSwitchConfigPushTests(TestCase):
         assert parsed.tools is not None
         assert parsed.tools.managed is not None
         assert parsed.tools.managed.enabled is False
+
+    def test_apply_settings_change_raises_gateway_push_error_on_push_failure(
+        self,
+    ) -> None:
+        with (
+            patch(
+                "agentcc.services.managed_tool_usage.push_org_config",
+                return_value=False,
+            ),
+            patch(
+                "agentcc.services.managed_tool_usage.transaction.on_commit",
+                side_effect=lambda fn: fn(),
+            ),
+        ):
+            with self.assertRaises(GatewayPushError):
+                apply_settings_change(
+                    self.org,
+                    self.workspace,
+                    {"enabled": False},
+                    self.user,
+                )
+
+    def test_settings_view_returns_503_when_gateway_push_fails(self) -> None:
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        request = APIRequestFactory().put(
+            f"/agentcc/managed-tools/settings/?workspace={self.workspace.pk}",
+            {"enabled": False},
+            format="json",
+        )
+        force_authenticate(request, user=self.user)
+        with (
+            patch(
+                "agentcc.views.managed_tool_usage._resolve_scope",
+                return_value=(self.org, self.workspace),
+            ),
+            patch(
+                "agentcc.views.managed_tool_usage.usage.apply_settings_change",
+                side_effect=GatewayPushError("gateway push failed"),
+            ),
+            patch(
+                "agentcc.views.managed_tool_usage.IsOrganizationAdminOrAbove"
+                ".has_permission",
+                return_value=True,
+            ),
+        ):
+            response = ManagedToolSettingsView.as_view()(request)
+
+        assert response.status_code == 503
+        assert response.data.get("code") == "gateway_unavailable"
+        assert "gateway" in str(response.data.get("message", "")).lower()

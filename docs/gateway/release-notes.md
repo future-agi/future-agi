@@ -61,6 +61,17 @@ Proof: `TestARefusedRequestKeepsItsStatus`, `TestIsRefusedRequest`,
 **What to do:** nothing. A program that waited for 502 here gets the provider's 400,
 413 or 422.
 
+### The gateway warns about a Redis in cluster mode
+
+- For the state that gateways share (`redis.address`), a Redis in cluster mode is not
+  supported. The gateway warns at the start when it finds one. It starts as before.
+- The response cache can use Redis Cluster as before (`mode: cluster`).
+
+**Who notices:** operators of a gateway with such a Redis. **What to do:** use a Redis
+without cluster mode for `redis.address`.
+
+Proof: `TestARedisInClusterModeGetsAWarning`.
+
 ### A cost counts once on a budget when the answer of Redis is lost
 
 - When the gateway adds a cost to a budget and Redis does not answer, the gateway can
@@ -921,8 +932,10 @@ in the gateway's settings.
   second after it, or sends more than 10 MiB, it goes out as it came, without the field: a
   `charged` in it is then the provider's own word. In a stream that is held for a check it
   waits for the settlement all the same.
-- An error that is no JSON goes out as it came. So does the event of any other call, at once:
-  we charge nothing for that.
+- An error that is no JSON goes out as it came, and so does one whose `metadata` is a text or
+  a list. So does the event of any other call, at once: we charge nothing for that.
+- A stream that is held for a check goes out whole once the check has passed it. Before, one
+  that ended within some bytes of the 10 MiB that a held stream can have could arrive empty.
 - With `x-agentcc-include-metadata`, `/v1/responses` keeps at most 10 MiB of what a provider
   sends after its last event. With more, the stream goes out as it came, without the
   metadata.
@@ -932,7 +945,8 @@ in the gateway's settings.
 Proof: `TestACallOnCreditsSaysWhetherItWasCharged`,
 `TestACallOnAnOwnKeySaysWhoseKeyItWas`, `TestARefusalBeforeACallSaysThatItIsFree`,
 `TestARefusalUnderAPolicySaysWhetherItWasCharged`,
-`TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken`.
+`TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken`,
+`TestAHeldStreamIsNotCutAfterItsChecks`.
 
 **Who notices:** programs that ask again after an error. **What to do:** ask again
 without a second charge when `charged` is `false` and `own_key` is not there.

@@ -1245,8 +1245,8 @@ guardrails:
 #   maxmemory-policy noeviction
 #   appendonly yes
 #   appendfsync everysec
-# At startup the gateway runs one durability probe using INFO memory and INFO
-# persistence (with CONFIG GET fallback), logs the classification once naming
+# At startup the gateway runs one durability probe using INFO memory, INFO
+# persistence and INFO cluster (with CONFIG GET fallback), logs the classification once naming
 # each dependent store, publishes agentcc_state_store_durable{store,reason},
 # and shows the result on the admin's /-/health (state_store). RDB-only snapshots warn
 # as snapshot_only because writes since the last save can be lost on restart.
