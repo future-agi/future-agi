@@ -93,6 +93,12 @@ function formatRowStatus(row, modeOptions) {
   }
 
   if (row.data_type === "gateway_logs") {
+    if (row.mode_of_gateway_config) {
+      const [{ label }] = resolveGatewayLogStorageOptions([
+        row.mode_of_gateway_config,
+      ]);
+      return `${label} · stored, set in the gateway config, not charged`;
+    }
     const modeText = logModeLabel(
       row.gateway_log_storage_mode ?? row.log_storage_mode,
       modeOptions,
@@ -133,6 +139,9 @@ function buildRows(apiData, normalizedPlan) {
     apiData?.gateway_log_storage?.mode ||
     apiData?.log_storage_mode ||
     null;
+  // Logs are stored in this mode while none is saved here.
+  const modeOfGatewayConfig =
+    apiData?.gateway_log_storage?.mode_of_gateway_config || undefined;
   const topLevelAllowCustomDays = Boolean(apiData?.allow_custom_days);
 
   if (serverRows && serverRows.length > 0) {
@@ -147,7 +156,8 @@ function buildRows(apiData, normalizedPlan) {
         row.extension_usd_per_gb_month ?? row.rate_usd_per_gb_mo ?? defaultRate;
       const rowLogMode =
         dataType === "gateway_logs"
-          ? row.gateway_log_storage_mode ||
+          ? modeOfGatewayConfig ||
+            row.gateway_log_storage_mode ||
             row.log_storage_mode ||
             topLevelLogMode
           : undefined;
@@ -163,6 +173,8 @@ function buildRows(apiData, normalizedPlan) {
         rate_usd_per_gb_mo: rowRate,
         gateway_log_storage_mode: rowLogMode,
         log_storage_mode: rowLogMode,
+        mode_of_gateway_config:
+          dataType === "gateway_logs" ? modeOfGatewayConfig : undefined,
         allow_custom_days: Boolean(
           row.allow_custom_days ?? topLevelAllowCustomDays,
         ),

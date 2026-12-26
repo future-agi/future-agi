@@ -123,8 +123,20 @@ export default function RetentionChangeDialog({
   const currentLogMode = normalizeLogStorageMode(
     row?.gateway_log_storage_mode ?? row?.log_storage_mode,
   );
+  // The mode of the gateway config is stored nowhere in Billing, so the server's
+  // list can lack it.
+  const modeOfGatewayConfig = row?.mode_of_gateway_config;
+  const serverLogOptions = resolveGatewayLogStorageOptions(
+    gatewayLogStorageModes,
+  );
   const logStorageOptions = offeredLogStorageOptions(
-    resolveGatewayLogStorageOptions(gatewayLogStorageModes),
+    modeOfGatewayConfig &&
+      !serverLogOptions.some(({ key }) => key === modeOfGatewayConfig)
+      ? [
+          ...serverLogOptions,
+          ...resolveGatewayLogStorageOptions([modeOfGatewayConfig]),
+        ]
+      : serverLogOptions,
     currentLogMode,
   );
   const allowCustomDays = Boolean(row?.allow_custom_days);
@@ -461,6 +473,15 @@ export default function RetentionChangeDialog({
                 Choose whether AI Gateway request and response payloads are
                 stored.
               </Typography>
+              {modeOfGatewayConfig && (
+                <Alert severity="info" sx={{ mb: 1.25 }}>
+                  <Typography typography="s3">
+                    The gateway config of your organization stores these logs.
+                    They are not charged. Choose Off to stop storing them. If
+                    you turn storage on here later, it is charged.
+                  </Typography>
+                </Alert>
+              )}
               <RadioGroup
                 aria-label="Gateway log storage mode"
                 value={selectedLogMode}
@@ -519,7 +540,9 @@ export default function RetentionChangeDialog({
                                   fontWeight={600}
                                   sx={TABULAR}
                                 >
-                                  {opt.rateLabel}
+                                  {opt.key === modeOfGatewayConfig
+                                    ? "Not charged"
+                                    : opt.rateLabel}
                                 </Typography>
                               </Stack>
                               <Typography
@@ -824,6 +847,7 @@ RetentionChangeDialog.propTypes = {
       PropTypes.string,
     ]),
     gateway_log_storage_mode: PropTypes.string,
+    mode_of_gateway_config: PropTypes.string,
     log_storage_mode: PropTypes.string,
     stored_gb: PropTypes.number,
     estimated_gb_30d: PropTypes.number,
