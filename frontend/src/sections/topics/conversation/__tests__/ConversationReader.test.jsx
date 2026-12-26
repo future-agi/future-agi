@@ -554,6 +554,27 @@ describe("going through a list", () => {
     expect(list()).toBeNull();
   });
 
+  it("opens the list with the row one came from a third of the way down", () => {
+    const define = (name, get) =>
+      vi.spyOn(HTMLElement.prototype, name, "get").mockImplementation(get);
+    const top = define("offsetTop", function at() {
+      return 60 * Number(this.dataset.line ?? 0);
+    });
+    const height = define("clientHeight", function high() {
+      return this.classList.contains("list") ? 600 : 0;
+    });
+    try {
+      const many = Array.from({ length: 19 }, (_, k) => `c${k}`);
+      many[15] = ID;
+      mount(refund(), { walk: walkOf(many, ID) });
+      fireEvent.click(screen.getByRole("button", { name: /show the list$/ }));
+      expect(document.querySelector(".list").scrollTop).toBe(900 - 200);
+    } finally {
+      top.mockRestore();
+      height.mockRestore();
+    }
+  });
+
   it("counts as opened what was in sight for a second", () => {
     vi.useFakeTimers();
     try {

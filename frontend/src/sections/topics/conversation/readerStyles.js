@@ -935,11 +935,19 @@ const list = {
     borderRadius: RADIUS.lg,
     bgcolor: "background.overlay",
     boxShadow: floating,
+    // Its head stays while the rows scroll under it; a row that is brought
+    // into sight stops below it.
     "& .lh": {
-      p: "0 0 4px 8px",
+      position: "sticky",
+      zIndex: 1,
+      top: "-8px",
+      m: "-8px -8px 0",
+      p: "8px 8px 4px 16px",
+      bgcolor: "inherit",
       color: "text.secondary",
       typography: "label_md",
     },
+    "& .row": { scrollMarginBlock: "48px 8px" },
     "& .edge": { display: "flex", justifyContent: "center", py: 0.5 },
   },
   "&[data-wide] .list": {
@@ -955,6 +963,7 @@ const list = {
     bgcolor: "background.paper",
     borderRight: "1px solid",
     borderRightColor: "border.subtle",
+    "& .lh": { top: "-12px", m: "-12px -12px 0", p: "12px 12px 4px 20px" },
   },
 };
 

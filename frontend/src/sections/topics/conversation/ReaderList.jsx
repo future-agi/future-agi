@@ -131,8 +131,13 @@ export default function ReaderList({
   }, [show, from, to]);
   useEffect(() => () => show([]), [show]);
 
+  // The row one came from stands a third of the way down, with some before and
+  // some after it, also once the rows have their words and with them their
+  // height. As soon as somebody moves, the list only follows.
+  const moved = useRef(false);
   const move = (to1) => {
     if (to1 < 0 || to1 >= ids.length) return;
+    moved.current = true;
     const page = Math.floor(to1 / WALK_PAGE);
     // The next page is added to those shown; one far away stands alone.
     setPages(([a, b]) =>
@@ -151,14 +156,32 @@ export default function ReaderList({
     register((d) => mover.current(lineRef.current + d));
     return () => register(null);
   }, [register]);
-  const focusLine = useCallback(() => {
-    const row = ref.current?.querySelector(`[data-line="${line}"]`);
-    row?.focus({ preventScroll: true });
-    row?.scrollIntoView?.({ block: "nearest" });
+  const put = useCallback(() => {
+    const box = ref.current;
+    const row = box?.querySelector(`[data-line="${line}"]`);
+    if (!row) return;
+    if (moved.current) row.scrollIntoView?.({ block: "nearest" });
+    else box.scrollTop = row.offsetTop - box.clientHeight / 3;
   }, [line]);
+  const focusLine = useCallback(() => {
+    ref.current
+      ?.querySelector(`[data-line="${line}"]`)
+      ?.focus({ preventScroll: true });
+    put();
+  }, [line, put]);
   useLayoutEffect(focusLine, [focusLine, from, to]);
+  const known = ids.slice(start, end).filter((_, k) => rowAt(start + k)).length;
+  useLayoutEffect(() => {
+    if (!moved.current) put();
+  }, [put, known]);
+  // The row in sight opens, and may have grown over the edge.
+  useLayoutEffect(put, [put, index]);
+  const letGo = () => {
+    moved.current = true;
+  };
   // More rows: the keyboard goes on at the first of them.
   const more = (pages1, to1) => {
+    letGo();
     setPages(pages1);
     setLine(to1);
   };
@@ -209,6 +232,9 @@ export default function ReaderList({
       role="group"
       aria-label="Conversations of this topic, use the arrow keys, Tab for the buttons around them"
       onKeyDown={onKeyDown}
+      onWheel={letGo}
+      onTouchMove={letGo}
+      onPointerDown={letGo}
     >
       <div className="lh">
         <p>{`${grouped(seen)} of ${grouped(total)} opened`}</p>
