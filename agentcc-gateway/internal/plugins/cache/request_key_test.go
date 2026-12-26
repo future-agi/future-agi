@@ -60,6 +60,7 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 		"FormatBefore": leftOut(&models.ResponseFormat{Type: "json_object"}),
 		// Set on an attempt's own copy.
 		"SchemaAsBefore": leftOut(true),
+		"ToolsAsBefore":  leftOut(true),
 		"AsBefore":       leftOut(true),
 	}
 

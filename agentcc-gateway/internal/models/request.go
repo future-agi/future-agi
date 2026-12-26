@@ -64,7 +64,9 @@ type ChatCompletionRequest struct {
 	// SchemaAsBefore and AsBefore mark the earlier form of an attempt: every adapter
 	// sends the schema of its answer, and everything else, as it did before the gateway
 	// added anything to a client's request (added_parts.go).
+	// ToolsAsBefore is the same for the schemas of its functions alone.
 	SchemaAsBefore bool `json:"-"`
+	ToolsAsBefore  bool `json:"-"`
 	AsBefore       bool `json:"-"`
 
 	Model               string          `json:"model"`

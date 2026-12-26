@@ -389,7 +389,7 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 			tool := &prepared.Tools[i]
 			fn := &tool.Function
 			if tool.IsFunction() && fn.Strict != nil && *fn.Strict && len(fn.Parameters) != 0 {
-				fn.Parameters, _ = models.GeminiToolSchema(fn.Parameters, req.SchemaAsBefore)
+				fn.Parameters, _ = models.GeminiToolSchema(fn.Parameters, req.ToolsAsBefore)
 			}
 		}
 		return &prepared, nil

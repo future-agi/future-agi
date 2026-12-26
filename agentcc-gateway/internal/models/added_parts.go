@@ -18,10 +18,10 @@ import (
 
 // WithoutAddedParts is req in the earlier form. req is not changed.
 func WithoutAddedParts(req *ChatCompletionRequest) *ChatCompletionRequest {
-	return WithoutOtherParts(WithEarlierSchema(req))
+	return WithoutOtherParts(WithEarlierTools(WithEarlierSchema(req)))
 }
 
-// WithoutOtherParts is req without any part that the gateway adds, but for its schema.
+// WithoutOtherParts is req without any part that the gateway adds, but for its schemas.
 func WithoutOtherParts(req *ChatCompletionRequest) *ChatCompletionRequest {
 	before := *req
 	before.AsBefore = true
@@ -39,6 +39,13 @@ func WithEarlierSchema(req *ChatCompletionRequest) *ChatCompletionRequest {
 	if req.TranslatedFrom != "" {
 		before.ResponseFormat = req.FormatBefore
 	}
+	return &before
+}
+
+// WithEarlierTools is req with the schemas of its functions as they went out before.
+func WithEarlierTools(req *ChatCompletionRequest) *ChatCompletionRequest {
+	before := *req
+	before.ToolsAsBefore = true
 	return &before
 }
 

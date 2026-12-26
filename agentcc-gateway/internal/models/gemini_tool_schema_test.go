@@ -37,6 +37,18 @@ func TestGeminiToolSchema(t *testing.T) {
 			`{"$defs":{"x":{"type":"number"}},"properties":{"a":{},"b":{"$ref":"#/$defs/x"},"c":{"anyOf":[{"type":"string"}]}},"type":"object"}`, `{"properties":{"a":{},"b":{},"c":{"anyOf":[{"type":"string"}]}},"type":"object"}`, true},
 		{"a definition that says more than Gemini takes", `{"type":"object","properties":{"a":{"$ref":"#/$defs/x"}},"$defs":{"x":{"type":"string","not":{"const":"y"}}}}`,
 			`{"$defs":{"x":{"type":"string"}},"properties":{"a":{"$ref":"#/$defs/x"}},"type":"object"}`, `{"properties":{"a":{}},"type":"object"}`, true},
+		{"a name in percent signs", `{"type":"object","properties":{"a":{"$ref":"#/$defs/Foo%5Bint%5D"}},"$defs":{"Foo[int]":{"type":"string"}}}`,
+			`{"$defs":{"Foo[int]":{"type":"string"}},"properties":{"a":{"$ref":"#/$defs/Foo[int]"}},"type":"object"}`, `{"properties":{"a":{}},"type":"object"}`, false},
+		{"arguments beside an allOf", `{"type":"object","allOf":[{"type":"object","properties":{"a":{"type":"string"}},"required":["a"],"description":"inner"}],"properties":{"b":{"type":"string"}},"required":["b","a"],"description":"outer"}`,
+			`{"description":"outer","properties":{"a":{"type":"string"},"b":{"type":"string"}},"required":["a","b"],"type":"object"}`, `{"description":"outer","properties":{"b":{"type":"string"}},"required":["b","a"],"type":"object"}`, false},
+		{"two things about one argument", `{"type":"object","allOf":[{"properties":{"a":{"type":"string"}}}],"properties":{"a":{"type":"number"}}}`,
+			`{"properties":{"a":{"type":"number"}},"type":"object"}`, `{"properties":{"a":{"type":"number"}},"type":"object"}`, true},
+		{"arguments beside a reference", `{"type":"object","properties":{"x":{"$ref":"#/$defs/p","properties":{"b":{"type":"string"}}}},"$defs":{"p":{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}}}`,
+			`{"$defs":{"p":{"properties":{"a":{"type":"string"}},"required":["a"],"type":"object"}},"properties":{"x":{"anyOf":[{"$ref":"#/$defs/p"}],"properties":{"b":{"type":"string"}}}},"type":"object"}`, `{"properties":{"x":{"properties":{"b":{"type":"string"}}}},"type":"object"}`, false},
+		{"a list that may be null", object(`"a":{"type":["array","null"]},"b":{"type":["null","array"],"items":{"type":"string"}}`),
+			`{"properties":{"a":{"items":{},"type":["array","null"]},"b":{"items":{"type":"string"},"type":["null","array"]}},"type":"object"}`, `{"properties":{"a":{"items":{},"type":"array"},"b":{"items":{"type":"string"},"type":"array"}},"type":"object"}`, false},
+		{"a reference in a tuple", `{"type":"object","properties":{"a":{"type":"array","items":{},"prefixItems":[{"$ref":"#/$defs/p"},{"$ref":"#/$defs/q"}]},"b":{"const":"x"}},"$defs":{"p":{"const":"q"}}}`,
+			`{"$defs":{"p":{"enum":["q"],"type":"string"}},"properties":{"a":{"items":{},"prefixItems":[{"$ref":"#/$defs/p"},{}],"type":"array"},"b":{"enum":["x"],"type":"string"}},"type":"object"}`, `{"properties":{"a":{"items":{},"prefixItems":[{"$ref":"#/$defs/p"},{"$ref":"#/$defs/q"}],"type":"array"},"b":{}},"type":"object"}`, true},
 		{"one that leads nowhere", with(`"a":{"$ref":"#/$defs/night"},"b":{"$ref":"https://example.invalid/a.json"}`),
 			`{"properties":{"a":{},"b":{}},"type":"object"}`, `{"properties":{"a":{},"b":{}},"type":"object"}`, true},
 		{"const", object(`"a":{"const":"x"},"b":{"const":7}`), `{"properties":{"a":{"enum":["x"],"type":"string"},"b":{}},"type":"object"}`, `{"properties":{"a":{},"b":{}},"type":"object"}`, true},
@@ -95,7 +107,7 @@ func TestALongerToolSchemaIsCounted(t *testing.T) {
 		t.Fatalf("%d characters are sent for %d", len(sent), len(grows))
 	}
 	for _, asBefore := range []bool{false, true} {
-		req := &ChatCompletionRequest{SchemaAsBefore: asBefore, Tools: []Tool{{Type: "function", Function: ToolFunction{Name: "f", Parameters: short}}, {Type: "function", Function: ToolFunction{Name: "g", Parameters: grows}}}}
+		req := &ChatCompletionRequest{ToolsAsBefore: asBefore, Tools: []Tool{{Type: "function", Function: ToolFunction{Name: "f", Parameters: short}}, {Type: "function", Function: ToolFunction{Name: "g", Parameters: grows}}}}
 		want := map[bool]json.RawMessage{false: sent, true: grows}[asBefore]
 		tools := WithGeminiToolSchemas(req).Tools
 		if string(tools[0].Function.Parameters) != string(short) || string(tools[1].Function.Parameters) != string(want) || string(req.Tools[1].Function.Parameters) != string(grows) {

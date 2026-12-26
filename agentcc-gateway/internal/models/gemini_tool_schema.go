@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"maps"
 	"math"
+	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -35,13 +37,20 @@ func GeminiToolSchema(raw json.RawMessage, before bool) (sent json.RawMessage, m
 }
 
 // WithGeminiToolSchemas is req with the parameters of its functions as Gemini is sent
-// them, where that is longer than what the client wrote.
+// them, where the gateway says something in other words and that is longer than what the
+// client wrote.
 func WithGeminiToolSchemas(req *ChatCompletionRequest) *ChatCompletionRequest {
+	if req.ToolsAsBefore {
+		return req
+	}
 	var longer *ChatCompletionRequest
 	for i, t := range req.Tools {
 		raw := t.Function.Parameters
-		sent, _ := GeminiToolSchema(raw, req.SchemaAsBefore)
-		if len(sent) <= len(raw) {
+		if _, lost := withoutUnknownWords(raw); !lost {
+			continue
+		}
+		sent, _, ok := saidOtherwise(raw)
+		if !ok || len(sent) <= len(raw) {
 			continue
 		}
 		if longer == nil {
@@ -118,19 +127,51 @@ func (w *geminiWords) withoutRootReference() map[string]any {
 			return node
 		}
 		followed[target], w.changed = true, true
-		node = beside(definition, node, "$ref")
+		node = w.beside(definition, node, "$ref")
 	}
 }
 
-// beside is schema with what node says besides key, which says it more closely.
-func beside(schema, node map[string]any, key string) map[string]any {
+// beside is schema and what node says besides key, both in one: the arguments of both, and
+// what either of them requires. Where they say two things of one, node's is taken, and
+// something is lost.
+func (w *geminiWords) beside(schema, node map[string]any, key string) map[string]any {
 	merged := maps.Clone(schema)
 	for name, said := range node {
-		if name != key {
-			merged[name] = said
+		if name == key {
+			continue
 		}
+		other, both := merged[name]
+		switch {
+		case !both || name == "title" || name == "description" || slices.Contains(saysNothing, name):
+		case name == "properties":
+			arguments, _ := other.(map[string]any)
+			own, isMap := said.(map[string]any)
+			for argument := range own {
+				if _, twice := arguments[argument]; twice {
+					w.lost = true
+				}
+			}
+			if isMap && arguments != nil {
+				said = joined(arguments, own)
+			}
+		case name == "required":
+			first, _ := other.([]any)
+			second, isList := said.([]any)
+			if isList {
+				said = append(slices.Clone(first), slices.DeleteFunc(slices.Clone(second), func(one any) bool { return slices.Contains(first, one) })...)
+			}
+		case !reflect.DeepEqual(other, said):
+			w.lost = true
+		}
+		merged[name] = said
 	}
 	return merged
+}
+
+func joined(one, two map[string]any) map[string]any {
+	both := maps.Clone(one)
+	maps.Copy(both, two)
+	return both
 }
 
 // node is a schema in Gemini's words.
@@ -143,7 +184,7 @@ func (w *geminiWords) node(value any) any {
 	if all, isList := node["allOf"].([]any); isList && len(all) == 1 {
 		if one, isSchema := all[0].(map[string]any); isSchema {
 			w.changed = true
-			node = beside(one, node, "allOf")
+			node = w.beside(one, node, "allOf")
 		}
 	}
 	reference := w.reference(node)
@@ -212,12 +253,12 @@ func (w *geminiWords) reference(node map[string]any) map[string]any {
 	for _, key := range saysNothing {
 		delete(node, key)
 	}
-	name := target[strings.LastIndex(target, "/")+1:]
-	if _, known := w.defs[definitionName(name)]; !known {
-		w.defs[definitionName(name)] = nil // it can lead back to itself
-		w.defs[definitionName(name)] = w.node(definition)
+	name := definitionName(target[strings.LastIndex(target, "/")+1:])
+	if _, known := w.defs[name]; !known {
+		w.defs[name] = nil // it can lead back to itself
+		w.defs[name] = w.node(definition)
 	}
-	return map[string]any{"$ref": "#/$defs/" + name}
+	return map[string]any{"$ref": "#/$defs/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(name)}
 }
 
 // nextWhole says a limit that is excluded with the one that is not, which must not
@@ -250,6 +291,9 @@ func (w *geminiWords) definition(target string) (map[string]any, bool) {
 
 // definitionName is a name as it stands in the schema, for one in a reference.
 func definitionName(name string) string {
+	if plain, err := url.PathUnescape(name); err == nil {
+		name = plain
+	}
 	return strings.NewReplacer("~1", "/", "~0", "~").Replace(name)
 }
 
@@ -289,7 +333,8 @@ func (g *geminiStrip) node(value any) bool {
 				changed = true
 			}
 		}
-		if node["type"] == "array" {
+		kinds, _ := node["type"].([]any)
+		if node["type"] == "array" || g.fuller && slices.Contains(kinds, any("array")) {
 			if _, ok := node["items"]; !ok {
 				// JSON Schema permits an omitted items field (any item). Vertex requires the
 				// field to be present, and an empty schema preserves the same meaning.

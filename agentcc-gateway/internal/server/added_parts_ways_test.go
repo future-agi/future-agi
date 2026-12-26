@@ -357,7 +357,7 @@ func TestWhatIsRememberedOfATimeOut(t *testing.T) {
 	defer rc.Release()
 	rc.Metadata["org_id"] = "a"
 	of := func(address, model string) schemaSent {
-		return schemaSentOf(rc, adapter(address), &models.ChatCompletionRequest{Model: model}, false)
+		return schemaSentOf(rc, adapter(address), &models.ChatCompletionRequest{Model: model})
 	}
 	const here, elsewhere = "https://api.openai.com/v1", "https://llm.example.invalid/v1"
 	first := of(here, "gpt-4o")
@@ -540,30 +540,123 @@ func TestAFunctionsSchemaForGeminiHasTwoForms(t *testing.T) {
 	}
 }
 
-// A hold asks the adapter how long the tools are, and not the name of the model: a tuned
-// model of Gemini has any name, and OpenRouter gets a Gemini model's tools as they are.
+// A hold counts the functions as they go out: the adapter says how, and not the name of the
+// model. A tuned model of Gemini has any name, and OpenRouter gets a Gemini model's
+// functions as they are, as an address does that nobody knows, and Google after a refusal.
 func TestToolsAreHeldAsTheAdapterSendsThem(t *testing.T) {
-	g, err := gemini.New("tuned", config.ProviderConfig{BaseURL: "http://127.0.0.1:1", APIKey: "test-key"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := newFormsFor(t)
-	f.registry.RegisterProvider("tuned", g, nil)
-	f.registry.RegisterProvider("own", mustOpenAI(t), nil)
 	const written = `{"type":"object","properties":{"a":{"const":"x"}}}`
-	for _, tc := range []struct {
-		provider, model string
-		longer          bool
-	}{{"tuned", "our-shop-model", true}, {"tuned", "gemini-3.5-flash", true}, {"own", "google/gemini-3.5-flash", false}, {"nobody", "gemini-3.5-flash", false}} {
-		for _, client := range []string{"", "anthropic"} {
-			f.rc.Model, f.rc.FormAt = tc.model, nil
-			f.rc.Request = &models.ChatCompletionRequest{Model: tc.model, TranslatedFrom: client, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+	for _, client := range []string{"", "anthropic"} {
+		f := newFormsFor(t)
+		known := true
+		f.handlers.schemas.documented = func(providers.Provider) bool { return known }
+		g, err := gemini.New("tuned", config.ProviderConfig{BaseURL: "http://127.0.0.1:1", APIKey: "test-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.registry.RegisterProvider("tuned", g, nil)
+		f.registry.RegisterProvider("own", mustOpenAI(t), nil)
+		request := func(model string) *models.ChatCompletionRequest {
+			return &models.ChatCompletionRequest{Model: model, TranslatedFrom: client, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
 				Tools: []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f", Parameters: json.RawMessage(written)}}}}
-			if f.handlers.noteTarget(f.rc); client != "" {
-				f.handlers.tellsFirstForm(t.Context(), f.rc)
+		}
+		held := func(name, provider, model string, longer bool) {
+			t.Helper()
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.Metadata["org_id"], rc.Provider, rc.Model, rc.Request = "a", provider, model, request(model)
+			if f.handlers.noteTarget(rc); client != "" {
+				f.handlers.tellsFirstForm(t.Context(), rc)
 			}
-			if held := f.rc.FirstForm(tc.provider, tc.model).Tools[0].Function.Parameters; (len(held) > len(written)) != tc.longer {
-				t.Errorf("%s at %s, client %q: held as %s", tc.model, tc.provider, client, held)
+			if got := rc.FirstForm(provider, model).Tools[0].Function.Parameters; (len(got) > len(written)) != longer {
+				t.Errorf("client %q, %s: held as %s", client, name, got)
+			}
+		}
+		held("a tuned model", "tuned", "our-shop-model", true)
+		held("a listed model", "tuned", "gemini-3.5-flash", true)
+		held("OpenAI's format", "own", "google/gemini-3.5-flash", false)
+		held("a provider that nobody has", "nobody", "gemini-3.5-flash", false)
+		known = false
+		held("an address that nobody knows", "tuned", "gemini-3.5-flash", false)
+		known = true
+		f.rc.Metadata["org_id"] = "a"
+		f.handlers.schemas.refuse(functionsSentOf(f.rc, g, request("gemini-3.5-flash")), schemaKept, unlimited)
+		held("after a refusal", "tuned", "gemini-3.5-flash", false)
+		held("another model after it", "tuned", "our-shop-model", true)
+	}
+}
+
+// What functions did says nothing about the schema of an answer, and the other way round.
+// So a time-out of one agent's functions leaves the others their answers in JSON.
+func TestFunctionsAndAnswersAreRememberedApart(t *testing.T) {
+	const limit = 300 * time.Millisecond
+	const functions = `{"model":"gemini-3.5-flash","messages":[{"role":"user","content":"QUESTION"}],"tools":[{"type":"function","function":{"name":"put","parameters":{"type":"object","properties":{"day":{"$ref":"#/$defs/day"}},"$defs":{"day":{"type":"string"}}}}}]}`
+	timeouts := &tenant.OrgConfig{Routing: &tenant.RoutingConfig{ModelTimeouts: map[string]string{"gemini-3.5-flash": limit.String()}}}
+	for name, tooSlow := range map[string]func(http.ResponseWriter){
+		"the provider says 504": func(w http.ResponseWriter) { w.WriteHeader(http.StatusGatewayTimeout) },
+		"no answer in time":     func(http.ResponseWriter) { time.Sleep(2 * limit) },
+	} {
+		for _, first := range []string{"functions", "an answer"} {
+			t.Run(name+", "+first, func(t *testing.T) {
+				t.Parallel()
+				var slow atomic.Bool
+				bodies := make(chan string, 10)
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, _ := io.ReadAll(r.Body)
+					bodies <- string(raw)
+					if slow.Load() {
+						tooSlow(w)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, geminiAnswer)
+				}))
+				t.Cleanup(upstream.Close)
+				srv := gatewayTo(t, &schemaServer{Server: upstream}, "gemini-3.5-flash", timeouts)
+				path, answer := citiesFor("Messages", "gemini-3.5-flash", "where?", false)
+				ask := map[string]func(question string) string{
+					"functions": func(question string) string {
+						askBridge(srv, "/v1/chat/completions", strings.Replace(functions, "QUESTION", question, 1))
+						return `"$ref"`
+					},
+					"an answer": func(question string) string {
+						askBridge(srv, path, strings.Replace(answer, "where?", question, 1))
+						return `"city"`
+					},
+				}
+				slow.Store(true)
+				ask[first]("slow")
+				slow.Store(false)
+				for len(bodies) > 0 {
+					<-bodies
+				}
+				for what, send := range ask {
+					want := send("and now")
+					if sent := <-bodies; strings.Contains(sent, want) != (what != first) {
+						t.Errorf("after a time-out of %s, %s went out as %s", first, what, sent)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Only what can be a refusal of a function asks once more without it. After anything else
+// the attempt ends as before.
+func TestAFailureThatIsNoRefusalAsksOnce(t *testing.T) {
+	for status, want := range map[int]int{400: 2, 422: 2, 500: 2, 401: 1, 403: 1, 404: 1, 408: 1, 413: 1, 429: 1, 503: 1, 504: 1} {
+		for _, stream := range []bool{false, true} {
+			calls := 0
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{"error":{"code":1,"message":"no","status":"X"}}`)
+			}))
+			t.Cleanup(upstream.Close)
+			srv := gatewayTo(t, &schemaServer{Server: upstream}, "gemini-3.5-flash", nil)
+			askBridge(srv, "/v1/chat/completions", fmt.Sprintf(`{"model":"gemini-3.5-flash","stream":%t,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"put","parameters":{"type":"object","properties":{"day":{"const":"x"}}}}}]}`, stream))
+			if calls != want {
+				t.Errorf("%d, stream %t: %d calls, want %d", status, stream, calls, want)
 			}
 		}
 	}

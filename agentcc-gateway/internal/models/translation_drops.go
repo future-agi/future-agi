@@ -203,7 +203,7 @@ func GeminiOmittedParams(req *ChatCompletionRequest) []string {
 	params, _ := GeminiToolPolicyWarning(req)
 	params = append(params, OmittedParams(RouteGemini, req)...)
 	if req != nil && slices.ContainsFunc(req.Tools, func(t Tool) bool {
-		_, missing := GeminiToolSchema(t.Function.Parameters, req.SchemaAsBefore)
+		_, missing := GeminiToolSchema(t.Function.Parameters, req.ToolsAsBefore)
 		return t.IsFunction() && missing
 	}) {
 		params = append(params, "tool_schema")

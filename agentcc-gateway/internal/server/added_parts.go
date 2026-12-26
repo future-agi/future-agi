@@ -31,8 +31,10 @@ type attemptForms struct {
 	first   models.SentForm
 	earlier *models.SentForm
 	asked   schemaSent
-	schema  bool // the first form adds the schema
-	more    bool // it adds other parts
+	called  schemaSent // the functions
+	schema  bool       // the first form adds the schema
+	tools   bool       // it says more of its functions
+	more    bool       // it adds other parts
 
 	started time.Time
 	within  time.Duration // the time that the attempt has, or unlimited
@@ -77,10 +79,8 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 	forms := attemptForms{started: time.Now(), within: timeOf(ctx)}
 	adder, _ := provider.(schemaAdder)
 	translated := req.TranslatedFrom != "" && !models.SameFormat(req.ResponseFormat, req.FormatBefore)
-	tools, _ := provider.(toolSchemaAdder)
-	ofTools := tools != nil && tools.AddsToolSchemas(req)
-	if translated || ofTools || adder != nil && adder.AddsSchema(req) {
-		forms.asked = schemaSentOf(rc, provider, req, ofTools)
+	if translated || adder != nil && adder.AddsSchema(req) {
+		forms.asked = schemaSentOf(rc, provider, req)
 		if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
 			earlier.LeftOut = []string{models.AnswerSchemaPart}
 		}
@@ -88,6 +88,17 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 			first = models.SentForm{Request: models.WithEarlierSchema(req), LeftOut: slices.Clone(earlier.LeftOut)}
 		} else {
 			forms.schema = true
+		}
+	}
+	if functions, ok := provider.(toolSchemaAdder); ok && functions.AddsToolSchemas(req) {
+		forms.called = functionsSentOf(rc, provider, req)
+		forms.tools = h.schemas.documentedBy(provider) && !h.leftOut(rc, forms.called, forms.within)
+		if forms.schema && forms.tools && h.leftOut(rc, forms.asked.with(forms.called), forms.within) { // nobody knows which of them it was
+			forms.schema, forms.tools = false, false
+			first = models.SentForm{Request: models.WithEarlierSchema(req), LeftOut: slices.Clone(earlier.LeftOut)}
+		}
+		if !forms.tools {
+			first.Request = models.WithEarlierTools(first.Request)
 		}
 	}
 	if req.TranslatedFrom == "google" { // its translation left the pictures out
@@ -102,13 +113,13 @@ func (h *Handlers) formsAt(ctx context.Context, rc *models.RequestContext, at ho
 		forms.more = parts.AddsParts(first.Request)
 	}
 	if forms.more {
-		forms.asked = schemaSentOf(rc, provider, req, ofTools)
+		forms.asked = schemaSentOf(rc, provider, req)
 		if h.leftOut(rc, forms.asked.anyPart(), forms.within) { // the schema can stay
 			without := slices.DeleteFunc(slices.Clone(earlier.LeftOut), func(part string) bool { return forms.schema && part == models.AnswerSchemaPart })
 			first, forms.more = models.SentForm{Request: models.WithoutOtherParts(first.Request), LeftOut: without}, false
 		}
 	}
-	if !forms.schema && !forms.more { // nothing is added
+	if !forms.schema && !forms.tools && !forms.more { // nothing is added
 		return attemptForms{first: first}
 	}
 	if failedHere(rc, at, req) {
@@ -144,8 +155,10 @@ func (h *Handlers) tellsFirstForm(ctx context.Context, rc *models.RequestContext
 	}
 }
 
-// tellsTools lets the holds and estimates ask how long the tools of a request are on their
-// way: the adapter knows, and not the name of a model.
+// tellsTools lets the holds and estimates ask how long the functions of a request are on
+// their way. The adapter knows, and not the name of a model, and they are longer only where
+// the first form says more of them: not at an address that nobody knows, nor in the hour
+// after a refusal.
 func (h *Handlers) tellsTools(rc *models.RequestContext) {
 	rc.ToolsAt = func(providerID, model string, req *models.ChatCompletionRequest) *models.ChatCompletionRequest {
 		if h.registry == nil {
@@ -153,11 +166,19 @@ func (h *Handlers) tellsTools(rc *models.RequestContext) {
 		}
 		provider, _ := h.registry.GetProvider(providerID)
 		orgID, orgCfg := h.resolveOrgConfig(rc)
-		adapter, ok := h.applyOrgProviderOverride(orgID, orgCfg, providerID, provider, true).(interface {
+		provider = h.applyOrgProviderOverride(orgID, orgCfg, providerID, provider, true)
+		adapter, ok := provider.(interface {
 			SentTools(model string, req *models.ChatCompletionRequest) *models.ChatCompletionRequest
 		})
 		if !ok {
 			return req
+		}
+		if rc.FormAt == nil { // else req is the first form
+			asked := *req
+			asked.Model = model
+			if h.formsAt(context.Background(), rc, hop{provider: providerID}, provider, &asked).first.Request.ToolsAsBefore {
+				return req
+			}
 		}
 		return adapter.SentTools(model, req)
 	}
@@ -165,7 +186,7 @@ func (h *Handlers) tellsTools(rc *models.RequestContext) {
 
 // sameParts reports whether two forms of one request have the same added parts.
 func sameParts(a, b *models.ChatCompletionRequest) bool {
-	return a == b || a.AsBefore == b.AsBefore && a.SchemaAsBefore == b.SchemaAsBefore && models.SameFormat(a.ResponseFormat, b.ResponseFormat) &&
+	return a == b || a.AsBefore == b.AsBefore && a.SchemaAsBefore == b.SchemaAsBefore && a.ToolsAsBefore == b.ToolsAsBefore && models.SameFormat(a.ResponseFormat, b.ResponseFormat) &&
 		slices.EqualFunc(a.Messages, b.Messages, func(a, b models.Message) bool { return bytes.Equal(a.Content, b.Content) })
 }
 
@@ -208,10 +229,19 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 	if err == nil {
 		return false
 	}
+	status, answered := statusOf(err)
+	if answered && forms.onlyTools() && !blamesTools(status) {
+		if ranOutOfTime(err) {
+			if rc != nil {
+				rc.FormTimedOut = true
+			}
+			h.tookTooLong(forms, schemaKept)
+		}
+		return false
+	}
 	if rc != nil {
 		rc.FailedForms = append(rc.FailedForms, askedOf(hopOf(rc), forms.first.Request))
 	}
-	status, answered := statusOf(err)
 	over := ctx.Err() != nil || !answered
 	if ranOutOfTime(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		if rc != nil {
@@ -231,6 +261,15 @@ func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, 
 		return !routing.TryFollows(ctx, err)
 	}
 	return true
+}
+
+// onlyTools reports whether the first form adds nothing but what its functions say.
+func (forms attemptForms) onlyTools() bool { return forms.tools && !forms.schema && !forms.more }
+
+// blamesTools reports whether a provider can say with status that it does not take a
+// function. With any other the attempt ends as it did before there were two forms.
+func blamesTools(status int) bool {
+	return status == http.StatusBadRequest || status == http.StatusUnprocessableEntity || status == http.StatusInternalServerError
 }
 
 // statusOf is the provider's own status in err; answered is false when the error is the
@@ -280,6 +319,9 @@ func (h *Handlers) tookTooLong(forms attemptForms, d time.Duration) {
 	}
 	if forms.schema {
 		h.schemas.refuse(forms.asked.anySchema(), d, within)
+	}
+	if forms.tools { // a function is hardly ever why a model needs longer
+		h.schemas.refuse(forms.called.anySchema(), min(d, afterFailure), within)
 	}
 	if forms.more {
 		h.schemas.refuse(forms.asked.anyPart(), d, within)
@@ -364,18 +406,28 @@ func sentFormsOf(rc *models.RequestContext) *models.SentForms {
 	return sent
 }
 
-// schemaSent is a schema, or those of the functions too, and where it was sent to.
-// Another schema, and another organization's request, is asked for by itself.
+// schemaSent is a schema, or those of the functions, and where it was sent to. Another
+// schema, and another organization's request, is asked for by itself. What one kind did
+// says nothing about another.
 type schemaSent struct {
 	org      string
 	provider string // its name and address: a call with a key of its own gets an adapter of its own
 	model    string
 	tools    bool
 	schema   [sha256.Size]byte
-	other    bool // it stands for the other parts that the gateway adds
+	kind     sentKind
 }
 
-// anySchema stands for each schema that is sent there, and anyPart for each picture and
+type sentKind int
+
+const (
+	ofAnswer    sentKind = iota
+	ofFunctions          // the schemas of the functions
+	ofBoth               // these, beside the schema of an answer
+	ofOthers             // the other parts that the gateway adds
+)
+
+// anySchema stands for each schema of its kind that is sent there, and anyPart for each picture and
 // whatever else is added.
 func (s schemaSent) anySchema() schemaSent {
 	s.tools, s.schema = false, [sha256.Size]byte{}
@@ -384,11 +436,17 @@ func (s schemaSent) anySchema() schemaSent {
 
 func (s schemaSent) anyPart() schemaSent {
 	s = s.anySchema()
-	s.other = true
+	s.kind = ofOthers
 	return s
 }
 
-func schemaSentOf(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest, ofTools bool) schemaSent {
+// with is the schema of an answer together with those of functions.
+func (s schemaSent) with(functions schemaSent) schemaSent {
+	s.schema, s.kind = sha256.Sum256(append(s.schema[:], functions.schema[:]...)), ofBoth
+	return s
+}
+
+func schemaSentOf(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) schemaSent {
 	org := ""
 	if rc != nil {
 		org = rc.Metadata["org_id"]
@@ -397,14 +455,17 @@ func schemaSentOf(rc *models.RequestContext, provider providers.Provider, req *m
 	if p, ok := provider.(interface{ Address() string }); ok {
 		at += " " + p.Address()
 	}
-	hash := sha256.New()
-	hash.Write(models.AnswerSchema(req.ResponseFormat))
-	if ofTools {
-		for _, tool := range req.Tools {
-			hash.Write(tool.Function.Parameters)
-		}
+	return schemaSent{org: org, provider: at, model: req.Model, tools: len(req.Tools) > 0,
+		schema: sha256.Sum256(models.AnswerSchema(req.ResponseFormat))}
+}
+
+func functionsSentOf(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) schemaSent {
+	sent, all := schemaSentOf(rc, provider, req), sha256.New()
+	for _, tool := range req.Tools {
+		all.Write(tool.Function.Parameters)
 	}
-	return schemaSent{org: org, provider: at, model: req.Model, tools: len(req.Tools) > 0, schema: [sha256.Size]byte(hash.Sum(nil))}
+	sent.schema, sent.kind = [sha256.Size]byte(all.Sum(nil)), ofFunctions
+	return sent
 }
 
 const (
@@ -505,7 +566,7 @@ func (s *sentSchemas) makeRoom(org string, now time.Time) {
 	}
 }
 
-// refused reports whether sent, or any schema, is known to be refused, or to need more
+// refused reports whether sent, or any of its kind, is known to be refused, or to need more
 // time than within. The same limit leaves an attempt now a little more time, now less.
 func (s *sentSchemas) refused(sent schemaSent, within time.Duration) bool {
 	s.mu.Lock()
@@ -533,16 +594,23 @@ func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms
 		h.tookTooLong(forms, schemaKept)
 		return
 	}
-	if !forms.schema || forms.more || second != nil || tooLong(first) {
+	if !forms.schema && !forms.tools || forms.more || second != nil || tooLong(first) {
 		return
+	}
+	what := forms.asked
+	switch {
+	case !forms.schema:
+		what = forms.called
+	case forms.tools:
+		what = what.with(forms.called)
 	}
 	switch status, _ := statusOf(first); {
 	case status == http.StatusTooManyRequests, status == http.StatusServiceUnavailable, status == statusOverloaded:
 		// It says nothing about the schema.
 	case status/100 == 4:
-		h.schemas.refuse(forms.asked, schemaKept, unlimited)
+		h.schemas.refuse(what, schemaKept, unlimited)
 	default:
-		h.schemas.refuse(forms.asked, afterFailure, unlimited)
+		h.schemas.refuse(what, afterFailure, unlimited)
 	}
 }
 
