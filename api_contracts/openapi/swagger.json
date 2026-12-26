@@ -167355,7 +167355,7 @@
         "/usage/ledger/v1/invoices/": {
             "get": {
                 "operationId": "usage_ledger_v1_invoices_list",
-                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. JSON only; format=csv is not supported. ",
+                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported. ",
                 "parameters": [
                     {
                         "name": "cursor",
@@ -167530,6 +167530,34 @@
                                     "type": "string",
                                     "pattern": "^[A-Za-z0-9_-]{1,1024}$",
                                     "x-nullable": true
+                                },
+                                "not_included": {
+                                    "description": "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+                                    "type": "array",
+                                    "items": {
+                                        "required": [
+                                            "what",
+                                            "read"
+                                        ],
+                                        "type": "object",
+                                        "properties": {
+                                            "what": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "platform_usage",
+                                                    "invoices"
+                                                ]
+                                            },
+                                            "read": {
+                                                "description": "The address that has it; null where this server has none.",
+                                                "type": "string",
+                                                "pattern": "^/usage/v2/[a-z-]+/$",
+                                                "x-nullable": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    "maxItems": 2
                                 }
                             },
                             "additionalProperties": false
@@ -167779,7 +167807,7 @@
         "/usage/ledger/v1/usage/": {
             "get": {
                 "operationId": "usage_ledger_v1_usage_list",
-                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The 200 schema describes JSON; format=csv returns a CSV document instead. ",
+                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. The 200 schema describes JSON; format=csv returns a CSV document instead. ",
                 "parameters": [
                     {
                         "name": "period",
@@ -168084,6 +168112,34 @@
                                         }
                                     },
                                     "additionalProperties": false
+                                },
+                                "not_included": {
+                                    "description": "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+                                    "type": "array",
+                                    "items": {
+                                        "required": [
+                                            "what",
+                                            "read"
+                                        ],
+                                        "type": "object",
+                                        "properties": {
+                                            "what": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "platform_usage",
+                                                    "invoices"
+                                                ]
+                                            },
+                                            "read": {
+                                                "description": "The address that has it; null where this server has none.",
+                                                "type": "string",
+                                                "pattern": "^/usage/v2/[a-z-]+/$",
+                                                "x-nullable": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    "maxItems": 2
                                 }
                             },
                             "additionalProperties": false
@@ -169081,7 +169137,7 @@
         "/usage/ledger/v1/workspaces/{workspace_id}/usage/": {
             "get": {
                 "operationId": "usage_ledger_v1_workspaces_usage_list",
-                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead. ",
+                "description": "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. Usage of the platform (sandboxes, evaluations, traces and more) is in the ledger only from an organization's cutover on; until then not_included names it and the address that has it, and a CSV document has the header X-Not-Included. A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. The 200 schema describes JSON; format=csv returns a CSV document instead. ",
                 "parameters": [
                     {
                         "name": "period",
@@ -169402,6 +169458,34 @@
                                         }
                                     },
                                     "additionalProperties": false
+                                },
+                                "not_included": {
+                                    "description": "What a reader could expect in this answer and what it does not hold. Empty when nothing is missing. Rows and totals are only about the rest.",
+                                    "type": "array",
+                                    "items": {
+                                        "required": [
+                                            "what",
+                                            "read"
+                                        ],
+                                        "type": "object",
+                                        "properties": {
+                                            "what": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "platform_usage",
+                                                    "invoices"
+                                                ]
+                                            },
+                                            "read": {
+                                                "description": "The address that has it; null where this server has none.",
+                                                "type": "string",
+                                                "pattern": "^/usage/v2/[a-z-]+/$",
+                                                "x-nullable": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    "maxItems": 2
                                 }
                             },
                             "additionalProperties": false
@@ -191178,6 +191262,14 @@
                     "title": "Guardrail",
                     "type": "string"
                 },
+                "guardrail_notes": {
+                    "description": "Saved checks with a mistake, and what each does all the same.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "budget": {
                     "title": "Budget",
                     "type": "string"
@@ -192000,6 +192092,14 @@
                 "guardrail": {
                     "title": "Guardrail",
                     "type": "string"
+                },
+                "guardrail_notes": {
+                    "description": "Saved checks with a mistake, and what each does all the same.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "budget": {
                     "title": "Budget",
@@ -192976,7 +193076,8 @@
                 "markup_usd",
                 "markup_bps",
                 "cost_source",
-                "stripe_ref"
+                "stripe_ref",
+                "payment_id"
             ],
             "type": "object",
             "properties": {
@@ -193068,6 +193169,11 @@
                 },
                 "stripe_ref": {
                     "title": "Stripe ref",
+                    "type": "string"
+                },
+                "payment_id": {
+                    "title": "Payment id",
+                    "description": "The card payment behind a top-up, its refund or its dispute, as the invoice list names it; empty for every other entry.",
                     "type": "string"
                 }
             }

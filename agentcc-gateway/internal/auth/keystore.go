@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -629,6 +630,7 @@ func (ks *KeyStore) lookupOrFetch(ctx context.Context, hash string) *APIKey {
 		exp := *fetched.ExpiresAt
 		fetched.createdExpiresAt = &exp
 	}
+	fetched.takeLimitsFromMetadata()
 	ks.markAddedLocked(fetched)
 	ks.byHash[hash] = fetched
 	ks.byID[fetched.ID] = fetched
@@ -730,6 +732,54 @@ func (ks *KeyStore) CreateExpiring(name, owner string, models, providers []strin
 	return ks.create(name, owner, models, providers, metadata, enforcement, expiresAt)
 }
 
+// Metadata in which the control plane gives a key limits of its own, and which of them
+// hold (names, with commas between). Keys made before they were held have the numbers
+// alone: these stay notes, so that no key in use gets a limit that it never had.
+const (
+	metadataRateLimitRPM   = "rate_limit_rpm"
+	metadataRateLimitTPM   = "rate_limit_tpm"
+	metadataLimitsEnforced = "rate_limits_enforced"
+)
+
+// takeLimitsFromMetadata sets the key's own limits from the metadata that the control
+// plane gives it. A key of the config file has its limits from there.
+func (k *APIKey) takeLimitsFromMetadata() {
+	if k.Source == "config" {
+		return
+	}
+	held := strings.Split(k.Metadata[metadataLimitsEnforced], ",")
+	limit := func(name string) int {
+		n, err := strconv.Atoi(strings.TrimSpace(k.Metadata[name]))
+		if err != nil || n < 0 || !slices.Contains(held, name) {
+			return 0
+		}
+		return n
+	}
+	if rpm := limit(metadataRateLimitRPM); rpm != k.RateLimitRPM {
+		k.RateLimitRPM = rpm
+	}
+	if tpm := limit(metadataRateLimitTPM); tpm != k.RateLimitTPM {
+		k.RateLimitTPM = tpm
+	}
+}
+
+// LimitsOnlyTighten reports whether the key's own limits cannot lift one that its
+// organization or the node sets for every key: whoever may make a key chooses them. The
+// operator's own, in the config file, replace those.
+func (k *APIKey) LimitsOnlyTighten() bool { return k.Source != "config" }
+
+// OwnLimits returns the limits per minute of the key with this ID, 0 for none, and its
+// LimitsOnlyTighten, read under the store lock: an edit of the key changes them.
+func (ks *KeyStore) OwnLimits(id string) (rpm, tpm int, onlyTighten bool) {
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	key := ks.byID[id]
+	if key == nil {
+		return 0, 0, false
+	}
+	return key.RateLimitRPM, key.RateLimitTPM, key.LimitsOnlyTighten()
+}
+
 // metadataExpiry is the expiry an ephemeral key's metadata asks for:
 // expires_at (RFC 3339, with or without fractional seconds), else a positive
 // ttl_seconds from now. nil when neither is set or parses.
@@ -807,6 +857,7 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 		UpdatedAt:        now,
 		mintedAt:         now, // a sync that misses it inside the grace window keeps it
 	}
+	key.takeLimitsFromMetadata()
 	if expiresAt != nil {
 		expires := *expiresAt
 		key.ExpiresAt = &expires
@@ -1206,6 +1257,7 @@ func (ks *KeyStore) updateLocked(key *APIKey, name, owner *string, models, provi
 			merged[k] = v
 		}
 		key.Metadata = merged
+		key.takeLimitsFromMetadata()
 	}
 	key.UpdatedAt = ks.now()
 
@@ -1358,6 +1410,7 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 		createdAt = *sk.CreatedAt
 	}
 	key := newSyncedAPIKey(sk, id, createdAt, now)
+	key.takeLimitsFromMetadata()
 	applyPreviousSecret(key, sk)
 	return key
 }

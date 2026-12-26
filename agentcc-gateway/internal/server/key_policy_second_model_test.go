@@ -62,6 +62,20 @@ func TestKeyPolicy_ChecksASecondModelOnEveryAPI(t *testing.T) {
 			org.Routing = &tenant.RoutingConfig{ModelFallbacks: map[string][]string{"first": entries}}
 		}
 	}
+	// The second provider lists its model with its own name in front, on the gateway's
+	// configuration or as an organization's own provider.
+	listed := func(own bool) func(*config.Config, *tenant.OrgConfig) {
+		return func(cfg *config.Config, org *tenant.OrgConfig) {
+			fallbacks("two/second")(cfg, org)
+			two := cfg.Providers["two"]
+			two.Models = []string{"two/second"}
+			if own {
+				org.Providers = map[string]*tenant.ProviderConfig{"two": {APIKey: "k", APIFormat: two.APIFormat, Models: two.Models, Enabled: true}}
+				two.Models = []string{"another"} // the operator's own, at the same address
+			}
+			cfg.Providers["two"] = two
+		}
+	}
 	type api struct {
 		name, path, format, body string
 		answer                   func(model string, stream bool) string
@@ -84,6 +98,10 @@ func TestKeyPolicy_ChecksASecondModelOnEveryAPI(t *testing.T) {
 		{"the same, by a list of allowed models", written, "first", fallbacks("second", "three/second"), false, `request.model != "first"`, "one:first", 403},
 		{"a denied second model before an allowed one", written, "first", fallbacks("second", "third"), false, `request.model == "second"`, "one:first", 403},
 		{"an allowed second model that is down, before a denied one", written, "first", fallbacks("down", "second", "third"), false, `request.model == "second"`, "one:first two:down", 403},
+		{"allowed by the name with its provider that is listed", written, "first", listed(false), false, `request.model != "first" && request.model != "two/second"`, "one:first two:two/second", 200},
+		{"denied by that name", written, "first", listed(false), false, `request.model == "two/second"`, "one:first", 403},
+		{"allowed by that name, an own provider", written, "first", listed(true), false, `request.model != "first" && request.model != "two/second"`, "one:first two:two/second", 200},
+		{"denied by that name, an own provider", written, "first", listed(true), false, `request.model == "two/second"`, "one:first", 403},
 		{"an alias, the first provider down", written, "fast", targets("fast", "first", "first"), false, `request.model != "first"`, "one:first two:first", 200},
 		{"the same model with its provider in front", written, "first", targets("first", "", "two/first"), false, `request.model != "first"`, "one:first two:first", 200},
 		{"an alias, all providers up", responsesAPI, "fast", targets("fast", "first", "first"), true, `request.model != "fast"`, "one:first", 200},

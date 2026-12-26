@@ -32,12 +32,12 @@ const CORS_204 = [
   ["access-control-allow-credentials", "true"],
   [
     "access-control-allow-headers",
-    "authorization, content-type, idempotency-key, if-match, if-none-match, last-event-id, x-api-key, x-secret-key, x-organization-id, x-workspace-id, traceparent, tracestate, x-omega-event-id, x-omega-timestamp, x-omega-trigger-signature",
+    "authorization, content-type, idempotency-key, if-match, if-none-match, last-event-id, mcp-protocol-version, mcp-session-id, x-api-key, x-secret-key, x-organization-id, x-workspace-id, traceparent, tracestate, x-omega-event-id, x-omega-timestamp, x-omega-trigger-signature",
   ],
   ["access-control-allow-methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS"],
   [
     "access-control-expose-headers",
-    "retry-after, server-timing, x-request-id, x-upstream-request-id, etag, x-omega-operation-id, x-omega-receipt-id, x-omega-idempotency-key, content-disposition",
+    "retry-after, server-timing, x-request-id, x-upstream-request-id, etag, x-omega-operation-id, x-omega-receipt-id, x-omega-idempotency-key, content-disposition, mcp-protocol-version, mcp-session-id",
   ],
   ["timing-allow-origin", FA],
   ["vary", "Origin"],

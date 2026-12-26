@@ -728,7 +728,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
-        current_count = UserAlertMonitor.objects.filter(
+        current_count = UserAlertMonitor.no_workspace_objects.filter(
             organization=org, deleted=False
         ).count()
         check_ee_can_create(

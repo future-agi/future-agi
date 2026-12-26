@@ -20,6 +20,8 @@ const FORWARDED_REQUEST_HEADERS = [
   "if-match",
   "if-none-match",
   "last-event-id",
+  "mcp-protocol-version",
+  "mcp-session-id",
 ];
 // Receipt and security headers forwarded from EE. Redirect Locations are
 // validated and rewritten separately; EE's own request id is kept under another name.
@@ -33,6 +35,8 @@ const FORWARDED_RESPONSE_HEADERS = [
   "content-disposition",
   "content-security-policy",
   "x-content-type-options",
+  "mcp-protocol-version",
+  "mcp-session-id",
 ];
 const STRIPPED_UPSTREAM_QUERY_KEYS = new Set([
   "access_token",

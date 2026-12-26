@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React from "react";
 import {
   Box,
   Stack,
@@ -30,7 +30,7 @@ import {
   CAPABILITY,
   useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
-import { NOTHING_TYPED } from "./typedEntries";
+import { useTyped } from "./typedEntries";
 import { OPEN_IP_LIST_NOTE, isOpenIpList } from "./orgConfigSections";
 
 const CAPTURE_DISCLOSURE =
@@ -58,10 +58,7 @@ const SecurityConfigTab = ({
   const toolConfig = toolPolicy || {};
   const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
 
-  const [ownTyped, setOwnTyped] = useState(NOTHING_TYPED);
-  const typed = editorTyped ?? ownTyped;
-  const type = (values) =>
-    (onTypedChange ?? setOwnTyped)({ ...typed, ...values });
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
   const newAllowIP = typed.allowIP ?? "";
   const newDenyIP = typed.denyIP ?? "";
   const newPatternName = typed.patternName ?? "";
