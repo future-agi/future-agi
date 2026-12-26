@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
@@ -52,7 +53,7 @@ func markAnswerUnreadableBecause(rc *models.RequestContext, reason string) {
 // and usage the handler already set there for pricing (none when the answer
 // reported no usage, so the cost plugin still prices nothing rather than
 // zero).
-func giveChecksTheAnswer(rc *models.RequestContext, answer *models.ChatCompletionResponse) {
+func giveChecksTheAnswer(ctx context.Context, rc *models.RequestContext, answer *models.ChatCompletionResponse) {
 	if answer == nil {
 		return
 	}
@@ -65,7 +66,7 @@ func giveChecksTheAnswer(rc *models.RequestContext, answer *models.ChatCompletio
 	}
 	answer.Model, answer.Usage = model, usage
 	rc.Response = answer
-	completeOutputInspection(rc)
+	inspectOutput(ctx, rc)
 }
 
 // giveChecksTheStreamedAnswer puts the answer a stream sent, as capture

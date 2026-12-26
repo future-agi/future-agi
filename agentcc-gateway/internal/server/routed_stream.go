@@ -89,7 +89,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// as a non-stream call is (dispatchTrace).
 		clearDispatchedWithoutUsage(rc)
 		clearCallEnd(rc)
-		var sent dispatchTrace
+		sent := dispatchTrace{wrote: h.beforeSend(rc)}
 		attemptCtx = sent.trace(attemptCtx)
 		// A failed start cancels, but does not join, the provider goroutine.
 		// Keep rc.Request as the routing/logging state; no later hop may write
@@ -128,6 +128,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			err := models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
 			h.recordProviderOutcome(ctx, callProvider, time.Since(started), err)
 			finish(nil, nil, err)
+			h.notCharged(rc)
 			return err
 		}
 
@@ -181,6 +182,8 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		finish(chunk, usage, err)
 		if unanswered {
 			markDispatchedWithoutUsage(rc, attemptID)
+		} else if err != nil {
+			h.notCharged(rc)
 		}
 		rc.UpdateAttempt(attemptID, func(a *models.Attempt) { a.StreamCostLookup = accepted.CostLookup() })
 		if unanswered || (err != nil && sent.sent() && callerStoppedStream(ctx, false)) {

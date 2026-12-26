@@ -121,8 +121,9 @@ func (p *Plugin) unitCost(a *models.Attempt, units float64, rate func(unitPrices
 	return units * price, models.CostSourceModelDB, true
 }
 
-// speechCharacters is the length of the text a speech request voiced, which
-// the handler records once the upstream returned the audio.
+// speechCharacters is what a speech request had the provider read
+// (models.SpeechRequest.Characters), which the handler records once the
+// upstream returned the audio.
 func speechCharacters(rc *models.RequestContext) float64 {
 	if n, err := strconv.Atoi(rc.Metadata["input_characters"]); err == nil && n >= 0 {
 		return float64(n)

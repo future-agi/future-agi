@@ -365,12 +365,17 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             return
         section = {"checks": attrs["checks"]}
         scope = attrs.get("scope", self.instance.scope if self.instance else None)
-        reason = guardrails_empty_pattern_error(section, "checks") or new_check_error(
-            section,
-            self._organization(),
-            "checks",
-            on_a_key=scope == AgentccGuardrailPolicy.SCOPE_KEY,
-        )
+        reason = guardrails_empty_pattern_error(section, "checks")
+        # A policy that the settings hold was judged with them, where it is known
+        # whether a push takes it along.
+        if not reason and not self.context.get("policy_in_settings"):
+            reason = new_check_error(
+                section,
+                self._organization(),
+                "checks",
+                on_a_key=scope == AgentccGuardrailPolicy.SCOPE_KEY,
+                was=self.instance.checks if self.instance else None,
+            )
         if reason:
             raise serializers.ValidationError({"checks": reason})
 

@@ -26,6 +26,9 @@ func (in *input) stringToken(key bool) (string, error) {
 	}
 	var decoded []byte
 	for {
+		if !key {
+			in.plain()
+		}
 		b, err = in.required()
 		if err != nil {
 			return "", err
@@ -74,6 +77,17 @@ func (in *input) stringToken(key bool) (string, error) {
 			}
 		}
 	}
+}
+
+// plain takes the characters of a string that need no check, as far as they are read
+// already. It never reads, so what is asked of the reader stays the same.
+func (in *input) plain() {
+	n := in.pos
+	for n < in.end && in.buf[n] >= 0x20 && in.buf[n] < utf8.RuneSelf && in.buf[n] != '"' && in.buf[n] != '\\' {
+		n++
+	}
+	in.used += int64(n - in.pos)
+	in.pos = n
 }
 
 // Clamp capacity growth BEFORE allocation. Decoded key bytes cannot exceed

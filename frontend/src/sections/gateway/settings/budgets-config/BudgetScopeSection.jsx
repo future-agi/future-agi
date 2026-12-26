@@ -15,6 +15,11 @@ import {
 import { Icon } from "@iconify/react";
 import { useConfirmRemoval } from "../../hooks/useConfirmRemoval";
 import { useAvailableModels } from "../../hooks/useAvailableModels";
+import {
+  entryAction,
+  tagBudgetWaits,
+  waitingTagWords,
+} from "../../budgets/budgetLevels";
 import { matchBudgetKeyEntry } from "./matchBudgetKeyEntry";
 import {
   AddEntryRow,
@@ -151,6 +156,40 @@ KeyMatch.propTypes = {
   apiKeys: PropTypes.array.isRequired,
 };
 
+// Beside a tag budget from before the gateway counted every request with its
+// tag: what it does, and the way to let it hold them. A save that changes the
+// budget lets it as well: the server decides that by comparing.
+const WaitingTag = ({ name, entry, onStart }) => {
+  const { holdsNow, hold, held } = waitingTagWords(name, entryAction(entry));
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      flexWrap="wrap"
+      gap={1}
+      sx={{ mt: 0.5 }}
+    >
+      <Typography typography="s3" color="text.secondary">
+        {`${holdsNow}, and not ${held} until it is changed and saved.`}
+      </Typography>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={onStart}
+        aria-label={`Let ${name} ${hold} all`}
+      >
+        {`Let it ${hold} all`}
+      </Button>
+    </Stack>
+  );
+};
+
+WaitingTag.propTypes = {
+  name: PropTypes.string.isRequired,
+  entry: PropTypes.object.isRequired,
+  onStart: PropTypes.func.isRequired,
+};
+
 // ---------------------------------------------------------------------------
 // One scope (teams, users, keys, tags): heading + note + count, disclosure,
 // aligned rows, one add row
@@ -164,6 +203,7 @@ const BudgetScopeSection = ({
   addLabel,
   placeholder,
   apiKeys,
+  waiting,
   typed,
   onType,
 }) => {
@@ -349,6 +389,15 @@ const BudgetScopeSection = ({
                         onClick={() => handleRemove(name)}
                       />
                     </Box>
+                    {tagBudgetWaits(name, config, waiting) && (
+                      <WaitingTag
+                        name={name}
+                        entry={config}
+                        onStart={() =>
+                          handleEntryChange(name, "request_tags", true)
+                        }
+                      />
+                    )}
                     <PerModelLimits
                       perModel={config.per_model || config.perModel}
                       onUpdate={(pm) =>
@@ -392,6 +441,8 @@ BudgetScopeSection.propTypes = {
   addLabel: PropTypes.string.isRequired,
   placeholder: PropTypes.string,
   apiKeys: PropTypes.array,
+  // The tag budgets that wait for a save (tagBudgetWaits).
+  waiting: PropTypes.arrayOf(PropTypes.string),
   typed: PropTypes.object.isRequired,
   onType: PropTypes.func.isRequired,
 };

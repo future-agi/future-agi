@@ -56,6 +56,7 @@ type Provider struct {
 	baseURLHost string
 	// ignoreProviderCost is the config's ignore_provider_cost.
 	ignoreProviderCost bool
+	passUnknownOptions bool // MediaOptions
 }
 
 // officialAPIHost is the host of the official OpenAI API. Other upstreams speak
@@ -151,6 +152,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		configType:         cfg.Type,
 		baseURLHost:        hostname(cfg.BaseURL),
 		ignoreProviderCost: cfg.IgnoreProviderCost,
+		passUnknownOptions: cfg.PassUnknownOptions,
 	}, nil
 }
 
@@ -378,7 +380,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 25*1024*1024)
+	respBody, err := answer.Read(ctx, resp.Body, 25*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -387,7 +389,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	}
 
 	var out models.OCRResponse
-	if err := json.Unmarshal(respBody, &out); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &out); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 	return &out, nil
@@ -430,7 +432,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -439,7 +441,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	}
 
 	var result models.CompletionResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 	return &result, nil
@@ -512,7 +514,7 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024+1) // 10MB limit
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1) // 10MB limit
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -522,7 +524,7 @@ func (p *Provider) sendChat(ctx context.Context, req *models.ChatCompletionReque
 	}
 
 	var result models.ChatCompletionResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 
@@ -823,7 +825,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading image response")
 	}
@@ -833,7 +835,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	var result models.ImageResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing image response: %v", err))
 	}
 
@@ -954,6 +956,11 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	for _, granularity := range req.TimestampGranularities {
 		writer.WriteField("timestamp_granularities[]", granularity)
 	}
+	for _, name := range req.Options.Names() {
+		for _, value := range req.Options[name] {
+			writer.WriteField(name, value)
+		}
+	}
 
 	if err := writer.Close(); err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("closing multipart writer: %v", err))
@@ -978,7 +985,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading transcription response")
 	}
@@ -987,7 +994,10 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	var result *models.TranscriptionResponse
+	answer.InTurn(ctx, len(respBody), func() {
+		result, err = models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	})
 	if err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing transcription response: %v", err))
 	}
@@ -1020,7 +1030,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
 	}
@@ -1138,7 +1148,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading translation response")
 	}
@@ -1147,7 +1157,10 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 		return nil, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	var result *models.TranscriptionResponse
+	answer.InTurn(ctx, len(respBody), func() {
+		result, err = models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	})
 	if err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing translation response: %v", err))
 	}
@@ -1188,7 +1201,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading embedding response")
 	}
@@ -1198,7 +1211,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	var result models.EmbeddingResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing embedding response: %v", err))
 	}
 
@@ -1348,7 +1361,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "assistants response")
 	}
@@ -1471,7 +1484,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024+1)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024+1)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "vector stores response")
 	}
@@ -1590,6 +1603,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			UpstreamStatus:   status,
 			ProviderStatus:   status,
 			ContentModerated: isModerationMetadata(errResp.Error.Metadata),
+		}
+		if errResp.Error.Param != nil {
+			e.ProviderParam = *errResp.Error.Param
 		}
 		e.RecordRemovedSecrets(errResp.Error.Message, secrets...)
 		e.RecordRemovedSecrets(errResp.Error.Type, secrets...)

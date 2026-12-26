@@ -54,7 +54,7 @@ func TestOwnKeyCallsArePricedFromTheTable(t *testing.T) {
 	prices := func() models.PriceLookup { return d.handlers.Deps().Prices }
 	cost := costplugin.New(true, mdb.Load, nil, nil)
 	cost.SetPricer(costplugin.NewPricer(mdb.Load, prices))
-	estimate := orgAdmissionEstimator(prices(), cost.AdmissionPrice, nil, 0, 4096, nil)
+	estimate := orgAdmissionEstimator(prices(), cost.AdmissionPrice, nil, 0, 4096)
 
 	for i, want := range []struct {
 		estimate    float64
@@ -224,7 +224,7 @@ func TestOwnKeyImagesCostTheTablePricePerImage(t *testing.T) {
 		prices := func() models.PriceLookup { return d.handlers.Deps().Prices }
 		cost := costplugin.New(true, mdb.Load, nil, nil)
 		cost.SetPricer(costplugin.NewPricer(mdb.Load, prices))
-		estimate := orgAdmissionEstimator(prices(), cost.AdmissionPrice, nil, 0, 4096, nil)
+		estimate := orgAdmissionEstimator(prices(), cost.AdmissionPrice, nil, 0, 4096)
 		for model, want := range map[string]struct {
 			usd    float64
 			record string

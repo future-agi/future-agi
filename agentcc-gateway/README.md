@@ -348,9 +348,11 @@ When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, 
 - `appendonly yes`
 - `appendfsync everysec`
 
+For the state that gateways share (`redis.address`), a Redis in cluster mode is not supported. The gateway warns at the start when it finds one.
+
 `redis.pool_size` (`AGENTCC_REDIS_POOL_SIZE`) is the most connections that this client keeps open. Unset, it is 16 for each CPU, and at least 64. Each replica has its own, so keep replicas times this value, plus the connections of a Redis response cache if you use one (its own `pool_size`, 10 if not set), below the connection limit of your Redis. A higher value helps when a burst gets 503 `budget_state_unavailable` although Redis works.
 
-At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /-/health`, which needs the admin token and answers on the serving port, also when `admin.listen_addr` is set. Classifications are:
+At startup the gateway probes Redis once via `INFO memory`, `INFO persistence` and `INFO cluster` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /-/health`, which needs the admin token and answers on the serving port, also when `admin.listen_addr` is set. Classifications are:
 
 - `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
 - `snapshot_only`: `noeviction` with RDB snapshots only and AOF off (warns; writes since the last save can be lost on crash or restart).
@@ -1319,6 +1321,15 @@ To decode a large body is work for the CPU. The gateway decodes only a few at on
 - Each gateway has its own line. When a gateway stops, the bodies that wait still get their turn within `server.shutdown_timeout`.
 
 `server.max_waiting_bodies: 0`, or a negative value, turns this off. The room for bodies and their list entries stays: it belongs to `server.max_in_flight_body_bytes`. The environment variable `AGENTCC_MAX_WAITING_BODIES` overrides the config file.
+
+### Large answers take turns
+
+To decode, check and encode a large answer is work for the CPU too. The gateway works on as many large answers at once as it has CPUs. The others wait for their turn, in one line with the large request bodies.
+
+- The gateway refuses no answer because others wait, and an answer takes none of the places of `server.max_waiting_bodies`. That setting does not turn these turns off. The wait counts toward the time limit of the call, as the work on the answer does.
+- Bodies and answers of an organization count together, and organizations take turns. Within one organization, the oldest gets about three quarters of the work. The rest goes to a request body that has waited for half of its time, and then to the smallest.
+- The gateway gives the turn back while it waits for a guardrail, for the provider or for the caller that reads the answer.
+- Streamed answers do not wait.
 
 ### CAT-2 catalogue activation
 

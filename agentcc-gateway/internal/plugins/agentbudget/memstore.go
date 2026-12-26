@@ -13,6 +13,7 @@ import (
 type scopeStore interface {
 	Reserve(ctx context.Context, org, scope, holdID string, micros, limitMicros int64, holdTTL, scopeTTL time.Duration) (redisstate.AgentBudgetState, error)
 	Settle(ctx context.Context, org, scope, holdID string, micros int64, scopeTTL time.Duration) (redisstate.AgentBudgetState, error)
+	SettleLate(ctx context.Context, id, org, scope, holdID string, micros int64, scopeTTL time.Duration) (redisstate.AgentBudgetState, error)
 	Void(ctx context.Context, org, scope, holdID string, scopeTTL time.Duration) (redisstate.AgentBudgetState, error)
 	Peek(ctx context.Context, org, scope string) (redisstate.AgentBudgetState, error)
 }
@@ -104,6 +105,11 @@ func (m *memStore) Reserve(_ context.Context, org, scope, holdID string, micros,
 		s.held += micros
 	}
 	return s.state(redisstate.AgentBudgetOK), nil
+}
+
+// SettleLate implements scopeStore. Without Redis no call waits for its cost.
+func (m *memStore) SettleLate(ctx context.Context, _, org, scope, holdID string, micros int64, scopeTTL time.Duration) (redisstate.AgentBudgetState, error) {
+	return m.Settle(ctx, org, scope, holdID, micros, scopeTTL)
 }
 
 func (m *memStore) Settle(_ context.Context, org, scope, holdID string, micros int64, scopeTTL time.Duration) (redisstate.AgentBudgetState, error) {

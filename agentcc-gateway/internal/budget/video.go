@@ -12,6 +12,12 @@ type GlobalBudgetBackend interface {
 	RecordSpend(org, level, key, period, model string, cost float64) (float64, bool)
 }
 
+// LateSpendBackend is an optional extension of GlobalBudgetBackend for the call id, which
+// waited for its cost: it counts once, whichever gateways book it and however often.
+type LateSpendBackend interface {
+	RecordLateSpend(id, org, level, key, period, model string, cost float64) (ok bool)
+}
+
 // GlobalBudgetHoldBackend is an optional extension of GlobalBudgetBackend that
 // coordinates atomic cross-replica pre-flight budget holds with bounded TTLs.
 type GlobalBudgetHoldBackend interface {

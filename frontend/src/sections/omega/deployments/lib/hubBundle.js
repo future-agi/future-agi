@@ -12,6 +12,7 @@ import {
   PROJECT_MANIFEST,
   readLangGraphConfig,
   readManifest,
+  needsPython,
 } from "./bundle";
 import {
   checkHubAbort,
@@ -173,6 +174,7 @@ export async function adaptHubBundle({
     buildSteps: buildStepsOf(
       (name) => included.find((m) => m.path === name)?.data,
     ),
+    python: needsPython((name) => included.find((m) => m.path === name)?.data),
     provenance: {
       ref: exact.ref,
       version: exact.version,

@@ -25,8 +25,8 @@ func readContent(r io.Reader, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, contentError(err)
 	}
-	if err := checkContent(raw, max); err != nil {
-		return nil, err
+	if err := contentpolicy.ScannedEnvelope(raw, max); err != nil {
+		return nil, contentError(err)
 	}
 	return raw, nil
 }
