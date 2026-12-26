@@ -162,21 +162,23 @@ func (r *Retryer) planIn(ctx context.Context) (plan retryPlan, retries bool) {
 	return r.planFor(overrides), true
 }
 
-type lastTryKey struct{}
+type nextTryKey struct{}
 
 // TryContext is ctx for try n (0 for the first) of a call that r executes in ctx. It
-// marks the last retry.
+// says which errors another try follows (TryFollows).
 func (r *Retryer) TryContext(ctx context.Context, n int) context.Context {
-	if plan, retries := r.planIn(ctx); n == 0 || !retries || n < plan.retries {
-		return ctx
+	again := func(error) bool { return false }
+	if plan, retries := r.planIn(ctx); retries && n < plan.retries {
+		again = plan.shouldRetry
 	}
-	return context.WithValue(ctx, lastTryKey{}, true)
+	return context.WithValue(ctx, nextTryKey{}, again)
 }
 
-// LastTry reports whether ctx is that of a call's last retry (TryContext).
-func LastTry(ctx context.Context) bool {
-	last, _ := ctx.Value(lastTryKey{}).(bool)
-	return last
+// TryFollows reports whether err, which ended the try that ctx is for, is followed by
+// another one.
+func TryFollows(ctx context.Context, err error) bool {
+	again, _ := ctx.Value(nextTryKey{}).(func(error) bool)
+	return again != nil && again(err)
 }
 
 type moveOnKey struct{}
