@@ -37,7 +37,7 @@ func newInvokeBody(ctx context.Context, req *models.ChatCompletionRequest) (*inv
 
 func (b *invokeBody) encode(ctx context.Context, req *models.ChatCompletionRequest) (err error) {
 	br, _ := b.files.translateRequest(req)
-	for b.files.err == errNoRoom {
+	for b.files.measures && b.files.err == nil {
 		br = nil // so that nothing holds its files in the wait
 		if b.files.again() {
 			br, _ = b.files.translateRequest(req)

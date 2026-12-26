@@ -283,8 +283,8 @@ func TestARequestWaitsForTheRoomOfItsFiles(t *testing.T) {
 				if got := strings.Count(string(body.data), strings.Repeat("A", int(tc.text))); got != 2 {
 					t.Errorf("the request has %d of its 2 files", got)
 				}
-				if downloads > 5 {
-					t.Errorf("%d downloads", downloads)
+				if downloads != 4 {
+					t.Errorf("%d downloads, want each file twice", downloads)
 				}
 			})
 		})
@@ -293,13 +293,19 @@ func TestARequestWaitsForTheRoomOfItsFiles(t *testing.T) {
 
 // Calls that waited load at the same time, as many as fit.
 func TestCallsThatWaitedLoadTogether(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		t.Run(fmt.Sprintf("known=%v", known), func(t *testing.T) { waitTogether(t, known) })
+	}
+}
+
+func waitTogether(t *testing.T, known bool) {
 	synctest.Test(t, func(t *testing.T) {
 		const text, calls = 5_000_000, maxNamedFilesBytes / 5_000_000
 		_, anyRoom := useRooms(t, smallNamedFilesBytes, maxNamedFilesBytes)
 		other := fill(t, anyRoom, maxNamedFilesBytes)
 		time.AfterFunc(time.Minute, other.Close)
 		var read atomic.Int64
-		serveFilesOf(t, true, func() (int64, io.Reader) {
+		serveFilesOf(t, known, func() (int64, io.Reader) {
 			time.Sleep(10 * time.Second)
 			return text / 4 * 3, zeros{&read}
 		})

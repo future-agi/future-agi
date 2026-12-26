@@ -45,16 +45,17 @@ var namedFilesRooms = sync.OnceValue(func() (rooms struct{ small, any *room.Room
 	return rooms
 })
 
-// errNoRoom is the namedFiles.err of a request whose files do not fit now.
+// errNoRoom is the error of a file that is only measured.
 var errNoRoom = errors.New("no room for the files of the request")
 
-// namedFiles loads the files that one request names by address. A request whose files
-// do not fit lets go of them, waits for the room that they need, and loads them again.
+// namedFiles loads the files that one request names by address. When they do not fit,
+// the request only measures the rest of them. Then it lets go of all, waits for the room
+// that they need, and loads them again.
 type namedFiles struct {
 	ctx        context.Context
 	small, any *room.Share
 	size       int64 // of the base64 text of the files so far
-	need       int64 // the text to wait for, after errNoRoom
+	measures   bool  // the files do not fit: they are read, and not kept
 	waited     bool
 	err        error // why the request cannot be sent, nil when it can
 }
@@ -67,17 +68,20 @@ func newNamedFiles(ctx context.Context) *namedFiles {
 // again reports whether the request is to be translated again, after the wait for room.
 // Nothing may hold the files of the last time any more.
 func (f *namedFiles) again() bool {
-	if f.err != errNoRoom {
+	if f.err != nil || !f.measures {
 		return false
 	}
-	f.small.Close()
-	f.any.Close()
+	f.close()
+	need := f.size
+	if f.waited { // the files are not what they were
+		need = maxNamedFilesBytes
+	}
 	share := f.any
-	if f.need <= smallNamedFilesBytes {
+	if need <= smallNamedFilesBytes {
 		share = f.small
 	}
-	f.size, f.waited, f.err = 0, true, nil
-	if share.Wait(f.ctx, f.need*memoryOfNamedFiles) != nil {
+	f.size, f.measures, f.waited = 0, false, true
+	if share.Wait(f.ctx, need*memoryOfNamedFiles) != nil {
 		f.err = models.ErrEndedBeforeSend(f.ctx)
 		return false
 	}
@@ -100,27 +104,19 @@ func (f *namedFiles) close() {
 	f.any.Close()
 }
 
-// fits gets the room for size bytes of text, or sets f.need to what the request waits
-// for. The files so far and this one have total bytes, 0 when that is not known. Large
-// files get the room for all of them at once, small ones only for what has arrived, so
-// a slow server does not take the room of other small ones.
+// fits gets the room for size bytes of text, and reports whether it did. The files so far
+// and this one have total bytes, 0 when that is not known. Large files get the room for
+// all of them at once, small ones only for what has arrived, so a slow server does not
+// take the room of other small ones.
 func (f *namedFiles) fits(size, total int64) bool {
-	f.need = int64(maxNamedFilesBytes)
-	if max(size, total) <= smallNamedFilesBytes && f.any.Held() == 0 {
-		if f.small.Grow(size * memoryOfNamedFiles) {
-			return true
-		}
-		f.need = smallNamedFilesBytes
+	total = max(size, total)
+	if total <= smallNamedFilesBytes && f.any.Held() == 0 && f.small.Grow(size*memoryOfNamedFiles) {
+		return true
 	}
-	if f.any.Grow(max(size, total) * memoryOfNamedFiles) {
+	if f.any.Grow(total * memoryOfNamedFiles) {
 		f.small.Close()
 		return true
 	}
-	// A second wait is for the most, so it is the last one in its room.
-	if total >= size && !f.waited {
-		f.need = total
-	}
-	f.err = errNoRoom
 	return false
 }
 
@@ -150,7 +146,10 @@ func (f *namedFiles) load(address string) (mediaType, data string, err error) {
 		}
 		return "", "", err
 	}
-	f.size += int64(file.text.Len())
+	f.size += max(file.total-f.size, textBytes(file.bytes))
+	if f.measures {
+		return "", "", errNoRoom
+	}
 	return mediaType, file.text.String(), nil
 }
 
@@ -158,6 +157,7 @@ func (f *namedFiles) load(address string) (mediaType, data string, err error) {
 type namedFile struct {
 	files *namedFiles
 	text  strings.Builder
+	coder io.WriteCloser // to text
 	bytes int64
 	total int64 // text of the files so far with all of this one, 0 when it is not known
 }
@@ -188,11 +188,11 @@ func (n *namedFile) download(address string) (mediaType string, err error) {
 		}
 	}
 
-	text := base64.NewEncoder(base64.StdEncoding, &n.text)
-	if _, err := io.Copy(io.MultiWriter(n, text), resp.Body); err != nil {
+	n.coder = base64.NewEncoder(base64.StdEncoding, &n.text)
+	if _, err := io.Copy(n, resp.Body); err != nil && err != errMeasured {
 		return "", fmt.Errorf("reading file: %w", err)
 	}
-	_ = text.Close()
+	_ = n.coder.Close()
 
 	mediaType, _, _ = strings.Cut(resp.Header.Get("Content-Type"), ";")
 	if mediaType = strings.TrimSpace(mediaType); mediaType == "" {
@@ -201,6 +201,9 @@ func (n *namedFile) download(address string) (mediaType string, err error) {
 	return mediaType, nil
 }
 
+// errMeasured ends the download of a file whose length its server has said.
+var errMeasured = errors.New("the length of the file is known")
+
 // Write gets the room for p before p is kept.
 func (n *namedFile) Write(p []byte) (int, error) {
 	n.bytes += int64(len(p))
@@ -208,8 +211,14 @@ func (n *namedFile) Write(p []byte) (int, error) {
 	if err := n.files.tooLarge(size); err != nil {
 		return 0, err
 	}
-	if !n.files.fits(size, n.total) {
-		return 0, errNoRoom
+	if !n.files.measures && !n.files.fits(size, n.total) {
+		n.files.measures = true
+	}
+	switch {
+	case !n.files.measures:
+		return n.coder.Write(p)
+	case n.total > 0:
+		return 0, errMeasured
 	}
 	return len(p), nil
 }
