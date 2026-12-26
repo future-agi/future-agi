@@ -6,7 +6,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { count, grouped, tidy } from "./readerText";
+import { count, grouped, plain, same, tidy } from "./readerText";
 import {
   isRead,
   nameOf,
@@ -14,7 +14,6 @@ import {
   quoteOf,
   sentenceOf,
   usualOutcome,
-  wantedOf,
 } from "./readerWords";
 import { Press } from "./ReaderParts";
 import { WALK_PAGE } from "./useConversationWalk";
@@ -23,9 +22,10 @@ import { WALK_PAGE } from "./useConversationWalk";
 // place of the claim, so the words that broke stay in sight, and the arrow
 // keys show each conversation beside it: that is how one compares them.
 
-/** One conversation in a list: its name, how it ended where that is not the
- * usual, the words that broke. The row in sight is open: its whole sentence,
- * and its broken words on two lines. */
+/** One conversation in a list: its name, how it ended, what the user asked
+ * and the words that broke, plain. The row in sight is open: its whole
+ * sentence, and its broken words on two lines, in red, which says "here" and
+ * nowhere else. */
 export const ConversationRow = React.forwardRef(function ConversationRow(
   {
     row,
@@ -43,9 +43,12 @@ export const ConversationRow = React.forwardRef(function ConversationRow(
   const diagnosis = row?.diagnosis;
   const quote = quoteOf(diagnosis);
   const outcome =
-    row && isRead(diagnosis) && row.outcome !== usual
-      ? outcomeWords(row.outcome, labels)
-      : "";
+    row && isRead(diagnosis) ? outcomeWords(row.outcome, labels) : "";
+  const name = row ? nameOf(diagnosis, { ask: row.ask, id, one }) : "…";
+  const ask = plain(row?.ask).slice(0, 160);
+  let said = "";
+  if (quote) said = tidy(quote.text);
+  else if (row) said = isRead(diagnosis) ? "" : "Not read yet";
   return (
     <Press
       ref={ref}
@@ -53,24 +56,30 @@ export const ConversationRow = React.forwardRef(function ConversationRow(
       aria-current={current ? "true" : undefined}
       {...props}
     >
-      <span className="t">
-        {row ? nameOf(diagnosis, { ask: row.ask, id, one }) : "…"}
+      <span className="t">{name}</span>
+      <span className={`o${row?.outcome === usual ? " usual" : ""}`}>
+        {[outcome, day].filter(Boolean).join(", ")}
       </span>
-      <span className="o">{[outcome, day].filter(Boolean).join(", ")}</span>
+      {ask && !same(ask, name) && (
+        <span className="a">
+          <span className="sr">Asked: </span>
+          {ask}
+        </span>
+      )}
       {diagnosis?.failure_present && (
         <span className="y" dir="auto">
           {sentenceOf(diagnosis, one)}
         </span>
       )}
-      <span className="s">
-        {quote ? (
-          <span className={`q${quote.broke ? " red" : ""}`}>
-            {tidy(quote.text)}
-          </span>
-        ) : (
-          row && (isRead(diagnosis) ? wantedOf(diagnosis) : "Not read yet")
-        )}
-      </span>
+      {said && (
+        <span className="s">
+          {current && quote ? (
+            <span className={`q${quote.broke ? " red" : ""}`}>{said}</span>
+          ) : (
+            said
+          )}
+        </span>
+      )}
       <span className="sr">
         {opened ? ", opened before" : ", not opened yet"}
       </span>
@@ -84,7 +93,7 @@ ConversationRow.propTypes = {
   labels: PropTypes.object,
   current: PropTypes.bool,
   opened: PropTypes.bool,
-  // The outcome most rows have: only another one is said.
+  // The outcome most rows have: another one stands out.
   usual: PropTypes.string,
   day: PropTypes.string,
   one: PropTypes.string,

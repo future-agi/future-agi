@@ -1227,11 +1227,13 @@ export default function ConversationReader({
     (known ? titleOf(known.diagnosis, known.outcome, labels) : "");
   const observe =
     data?.links?.session_url || data?.links?.trace_url || undefined;
+  // What waits there; where that has the name of this one, what its user
+  // asked tells the two apart.
   const nameAt = (d) => {
     const row = walk && index !== null ? walk.rowAt(index + d) : null;
-    return row
-      ? nameOf(row.diagnosis, { ask: row.ask, id: row.unit_id, one })
-      : "";
+    if (!row) return "";
+    const named = nameOf(row.diagnosis, { ask: row.ask, id: row.unit_id, one });
+    return (same(named, title) && plain(row.ask).slice(0, 80)) || named;
   };
   const hasNext = Boolean(walk?.nextId);
   const goNext = useRef(null);

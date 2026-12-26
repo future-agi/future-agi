@@ -304,9 +304,10 @@ describe("every conversation of the topic", () => {
     expect(first).toHaveTextContent("Track my parcel");
     expect(first).toHaveTextContent("Nov 27");
     expect(second).toHaveTextContent("Refund claimed too early");
-    expect(second.querySelector(".q.red")).toHaveTextContent(
-      "Your refund was issued.",
-    );
+    // The words that broke, plain: in a list where every row broke red would
+    // say nothing.
+    expect(second).toHaveTextContent("Your refund was issued.");
+    expect(second.querySelector(".q")).toBeNull();
   });
 
   it("switches to the ones that ended badly and moves the cursor", () => {

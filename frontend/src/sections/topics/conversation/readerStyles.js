@@ -958,8 +958,9 @@ const list = {
   },
 };
 
-/** One row of a list of conversations: its name, how it ended where that is
- * not the usual, and the words that broke. The row in sight is open. */
+/** One row of a list of conversations: its name, how it ended, what the user
+ * asked and the words that broke. The row in sight is open: its sentence
+ * stands in the place of what was asked, which one sees beside the list. */
 export const rowSx = onGrid({
   "& .row": {
     display: "grid",
@@ -978,15 +979,16 @@ export const rowSx = onGrid({
     "& .o": {
       typography: "s1",
       lineHeight: "18px",
-      color: "text.tertiary",
+      color: "text.secondary",
+      "&.usual": { color: "text.tertiary" },
     },
-    "& .s": {
+    "& .a, & .s": {
       ...cut,
       gridColumn: "1 / -1",
-      color: "text.secondary",
       unicodeBidi: "plaintext",
       lineHeight: "20px",
     },
+    "& .s": { color: "text.secondary" },
     "& .q": { textUnderlineOffset: "3px", p: 0 },
     "& .q:not(.red)": { background: "none" },
     "& .y": {
@@ -996,6 +998,10 @@ export const rowSx = onGrid({
       textWrap: "pretty",
     },
     "&[aria-current] .y, &:focus-visible .y": { display: "block" },
+    "&[aria-current] .y ~ .s, &:focus-visible .y ~ .s": { pt: "1px" },
+    "&[aria-current]:has(.y) .a, &:focus-visible:has(.y) .a": {
+      display: "none",
+    },
     "&[aria-current] .s": { ...lines(2), whiteSpace: "normal" },
     "&[aria-current] .t": { whiteSpace: "normal" },
   },

@@ -407,6 +407,14 @@ describe("going through a list", () => {
     expect(onOpen).toHaveBeenLastCalledWith("b");
   });
 
+  it("tells the next one by what was asked where both have one name", () => {
+    const named = { ...row("b", "Refund claimed too early"), ask: "**Where** is it?" };
+    mount(refund(), { walk: walkOf(ids, ID, { ...rows, b: named }) });
+    expect(
+      screen.getByRole("button", { name: "Next: Where is it?" }),
+    ).toBeVisible();
+  });
+
   it("leaves the keys alone while one types, with a modifier, or without a list", () => {
     const { onOpen, unmount } = mount(refund(), {
       walk: walkOf(ids, ID, rows),
@@ -503,7 +511,13 @@ describe("going through a list", () => {
       "aria-current",
       "true",
     );
-    expect(lines[0].querySelector(".q.red")).toHaveTextContent(
+    // What broke, how it ended, what the user asked and the words that broke:
+    // plain in every row but the one in sight, which has its sentence.
+    expect(lines[0]).toHaveTextContent(
+      /^Unchanged code claimed fixedUnresolvedAsked: Hello.*Your refund is done\./,
+    );
+    expect(list.querySelectorAll(".q.red")).toHaveLength(1);
+    expect(lines[1].querySelector(".q.red")).toHaveTextContent(
       "Your refund is done.",
     );
     fireEvent.keyDown(document.activeElement, { key: "ArrowDown" });
