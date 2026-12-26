@@ -2,134 +2,208 @@ package expression
 
 import (
 	"context"
-	"slices"
+	"math/bits"
+	"sync/atomic"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 )
 
-// noModel is a name that no provider has and no rule lists: a character for private use.
-// A rule that refuses it too does not name the model that it refuses: it lists those
-// that it allows.
-const noModel = "\uE000"
+// unlistedNames are names that no provider has and no rule lists. A rule that refuses one
+// of them does not name the model that it refuses: it lists those that it allows, or it is
+// about the length or the form of a name. So they are as different as names can be: a short
+// one, a long one with every letter and digit, and one with a provider in front.
+var unlistedNames = [...]string{"zx", "zxjqkvwb-hdfgcpmt-ynrlsuoiea-9081726354", "Bqxj/Kvwz_9081.7:hdfg"}
 
-// maxCases bounds the cases of a rule. One with more is read as a single case.
-const maxCases = 1024
+const allUnlisted = 1<<len(unlistedNames) - 1 // the set of all of them, a bit for each
 
-// condition is a part of a rule without && and || of its own, or the opposite of one.
-type condition struct {
-	part node
-	not  bool
+// cases tells how a rule, or a part of one, can be true for the routed name. A case is one
+// way, with all its conditions together. Bit s stands for the cases that fail for the
+// unlisted names of the set s, and 0 is a rule that is not true. One with the bit
+// allUnlisted names the routed model.
+type cases uint8
+
+// with is the cases of two parts that have to be true together.
+func (a cases) with(b cases) (both cases) {
+	for ; a != 0; a &= a - 1 {
+		of := bits.TrailingZeros8(uint8(a))
+		for rest := b; rest != 0; rest &= rest - 1 {
+			both |= 1 << (of | bits.TrailingZeros8(uint8(rest)))
+		}
+	}
+	return both
 }
 
-// casesOf splits a rule at its ||, && and ! into the cases that make it true, or that
-// make it false (not). All conditions of one case hold together. nil is too many.
-func casesOf(n node, not bool) [][]condition {
+// part is a rule that reads the model of the request, split at its &&, || and !, down to
+// its conditions.
+type part struct {
+	op          string // of left and right, "" for a condition
+	left, right *part
+	condition   node
+	is, isNot   string // the text of request.model == "text", or != "text", the usual ones
+
+	readsModel, readsOther bool
+	// holdsFor is the set of unlisted names for which a condition holds that reads nothing
+	// but the model, with known. It is computed when it is first asked for.
+	holdsFor atomic.Uint32
+}
+
+const known = allUnlisted + 1
+
+func partOf(n node) *part {
+	p := &part{condition: n}
 	switch v := n.(type) {
 	case *unaryNode:
-		return casesOf(v.operand, !not)
+		p.op, p.left = v.op, partOf(v.operand)
 	case *binaryNode:
-		if v.op != "&&" && v.op != "||" {
-			break
+		if v.op == "&&" || v.op == "||" {
+			p.op, p.left, p.right = v.op, partOf(v.left), partOf(v.right)
 		}
-		left, right := casesOf(v.left, not), casesOf(v.right, not)
-		if left == nil || right == nil {
-			return nil
-		}
-		if either := (v.op == "||") != not; either {
-			if len(left)+len(right) > maxCases {
-				return nil
-			}
-			return append(left, right...)
-		}
-		if len(left)*len(right) > maxCases {
-			return nil
-		}
-		both := make([][]condition, 0, len(left)*len(right))
-		for _, l := range left {
-			for _, r := range right {
-				both = append(both, slices.Concat(l, r))
+	}
+	if p.op == "" {
+		p.reads(n)
+		if v, ok := n.(*binaryNode); ok && p.readsModel && !p.readsOther {
+			_, isField := v.left.(*fieldNode)
+			if text, ok := v.right.(*literalNode); ok && isField && text.isText {
+				switch v.op {
+				case "==":
+					p.is = text.value.(string)
+				case "!=":
+					p.isNot = text.value.(string)
+				}
 			}
 		}
-		return both
+		return p
 	}
-	return [][]condition{{{part: n, not: not}}}
+	for _, half := range []*part{p.left, p.right} {
+		if half != nil {
+			p.readsModel, p.readsOther = p.readsModel || half.readsModel, p.readsOther || half.readsOther
+		}
+	}
+	if !p.readsModel {
+		p.op, p.left, p.right = "", nil, nil // one condition, the same for every name
+	}
+	return p
 }
 
-// modelCases is casesOf for a rule that reads the model of the request, and nil for any
-// other rule: that one decides the same whatever the model is called.
-func modelCases(rule node) [][]condition {
-	if !readsModel(rule) {
-		return nil
-	}
-	if cases := casesOf(rule, false); cases != nil {
-		return cases
-	}
-	return [][]condition{{{part: rule}}}
-}
-
-func readsModel(n node) bool {
+// reads notes which fields the condition n reads.
+func (p *part) reads(n node) {
 	switch v := n.(type) {
 	case *fieldNode:
-		path := splitFieldPath(v.path)
-		return len(path) > 0 && path[0] == "request" && (len(path) == 1 || path[1] == "model")
+		if len(v.parts) == 2 && v.parts[0] == "request" && v.parts[1] == "model" {
+			p.readsModel = true
+			return
+		}
+		p.readsOther = true
+		p.readsModel = p.readsModel || len(v.parts) > 0 && v.parts[0] == "request" && (len(v.parts) == 1 || v.parts[1] == "model")
 	case *unaryNode:
-		return readsModel(v.operand)
+		p.reads(v.operand)
 	case *callNode:
-		return readsModel(v.arg)
+		p.reads(v.arg)
 	case *listNode:
-		return slices.ContainsFunc(v.items, readsModel)
+		for _, item := range v.items {
+			p.reads(item)
+		}
 	case *binaryNode:
-		return readsModel(v.left) || readsModel(v.right)
+		p.reads(v.left)
+		p.reads(v.right)
 	}
-	return false
 }
 
-// CheckRouted implements guardrails.RoutedModelCheck. An allow rule and a deny rule can
-// stand in one expression, so each of its cases is looked at alone.
-func (g *ExpressionGuardrail) CheckRouted(_ context.Context, input *guardrails.CheckInput, routed []string) *guardrails.CheckResult {
-	if g.parsed == nil || input == nil {
-		return &guardrails.CheckResult{Pass: true}
+// question asks a rule about one routed name.
+type question struct {
+	ctx     context.Context
+	env     env
+	request map[string]interface{} // of env
+	name    string
+	asked   int // conditions, to look at ctx from time to time
+	stopped bool
+}
+
+// ask gives the cases in which p is true, and those in which it is not.
+func (p *part) ask(q *question) (yes, no cases) {
+	if q.stopped {
+		return 0, 0
 	}
-	env := buildEnv(input) // its own copy of the request
-	if triggers(g.parsed, env) {
-		return g.refusal()
+	switch p.op {
+	case "!":
+		no, yes = p.left.ask(q)
+		return yes, no
+	case "&&":
+		leftYes, leftNo := p.left.ask(q)
+		rightYes, rightNo := p.right.ask(q)
+		return leftYes.with(rightYes), leftNo | rightNo
+	case "||":
+		leftYes, leftNo := p.left.ask(q)
+		rightYes, rightNo := p.right.ask(q)
+		return leftYes | rightYes, leftNo.with(rightNo)
 	}
-	request, ok := env["request"].(map[string]interface{})
-	if !ok || len(routed) == 0 || g.cases == nil {
-		return &guardrails.CheckResult{Pass: true}
+	if q.asked++; q.asked%256 == 0 && q.ctx.Err() != nil {
+		q.stopped = true
+		return 0, 0
 	}
-	// under says for each case whether the rule refuses a model called name by it.
-	under := func(name string) []bool {
-		request["model"] = name
-		known := make(map[node]bool, len(g.cases))
-		refuses := make([]bool, len(g.cases))
-		for i, conditions := range g.cases {
-			refuses[i] = !slices.ContainsFunc(conditions, func(c condition) bool {
-				holds, seen := known[c.part]
-				if !seen {
-					holds = triggers(c.part, env)
-					known[c.part] = holds
-				}
-				return holds == c.not
-			})
+	if p.holds(q, q.name) {
+		return 1 << (allUnlisted &^ p.unlisted(q, true)), 0
+	}
+	return 0, 1 << p.unlisted(q, false)
+}
+
+// holds says whether the condition p does for name, which request["model"] is.
+func (p *part) holds(q *question, name string) bool {
+	switch {
+	case p.is != "":
+		return name == p.is
+	case p.isNot != "":
+		return name != p.isNot
+	}
+	return triggers(p.condition, q.env)
+}
+
+// unlisted is the set of unlisted names for which the condition p holds. routed says
+// whether it holds for the routed name.
+func (p *part) unlisted(q *question, routed bool) uint32 {
+	switch {
+	case !p.readsModel && routed:
+		return allUnlisted
+	case !p.readsModel:
+		return 0
+	case !p.readsOther:
+		if set := p.holdsFor.Load(); set&known != 0 {
+			return set &^ known
 		}
-		return refuses
 	}
-	var others []bool // by which cases it refuses any model that it does not list
-	unlisted := true
-	for _, name := range routed {
-		refused := under(name)
-		if !slices.Contains(refused, true) {
+	set := uint32(0)
+	for i, name := range unlistedNames {
+		q.request["model"] = name
+		if p.holds(q, name) {
+			set |= 1 << i
+		}
+	}
+	q.request["model"] = q.name
+	if !p.readsOther {
+		p.holdsFor.Store(set | known)
+	}
+	return set
+}
+
+// checkRoute asks the rule, which lets the request in env pass, about the names under which
+// it is sent. An allow rule and a deny rule can stand in one expression, so what counts is
+// that one case of it names the routed model.
+func (g *ExpressionGuardrail) checkRoute(ctx context.Context, e env, route guardrails.Route) *guardrails.CheckResult {
+	request, ok := e["request"].(map[string]interface{})
+	if !ok || len(route.Names) == 0 || !g.rule.readsModel {
+		return &guardrails.CheckResult{Pass: true}
+	}
+	q, unlisted := question{ctx: ctx, env: e, request: request}, route.Another
+	for _, name := range route.Names {
+		q.name, request["model"] = name, name
+		refuses, _ := g.rule.ask(&q)
+		switch {
+		case q.stopped:
+			return &guardrails.CheckResult{Err: ctx.Err()}
+		case refuses&(1<<allUnlisted) != 0:
+			return g.refusal()
+		case refuses == 0:
 			unlisted = false
-			continue
-		}
-		if others == nil {
-			others = under(noModel)
-		}
-		for i := range refused {
-			if refused[i] && !others[i] {
-				return g.refusal()
-			}
 		}
 	}
 	return &guardrails.CheckResult{Pass: true, Unlisted: unlisted}

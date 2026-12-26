@@ -46,10 +46,6 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 	if stage == StagePre && cacheOf(ctx) == nil && makesToolCalls(requestForChecks(ctx, rc)) {
 		ctx = withArgumentsCache(ctx)
 	}
-	var routed []string
-	if stage == StagePre {
-		routed = routedNames(ctx, rc)
-	}
 	var trail rewriteTrail
 	for _, entry := range resolved.policies {
 		pol := entry.policy
@@ -91,9 +87,6 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if usesSelectedTextView(c.g) {
 				c.g = selectedTextCheck{Guardrail: c.g}
 			}
-			if g, ok := c.g.(RoutedModelCheck); ok && len(routed) > 0 {
-				c.g = routedCheck{RoutedModelCheck: g, routed: routed}
-			}
 			c.action = orgCheckAction(c.check, c.g)
 			checks = append(checks, c)
 		}
@@ -106,6 +99,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			input.postDiagnostics = diagnostics
 		} else {
 			input.SentFields = sentFields(rc)
+			if rc.EndpointType == "responses" { // the copies of the other routes have the name that is sent
+				input.Route = routeOf(ctx, rc, input.Request)
+			}
 		}
 		// An Enforce rewrite of a request passed through to the provider is
 		// written into the body sent (writeKeyPolicyRewrites). The policy's
@@ -147,7 +143,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			sanitizePostDiagnostics(rc, result)
 		}
 		if blockIdx < 0 {
-			noteUnlisted(rc, pol, checks, outcomes)
+			noteAllUnlisted(rc, models.GuardrailResult{PolicyID: pol.ID, PolicyName: pol.Name, PolicyScope: "key"}, checks, outcomes)
 		}
 		if monitor {
 			if len(result.Triggered) > 0 {

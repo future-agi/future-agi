@@ -286,3 +286,38 @@ func TestKeyPolicy_ANoteIsWrittenOnceAlsoWithAFailoverToAnotherModel(t *testing.
 		})
 	}
 }
+
+// An organization's own provider gets the name that it lists, first, for a call that asks
+// for it with the provider in front. A rule on first holds for that call too. It is no other
+// model, so nothing is noted.
+func TestKeyPolicy_ResponsesReadsTheNameThatAnOwnProviderGets(t *testing.T) {
+	for _, tc := range []struct {
+		name, rule string
+		code       int
+	}{
+		{"the model is denied", `request.model == "first"`, 403},
+		{"the asked name is denied", `request.model == "one/first"`, 403},
+		{"the asked name alone is listed", `request.model != "one/first"`, 200},
+		{"the model alone is listed", `request.model != "first"`, 403},
+		{"another model is denied", `request.model == "second"`, 200},
+		{"a rule on the length", `len(request.model) < 6`, 200},
+		{"names without a provider alone", `request.model matches "^[a-z0-9.-]+$"`, 200},
+	} {
+		bothShapes(t, func(t *testing.T, stream bool) {
+			srv, audit, calls := routedNameServer(t, "enforce", "block", "", []string{tc.rule}, false, func(*config.Config) {})
+			org := *srv.TenantStore.Get("org-runtime")
+			org.Providers = map[string]*tenant.ProviderConfig{"one": {BaseURL: srv.cfg.Providers["one"].BaseURL, APIKey: "k", APIFormat: "openai", Models: []string{"first"}, Enabled: true}}
+			if err := srv.TenantStore.Set("org-runtime", &org); err != nil {
+				t.Fatal(err)
+			}
+			w := routedNameAsk(srv, "/v1/responses", "one/first", stream)
+			results, _ := audit.snapshot()
+			if w.Code != tc.code || calls() != map[int]string{200: "one:first"}[tc.code] {
+				t.Errorf("%s: HTTP %d, want %d, calls %q: %.300s", tc.name, w.Code, tc.code, calls(), w.Body)
+			}
+			if tc.code == 200 && len(results) != 0 {
+				t.Errorf("%s: the log has %+v", tc.name, results)
+			}
+		})
+	}
+}
