@@ -385,3 +385,17 @@ func TestACustomToolOfAnAccountIsLeftOutAndNamed(t *testing.T) {
 		t.Errorf("%s leaves out %q", route, drops)
 	}
 }
+
+// A call of one in the history has no form there. Another model or account can have one, so
+// this refusal ends no chain.
+func TestACustomCallAtAnAccountIsARefusalOfThatAccount(t *testing.T) {
+	req := &models.ChatCompletionRequest{}
+	if err := json.Unmarshal([]byte(`{"model":"gpt-5.3-codex","messages":[{"role":"assistant","tool_calls":[{"id":"c1","type":"custom","custom":{"name":"run_code","input":"1"}}]},{"role":"tool","tool_call_id":"c1","content":"1"}]}`), req); err != nil {
+		t.Fatal(err)
+	}
+	_, err := TranslateChatToCodexResponses(req)
+	var refusal *models.APIError
+	if !errors.As(err, &refusal) || !refusal.LacksTool() || refusal.Param == nil || *refusal.Param != "messages[0].tool_calls" {
+		t.Errorf("%v; want the refusal of a provider without custom tools", err)
+	}
+}

@@ -298,17 +298,21 @@ func TestAProviderWithoutCustomToolsEndsNoChain(t *testing.T) {
 		says        string
 		down, serve int // calls of the model that is down, and of the one that serves
 	}{
-		"after an outage, and another is left":  {[]string{"down", "claude", "serves"}, "", http.StatusOK, "ok", 1, 1},
-		"after an outage, and it is the last":   {[]string{"down", "claude"}, "", http.StatusBadGateway, "is down", 1, 0},
-		"it is the first":                       {[]string{"claude", "serves"}, "", http.StatusOK, "ok", 0, 1},
-		"it is the first, then an outage":       {[]string{"claude", "down"}, "", http.StatusBadGateway, "is down", 1, 0},
-		"it is alone":                           {[]string{"claude"}, "", http.StatusBadRequest, "anthropic has no custom tools", 0, 0},
-		"neither has them":                      {[]string{"claude", "gemini"}, "", http.StatusBadRequest, "anthropic has no custom tools", 0, 0},
-		"a call in the history, for Gemini":     {[]string{"down", "gemini", "serves"}, call, http.StatusOK, "ok", 1, 1},
-		"two without them, and another is left": {[]string{"gemini", "claude", "serves"}, call, http.StatusOK, "ok", 0, 1},
+		"after an outage, and another is left":    {[]string{"down", "claude", "serves"}, "", http.StatusOK, "ok", 1, 1},
+		"after an outage, and it is the last":     {[]string{"down", "claude"}, "", http.StatusBadGateway, "is down", 1, 0},
+		"it is the first":                         {[]string{"claude", "serves"}, "", http.StatusOK, "ok", 0, 1},
+		"it is the first, and no failover is set": {[]string{"claude", "serves"}, "", http.StatusOK, "ok", 0, 1},
+		"it is the first, then an outage":         {[]string{"claude", "down"}, "", http.StatusBadGateway, "is down", 1, 0},
+		"it is alone":                             {[]string{"claude"}, "", http.StatusBadRequest, "anthropic has no custom tools", 0, 0},
+		"neither has them":                        {[]string{"claude", "gemini"}, "", http.StatusBadRequest, "anthropic has no custom tools", 0, 0},
+		"a call in the history, for Gemini":       {[]string{"down", "gemini", "serves"}, call, http.StatusOK, "ok", 1, 1},
+		"two without them, and another is left":   {[]string{"gemini", "claude", "serves"}, call, http.StatusOK, "ok", 0, 1},
 	} {
 		for _, stream := range []bool{false, true} {
 			for _, targets := range []bool{false, true} { // the chain is of targets of one model
+				if targets && strings.Contains(name, "no failover") {
+					continue // targets are left by a failover only
+				}
 				t.Run(fmt.Sprintf("%s/stream=%t/targets=%t", name, stream, targets), func(t *testing.T) {
 					var down, served, never atomic.Int32
 					stand := func(calls *atomic.Int32, answer http.HandlerFunc) string {
@@ -343,7 +347,9 @@ func TestAProviderWithoutCustomToolsEndsNoChain(t *testing.T) {
 						"gemini": {BaseURL: without, APIFormat: "gemini"},
 					}
 					cfg.Providers = map[string]config.ProviderConfig{}
-					cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 4, OnStatusCodes: []int{502, 503}}
+					if !strings.Contains(name, "no failover") {
+						cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 4, OnStatusCodes: []int{502, 503}}
+					}
 					cfg.Routing.DefaultStrategy = "round-robin"
 					var chain []string
 					var order []config.RoutingTargetConfig
