@@ -278,6 +278,8 @@ function ConversationCard({ item, one, labels, open, canEdit, onRemove }) {
         {...conversationMark(item.unit_id)}
         onClick={() => open(item.unit_id, item)}
         sx={{
+          // A button has letters of its own.
+          font: "inherit",
           width: "100%",
           height: "100%",
           p: 1.5,
