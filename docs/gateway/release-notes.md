@@ -1487,6 +1487,30 @@ that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
+### A tool that Anthropic runs itself is no function of the client
+
+- A Messages client can offer tools that Anthropic runs: web search, web fetch, code
+  execution, tool search, an advisor, an MCP toolset. With a model that is not served
+  over the Messages API they went out as functions without parameters. The model could
+  call one, and nobody ran the call; Claude over Amazon Bedrock's InvokeModel refused the
+  request.
+- Such a tool is now left out, and `x-agentcc-translation-drops` and the request log name
+  it, for example `web_search_unsupported`, as they do for a Gemini client. A
+  `tool_choice` that asks for it goes with it.
+- **The model then answers without the tool.** The text of an answer to a search does not
+  say that nobody searched; the header does.
+- Nothing changes when an earlier turn has called the tool and the client has answered
+  it: then the client runs it.
+
+**Who notices:** Messages clients with a model of another provider that offer such a tool,
+for example a coding client that searches the web: it gets the model's own answer.
+Organizations with a tool policy: a tool that is left out is not judged or counted by it,
+so a `reject` of `web_search` no longer refuses such a request; the log names the tool.
+And when `strip` takes out the tool that `tool_choice` names, or the last tool, the choice
+goes with it, on chat and in translated requests. Providers refused the request before.
+**What to do:** use a Claude model over the Messages API for it, or offer the model a
+function of your own.
+
 ### Clients of the Gemini API are told how long to wait
 
 - When Gemini refuses a call that the gateway passes on as it came, such as one over a
