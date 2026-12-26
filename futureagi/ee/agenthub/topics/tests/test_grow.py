@@ -641,6 +641,40 @@ def test_an_answer_that_gets_a_topic_takes_every_session_that_gave_it(
     assert [names[key] for key in sorted_now["invoice"]] == ["Billing", "Invoices"]
 
 
+@pytest.mark.parametrize("breaks_off", [False, True])
+def test_a_page_read_while_a_new_topic_fills_is_not_found_again(
+    project, refunds, monkeypatch, breaks_off
+):
+    """The topic is there with the sessions that were looked at first, and
+    the others follow a day at a time."""
+    monkeypatch.setattr(grow, "MAX_UNITS", 60)
+    monkeypatch.setattr(grow, "STEPS", 1)
+    add(project, 150, "invoice", E2, alike=True)
+    models(monkeypatch, {"invoice": "Billing"}, [{"name": "Billing"}])
+    monkeypatch.setattr(choose, "chat_json", _offered(choose.chat_json, "Billing"))
+    read_meanwhile = []
+    spread = grow._spread
+
+    def spreading(*args):
+        assert Counter(where(project).values())[("Billing", None)] == 60
+        read_meanwhile.append(analytics.lens_stamp(project, "want"))
+        if breaks_off:
+            raise RuntimeError("the connection went")
+        return spread(*args)
+
+    monkeypatch.setattr(grow, "_spread", spreading)
+
+    if breaks_off:
+        with pytest.raises(RuntimeError):
+            grow.grow(project.pk, "want")
+    else:
+        assert grow.grow(project.pk, "want") == 1
+        assert Counter(where(project).values()) == {("Billing", None): 150}
+
+    assert read_meanwhile
+    assert analytics.lens_stamp(project, "want") not in read_meanwhile
+
+
 def test_only_a_session_that_shows_the_shortfall_goes_with_its_answer(
     project, monkeypatch
 ):

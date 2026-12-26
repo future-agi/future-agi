@@ -221,50 +221,51 @@ def grow(
     key = _tried_key(project, lens_id)
     spend = Spend()
     began = monotonic() if began is None else began
-    looked_at = added = placed = 0
-    for step in range(STEPS):
-        if monotonic() - began > BEGIN_WITHIN_S:
-            if not step:
-                logger.warning("topics_grow_no_time_left", project_id=str(project.id))
-            break
-        tried = cache.get(key) or {}
-        after = tried.get("after") or ""
-        pool = _unsorted(project, lens_id, window, after)
-        if not after and (
-            len(pool.facts) < MIN_UNITS
-            or pool.share <= MIN_SHARE
-            or pool.without < tried.get("left", 0) * GROWN
-        ):
-            break
-        left = tried.get("left", 0)
-        if pool.facts:
-            try:
-                made, moved, down = _step(
+    looked_at = added = placed = untold = 0
+    try:
+        for step in range(STEPS):
+            if monotonic() - began > BEGIN_WITHIN_S:
+                if not step:
+                    logger.warning(
+                        "topics_grow_no_time_left", project_id=str(project.id)
+                    )
+                break
+            tried = cache.get(key) or {}
+            after = tried.get("after") or ""
+            pool = _unsorted(project, lens_id, window, after)
+            if not after and (
+                len(pool.facts) < MIN_UNITS
+                or pool.share <= MIN_SHARE
+                or pool.without < tried.get("left", 0) * GROWN
+            ):
+                break
+            left = tried.get("left", 0)
+            if pool.facts:
+                made, moved, down = _told_step(
                     project, config, lens, pool, window, now, spend
                 )
-            except InsightModelError:
-                made, moved, down = 0, 0, True
-            looked_at += len(pool.facts)
-            added += made
-            placed += moved
-            if down:
-                logger.warning(
-                    "topics_grow_model_unavailable", project_id=str(project.id)
-                )
+                looked_at += len(pool.facts)
+                added += made
+                placed += moved
+                untold = 0 if made else untold + moved
+                if down:
+                    logger.warning(
+                        "topics_grow_model_unavailable", project_id=str(project.id)
+                    )
+                    break
+                left = max(pool.without - moved, 1.0)
+            cache.set(
+                key,
+                {"after": pool.after, "left": left},
+                timeout=int(TRIED_FOR.total_seconds()),
+            )
+            if not pool.after:
                 break
-            left = max(pool.without - moved, 1.0)
-        cache.set(
-            key,
-            {"after": pool.after, "left": left},
-            timeout=int(TRIED_FOR.total_seconds()),
-        )
-        if not pool.after:
-            break
-    if added or placed:
-        # Sessions that go to a topic there was change no topic: the reads that
-        # keep copies are told, once a night. Told after every step, a large
-        # project's pages were built again from nothing for each of them.
-        analytics.note_moved(project)
+    finally:
+        # Sessions that go to a topic there was change no topic: the reads
+        # that keep copies are told, once a night, however it ends.
+        if untold:
+            analytics.note_moved(project)
     if looked_at:
         logger.info(
             "topics_grown",
@@ -276,6 +277,26 @@ def grow(
             cost_usd=round(spend.cost_usd, 6),
         )
     return added
+
+
+def _told_step(project, *step) -> tuple[int, int, bool]:
+    """``_step``, after which the reads that keep copies are told of the
+    topics it made. A topic is there from when it is written, with the
+    sessions the step looked at, and every other one with the same answers
+    follows a day at a time (``_spread``): a page read in between holds a part
+    of the topic, and is not found again once all of it is there, nor when the
+    step broke off on the way."""
+    try:
+        made, moved, down = _step(project, *step)
+    except InsightModelError:
+        # Nothing was written.
+        return 0, 0, True
+    except Exception:
+        analytics.note_moved(project)
+        raise
+    if made:
+        analytics.note_moved(project)
+    return made, moved, down
 
 
 def _step(
