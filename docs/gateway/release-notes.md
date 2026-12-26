@@ -1270,26 +1270,29 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
 - With a tool policy, a request over `/v1/responses` that offered a custom tool (such as
   `apply_patch` of a coding agent) or an MCP server was refused as a whole. Both are
   read now, with their calls, the questions whether a server may be called, and the
-  compaction items. On this route a list names a custom tool by its own name or all of
-  them by `custom`, and a server by `mcp:<server_label>` or all of them by `mcp`. On
-  chat, a custom tool and an MCP server go by `custom` and `mcp` only. On
-  `/v1/messages`, a server goes by `mcp:<name>` only.
+  compaction items. A list names a custom tool by its own name or all of them by
+  `custom`, and a server by `mcp:<its name>` or all of them by `mcp`. This is the same on
+  chat, `/v1/messages` and `/v1/responses`. Before, chat knew only `custom` and `mcp`, and
+  `/v1/messages` only `mcp:<name>`.
 - The label of a server is what the caller writes, and the gateway does not look at the
-  address. So on `/v1/responses` and on chat, `mcp` in the list of denied tools keeps
-  servers out. A server's own name keeps out only one that is called so.
-- On `/v1/responses`, a denied name that the request gives for a tool of a server does not
-  reach the provider, which calls such tools on its own. `reject` refuses the request with
-  403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
+  address. So `mcp` in the list of denied tools keeps servers out. A server's own name
+  keeps out only one that is called so.
+- A denied name that the request gives for a tool of a server does not reach the
+  provider, which calls such tools on its own. `reject` refuses the request with 403.
+  `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
   left. It takes the name out of `require_approval` too: a `never` filter goes with its
-  last name, and when no filter is left, every call needs approval. The choice of such a
-  tool, and a yes to a call of it, are refused.
+  last name, and when no filter is left, every call needs approval. On `/v1/messages`
+  the names are in `tool_configuration`. The choice of such a tool, and a yes to a call
+  of it, are refused.
 - An entry without `allowed_tools` offers all tools of its server, and the policy does not
   know which. A denied name does not hold for it, unless `require_approval` names the tool:
   then `strip` takes the whole entry out.
-- On chat and on `/v1/messages`, the names inside a server's entry are not looked at. Keep
-  the server out there with `mcp` (chat) or `mcp:<name>` (Messages).
+- A custom tool or a server on chat whose name cannot be read is refused with 400 where a
+  list denies tools.
 - A yes to a call needs its question, in the request or in the previous response. Where a
   list denies tools, a yes without it is refused.
+- The request log counts the names that were taken out, in `tool_names_filtered`, beside
+  the entries in `tools_filtered`.
 - The calls of a provider's tool or an MCP server that the request no longer offers are
   no reason to refuse it. The calls of a tool that is taken out are, unless another tool
   that stays makes such calls too, as with two web search tools.
@@ -1301,8 +1304,9 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   provider's tool, that the gateway does not know is refused with any tool policy.
   **What to do** there: leave the forbidden tool out of the request.
 
-**Who notices:** organizations with a tool policy. **What to do:** with a list of denied
-tools only, custom tools and MCP servers on `/v1/responses` now reach the provider. Add
+**Who notices:** organizations with a tool policy. **What to do:** check the lists for
+the words `custom` and `mcp`, for `mcp:` names and for the names of custom tools: they now
+hold on every route. With a list of denied tools only, custom tools and MCP servers on `/v1/responses` now reach the provider. Add
 `custom` or `mcp` to the list to keep them out as before. With a list of allowed tools,
 name the custom tools and MCP servers of your agents in it; the others are taken out.
 
@@ -1315,7 +1319,8 @@ Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
 `TestNativeStripKeepsTheCallsThatAToolThatStaysMakes`,
 `TestPolicyNamesCustomToolsAndMCPServersOfResponses`,
 `TestPolicyDeniesAToolThatTheRequestNamesOnAServer`,
-`TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider`.
+`TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider`,
+`TestAListMeansTheSameOnEveryRoute`, `TestChatToolsWithoutAReadableName`.
 
 ### The action `redact` applies on every route
 

@@ -3,6 +3,8 @@ package toolview
 import (
 	"context"
 	"slices"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Named is a tool on an MCP server that the request itself names. It is no tool of the
@@ -31,9 +33,10 @@ func (s *Snapshot) name(n Named) {
 	s.named = append(s.named, n)
 }
 
-// nameOffered reads the names in the entries of MCP servers of the Responses API:
-// allowed_tools, as a list or with tool_names, and the tools whose calls are asked for or
-// not. It is false for a list that the gateway cannot read.
+// nameOffered reads the names in the entries of MCP servers. The Responses API has them
+// in allowed_tools, as a list or with tool_names, and names the tools whose calls are
+// asked for or not. The Messages API has them in tool_configuration. It is false for a
+// list that the gateway cannot read.
 func (s *Snapshot) nameOffered() bool {
 	for i, d := range s.tools {
 		if d.group != "mcp" {
@@ -54,6 +57,9 @@ func (s *Snapshot) nameOffered() bool {
 			return ok
 		}
 		offered := entry.field("allowed_tools")
+		if s.owner != nil && s.owner.protocol == models.NativeMessages {
+			offered = entry.field("tool_configuration").field("allowed_tools")
+		}
 		if offered != nil && offered.kind == '{' {
 			offered = offered.field("tool_names")
 		}
