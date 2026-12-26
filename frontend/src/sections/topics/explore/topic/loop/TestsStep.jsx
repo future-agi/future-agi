@@ -9,6 +9,7 @@ import {
   FAILING_CAP,
   PASSING_CAP,
   counted,
+  environmentNews,
   environmentSituation,
   expectedCases,
   takesCases,
@@ -28,33 +29,50 @@ import {
 // once either is there. The tile says which, and what waits for a person.
 
 /**
- * The choice the drawer opens on: the one an address asked for, else what is
- * there already, else the environment where one takes sessions, else the
- * dataset, which needs nothing.
+ * The choice the drawer opens on: the one an address asked for, else the
+ * environment where something waits for the person, else what is there
+ * already, else the environment where one takes sessions or has news (being
+ * built, waiting for an answer, stopped), else the dataset, which needs
+ * nothing. Where environments can't be run, only what is there leads to them.
  */
-function firstChoice({ asked, dataset, tests, environments }) {
+function firstChoice({ asked, dataset, tests, environments, runnerReady }) {
   if (asked) return asked;
-  const { inside } = testTotals(tests);
+  const { inside, to_review: review, to_save: unsaved } = testTotals(tests);
+  if (review + unsaved > 0) return CHOICES.environment;
   if (dataset) return CHOICES.dataset;
-  if (inside > 0 || (environments ?? []).some(takesCases))
-    return CHOICES.environment;
-  return CHOICES.dataset;
+  if (inside > 0) return CHOICES.environment;
+  if (!runnerReady) return CHOICES.dataset;
+  const list = environments ?? [];
+  const news = environmentNews(environmentSituation({ environments: list }));
+  return news || list.some(takesCases) ? CHOICES.environment : CHOICES.dataset;
 }
+
+const SITUATION_NOTES = {
+  unavailable: "Not available here",
+  building: "Being built",
+  waiting: "Waits for you",
+  stopped: "Build stopped",
+};
 
 /** What the environment choice costs, or how far it got, at its right. */
 function environmentNote(tests, state) {
-  const { inside, added, to_review: review } = testTotals(tests);
+  const {
+    added,
+    drafting,
+    waiting,
+    to_review: review,
+    to_save: unsaved,
+  } = testTotals(tests);
   if (added > 0)
     return {
       made: true,
       state: counted(added, { one: "test", many: "tests" }),
     };
   if (review > 0) return { state: `${formatCount(review)} to review` };
-  if (inside > 0) return { state: "Being drafted" };
-  if (state.situation?.kind === "unavailable")
-    return { state: "Not available here" };
-  if (state.situation?.kind === "building") return { state: "Being built" };
-  return { state: "Uses credits" };
+  if (unsaved > 0) return { state: `${formatCount(unsaved)} to save` };
+  if (drafting > 0) return { state: "Being drafted" };
+  if (waiting > 0) return { state: "Not drafted yet" };
+  return { state: SITUATION_NOTES[state.situation?.kind] ?? "Uses credits" };
 }
 
 function TestsDrawer({
@@ -67,6 +85,7 @@ function TestsDrawer({
   units,
   loop,
   environments,
+  runnerReady,
   simulation,
   filterText,
   onOpen,
@@ -74,7 +93,13 @@ function TestsDrawer({
 }) {
   const { dataset = null, tests = [] } = loop.data ?? {};
   const [choice, setChoice] = useState(() =>
-    firstChoice({ asked, dataset, tests, environments: environments.data }),
+    firstChoice({
+      asked,
+      dataset,
+      tests,
+      environments: environments.data,
+      runnerReady,
+    }),
   );
   const state = useEnvironmentSituation({
     projectId,
@@ -86,6 +111,8 @@ function TestsDrawer({
     topic,
     lens,
     window,
+    // As many more as an environment was sent, to find those it was not.
+    beyond: Math.max(0, ...tests.map((one) => one.sent)),
     enabled: true,
   });
   const shared = {
@@ -156,6 +183,7 @@ TestsDrawer.propTypes = {
   units: PropTypes.object.isRequired,
   loop: PropTypes.object.isRequired,
   environments: PropTypes.object.isRequired,
+  runnerReady: PropTypes.bool.isRequired,
   simulation: PropTypes.object,
   filterText: PropTypes.string,
   onOpen: PropTypes.func.isRequired,
@@ -173,6 +201,7 @@ export default function TestsStep({
   units,
   loop,
   environments,
+  runnerReady = true,
   simulation = null,
   filterText = "",
   open,
@@ -184,9 +213,10 @@ export default function TestsStep({
   const { done, text } = testsState({
     dataset: made?.dataset,
     tests: made?.tests,
-    situation: environments.data
-      ? environmentSituation({ environments: environments.data })
-      : null,
+    situation:
+      environments.data && runnerReady
+        ? environmentSituation({ environments: environments.data })
+        : null,
   });
   let meta = text ?? "Dataset or environment";
   let tip = `Up to ${formatCount(FAILING_CAP)} ${units.many} that went wrong and ${formatCount(PASSING_CAP)} that went right as a dataset, or those that went wrong as tests in an environment. ${counted(expectedCases(topic, lens), CASES)} now.`;
@@ -224,6 +254,7 @@ export default function TestsStep({
           units={units}
           loop={loop}
           environments={environments}
+          runnerReady={runnerReady}
           simulation={simulation}
           filterText={filterText}
           onOpen={onOpen}
@@ -248,11 +279,15 @@ TestsStep.propTypes = {
   loop: PropTypes.object.isRequired,
   // The project's environments (useLinkedEnvironments).
   environments: PropTypes.object.isRequired,
+  // Whether this installation runs environments.
+  runnerReady: PropTypes.bool,
   // Simulate's newest run with a winning fix for this topic, or null.
   simulation: PropTypes.shape({
     with_fix: PropTypes.number,
     was: PropTypes.number,
     cases: PropTypes.number,
+    environment_id: PropTypes.string,
+    fix_run_id: PropTypes.string,
   }),
   // What the page is narrowed to, in words; "" for the whole topic.
   filterText: PropTypes.string,

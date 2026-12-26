@@ -25,18 +25,19 @@ export const loopKey = (projectId, topicId) => [
   topicId,
 ];
 
-// A dataset's rows come in within seconds; drafts take minutes.
+// A dataset's rows come in within seconds; drafts take minutes, an Epoch more.
 const FILLING_MS = 2500;
 const DRAFTING_MS = 20_000;
+const EPOCH_MS = 60_000;
 
 /** How often what was made is read again while it still changes. */
 export function loopPoll(state) {
   if (state?.error) return false;
   const made = state?.data;
   if (made?.dataset?.filling) return FILLING_MS;
-  return (made?.tests ?? []).some((one) => one.drafting > 0)
-    ? DRAFTING_MS
-    : false;
+  const tests = made?.tests ?? [];
+  if (tests.some((one) => one.drafting > 0)) return DRAFTING_MS;
+  return tests.some((one) => one.epoch?.state === "running") ? EPOCH_MS : false;
 }
 
 /**
@@ -69,12 +70,24 @@ export function useRefreshLoop(projectId, topicId) {
     queryClient.invalidateQueries({ queryKey: loopKey(projectId, topicId) });
 }
 
+// The most ids the topic's sessions read gives at once.
+const IDS_MAX = 5000;
+
 /**
  * The topic's cases in the window, for a dataset or for tests: up to 200
  * that went wrong (unresolved first, then escalated, then partly) and 50
- * that went right. Every session of a falls-short topic went wrong.
+ * that went right. Every session of a falls-short topic went wrong. `beyond`
+ * reads so many more that went wrong: those an environment has already, for
+ * the next ones come after them.
  */
-export async function fetchCases({ projectId, topicId, lens, window, signal }) {
+export async function fetchCases({
+  projectId,
+  topicId,
+  lens,
+  window,
+  beyond = 0,
+  signal,
+}) {
   const read = (outcome, limit) =>
     fetchTopicSessions(
       projectId,
@@ -82,16 +95,24 @@ export async function fetchCases({ projectId, topicId, lens, window, signal }) {
       { ...window, kind: "ids", outcome, limit },
       signal,
     ).then((result) => result?.ids ?? []);
-  if (lens === SHORT) return pickCases({ failing: await read(null, 200) });
+  const most = Math.min(IDS_MAX, FAILING_CAP + beyond);
+  if (lens === SHORT) return pickCases({ failing: await read(null, most) });
   const [passing, ...failing] = await Promise.all([
     read("resolved", PASSING_CAP),
-    ...FAILING_BUCKETS.map((outcome) => read(outcome, FAILING_CAP)),
+    ...FAILING_BUCKETS.map((outcome) => read(outcome, most)),
   ]);
   return pickCases({ failing: failing.flat(), passing });
 }
 
 /** The topic's cases, read while Build tests is open. */
-export function useTopicCases({ projectId, topic, lens, window, enabled }) {
+export function useTopicCases({
+  projectId,
+  topic,
+  lens,
+  window,
+  beyond = 0,
+  enabled,
+}) {
   return useQuery({
     queryKey: [
       KEY,
@@ -102,10 +123,18 @@ export function useTopicCases({ projectId, topic, lens, window, enabled }) {
       window.start,
       window.end,
       window.cohort ?? null,
+      beyond,
     ],
     enabled,
     queryFn: ({ signal }) =>
-      fetchCases({ projectId, topicId: topic.id, lens, window, signal }),
+      fetchCases({
+        projectId,
+        topicId: topic.id,
+        lens,
+        window,
+        beyond,
+        signal,
+      }),
     staleTime: 60_000,
     retry: 1,
     meta: { errorHandled: true },

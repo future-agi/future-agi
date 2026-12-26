@@ -21,7 +21,10 @@ import {
   goalLine,
   goalTip,
   isBuilding,
-  judgedDays,
+  isEmail,
+  lineProblem,
+  makerWords,
+  nextTests,
   ourAlert,
   passesWhenOf,
   perDay,
@@ -34,14 +37,15 @@ import {
   stepNumbers,
   stepOrder,
   takesCases,
-  testIds,
   testsLine,
   testsState,
+  testsTodo,
   tooFewWords,
   watchCondition,
   watchKind,
 } from "../loopModel";
 
+const SESSIONS = { one: "session", many: "sessions" };
 const week = { start: "2026-12-07T00:00:00Z", end: "2026-12-14T00:00:00Z" };
 
 describe("Close the loop's steps", () => {
@@ -169,6 +173,8 @@ describe("Build tests, as a dataset", () => {
     expect(picked.wrong).toHaveLength(FAILING_CAP);
     expect(picked.right).toHaveLength(PASSING_CAP);
     expect(picked.right).not.toContain("w0");
+    // Tests go on past the cases a dataset takes.
+    expect(picked.failing).toEqual(failing);
     expect(new Set(picked.ids).size).toBe(picked.ids.length);
   });
 
@@ -269,9 +275,27 @@ describe("Build tests, as an environment", () => {
       "not-an-id",
       ...Array.from({ length: 60 }, (_, n) => uuid(n)),
     ];
-    expect(testIds(wrong)).toHaveLength(50);
-    expect(testIds(wrong)[0]).toBe(uuid(0));
-    expect(testIds(undefined)).toEqual([]);
+    const first = nextTests(wrong);
+    expect(first).toMatchObject({ sent: 0, again: false });
+    expect(first.ids).toHaveLength(50);
+    expect(first.ids[0]).toBe(uuid(0));
+    expect(nextTests(undefined).ids).toEqual([]);
+
+    // Then the ones after those that were sent, however they came out.
+    const held = first.ids.slice(0, 48).map((id) => id.toUpperCase());
+    const more = nextTests(wrong, {
+      held_ids: held,
+      left_ids: first.ids.slice(48),
+    });
+    expect(more).toMatchObject({ sent: 50, again: false });
+    expect(more.ids).toEqual(wrong.slice(51));
+
+    // At the end only those left out there can go again.
+    const all = wrong.slice(1);
+    expect(
+      nextTests(wrong, { held_ids: all.slice(2), left_ids: all.slice(0, 2) }),
+    ).toEqual({ ids: [uuid(0), uuid(1)], sent: 60, again: true });
+    expect(nextTests(wrong, { held_ids: all, left_ids: [] }).ids).toEqual([]);
     expect(simulateTip({ one: "run", many: "runs" })).toBe(
       "Adds up to 50 runs as tests in your environment, to try a fix on",
     );
@@ -293,6 +317,7 @@ describe("the Build tests tile", () => {
     {
       sent: 10,
       added: 0,
+      to_save: 0,
       to_review: 0,
       drafting: 0,
       waiting: 0,
@@ -325,23 +350,69 @@ describe("the Build tests tile", () => {
     ).toEqual({ done: true, text: "Dataset · 12 drafts to review" });
   });
 
+  it("is not done by tests nobody saved, which no run takes", () => {
+    expect(testsState({ tests: tests({ to_save: 11 }) })).toEqual({
+      done: false,
+      text: "11 tests to save",
+    });
+    expect(testsState({ tests: tests({ added: 2, to_save: 1 }) })).toEqual({
+      done: true,
+      text: "Environment · 1 test to save",
+    });
+    expect(testsState({ tests: tests({ waiting: 50 }) }).text).toBe(
+      "50 not drafted yet",
+    );
+  });
+
+  it.each([
+    ["building", "Environment being built"],
+    ["waiting", "Environment waits for you"],
+    ["stopped", "Environment build stopped"],
+  ])("says that the project's environment is %s", (kind, text) => {
+    const situation = { kind };
+    expect(testsState({ situation })).toEqual({ done: false, text });
+    // News beside a dataset; none once the tests are in one.
+    expect(testsState({ dataset: { id: "d1" }, situation }).text).toBe(
+      `Dataset · ${text.charAt(0).toLowerCase()}${text.slice(1)}`,
+    );
+    expect(testsState({ tests: tests({ added: 1 }), situation }).text).toBe(
+      "Environment",
+    );
+  });
+
+  it("says what a person does next with the tests of an environment", () => {
+    const next = (fields) => testsTodo(tests(fields)[0]).todo;
+    expect(next({ added: 3 })).toBe("run");
+    expect(next({ added: 3, waiting: 1 })).toBe("draft");
+    expect(next({ added: 3, waiting: 1, drafting: 1 })).toBe("wait");
+    expect(next({ added: 3, drafting: 1, to_save: 2 })).toBe("save");
+    expect(next({ added: 3, to_save: 2, to_review: 1 })).toBe("review");
+    // Only tests that a run takes are said to run.
+    ["to_save", "waiting", "drafting", "to_review"].forEach((state) =>
+      expect(testsTodo(tests({ [state]: 1 })[0]).says).not.toMatch(
+        /run against your agent/,
+      ),
+    );
+  });
+
   it("says nothing was started when nothing is left of what was sent", () => {
     expect(testsState({ tests: tests({}) })).toEqual({
       done: false,
       text: null,
     });
-    expect(testsState({ situation: { kind: "building" } }).text).toBe(
-      "Environment being built",
-    );
   });
 
-  it("words what became of the sessions", () => {
-    expect(
-      testsLine({ added: 28, to_review: 12, drafting: 3, waiting: 0 }),
-    ).toBe("28 tests · 12 drafts to review · 3 being drafted");
-    expect(testsLine({ added: 1, to_review: 0, drafting: 0, waiting: 0 })).toBe(
-      "1 test",
+  it("counts tests and drafts, and says the sessions behind them", () => {
+    const line = (fields) => testsLine(tests(fields)[0], SESSIONS);
+    expect(line({ added: 28, to_save: 2, to_review: 12, drafting: 3 })).toBe(
+      "28 tests · 2 tests to save · 12 drafts to review · 3 being drafted",
     );
+    expect(line({ added: 1, held_ids: ["a"] })).toBe("1 test");
+    const held = Array.from({ length: 50 }, (_, n) => `s${n}`);
+    expect(line({ added: 33, held_ids: held })).toBe(
+      "33 tests, from 50 sessions",
+    );
+    expect(line({})).toBe("None kept");
   });
 });
 

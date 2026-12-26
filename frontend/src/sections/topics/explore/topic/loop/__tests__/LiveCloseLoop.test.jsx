@@ -216,9 +216,13 @@ const SENT = {
   import_id: "imp-1",
   sent: 47,
   added: 0,
+  to_save: 0,
   to_review: 0,
   drafting: 0,
   waiting: 0,
+  held_ids: [],
+  left_ids: [],
+  epoch: null,
 };
 const FILTER = {
   column_id: "status",
@@ -315,6 +319,7 @@ beforeEach(() => {
       wrong: [uuid(1), uuid(2), uuid(3)],
       right: [uuid(4)],
       ids: [uuid(1), uuid(2), uuid(3), uuid(4)],
+      failing: [uuid(1), uuid(2), uuid(3)],
     },
   };
   h.createDataset.mockResolvedValue({
@@ -1023,16 +1028,101 @@ describe("Build tests", () => {
       );
     });
 
-    it("can add more, and come back", async () => {
-      h.made = { tests: [{ ...SENT, added: 47 }] };
+    it("adds the ones that are not there yet, and can come back", async () => {
+      h.made = {
+        tests: [
+          {
+            ...SENT,
+            sent: 2,
+            added: 1,
+            held_ids: [uuid(1)],
+            left_ids: [uuid(2)],
+          },
+        ],
+      };
       const panel = await openTests();
       click(panel, "Add more");
-      expect(
-        within(panel).getByRole("button", { name: "Add to environment" }),
-      ).toBeEnabled();
+      expect(panel).toHaveTextContent("1 more of 45 that went wrong");
       click(panel, "Back");
-      expect(panel).toHaveTextContent("Support env · 47 tests");
+      expect(panel).toHaveTextContent("Support env · 1 test");
+      click(panel, "Add more");
+      click(panel, "Add to environment");
+      expect(routerState().ids).toEqual([uuid(3)]);
     });
+
+    it("has nothing to add once all are there", async () => {
+      h.made = {
+        tests: [
+          { ...SENT, sent: 3, added: 2, held_ids: [uuid(1), uuid(2), uuid(3)] },
+        ],
+      };
+      const panel = await openTests();
+      const more = within(panel).getByRole("button", { name: "Add more" });
+      expect(more).toBeDisabled();
+      fireEvent.mouseOver(more.parentElement);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "is there already",
+      );
+      // Two of the three say the same: tests are counted, not sessions.
+      expect(panel).toHaveTextContent("Support env · 2 tests, from 3 sessions");
+    });
+
+    it.each([
+      [
+        { to_save: 11 },
+        "11 tests to save",
+        "a run leaves them out until you save them",
+        "Save in environment",
+        "/dashboard/simulate/environments/env-1?tab=scenarios",
+      ],
+      [
+        { waiting: 50 },
+        "50 not drafted yet",
+        "nothing is written yet",
+        "Draft them",
+        "/dashboard/simulate/environments/env-1?tab=scenarios&import=imp-1",
+      ],
+    ])(
+      "is not done while the tests can't run, and leads to what is missing (%o)",
+      async (state, said, why, button, target) => {
+        h.made = { tests: [{ ...SENT, ...state }] };
+        const panel = await openTests();
+        expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
+        expect(tile("Build tests")).toHaveTextContent(said);
+        expect(panel).toHaveTextContent(why);
+        expect(panel).not.toHaveTextContent("They run against your agent");
+        click(panel, button);
+        expect(where()).toBe(target);
+      },
+    );
+
+    it.each([
+      ["running", "Running"],
+      ["no_fix", "No fix found"],
+    ])("says how the Epoch on them stands (%s)", async (state, words) => {
+      h.made = {
+        tests: [{ ...SENT, added: 47, epoch: { state, fix_run_id: "fix-1" } }],
+      };
+      const panel = await openTests();
+      click(panel, words);
+      expect(where()).toBe(
+        "/dashboard/simulate/environments/env-1/improvements/fix-1",
+      );
+    });
+
+    it.each([
+      ["building", "Environment being built"],
+      ["needs_input", "Environment waits for you"],
+      ["failed", "Environment build stopped"],
+    ])(
+      "tells on the tile that one is %s, and opens on it",
+      async (status, said) => {
+        environments({ ...ENV, status, versioned: false });
+        const panel = await openTests();
+        expect(tile("Build tests")).toHaveTextContent(said);
+        expect(choice(panel, "Environment")).toBeChecked();
+      },
+    );
 
     it("builds one for the project's agent, with the topic filled in", async () => {
       environments();
@@ -1126,6 +1216,12 @@ describe("Build tests", () => {
       expect(
         within(panel).getByRole("button", { name: "Build dataset" }),
       ).toBeEnabled();
+    });
+
+    it("opens on the dataset where environments can't be run", async () => {
+      h.runner = { data: { hostedRunnerReady: false } };
+      const panel = await openTests();
+      expect(choice(panel, "Dataset")).toBeChecked();
     });
 
     it("offers a retry when the environments can't be read", async () => {

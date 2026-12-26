@@ -82,7 +82,7 @@ export default function LiveCloseLoop({
   // for in Build tests.
   const [active, setActive] = useState(null);
   const [flash, setFlash] = useState(null);
-  const { steps, environments, canRun } = useLoopSteps({
+  const { steps, environments, runnerReady, canRun } = useLoopSteps({
     projectId,
     route,
     askDenied,
@@ -227,6 +227,7 @@ export default function LiveCloseLoop({
           unit={unit}
           loop={loop}
           environments={environments}
+          runnerReady={runnerReady}
           simulation={simulation}
           filterText={filterWords(window.filters, describeFilter)}
         />

@@ -44,6 +44,12 @@ describe("what the loop made", () => {
   it("is read again while rows or drafts come in, never after a failure", () => {
     expect(loopPoll({ data: { dataset: { filling: true } } })).toBe(2500);
     expect(loopPoll({ data: { tests: [{ drafting: 3 }] } })).toBe(20000);
+    expect(
+      loopPoll({ data: { tests: [{ epoch: { state: "running" } }] } }),
+    ).toBe(60000);
+    expect(
+      loopPoll({ data: { tests: [{ epoch: { state: "no_fix" } }] } }),
+    ).toBe(false);
     expect(loopPoll({ data: { dataset: { filling: false }, tests: [] } })).toBe(
       false,
     );
@@ -86,6 +92,19 @@ describe("the topic's cases", () => {
     });
     expect(cases).toMatchObject({ wrong: ["a", "b"], right: [] });
     expect(fetchTopicSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("go on past those an environment has, for the next ones", async () => {
+    vi.mocked(fetchTopicSessions).mockResolvedValue({ ids: [] });
+    await fetchCases({
+      projectId: "p1",
+      topicId: "t1",
+      lens: "want",
+      window,
+      beyond: 250,
+    });
+    expect(read("unresolved").limit).toBe(450);
+    expect(read("resolved").limit).toBe(50);
   });
 });
 

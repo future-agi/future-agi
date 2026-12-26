@@ -1,7 +1,16 @@
 import React, { lazy, Suspense, useState } from "react";
+import PropTypes from "prop-types";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Link, MenuItem, TextField, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Link,
+  MenuItem,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { useConnectAvailability } from "src/api/agents/agentConnect";
 import { useAgentDetail } from "src/api/agents/agentDetail";
 import { useConnectedAgents } from "src/api/agents/connectedAgents";
@@ -20,15 +29,17 @@ import {
 import { metric } from "../../exploreModel";
 import { withoutCohort } from "../../live/liveCohort";
 import {
+  EPOCH_WORDS,
   SHORT,
   caseCounts,
   counted,
   defaultTestFocus,
   environmentSituation,
+  nextTests,
   takesCases,
-  testIds,
   testTotals,
   testsLine,
+  testsTodo,
 } from "./loopModel";
 
 // Build tests, as an environment: the topic's sessions that went wrong become
@@ -98,14 +109,54 @@ export function useEnvironmentSituation({ projectId, environments, enabled }) {
   };
 }
 
-/** "32 that went wrong", "the newest 50 of 120 that went wrong". */
-function sentWords(ids, topic, lens) {
-  const { wrong } = caseCounts(topic, lens);
+/**
+ * "32 that went wrong", "50 of 120 that went wrong"; after a hand-over "50
+ * more of 70 that went wrong", and at the end those left out there before.
+ */
+function sentWords(next, topic, lens) {
   const words = lens === SHORT ? "that show it" : "that went wrong";
-  return wrong > ids.length
-    ? `${formatCount(ids.length)} of ${formatCount(wrong)} ${words}`
-    : `${formatCount(ids.length)} ${words}`;
+  const count = formatCount(next.ids.length);
+  if (next.again) return `${count} left out there before. No other ${words}`;
+  const rest = caseCounts(topic, lens).wrong - next.sent;
+  return [
+    count,
+    next.sent > 0 && "more",
+    rest > next.ids.length && `of ${formatCount(rest)}`,
+    words,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
+
+/** A way inside the drawer to a page that says more. */
+function InlineLink({ onClick, children }) {
+  return (
+    <Link
+      component="button"
+      type="button"
+      variant="s1"
+      color="text.primary"
+      underline="always"
+      onClick={onClick}
+      sx={{ textAlign: "left", verticalAlign: "baseline" }}
+    >
+      {children}
+    </Link>
+  );
+}
+InlineLink.propTypes = {
+  onClick: PropTypes.func.isRequired,
+  children: PropTypes.node.isRequired,
+};
+
+// What the step's button does with the tests that are there, by what a
+// person does next (`testsTodo`), the first of these that any of them asks.
+const TODOS = ["review", "save", "draft", "wait", "run"];
+const TODO_LABELS = {
+  review: "Review drafts",
+  save: "Save in environment",
+  draft: "Draft them",
+};
 
 /**
  * What the drawer shows for the environment choice: ConfirmStepDrawer's
@@ -145,7 +196,6 @@ export function useEnvironmentChoice({
   });
   const connectPath = useConnectAgentPath();
 
-  const ids = testIds(cases.data?.wrong);
   const kind = unit === "sessions" ? "session" : "trace";
   // The way back opens the whole topic: a filter that is on lives in this
   // page alone and is gone once it is left (liveCohort.js).
@@ -176,6 +226,12 @@ export function useEnvironmentChoice({
   )?.environment_id;
   const target =
     ready.find((env) => env.id === (picked ?? sentTo)) ?? ready[0] ?? null;
+  // The next ones for it, after those it was sent already.
+  const next = nextTests(
+    cases.data?.failing,
+    (tests ?? []).find((one) => one.environment_id === target?.id),
+  );
+  const { ids } = next;
   const send = () => {
     leadBack(target.id, false);
     onClose();
@@ -219,20 +275,59 @@ export function useEnvironmentChoice({
     </Suspense>
   );
 
+  const epochPath = (environmentId, fixRunId) =>
+    fixRunId
+      ? paths.dashboard.simulate.environments.improvement(
+          environmentId,
+          fixRunId,
+        )
+      : scenariosPath(environmentId);
+  // What Simulate found, or how the Epoch that looks for it stands.
   const result = simulation
     ? [
         {
           label: "Last fix tried",
-          value: `${metric(simulation.with_fix, "pct")} pass with it · ${metric(simulation.was, "pct")} before`,
+          value: (
+            <InlineLink
+              onClick={() =>
+                openIn(
+                  epochPath(simulation.environment_id, simulation.fix_run_id),
+                  simulation.environment_id,
+                )
+              }
+            >
+              {`${metric(simulation.with_fix, "pct")} pass with it · ${metric(simulation.was, "pct")} before`}
+            </InlineLink>
+          ),
         },
       ]
     : [];
+  const epochs = (tests ?? [])
+    .filter((one) => EPOCH_WORDS[one.epoch?.state])
+    .map((one) => ({
+      label: "Epoch",
+      key: `epoch-${one.environment_id}`,
+      value: (
+        <InlineLink
+          onClick={() =>
+            openIn(
+              epochPath(one.environment_id, one.epoch.fix_run_id),
+              one.environment_id,
+            )
+          }
+        >
+          {EPOCH_WORDS[one.epoch.state]}
+        </InlineLink>
+      ),
+    }));
 
   // What is there already, each environment with what became of the sessions.
   if (made.length && !adding) {
-    const review = made.find((one) => one.to_review > 0);
-    const first = review ?? made[0];
-    const drafting = made.some((one) => one.drafting > 0);
+    const todos = made.map((one) => ({ one, ...testsTodo(one) }));
+    todos.sort((a, b) => TODOS.indexOf(a.todo) - TODOS.indexOf(b.todo));
+    const [{ one: first, todo, says }] = todos;
+    const inReview = todo === "review" || todo === "draft";
+    const allThere = Boolean(cases.data) && !ids.length;
     return {
       dialogs,
       rows: [
@@ -241,49 +336,58 @@ export function useEnvironmentChoice({
           key: one.environment_id,
           value: (
             <>
-              <Link
-                component="button"
-                type="button"
-                variant="s1"
-                color="text.primary"
-                underline="always"
+              <InlineLink
                 onClick={() =>
                   openIn(scenariosPath(one.environment_id), one.environment_id)
                 }
-                sx={{ textAlign: "left", verticalAlign: "baseline" }}
               >
                 {one.environment_name}
-              </Link>
-              {` · ${testsLine(one)}`}
+              </InlineLink>
+              {` · ${testsLine(one, units)}`}
             </>
           ),
         })),
+        ...epochs,
         ...result,
       ],
       children: (
         <Typography variant="s1" color="text.secondary">
-          {review
-            ? "A draft becomes a test once you add it. Nothing is run before that."
-            : drafting
-              ? "Drafts are being written; you can leave. They wait here for your review."
-              : "They run against your agent there, so a change can be tried before it is released."}
+          {says}
         </Typography>
       ),
       extraAction: target ? (
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => setAdding(true)}
-          sx={{ mr: "auto" }}
+        <Tooltip
+          arrow
+          describeChild
+          title={
+            allThere
+              ? `Every ${units.one} of this topic that went wrong in this window is there already.`
+              : ids.length
+                ? `The next ${counted(ids.length, units)}, after those that are there.`
+                : ""
+          }
         >
-          Add more
-        </Button>
+          <Box component="span" sx={{ mr: "auto" }}>
+            <Button
+              size="small"
+              color="inherit"
+              disabled={!ids.length}
+              onClick={() => setAdding(true)}
+            >
+              Add more
+            </Button>
+          </Box>
+        </Tooltip>
       ) : null,
       cancelLabel: "Close",
-      confirmLabel: review ? "Review drafts" : "Open environment",
+      confirmLabel: TODO_LABELS[todo] ?? "Open environment",
+      confirmTip:
+        todo === "draft"
+          ? "Opens them in the environment and says what drafting costs. Nothing starts yet."
+          : undefined,
       onConfirm: () =>
         openIn(
-          review ? reviewPath(first) : scenariosPath(first.environment_id),
+          inReview ? reviewPath(first) : scenariosPath(first.environment_id),
           first.environment_id,
         ),
     };
@@ -444,7 +548,7 @@ export function useEnvironmentChoice({
     rows: [
       {
         label: "Cases",
-        value: ids.length ? sentWords(ids, topic, lens) : "None",
+        value: ids.length ? sentWords(next, topic, lens) : "None",
       },
       ...(filterText ? [{ label: "Only where", value: filterText }] : []),
       ...(ready.length === 1
@@ -459,20 +563,15 @@ export function useEnvironmentChoice({
         value: (
           <>
             {`${counted(one.sent, units)} to ${one.environment_name}, none a test now. `}
-            <Link
-              component="button"
-              type="button"
-              variant="s1"
-              color="text.primary"
-              underline="always"
+            <InlineLink
               onClick={() => openIn(reviewPath(one), one.environment_id)}
-              sx={{ verticalAlign: "baseline" }}
             >
               See why
-            </Link>
+            </InlineLink>
           </>
         ),
       })),
+      ...epochs,
       ...result,
       { label: "Credits", value: "None now; used when the tests are drafted" },
     ],

@@ -387,7 +387,9 @@ export function expectedCases(topic, lens) {
 
 /**
  * The cases a dataset copies: up to 200 that went wrong (worst outcome
- * first) and 50 that went right, each a unit id once.
+ * first) and 50 that went right, each a unit id once; and `failing`, every
+ * one that went wrong as it was read, for tests, which go on where the last
+ * hand-over ended.
  */
 export function pickCases({ failing = [], passing = [] }) {
   const seen = new Set();
@@ -403,7 +405,12 @@ export function pickCases({ failing = [], passing = [] }) {
   };
   const wrong = take(failing, FAILING_CAP);
   const right = take(passing, PASSING_CAP);
-  return { wrong, right, ids: [...wrong, ...right] };
+  return {
+    wrong,
+    right,
+    ids: [...wrong, ...right],
+    failing: [...new Set(failing.filter(Boolean))],
+  };
 }
 
 const DATASET_PREFIX = /^Error creating the dataset observe\s*/i;
@@ -433,9 +440,29 @@ export function datasetError(error, many = "sessions") {
 export const TESTS_CAP = 50;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
-/** The ids of the cases that go to an environment, at most 50. */
-export const testIds = (wrong) =>
-  (wrong ?? []).filter((id) => UUID.test(id)).slice(0, TESTS_CAP);
+const lowered = (ids) => new Set((ids ?? []).map((id) => id.toLowerCase()));
+
+/**
+ * The next of the topic's failing cases for an environment, at most 50, after
+ * those it was sent already (`one`, the environment's entry of the loop
+ * read): `{ids, sent, again}`. `sent` is how many of `failing` were sent.
+ * Once every one was, those that were left out there (a draft rejected, a
+ * test removed) can go again, and `again` says so.
+ */
+export function nextTests(failing, one = null) {
+  const held = lowered(one?.held_ids);
+  const left = lowered(one?.left_ids);
+  const ids = (failing ?? []).filter((id) => UUID.test(id));
+  const wasSent = (id) =>
+    held.has(id.toLowerCase()) || left.has(id.toLowerCase());
+  const fresh = ids.filter((id) => !wasSent(id));
+  const again = ids.filter((id) => left.has(id.toLowerCase()));
+  return {
+    ids: (fresh.length ? fresh : again).slice(0, TESTS_CAP),
+    sent: ids.length - fresh.length,
+    again: !fresh.length && again.length > 0,
+  };
+}
 
 /**
  * Every Simulate fix button's tooltip: what it does with an environment
@@ -506,14 +533,18 @@ export function environmentSituation({
   return agent ? { kind: "build", agent } : { kind: "link" };
 }
 
+const TEST = Object.freeze({ one: "test", many: "tests" });
+const DRAFT = Object.freeze({ one: "draft", many: "drafts" });
+
 /**
  * What the topic's sessions became, over every environment they were sent
- * to: `{sent, waiting, drafting, to_review, added, inside}`. `inside` is
+ * to: `{sent, waiting, drafting, to_review, to_save, added, inside}`. All but
+ * `sent` count tests and drafts, not the sessions behind them. `inside` is
  * what an environment holds of them now: a hand-over whose drafts were all
  * removed holds none.
  */
 export function testTotals(tests) {
-  const keys = ["sent", "waiting", "drafting", "to_review", "added"];
+  const keys = ["sent", "waiting", "drafting", "to_review", "to_save", "added"];
   const totals = Object.fromEntries(
     keys.map((key) => [
       key,
@@ -521,22 +552,75 @@ export function testTotals(tests) {
     ]),
   );
   const inside =
-    totals.waiting + totals.drafting + totals.to_review + totals.added;
+    totals.waiting +
+    totals.drafting +
+    totals.to_review +
+    totals.to_save +
+    totals.added;
   return { ...totals, inside };
 }
 
-/** "28 tests · 12 drafts to review · 3 being drafted": what became of them. */
-export function testsLine(one) {
-  const { waiting, drafting, to_review: review, added } = one;
+/**
+ * "28 tests · 12 drafts to review, from 50 sessions": what became of them.
+ * Sessions of one conversation share a test, so the sessions are said where
+ * they are more.
+ */
+export function testsLine(one, units) {
+  const { waiting, drafting, to_review: review, to_save: unsaved, added } = one;
   const parts = [
-    added > 0 && counted(added, { one: "test", many: "tests" }),
-    review > 0 &&
-      `${counted(review, { one: "draft", many: "drafts" })} to review`,
+    added > 0 && counted(added, TEST),
+    unsaved > 0 && `${counted(unsaved, TEST)} to save`,
+    review > 0 && `${counted(review, DRAFT)} to review`,
     drafting > 0 && `${formatCount(drafting)} being drafted`,
     waiting > 0 && `${formatCount(waiting)} not drafted yet`,
   ].filter(Boolean);
-  return parts.join(" · ") || "None kept";
+  if (!parts.length) return "None kept";
+  const held = one.held_ids?.length ?? 0;
+  const from =
+    held > testTotals([one]).inside ? `, from ${counted(held, units)}` : "";
+  return `${parts.join(" · ")}${from}`;
 }
+
+/**
+ * What a person does next with the tests of an environment (`one`), and why:
+ * `{todo, says}`, `todo` being "review", "save", "wait", "draft" or "run".
+ * What waits for the person comes first.
+ */
+export function testsTodo(one) {
+  const totals = testTotals([one]);
+  if (totals.to_review > 0)
+    return {
+      todo: "review",
+      says: "A draft becomes a test once you add it. Nothing is run before that.",
+    };
+  if (totals.to_save > 0)
+    return {
+      todo: "save",
+      says: "Added, but not saved: a run leaves them out until you save them in the environment.",
+    };
+  if (totals.drafting > 0)
+    return {
+      todo: "wait",
+      says: "Drafts are being written; you can leave. They wait here for your review.",
+    };
+  if (totals.waiting > 0)
+    return {
+      todo: "draft",
+      says: "They are in the environment, but nothing is written yet. Drafting starts when you ask for it, and uses credits.",
+    };
+  return {
+    todo: "run",
+    says: "They run against your agent there, so a change can be tried before it is released.",
+  };
+}
+
+// An Epoch on the topic's tests, as the step says it. One that won is said
+// with its result (`fixLine`).
+export const EPOCH_WORDS = Object.freeze({
+  running: "Running",
+  no_fix: "No fix found",
+  ended: "Ended without a result",
+});
 
 /**
  * What an environment is asked to test, prefilled from the topic: its name
@@ -555,10 +639,22 @@ export function defaultTestFocus(topic, lens) {
     .join(" ");
 }
 
+// A project's environment on its way, or stuck: what the tile says of it.
+const ENVIRONMENT_NEWS = Object.freeze({
+  building: "environment being built",
+  waiting: "environment waits for you",
+  stopped: "environment build stopped",
+});
+
+/** Whether there is news of the project's environment (`ENVIRONMENT_NEWS`). */
+export const environmentNews = (situation) =>
+  ENVIRONMENT_NEWS[situation?.kind] ?? null;
+
 /**
  * The Build tests tile: `{done, text}`. Done once a dataset is built or a
- * session is a test in an environment; what waits there is said beside it,
- * or alone when nothing is done yet. Null text: nothing was started.
+ * session is a test in an environment that a run takes; what waits there is
+ * said beside it, or alone when nothing is done yet. Null text: nothing was
+ * started.
  */
 export function testsState({ dataset, tests, situation }) {
   const totals = testTotals(tests);
@@ -567,21 +663,22 @@ export function testsState({ dataset, tests, situation }) {
   );
   const pending =
     totals.to_review > 0
-      ? `${counted(totals.to_review, { one: "draft", many: "drafts" })} to review`
-      : totals.drafting > 0
-        ? `${formatCount(totals.drafting)} being drafted`
-        : totals.waiting > 0
-          ? `${formatCount(totals.waiting)} to draft`
-          : null;
+      ? `${counted(totals.to_review, DRAFT)} to review`
+      : totals.to_save > 0
+        ? `${counted(totals.to_save, TEST)} to save`
+        : totals.drafting > 0
+          ? `${formatCount(totals.drafting)} being drafted`
+          : totals.waiting > 0
+            ? `${formatCount(totals.waiting)} not drafted yet`
+            : totals.added > 0
+              ? null
+              : environmentNews(situation);
   if (made.length)
     return {
       done: true,
       text: [capital(made.join(" and ")), pending].filter(Boolean).join(" · "),
     };
-  if (pending) return { done: false, text: pending };
-  if (situation?.kind === "building")
-    return { done: false, text: "Environment being built" };
-  return { done: false, text: null };
+  return { done: false, text: capital(pending) };
 }
 
 // ---- Track -----------------------------------------------------------------
