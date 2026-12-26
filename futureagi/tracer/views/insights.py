@@ -20,6 +20,7 @@ A run reads a sample of a scope: the rows of a Traces, Sessions or Users view
 does, or rows handed over by id (a selection).
 """
 
+import re
 from itertools import islice
 
 import structlog
@@ -40,6 +41,8 @@ from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 from tracer import ee_boundary
 from tracer.models.insights import (
+    ATTRIBUTE_KEY_MAX_LENGTH,
+    ATTRIBUTE_KEY_PATTERN,
     InsightConfig,
     InsightLens,
     InsightRun,
@@ -97,6 +100,17 @@ OBSERVE_UNITS = [c for c in InsightUnitType.choices if c[0] != InsightUnitType.C
 
 
 # ─── Request serializers ─────────────────────────────────────────────────────
+_ATTRIBUTE_KEY_RE = re.compile(ATTRIBUTE_KEY_PATTERN)
+
+
+class InsightAttributeListSerializer(serializers.ListSerializer):
+    def validate(self, attrs):
+        keys = [a["key"] for a in attrs]
+        if len(keys) != len(set(keys)):
+            raise serializers.ValidationError("Each attribute needs its own key.")
+        return attrs
+
+
 class InsightAttributeSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=60)
     type = serializers.ChoiceField(choices=["boolean", "number", "string"])
@@ -104,6 +118,27 @@ class InsightAttributeSerializer(serializers.Serializer):
         max_length=300, required=False, allow_blank=True
     )
     filter_by = serializers.BooleanField(required=False, default=False)
+
+    def validate_key(self, value):
+        if len(value) > ATTRIBUTE_KEY_MAX_LENGTH or not _ATTRIBUTE_KEY_RE.fullmatch(
+            value
+        ):
+            raise serializers.ValidationError(
+                "Use up to 40 lowercase letters, digits and underscores; "
+                "start with a letter and do not end with '_'."
+            )
+        return value
+
+    def validate(self, attrs):
+        attrs = dict(attrs)
+        attrs["description"] = (attrs.get("description") or "").strip()[:300]
+        attrs["filter_by"] = attrs["type"] == "boolean" and bool(
+            attrs.get("filter_by", False)
+        )
+        return attrs
+
+    class Meta:
+        list_serializer_class = InsightAttributeListSerializer
 
 
 class InsightConfigInputSerializer(serializers.Serializer):
