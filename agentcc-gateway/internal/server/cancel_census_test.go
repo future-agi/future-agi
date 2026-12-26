@@ -133,10 +133,9 @@ var cancelCensus = map[string]int{
 	"server/server.go Server.readyHandler time limit":                          1,
 	"server/openrouter_routing.go Handlers.withModelAttemptTimeout time limit": 1,
 
-	// The first of the two calls of an attempt that carries something the gateway
-	// added, and the wait for its beginning: children of the attempt's context, which
-	// the record sites read. The attempt's error is that of its last call.
-	"server/added_parts.go beginFirst cancel":           1,
+	// The first of the two streams of an attempt that carries a schema the gateway
+	// added: a child of the attempt's context, which the record sites read. It is
+	// ended when the provider refused it, and the attempt's error is the second's.
 	"server/added_parts.go Handlers.startStream cancel": 1,
 	// The readiness check's one read of the usage pauses: only /readyz runs
 	// it, and no request to a provider runs under it.

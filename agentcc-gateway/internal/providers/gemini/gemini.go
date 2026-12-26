@@ -1017,3 +1017,8 @@ func (p *Provider) OutputLimitVendor() string {
 	}
 	return common.VendorAt(p.baseURL, "google", "generativelanguage.googleapis.com")
 }
+
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas:
+// https://ai.google.dev/gemini-api/docs/structured-output
+// https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/control-generated-output
+func (p *Provider) DocumentsAnswerSchemas() bool { return p.OutputLimitVendor() != "" }
