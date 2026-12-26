@@ -227,6 +227,18 @@ func StreamAgain(ctx context.Context) {
 	}
 }
 
+// StreamAnew says that ctx's call goes out once more in another form, before its
+// caller got anything: that call has the whole timeout again, under every limit that
+// ctx is under.
+func StreamAnew(ctx context.Context) {
+	for l := streamLimitOf(ctx); l != nil; l = l.outer {
+		l.mu.Lock()
+		l.started = false
+		l.moveOnLocked()
+		l.mu.Unlock()
+	}
+}
+
 // StreamWait says that a read of ctx's stream begins to wait for the provider.
 // From its StreamGot to the next StreamWait the provider owes nothing: the time
 // a slow client takes is not the provider's. Both count for every limit that

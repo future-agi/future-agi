@@ -527,7 +527,7 @@ def test_the_step_for_an_entry_names_another_block_on_its_files(world):
     BlockedDigest.objects.create(digest=version.digest, category="security issue")
     blocked = (
         "The files of notes-plugin are on the blocklist for another reason. "
-        "Lift the block if it is wrong, or yank the blocked version after the restore."
+        "Lift the block if it is wrong. Otherwise a restore leaves the blocked version off the Hub."
     )
     assert _appeal(world.a, "entry", entry) == (
         "removed",

@@ -191,8 +191,8 @@ func TestBrokenCallIsNotChargedForALargerHold(t *testing.T) {
 	}
 }
 
-// A call whose bound does not fit runs on the hold it had before, and only a
-// balance below that is refused, for that amount.
+// A call whose bound does not fit runs on the hold it had before when no other
+// such call runs, and only a balance below that is refused, for that amount.
 func TestBoundThatDoesNotFitRefusesNoCall(t *testing.T) {
 	var logs strings.Builder
 	previous := slog.Default()
@@ -220,10 +220,14 @@ func TestBoundThatDoesNotFitRefusesNoCall(t *testing.T) {
 				if refused != nil || rc.Billing.HoldMicros != today || rc.Billing.AttemptHoldMicros != today {
 					t.Fatalf("call %d: %v, held %d; want %d", i, refused, rc.Billing.HoldMicros, today)
 				}
+				if i == 0 {
+					rc.RunFinalizers()
+				}
 			}
+			rig.ledger.SetMicros(testOrg, today-1)
 			_, refused := call("req-refused")
 			if refused == nil || refused.Status != 402 {
-				t.Fatalf("a third call: %v, want 402", refused)
+				t.Fatalf("a call above the balance: %v, want 402", refused)
 			}
 			if _, body := writeBody(t, refused); body["required_usd"] != float64(today)/1e6 {
 				t.Errorf("the refusal names %v, want %d micros", body["required_usd"], today)
@@ -236,7 +240,8 @@ func TestBoundThatDoesNotFitRefusesNoCall(t *testing.T) {
 	}
 }
 
-// Calls at the same time take the bound while it fits, then what they did before.
+// Calls at the same time take the bound while it fits. One more runs on its
+// estimate, and the others are told to try again.
 func TestParallelCallsWithBounds(t *testing.T) {
 	for _, rig := range orgLedgerRigs(t) {
 		t.Run(rig.name, func(t *testing.T) {
@@ -244,14 +249,15 @@ func TestParallelCallsWithBounds(t *testing.T) {
 			g.plugin.SetOrgLedger(rig.ledger, true)
 			rig.ledger.SetMicros(testOrg, 2_000_000)
 			const calls = 40
-			held, today := make(chan int64, calls), int64(0)
+			held, refusals, today := make(chan int64, calls), make(chan *models.APIError, calls), int64(0)
 			for i := range calls {
 				rc := managedRequest(fmt.Sprintf("req-%d", i), 1_000)
 				t.Cleanup(rc.Release)
 				rc.Request.Messages[0].Content = json.RawMessage(aFile)
 				today = todaysHold(g, rc, 0)
 				go func() {
-					if g.plugin.ProcessRequest(context.Background(), rc).Error != nil {
+					if refused := g.plugin.ProcessRequest(context.Background(), rc).Error; refused != nil {
+						refusals <- refused
 						held <- 0
 						return
 					}
@@ -271,11 +277,17 @@ func TestParallelCallsWithBounds(t *testing.T) {
 				}
 			}
 			a, err := rig.ledger.Account(context.Background(), testOrg)
-			if err != nil || a.HeldMicros != sum || a.AvailableMicros() < 0 || a.AvailableMicros() >= today {
+			if err != nil || a.HeldMicros != sum || a.AvailableMicros() < 0 {
 				t.Errorf("account %+v, %v; the calls hold %d", a, err, sum)
 			}
-			if bounds == 0 || estimates == 0 {
-				t.Errorf("%d calls at the bound, %d at the estimate; want both", bounds, estimates)
+			if bounds != 2 || estimates != 1 {
+				t.Errorf("%d calls at the bound, %d at the estimate; want 2 and 1", bounds, estimates)
+			}
+			close(refusals)
+			for refused := range refusals {
+				if _, meta := writeBody(t, refused); meta["code"] != codeCreditsInsufficient || meta["limit_source"] != models.LimitSourceInFlight {
+					t.Errorf("a call was refused with %v, want the in-flight 402", meta)
+				}
 			}
 		})
 	}

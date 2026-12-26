@@ -138,6 +138,31 @@ func (r *NativeRequest) ApplyChecks() error {
 	}
 	return nil
 }
+
+// UnwrittenDescriptions is the view's (requestview.View.UnwrittenDescriptions).
+func (r *NativeRequest) UnwrittenDescriptions() []int {
+	if r == nil || r.view == nil {
+		return nil
+	}
+	return r.view.UnwrittenDescriptions()
+}
+
+// SentFields is the view's (requestview.View.SentFields).
+func (r *NativeRequest) SentFields() (sent models.SentFields) {
+	if r != nil && r.view != nil {
+		sent = r.view.SentFields()
+	}
+	return sent
+}
+
+// WrittenDescriptions is the view's (requestview.View.WrittenDescriptions).
+func (r *NativeRequest) WrittenDescriptions() (before, after []models.ToolFunction) {
+	if r == nil || r.view == nil {
+		return nil, nil
+	}
+	return r.view.WrittenDescriptions()
+}
+
 func (r *NativeRequest) ToolSnapshot(ctx context.Context) (Snapshot, error) {
 	if r == nil || r.view == nil || ctx.Err() != nil {
 		return Snapshot{}, errNative

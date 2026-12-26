@@ -168,6 +168,15 @@ type converseUsage struct {
 	InputTokens  *int `json:"inputTokens"`
 	OutputTokens *int `json:"outputTokens"`
 	TotalTokens  int  `json:"totalTokens"`
+	// InputTokens leaves out what was read from and written to the prompt cache:
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+	CacheReadInputTokens  int `json:"cacheReadInputTokens"`
+	CacheWriteInputTokens int `json:"cacheWriteInputTokens"`
+	// CacheDetails splits the writes by how long they are kept.
+	CacheDetails []struct {
+		TTL         string `json:"ttl"`
+		InputTokens int    `json:"inputTokens"`
+	} `json:"cacheDetails"`
 }
 
 func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, string) {
@@ -248,7 +257,10 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	}
 
 	if schema := models.BedrockAnswerSchema(req); schema != nil {
-		cr.OutputConfig = &converseOutputConfig{TextFormat: buildConverseOutputFormat(req.ResponseFormat, schema)}
+		// A translated schema keeps the order of its fields: the model writes the
+		// answer in it. Any other goes out as before.
+		ordered := req.TranslatedFrom != "" && !req.SchemaAsBefore
+		cr.OutputConfig = &converseOutputConfig{TextFormat: buildConverseOutputFormat(req.ResponseFormat, schema, ordered)}
 	}
 
 	if cr.ToolConfig != nil {
@@ -264,7 +276,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 
 // buildConverseOutputFormat is schema, the one in rf, with the name and the
 // description that rf gives it.
-func buildConverseOutputFormat(rf *models.ResponseFormat, schema json.RawMessage) *converseTextFormat {
+func buildConverseOutputFormat(rf *models.ResponseFormat, schema json.RawMessage, ordered bool) *converseTextFormat {
 	var wrapper struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
@@ -273,7 +285,7 @@ func buildConverseOutputFormat(rf *models.ResponseFormat, schema json.RawMessage
 	// Bedrock's Converse outputConfig requires `additionalProperties: false` on
 	// every `object` schema. Inject it transparently so callers can ship
 	// OpenAI-shape json_schema without provider-specific tweaks.
-	schema = ensureObjectAdditionalPropertiesFalse(schema)
+	schema = ensureObjectAdditionalPropertiesFalse(schema, ordered)
 	return &converseTextFormat{
 		Type: "json_schema",
 		Structure: converseTextStructure{
@@ -744,41 +756,39 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 // `additionalProperties: false` to every `object` node that lacks it. Bedrock's
 // Converse API rejects object schemas missing this field. Callers ship
 // OpenAI-shape json_schema (where the field is optional) and we normalize here.
-func ensureObjectAdditionalPropertiesFalse(raw json.RawMessage) json.RawMessage {
-	if schema := models.ReadSchema(raw); schema != nil {
-		if !closeObjects(schema) {
+func ensureObjectAdditionalPropertiesFalse(raw json.RawMessage, ordered bool) json.RawMessage {
+	if ordered {
+		schema := models.ReadSchema(raw)
+		if schema == nil || !closeObjects(schema) {
 			return raw
 		}
 		return schema.JSON()
 	}
-	// Larger or deeper than what is read with the order of its fields.
 	var node any
 	if json.Unmarshal(raw, &node) != nil {
 		return raw
 	}
-	added := false
-	out, err := json.Marshal(walkSchemaAddObjectAP(node, &added))
-	if err != nil || !added {
+	out, err := json.Marshal(walkSchemaAddObjectAP(node))
+	if err != nil {
 		return raw
 	}
 	return out
 }
 
-func walkSchemaAddObjectAP(n any, added *bool) any {
+func walkSchemaAddObjectAP(n any) any {
 	switch v := n.(type) {
 	case map[string]any:
 		if t, ok := v["type"].(string); ok && t == "object" {
 			if _, has := v["additionalProperties"]; !has {
 				v["additionalProperties"] = false
-				*added = true
 			}
 		}
 		for k, vv := range v {
-			v[k] = walkSchemaAddObjectAP(vv, added)
+			v[k] = walkSchemaAddObjectAP(vv)
 		}
 	case []any:
 		for i, x := range v {
-			v[i] = walkSchemaAddObjectAP(x, added)
+			v[i] = walkSchemaAddObjectAP(x)
 		}
 	}
 	return n

@@ -35,6 +35,7 @@ import {
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
+import { githubSourceBody, githubSourceProblem } from "../../lib/githubSource";
 import GithubPushNotice from "./GithubPushNotice";
 
 function MetadataCard({ deployment, canManage, onUpdated }) {
@@ -398,7 +399,8 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
   const [rootPath, setRootPath] = useState("");
-  const [webhookSecret, setWebhookSecret] = useState(null);
+  // What GitHub's settings ask for: shown once, after connecting or a new secret.
+  const [webhook, setWebhook] = useState(null);
   const [waitForCiEnabled, setWaitForCiEnabled] = useState(
     Boolean(deployment.waitForCi?.enabled),
   );
@@ -466,19 +468,15 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     try {
       const res = await api.connectGithubSource(
         deployment.id,
-        {
-          repo: repo.trim(),
-          branch: branch.trim(),
-          ...(rootPath.trim() ? { path: rootPath.trim() } : {}),
-        },
+        githubSourceBody(source, { repo, branch, path: rootPath }),
         { idempotencyKey: newIdempotencyKey("gh") },
       );
       setSource(res?.source || res);
-      if (res?.webhook?.secret) setWebhookSecret(res.webhook.secret);
+      if (res?.webhook?.secret) setWebhook(res.webhook);
       setNotice("GitHub source connected.");
       onUpdated?.();
     } catch (err) {
-      setError(errorText(err, "Failed to connect GitHub source."));
+      setError(githubSourceProblem(err));
     } finally {
       setSaving(false);
     }
@@ -492,7 +490,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     try {
       await api.disconnectGithubSource(deployment.id);
       setSource({ connected: false });
-      setWebhookSecret(null);
+      setWebhook(null);
       setNotice("GitHub source disconnected.");
       onUpdated?.();
     } catch (err) {
@@ -510,7 +508,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
     try {
       const res = await api.rotateGithubWebhookSecret(deployment.id);
       if (res?.secret || res?.webhook?.secret) {
-        setWebhookSecret(res.secret || res.webhook.secret);
+        setWebhook(res.webhook ?? { secret: res.secret });
       }
       setNotice("GitHub webhook secret rotated.");
     } catch (err) {
@@ -595,7 +593,7 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
               label="Repository (owner/repo)"
               value={repo}
               onChange={(e) => setRepo(e.target.value)}
-              disabled={!canManage || saving}
+              disabled={!canManage || saving || source?.mode === "app"}
               inputProps={{ "data-testid": "github-repo-input" }}
             />
             <TextField
@@ -663,13 +661,34 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
             onSource={setSource}
             onLive={onUpdated}
           />
-          {webhookSecret ? (
-            <CopyableValue
-              label="Webhook secret (shown once)"
-              value={webhookSecret}
-              testId="github-webhook-secret-reveal"
-              secret
-            />
+          {webhook?.secret ? (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {webhook.url ? (
+                <>
+                  <Typography typography="s2" color="text.secondary">
+                    One step is left, on GitHub: open the repository, Settings,
+                    Webhooks, Add webhook. Enter this address and this secret,
+                    choose the content type application/json
+                    {webhook.events?.includes("pull_request")
+                      ? " and the events Pushes and Pull requests."
+                      : " and the event Just the push event."}{" "}
+                    Until then a push deploys nothing.
+                  </Typography>
+                  <CopyableValue
+                    label="Webhook address"
+                    value={webhook.url}
+                    testId="github-webhook-url"
+                    secret
+                  />
+                </>
+              ) : null}
+              <CopyableValue
+                label="Webhook secret (shown once)"
+                value={webhook.secret}
+                testId="github-webhook-secret-reveal"
+                secret
+              />
+            </Box>
           ) : null}
 
           <Box

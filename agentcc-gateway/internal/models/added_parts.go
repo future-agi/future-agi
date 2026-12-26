@@ -5,39 +5,34 @@ import (
 	"sync/atomic"
 )
 
-// The gateway adds parts to a client's request that it used to leave out without
-// a word: the schema of the answer of a Messages or Gemini client, pictures in the
-// result of a tool and the mark of one that failed, and what a provider's adapter
-// can carry in a field of its own. No list says for certain
-// which provider and model takes which of them. So an attempt has two forms. The
-// first has the added parts, unless it is known that they would be refused. When
-// the provider refuses it, the same attempt goes out once more in the form in
-// which the gateway sent such a request before (WithoutAddedParts), and the
-// answer names what was left out. What the gateway adds is never the reason that a
-// request fails.
+// The gateway adds parts to a client's request that it used to leave out without a
+// word: the schema of the answer, pictures in the result of a tool, the mark of one
+// that failed. No list says for certain which provider and model takes which of them.
+// So an attempt has two forms. The first has each part, unless it is known that it
+// would be refused: then that part is as it was before. The earlier form is the
+// request as the gateway sent it before it added anything, byte for byte
+// (WithoutAddedParts): it goes out when the provider refuses the first. The worst
+// that can happen to a request is that it goes out as before, a little later.
 
-// WithoutAddedParts is req in that second form. req is not changed.
+// WithoutAddedParts is req in the earlier form. req is not changed.
 func WithoutAddedParts(req *ChatCompletionRequest) *ChatCompletionRequest {
-	before := *req
+	before := *WithEarlierSchema(req)
 	before.AsBefore = true
-	if req.TranslatedFrom != "" {
-		before.ResponseFormat = req.FormatBefore
-	}
 	if req.TranslatedFrom == "google" {
 		return WithoutResultPictures(&before)
 	}
 	return &before
 }
 
-// WithoutSchema is req without the schema that it was translated with. What is
-// left of the format is what a model without schemas can do.
-func WithoutSchema(req *ChatCompletionRequest) *ChatCompletionRequest {
-	without := *req
-	without.ResponseFormat = nil
-	if req.FormatBefore != nil { // the client asked for JSON besides
-		without.ResponseFormat = &ResponseFormat{Type: "json_object"}
+// WithEarlierSchema is req with the schema of its answer as it went out before, or
+// without one, and with every other part.
+func WithEarlierSchema(req *ChatCompletionRequest) *ChatCompletionRequest {
+	before := *req
+	before.SchemaAsBefore = true
+	if req.TranslatedFrom != "" {
+		before.ResponseFormat = req.FormatBefore
 	}
-	return &without
+	return &before
 }
 
 // SameFormat reports whether two response formats go out as the same bytes.
@@ -63,7 +58,7 @@ func (r *ChatCompletionRequest) RequiredFormat() *ResponseFormat {
 const AnswerSchemaPart = "response_schema_unsupported"
 
 // SentForm is what an attempt sent: the request as its adapter got it, and the
-// parts that were taken out of it before. It is written by the attempt, which can
+// parts that are missing in it. It is written by the attempt, which can
 // outlive the request's interest in it, and read for the notes of the answer.
 type SentForm struct {
 	Request *ChatCompletionRequest
