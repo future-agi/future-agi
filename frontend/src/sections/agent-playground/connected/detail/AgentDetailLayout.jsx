@@ -105,7 +105,10 @@ export default function AgentDetailLayout() {
           flexDirection: "column",
         }}
       >
-        <ReturnToTopicBanner environmentId={CONNECTING_AGENT} />
+        <ReturnToTopicBanner
+          environmentId={CONNECTING_AGENT}
+          linked={agent ? Boolean(agent.observeProject) : undefined}
+        />
         {agent ? (
           <AgentDetailHeader
             agent={agent}

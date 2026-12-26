@@ -34,6 +34,7 @@ import {
 } from "src/sections/agent-playground/agentsTabs";
 import useConnectAgentPath from "src/sections/agent-playground/useConnectAgentPath";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
+import { agentDetailPath } from "src/sections/agent-playground/connected/detail/agentDetailTabs";
 import {
   type ConnectedAgentRow,
   type LinkedAgentRef,
@@ -52,8 +53,8 @@ interface LinkAgentPickerDialogProps {
   projectId: string;
   projectName?: string;
   onClose: () => void;
-  // Before the person leaves to connect an agent, so the opener can keep a
-  // way back.
+  // Before the person leaves to connect an agent, or to link one on its own
+  // page, so the opener can keep a way back.
   onConnect?: () => void;
 }
 
@@ -172,6 +173,14 @@ export function LinkAgentPickerDialog({
     );
   };
 
+  // One that is no code agent is linked on its own page, whose drawer for it
+  // opens at once.
+  const openAgent = (agentId: string) => {
+    onClose();
+    onConnect?.();
+    navigate(`${agentDetailPath(agentId)}?setup=tracing`);
+  };
+
   const handleConfirmLink = () => {
     if (
       !pickedRow ||
@@ -276,6 +285,7 @@ export function LinkAgentPickerDialog({
             >
               {ranked.map(({ agent, matchReason }, index) => {
                 const linkable = isLinkableAgent(agent);
+                const linksOnItsPage = !linkable && !agent.managedByEnvironment;
                 const selected = linkable && agent.id === pickedId;
                 const linkStatus = agent.observeProject
                   ? agent.observeProject.id === projectId
@@ -332,7 +342,7 @@ export function LinkAgentPickerDialog({
                         !linkable || linkMutation.isPending
                           ? "not-allowed"
                           : "pointer",
-                      opacity: linkable ? 1 : 0.45,
+                      opacity: linkable || linksOnItsPage ? 1 : 0.45,
                       borderTop: index > 0 ? "1px solid" : "none",
                       borderColor: "divider",
                       bgcolor: selected ? "action.selected" : "transparent",
@@ -366,6 +376,19 @@ export function LinkAgentPickerDialog({
                         {meta}
                       </Typography>
                     </Box>
+                    {linksOnItsPage && (
+                      <Button
+                        size="small"
+                        color="inherit"
+                        variant="outlined"
+                        disabled={linkMutation.isPending}
+                        aria-label={`Open ${agent.name}`}
+                        onClick={() => openAgent(agent.id)}
+                        sx={{ flexShrink: 0 }}
+                      >
+                        Open it
+                      </Button>
+                    )}
                     {linkable && (
                       <Iconify
                         icon={

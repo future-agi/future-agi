@@ -6,6 +6,7 @@ import { palette } from "src/theme/palette";
 
 import ReturnToTopicBanner from "../ReturnToTopicBanner";
 import {
+  CONNECTING_AGENT,
   RETURN_TO_TOPIC_KEY,
   readReturnToTopic,
   saveReturnToTopic,
@@ -21,7 +22,12 @@ function LocationEcho() {
   return <div data-testid="loc">{`${pathname}${search}`}</div>;
 }
 
-const show = (buildStatus: string, environmentId = "env-1", status?: string) =>
+const show = (
+  buildStatus?: string,
+  environmentId = "env-1",
+  status?: string,
+  linked?: boolean,
+) =>
   render(
     <ThemeProvider theme={appTheme}>
       <MemoryRouter initialEntries={["/dashboard/simulate/environments/env-1"]}>
@@ -29,6 +35,7 @@ const show = (buildStatus: string, environmentId = "env-1", status?: string) =>
           environmentId={environmentId}
           buildStatus={buildStatus}
           status={status}
+          linked={linked}
         />
         <LocationEcho />
       </MemoryRouter>
@@ -107,6 +114,23 @@ describe("ReturnToTopicBanner", () => {
     expect(banner()).toBeNull();
     expect(readReturnToTopic()).toBeNull();
   });
+
+  it.each([
+    [undefined, "Once your agent is connected, go back to “Refund status”"],
+    [false, "Link this agent to the project of “Refund status”, then go back"],
+    [true, "Your agent is connected. Go back to “Refund status” to build"],
+  ])(
+    "says how far the agent is that the topic waits for (%s)",
+    (linked, words) => {
+      save(true, { environmentId: CONNECTING_AGENT });
+      show(undefined, CONNECTING_AGENT, undefined, linked);
+      expect(banner()).toHaveTextContent(words);
+      fireEvent.click(screen.getByRole("button", { name: "Back to topic" }));
+      expect(screen.getByTestId("loc")).toHaveTextContent(
+        `${TOPIC}&action=simulate`,
+      );
+    },
+  );
 
   it("says that a filter that was on does not come back", () => {
     save(false, { filtered: true });

@@ -14,7 +14,7 @@ import {
   BUILD_ENVIRONMENT_PATH,
   CONNECT_AGENT_PATH,
 } from "src/sections/agent-playground/agentsTabs";
-import ProjectAgentLink from "../ProjectAgentLink";
+import ProjectAgentLink, { LinkAgentPickerDialog } from "../ProjectAgentLink";
 import { isLinkableAgent, rankAgentsForProject } from "../projectAgentMatch";
 
 const mocks = vi.hoisted(() => ({
@@ -336,6 +336,38 @@ describe("ProjectAgentLink", () => {
     });
   });
 
+  it("leads to the page of an agent that is linked there, with a way back kept", async () => {
+    const onClose = vi.fn();
+    const onConnect = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/dashboard/insights/proj-billing"]}>
+          <LinkAgentPickerDialog
+            projectId="proj-billing"
+            projectName="billing-assistant"
+            onClose={onClose}
+            onConnect={onConnect}
+          />
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const dialog = await screen.findByRole("dialog");
+    // Only that one: the others are linked here.
+    const [open, ...others] = await within(dialog).findAllByRole("button", {
+      name: /^Open /,
+    });
+    expect(others).toEqual([]);
+    expect(open).toHaveAccessibleName("Open Billing Assistant Voice");
+    fireEvent.click(open);
+    expect(currentLocation).toEqual({
+      pathname: "/dashboard/agents/connected/agent-hosted/overview",
+      search: "?setup=tracing",
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onConnect).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back to build environment path when connect agent reading is disabled", async () => {
     mocks.connectPath = BUILD_ENVIRONMENT_PATH;
     renderLink({ linkedAgent: null });
@@ -411,6 +443,7 @@ describe("ProjectAgentLink", () => {
         /An environment manages this agent; change it from there\./,
       ),
     ).toBeInTheDocument();
+    expect(within(managedOption).queryByRole("button")).toBeNull();
     fireEvent.click(managedOption);
     expect(
       within(dialog).getByRole("button", { name: "Link agent" }),
