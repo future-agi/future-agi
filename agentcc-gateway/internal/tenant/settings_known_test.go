@@ -20,6 +20,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
+type oddAnswer struct {
+	status int
+	body   string
+}
+
 // settingsApp is a control plane with its two lists. Set its fields under mu.
 type settingsApp struct {
 	*httptest.Server
@@ -27,6 +32,7 @@ type settingsApp struct {
 	orgs      map[string]string // the config of each organization that has one, "" when it cannot be built
 	keys      []string
 	predates  bool          // sends every organization, whatever it is asked
+	odd       []oddAnswer   // the next answers for one organization
 	away      bool          // answers 500
 	hold      chan struct{} // the answers about organizations wait for it
 	loads     atomic.Int32  // questions for the organizations from the first one on
@@ -43,7 +49,16 @@ func newSettingsApp(t *testing.T) *settingsApp {
 func (a *settingsApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	hold, body := a.hold, a.answer(r)
+	var odd *oddAnswer
+	if r.URL.Query().Get("limit") == "1" && len(a.odd) > 0 {
+		odd, a.odd = &a.odd[0], a.odd[1:]
+	}
 	a.mu.Unlock()
+	if odd != nil {
+		w.WriteHeader(odd.status)
+		_, _ = w.Write([]byte(odd.body))
+		return
+	}
 	if hold != nil && strings.HasSuffix(r.URL.Path, orgConfigsPath) {
 		<-hold
 	}
@@ -269,6 +284,12 @@ func TestAnOrganizationNewToARunningGateway(t *testing.T) {
 				calls.Wait()
 				if n := app.questions.Load(); n != 1 || app.loads.Load() != loads {
 					t.Errorf("%d questions and %d loads for 50 calls, want one question", n, app.loads.Load()-loads)
+				}
+				// Nobody asks again before the next load, also not a call that looked
+				// just before the answer.
+				<-s.askSettings(id)
+				if n := app.questions.Load(); n != 1 || s.SettingsUnusable(id) == answer.ready {
+					t.Errorf("%d questions after the answer, unusable %v", n, s.SettingsUnusable(id))
 				}
 				cfg := s.Get(id)
 				if (cfg != nil) != answer.acl || answer.acl && (cfg.IPACL == nil || !cfg.IPACL.Enabled || changed.Load() != 1) {
@@ -504,6 +525,57 @@ func TestAControlPlaneThatDoesNotAnswerForOne(t *testing.T) {
 	if q, l := app.questions.Load(), app.loads.Load()-loads; q != 1 || l != 1 {
 		t.Errorf("%d questions and %d loads, want one of each", q, l)
 	}
+}
+
+// TestAnOddAnswerForOneOrganization: only an answer that shows a control plane
+// that cannot be asked for one organization ends the questions until the next load.
+func TestAnOddAnswerForOneOrganization(t *testing.T) {
+	shorten(t, &settingsRetryWait, 10*time.Millisecond)
+	for name, test := range map[string]struct {
+		odd  oddAnswer
+		asks bool
+	}{
+		"not signed in":        {oddAnswer{http.StatusUnauthorized, `{}`}, true},
+		"not allowed":          {oddAnswer{http.StatusForbidden, `{}`}, true},
+		"a page":               {oddAnswer{http.StatusOK, `<html></html>`}, true},
+		"half an answer":       {oddAnswer{http.StatusOK, `{"status": true, "result": {`}, true},
+		"down":                 {oddAnswer{http.StatusBadGateway, ``}, true},
+		"the query is refused": {oddAnswer{http.StatusBadRequest, `{}`}, false},
+		"another organization": {oddAnswer{http.StatusOK, `{"status": true, "result": {"` + orgID(1) + `": {}}}`}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := newSettingsApp(t)
+			app.orgs = map[string]string{orgID(1): `{}`}
+			s, _ := runningGateway(t, app)
+			app.set(func() { app.odd = []oddAnswer{test.odd} })
+			s.MeetOrg(orgID(5), time.Now())
+			wantReady(t, s, "one odd answer, then good ones", map[string]bool{orgID(5): test.asks})
+			s.MeetOrg(orgID(6), time.Now())
+			wantReady(t, s, "the next organization", map[string]bool{orgID(6): test.asks})
+			app.load(t, s)
+			s.MeetOrg(orgID(7), time.Now())
+			wantReady(t, s, "after a load", map[string]bool{orgID(5): true, orgID(6): true, orgID(7): true})
+		})
+	}
+}
+
+// TestAQuestionWithoutAnAnswerEnds: it leaves its place to others.
+func TestAQuestionWithoutAnAnswerEnds(t *testing.T) {
+	shorten(t, &settingsHold, 50*time.Millisecond)
+	shorten(t, &settingsAnswer, 100*time.Millisecond)
+	app := newSettingsApp(t)
+	s, _ := runningGateway(t, app)
+	hold := make(chan struct{})
+	defer close(hold)
+	app.set(func() { app.hold = hold })
+	for n := range settingsQuestions {
+		s.MeetOrg(orgID(n+1), time.Now())
+		s.askSettings(orgID(n + 1))
+	}
+	eventually(t, "the questions", func() bool { return app.questions.Load() == settingsQuestions })
+	app.set(func() { app.hold = nil })
+	s.MeetOrg(orgID(9), time.Now())
+	eventually(t, "the next one", func() bool { return s.SettingsReady(orgID(9)) })
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {

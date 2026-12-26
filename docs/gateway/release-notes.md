@@ -2104,8 +2104,8 @@ Elsewhere, set it when you run one gateway, or give the gateways Redis.
   control plane for the settings of this one organization, and waits up to 2 seconds for
   them. As a rule that takes a fraction of a second. Only then it gets the same 503.
 - An organization whose saved settings cannot be used, because the control plane cannot
-  build them or this gateway cannot read them, gets this 503 on every call after a
-  start, until they are corrected.
+  build them or this gateway cannot read them, gets 503 on every call after a start,
+  until they are corrected. The answer says that an administrator has to do it.
 - An organization without any settings is served as before. A running gateway that loses
   the control plane goes on with the settings it has.
 
@@ -2114,7 +2114,8 @@ Proof: `TestAKeyIsTakenOnlyWithItsOrganizationsSettings`, `TestSettingsReady`,
 `TestACallIsHeldForANewOrganization`,
 `TestTheAnswerForOneOrganizationBesideOtherWriters`,
 `TestThePeriodicSyncWaitsForBothLists`,
-`TestAControlPlaneThatDoesNotAnswerForOne`.
+`TestAControlPlaneThatDoesNotAnswerForOne`, `TestAnOddAnswerForOneOrganization`,
+`TestAQuestionWithoutAnAnswerEnds`, `TestUnusableSettingsSayWhatHelps`.
 
 **Who notices:** callers of an install that starts again, for example after an update,
 and organizations with settings that cannot be used.

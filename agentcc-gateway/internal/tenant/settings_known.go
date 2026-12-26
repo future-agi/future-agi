@@ -88,6 +88,15 @@ func (s *Store) SettingsReady(orgID string) bool {
 	return known
 }
 
+// SettingsUnusable reports whether orgID waits because its saved settings cannot
+// be built or read, so that no waiting helps.
+func (s *Store) SettingsUnusable(orgID string) bool {
+	s.settings.mu.RLock()
+	defer s.settings.mu.RUnlock()
+	_, unread := s.settings.unread[orgID]
+	return unread
+}
+
 // settingsOf reports whether the settings of orgID are known, and if not,
 // whether it is because the organization is newer than the last load.
 func (s *Store) settingsOf(orgID string) (known, isNew bool) {

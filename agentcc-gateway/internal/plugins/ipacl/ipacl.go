@@ -146,7 +146,7 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 	// not end when the caller goes away.
 	if p.tenantStore != nil && orgID != "" {
 		if !p.tenantStore.SettingsReady(orgID) {
-			return errSettingsNotLoaded()
+			return errSettingsNotLoaded(p.tenantStore.SettingsUnusable(orgID))
 		}
 		orgCfg := p.tenantStore.Get(orgID)
 		if orgCfg != nil && orgCfg.IPACL != nil && orgCfg.IPACL.Enabled {
@@ -186,13 +186,18 @@ const settingsRetryAfterSec = 5
 
 // errSettingsNotLoaded is the retryable 503 for a call of an organization whose
 // settings this gateway does not have yet: middleware.ErrGatewayStarting for the
-// other half of a start.
-func errSettingsNotLoaded() *models.APIError {
+// other half of a start. Where the saved settings are unusable, somebody has to
+// correct them first, and it says so.
+func errSettingsNotLoaded(unusable bool) *models.APIError {
+	message := "The gateway has not loaded the settings of your organization yet. Please retry shortly."
+	if unusable {
+		message = "The saved settings of your organization cannot be used, so its calls are refused. An administrator has to correct the settings and save them."
+	}
 	return &models.APIError{
 		Status:        http.StatusServiceUnavailable,
 		Type:          models.ErrTypeServer,
 		Code:          "gateway_starting",
-		Message:       "The gateway has not loaded the settings of your organization yet. Please retry shortly.",
+		Message:       message,
 		RetryAfterSec: settingsRetryAfterSec,
 	}
 }

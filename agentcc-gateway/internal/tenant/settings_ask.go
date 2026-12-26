@@ -18,6 +18,10 @@ var (
 	// settingsRetryWait is the wait before a question that failed in passing is
 	// put again. It doubles each time, within settingsHold.
 	settingsRetryWait = 250 * time.Millisecond
+	// settingsAnswer bounds one question. It is a little over settingsHold: a later
+	// answer still serves the next call, and a control plane that never answers
+	// does not keep the others from asking.
+	settingsAnswer = 3 * time.Second
 )
 
 // settingsQuestions is the most questions for one organization that run at a
@@ -37,6 +41,12 @@ func (s *Store) askSettings(orgID string) <-chan struct{} {
 		return done
 	}
 	done := make(chan struct{})
+	if _, unread := st.unread[orgID]; unread {
+		// Answered: it has settings that cannot be used. Nobody asks again before
+		// the next load.
+		close(done)
+		return done
+	}
 	if _, isNew := st.met[orgID]; !isNew || st.unpaged {
 		if isNew {
 			st.wantLoad()
@@ -80,7 +90,9 @@ func (s *Store) fetchSettings(orgID string) {
 	afterID, _ := idBefore(orgID)
 	for wait := settingsRetryWait; ; wait *= 2 {
 		fetchedAt := s.Generation()
-		page, _, err := fetchOrgConfigPage(context.Background(), st.endpoint, st.adminToken, afterID, 1)
+		ctx, cancel := context.WithTimeout(context.Background(), settingsAnswer)
+		page, _, err := fetchOrgConfigPage(ctx, st.endpoint, st.adminToken, afterID, 1)
+		cancel()
 		if err == nil {
 			if page.isOf(orgID) {
 				s.takeSettings(orgID, page, fetchedAt)
@@ -88,10 +100,10 @@ func (s *Store) fetchSettings(orgID string) {
 			}
 			err = errNotOfOne
 		}
-		var passing passingError
-		if !errors.As(err, &passing) {
+		if errors.Is(err, errNotOfOne) || errors.Is(err, errPageTooLarge) || errors.Is(err, errBadQuestion) {
 			// A control plane that does not know after_id sends every organization,
-			// and an older one still may refuse the question: a load does then.
+			// and an older one still may refuse the question: a load does then. Any
+			// other failure says nothing about the control plane, and passes.
 			slog.Info("the control plane does not answer for one organization alone, loading all of them", "error", err)
 			st.mu.Lock()
 			st.unpaged = true
