@@ -1,3 +1,4 @@
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,28 @@ def test_proof_gate_requires_single_shard():
             proof_gate=10,
             shards=2,
         )
+
+
+@pytest.mark.parametrize(
+    "values, message",
+    [
+        ({"shards": 2}, "--limit requires --shards 1"),
+        ({"proof_gate": 10}, "drop --limit"),
+    ],
+)
+def test_limit_bounds_the_whole_run(mocker, values, message):
+    start = mocker.patch(
+        "simulate.management.commands.backfill_vapi_minimal.start_workflow_sync"
+    )
+    with pytest.raises(CommandError, match=message):
+        call_command(
+            "backfill_vapi_minimal",
+            source="observability",
+            project_id="11111111-1111-1111-1111-111111111111",
+            limit=5,
+            **values,
+        )
+    start.assert_not_called()
 
 
 def test_pause_sends_signal(mocker):
@@ -47,7 +70,23 @@ def test_reconcile_invokes_sample(mocker, capsys):
     )
     call_command("backfill_vapi_minimal", action="reconcile", source="simulation")
     sample.assert_called_once()
-    assert "call_execution" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "call_execution" in shown
+    assert "these counts cover all projects" in shown
+
+
+def test_reconcile_of_one_project_does_not_claim_all_projects(mocker, capsys):
+    mocker.patch(
+        "simulate.management.commands.backfill_vapi_minimal.reconcile_backfill_sample",
+        return_value={"map_pending": 0},
+    )
+    call_command(
+        "backfill_vapi_minimal",
+        action="reconcile",
+        source="observability",
+        project_id="11111111-1111-1111-1111-111111111111",
+    )
+    assert "all projects" not in capsys.readouterr().out
 
 
 def test_start_fail_closed_no_terminate(mocker):
@@ -73,6 +112,29 @@ def test_start_fail_closed_no_terminate(mocker):
     assert (
         kwargs["id_reuse_policy"] is WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY
     )
+    # A run that waits for a worker ends instead of starting days later.
+    assert kwargs["execution_timeout"] == timedelta(hours=24)
+
+
+def test_max_hours_sets_the_execution_timeout(mocker):
+    start = mocker.patch(
+        "simulate.management.commands.backfill_vapi_minimal.start_workflow_sync",
+        return_value=SimpleNamespace(id="wf"),
+    )
+    call_command(
+        "backfill_vapi_minimal", source="simulation", run_id="long_1", max_hours=72
+    )
+    assert start.call_args.kwargs["execution_timeout"] == timedelta(hours=72)
+
+
+@pytest.mark.parametrize("max_hours", [0, 169])
+def test_max_hours_is_bounded(mocker, max_hours):
+    start = mocker.patch(
+        "simulate.management.commands.backfill_vapi_minimal.start_workflow_sync"
+    )
+    with pytest.raises(CommandError, match="--max-hours"):
+        call_command("backfill_vapi_minimal", source="simulation", max_hours=max_hours)
+    start.assert_not_called()
 
 
 def test_start_multi_shard_cancels_partial_on_failure(mocker):
@@ -100,7 +162,6 @@ def test_start_multi_shard_cancels_partial_on_failure(mocker):
             run_id="partial_fail_1",
             shards=3,
             batch_size=1,
-            limit=1,
         )
     assert start.call_count == 2
     assert cancel.call_count == 1
