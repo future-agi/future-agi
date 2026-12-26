@@ -6515,6 +6515,10 @@ export const AgentccAnalyticsOverviewQueryParams = zod.object({
     .max(agentccAnalyticsOverviewQueryApiKeyIdMax)
     .optional()
     .describe("Gateway key id (not the API key's UUID primary key)."),
+  cache_savings: zod
+    .boolean()
+    .optional()
+    .describe("Add what the answers served from the cache had cost."),
 });
 
 export const AgentccAnalyticsOverviewResponseItem = zod.object({

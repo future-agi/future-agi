@@ -31,6 +31,7 @@ import (
 func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -513,7 +514,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
 				var apiErr *models.APIError
@@ -776,7 +777,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
@@ -1113,7 +1114,7 @@ relay:
 		}
 	}
 	redactEvent := func(apiErr *models.APIError) []byte {
-		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))
+		return responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(apiErr)))
 	}
 	switch {
 	case ended:

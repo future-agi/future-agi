@@ -273,9 +273,26 @@ export function probeAuth(form, editServer) {
   return {};
 }
 
-const PROBE_ERRORS = {
+// A sentence for each code of the gateway's probe (internal/mcp/probe.go).
+export const PROBE_ERRORS = {
+  invalid_url:
+    "This is not an address of a server. Enter a full URL that starts with https://, without a user name or password in it.",
+  egress_refused:
+    "The gateway does not connect to private or internal addresses, and this one is, or it sends the gateway on to one. On your own installation the operator can allow it with AGENTCC_MCP_EGRESS_PRIVATE_ALLOW.",
+  https_required:
+    "The gateway connects to this server only over https. Use its https:// address.",
+  unreachable:
+    "The gateway could not reach this server. Check the address, that the server is running, and that its certificate is valid.",
+  timeout:
+    "The server did not answer in time. Check that it is running, then test again.",
+  auth_required:
+    "This server wants a token or a sign-in. Choose Bearer token or API key under Authentication. If you did, the server did not take it. For a server that only offers a sign-in, look for its app under Connectors.",
   not_mcp:
     "This URL did not answer as an MCP server. Use the server's MCP endpoint (it often ends in /mcp).",
+  upstream_error:
+    "The server answered as an MCP server, but its list of tools could not be read. Look at the server's own log.",
+  unsupported_protocol_version:
+    "The server speaks a version of the MCP protocol that this gateway does not know.",
 };
 
 // mcp-probe-v1's result in a sentence.

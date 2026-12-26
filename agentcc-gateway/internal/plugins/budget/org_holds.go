@@ -136,9 +136,19 @@ func (r *orgBudgetReservation) Release() {
 	}
 }
 
+// keepShared leaves the holds in the shared ledger to the call's settlement (Book).
+func (r *orgBudgetReservation) keepShared() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.durable = nil
+}
+
 func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 	if v, ok := p.orgHolds.LoadAndDelete(rc); ok {
 		if res, ok := v.(*orgBudgetReservation); ok {
+			if rc.Billing.WaitsForCost {
+				res.keepShared()
+			}
 			res.Release()
 		}
 	}

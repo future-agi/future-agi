@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing/mediabound"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routerbilling"
 )
@@ -15,8 +17,10 @@ const MaxOutputTokens = 65536
 // Bound uses the exact listing's image occurrence price plus a conservative
 // token card at the enforced output cap; Lyria uses its listing price times n.
 // A provider context ceiling bounds input, not the old bytes/4 heuristic.
-// Unknown native extensions, audio/video/file inputs and server tools refuse
-// before dispatch. Remote image URLs are counted, never fetched for billing.
+// File, audio and video input parts are bounded by the listing's context
+// ceiling (plus the PDF reading fee when files are present). Unknown native
+// extensions and server tools refuse before dispatch. Remote image URLs are
+// counted, never fetched for billing.
 func Bound(req *models.ChatCompletionRequest, q *models.InclusivePrice) (int64, error) {
 	if req == nil || q == nil || q.Model != req.Model || len(req.Extra) != 0 || req.ServiceTier != "" {
 		return 0, fmt.Errorf("unbounded or mismatched inclusive request")
@@ -33,12 +37,13 @@ func Bound(req *models.ChatCompletionRequest, q *models.InclusivePrice) (int64, 
 			return 0, fmt.Errorf("server tools have no admission bound")
 		}
 	}
-	images, err := imageCount(req)
+	media, err := inspectMediaParts(req)
 	if err != nil {
 		return 0, err
 	}
+	images := media.images
 	if q.Generation != "" {
-		if images != 0 || len(req.Tools) != 0 {
+		if images != 0 || media.hasNonImage || len(req.Tools) != 0 {
 			return 0, fmt.Errorf("unsupported Lyria input")
 		}
 		r, err := amount(q.Generation)
@@ -84,10 +89,13 @@ func Bound(req *models.ChatCompletionRequest, q *models.InclusivePrice) (int64, 
 			return 0, routerbilling.ErrBound
 		}
 		plan, err := routerbilling.Bound(q.Model, q.SnapshotModels, false, universe, routerbilling.Caps{InputTokens: int(q.ContextLimit) * n, MaxTokens: out, N: n, Images: int(images)}, 1000_000_000)
-		return plan.HoldMicros(), err
+		if err != nil {
+			return 0, err
+		}
+		return plan.HoldMicros() + media.feeMicros, nil
 	}
 	stepInput, stepOutput, stepImage := "", "", ""
-	if q.StepInput != "" && req.MaxPromptTokens() >= int(q.StepFrom) {
+	if q.StepInput != "" && (media.hasNonImage || req.MaxPromptTokens() >= int(q.StepFrom)) {
 		stepInput, stepOutput, stepImage = q.StepInput, q.StepOutput, q.StepImage
 	}
 	input, err := maxRate(q.Prompt, q.CacheRead, q.CacheWrite, stepInput)
@@ -105,6 +113,9 @@ func Bound(req *models.ChatCompletionRequest, q *models.InclusivePrice) (int64, 
 	usd := input.Mul(input, big.NewRat(q.ContextLimit*int64(n), 1))
 	usd.Add(usd, output.Mul(output, big.NewRat(int64(out)*int64(n), 1)))
 	usd.Add(usd, image.Mul(image, big.NewRat(images, 1)))
+	if media.feeMicros > 0 {
+		usd.Add(usd, big.NewRat(media.feeMicros, 1_000_000))
+	}
 	_, hold, err := charge(usd)
 	if hold == 0 && err == nil {
 		err = fmt.Errorf("paid listing has no positive hold")
@@ -129,13 +140,21 @@ func maxRate(values ...string) (*big.Rat, error) {
 	return result, nil
 }
 
-func imageCount(req *models.ChatCompletionRequest) (int64, error) {
-	var n int64
+type mediaSummary struct {
+	images      int64
+	files       int64
+	hasNonImage bool
+	feeMicros   int64
+}
+
+func inspectMediaParts(req *models.ChatCompletionRequest) (mediaSummary, error) {
+	var summary mediaSummary
+	var pdfBudget *mediabound.PDFBudget
 	size := 0
 	for _, msg := range req.Messages {
 		size += len(msg.Content)
 		if size > 32*1024*1024 || len(msg.ThinkingBlocks) != 0 || len(msg.Annotations) != 0 || len(msg.Images) != 0 {
-			return 0, fmt.Errorf("opaque or oversized content")
+			return mediaSummary{}, fmt.Errorf("opaque or oversized content")
 		}
 		if len(msg.Content) == 0 || string(msg.Content) == "null" {
 			continue
@@ -146,26 +165,93 @@ func imageCount(req *models.ChatCompletionRequest) (int64, error) {
 		}
 		var parts []map[string]json.RawMessage
 		if json.Unmarshal(msg.Content, &parts) != nil {
-			return 0, fmt.Errorf("unknown content shape")
+			return mediaSummary{}, fmt.Errorf("unknown content shape")
 		}
 		for _, part := range parts {
 			switch string(part["type"]) {
 			case `"text"`:
 				if len(part) != 2 || part["text"] == nil {
-					return 0, fmt.Errorf("opaque text part")
+					return mediaSummary{}, fmt.Errorf("opaque text part")
 				}
 			case `"image_url"`:
 				if len(part) != 2 || part["image_url"] == nil {
-					return 0, fmt.Errorf("opaque image part")
+					return mediaSummary{}, fmt.Errorf("opaque image part")
 				}
-				n++
-				if n > 64 {
-					return 0, fmt.Errorf("image count exceeds 64")
+				summary.images++
+				if summary.images > 64 {
+					return mediaSummary{}, fmt.Errorf("image count exceeds 64")
 				}
+			case `"input_audio"`:
+				if len(part) != 2 || part["input_audio"] == nil {
+					return mediaSummary{}, fmt.Errorf("opaque audio part")
+				}
+				summary.hasNonImage = true
+			case `"video_url"`:
+				if len(part) != 2 || part["video_url"] == nil {
+					return mediaSummary{}, fmt.Errorf("opaque video part")
+				}
+				summary.hasNonImage = true
+			case `"input_video"`:
+				if len(part) != 2 || part["input_video"] == nil {
+					return mediaSummary{}, fmt.Errorf("opaque video part")
+				}
+				summary.hasNonImage = true
+			case `"file"`, `"document"`:
+				payload := part["file"]
+				if payload == nil {
+					payload = part["source"]
+				}
+				if payload == nil {
+					payload = part["document"]
+				}
+				if payload == nil {
+					return mediaSummary{}, fmt.Errorf("opaque file part")
+				}
+				summary.files++
+				if summary.files > 64 {
+					return mediaSummary{}, fmt.Errorf("file count exceeds 64")
+				}
+				summary.hasNonImage = true
+				if pdfBudget == nil {
+					pdfBudget = mediabound.NewPDFBudget()
+				}
+				summary.feeMicros += fileReadingFeeMicros(payload, pdfBudget)
 			default:
-				return 0, fmt.Errorf("unsupported media input")
+				return mediaSummary{}, fmt.Errorf("unsupported media input")
 			}
 		}
 	}
-	return n, nil
+	return summary, nil
+}
+
+func fileReadingFeeMicros(raw json.RawMessage, budget *mediabound.PDFBudget) int64 {
+	var fields struct {
+		FileData  string `json:"file_data"`
+		Data      string `json:"data"`
+		MediaType string `json:"media_type"`
+	}
+	if json.Unmarshal(raw, &fields) == nil {
+		b64 := inlinePDFBase64(fields.FileData)
+		if b64 == "" && strings.EqualFold(fields.MediaType, "application/pdf") {
+			b64 = fields.Data
+		}
+		if b64 != "" {
+			if pages, known := mediabound.PDFPages([]byte(b64), budget); known && pages > 0 {
+				return mediabound.ReadingFeeMicros(pages, mediabound.ModelRow{NoFiles: true})
+			}
+		}
+	}
+	return mediabound.ReadingFeeMicros(mediabound.ReadingPages, mediabound.ModelRow{NoFiles: true})
+}
+
+func inlinePDFBase64(s string) string {
+	lower := strings.ToLower(s)
+	if !strings.HasPrefix(lower, "data:application/pdf;") {
+		return ""
+	}
+	idx := strings.Index(lower, ";base64,")
+	if idx < 0 {
+		return ""
+	}
+	return s[idx+len(";base64,"):]
 }

@@ -888,6 +888,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if rc.Metadata[models.MetadataVideoSettlement] == models.VideoSettlementDirect {
 		return pipeline.ResultContinue()
 	}
+	if rc.Billing.WaitsForCost {
+		return pipeline.ResultContinue() // Book counts it
+	}
 	cost, priced := p.calculateCost(rc)
 	if !priced {
 		cost = p.unpricedSpend(rc)
@@ -908,12 +911,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if nodeWide {
 		if cost > 0 {
 			id := extractIdentity(rc)
-
-			if rc.FallbackModel != "" {
-				p.tracker.RecordSpendUsers(id.team, id.users, id.keyName, rc.FallbackModel, id.tags, cost)
-			} else {
-				p.tracker.RecordSpendUsersRouted(id.team, id.users, id.keyName, rc.Model, rc.RoutedModel, id.tags, cost)
-			}
+			nodeSpendOf(rc, id).record(p.tracker, cost)
 			p.releaseTrackerHolds(rc)
 
 			result := p.tracker.CheckBudgetUsers(id.team, id.users, id.keyName, id.model, id.tags)
@@ -975,15 +973,12 @@ func orgBudgetPeriod(budgets *tenant.BudgetsConfig) string {
 // switching budgets on enforces the period's spend so far. Response
 // metadata is written only for an org whose budgets are on.
 func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext, cost float64) {
-	hc := p.getOrgHierarchy(orgID)
-	now := p.clock()
-
-	orgCounter := hc.getOrCreateCounter("org", "")
-	p.recordToCounterWithRedis(orgCounter, orgID, "org", "", rc.SpendModel(), cost, orgBudgetPeriod(budgets), now)
+	p.recordLevels(orgID, spendLevels(budgets, rc), cost)
 	if budgets == nil {
 		return
 	}
 	if budgets.Enabled && budgets.OrgLimit > 0 {
+		orgCounter := p.getOrgHierarchy(orgID).getOrCreateCounter("org", "")
 		orgCounter.mu.Lock()
 		remaining := budgets.OrgLimit - orgCounter.totalSpend
 		orgCounter.mu.Unlock()
@@ -992,7 +987,32 @@ func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID
 		}
 		rc.Metadata["org_budget_remaining"] = fmt.Sprintf("%.2f", remaining)
 	}
+}
 
+// spendLevel is a budget level that a call's cost is recorded against.
+type spendLevel struct {
+	Level  string `json:"level"`
+	Key    string `json:"key,omitempty"`
+	Period string `json:"period"`
+	Model  string `json:"model,omitempty"`
+}
+
+// recordLevels records cost against each of levels, in its current period.
+func (p *Plugin) recordLevels(orgID string, levels []spendLevel, cost float64) {
+	hc := p.getOrgHierarchy(orgID)
+	now := p.clock()
+	for _, l := range levels {
+		p.recordToCounterWithRedis(hc.getOrCreateCounter(l.Level, l.Key), orgID, l.Level, l.Key, l.Model, cost, l.Period, now)
+	}
+}
+
+// spendLevels are the levels that rc's cost is recorded against
+// (recordOrgHierarchicalSpend).
+func spendLevels(budgets *tenant.BudgetsConfig, rc *models.RequestContext) []spendLevel {
+	levels := []spendLevel{{Level: "org", Period: orgBudgetPeriod(budgets), Model: rc.SpendModel()}}
+	if budgets == nil {
+		return levels
+	}
 	id := extractIdentity(rc)
 	defaultPeriod := budgets.DefaultPeriod
 	if defaultPeriod == "" {
@@ -1007,8 +1027,7 @@ func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID
 		if period == "" {
 			period = defaultPeriod
 		}
-		model := bookedModel(rc, lc.PerModel)
-		p.recordToCounterWithRedis(hc.getOrCreateCounter(level, key), orgID, level, key, model, cost, period, now)
+		levels = append(levels, spendLevel{Level: level, Key: key, Period: period, Model: bookedModel(rc, lc.PerModel)})
 	}
 
 	if id.team != "" && budgets.Teams != nil {
@@ -1033,6 +1052,7 @@ func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID
 			record(LevelRequestTag, tagKey, budgets.Tags[tagKey])
 		}
 	}
+	return levels
 }
 
 // recordToCounter adds cost to a counter, resetting if period expired.

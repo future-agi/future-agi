@@ -39,7 +39,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, "", err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	model := resolveModelName(req.Model)
 

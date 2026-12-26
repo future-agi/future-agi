@@ -263,3 +263,39 @@ def test_slack_failure_logs_status_code_without_leaking_url_or_exception_text(
     rendered = str(logger.mock_calls)
     assert SLACK_PATH not in rendered
     assert "secret-payload" not in rendered
+
+
+@pytest.mark.unit
+def test_slack_notification_escapes_mrkdwn_in_message_and_notes(monkeypatch):
+    posted = []
+
+    def fake_post(url, **kwargs):
+        posted.append((url, kwargs))
+
+    monkeypatch.setattr("tracer.utils.monitor.post_webhook", fake_post)
+    monitor = Mock(
+        id="00000000-0000-0000-0000-000000000001",
+        name="Latency <!channel>",
+        slack_webhook_url=SLACK_URL,
+        slack_notes="See <https://example.invalid|details> & <!here>",
+    )
+    _send_slack_notification(
+        monitor,
+        "Project A & B triggered <!channel> <https://example.invalid|link>",
+        "warning",
+    )
+
+    assert len(posted) == 1
+    blocks = posted[0][1]["json"]["blocks"]
+    body_text = blocks[1]["text"]["text"]
+    assert "<!channel>" not in body_text
+    assert "<https://example.invalid|link>" not in body_text
+    assert "&lt;!channel&gt;" in body_text
+    assert "&lt;https://example.invalid|link&gt;" in body_text
+    assert "Project A &amp; B" in body_text
+
+    notes_text = blocks[3]["text"]["text"]
+    assert notes_text.startswith("*Notes:*\n")
+    assert "<!here>" not in notes_text
+    assert "&lt;!here&gt;" in notes_text
+    assert "&lt;https://example.invalid|details&gt; &amp;" in notes_text

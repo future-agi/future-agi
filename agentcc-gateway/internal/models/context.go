@@ -91,6 +91,30 @@ type RequestV2 struct {
 	LogEvidence map[string]json.RawMessage
 }
 
+// EndedModel is what the client is told when Provider answers that the model is
+// gone. It is of the attempt that comes next, or runs: a finished one has it on its
+// error (APIError.ModelEnded).
+type EndedModel struct {
+	Provider, Reason string
+	// At is the model at the address and for the organization of the attempt, for the
+	// memory of answers that it is gone; "" when no vendor has given a day for it.
+	At string
+}
+
+// AutoTries is what an auto request may do beyond its fallback plan.
+type AutoTries struct {
+	// More is tried after the plan.
+	More []string
+	// PassOver reports whether an attempt may leave out a model for its provider's recent
+	// answer that it is gone: the request has others to try, and comes back to it at the
+	// end. nil never allows it.
+	PassOver func(*APIError) bool `json:"-"`
+	// PassedOver is set by an attempt that did, and cleared by the walk of the plan.
+	PassedOver bool
+	// Passed is every EndedModel.At left out once; it is asked the next time.
+	Passed map[string]bool
+}
+
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
@@ -126,6 +150,13 @@ type RequestContext struct {
 	// keeps RoutedModel: the org's upstream id for a model, or a managed
 	// model's upstream name, is never a booking name.
 	RoutedSent string
+
+	// Ended is set while the attempt's model is past the day that its vendor gave
+	// for its end, when the call is sent all the same.
+	Ended EndedModel
+
+	// Auto is an auto request's own.
+	Auto AutoTries
 
 	// RequestedModel retains the original routing key across access-group alias resolution.
 	RequestedModel string `json:"-"`
@@ -452,6 +483,9 @@ type RequestFlags struct {
 	// usage of the request RequestID names, which became known only after that
 	// request was logged. The log entry says so, and the request count stays.
 	SettlesRequest bool
+	// SettlesPending is set with SettlesRequest when the entry of that request said
+	// that its cost was still to come (BillingState.WaitsForCost).
+	SettlesPending bool
 	// ClientIncludeUsage is whether the client itself set
 	// stream_options.include_usage on a streaming chat or completions
 	// request. The gateway asks the upstream for usage on every chat stream,
@@ -604,6 +638,8 @@ func (rc *RequestContext) Release() {
 	rc.ResolvedModel = ""
 	rc.RoutedModel = ""
 	rc.RoutedSent = ""
+	rc.Ended = EndedModel{}
+	rc.Auto = AutoTries{}
 	rc.RequestedModel = ""
 	rc.ChatRoute = ""
 	rc.ServedPriceTable = nil
@@ -825,6 +861,8 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	cp.RoutedModel = rc.RoutedModel
 	cp.RoutedSent = rc.RoutedSent
 	cp.Provider = rc.Provider
+	cp.Ended = rc.Ended
+	cp.Auto.More = rc.Auto.More
 	if rc.Request != nil {
 		req := *rc.Request
 		cp.Request = &req

@@ -4158,7 +4158,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org, gateway_mcp_admin.list_resources, "uri", uri
             )
             result = client.mcp_read_resource(org.id, uri, vs)
-            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+            return self._gm.success_response(mcp_admin.with_access_refusal(result, vs))
         except mcp_admin.ToolRunRefused as e:
             return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:
@@ -4194,7 +4194,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org, gateway_mcp_admin.list_prompts, "name", name
             )
             result = client.mcp_get_prompt(org.id, name, arguments, vs)
-            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+            return self._gm.success_response(mcp_admin.with_access_refusal(result, vs))
         except mcp_admin.ToolRunRefused as e:
             return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:

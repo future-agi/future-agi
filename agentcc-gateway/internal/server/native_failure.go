@@ -82,5 +82,6 @@ func nativeStatusFailure(rc *models.RequestContext, status int, body []byte, hea
 		// vendor-specific string. The original stays in provider_code.
 		out.Code = fmt.Sprintf("provider_%d", status)
 	}
+	sayModelEnded(rc, e, rc.Provider, out)
 	return out
 }

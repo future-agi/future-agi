@@ -11601,6 +11601,13 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 255
+                    },
+                    {
+                        "name": "cache_savings",
+                        "in": "query",
+                        "description": "Add what the answers served from the cache had cost.",
+                        "required": false,
+                        "type": "boolean"
                     }
                 ],
                 "responses": {
