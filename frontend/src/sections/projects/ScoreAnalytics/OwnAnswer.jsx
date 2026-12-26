@@ -58,10 +58,9 @@ function useChoiceKeys(choices, onAnswer) {
   }, [choices, onAnswer]);
 }
 
-function Choice({ name, digit, isOn, isPressed, icons, disabled, onClick }) {
+function Choice({ name, digit, isOn, isPressed, icons, onClick }) {
   return (
     <ButtonBase
-      disabled={disabled}
       aria-pressed={isPressed}
       aria-label={name}
       aria-keyshortcuts={digit ? String(digit) : undefined}
@@ -121,7 +120,6 @@ Choice.propTypes = {
   isOn: PropTypes.bool,
   isPressed: PropTypes.bool,
   icons: PropTypes.array,
-  disabled: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
 };
 
@@ -263,9 +261,17 @@ export default function OwnAnswer({
   }
   const choices = onePressChoices(label, form, scale);
   const takesComment = Boolean(form?.allow_notes) && label.type !== "text";
+  // One who goes fast presses before that is read: the press waits for it.
+  const [waiting, setWaiting] = useState(null);
   const answer = (choice) => {
-    if (!isBusy) onAnswer(choice, comment.trim());
+    if (isBusy) setWaiting(choice);
+    else onAnswer(choice, comment.trim());
   };
+  useEffect(() => {
+    if (!waiting || isBusy) return;
+    setWaiting(null);
+    onAnswer(waiting, comment.trim());
+  }, [waiting, isBusy, onAnswer, comment]);
   useChoiceKeys(choices, answer);
   const canSave = !choices && isFilled(label.type, draft, scale);
   const isNewComment =
@@ -316,7 +322,6 @@ export default function OwnAnswer({
               }
               isOn={isOn(choice)}
               isPressed={isSameAnswer(saved, choice)}
-              disabled={isBusy}
               onClick={() => answer(choice)}
             />
           );

@@ -10,6 +10,7 @@ import {
 import { renderWithRouter } from "src/utils/test-utils";
 import CompareScores from "../CompareScores";
 import OneScore from "../OneScore";
+import OwnAnswer from "../OwnAnswer";
 import ScoresOverview, { OverviewLead } from "../ScoresOverview";
 import {
   LABELS,
@@ -640,6 +641,35 @@ describe("one score", () => {
     // One that was held down on the thing before is no answer to this one.
     fireEvent.keyDown(document.body, { key: "1", repeat: true });
     expect(createScore).not.toHaveBeenCalled();
+  });
+
+  it("lets a press wait until it is known what was said before", () => {
+    const onAnswer = vi.fn();
+    const row = (props) => (
+      <OwnAnswer
+        label={label("t")}
+        form={{ choices: [], allow_notes: true }}
+        onAnswer={onAnswer}
+        isBusy
+        {...props}
+      />
+    );
+    const { rerender } = renderWithRouter(row());
+    fireEvent.keyDown(document.body, { key: "1" });
+    // The last press counts.
+    fireEvent.click(screen.getByRole("button", { name: "Thumbs down" }));
+    expect(onAnswer).not.toHaveBeenCalled();
+    rerender(
+      row({
+        isBusy: false,
+        own: { value: null, values: ["up"], text: "", comment: "Friendly." },
+      }),
+    );
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    const [choice, comment] = onAnswer.mock.lastCall;
+    expect(choice.values).toEqual(["down"]);
+    // And what was written before goes along.
+    expect(comment).toBe("Friendly.");
   });
 
   it("keeps the digits from the tabs of the project while one answers", async () => {
