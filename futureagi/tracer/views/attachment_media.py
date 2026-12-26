@@ -195,7 +195,10 @@ class RevocableBody:
                 raise StopIteration
             if recheck_due:
                 self.last_checked = after_read
-            elif after_read - self.last_checked >= MAX_RECHECK_SECONDS:
+            elif (
+                self.last_checked is not None
+                and after_read - self.last_checked >= MAX_RECHECK_SECONDS
+            ):
                 self.check()
                 self.last_checked = after_read
             self.remaining -= len(chunk)
