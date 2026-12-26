@@ -663,13 +663,13 @@ describe("Worth your attention", () => {
   });
 });
 
-describe("a row's Explain in Reports", () => {
+describe("a row's Explain in Insights", () => {
   const explain = async () => {
     await table();
     const [button] = screen.getAllByRole("button", { name: "Refunds actions" });
     fireEvent.click(button);
     fireEvent.click(
-      screen.getByRole("menuitem", { name: /^Explain in Reports/ }),
+      screen.getByRole("menuitem", { name: /^Explain in Insights/ }),
     );
   };
 

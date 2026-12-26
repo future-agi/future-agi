@@ -237,7 +237,8 @@ export default function InsightsHubPage() {
         kind={unavailable}
         resourceLabel="project"
         backTo={hubPath(null, shownTab)}
-        backLabel="Back to Insights"
+        // Not "Back to Insights", which would read as the tab of that name.
+        backLabel="Back to the Insights hub"
       />,
       false,
       true,

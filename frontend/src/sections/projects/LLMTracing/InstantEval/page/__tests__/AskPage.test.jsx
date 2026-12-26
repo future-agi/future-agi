@@ -4459,7 +4459,7 @@ describe("the run's menu in the Insights hub", () => {
       screen.queryByRole("menuitem", { name: "Edit as a new question" }),
     ).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: /in Reports/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /in Insights/ })).toBeNull();
   });
 });
 

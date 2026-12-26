@@ -1288,11 +1288,11 @@ describe("a group's panel and a selection", () => {
       "Split",
       "Merge into",
       "Ask about these",
-      "Explain in Reports",
+      "Explain in Insights",
       "Open in Sessions",
     ]);
     fireEvent.click(
-      within(menu).getByRole("menuitem", { name: "Explain in Reports" }),
+      within(menu).getByRole("menuitem", { name: "Explain in Insights" }),
     );
     expect(onNavigate).toHaveBeenCalledWith(
       expect.stringContaining("/insights/"),

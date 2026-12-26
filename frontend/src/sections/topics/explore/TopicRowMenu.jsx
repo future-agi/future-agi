@@ -159,7 +159,7 @@ export default function TopicRowMenu({
               <Iconify icon="solar:document-text-linear" width={14} />
             </ListItemIcon>
             <ListItemText>
-              {live ? "Explain change" : "Explain in Reports"}
+              {live ? "Explain change" : "Explain in Insights"}
             </ListItemText>
           </MenuItem>
         )}
@@ -171,7 +171,7 @@ export default function TopicRowMenu({
               <Iconify icon="solar:stars-minimalistic-linear" width={14} />
             </ListItemIcon>
             <ListItemText secondary={`New report on these ${unitsWord}`}>
-              Explain in Reports
+              Explain in Insights
             </ListItemText>
           </MenuItem>
         )}
@@ -246,7 +246,7 @@ TopicRowMenu.propTypes = {
   onOpen: PropTypes.func.isRequired,
   onExplain: PropTypes.func.isRequired,
   onCheck: PropTypes.func.isRequired,
-  // A live row's Explain in Reports: a new report on the topic's sessions.
+  // A live row's Explain in Insights: a new report on the topic's sessions.
   onReport: PropTypes.func,
   // What the project's units are called ("sessions", "calls").
   unitsWord: PropTypes.string,

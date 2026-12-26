@@ -229,7 +229,7 @@ describe("live topics table", () => {
     expect(within(added).getByTestId("sorting-bar")).toBeInTheDocument();
     // Its count stays empty until the sorting finishes.
     expect(within(added).getByTestId("sorting-count")).toBeEmptyDOMElement();
-    expect(within(added).getByText("From Reports")).toBeVisible();
+    expect(within(added).getByText("From a report")).toBeVisible();
     expect(within(added).getByText("Sorting")).toBeVisible();
     expect(within(added).queryByRole("img")).toBeNull();
     // The heading counts it apart, as the design does.
