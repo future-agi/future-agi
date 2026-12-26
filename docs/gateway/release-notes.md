@@ -319,10 +319,17 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 - 46 scripts have a Unicode name that the gateway's Go refuses: `\p{SignWriting}` and
   those with "\_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
   ([all 46](../../agentcc-gateway/internal/guardrails/expression/testdata/go_patterns.json),
-  under `refused_classes`). They are named, too. Write their characters as a range.
-- In a policy on a key one such pattern stops the whole check, and calls with the key are
-  refused while the policy is enforced and the check blocks, unless guardrails fail
-  open. The note says so, and a new pattern of this kind is refused there.
+  under `refused_classes`). They are named, too. Write their characters as a range,
+  for Old Persian `[\x{103A0}-\x{103D5}]`.
+- `patterns` of a keyword-blocklist and `custom_patterns` of an MCP security check are
+  read the same way. The gateway passes over a pattern that it cannot read, and the
+  answer names it now. MCP security has patterns and limits of its own, so it is always
+  saved. In a policy on a key inside the settings it runs only when its `config` names
+  the `provider`, as before. The note says so where it does not.
+- In a policy on a key one such pattern of input-validation or of a keyword-blocklist
+  stops the whole check, and calls with the key are refused while the policy is enforced
+  and the check blocks, unless guardrails fail open. The note says so, and a new pattern
+  of this kind is refused there.
 - A check with a mistake that a request can match is saved as before. The answer names
   the mistake in `guardrail_notes`. When only a part of a check is sent, the check
   is judged as it stands after the save.
@@ -331,6 +338,12 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   checked before. Nothing about it changes.
 - For a policy on a key only what stands in a policy on a key counts as stored. Elsewhere
   the rest of a check with such a pattern works, and there it would stop every call.
+- Saves that were accepted before and get status 400 now: a new organization-wide check
+  whose only pattern is one of the 46 names, and a policy on a key that a program deletes
+  and makes again with such a pattern, also one that only warns or monitors. A policy that
+  goes to a key takes its own patterns along, and one inside the settings is refused only
+  where the gateway gets it. A lookaround, an open group and a range in the wrong order
+  are refused there in any case, as before.
 - The Rules and Policies pages and the answers name every saved check with a mistake,
   and say what is known of it: that it never matches a request, that it acts on every
   call, that the rest works, or that it may let through or block other calls than you
@@ -553,13 +566,17 @@ server's details. **What to do:** nothing.
   another tool has its name. It is said for the tools of a connector as well, about the
   connector's own virtual server.
 - A tool that is held for review said "The gateway refused this call (tool_quarantined)".
-  The answer names Gateway > MCP > Tool revisions now, where it is accepted.
+  The answer names Connectors & MCP > Security & approvals > Tool trust now, where it is
+  accepted.
 - When the virtual server gave the name of the chosen tool to another tool, that one ran
-  in its place. Nothing runs then, and the answer says that the chosen tool has another
-  name.
+  in its place. Nothing runs then, and the answer says that another tool has the name.
+- Two tools of one server whose names are the same for the gateway were answered with
+  "Rename one of the MCP servers". The answer says now that the server has to give one of
+  them another name.
 - What is set through the API alone, and what the pages can change, is told apart.
-- Such a tool does not run, as before. What agents and other MCP clients are answered
-  has not changed.
+- Such a tool does not run, as before. Agents and other MCP clients get the same answers,
+  but for a tool that no admin ever accepted: it no longer says that the server added it
+  after the others were accepted.
 
 Proof: `TestAdminTryToolNamesTheSettingThatKeepsAToolOut`,
 `TestAdminTryToolRunsNoOtherTool`,
@@ -687,6 +704,21 @@ the API reads `scopes_left`, and stops the run again when it is not empty.
 Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx`.
 
 **Who notices:** Owners and Admins on the pages of tool servers. **What to do:** nothing.
+
+### A stored MCP credential shows its last use
+
+- "Last used" under Connectors & MCP > Security & approvals > Credentials stayed empty for
+  a token or key that an Owner or Admin stored. It is now the time of the newest tool call
+  that was sent with it, exact to a minute. Calls from before this version do not count.
+- When a server refused such a token, agents were told to connect their account, which
+  nobody has there. They are told now that the server refused its stored credential, that
+  it has expired, or that the gateway could not connect with it, and who can replace it.
+  The code is `auth_required`, as before.
+
+Proof: `TestStoredCredentialIsNamedAsThat`, `TestLastUseOfAStoredCredential`.
+
+**Who notices:** Owners and Admins, and people whose agents use such a server. **What to
+do:** before you revoke a credential with no last use, wait until its agents have run.
 
 ### The Webhooks page says when nothing is sent
 
@@ -1502,6 +1534,26 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 **Who notices:** callers that send many large requests at the same time: some
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
+
+### Large answers take turns
+
+- The gateway decodes large answers one after another, as many at once as it has
+  CPUs. They share the turns with the large request bodies, and organizations take
+  turns. The gateway refuses no answer because others wait. The wait counts toward the
+  time limit of the call, as the work on the answer does.
+- Within one organization, a small body or answer no longer waits for all the larger
+  ones that came before it.
+- Streamed answers do not wait. `server.max_waiting_bodies` does not change this.
+
+Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,
+`TestNoPlaceIsHeldWhileTheGatewayWaits`,
+`TestAnAnswerIsCountedWhenItsCallerLeavesTheLine`,
+`TestTenantsTakeTurnsWithTheirAnswers`,
+`TestAnswersWaitWithoutALimit`,
+`TestASmallOneGoesBeforeOlderLargeOnes`.
+
+**Who notices:** nobody has to change anything.
+**What to do:** nothing.
 
 ### Long lists count for the memory they use
 
@@ -4739,6 +4791,17 @@ Redis loses its data while the gateway runs, calls on prepaid keys are still
 refused until Redis is restored or a gateway is restarted. A gateway that started
 without Redis now sets the start balances itself: see "A prepaid key keeps a
 right balance when Redis loses its data".
+
+### The log names a Redis address that is a read-only replica
+
+When the address of Redis leads to a read-only replica, writes fail and calls with an API key
+are refused. The gateway's log says so now and names the address, when it stops calling Redis
+and then at most once a minute.
+
+Proof: `TestTheLogNamesTheReplica`.
+
+**Who notices:** operators whose Redis address still leads to the old primary after a
+handover. **What to do:** let the address lead to the primary.
 
 ### A caller's own time limit no longer counts as a Redis failure
 

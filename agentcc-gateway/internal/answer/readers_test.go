@@ -66,10 +66,17 @@ func TestEveryReaderOfAnAnswerCountsIt(t *testing.T) {
 				if calls(fn.Body, "answer.Read") || calls(fn.Body, "answer.Decode") || calls(fn.Body, "answer.Check") {
 					read++
 				}
+				text := "" // the variable that has the answer
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if set, ok := n.(*ast.AssignStmt); ok && calls(set.Rhs[0], "answer.Read") {
+						text = source(set.Lhs[0])
+					}
 					call, ok := n.(*ast.CallExpr)
 					if !ok || len(call.Args) == 0 {
 						return true
+					}
+					if text != "" && source(call.Fun) == "json.Unmarshal" && source(call.Args[0]) == text {
+						t.Errorf("%s %s decodes an answer without answer.Unmarshal, which waits for its turn", path, fn.Name.Name)
 					}
 					from, reader := source(call.Args[0]), source(call.Fun)
 					if reader == "io.Copy" && len(call.Args) == 2 && source(call.Args[0]) != "io.Discard" {

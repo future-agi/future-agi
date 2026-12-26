@@ -187,7 +187,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock: reading response")
 	}
@@ -197,7 +197,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var br2 bedrockResponse
-	if err := json.Unmarshal(respBody, &br2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &br2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock: parsing response: %v", err))
 	}
 
