@@ -138,7 +138,11 @@ function InlineLink({ onClick, children }) {
       color="text.primary"
       underline="always"
       onClick={onClick}
-      sx={{ textAlign: "left", verticalAlign: "baseline" }}
+      sx={{
+        fontFamily: "inherit",
+        textAlign: "left",
+        verticalAlign: "baseline",
+      }}
     >
       {children}
     </Link>
