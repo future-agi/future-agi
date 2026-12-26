@@ -12,6 +12,7 @@ import { IMPORT_PARAM } from "src/sections/simulate/environments/evidence/eviden
 import { handoffTarget } from "src/sections/simulate/environments/evidence/sourcePanel";
 import { saveReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
 import { metric } from "../../exploreModel";
+import { withoutCohort } from "../../live/liveCohort";
 import {
   SHORT,
   caseCounts,
@@ -133,12 +134,13 @@ export function useEnvironmentChoice({
 
   const ids = testIds(cases.data?.wrong);
   const kind = unit === "sessions" ? "session" : "trace";
+  // The way back opens the whole topic: a filter that is on lives in this
+  // page alone and is gone once it is left (liveCohort.js).
   const here = () => {
     const params = new URLSearchParams(location.search);
     params.delete("action");
     params.delete("passes");
-    const query = params.toString();
-    return `${location.pathname}${query ? `?${query}` : ""}`;
+    return `${location.pathname}${withoutCohort(params)}`;
   };
   const leadBack = (environmentId, waits) =>
     saveReturnToTopic({
@@ -146,6 +148,8 @@ export function useEnvironmentChoice({
       name: topic.name,
       environmentId,
       waits,
+      filtered: Boolean(filterText),
+      units: units.many,
     });
   const openIn = (path, environmentId, waits = false) => {
     leadBack(environmentId, waits);

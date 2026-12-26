@@ -68,7 +68,7 @@ import {
   reportWindow,
   settledDays,
 } from "../live/liveModel";
-import { useLiveCohort } from "../live/liveCohort";
+import { useLiveCohort, withoutCohort } from "../live/liveCohort";
 import {
   deltaText,
   greyTip,
@@ -625,7 +625,12 @@ export default function LiveTopicDetail() {
   if (missing)
     return (
       <Alert severity="warning" sx={{ m: 3 }}>
-        This selection is unavailable.{" "}
+        This selection is unavailable. Filters are not kept once you leave
+        Insights.{" "}
+        <Link component={RouterLink} to={{ search: withoutCohort(params) }}>
+          Open the whole topic
+        </Link>
+        {" · "}
         <Link
           component={RouterLink}
           to={

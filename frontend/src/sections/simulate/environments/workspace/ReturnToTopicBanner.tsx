@@ -4,16 +4,52 @@ import { Button, IconButton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 
+import { BUILD_STATUS, ENV_STATUS } from "../myEnvironments.constants";
 import {
+  CONNECTING_AGENT,
   clearReturnToTopic,
   readReturnToTopic,
   topicStepHref,
+  type ReturnToTopicContext,
 } from "./returnToTopic";
 
 export interface ReturnToTopicBannerProps {
+  // The environment shown, or `CONNECTING_AGENT` on a page that connects one.
   environmentId?: string | null;
-  // The environment is built and takes sessions.
-  ready: boolean;
+  // How the environment's build stands (`BUILD_STATUS`), and its status.
+  buildStatus?: string | null;
+  status?: string | null;
+}
+
+const STOPPED_STATUSES: ReadonlySet<string> = new Set([
+  ENV_STATUS.CANCELLING,
+  ENV_STATUS.CANCELLED,
+  ENV_STATUS.EXPIRED,
+]);
+
+function buildState({ buildStatus, status }: ReturnToTopicBannerProps) {
+  if (buildStatus === BUILD_STATUS.READY) return "ready";
+  if (buildStatus === BUILD_STATUS.FAILED || STOPPED_STATUSES.has(status ?? ""))
+    return "stopped";
+  return buildStatus === BUILD_STATUS.NEEDS_INPUT ? "asks" : "building";
+}
+
+function wordsOf(
+  { name, units, waits, filtered, environmentId }: ReturnToTopicContext,
+  state: string,
+) {
+  if (environmentId === CONNECTING_AGENT)
+    return `Once your agent is connected, go back to “${name}” to build its environment.`;
+  if (!waits)
+    return filtered
+      ? `Opened from “${name}” in Insights. Its filter is not kept: you go back to the whole topic.`
+      : `Opened from “${name}” in Insights`;
+  if (state === "ready") return `Ready for the ${units} of “${name}”`;
+  if (state === "asks")
+    return `Waits for your answer. Then it is built for “${name}”.`;
+  if (state === "stopped")
+    return `The build for “${name}” stopped, so it takes no ${units}.`;
+  return `Being built for “${name}”. Add its ${units} when it is ready.`;
 }
 
 // The way back from an environment to the Insights topic it was opened from:
@@ -21,7 +57,8 @@ export interface ReturnToTopicBannerProps {
 // ready; when it is, the step that adds them.
 export default function ReturnToTopicBanner({
   environmentId,
-  ready,
+  buildStatus,
+  status,
 }: ReturnToTopicBannerProps) {
   const navigate = useNavigate();
   const [context, setContext] = useState(() => readReturnToTopic());
@@ -33,12 +70,10 @@ export default function ReturnToTopicBanner({
     setContext(null);
     if (href) navigate(href);
   };
-  const adds = context.waits && ready;
-  const text = !context.waits
-    ? `Opened from “${context.name}” in Insights`
-    : ready
-      ? `Ready for the sessions of “${context.name}”`
-      : `Being built for “${context.name}”. Add its sessions when it is ready.`;
+  const state = buildState({ buildStatus, status });
+  const adds = context.waits && state === "ready";
+  // Where the step goes on, not only the page.
+  const goesOn = adds || environmentId === CONNECTING_AGENT;
 
   return (
     <Stack
@@ -65,13 +100,15 @@ export default function ReturnToTopicBanner({
           minWidth: 0,
         }}
       >
-        {text}
+        {wordsOf(context, state)}
       </Typography>
       <Button
         size="small"
         variant={adds ? "contained" : "outlined"}
         color={adds ? "primary" : "inherit"}
-        onClick={() => leave(adds ? topicStepHref(context.href) : context.href)}
+        onClick={() =>
+          leave(goesOn ? topicStepHref(context.href) : context.href)
+        }
         sx={{ flexShrink: 0 }}
       >
         {adds ? "Add them" : "Back to topic"}

@@ -64,6 +64,18 @@ export function createLiveCohorts(
   };
 }
 
+/**
+ * An address's query without its selection: "?period=7", or "". For a way
+ * back that is followed after Insights was left, when the selection is gone:
+ * it opens everything, which the page that leads there has to say.
+ */
+export function withoutCohort(search) {
+  const params = new URLSearchParams(search);
+  params.delete("cohort");
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
 export function useLiveCohort(projectId, cohort) {
   const outlet = useOutletContext();
   const store = outlet?.liveCohorts;

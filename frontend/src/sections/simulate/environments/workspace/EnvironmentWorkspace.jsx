@@ -2070,7 +2070,11 @@ export default function EnvironmentWorkspace() {
             }
           />
           <ContinueFixingBanner ready={envLive} />
-          <ReturnToTopicBanner environmentId={env.id} ready={envLive} />
+          <ReturnToTopicBanner
+            environmentId={env.id}
+            buildStatus={env.buildStatus}
+            status={env.status}
+          />
         </>
       )}
 

@@ -3,13 +3,22 @@
 // topic's page finds the environment again by itself, on any computer.
 export const RETURN_TO_TOPIC_KEY = "fagi:insights:returnToTopic";
 
+// In place of an environment's id, while the topic waits for its project's
+// agent to be connected: the pages that connect one lead back.
+export const CONNECTING_AGENT = "connecting-agent";
+
 export interface ReturnToTopicContext {
-  // The topic page's address.
+  // The topic page's address, of the whole topic: a filter that was on lives
+  // in the open Insights page alone and is gone once that is left.
   href: string;
   name: string;
   environmentId: string;
   // Being built for the topic's sessions, or already taking them.
   waits: boolean;
+  // The page was narrowed by a filter, which the way back does not bring.
+  filtered: boolean;
+  // What the project counts: "sessions", "runs" or "calls".
+  units: string;
 }
 
 export function saveReturnToTopic(context: ReturnToTopicContext): void {
@@ -38,6 +47,9 @@ export function readReturnToTopic(): ReturnToTopicContext | null {
       name: typeof kept.name === "string" ? kept.name : "",
       environmentId: kept.environmentId,
       waits: Boolean(kept.waits),
+      filtered: Boolean(kept.filtered),
+      units:
+        typeof kept.units === "string" && kept.units ? kept.units : "sessions",
     };
   } catch {
     return null;

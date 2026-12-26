@@ -891,6 +891,22 @@ describe("Build tests", () => {
         name: "Refund status",
         environmentId: "env-1",
         waits: false,
+        filtered: false,
+        units: "sessions",
+      });
+    });
+
+    it("leads back to the whole topic after a filtered hand-over", async () => {
+      const panel = await openTests(
+        { window: { ...range, cohort: "c1", filters: [FILTER] } },
+        "/topic?period=7&cohort=c1&action=simulate",
+      );
+      click(panel, "Add to environment");
+      expect(routerState().topic.filters).toMatch(/^Status .*ERROR/);
+      // The filter lives in the open page alone: its address opens nothing.
+      expect(readReturnToTopic()).toMatchObject({
+        href: "/topic?period=7",
+        filtered: true,
       });
     });
 

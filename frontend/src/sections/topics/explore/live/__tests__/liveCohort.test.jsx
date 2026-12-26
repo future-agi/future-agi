@@ -202,5 +202,10 @@ describe("live topic cohort handoff", () => {
     expect(h.detail).not.toHaveBeenCalled();
     expect(h.sessions).not.toHaveBeenCalled();
     expect(h.why).not.toHaveBeenCalled();
+    // The person asks for all sessions; the topic is a click away.
+    const whole = screen.getByRole("link", { name: "Open the whole topic" });
+    expect(whole.getAttribute("href")).toBe(
+      url(id).replace(/&?cohort=[a-f0-9]+/, ""),
+    );
   });
 });

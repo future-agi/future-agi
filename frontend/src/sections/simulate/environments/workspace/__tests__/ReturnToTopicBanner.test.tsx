@@ -21,22 +21,29 @@ function LocationEcho() {
   return <div data-testid="loc">{`${pathname}${search}`}</div>;
 }
 
-const show = (ready: boolean, environmentId = "env-1") =>
+const show = (buildStatus: string, environmentId = "env-1", status?: string) =>
   render(
     <ThemeProvider theme={appTheme}>
       <MemoryRouter initialEntries={["/dashboard/simulate/environments/env-1"]}>
-        <ReturnToTopicBanner environmentId={environmentId} ready={ready} />
+        <ReturnToTopicBanner
+          environmentId={environmentId}
+          buildStatus={buildStatus}
+          status={status}
+        />
         <LocationEcho />
       </MemoryRouter>
     </ThemeProvider>,
   );
 const banner = () => screen.queryByTestId("return-to-topic-banner");
-const save = (waits: boolean) =>
+const save = (waits: boolean, more = {}) =>
   saveReturnToTopic({
     href: TOPIC,
     name: "Refund status",
     environmentId: "env-1",
     waits,
+    filtered: false,
+    units: "sessions",
+    ...more,
   });
 
 beforeEach(() => {
@@ -45,16 +52,16 @@ beforeEach(() => {
 
 describe("ReturnToTopicBanner", () => {
   it("shows only in the environment a topic led to", () => {
-    show(true);
+    show("ready");
     expect(banner()).toBeNull();
     save(true);
-    show(true, "env-2");
+    show("ready", "env-2");
     expect(banner()).toBeNull();
   });
 
   it("says the topic's sessions can be added once it is built", () => {
     save(true);
-    show(false);
+    show("building");
     expect(banner()).toHaveTextContent(
       "Being built for “Refund status”. Add its sessions when it is ready.",
     );
@@ -62,9 +69,28 @@ describe("ReturnToTopicBanner", () => {
     expect(screen.getByTestId("loc")).toHaveTextContent(TOPIC);
   });
 
+  it.each([
+    ["needs_input", undefined, "Waits for your answer. Then it is built for"],
+    ["failed", undefined, "The build for “Refund status” stopped"],
+    ["building", "cancelling", "The build for “Refund status” stopped"],
+  ])(
+    "says how the build stands as the page does (%s, %s)",
+    (buildStatus, status, words) => {
+      save(true);
+      show(buildStatus, "env-1", status);
+      expect(banner()).toHaveTextContent(words);
+      expect(banner()).not.toHaveTextContent("Being built");
+      expect(
+        screen.getByRole("button", { name: "Back to topic" }),
+      ).toBeVisible();
+    },
+  );
+
   it("leads to the step that adds them when it is ready, once", () => {
-    save(true);
-    show(true);
+    save(true, { units: "runs" });
+    show("ready");
+    // In the project's own word.
+    expect(banner()).toHaveTextContent("Ready for the runs of “Refund status”");
     fireEvent.click(screen.getByRole("button", { name: "Add them" }));
     expect(screen.getByTestId("loc")).toHaveTextContent(
       `${TOPIC}&action=simulate`,
@@ -74,11 +100,32 @@ describe("ReturnToTopicBanner", () => {
 
   it("only leads back where the sessions are in already, and can be dismissed", () => {
     save(false);
-    show(true);
+    show("ready");
     expect(banner()).toHaveTextContent("Opened from “Refund status”");
+    expect(banner()).not.toHaveTextContent("filter");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(banner()).toBeNull();
     expect(readReturnToTopic()).toBeNull();
+  });
+
+  it("says that a filter that was on does not come back", () => {
+    save(false, { filtered: true });
+    show("ready");
+    expect(banner()).toHaveTextContent(
+      "Its filter is not kept: you go back to the whole topic.",
+    );
+  });
+
+  it("reads a way back kept by an earlier version", () => {
+    window.sessionStorage.setItem(
+      RETURN_TO_TOPIC_KEY,
+      JSON.stringify({ href: TOPIC, name: "x", environmentId: "env-1" }),
+    );
+    expect(readReturnToTopic()).toMatchObject({
+      filtered: false,
+      units: "sessions",
+      waits: false,
+    });
   });
 
   it.each(["https://elsewhere.example", "//elsewhere.example", "", null])(
@@ -88,7 +135,7 @@ describe("ReturnToTopicBanner", () => {
         RETURN_TO_TOPIC_KEY,
         JSON.stringify({ href, name: "x", environmentId: "env-1" }),
       );
-      show(true);
+      show("ready");
       expect(banner()).toBeNull();
     },
   );
