@@ -71,6 +71,7 @@ import {
 } from "./lib/links";
 import {
   capReason,
+  createRefusalText,
   isSandboxesOff,
   SANDBOXES_UNAVAILABLE,
 } from "./lib/offerCopy";
@@ -215,7 +216,7 @@ const LIMIT_WHO = {
   server: "",
 };
 
-function AtCapNotice({ limit, reason, canEdit, onSettings }) {
+function AtCapNotice({ limit, reason, canEdit, mayOnlyLook, onSettings }) {
   const planPath = usePlanPath();
   const canChange = {
     workspace: canEdit,
@@ -252,7 +253,7 @@ function AtCapNotice({ limit, reason, canEdit, onSettings }) {
       }
     >
       {reason}
-      {canChange ? "" : LIMIT_WHO[limit.by]}
+      {canChange || canEdit || mayOnlyLook ? "" : LIMIT_WHO[limit.by]}
     </Alert>
   );
 }
@@ -264,6 +265,7 @@ AtCapNotice.propTypes = {
   }).isRequired,
   reason: PropTypes.string.isRequired,
   canEdit: PropTypes.bool,
+  mayOnlyLook: PropTypes.bool,
   onSettings: PropTypes.func.isRequired,
 };
 
@@ -657,10 +659,13 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     ? Math.max(caps.activeSandboxes, visibleActiveCount ?? 0)
     : visibleActiveCount;
   const atCap = listKnown && limit !== null && running >= limit.max;
+  const mayOnlyLook = refusal?.field === "role";
   const atCapReason = atCap
     ? capReason(limit, {
         own: visibleActiveCount,
         others: running - visibleActiveCount,
+        isAdmin: Boolean(caps?.settings?.canEdit),
+        roleText: mayOnlyLook ? createRefusalText(refusal) : "",
       })
     : "";
   const explicitCanCreate =
@@ -926,6 +931,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
           limit={limit}
           reason={atCapReason}
           canEdit={Boolean(caps.settings?.canEdit)}
+          mayOnlyLook={mayOnlyLook}
           onSettings={() => navigate(SETTINGS_PATH)}
         />
       )}

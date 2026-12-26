@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Checkbox from "@mui/material/Checkbox";
@@ -11,9 +11,17 @@ import { TRACES_NOT_SENT } from "../lib/observeState";
 
 /**
  * Whether the calls of this version are traced, and with what in them. Where the
- * server sends no traces (`sent` false) it cannot be turned on, only off.
+ * server sends no traces (`sent` false) it cannot be turned on, only off; and on
+ * again where the deployment has it on (`savedOn`), so that a slip can be undone.
  */
-export default function TracingField({ value, projectName, sent, onChange }) {
+export default function TracingField({
+  value,
+  projectName,
+  sent,
+  savedOn = false,
+  onChange,
+}) {
+  const reasonId = useId();
   const { enabled, captureContent } = observeSettingOf(value);
   const notSent = sent === false;
   return (
@@ -25,10 +33,11 @@ export default function TracingField({ value, projectName, sent, onChange }) {
         control={
           <Switch
             checked={enabled}
-            disabled={notSent && !enabled}
+            disabled={notSent && !enabled && !savedOn}
             onChange={(e) => onChange({ ...value, enabled: e.target.checked })}
             inputProps={{
               "aria-label": "Trace calls in Observe",
+              "aria-describedby": notSent ? reasonId : undefined,
               "data-testid": "tracing-enable-switch",
             }}
           />
@@ -40,6 +49,7 @@ export default function TracingField({ value, projectName, sent, onChange }) {
             </Typography>
             {notSent ? (
               <Typography
+                id={reasonId}
                 typography="s2"
                 color="text.secondary"
                 data-testid="tracing-not-sent"
@@ -94,5 +104,7 @@ TracingField.propTypes = {
   projectName: PropTypes.string.isRequired,
   /** False: the server sends no traces. Undefined: it does not say. */
   sent: PropTypes.bool,
+  /** The deployment this is a new version of has tracing on. */
+  savedOn: PropTypes.bool,
   onChange: PropTypes.func.isRequired,
 };

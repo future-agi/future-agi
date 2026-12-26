@@ -39,6 +39,7 @@ type Provider struct {
 	headers    common.HeaderDefaults
 	httpClient *http.Client
 	slots      *admission.Limiter
+	tools      learnedRoutes
 }
 
 // New creates a new Azure OpenAI provider.
@@ -172,18 +173,17 @@ func supportsMaxCompletionTokens(apiVersion string) bool {
 	return apiVersion >= minAPIVersionMaxCompletionTokens
 }
 
-// ChatCompletion sends a non-streaming chat completion request.
-func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+// chatOnChat sends a non-streaming request to chat completions.
+func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "azure", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
 	if policyErr != nil {
 		return nil, policyErr
 	}
 	req = prepared
 
-	if err := p.acquireSemaphore(ctx); err != nil {
+	if err := place.take(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
 
 	deployment := resolveDeployment(req.Model)
 
@@ -221,7 +221,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var result models.ChatCompletionResponse
@@ -232,141 +232,125 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	return &result, nil
 }
 
-// StreamChatCompletion sends a streaming chat completion request.
-func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
-	// Capture routing fields before returning, not after the goroutine waits
-	// for admission. Nested payloads remain read-only for the call's lifetime.
-	snapshot := *req
-	req = &snapshot
-	chunks := make(chan models.StreamChunk, 64)
-	errs := make(chan error, 1)
+// streamOnChat streams a request on chat completions to chunks. An error before the
+// first chunk is Azure's answer to the request itself.
+func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.ChatCompletionRequest, chunks chan<- models.StreamChunk) error {
+	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "azure", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
+	if policyErr != nil {
+		return policyErr
+	}
+	req = prepared
 
-	go func() {
-		defer close(chunks)
-		defer close(errs)
+	if err := place.take(ctx); err != nil {
+		return err
+	}
 
-		prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "azure", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
-		if policyErr != nil {
-			errs <- policyErr
-			return
+	deployment := resolveDeployment(req.Model)
+	reqCopy := common.ChatRequestForUpstream(req, false)
+	reqCopy.Stream = true
+	// Azure tells the usage of a stream only when asked, and not every API of the
+	// gateway asks. An api-version before the one that brought stream_options, with
+	// max_completion_tokens, refuses the request for it.
+	if supportsMaxCompletionTokens(p.apiVersion) {
+		reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
+	}
+	p.normalizeMaxTokens(&reqCopy)
+
+	body, err := json.Marshal(&reqCopy)
+	if err != nil {
+		return models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
+	}
+
+	url := p.deploymentURL(deployment, "chat/completions")
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	if err != nil {
+		return models.ErrInternal(fmt.Sprintf("creating request: %v", err))
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	p.setAuth(httpReq)
+
+	resp, err := common.DoStream(p.httpClient, httpReq)
+	if err != nil {
+		if common.TimedOut(ctx, err) {
+			return models.ErrGatewayTimeout("provider request timed out")
 		}
-		req = prepared
+		return models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+	}
+	defer resp.Body.Close()
 
-		if err := p.acquireSemaphore(ctx); err != nil {
-			errs <- err
-			return
+	if resp.StatusCode != http.StatusOK {
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		if readErr != nil {
+			return models.ErrUpstreamProvider(resp.StatusCode,
+				fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		defer p.releaseSemaphore()
+		return p.refusal(resp, respBody)
+	}
 
-		deployment := resolveDeployment(req.Model)
-		reqCopy := common.ChatRequestForUpstream(req, false)
-		reqCopy.Stream = true
-		p.normalizeMaxTokens(&reqCopy)
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var sawFinishReason, sawOutput bool
 
-		body, err := json.Marshal(&reqCopy)
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
-			return
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			continue
 		}
-
-		url := p.deploymentURL(deployment, "chat/completions")
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("creating request: %v", err))
-			return
+		if !strings.HasPrefix(line, "data: ") {
+			continue
 		}
-
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Accept", "text/event-stream")
-		p.setAuth(httpReq)
-
-		resp, err := common.DoStream(p.httpClient, httpReq)
-		if err != nil {
-			if common.TimedOut(ctx, err) {
-				errs <- models.ErrGatewayTimeout("provider request timed out")
-				return
-			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
-			return
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-			if readErr != nil {
-				errs <- models.ErrUpstreamProvider(resp.StatusCode,
-					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
-				return
-			}
-			errs <- parseProviderError(resp.StatusCode, respBody, p.apiKey)
-			return
+		data := strings.TrimPrefix(line, "data: ")
+		if data == "[DONE]" {
+			return nil
 		}
 
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		var sawFinishReason, sawOutput bool
-
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line == "" {
-				continue
-			}
-			if !strings.HasPrefix(line, "data: ") {
-				continue
-			}
-			data := strings.TrimPrefix(line, "data: ")
-			if data == "[DONE]" {
-				return
-			}
-
-			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey); failure != nil {
-				if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
-					select {
-					case chunks <- evidence:
-					case <-ctx.Done():
-						return
-					}
-				}
-				errs <- failure
-				return
-			}
-			var chunk models.StreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-				slog.Warn("failed to parse stream chunk",
-					models.ErrorTypeAttr(err), "provider", p.id)
-				continue
-			}
-			for _, c := range chunk.Choices {
-				if c.FinishReason != nil && *c.FinishReason != "" {
-					sawFinishReason = true
-				}
-				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
-					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
-					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
-					len(c.Delta.Images) > 0 || c.Delta.CallBytes() > 0 {
-					sawOutput = true
+		if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey); failure != nil {
+			if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
+				select {
+				case chunks <- evidence:
+				case <-ctx.Done():
+					return nil
 				}
 			}
-
-			select {
-			case chunks <- chunk:
-			case <-ctx.Done():
-				return
+			return failure
+		}
+		var chunk models.StreamChunk
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			slog.Warn("failed to parse stream chunk",
+				models.ErrorTypeAttr(err), "provider", p.id)
+			continue
+		}
+		for _, c := range chunk.Choices {
+			if c.FinishReason != nil && *c.FinishReason != "" {
+				sawFinishReason = true
+			}
+			if (c.Delta.Content != nil && *c.Delta.Content != "") ||
+				(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
+				(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
+				len(c.Delta.Images) > 0 || c.Delta.CallBytes() > 0 {
+				sawOutput = true
 			}
 		}
 
-		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
-				errs <- common.ReadError(err, 0, "stream read")
-			}
-			return
+		select {
+		case chunks <- chunk:
+		case <-ctx.Done():
+			return nil
 		}
-		if ctx.Err() == nil && sawOutput && !sawFinishReason {
-			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
-		}
-	}()
+	}
 
-	return chunks, errs
+	if err := scanner.Err(); err != nil {
+		if ctx.Err() == nil {
+			return common.ReadError(err, 0, "stream read")
+		}
+		return nil
+	}
+	if ctx.Err() == nil && sawOutput && !sawFinishReason {
+		return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
+	}
+	return nil
 }
 
 // ListModels returns available models from Azure OpenAI.
@@ -441,7 +425,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var result models.EmbeddingResponse
@@ -490,7 +474,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var result models.ImageResponse
@@ -543,7 +527,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 			return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("speech error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, "", parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, "", p.refusal(resp, respBody)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -641,7 +625,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -656,6 +640,14 @@ func (p *Provider) Close() error {
 	p.slots.Close()
 	p.httpClient.CloseIdleConnections()
 	return nil
+}
+
+// refusal is resp, an answer of Azure's with an error status, and its body as an error,
+// with the time to wait that Azure names.
+func (p *Provider) refusal(resp *http.Response, body []byte) *models.APIError {
+	e := parseProviderError(resp.StatusCode, body, p.apiKey)
+	e.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
+	return e
 }
 
 func parseProviderError(status int, body []byte, secrets ...string) *models.APIError {

@@ -8,6 +8,7 @@ import { useNavigate } from "react-router-dom";
 import { useActivity } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
 import Section, { Facts } from "../components/Section";
+import { isAgentComputer } from "../lib/agentComputer";
 import {
   EMPTY,
   formatCpus,
@@ -132,10 +133,14 @@ export default function DeletedOverview({ sandbox, templateName, sizeLabel }) {
               value: formatDateTime(when),
               testId: "overview-deleted-at",
             },
-            {
-              label: "Commands run",
-              value: String(sandbox.meter?.execCount ?? 0),
-            },
+            ...(isAgentComputer(sandbox)
+              ? []
+              : [
+                  {
+                    label: "Commands run",
+                    value: String(sandbox.meter?.execCount ?? 0),
+                  },
+                ]),
           ]}
         />
       </Section>

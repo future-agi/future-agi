@@ -5,14 +5,15 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
-import { nativeReply, usageFields, PNG, WAV } from "./wire.mjs";
+import { nativeReply, usageFields, withoutClock, PNG, WAV } from "./wire.mjs";
 
 const PORT = process.env.PORT || 8080;
 const MODELS = ["gpt-4o-mini", "gpt-4o", "text-embedding-3-small"];
 
 const reply = (messages) => {
   const last = [...(messages ?? [])].reverse().find((m) => m.role === "user");
-  return `echo: ${typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "")}`;
+  const content = withoutClock(last?.content);
+  return `echo: ${typeof content === "string" ? content : JSON.stringify(content ?? "")}`;
 };
 
 const json = (res, code, body) => {
@@ -451,13 +452,9 @@ export function handleRequest(req, res) {
       if (Array.isArray(messages)) {
         const markers = new Set(
           messages
-            .filter(
-              (m) =>
-                m?.role === "user" &&
-                typeof m.content === "string" &&
-                CENSUS_PROBE.test(m.content),
-            )
-            .map((m) => m.content),
+            .filter((m) => m?.role === "user" && typeof m.content === "string")
+            .map((m) => withoutClock(m.content))
+            .filter((text) => CENSUS_PROBE.test(text)),
         );
         for (const marker of markers)
           censusCounts.set(marker, (censusCounts.get(marker) ?? 0) + 1);

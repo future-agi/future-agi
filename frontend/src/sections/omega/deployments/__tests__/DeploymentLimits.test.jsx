@@ -11,6 +11,7 @@ import { referenceableSecrets, secretRefsProblem } from "../lib/settingsForm";
 import {
   ID,
   detailView,
+  questionIsRead,
   realApi,
   renderDeployments,
   revisionView,
@@ -41,6 +42,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   focusManager.setFocused(undefined);
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -118,9 +120,16 @@ async function addVariable(index, name, value) {
   type(screen.getByLabelText(`Variable ${index} value`), value);
 }
 
-async function deploy(engine) {
+/** `lowers`: the new version may have fewer replicas, which is asked first. */
+async function deploy(engine, { lowers = false } = {}) {
   await userEvent.click(next());
   await userEvent.click(screen.getByTestId("deploy-submit"));
+  if (lowers) {
+    const yes = { name: "Deploy and lower the maximum" };
+    const button = await screen.findByRole("button", yes);
+    questionIsRead();
+    await userEvent.click(button);
+  }
   await waitFor(() => expect(engine.creates).toHaveLength(1));
   return engine.creates[0];
 }
@@ -195,7 +204,7 @@ describe("How many replicas the form allows", () => {
 
   it("reads an existing deployment's limits from its detail, and a new name's from the server", async () => {
     const engine = engineWith({
-      limits: { maxReplicas: 3 },
+      limits: { maxReplicas: 3, limitedBy: "server" },
       detail: detailView({ redeploy: { keepEnv: true } }),
       silent: "answer",
     });
@@ -232,6 +241,68 @@ describe("How many replicas the form allows", () => {
       ).toBeInTheDocument();
     },
   );
+
+  describe("of an old deployment that kept 8 replicas", () => {
+    const kept = (limits) =>
+      detailView({
+        redeploy: { keepEnv: true },
+        scale: { min: 1, max: 8, generation: 3 },
+        limits,
+      });
+    const openIt = async (limits, saidForNew) => {
+      const engine = engineWith({
+        limits: saidForNew,
+        detail: kept(limits),
+        silent: "detail",
+      });
+      await openSettings(engine, `${NEW}?deployment=${ID}`);
+      await waitFor(() => expect(maxBox()).toHaveValue(8));
+      return engine;
+    };
+
+    it.each([
+      ["the plan", "plan", 8, "This deployment may have"],
+      ["the server's own limit", "server", 3, "This server allows"],
+    ])(
+      "takes the number that the server gives for it, with %s as the reason",
+      async (_case, limitedBy, max, who) => {
+        // The plan that the page reads is smaller, and does not count here.
+        plan.current = "developer";
+        const engine = await openIt({ maxReplicas: max, limitedBy });
+        expect(maxBox()).toHaveAccessibleDescription(`${who} up to ${max}`);
+        type(maxBox(), String(max + 1));
+        expect(maxBox()).toHaveAccessibleDescription(
+          `${who} at most ${max} replicas.`,
+        );
+        expect(next()).toBeDisabled();
+        type(maxBox(), "3");
+        const sent = await deploy(engine, { lowers: true });
+        expect(sent.scale).toMatchObject({ max: 3 });
+      },
+    );
+
+    it("does not take a number without that word for the server's limit", async () => {
+      const engine = await openIt({ maxReplicas: 2 });
+      expect(maxBox()).toHaveAccessibleDescription(
+        "The server checks this number when you send it.",
+      );
+      type(maxBox(), "6");
+      expect(maxBox()).toHaveAttribute("aria-invalid", "false");
+      const sent = await deploy(engine, { lowers: true });
+      expect(sent.scale).toMatchObject({ max: 6 });
+    });
+
+    it("holds it to what the server says for all, when its detail has only a number", async () => {
+      await openIt({ maxReplicas: 2 }, { maxReplicas: 4 });
+      type(maxBox(), "5");
+      expect(maxBox()).toHaveAccessibleDescription(
+        "This server allows at most 4 replicas.",
+      );
+      expect(next()).toBeDisabled();
+      type(maxBox(), "4");
+      expect(next()).toBeEnabled();
+    });
+  });
 
   const KNOWS_NO_PATH = [404, { error: "not_found" }];
   const comeBack = async (queryClient) => {

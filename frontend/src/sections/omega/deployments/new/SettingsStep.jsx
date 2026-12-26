@@ -191,6 +191,7 @@ export default function SettingsStep({
   checks,
   plan,
   replicaLimit,
+  limitedBy,
   replicaFiles,
   tracesSent,
   hostOnly = false,
@@ -309,6 +310,7 @@ export default function SettingsStep({
         value={value.scaling || undefined}
         plan={plan}
         limit={replicaLimit}
+        limitedBy={limitedBy}
         grandfatheredMaxReplicas={grandfatheredMaxReplicas}
         replicaFiles={replicaFiles}
         hostOnly={hostOnly}
@@ -321,6 +323,7 @@ export default function SettingsStep({
           value.base?.observe?.projectName || tracesProjectOf(value.name)
         }
         sent={tracesSent}
+        savedOn={value.base?.observe?.enabled === true}
         onChange={(tracing) => set({ tracing })}
       />
       {value.name && value.tracingLeftOut && (
@@ -391,6 +394,8 @@ SettingsStep.propTypes = {
   plan: PropTypes.string,
   /** What the server allows (lib/useDeploymentLimits.js). */
   replicaLimit: PropTypes.number,
+  /** Whose limit that is, "server" or "plan", when the server says so. */
+  limitedBy: PropTypes.string,
   /** What the server says about files (lib/replicaFiles.js). */
   replicaFiles: PropTypes.object,
   /** Whether traces can reach Observe (lib/observeState.js). */

@@ -2,7 +2,7 @@
 
 ## Running a Hub operator command
 
-Every `omega_hub_*` command below writes (or may write), so the platform's mutation-free startup
+Every `omega_hub_*` command in this list writes (or may write), so the platform's mutation-free startup
 guard (`model_hub/apps.py`) admits it only as an operator job or in the explicit local mode, like
 the other backfills. Run it in a backend process with the operator prefix:
 
@@ -22,7 +22,12 @@ NO_STARTUP_DB_MUTATIONS=false python manage.py omega_hub_storage status
 
 Without the prefix the guard refuses the command and nothing runs. The commands are
 `omega_hub_storage`, `omega_hub_outbox`, `omega_hub_retention`, `omega_hub_rules_notify`,
-`omega_hub_maintainer`, `omega_hub_ensure_official_publisher` and `omega_hub_import_official`.
+`omega_hub_maintainer`, `omega_hub_ensure_official_publisher`, `omega_hub_import_official` and
+`omega_hub_start_lines`.
+
+`omega_hub_reserved_handles` only reads and needs no prefix. It lists the publishers whose handle or
+display name is reserved today, for example because a word was added to the list. Rename a handle on
+the Hub if need be. A display name stays until its owner changes it.
 
 ### Bootstrap the Official publisher
 

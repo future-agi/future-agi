@@ -27,14 +27,17 @@ import {
 import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
 import SandboxIcon from "../components/SandboxIcon";
-import { AGENT_AT_WORK, isAgentComputer } from "../lib/agentComputer";
+import {
+  agentAtWork,
+  chatOfComputer,
+  isAgentComputer,
+} from "../lib/agentComputer";
 import { useFileDrafts } from "../lib/fileDrafts";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
   PAUSE_UNAVAILABLE_TEXT,
   hibernatedText,
-  isOutOfCredit,
   isPauseUnavailable,
   pauseErrorText,
   pauseOffOnDeployment,
@@ -43,7 +46,7 @@ import {
   sandboxErrorText,
 } from "../lib/offerCopy";
 import { mayResume, sandboxState } from "../lib/format";
-import { usePlanPath } from "../lib/usePlanPath";
+import { useBillingWay } from "../lib/usePlanPath";
 
 /**
  * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
@@ -62,12 +65,17 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const [confirming, setConfirming] = useState(false);
   const [asking, setAsking] = useState(false);
   const notifyLink = useLinkNotice();
-  const planPath = usePlanPath();
-  /** Out of credit: with the way to more, for who may take it. */
-  const notifyRefusal = (text, error) =>
-    isOutOfCredit(error) && planPath
-      ? notifyLink(text, { link: "See plans", to: planPath, variant: "error" })
-      : enqueueSnackbar(text, { variant: "error" });
+  const billingWay = useBillingWay();
+  /** Refused by billing: with the way to put it right, for who may take it. */
+  const notifyRefusal = (text, error) => {
+    const way = billingWay(error);
+    if (!way) return enqueueSnackbar(text, { variant: "error" });
+    return notifyLink(text, {
+      link: way.label,
+      to: way.path,
+      variant: "error",
+    });
+  };
   const notifyError = (error) => notifyRefusal(sandboxErrorText(error), error);
   /** It may have worked all the same: say so, and lead to where it shows. */
   const notifyNotMade = (error, { what, where, link, to }) =>
@@ -223,8 +231,12 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const canFork =
     ["active", "hibernated"].includes(sandboxState(sandbox)) &&
     typeof api.fork === "function";
+  // The server saves no snapshot of an agent's computer while it runs.
   const canSnapshot =
-    sandbox.state === "active" && !paused && typeof api.snapshot === "function";
+    sandbox.state === "active" &&
+    !paused &&
+    !isAgentComputer(sandbox) &&
+    typeof api.snapshot === "function";
 
   return (
     <>
@@ -353,7 +365,12 @@ export default function DetailActions({ sandbox, onLeaving }) {
       <ConfirmDialog
         open={asking}
         title="Hibernate the computer of an agent?"
-        body={`${AGENT_AT_WORK} Its files are kept, and it wakes when the agent needs it again.`}
+        // The server lets nobody else hibernate it, also no owner or admin.
+        body={`${agentAtWork(sandbox)} Its files are kept, and it wakes when the agent needs it again.${
+          chatOfComputer(sandbox)
+            ? ""
+            : " Only the person whose agent it is can hibernate it."
+        }`}
         confirmLabel="Hibernate"
         onClose={() => setAsking(false)}
         onConfirm={() => {
@@ -378,7 +395,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
               sx={{ mb: 1 }}
               data-testid="sandbox-delete-agent"
             >
-              {AGENT_AT_WORK}
+              {agentAtWork(sandbox)}
             </Typography>
           )}
           <Typography typography="s1" color="text.secondary">

@@ -14308,6 +14308,27 @@ export const AgentccOrgConfigsListResponse = zod.object({
           zod.null(),
         ])
         .optional(),
+      last_guardrail_change: zod
+        .union([
+          zod
+            .object({
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.union([
+                zod
+                  .string()
+                  .min(1)
+                  .describe(
+                    "Who it was, by the same rule as last_activation.by.",
+                  ),
+                zod.null(),
+              ]),
+            })
+            .describe(
+              "The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
     }),
   ),
   next_before_version: zod
@@ -17513,6 +17534,12 @@ GET /agentcc/spend-summary/?period=monthly
 With page_size=N an answer has at most N organizations, and next_cursor:
 send it as cursor to get the next page, until it is empty. Every
 organization is on one page. With org_id=ID it has that organization only.
+
+With since=T, until=T or both it counts the requests of the period that
+started in [since, until), and names both. What is known by the day only
+counts in the window that the day begins in. The answers for windows that
+cover the period add up to the one for all of it, so a caller can read a
+period that is too long for one answer in pieces.
  */
 export const agentccSpendSummaryListQueryPageSizeMax = 1000;
 
@@ -17523,6 +17550,18 @@ export const AgentccSpendSummaryListQueryParams = zod.object({
     .optional()
     .describe(
       "Answer for this organization only. orgs is empty when it has no spend.",
+    ),
+  since: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Count only the requests of the period that started at this time or later.",
+    ),
+  until: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Count only the requests of the period that started before this time.",
     ),
   page_size: zod
     .number()
@@ -17543,6 +17582,14 @@ export const AgentccSpendSummaryListResponse = zod.object({
   result: zod.object({
     period: zod.enum(["daily", "weekly", "monthly", "total"]),
     period_start: zod.iso.datetime({ offset: true }),
+    since: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("As in the query, when it was sent."),
+    until: zod.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe("As in the query, when it was sent."),
     orgs: zod.record(
       zod.string(),
       zod.object({
@@ -84683,6 +84730,12 @@ export const OmegaHubV1ReviewEntriesRestoreCreateBody = zod.object({
     .describe(
       "The time in the tombstone the maintainer read; 409 when the entry has changed since",
     ),
+  blockedVersions: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others",
+    ),
 });
 
 export const OmegaHubV1ReviewEntriesUnrankCreateParams = zod.object({
@@ -84958,9 +85011,14 @@ export const OmegaHubV1SubmissionsWithdrawCreateParams = zod.object({
   submission_id: zod.string(),
 });
 
-export const OmegaHubV1SubmissionsWithdrawCreateBody = zod
-  .looseObject({})
-  .describe("No body: send nothing, or {}.");
+export const OmegaHubV1SubmissionsWithdrawCreateBody = zod.object({
+  seenStatus: zod
+    .string()
+    .optional()
+    .describe(
+      "The state the person saw; 409 when checks failed or changes were asked for since then",
+    ),
+});
 
 export const OmegaRolloutAdminAuditListQueryParams = zod.object({
   product: zod

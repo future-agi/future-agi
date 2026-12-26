@@ -44,6 +44,7 @@ type NativeRequest struct {
 	generation uint64
 	schema     ComputerUseSchema
 	required   models.ComputerUseRequirement
+	stored     func(id string) []byte
 }
 
 var errNative = errors.New("native tool request cannot be validated")
@@ -58,6 +59,12 @@ func Responses(body []byte) *NativeRequest {
 	r.rebuild(body)
 	return r
 }
+
+// ContinuesStored gives r the way to a response that the gateway keeps for its
+// caller, nil for one it does not have. A request that continues it brings the results
+// of its calls.
+func (r *NativeRequest) ContinuesStored(stored func(id string) []byte) { r.stored = stored }
+
 func Gemini(body []byte, model string, stream bool) *NativeRequest {
 	r := &NativeRequest{protocol: models.NativeGenAI, model: model, stream: stream}
 	r.rebuild(body)
@@ -131,6 +138,31 @@ func (r *NativeRequest) ApplyChecks() error {
 	}
 	return nil
 }
+
+// UnwrittenDescriptions is the view's (requestview.View.UnwrittenDescriptions).
+func (r *NativeRequest) UnwrittenDescriptions() []int {
+	if r == nil || r.view == nil {
+		return nil
+	}
+	return r.view.UnwrittenDescriptions()
+}
+
+// SentFields is the view's (requestview.View.SentFields).
+func (r *NativeRequest) SentFields() (sent models.SentFields) {
+	if r != nil && r.view != nil {
+		sent = r.view.SentFields()
+	}
+	return sent
+}
+
+// WrittenDescriptions is the view's (requestview.View.WrittenDescriptions).
+func (r *NativeRequest) WrittenDescriptions() (before, after []models.ToolFunction) {
+	if r == nil || r.view == nil {
+		return nil, nil
+	}
+	return r.view.WrittenDescriptions()
+}
+
 func (r *NativeRequest) ToolSnapshot(ctx context.Context) (Snapshot, error) {
 	if r == nil || r.view == nil || ctx.Err() != nil {
 		return Snapshot{}, errNative
@@ -165,16 +197,18 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 		return errNative
 	}
 	removed := map[*nativeNode]bool{}
-	functions := map[string]bool{}
+	stays := retained{functions: map[string]bool{}, builtins: map[string]bool{}, removed: map[string]bool{}}
 	for i, d := range s.tools {
 		if !wanted[d.id] {
-			removed[s.declarations[i]] = true
+			removed[s.declarations[i]], stays.removed[d.policyName] = true, true
 		} else if d.kind == Function {
 			// Builtin policy aliases are not Function reference identities.
-			functions[d.policyName] = true
+			stays.functions[d.policyName] = true
+		} else if d.kind == Builtin {
+			stays.builtins[d.policyName] = true
 		}
 	}
-	if nativeReferences(r.protocol, s.root, functions) {
+	if nativeReferences(r.protocol, s.root, stays, r.stored) {
 		return errNative
 	}
 	body := r.view.Body()

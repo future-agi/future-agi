@@ -271,10 +271,23 @@ describe("Deployments list", () => {
     expect(stale).toHaveTextContent(
       /^Could not refresh the deployments\. This is the list as it was at .*\d.*\./,
     );
-    // The rows stay, and one press reads them again.
+    // The rows stay, and one press reads them again. The button keeps the
+    // keyboard's place meanwhile, and a second press asks for nothing more.
     expect(screen.getByTestId("deployment-row")).toBeInTheDocument();
-    api.list.mockResolvedValue(rows);
-    await userEvent.click(within(stale).getByRole("button"));
+    const asked = api.list.mock.calls.length;
+    let answer;
+    api.list.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(rows);
+        }),
+    );
+    const again = within(stale).getByRole("button");
+    await userEvent.click(again);
+    await userEvent.click(again);
+    expect(api.list).toHaveBeenCalledTimes(asked + 1);
+    expect(again).toHaveFocus();
+    answer();
     await waitFor(() =>
       expect(screen.queryByTestId("deployments-stale")).toBeNull(),
     );

@@ -297,6 +297,50 @@ describe("An agent that sleeps after a delete that failed", () => {
   });
 });
 
+describe("An agent that serves after a delete that failed", () => {
+  /** Revision 3 serves since a minute ago; it was made before or after. */
+  const serving = (createdAt) =>
+    asleep({
+      revision: 3,
+      liveRevision: 3,
+      scale: { min: 1, max: 1, generation: 4 },
+      replicas: [{ index: 0, state: "serving", revision: 3, since: ago(1) }],
+      health: { ...NO_ANSWER, status: "ok", httpStatus: 200, revision: 3 },
+      revisions: [
+        revisionView(3, { status: "live", createdAt, liveAt: ago(1) }),
+        revisionView(2),
+      ],
+    });
+  const openList = async (detail) => {
+    const api = apiFor(detail);
+    renderDeployments(<DeploymentsListPage />, { api });
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    return api;
+  };
+
+  it("is an ordinary one in the list once somebody deployed it again", async () => {
+    const api = await openList(serving(ago(5)));
+    await waitFor(() =>
+      expect(screen.queryByTestId("delete-failed")).toBeNull(),
+    );
+    expect(screen.getByTestId("deployment-status")).toHaveTextContent(/^Live$/);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    cleanup();
+    expect(await openPage(serving(ago(5)))).toHaveTextContent(
+      /^Live · Healthy$/,
+    );
+    expect(screen.queryByTestId("delete-failed-notice")).toBeNull();
+  });
+
+  it("stays not fully deleted when it was only started again", async () => {
+    await openList(serving(ago(50)));
+    expect(await screen.findByTestId("delete-failed")).toHaveTextContent(
+      /^Not fully deleted$/,
+    );
+    expect(screen.getByTestId("deployment-status")).toHaveTextContent(/^Live$/);
+  });
+});
+
 describe("The address of an agent without one", () => {
   const none = { url: null, liveRevision: null, status: "failed" };
   it.each([

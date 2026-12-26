@@ -231,27 +231,129 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
 
   it("fills in the health check that holds without a setting, and saving it changes nothing", async () => {
     const api = openHealth(null);
-    // As an older server does it, which does not say it.
+    // An older server does not say what it does; the usual values are shown.
     expect(await values()).toEqual(["/health", "1", "120"]);
     await userEvent.click(screen.getByTestId("health-check-save"));
+    expect(
+      await screen.findByText("These are the usual values; nothing was saved."),
+    ).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+  });
+
+  /** A server that says what it does without a setting, and with it its own limit. */
+  const saying = (timeoutSeconds) => ({
+    limits: vi.fn(async () => ({
+      healthCheck: { path: "/health", intervalSeconds: 1, timeoutSeconds },
+    })),
+  });
+  const type = async (field, value) => {
+    const box = screen.getByTestId(`health-check-${field}`);
+    await userEvent.clear(box);
+    await userEvent.type(box, value);
+  };
+  const save = () => userEvent.click(screen.getByTestId("health-check-save"));
+
+  it("takes the server's own word for it", async () => {
+    const api = openHealth(null, saying(600));
+    await waitFor(async () =>
+      expect(await values()).toEqual(["/health", "1", "600"]),
+    );
+    await save();
     expect(
       await screen.findByText("Nothing to save: these values hold already."),
     ).toBeInTheDocument();
     expect(api.updateHealthCheck).not.toHaveBeenCalled();
   });
 
-  it("takes the server's own word for it", async () => {
-    openHealth(null, {
-      limits: vi.fn(async () => ({
-        healthCheck: {
-          path: "/health",
-          intervalSeconds: 1,
-          timeoutSeconds: 600,
-        },
-      })),
+  it("keeps what somebody typed when the server's word arrives later", async () => {
+    let arrive;
+    const api = openHealth(null, {
+      limits: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            arrive = () =>
+              resolve({
+                healthCheck: {
+                  path: "/health",
+                  intervalSeconds: 1,
+                  timeoutSeconds: 600,
+                },
+              });
+          }),
+      ),
     });
-    await waitFor(async () =>
-      expect(await values()).toEqual(["/health", "1", "600"]),
+    await values();
+    await type("path", "/typed");
+    await type("timeout", "90");
+    arrive();
+    await screen.findByLabelText("Longest wait for a start (60–600s)");
+    expect(await values()).toEqual(["/typed", "1", "90"]);
+    await save();
+    await waitFor(() =>
+      expect(api.updateHealthCheck).toHaveBeenCalledWith(
+        ID,
+        {
+          healthCheck: {
+            path: "/typed",
+            intervalSeconds: 1,
+            timeoutSeconds: 90,
+          },
+        },
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("takes no longer wait than the server keeps to, and takes back an earlier word when it refuses", async () => {
+    const api = openHealth(null, saying(120));
+    await screen.findByLabelText("Longest wait for a start (60–120s)");
+    await save();
+    expect(await screen.findByText(/^Nothing to save/)).toBeInTheDocument();
+    await type("timeout", "600");
+    await save();
+    expect(await screen.findByTestId("health-check-error")).toHaveTextContent(
+      "The longest wait for a start is 120 seconds on this server.",
+    );
+    expect(screen.queryByText(/^Nothing to save/)).toBeNull();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+  });
+
+  it("says what a longer wait that is saved comes to, and lets the rest be changed beside it", async () => {
+    const api = openHealth(
+      { path: "/health", intervalSeconds: 5, timeoutSeconds: 600 },
+      saying(120),
+    );
+    expect(await screen.findByTestId("health-check-long")).toHaveTextContent(
+      "This server waits 120 seconds at most, also with the saved 600.",
+    );
+    await type("path", "/ready");
+    await save();
+    await waitFor(() => expect(api.updateHealthCheck).toHaveBeenCalled());
+    expect(api.updateHealthCheck.mock.calls[0][1].healthCheck).toEqual({
+      path: "/ready",
+      intervalSeconds: 5,
+      timeoutSeconds: 600,
+    });
+  });
+
+  it.each([
+    [
+      "a server that gives every start a minute",
+      saying(120),
+      "The saved wait of 5 seconds is too short for a start. This server waits 60 seconds all the same. Raise it, or reset to the defaults.",
+    ],
+    [
+      "an older one, which keeps to it",
+      {},
+      "The saved wait of 5 seconds is too short for a start. A new version, and an agent that wakes up, may fail with it. Raise it, or reset to the defaults.",
+    ],
+  ])("does not promise more than is true on %s", async (_name, server, said) => {
+    openHealth(
+      { path: "/health", intervalSeconds: 15, timeoutSeconds: 5 },
+      server,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("health-check-short")).toHaveTextContent(said),
     );
   });
 

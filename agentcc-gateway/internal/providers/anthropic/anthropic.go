@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -110,6 +111,15 @@ func (p *Provider) releaseSemaphore() {
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
+
+// Through sends p's calls over rt and counts them against slots, for a host that
+// serves the Messages API at addresses and with a credential of its own (Vertex AI). The
+// owner of slots closes them.
+func (p *Provider) Through(rt http.RoundTripper, slots *admission.Limiter) {
+	p.slots.Close()
+	p.httpClient.Transport = rt
+	p.slots = slots
+}
 
 // ChatCompletion sends a non-streaming chat completion request to Anthropic.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
@@ -412,7 +422,9 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 		defer resp.Body.Close()
 		p.releaseSemaphore()
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
+		refusal := common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
+		refusal.DetailCode = anthropicfmt.DetailCode(respBody)
+		return nil, resp.StatusCode, refusal
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil

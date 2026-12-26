@@ -129,7 +129,7 @@ function DetailBody({ id, tab }) {
           description={
             wasDeleted
               ? "It is gone with its revisions, settings and stored runs. Programs that call it get an error."
-              : "It was deleted, or your access to it changed. Ask a workspace owner or admin."
+              : "It was deleted, or your access to it changed. Ask an owner or admin of the organization."
           }
           action={
             <Button

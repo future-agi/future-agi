@@ -27,9 +27,10 @@ ALLOWED: dict[str, set[str]] = {
         S.RECEIVED,
     },
     S.CHECK_ERROR: {S.RECEIVED, S.WITHDRAWN, S.SUPERSEDED},
-    S.CHECKS_FAILED: set(),
+    # Its publisher answers these with a new upload, or gives them up.
+    S.CHECKS_FAILED: {S.WITHDRAWN},
     S.APPROVED: set(),
-    S.CHANGES_REQUESTED: set(),
+    S.CHANGES_REQUESTED: {S.WITHDRAWN},
     S.REJECTED: set(),
     S.WITHDRAWN: set(),
     S.SUPERSEDED: set(),
@@ -38,6 +39,8 @@ OPEN = (S.RECEIVED, S.CHECKING, S.IN_REVIEW)
 # What a newer upload of the same version replaces: every open upload, and one whose checks could
 # not run, which nothing moves until a maintainer runs them again.
 REPLACEABLE = (*OPEN, S.CHECK_ERROR)
+# What its publisher answers with a new upload.
+ANSWERED = (S.CHECKS_FAILED, S.CHANGES_REQUESTED)
 TERMINAL = (
     S.CHECKS_FAILED,
     S.APPROVED,

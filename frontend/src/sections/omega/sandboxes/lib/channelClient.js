@@ -110,8 +110,24 @@ export function resolveChannelWsUrl(
   }
 }
 
+// What the server closes a channel with, in the words of a page.
+const LOST_BECAUSE = {
+  1001: "the server was stopped",
+  4401: "you may not use this sandbox any more",
+  4404: "the sandbox is gone",
+  4409: "the sandboxes of this workspace were stopped",
+  4410: "the sandbox was hibernated",
+  4411: "the sandbox was frozen",
+};
+export const lostBecause = (code) =>
+  LOST_BECAUSE[code] ?? "the connection broke";
+
 /**
  * Open one interactive PTY shell over `omega.channel.v1`.
+ *
+ * `onExit`: the shell has ended. `onLost(why)`: the channel closed without that
+ * and nobody here asked for it. `onHeard`: the server sent anything at all; it
+ * also says so for each piece of input that it has passed on.
  *
  * Returns a controller `{ sendInput, sendResize, sendCancel, sendEof, close }`.
  */
@@ -127,6 +143,8 @@ export async function openSandboxPtySession({
   onState,
   onStarted,
   onExit,
+  onLost,
+  onHeard,
   onError,
   WebSocketImpl = globalThis.WebSocket,
 }) {
@@ -220,6 +238,7 @@ export async function openSandboxPtySession({
       if (!(event.data instanceof ArrayBuffer)) return;
       const frame = decodeFrame(event.data);
       if (!frame) return;
+      onHeard?.();
 
       if (frame.type === SERVER_FRAME.hello && frame.stream === 0) {
         try {
@@ -318,7 +337,9 @@ export async function openSandboxPtySession({
     });
 
     ws.addEventListener("error", () => {
-      failEarly("There was no connection to the server's own address.");
+      // Once it is open, a close follows and says that it is lost.
+      if (!settled)
+        failEarly("There was no connection to the server's own address.");
     });
 
     ws.addEventListener("close", (event) => {
@@ -333,6 +354,7 @@ export async function openSandboxPtySession({
           );
         } else {
           onState?.("closed");
+          onLost?.(lostBecause(event.code));
         }
       }
     });

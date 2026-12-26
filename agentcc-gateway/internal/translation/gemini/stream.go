@@ -211,11 +211,7 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([][]byte, err
 	}
 
 	if chunk.Usage != nil {
-		gr.UsageMetadata = &geminiUsageMetadata{
-			PromptTokenCount:     chunk.Usage.PromptTokens,
-			CandidatesTokenCount: chunk.Usage.CompletionTokens,
-			TotalTokenCount:      chunk.Usage.TotalTokens,
-		}
+		gr.UsageMetadata = usageMetadata(chunk.Usage)
 	}
 
 	ev, err := sseEvent(gr)
