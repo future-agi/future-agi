@@ -1001,11 +1001,12 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
   provider refuses a request with a picture or a mark that was lost before, the same
   attempt is made once more without them, as the gateway sent it before, and the
   answer names them. This is one attempt in the log, with one hold and one charge.
+- After a 429, 503 or 529 the next try goes out without them too: the organization's own
+  retry, or one more call when no retry follows.
 - One case is left. When such a request finds no answer within its time limit, it ends
   in the same 504 as before. For the next hour the requests of this organization to
-  that provider and model go out without these pictures and marks, and the answers name
-  them. A Gemini client has no retries, and gets a 429, 503 or 529 as the provider
-  gave it.
+  that provider and model that have no more time go out without these pictures and marks,
+  and the answers name them.
 - To save refused calls, a picture that was lost before is left out and named at once
   (`image_unsupported` or `image`) where the provider's pages say that it is not
   taken: for a model that the model catalogue does not know to take pictures and
@@ -1017,7 +1018,10 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
 - The gateway's own checks do not count the pictures in a Gemini client's
   `functionResponse.parts`: the Vision switch and the input limit of a model, limits
   of tokens per minute, and the choice of a model by `auto` or by complexity. An
-  estimate of the cost counts them.
+  estimate of the cost counts them, because the provider charges for them: a budget that
+  is nearly used up can refuse a request for its pictures.
+- With `admission_estimate` on, a budget counts the pictures that are sent, not those that
+  are left out.
 - `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
   providers that have a field for it: Claude, Claude and Nova on Bedrock, and
   Gemini. For the others the answer names `is_error` in
@@ -1808,18 +1812,18 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
   out as before: that of a Messages client without the schema, and the answer names it.
 - **When a provider refuses the schema, the request goes out once more as before.** That
   happens in the same attempt and before any output reached the client, after any error
-  but a wrong key, no money, a limit, an overload or the end of the time (401, 402, 403,
-  408, 429, 503, 504, 529). Where you have retries for those, the last retry goes out as
-  before too. A Gemini client has no retries, and gets such an error as the provider
-  gave it. The client gets the answer or the error of that second call, and the answer
-  names `response_schema_unsupported` in `x-agentcc-translation-drops` when the schema is
-  missing in it. The two calls are one attempt in the log, with one hold and one charge.
+  but a wrong key, no money or no right (401, 402, 403). After a limit or an overload
+  (429, 503, 529) the next try goes out as before: the organization's own retry, or one
+  more call when no retry follows. The client gets the answer or the error of that second
+  call, and the answer names `response_schema_unsupported` in `x-agentcc-translation-drops`
+  when the schema is missing in it. The two calls are one attempt in the log, with one
+  hold and one charge.
 - For an hour (5 minutes after a 500) the same schema is then not tried again with that
   model for your organization.
 - **A request can fail that did not before:** when a provider needs more time to prepare
   a new schema than the request has, the answer is the usual 504, also for the others
-  that are under way then. After that all requests to this model go out as before for an
-  hour, whatever their schema is.
+  that are under way then. After that the requests to this model that have no more time go
+  out as before for an hour, whatever their schema is.
 - The schema of a Messages client, and `responseJsonSchema` of a Gemini client, are left
   out and named at once where the provider's pages say that they are not taken: for a
   model that the model database does not know to take one, for one where the organization

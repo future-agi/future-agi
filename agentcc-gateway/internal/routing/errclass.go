@@ -127,6 +127,7 @@ var providerStatusCodes = map[string]int{
 	"provider_api_error":          http.StatusInternalServerError,
 	"provider_overloaded_error":   529,
 	"provider_rate_limit_error":   http.StatusTooManyRequests,
+	"provider_timeout_error":      http.StatusGatewayTimeout,
 	"provider_UNAVAILABLE":        http.StatusServiceUnavailable,
 	"provider_INTERNAL":           http.StatusInternalServerError,
 	"provider_UNKNOWN":            http.StatusInternalServerError,

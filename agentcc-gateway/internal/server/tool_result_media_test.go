@@ -13,6 +13,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/validation"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
@@ -51,6 +52,8 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 	)
 	behindAddress := strings.Replace(messages, `{"type":"base64","media_type":"image/png","data":"`+pixel+`"}`, `{"type":"url","url":"http://127.0.0.1/example.invalid.png"}`, 1)
 	around := strings.Replace(messages, `"data":"`+pixel+`"}}`, `"data":"`+pixel+`"}},{"type":"text","text":"with it"}`, 1)
+	const paper = `{"model":"MODEL","messages":[{"role":"user","content":"read"},{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"call_1","content":[{"type":"text","text":"4210 EUR"},{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0="}}]},{"role":"user","content":"Do not pay it yet."}]}`
 	type provider struct {
 		answer string
 		new    func(config.ProviderConfig) (providers.Provider, error)
@@ -119,6 +122,14 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 		{"text around a picture, to Gemini 2.5", "gemini-2.5-flash", google, "/v1/messages", around, []string{`"response":{"result":"done with it"}`}, ""},
 		{"text around a picture, to Gemini 3", "gemini-3.8-flash", google, "/v1/messages", around, []string{`"response":{"result":"done with it"},"parts":[{"inlineData"`}, ""},
 		{"text around a picture, to a Cohere model for text", "command-r-test", command, "/v1/messages", around, []string{`"content":"done with it"`}, "is_error,image"},
+		// Cohere has no place for a file: nothing is said of one that is not there.
+		{"chat to Cohere, a file and the next question", "command-a-03-2025", command, "/v1/chat/completions", paper, []string{`{"role":"tool","content":"4210 EUR","tool_call_id":"call_1"},{"role":"user","content":"Do not pay it yet."}]`}, "file_unsupported"},
+		{"chat to Cohere, a sound alone", "command-a-vision-test", command, "/v1/chat/completions", strings.Replace(paper, `{"type":"text","text":"4210 EUR"},{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0="}}`, `{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}`, 1),
+			[]string{`{"role":"tool","tool_call_id":"call_1"},{"role":"user","content":"Do not pay it yet."}]`}, "input_audio_unsupported"},
+		{"an empty text beside a picture, to Claude", "claude-test", claude, "/v1/chat/completions", strings.Replace(chat, `{"type":"text","text":"done"},`, `{"type":"text","text":"done"},{"type":"text","text":""},`, 1), []string{
+			`"content":[{"type":"text","text":"done"},{"type":"image",` + source + `}]`}, ""},
+		{"an empty text beside a picture, to Bedrock", "anthropic.claude-test-v1:0", amazon(messagesAnswer), "/v1/messages", strings.Replace(messages, `{"type":"text","text":"done"},`, `{"type":"text","text":""},`, 1), []string{
+			`"content":[{"type":"image",` + source + `}]`, `"is_error":true`}, ""},
 		{"chat to OpenAI is sent as it is", "other-model", openai, "/v1/chat/completions", chat, []string{
 			`{"role":"tool","content":[{"type":"text","text":"done"},` + imageURL + `],"tool_call_id":"call_1"}]`}, ""},
 	} {
@@ -230,6 +241,8 @@ func TestARefusedPictureDoesNotFailTheRequest(t *testing.T) {
 		{"a sound to Gemini 3", "gemini-3.5-flash", google, geminiAnswer, geminiStream, completions, sound, `"response":{"result":"done"}}}]`, "input_audio_unsupported"},
 		{"a sound to Gemini 2.5", "gemini-2.5-flash", google, geminiAnswer, geminiStream, completions, sound, `"response":{"result":"done"}}}]`, "input_audio_unsupported"},
 		{"chat to Cohere", "command-a-vision-07-2025", command, cohereAnswer, "", completions, user, `"content":"look"`, "image_unsupported"},
+		{"a picture and a file to Cohere", "command-a-vision-07-2025", command, cohereAnswer, "", completions, strings.Replace(chat, `{"type":"text","text":"done"},`, `{"type":"text","text":"done"},{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0="}},`, 1),
+			`{"role":"tool","content":"done","tool_call_id":"call_1"},{"role":"tool","content":"no such file","tool_call_id":"call_2"}]`, "is_error_unsupported,file_unsupported,image_unsupported"},
 		{"GenAI to OpenAI", "gpt-4o", openai, chatAnswer, chatStream, whole, contents, `{"role":"tool","content":"{\"output\":\"done\"}","name":"shot","tool_call_id"`, "image_unsupported,is_error"},
 		{"GenAI to Claude", "claude-haiku-4-5", claude, messagesAnswer, claudeStream, whole, contents, `"content":[{"type":"text","text":"{\"error\":\"no such file\"}"}]}`, "image_unsupported,is_error"},
 		{"GenAI to Converse", "us.anthropic.claude-haiku-4-5-20251001-v1:0", amazon, converseAnswer, "", whole, contents, `"content":[{"text":"{\"output\":\"done\"}"}]}}`, "image_unsupported,is_error"},
@@ -317,6 +330,19 @@ func TestAddedPicturesAreNoReasonToRefuse(t *testing.T) {
 			})
 		}
 	}
+	// What stays behind is not paid, and so it is not in the estimate of the cost.
+	bridge, _ := newCachedResponsesBridgeServer(t)
+	bridge.registry.RegisterProvider("own", mustOpenAI(t), []string{"llama-3.3-70b-versatile", "gpt-4o"})
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	content, _ := json.Marshal([]map[string]any{{"type": "text", "text": "done"}, {"type": "image_url", "image_url": map[string]string{"url": "data:image/png;base64," + pixel}}})
+	rc.Request = &models.ChatCompletionRequest{TranslatedFrom: "google", Messages: []models.Message{{Role: "tool", Content: content}}}
+	for model, counted := range map[string]bool{"llama-3.3-70b-versatile": false, "gpt-4o": true} {
+		rc.Provider, rc.Model, rc.Request.Model = "own", model, model
+		if first := bridge.handlers.FirstForm(t.Context(), rc, "own", model); models.HasMedia(first.Messages[0]) != counted {
+			t.Errorf("%s: the picture counts = %t", model, !counted)
+		}
+	}
 	// A chat client's own picture is still refused there.
 	db := testModelDBPtr()
 	srv, _ := newCachedResponsesBridgeServer(t, validation.New(true, func() *modeldb.ModelDB { return db.Load() }))
@@ -348,6 +374,7 @@ func TestAPictureThatTakesAllTheTimeIsTriedOnce(t *testing.T) {
 		{"role":"user","parts":[{"functionResponse":{"name":"shot","response":{"output":"done"},"parts":[{"inlineData":{"mimeType":"image/png","data":"` + pixel + `"}}]}}]}]}`
 	for _, tc := range []struct{ name, model, path, body, drops string }{
 		{"a picture to Claude", "claude-haiku-4-5", "/v1/chat/completions", pictures, "image_unsupported"},
+		{"a picture to Claude, which gives up by itself", "claude-haiku-4-5", "/v1/chat/completions", pictures, "image_unsupported"},
 		{"a mark to Claude", "claude-haiku-4-5", "/v1/chat/completions", marks, "is_error_unsupported"},
 		{"a Gemini client's picture", "gpt-4o", "/v1beta/models/MODEL:generateContent", contents, "image_unsupported"},
 	} {
@@ -362,6 +389,12 @@ func TestAPictureThatTakesAllTheTimeIsTriedOnce(t *testing.T) {
 					calls.Add(1)
 					body, _ := io.ReadAll(r.Body)
 					if sent := string(body); strings.Contains(sent, pixel) || strings.Contains(sent, `"is_error"`) {
+						if strings.Contains(tc.name, "by itself") {
+							w.Header().Set("Content-Type", "application/json")
+							w.WriteHeader(http.StatusGatewayTimeout)
+							_, _ = io.WriteString(w, `{"type":"error","error":{"type":"timeout_error","message":"The request timed out while processing"}}`)
+							return
+						}
 						time.Sleep(2 * limit)
 					}
 					if stream {
@@ -391,7 +424,11 @@ func TestAPictureThatTakesAllTheTimeIsTriedOnce(t *testing.T) {
 					path = strings.Replace(path, ":generateContent", ":streamGenerateContent?alt=sse", 1)
 				}
 				body := strings.NewReplacer("MODEL", tc.model, "STREAM", strconv.FormatBool(stream)).Replace(tc.body)
-				if w := askBridge(srv, path, body); w.Code != http.StatusGatewayTimeout {
+				first := http.StatusGatewayTimeout
+				if strings.Contains(tc.name, "by itself") { // there is time left
+					first = http.StatusOK
+				}
+				if w := askBridge(srv, path, body); w.Code != first {
 					t.Fatalf("status %d for the first request: %s", w.Code, w.Body)
 				}
 				for range 2 {

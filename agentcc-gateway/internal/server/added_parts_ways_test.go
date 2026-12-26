@@ -171,9 +171,10 @@ func TestASchemaIsAlsoRefusedWithA500OrAnErrorEvent(t *testing.T) {
 	}
 }
 
-// An overload says nothing about the schema: retries and fallbacks answer it. The last
-// retry goes out as before, and the next request has its schema again.
-func TestAnOverloadIsNoRefusalAndTheLastRetryGoesOutAsBefore(t *testing.T) {
+// A limit or an overload can be the added part's doing, too: what follows goes out as
+// before, a retry when there is one, and else one call at once. It says nothing about the
+// schema, so the next request has it again.
+func TestAfterAnOverloadTheRequestGoesOutAsBefore(t *testing.T) {
 	overloaded := func(status int) func(http.ResponseWriter, bool) bool {
 		return func(w http.ResponseWriter, _ bool) bool {
 			w.Header().Set("Content-Type", "application/json")
@@ -188,20 +189,18 @@ func TestAnOverloadIsNoRefusalAndTheLastRetryGoesOutAsBefore(t *testing.T) {
 	for _, status := range []int{429, 503, 529} {
 		for _, stream := range []bool{false, true} {
 			upstream := newSchemaServer(t, chatAnswer, chatStream, overloaded(status))
-			srv := gatewayTo(t, upstream, "gpt-4o", retries(0))
-			path, body := citiesFor("Messages", "gpt-4o", "where?", stream)
-			if w := askBridge(srv, path, body); w.Code == http.StatusOK {
-				t.Fatalf("%d: answered: %s", status, w.Body)
-			}
-			upstream.wantCalls(t, true)
-
-			srv = gatewayTo(t, upstream, "gpt-4o", retries(2))
-			for range 2 {
-				w := askBridge(srv, path, body)
-				if w.Code != http.StatusOK || w.Header().Get("x-agentcc-translation-drops") != "response_schema_unsupported" {
-					t.Fatalf("%d, stream %t: status %d, named %q: %s", status, stream, w.Code, w.Header().Get("x-agentcc-translation-drops"), w.Body)
+			for _, client := range []string{"Messages", "GenAI"} { // a Gemini client has no retries
+				for _, tries := range []int{0, 2} {
+					srv := gatewayTo(t, upstream, "gpt-4o", retries(tries))
+					path, body := citiesFor(client, "gpt-4o", "where?", stream)
+					for range 2 {
+						w := askBridge(srv, path, body)
+						if named := w.Header().Get("x-agentcc-translation-drops"); w.Code != http.StatusOK || !strings.HasPrefix(named, "response_schema_unsupported") {
+							t.Fatalf("%d, %s, stream %t, %d retries: status %d, named %q: %s", status, client, stream, tries, w.Code, named, w.Body)
+						}
+						upstream.wantCalls(t, true, false)
+					}
 				}
-				upstream.wantCalls(t, true, true, false)
 			}
 		}
 	}
@@ -341,6 +340,49 @@ func TestASchemaThatTakesAllTheTimeIsTriedOnce(t *testing.T) {
 	})
 }
 
+// What a model did not get done in time is remembered for the organization, the provider's
+// name and address, and the model: a call with a key of its own gets an adapter of its
+// own. It holds for the requests that have no more time.
+func TestWhatIsRememberedOfATimeOut(t *testing.T) {
+	adapter := func(address string) providers.Provider {
+		p, err := openaiprov.New("openai", config.ProviderConfig{BaseURL: address, APIKey: "test-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Metadata["org_id"] = "a"
+	of := func(address, model string) schemaSent {
+		return schemaSentOf(rc, adapter(address), &models.ChatCompletionRequest{Model: model})
+	}
+	const here, elsewhere = "https://api.openai.com/v1", "https://llm.example.invalid/v1"
+	first := of(here, "gpt-4o")
+	if first != of(here, "gpt-4o") {
+		t.Error("another adapter for the same address is asked anew")
+	}
+	if first == of(elsewhere, "gpt-4o") || first == of(here, "gpt-4.1") {
+		t.Error("another address or model counts as the same")
+	}
+	h := &Handlers{}
+	forms := func(within, took time.Duration) attemptForms {
+		return attemptForms{asked: first, schema: true, within: within, started: time.Now().Add(-took)}
+	}
+	h.tookTooLong(forms(30*time.Millisecond, 30*time.Millisecond))
+	if !h.schemas.refused(first, 29*time.Millisecond) || h.schemas.refused(first, time.Minute) {
+		t.Error("one caller's limit of 30 ms decides for the others, or not for itself")
+	}
+	h.tookTooLong(forms(time.Minute, time.Minute))
+	if !h.schemas.refused(first, 61*time.Second) || h.schemas.refused(first, 10*time.Minute) {
+		t.Error("a minute without an answer")
+	}
+	h.tookTooLong(forms(10*time.Minute, 30*time.Second)) // the provider's own limit
+	if !h.schemas.refused(first, unlimited) {
+		t.Error("a provider that gives up by itself after 30 seconds is asked again")
+	}
+}
+
 // Nobody says what a server of one's own, or an unknown one, does with a schema: it is
 // sent the request as before, and the answer names what is missing.
 func TestAnUnknownServerGetsTheRequestAsBefore(t *testing.T) {
@@ -408,6 +450,10 @@ func TestAGeminiSchemaIsNeverLessThanBefore(t *testing.T) {
 // The stream that has begun is the provider's own: an error that is queued behind its
 // first output is seen at once, so that a routed request can go to another provider.
 func TestAStreamInTwoFormsHandsOnTheProvidersOwnChannels(t *testing.T) {
+	provider, err := openaiprov.New("openai", config.ProviderConfig{BaseURL: "https://api.openai.com/v1", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := &Handlers{}
 	h.schemas.documented = func(providers.Provider) bool { return true }
 	req := &models.ChatCompletionRequest{Model: "gpt-4o", TranslatedFrom: "google",
@@ -418,7 +464,7 @@ func TestAStreamInTwoFormsHandsOnTheProvidersOwnChannels(t *testing.T) {
 		var got <-chan models.StreamChunk
 		var gotErrs <-chan error
 		text := "ok"
-		err := h.startStream(t.Context(), t.Context(), nil, nil, req, func(context.Context, *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+		err := h.startStream(t.Context(), t.Context(), nil, provider, req, func(context.Context, *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
 			chunks, errs := make(chan models.StreamChunk, 1), make(chan error, 1)
 			opened = append(opened, chunks)
 			if refuse && len(opened) == 1 {
