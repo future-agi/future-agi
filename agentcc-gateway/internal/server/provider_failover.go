@@ -151,6 +151,9 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		}
 		p := overrides.apply(id, base)
 		orgOwned[id] = p != base
+		if over := passesOver(ctx, p, rc.Model); over != nil {
+			return nil, nil, over
+		}
 		if h.orgProvidersOnly(callCtx, rc) && p == base && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
 			return nil, nil, routing.ExcludeTarget(h.unavailableModelError(rc, orgCfg, rc.Model))
 		}

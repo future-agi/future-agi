@@ -61,6 +61,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	// bounds a non-stream attempt: a start it cuts is a 504 the failover and
 	// the model fallbacks move on from.
 	openStream := func(hopCtx context.Context, callProvider providers.Provider, providerID, asked string, kind models.AttemptKind, prev error, routed bool) error {
+		if chain := messagesChainFrom(hopCtx); chain != nil && !chain.takes(rc, callProvider) {
+			return routing.SkipHop(prev, models.ReasonPolicy)
+		}
 		models.StreamAgain(hopCtx)
 		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, asked, rc.Request.Model)
 		defer cancelModelTimeout()

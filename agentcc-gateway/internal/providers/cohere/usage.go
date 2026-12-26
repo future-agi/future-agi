@@ -14,7 +14,11 @@ func (u *cohereUsage) toUsage() *models.Usage {
 		tokens.InputTokens = lowerCount(u.BilledUnits.InputTokens, tokens.InputTokens)
 		tokens.OutputTokens = lowerCount(u.BilledUnits.OutputTokens, tokens.OutputTokens)
 	}
-	return models.NewUsage(tokens.InputTokens, tokens.OutputTokens)
+	usage := models.NewUsage(tokens.InputTokens, tokens.OutputTokens)
+	// A part of the input that is counted: Cohere can tell more cached tokens than it bills input.
+	usage.PromptDetails.CachedTokens = min(max(0, int(u.CachedTokens)), usage.PromptTokens)
+	usage.MergeDetails()
+	return usage
 }
 
 // lowerCount is the lower of two counts. One that is missing or below 0 is no count.

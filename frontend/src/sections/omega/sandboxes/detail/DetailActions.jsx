@@ -27,7 +27,11 @@ import {
 import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
 import SandboxIcon from "../components/SandboxIcon";
-import { AGENT_AT_WORK, isAgentComputer } from "../lib/agentComputer";
+import {
+  agentAtWork,
+  chatOfComputer,
+  isAgentComputer,
+} from "../lib/agentComputer";
 import { useFileDrafts } from "../lib/fileDrafts";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
@@ -361,7 +365,12 @@ export default function DetailActions({ sandbox, onLeaving }) {
       <ConfirmDialog
         open={asking}
         title="Hibernate the computer of an agent?"
-        body={`${AGENT_AT_WORK} Its files are kept, and it wakes when the agent needs it again.`}
+        // The server lets nobody else hibernate it, also no owner or admin.
+        body={`${agentAtWork(sandbox)} Its files are kept, and it wakes when the agent needs it again.${
+          chatOfComputer(sandbox)
+            ? ""
+            : " Only the person whose agent it is can hibernate it."
+        }`}
         confirmLabel="Hibernate"
         onClose={() => setAsking(false)}
         onConfirm={() => {
@@ -386,7 +395,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
               sx={{ mb: 1 }}
               data-testid="sandbox-delete-agent"
             >
-              {AGENT_AT_WORK}
+              {agentAtWork(sandbox)}
             </Typography>
           )}
           <Typography typography="s1" color="text.secondary">

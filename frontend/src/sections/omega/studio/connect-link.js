@@ -29,6 +29,10 @@ export const LINK_PROBLEM = Object.freeze({
 export const isLoopbackHostname = (hostname) =>
   typeof hostname === "string" && LOOPBACK_HOST.test(hostname);
 
+/** Whether a server is at an address that Future AGI's own page rule names. */
+export const isUsualAddress = (server) =>
+  /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::|\/|$)/i.test(server || "");
+
 // Splits a fragment such as "connect=<url>&t=<token>" the way the intake
 // script in index.html does: on "&", at the first "=" of each part.
 function fragmentParams(hash) {

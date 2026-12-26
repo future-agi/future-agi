@@ -65,11 +65,7 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 	}
 
 	if resp.Usage != nil {
-		gr.UsageMetadata = &geminiUsageMetadata{
-			PromptTokenCount:     resp.Usage.PromptTokens,
-			CandidatesTokenCount: resp.Usage.CompletionTokens,
-			TotalTokenCount:      resp.Usage.TotalTokens,
-		}
+		gr.UsageMetadata = usageMetadata(resp.Usage)
 	}
 
 	return json.Marshal(gr)

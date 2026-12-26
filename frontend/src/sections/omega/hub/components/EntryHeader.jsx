@@ -25,6 +25,7 @@ import HubIcon from "./HubIcon";
 import LikeButton from "./LikeButton";
 import { useModeration } from "./ModerateMenu";
 import { useOwnerActions } from "./OwnerActions";
+import StartSteps from "./StartSteps";
 import TierBadge from "./TierBadge";
 import ToneChip from "./ToneChip";
 
@@ -57,7 +58,7 @@ const keylessLine = (keyless) =>
 // when the box has the room (the title block's whole width on a narrow
 // page) and stack in the side column's width. No command is cut: each
 // wraps whole.
-function TryBox({ commands, version, downloadHref, bundleBytes, keyless }) {
+function TryBox({ commands, name, version, start, downloadHref, bundleBytes, keyless }) {
   const titleId = useId();
   const size = bundleBytes ? formatBytes(bundleBytes) : null;
   return (
@@ -147,6 +148,7 @@ function TryBox({ commands, version, downloadHref, bundleBytes, keyless }) {
               </Typography>
             )}
           </Box>
+          <StartSteps name={name} version={version} start={start} />
         </>
       ) : (
         <>
@@ -184,6 +186,12 @@ function TryBox({ commands, version, downloadHref, bundleBytes, keyless }) {
           >
             Download (.tar.gz)
           </Button>
+          <StartSteps
+            name={name}
+            version={version}
+            start={start}
+            keyless={keylessLine(keyless)}
+          />
         </>
       )}
     </Box>
@@ -192,7 +200,9 @@ function TryBox({ commands, version, downloadHref, bundleBytes, keyless }) {
 
 TryBox.propTypes = {
   commands: PropTypes.shape({ run: PropTypes.string, add: PropTypes.string }),
+  name: PropTypes.string.isRequired,
   version: PropTypes.string.isRequired,
+  start: PropTypes.object,
   downloadHref: PropTypes.string.isRequired,
   bundleBytes: PropTypes.number,
   keyless: PropTypes.string,
@@ -389,7 +399,9 @@ export default function EntryHeader({
     version && downloadHref ? (
       <TryBox
         commands={commands}
+        name={entry.name}
         version={version.version}
+        start={version.start}
         downloadHref={downloadHref}
         bundleBytes={version.bundleBytes}
         keyless={manifest.models?.keyless}

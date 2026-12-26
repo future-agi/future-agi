@@ -6,6 +6,7 @@ import Typography from "@mui/material/Typography";
 
 import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
 
+import { useBlockedByPage } from "./blocked-by-page";
 import {
   serverDisplayName,
   studioDirectHref,
@@ -39,7 +40,7 @@ function studioGateCopy(connection, hostOrigin, onPasteLink) {
     testId: "studio-gate-paste-link",
   };
   return {
-    ...surfaceCopy(hostOrigin),
+    ...surfaceCopy(hostOrigin, connection.origin),
     needsKey: needsKeyGateCopy(connection),
     waitingNote: connection.hasKey ? undefined : needsLinkReason(connection),
     action: (status) => {
@@ -130,6 +131,8 @@ export default function StudioConnectedView({
     () => studioGateCopy(connection, hostOrigin, onPasteLink),
     [connection, hostOrigin, onPasteLink],
   );
+
+  const explainNoHello = useBlockedByPage(connection.origin);
 
   const openLocal = () => window.open(direct, "_blank", "noopener,noreferrer");
 
@@ -224,6 +227,7 @@ export default function StudioConnectedView({
           title="Omega Studio"
           probePath={STUDIO_PROBE_PATH}
           helloTimeoutMs={STUDIO_HELLO_TIMEOUT_MS}
+          explainNoHello={explainNoHello}
           // The key came from a link: connected only once Studio's own server
           // has accepted it (its gate says "ready").
           requireGate

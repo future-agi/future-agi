@@ -87,7 +87,6 @@ async function main(argv) {
   };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
-  process.on("exit", () => healthServer?.close());
   const once = argv.includes("--once");
   const drain = argv.includes("--drain");
   console.log(`omega-hub-checker ${CHECKER_VERSION}: ${config.baseUrl}, runner ${config.image} (${identity.omegaCommit.slice(0, 9)})`);
@@ -115,6 +114,9 @@ async function main(argv) {
     if (once || (drain && job === null)) break;
     await sleep(config.pollMs);
   }
+  // An open listener keeps the process alive, and its port from the checker that takes over.
+  healthServer?.close();
+  healthServer?.closeAllConnections();
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

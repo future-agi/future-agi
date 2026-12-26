@@ -129,6 +129,9 @@ type cohereToolCallFunc struct {
 type cohereUsage struct {
 	BilledUnits *cohereBilledUnits `json:"billed_units,omitempty"`
 	Tokens      *cohereTokens      `json:"tokens,omitempty"`
+	// CachedTokens is how many of the input tokens came from Cohere's cache. The
+	// API says it as a double: https://docs.cohere.com/reference/chat
+	CachedTokens float64 `json:"cached_tokens,omitempty"`
 }
 
 type cohereBilledUnits struct {
