@@ -219,7 +219,43 @@ def _message(
         "turn": exchange,
         "omitted_before": omitted,
         "steps_unlisted": unlisted,
+        # How much of it the reading was given: whole, part or none.
+        "read": "whole",
+        # The characters shown of a message longer than the drawer is sent.
+        "cut": None,
     }
+
+
+def _tool(kind: str, name: str, rest: str) -> dict:
+    """A call or a step from its line (``units._call``): ``rest`` is what
+    follows its name, its input (a Step's: its kind in brackets) and, after
+    the one arrow, what it returned."""
+    head, arrow, returned = rest.partition(" -> ")
+    head = head.strip()
+    step = re.fullmatch(r"\(([^()]*)\)", head) if kind == "Step" else None
+    tool = {
+        "name": _tool_name(name),
+        "status": "ok",
+        "kind": kind.lower(),
+        "step_kind": step.group(1) if step else "",
+        "input": "" if step else head,
+        "result": "",
+        "error": "",
+    }
+    if arrow:
+        _add_returned(tool, returned)
+    return tool
+
+
+def _add_returned(tool: dict, text: str) -> None:
+    """Adds one part of what a call returned: a failure's message or its
+    output."""
+    failed = re.match(r"ERROR(?:\s+|$)", text)
+    if failed:
+        tool["status"] = "error"
+    part = "error" if failed else "result"
+    said = text[failed.end() :] if failed else text
+    tool[part] = f"{tool[part]}\n{said}".strip()
 
 
 def holds_call(content: str | None) -> bool:
@@ -331,15 +367,17 @@ def parse_turns(
             continue
         call = _TOOL.match(line)
         if call:
-            kind = call.group(1)
-            status = "error" if _ERROR.search(call.group(3) or "") else "ok"
+            kind, name, rest = call.group(1), call.group(2), call.group(3) or ""
+            tool = _tool(kind, name, rest)
+            if _ERROR.search(rest):
+                tool["status"] = "error"
             messages.append(
                 _message(
                     len(messages),
                     "tool",
                     stripped[len(kind) + 1 :],
                     max(exchange, 1),
-                    tool={"name": _tool_name(call.group(2)), "status": status},
+                    tool=tool,
                     omitted=omitted,
                     unlisted=unlisted,
                 )
@@ -349,13 +387,23 @@ def parse_turns(
         returned = _RETURNED.match(line)
         if returned and messages:
             last = messages[-1]
+            tool = last["tool"]
+            if tool is not None:
+                if "\n" not in last["text"] and tool["result"] and not tool["error"]:
+                    # What a call returned is below it only where its input
+                    # holds an arrow of its own, or it failed.
+                    tool["input"] = f"{tool['input']} -> {tool['result']}"
+                    tool["result"] = ""
+                _add_returned(tool, returned.group(1))
             last["text"] = f"{last['text']}\n-> {returned.group(1)}".rstrip()
-            if last["tool"] is not None and returned.group(1).startswith("ERROR"):
-                last["tool"]["status"] = "error"
             continue
         if messages:
             messages[-1]["text"] = f"{messages[-1]['text']}\n{stripped}"
     for message in messages:
+        if message["role"] != "tool" and _CUT.search(message["text"]):
+            message["read"] = "part"
+        if len(message["text"]) > TEXT_CHARS:
+            message["cut"] = TEXT_CHARS
         message["text"] = message["text"][:TEXT_CHARS]
     if broke_turn is not None:
         _mark_broke(messages, broke_turn, call=holds_call(content), quotes=quotes)
@@ -378,6 +426,11 @@ def _shown(text) -> str:
     if len(written) <= WHOLE_CHARS:
         return written
     return f"{written[: WHOLE_CHARS - 1]}…"
+
+
+def _cut_at(text) -> int | None:
+    """Where ``_shown`` cut a message, or None when it is shown whole."""
+    return WHOLE_CHARS if len(str(text or "").strip()) > WHOLE_CHARS else None
 
 
 def _put_back(turns: list[dict], said: list, room: int) -> list[dict]:
@@ -405,8 +458,14 @@ def _put_back(turns: list[dict], said: list, room: int) -> list[dict]:
                 continue
             put, room = put + 1, room - size
             messages = [
-                _message(0, role, text, exchange, unlisted=True)
-                for role, text in zip(("user", "agent"), texts, strict=True)
+                {
+                    **_message(0, role, text, exchange, unlisted=True),
+                    "read": "none",
+                    "cut": _cut_at(written),
+                }
+                for role, text, written in zip(
+                    ("user", "agent"), texts, said[exchange - 1], strict=True
+                )
                 if text
             ]
         if messages:
@@ -446,12 +505,14 @@ def whole_messages(turns: list[dict], said, *, broke_turn=None) -> list[dict]:
         written = str(said[exchange - 1][role == "agent"] or "").strip()
         if not written or not _is_written(message["text"], written):
             continue
+        cut_at = _cut_at(written)
         written = _shown(written)
         if len(written) > room:
             continue
         room -= len(written)
         notes = [n for n in _ATTACHED.findall(message["text"]) if n not in written]
         message["text"] = "\n".join([written, *notes])
+        message["cut"] = cut_at
     turns = _put_back(turns, said, room)
     if broke_turn is not None and not any(message["broke"] for message in turns):
         _mark_broke(turns, broke_turn)
@@ -539,9 +600,156 @@ def load_turns(
             "trace_ids": [str(t) for t in metrics.get("source_trace_ids") or [] if t],
             "time": getattr(text, "time", None),
             "content_unavailable": unavailable,
-            **({"said": list(getattr(text, "said", None) or [])} if whole else {}),
+            **(
+                {
+                    "said": list(getattr(text, "said", None) or []),
+                    "exchanges": list(getattr(text, "exchanges", None) or []),
+                }
+                if whole
+                else {}
+            ),
         }
     return out
+
+
+def exchanges(project_id, loaded) -> list[dict]:
+    """Each exchange's number, when it began (ISO), how long it took (ms) and
+    its trace with where that opens in Observe, oldest first."""
+    out = []
+    for number, item in enumerate(loaded or [], start=1):
+        trace_id = str(item.get("trace_id") or "")
+        latency = item.get("latency_ms")
+        at = _aware(item.get("time"))
+        out.append(
+            {
+                "turn": number,
+                "started_at": at.isoformat() if at else None,
+                "latency_ms": int(latency) if latency else None,
+                "trace_id": trace_id,
+                "trace_url": trace_url(project_id, trace_id) if trace_id else None,
+            }
+        )
+    return out
+
+
+def _answer(readings: dict, lens: str, part: str) -> str:
+    reading = readings.get(lens)
+    value = reading.get(part) if isinstance(reading, dict) else None
+    return str(value or "").strip()
+
+
+def _number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def _whole(value) -> int | None:
+    number = _number(value)
+    return None if number is None else int(number)
+
+
+def diagnosis(fact, eval_names: dict[str, str] | None = None) -> dict:
+    """What a unit's reading found, as it is stored: what went wrong in a few
+    words and in a sentence, what the user wanted, what the agent did, how the
+    user took it, the words quoted from it with the exchange each was noted
+    under, and the unit's numbers and evals. ``by_model`` is false for a unit
+    read without a model: it holds the unit's numbers and says nothing of the
+    conversation. Never whose it is."""
+    by_model = fact.reading_mode == "model"
+    readings = fact.lens_readings if isinstance(fact.lens_readings, dict) else {}
+    readings = readings if by_model else {}
+    signals = fact.signals if by_model and isinstance(fact.signals, dict) else {}
+    metrics = fact.metrics if isinstance(fact.metrics, dict) else {}
+    evals = fact.evals if isinstance(fact.evals, dict) else {}
+    mode = str(fact.failure_mode or "").strip()
+    failed = bool(by_model and fact.failure_present)
+    quotes = []
+    for item in (fact.quotes or []) if by_model else []:
+        quote = str(item.get("quote") or "") if isinstance(item, dict) else ""
+        if quote.strip():
+            quotes.append({"text": quote, "turn": _whole(item.get("turn"))})
+    return {
+        "by_model": by_model,
+        "failure_present": failed,
+        "title": _answer(readings, "short", "label") if failed else "",
+        "sentence": _answer(readings, "short", "answer") if failed else "",
+        "mode": mode if failed and mode.lower() != "none" else "",
+        "wanted": _answer(readings, "want", "answer"),
+        "wanted_label": _answer(readings, "want", "label"),
+        "did": _answer(readings, "did", "answer"),
+        "feeling": str(fact.feeling or "") if by_model else "",
+        "feeling_words": _answer(readings, "feel", "answer"),
+        "signals": [name for name in SIGNALS if signals.get(name)],
+        "quotes": quotes,
+        "broke_turn": fact.broke_turn if by_model else None,
+        "read_at": fact.read_at.isoformat() if fact.read_at else None,
+        "metrics": {
+            "turns": _whole(metrics.get("turns")),
+            "duration_ms": _number(metrics.get("duration_ms")),
+            "tokens": _whole(metrics.get("tokens")),
+            "cost_usd": _number(metrics.get("cost_usd")),
+            "error_count": _whole(metrics.get("error_count")),
+        },
+        "evals": [
+            {
+                "name": eval_names[config_id],
+                "passed": value.get("passed")
+                if isinstance(value.get("passed"), bool)
+                else None,
+                "score": _number(value.get("score")),
+                "label": str(value.get("label") or ""),
+            }
+            for config_id, value in sorted(evals.items())
+            if isinstance(value, dict) and config_id in (eval_names or {})
+        ],
+    }
+
+
+def eval_names(project, facts) -> dict[str, str]:
+    """The names of the project's evals that ``facts`` hold a result of, by
+    config id; asks nothing when they hold none."""
+    ids = {
+        key
+        for fact in facts
+        for key in (fact.evals if isinstance(fact.evals, dict) else {})
+        if _is_uuid(key)
+    }
+    if not ids:
+        return {}
+    from tracer.models.custom_eval_config import CustomEvalConfig
+
+    configs = (
+        CustomEvalConfig.objects.filter(project_id=project.id, deleted=False)
+        .filter(id__in=ids)
+        .select_related("eval_template")
+    )
+    names = {}
+    for config in configs:
+        template = getattr(config, "eval_template", None)
+        name = (config.name or "").strip() or str(getattr(template, "name", "") or "")
+        names[str(config.id)] = name.strip() or "Eval"
+    return names
+
+
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        return False
+    return True
+
+
+def in_broken_reply(quotes: list[dict], turns: list[dict]) -> list[dict]:
+    """The quotes with whether their words are in the reply that broke
+    (``broke``), spaces and line breaks aside; the first that is comes first."""
+    said = next((m["text"] for m in turns if m.get("broke")), "")
+    said = " ".join(said.split())
+    marked = [
+        {**q, "broke": bool(said) and _holds(said, " ".join(q["text"].split()))}
+        for q in quotes
+    ]
+    return sorted(marked, key=lambda q: not q["broke"])
 
 
 def was_deleted(project_id, unit: str, unit_id: str) -> bool:
@@ -574,6 +782,29 @@ def was_deleted(project_id, unit: str, unit_id: str) -> bool:
     )
 
 
+def marked_deleted(project_id, unit: str, unit_ids) -> set[str]:
+    """Which of these units are marked deleted in Postgres: one check for a
+    whole list, where ``was_deleted`` asks ClickHouse too for one unit. All of
+    them when it can't be told."""
+    from tracer.services.analysis_retention import deleted_source_ids
+
+    ids = {str(unit_id) for unit_id in unit_ids}
+    if not ids:
+        return set()
+    whole_session = unit != "traces"
+    try:
+        traces, sessions = deleted_source_ids(
+            project_id,
+            trace_ids=[] if whole_session else sorted(ids),
+            session_ids=sorted(ids) if whole_session else [],
+        )
+    except Exception:  # noqa: BLE001 - not known to be there, so not shown
+        logger.warning("topic_units_deletion_unread", project_id=str(project_id))
+        return ids
+    gone = {str(value) for value in (sessions if whole_session else traces)}
+    return {unit_id for unit_id in ids if canonical_unit_id(unit, unit_id) in gone}
+
+
 def _stamp(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -587,6 +818,11 @@ def _aware(value) -> datetime | None:
     if not isinstance(value, datetime):
         return None
     return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def trace_url(project_id, trace_id: str) -> str:
+    """One trace in Observe."""
+    return f"/dashboard/observe/{project_id}/trace/{trace_id}"
 
 
 def session_url(project_id, session_id: str, started_at=None, *, now=None) -> str:
@@ -631,5 +867,5 @@ def links(
         ids = [t for t in trace_ids or [] if t]
         trace_id = ids[-1] if ids else None
         session = session_url(project_id, unit_id, started_at, now=now)
-    trace = f"/dashboard/observe/{project_id}/trace/{trace_id}" if trace_id else None
+    trace = trace_url(project_id, trace_id) if trace_id else None
     return {"session_url": session, "trace_url": trace}

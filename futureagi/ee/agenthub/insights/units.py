@@ -114,6 +114,9 @@ class UnitText:
     # oldest first: what a person reads, where ``content`` is what the model
     # reads. Only when asked for (``whole``).
     said: list[tuple[str, str]] = field(default_factory=list)
+    # Each turn's trace, when it began and how long it took (``trace_id``,
+    # ``time``, ``latency_ms``), oldest first. Only when asked for (``whole``).
+    exchanges: list[dict] = field(default_factory=list)
     # A root's full input or output could not be read (lost or corrupt
     # trajectory items, the kill switch): the unit holds no text at all,
     # never a preview, and is skipped with that reason.
@@ -932,6 +935,19 @@ def _span_metrics(spans, used) -> dict:
     }
 
 
+def _exchange_facts(spans) -> list[dict]:
+    """What a person reading the conversation is told of each turn beside its
+    words, from its root alone (``UnitText.exchanges``)."""
+    return [
+        {
+            "trace_id": str(span.trace_id),
+            "time": span.start_time,
+            "latency_ms": span.latency_ms or None,
+        }
+        for span in spans
+    ]
+
+
 def _unread(activity) -> str:
     return f"{UNREAD_NOTE}\n\n" if activity is None else ""
 
@@ -1005,6 +1021,7 @@ def load_traces(
             },
             output=text_out,
             said=[(text_in, text_out)] if whole else [],
+            exchanges=_exchange_facts([span]) if whole else [],
         )
     return units
 
@@ -1092,6 +1109,7 @@ def load_sessions(
             },
             output=texts[-1][1],
             said=texts if whole else [],
+            exchanges=_exchange_facts(spans) if whole else [],
         )
     return units
 

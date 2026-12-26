@@ -64,11 +64,17 @@ def test_session_text_becomes_messages_by_role():
     assert [m["omitted_before"] for m in turns if m["index"] != 2] == [0, 0, 0, 0]
 
 
+def _named(message) -> tuple[str, str]:
+    """A call's name and status; its other parts are tested with the reader's
+    other fields (test_topics_conversation_diagnosis)."""
+    return message["tool"]["name"], message["tool"]["status"]
+
+
 def test_a_tool_call_keeps_its_name_status_and_continuation():
     turns = transcript.parse_turns(SESSION_TEXT, unit="sessions")
     tool = turns[3]
 
-    assert tool["tool"] == {"name": "refund.create", "status": "error"}
+    assert _named(tool) == ("refund.create", "error")
     assert tool["text"].startswith('refund.create {"order": 7} -> ERROR pending')
     assert tool["text"].endswith("-> retry later")
 
@@ -84,7 +90,7 @@ def test_an_error_on_a_continuation_line_marks_the_call():
     )
     turns = transcript.parse_turns(text, unit="sessions")
 
-    assert turns[1]["tool"] == {"name": "lookup order", "status": "error"}
+    assert _named(turns[1]) == ("lookup order", "error")
 
 
 def test_broke_goes_on_the_agent_reply_of_that_exchange():
@@ -104,7 +110,7 @@ def test_trace_text_without_a_marker_is_turn_one():
     turns = transcript.parse_turns(TRACE_TEXT, unit="traces", broke_turn=1)
 
     assert [m["turn"] for m in turns] == [1, 1, 1]
-    assert turns[1]["tool"] == {"name": "lookup", "status": "ok"}
+    assert _named(turns[1]) == ("lookup", "ok")
     assert turns[2]["broke"] is True
 
 

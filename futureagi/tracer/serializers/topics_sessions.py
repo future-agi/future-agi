@@ -81,6 +81,13 @@ class TopicSessionsQuerySerializer(serializers.Serializer):
     limit = serializers.IntegerField(
         default=DEFAULT_IDS, min_value=1, max_value=MAX_IDS
     )
+    # kind=ids and kind=all: only the units that ended badly.
+    ended_badly = serializers.BooleanField(default=False)
+    # kind=all: the page that starts at this place, in the order of kind=ids.
+    offset = serializers.IntegerField(required=False, min_value=0, max_value=MAX_IDS)
+    # kind=all: read the text of the page's units, so each row says which of
+    # its quotes stand in the reply that broke.
+    words = serializers.BooleanField(default=False)
 
     def validate_filters(self, value):
         if value in (None, ""):
@@ -116,6 +123,57 @@ class TopicExampleChipSerializer(serializers.Serializer):
     value = serializers.CharField()
 
 
+class TopicDiagnosisQuoteSerializer(serializers.Serializer):
+    text = serializers.CharField()
+    # The exchange the reading noted it under; the words may stand in another.
+    turn = serializers.IntegerField(allow_null=True)
+    # Whether its words are in the reply that broke; null or left out where
+    # the text was not searched for them.
+    broke = serializers.BooleanField(required=False, allow_null=True)
+
+
+class TopicDiagnosisMetricsSerializer(serializers.Serializer):
+    turns = serializers.IntegerField(allow_null=True)
+    duration_ms = serializers.FloatField(allow_null=True)
+    tokens = serializers.IntegerField(allow_null=True)
+    cost_usd = serializers.FloatField(allow_null=True)
+    error_count = serializers.IntegerField(allow_null=True)
+
+
+class TopicDiagnosisEvalSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    passed = serializers.BooleanField(allow_null=True)
+    score = serializers.FloatField(allow_null=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
+
+
+class TopicDiagnosisSerializer(serializers.Serializer):
+    """What a unit's reading found, as it is stored."""
+
+    # False for a unit read without a model: only its numbers are known.
+    by_model = serializers.BooleanField()
+    failure_present = serializers.BooleanField()
+    # What went wrong, in a few words, in a sentence and as the stored reason.
+    title = serializers.CharField(allow_blank=True)
+    sentence = serializers.CharField(allow_blank=True)
+    mode = serializers.CharField(allow_blank=True)
+    wanted = serializers.CharField(allow_blank=True)
+    wanted_label = serializers.CharField(allow_blank=True)
+    did = serializers.CharField(allow_blank=True)
+    feeling = serializers.CharField(allow_blank=True)
+    feeling_words = serializers.CharField(allow_blank=True)
+    signals = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=("reasked", "corrected", "asked_human", "left_mid")
+        )
+    )
+    quotes = TopicDiagnosisQuoteSerializer(many=True)
+    broke_turn = serializers.IntegerField(allow_null=True)
+    read_at = serializers.CharField(allow_null=True)
+    metrics = TopicDiagnosisMetricsSerializer()
+    evals = TopicDiagnosisEvalSerializer(many=True)
+
+
 class TopicExampleCardSerializer(serializers.Serializer):
     unit_id = serializers.CharField()
     started_at = serializers.CharField(allow_null=True)
@@ -131,6 +189,8 @@ class TopicExampleCardSerializer(serializers.Serializer):
     # A tool reply in the conversation says the step did not happen: the
     # card's "Broke here" gives the transcript's reason.
     tool_failed = serializers.BooleanField(required=False)
+    # Additive: what its reading found, in the transcript's own words.
+    diagnosis = TopicDiagnosisSerializer(required=False, allow_null=True)
 
 
 class TopicSessionsDaySerializer(serializers.Serializer):
@@ -164,6 +224,14 @@ class TopicTranscriptQuerySerializer(serializers.Serializer):
 class TopicTranscriptToolSerializer(serializers.Serializer):
     name = serializers.CharField()
     status = serializers.ChoiceField(choices=("ok", "error"))
+    # Additive: a tool the agent called, or a step of the agent itself with
+    # its kind ("turn"), and what went in, what came back and a failure's
+    # message.
+    kind = serializers.ChoiceField(choices=("tool", "step"), required=False)
+    step_kind = serializers.CharField(required=False, allow_blank=True)
+    input = serializers.CharField(required=False, allow_blank=True)
+    result = serializers.CharField(required=False, allow_blank=True)
+    error = serializers.CharField(required=False, allow_blank=True)
 
 
 class TopicTranscriptTurnSerializer(serializers.Serializer):
@@ -178,6 +246,18 @@ class TopicTranscriptTurnSerializer(serializers.Serializer):
     omitted_before = serializers.IntegerField(required=False)
     # Tool calls the message's turn may have made are not all listed.
     steps_unlisted = serializers.BooleanField(required=False)
+    # Additive: how much of the message the reading was given.
+    read = serializers.ChoiceField(choices=("whole", "part", "none"), required=False)
+    # Additive: the characters shown of a message longer than is sent here.
+    cut = serializers.IntegerField(required=False, allow_null=True)
+
+
+class TopicTranscriptExchangeSerializer(serializers.Serializer):
+    turn = serializers.IntegerField()
+    started_at = serializers.CharField(allow_null=True)
+    latency_ms = serializers.IntegerField(allow_null=True)
+    trace_id = serializers.CharField(allow_blank=True)
+    trace_url = serializers.CharField(allow_null=True)
 
 
 class TopicTranscriptTimelineSerializer(serializers.Serializer):
@@ -232,6 +312,10 @@ class TopicTranscriptSerializer(serializers.Serializer):
     # text_missing is set too, and no preview is ever sent in its place.
     content_unavailable = serializers.BooleanField(required=False)
     reading = TopicTranscriptReadingSerializer(required=False, allow_null=True)
+    # Additive: what its reading found; null for a unit no reading is kept of.
+    diagnosis = TopicDiagnosisSerializer(required=False, allow_null=True)
+    # Additive: when each exchange began, how long it took and its trace.
+    exchanges = TopicTranscriptExchangeSerializer(many=True, required=False)
 
 
 class TopicTranscriptResponseSerializer(serializers.Serializer):

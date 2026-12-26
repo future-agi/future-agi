@@ -148,9 +148,18 @@ def _fallback_reply(fact) -> str:
     return transcript.cut(at_turn[-1], CARD_CHARS)
 
 
-def example_card(fact, *, ask=None, reply=None, broke=None, tool_failed=False) -> dict:
+def example_card(
+    fact,
+    *,
+    ask=None,
+    reply=None,
+    broke=None,
+    tool_failed=False,
+    diagnosis=None,
+) -> dict:
     """ExampleCard (CONTRACT §2.7.0) for a fact. ``tool_failed``: a tool
-    reply in its text says the step did not happen."""
+    reply in its text says the step did not happen. ``diagnosis``: what its
+    reading found (``transcript.diagnosis``)."""
     return {
         "unit_id": fact.unit_id,
         "started_at": _iso(fact.started_at),
@@ -165,6 +174,7 @@ def example_card(fact, *, ask=None, reply=None, broke=None, tool_failed=False) -
         "summary": fact.summary or "",
         "moved_out": False,
         "tool_failed": tool_failed,
+        "diagnosis": diagnosis,
     }
 
 
@@ -223,6 +233,16 @@ def pick_examples(facts: list) -> list:
     )
 
 
+def _diagnoses(project, unit: str, facts: list) -> dict:
+    """What each fact's reading found, by the fact's id; None for a unit
+    marked deleted, whose reading is on its way out too."""
+    gone = transcript.marked_deleted(project.id, unit, [f.unit_id for f in facts])
+    kept = [fact for fact in facts if str(fact.unit_id) not in gone]
+    names = transcript.eval_names(project, kept)
+    found = {fact.pk: transcript.diagnosis(fact, names) for fact in kept}
+    return {fact.pk: found.get(fact.pk) for fact in facts}
+
+
 def _example_cards(project, unit: str, facts: list) -> list[dict]:
     """The cards with the ask and the reply read from each unit's text;
     a unit that can't be read keeps its reading's words."""
@@ -233,19 +253,23 @@ def _example_cards(project, unit: str, facts: list) -> list[dict]:
             "topic_examples_unread", project_id=str(project.id), units=len(facts)
         )
         loaded = {}
+    diagnoses = _diagnoses(project, unit, facts)
     cards = []
     for fact in facts:
         text = loaded.get(transcript.canonical_unit_id(unit, fact.unit_id))
+        found = diagnoses[fact.pk]
         if not text or not text.get("content"):
             # No text, or text whose full content can't be read now: the
             # card keeps its reading's words, never a preview.
-            cards.append(example_card(fact))
+            cards.append(example_card(fact, diagnosis=found))
             continue
         turns = transcript.parse_turns(
             text["content"], unit=unit, broke_turn=fact.broke_turn, quotes=fact.quotes
         )
         call = transcript.holds_call(text["content"])
         ask, reply, _ = transcript.ask_and_reply(turns, call=call)
+        if found is not None:
+            found["quotes"] = transcript.in_broken_reply(found["quotes"], turns)
         cards.append(
             example_card(
                 fact,
@@ -254,6 +278,7 @@ def _example_cards(project, unit: str, facts: list) -> list[dict]:
                 # them, such as the caller's words, in its place.
                 reply=reply if call else reply or None,
                 tool_failed=transcript.tool_failed(turns),
+                diagnosis=found,
             )
         )
     return cards
@@ -299,7 +324,9 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
             rows = rows.filter(
                 fact__outcome__in=transcript.BUCKET_OUTCOMES[data["outcome"]]
             )
-        if data["kind"] == "ended_badly":
+        if data["kind"] == "ended_badly" or (
+            data["ended_badly"] and data["kind"] in ("ids", "all")
+        ):
             rows = rows.filter(fact__outcome__in=ENDED_BADLY)
         return rows
 
@@ -394,17 +421,22 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
                 ordered = ordered.filter(
                     Q(started_at__lt=at) | Q(started_at=at, id__lt=row_id)
                 )
-            page = list(ordered[: page_size + 1])
+            skip = data.get("offset") or 0
+            page = list(ordered[skip : skip + page_size + 1])
             if len(page) > page_size:
                 page = page[:page_size]
                 last = page[-1]
                 next_cursor = encode_cursor(last.started_at, last.id)
+        facts = [row.fact for row in page if row.fact is not None]
+        if data["words"]:
+            cards = _example_cards(project, unit, facts)
+        else:
+            found = _diagnoses(project, unit, facts)
+            cards = [example_card(fact, diagnosis=found[fact.pk]) for fact in facts]
         return self._gm.success_response(
             {
                 "total": total,
-                "rows": [
-                    example_card(row.fact) for row in page if row.fact is not None
-                ],
+                "rows": cards,
                 "next_cursor": next_cursor,
                 "daily": daily,
             }
@@ -499,6 +531,12 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                 turns, text.get("said"), broke_turn=broke_turn
             )
         reading = _reading(fact) if fact and missing else None
+        # Nothing is known of a unit whose reading went out with it (above).
+        found = (
+            transcript.diagnosis(fact, transcript.eval_names(project, [fact]))
+            if fact
+            else None
+        )
         started_at = fact.started_at if fact else text.get("time")
         return self._gm.success_response(
             {
@@ -518,6 +556,10 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                 "text_missing": missing,
                 "content_unavailable": unavailable,
                 "reading": reading,
+                "diagnosis": found,
+                "exchanges": []
+                if missing
+                else transcript.exchanges(project.id, text.get("exchanges")),
             }
         )
 
