@@ -1120,8 +1120,13 @@ func TestTheListsOfANewConnectionAreTold(t *testing.T) {
 	f := newFakeUpstream(t, "/mcp", nil)
 	c := connectFake(t, f, ClientConfig{ToolsCacheTTL: time.Hour})
 	var read atomic.Int32
-	c.SetOnListsRead(func() { read.Add(1) })
+	c.SetOnListsRead(func() {
+		if read.Add(1); !c.healthy.Load() { // the pool takes no lists of a client that is not healthy
+			t.Error("told before the new connection is in use")
+		}
+	})
 	for want := int32(1); want <= 3; want++ {
+		c.healthy.Store(false)
 		renewed, err := c.dial(t.Context())
 		if err != nil {
 			t.Fatal(err)

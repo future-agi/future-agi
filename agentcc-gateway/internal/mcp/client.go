@@ -345,7 +345,6 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 			}
 		}
 	}
-	c.listsRead()
 	return nil
 }
 
@@ -394,6 +393,7 @@ func (c *Client) install(t Transport) {
 	if err := transportErr(t); err != nil {
 		c.transportStopped(t, err)
 	}
+	c.listsRead()
 }
 
 func (c *Client) currentTransport() Transport {

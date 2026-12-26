@@ -824,8 +824,8 @@ func appendToolResult(req *geminiRequest, content geminiContent) {
 // and gives each the name of its call. Gemini takes results of one function in the order
 // of its calls, and a caller sends them in any order, each with the id of its call. An id
 // is not sent on: the v1 API and models before Gemini 3 do not have it. Of calls with one
-// id, a result answers the first that is open, and of the function that the caller named
-// with it. A result of no such call keeps its place.
+// id, a result answers the one of the function that the caller named with it, or else the
+// first that is still open. A result of no such call keeps its place.
 func orderResults(calls, results []geminiPart) {
 	type key struct{ id, name string }
 	places, taken := make(map[key][]int, 2*len(calls)), make([]bool, len(calls))
@@ -841,23 +841,28 @@ func orderResults(calls, results []geminiPart) {
 	}
 	var answers []answer
 	var slots []int
-	for i, part := range results {
-		result := part.FunctionResponse
-		if result == nil {
-			continue
-		}
-		of := key{result.id, result.given}
+	take := func(i int, of key) bool {
 		for open := places[of]; len(open) > 0; open = places[of] {
 			place := open[0]
-			places[of] = open[1:]
-			if taken[place] {
+			if places[of] = open[1:]; taken[place] {
 				continue
 			}
-			taken[place], result.Name = true, calls[place].FunctionCall.Name
-			answers, slots = append(answers, answer{place, part}), append(slots, i)
-			break
+			taken[place], results[i].FunctionResponse.Name = true, calls[place].FunctionCall.Name
+			answers, slots = append(answers, answer{place, results[i]}), append(slots, i)
+			return true
+		}
+		return false
+	}
+	var rest []int // the results that name no function, or none that has a call with their id
+	for i, part := range results {
+		if result := part.FunctionResponse; result != nil && (result.given == "" || !take(i, key{result.id, result.given})) {
+			rest = append(rest, i)
 		}
 	}
+	for _, i := range rest {
+		take(i, key{results[i].FunctionResponse.id, ""})
+	}
+	slices.Sort(slots)
 	slices.SortFunc(answers, func(a, b answer) int { return a.place - b.place })
 	for i, slot := range slots {
 		results[slot] = answers[i].part
