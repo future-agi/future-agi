@@ -21,7 +21,7 @@ const BUDGETS = {
   },
 };
 const WAITS =
-  "Counts every request with this tag since the update, but does not block them until it is changed and saved.";
+  "Blocks only requests with the metadata tag:season. The others with this tag are counted since the update, and not blocked until it is changed and saved.";
 
 async function openTags() {
   const user = userEvent.setup();
@@ -54,7 +54,7 @@ describe("Org config, Budgets: tag budgets from before the update", () => {
     expect(screen.getAllByText(WAITS)).toHaveLength(1);
 
     await user.click(
-      screen.getByRole("button", { name: "Let season:winter block them" }),
+      screen.getByRole("button", { name: "Let season:winter block all" }),
     );
 
     expect(screen.queryByText(WAITS)).toBeNull();
@@ -70,7 +70,7 @@ describe("Org config, Budgets: tag budgets from before the update", () => {
       "season:winter": { limit: 7 },
       "team:support": { limit: 0 },
     });
-    // Until that is saved it does not block.
+    // Until that is saved it waits.
     expect(screen.getAllByText(WAITS)).toHaveLength(1);
 
     // Put back as it was: a save of something else does not start it.
@@ -81,7 +81,9 @@ describe("Org config, Budgets: tag budgets from before the update", () => {
   it("says how a request carries a tag", async () => {
     await openTags();
     expect(
-      screen.getByText(/in the header x-agentcc-tags, or in its metadata/),
+      screen.getByText(
+        /in the header x-agentcc-tags, or in its metadata .* In a batch, each call needs it in its own metadata\.$/,
+      ),
     ).toBeInTheDocument();
   });
 });

@@ -74,7 +74,7 @@ def test_which_tag_budgets_somebody_saved(organization, sent, before, held, hold
 
     # The mark stands apart: the release before refuses a budget that has it.
     assert "request" not in str(stored)
-    assert _held(organization) == holds
+    assert set(_held(organization)) == {*holds, *held}
     in_force = with_request_tags(AgentccOrgConfig(organization=organization), stored)
     marked = [
         name
@@ -144,10 +144,21 @@ def test_only_a_save_of_the_budget_itself_marks_it(
     assert _active(organization).pk == old_budget.pk
     assert _sent(organization)[TAG]["request_tags"] is True
 
+    # One that was removed comes back with an older version as it was.
     save(UPDATE, budgets={"tags": {TAG: None}})
-    assert _held(organization) == []
+    assert not _active(organization).budgets.get("tags")
     auth_client.post(f"{VERSIONS}{old_budget.pk}/activate/")
-    assert _waiting(auth_client) == [TAG]
+    assert _waiting(auth_client) == []
+    assert _sent(organization)[TAG]["request_tags"] is True
+
+
+def test_the_marks_of_removed_budgets_do_not_grow_without_end(organization):
+    with patch("agentcc.services.request_tag_budgets.REMOVED_KEPT", 2):
+        for day in ("day:1", "day:2", "day:3", "day:4"):
+            before = {"tags": {name: OLD for name in _held(organization)[-1:]}}
+            save_tag_budgets(organization, {"tags": {day: OLD}}, before)
+
+    assert _held(organization) == ["day:2", "day:3", "day:4"]
 
 
 @pytest.mark.parametrize("route", ["update-config", "org-configs", "the writer"])

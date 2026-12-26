@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -133,14 +134,26 @@ func TestATagInTheHeaderCountsOnEveryRoute(t *testing.T) {
 	}
 }
 
-// The cost of a background response is known after its request has ended.
-func TestABackgroundResponseKeepsItsTags(t *testing.T) {
+// The cost of a background response is known after its request has ended. Until
+// then only the tags with a budget are stored, and nothing else that the caller sent.
+func TestABackgroundResponseKeepsItsTagsWithABudget(t *testing.T) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
-	rc.Agent.Tags = []string{"season:winter"}
-	rc.Metadata["team"], rc.CustomMetadataKeys = "core", []string{"team"}
+	rc.Agent.Tags = []string{"season:winter", "season:summer"}
+	rc.Metadata["team"], rc.Metadata["note"] = "core", "kept nowhere"
+	rc.CustomMetadataKeys = []string{"team", "note"}
+	level := &tenant.BudgetLevelConfig{Limit: 1}
+	org := &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{
+		Tags: map[string]*tenant.BudgetLevelConfig{"season:winter": level, "team:core": level},
+	}}
+	stored := backgroundPayer(rc, org)
+	for _, none := range [][]byte{stored, backgroundPayer(rc, nil), backgroundPayer(rc, &tenant.OrgConfig{})} {
+		if bytes.Contains(none, []byte("kept nowhere")) || bytes.Contains(none, []byte("summer")) {
+			t.Errorf("the payer holds what has no budget: %s", none)
+		}
+	}
 	var payer responsePayer
-	if err := json.Unmarshal(backgroundPayer(rc), &payer); err != nil {
+	if err := json.Unmarshal(stored, &payer); err != nil {
 		t.Fatal(err)
 	}
 	late := payer.lateRequest()

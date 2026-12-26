@@ -15,7 +15,11 @@ import {
 import { Icon } from "@iconify/react";
 import { useConfirmRemoval } from "../../hooks/useConfirmRemoval";
 import { useAvailableModels } from "../../hooks/useAvailableModels";
-import { entryAction, tagBudgetWaits } from "../../budgets/budgetLevels";
+import {
+  entryAction,
+  tagBudgetWaits,
+  waitingTagWords,
+} from "../../budgets/budgetLevels";
 import { matchBudgetKeyEntry } from "./matchBudgetKeyEntry";
 import {
   AddEntryRow,
@@ -156,7 +160,7 @@ KeyMatch.propTypes = {
 // tag: what it does, and the way to let it hold them. A save that changes the
 // budget lets it as well: the server decides that by comparing.
 const WaitingTag = ({ name, entry, onStart }) => {
-  const verb = entryAction(entry) === "throttle" ? "throttle" : "block";
+  const { holdsNow, hold, held } = waitingTagWords(name, entryAction(entry));
   return (
     <Stack
       direction="row"
@@ -166,15 +170,15 @@ const WaitingTag = ({ name, entry, onStart }) => {
       sx={{ mt: 0.5 }}
     >
       <Typography typography="s3" color="text.secondary">
-        {`Counts every request with this tag since the update, but does not ${verb} them until it is changed and saved.`}
+        {`${holdsNow}, and not ${held} until it is changed and saved.`}
       </Typography>
       <Button
         size="small"
         variant="outlined"
         onClick={onStart}
-        aria-label={`Let ${name} ${verb} them`}
+        aria-label={`Let ${name} ${hold} all`}
       >
-        {`Let it ${verb} them`}
+        {`Let it ${hold} all`}
       </Button>
     </Stack>
   );

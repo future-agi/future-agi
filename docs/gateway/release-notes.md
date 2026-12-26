@@ -245,24 +245,32 @@ keep all logs, do nothing or clear the field.
   nothing. A request that carries the tag in several ways counts once.
 - The header counts on every route, also on `/v1/messages`, `/v1/responses`, Gemini and
   speech, which did not read it before. Chat still refuses tags that are not valid. The
-  other routes leave them out and serve the request, as before. An async job, which only
-  the operator's own keys can start, still counts by `tag:<name>` alone when jobs are
-  shared through Redis.
+  other routes leave them out and serve the request, as before. A batch does not pass its
+  own headers on: each of its calls needs the tag in its metadata. An async job, which
+  only the operator's own keys can start, still counts by `tag:<name>` alone when jobs
+  are shared through Redis.
 - **A tag budget from before the update refuses nothing new by itself.** It counts all
   these requests from the update on and shows the spend, but it blocks or throttles
   them only after somebody has changed it and saved, or let it. Until then it holds what
-  it held before, and the Budgets page calls it "Counts only". What was counted since
-  the update counts at once when it is saved. A budget that only warns needs no save.
-  Once saved, a budget stays so until it is removed, also when an older version of the
-  settings is put back.
+  it held before, and the Budgets page says so: "Blocks tag:season only". What was
+  counted since the update counts at once when it is saved. A budget that only warns
+  needs no save. Once saved, a budget stays so, also when an older version of the
+  settings is put back or brings a removed budget back.
+- **In the period of the update** a saved budget can let through more than its limit, at
+  most twice that. Requests with `tag:<name>` from before the update stand in one count
+  and the others in a second one, and each is held to the limit by itself. The page shows
+  the larger of the two. With the next period both start again from zero, so this ends
+  there. For a budget with the period "total" it does not end: set its limit with that in
+  mind.
 - Budgets shows what the gateway counted for each tag. Before, it showed no amount. With
   Redis that is the count of the whole period; requests that were counted only since the
   update are in it from the update on. Without Redis a gateway counts in its own memory.
   When it was started inside the period, the page shows no amount and says from when it
-  counts.
+  counts. A gateway that gets a Redis for the first time counts there from then on.
 - A member who opens Budgets no longer reads "0% used" for the organization's budget.
-  In the default workspace a member reads the organization's spend, as in Analytics.
-  Elsewhere the page says that only an Owner or Admin sees it.
+  In the default workspace a member reads the organization's spend, as in Analytics,
+  from the request logs that are still kept. Elsewhere the page says that only an Owner
+  or Admin sees it.
 - `GET /agentcc/gateways/default/config/` has `waiting_tag_budgets`: the tag budgets that
   count and do not block yet. `GET /agentcc/spend-summary/` answers an Owner or Admin
   with `tag_spend` and `tag_spend_since`, and a member of the default workspace with
@@ -289,7 +297,7 @@ Proof: `TestATagBudgetHoldsEveryRequestWithItsTag`,
 
 **Who notices:** companies with a budget for a tag. **What to do:** to let a budget from
 before block, open Gateway settings, Org config, Budgets, Tag budgets, choose "Let it
-block them" and save; or send `"request_tags": true` in the budget's entry through
+block all" and save; or send `"request_tags": true` in the budget's entry through
 `update-config`. Look at the spend first: a budget that is already past its limit blocks
 from the save on.
 

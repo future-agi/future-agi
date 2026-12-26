@@ -279,6 +279,24 @@ export function spendPeriods(rows, { withTags = false } = {}) {
   return [...new Set(rows.filter(shown).map((r) => r.period))].sort();
 }
 
+// What a tag budget that waits for a save (tagBudgetWaits) does until then. It
+// holds the requests it held before the update, those with metadata named
+// "tag:<name>", and counts the others with its tag.
+const HOLDS = {
+  block: { holds: "Blocks", hold: "block", held: "blocked" },
+  throttle: { holds: "Throttles", hold: "throttle", held: "throttled" },
+};
+export function waitingTagWords(name, action) {
+  const { holds, hold, held } = HOLDS[action] || HOLDS.block;
+  const form = `tag:${String(name).split(":")[0]}`;
+  return {
+    chip: `${holds} ${form} only`,
+    holdsNow: `${holds} only requests with the metadata ${form}. The others with this tag are counted since the update`,
+    hold,
+    held,
+  };
+}
+
 // Whether the tag budget `name` counts every request with its tag, but blocks or
 // throttles by that only after somebody has saved it again. `waiting` is the
 // config read's waiting_tag_budgets. An entry with request_tags is one that is to

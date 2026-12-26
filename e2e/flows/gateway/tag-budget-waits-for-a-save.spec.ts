@@ -17,7 +17,7 @@ const PROVIDER = 'openai';
 const LIMIT = 0.000001;
 const UI_READY = 60_000;
 
-type Active = { result: { id: string; budgets: Record<string, unknown> } };
+type Active = { result: { budgets: Record<string, unknown> } };
 type Config = { result: { waiting_tag_budgets: string[] } };
 
 // An organization of its own: its provider, its key and its limit stay out of the shared one.
@@ -28,7 +28,7 @@ test('GW-E2E-094: A tag budget from before the update refuses nothing until the 
     area: 'gateway',
     userGoal: 'An owner whose tag budget is from before the update reads that it only counts, lets it block the requests with that tag, and sees them refused',
     steps: [
-      'put back a version of the settings that holds a tag budget which nobody saved since',
+      'have a tag budget in the settings that nobody saved since the update',
       'send requests with the tag in the x-agentcc-tags header, past the limit',
       'open Budgets and read what the tag budget does',
       'open Org config, press the button beside the tag budget and save',
@@ -40,7 +40,7 @@ test('GW-E2E-094: A tag budget from before the update refuses nothing until the 
       'the save sends the choice for that tag alone, and the tag is stored beside the settings, never inside a version of them',
       'after the save a request with the tag is refused as over budget, and one without it is answered',
     ],
-    browserChecks: ['the row says Counts only before the save and Blocks after it'],
+    browserChecks: ['the row says that only tag:project is blocked before the save, and Blocks after it'],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   test.setTimeout(420_000);
@@ -63,11 +63,11 @@ test('GW-E2E-094: A tag budget from before the update refuses nothing until the 
   });
   const key = (await actor.api.post<{ result: { key: string } }>('/agentcc/api-keys/', { name })).result.key;
 
-  // As the update leaves it: the budget stands in the active version, and nobody saved it since.
+  // As the update leaves it: the budget stands in the settings, and nothing says that
+  // somebody saved it. The next save, of something else, sends that to the gateway.
   await actor.api.post(SAVE, { budgets: { enabled: true, tags: { [tag]: { limit: LIMIT } } } });
-  const withBudget = (await actor.api.get<Active>(`${VERSIONS}active/`)).result.id;
-  await actor.api.post(SAVE, { budgets: { tags: { [tag]: null } } });
-  await actor.api.post(`${VERSIONS}${withBudget}/activate/`, {});
+  await probe.pg('DELETE FROM agentcc_held_request_tags WHERE organization_id = $1', [actor.organizationId]);
+  await actor.api.post(SAVE, { cache: { enabled: false } });
   expect(await waiting()).toEqual([tag]);
   expect(await storedTags()).toEqual([]);
 
@@ -86,12 +86,12 @@ test('GW-E2E-094: A tag budget from before the update refuses nothing until the 
       const answer = await tagged();
       expect(answer.status, answer.text).toBe(200);
     }
-    await chip(page, 'Counts only');
+    await chip(page, 'Blocks tag:project only');
 
     await page.goto(ORG_CONFIG_BUDGETS_ROUTE);
     const editor = page.getByRole('dialog', { name: 'Edit organization config' });
     await editor.getByRole('button', { name: /^Tag budgets/ }).click({ timeout: UI_READY });
-    await editor.getByRole('button', { name: `Let ${tag} block them`, exact: true }).click({ timeout: UI_READY });
+    await editor.getByRole('button', { name: `Let ${tag} block all`, exact: true }).click({ timeout: UI_READY });
     const saved = page.waitForResponse(
       res => UPDATE_CONFIG.test(new URL(res.url()).pathname) && res.request().method() === 'POST',
       { timeout: UI_READY },

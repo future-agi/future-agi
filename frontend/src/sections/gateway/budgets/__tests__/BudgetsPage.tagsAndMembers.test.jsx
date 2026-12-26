@@ -68,7 +68,7 @@ const heightOf = (id) =>
     data: lastGrid.props.rowData.find((one) => one.id === id),
   });
 const WAITS =
-  "Counts every request with this tag since the update. Let it block them in Org config.";
+  "Blocks only requests with the metadata tag:season. The others with this tag are counted since the update. Let it block all in Org config.";
 const STARTED = "2026-12-26T11:02:00Z";
 const wide = window.matchMedia;
 
@@ -122,17 +122,34 @@ describe("Budgets page: tags", () => {
     ).toBeInTheDocument();
   });
 
-  it("says beside a budget from before the update that it does not block yet", () => {
+  it("says beside a budget from before the update what it blocks, and what it only counts", () => {
     renderPage();
     expect(row("tags:season:winter").getByText("$6.00")).toBeInTheDocument();
     expect(row("tags:season:winter").getByText(WAITS)).toBeInTheDocument();
-    expect(row("tags:season:winter").getByText("Counts only")).toBeVisible();
+    expect(
+      row("tags:season:winter").getByText("Blocks tag:season only"),
+    ).toBeVisible();
     expect(row("tags:season:summer").getByText("Blocks")).toBeVisible();
     expect(heightOf("tags:season:winter")).toBeGreaterThan(
       heightOf("tags:season:summer"),
     );
     // The others wait for nothing.
     expect(screen.getAllByText(WAITS)).toHaveLength(1);
+  });
+
+  it("says that one which throttles throttles only those", () => {
+    state.budgets.tags["season:winter"] = {
+      limit: 5,
+      period: "daily",
+      on_exceed: "throttle",
+      throttle_rpm: 2,
+    };
+    renderPage();
+    const throttled = row("tags:season:winter");
+    expect(throttled.getByText("Throttles tag:season only")).toBeVisible();
+    expect(
+      throttled.getByText(/^Throttles only .* Let it throttle all in Org/),
+    ).toBeInTheDocument();
   });
 
   it("says the same on the cards of a narrow page", () => {
@@ -143,7 +160,7 @@ describe("Budgets page: tags", () => {
     renderPage();
     expect(screen.queryByTestId("ag-grid")).toBeNull();
     const card = within(screen.getByText(WAITS).closest("li"));
-    expect(card.getByText("Counts only")).toBeInTheDocument();
+    expect(card.getByText("Blocks tag:season only")).toBeInTheDocument();
     expect(card.getByText("$6.00")).toBeInTheDocument();
   });
 
@@ -153,10 +170,14 @@ describe("Budgets page: tags", () => {
     renderPage();
     expect(
       row("tags:season:winter").getByText(
-        /Counts every request with this tag since the update, but does not block them yet\.$/,
+        /Blocks only requests with the metadata tag:season\. The others with this tag are counted since the update, and not blocked yet\.$/,
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Let it block them/)).toBeNull();
+    expect(screen.queryByText(/Let it block/)).toBeNull();
+    // Logs that their keep time deleted are not in a member's number.
+    expect(
+      screen.getByText(/from the request logs that are still kept\.$/),
+    ).toBeInTheDocument();
   });
 });
 

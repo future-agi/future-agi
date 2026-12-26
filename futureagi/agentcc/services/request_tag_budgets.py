@@ -28,6 +28,9 @@ OLDER_GATEWAY = (
 )
 _OLDER_GATEWAY_SECONDS = 60 * 60
 
+# Of so many removed budgets the mark is kept, the last ones.
+REMOVED_KEPT = 1000
+
 
 def _tags(budgets: Any) -> Mapping[str, Any]:
     tags = budgets.get("tags") if isinstance(budgets, Mapping) else None
@@ -40,7 +43,7 @@ def _parts(entry: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
     return rest, any(entry.get(name) is True for name in _NAMES)
 
 
-def _held(org_id: Any) -> set[str]:
+def _held(org_id: Any) -> list[str]:
     from agentcc.models import AgentccHeldRequestTags
 
     tags = (
@@ -48,7 +51,7 @@ def _held(org_id: Any) -> set[str]:
         .values_list("tags", flat=True)
         .first()
     )
-    return set(tags or ())
+    return list(tags or ())
 
 
 def save_tag_budgets(org: Any, budgets: Any, before: Any) -> Any:
@@ -57,7 +60,7 @@ def save_tag_budgets(org: Any, budgets: Any, before: Any) -> Any:
     That is one that is new or changed against ``before``, the section of the version
     that was active, and one that is sent with ``request_tags``. The same entry sent
     back, as a save of something else does, is no save of it. One that was saved once
-    stays so until it is removed.
+    stays so, also when it is removed and an older version brings it back.
 
     Call it on every route that saves settings, in the transaction of the save and
     before the version is checked. Not where an older version is put back.
@@ -67,6 +70,7 @@ def save_tag_budgets(org: Any, budgets: Any, before: Any) -> Any:
     if not _tags(budgets) and not _tags(before):
         return budgets
     stored, held = _tags(before), _held(org.pk)
+    marks = set(held)
     kept: dict[str, Any] = {}
     saved: set[str] = set()
     for name, entry in _tags(budgets).items():
@@ -76,11 +80,12 @@ def save_tag_budgets(org: Any, budgets: Any, before: Any) -> Any:
         kept[name], asked = _parts(entry)
         was = stored.get(name)
         same = isinstance(was, Mapping) and _parts(was)[0] == kept[name]
-        if asked or not same or name in held:
+        if asked or not same or name in marks:
             saved.add(name)
-    if saved != held:
+    removed = [name for name in held if name not in saved][-REMOVED_KEPT:]
+    if (marked := [*removed, *sorted(saved)]) != held:
         AgentccHeldRequestTags.objects.update_or_create(
-            organization=org, defaults={"tags": sorted(saved)}
+            organization=org, defaults={"tags": marked}
         )
     return {**budgets, "tags": kept} if kept else budgets
 
@@ -91,7 +96,7 @@ def with_request_tags(config: Any, budgets: Any) -> Any:
     tags = _tags(budgets)
     if not tags or not config.organization_id:
         return budgets
-    held = _held(config.organization_id)
+    held = set(_held(config.organization_id))
     if not held:
         return budgets
     marked = {
@@ -111,7 +116,7 @@ def waiting_tag_budgets(org_id: Any, budgets: Any) -> list[str]:
     levels = _tags(_transform_budgets(budgets)) if _tags(budgets) else {}
     if not levels:
         return []
-    held = _held(org_id)
+    held = set(_held(org_id))
     return sorted(
         name
         for name, entry in levels.items()

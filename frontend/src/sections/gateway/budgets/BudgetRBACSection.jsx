@@ -72,6 +72,7 @@ import {
   savedAtMs,
   spendPeriods,
   tagBudgetWaits,
+  waitingTagWords,
 } from "./budgetLevels";
 import { useBudgetSpend } from "./hooks/useBudgetSpend";
 import SetBudgetDialog from "./SetBudgetDialog";
@@ -125,10 +126,10 @@ const isOverLimit = (row) =>
 // who can save it reads how to change that.
 function waitingTagText(row) {
   if (!row?.waitsForSave) return null;
-  const verb = row.action === "throttle" ? "throttle" : "block";
+  const { holdsNow, hold, held } = waitingTagWords(row.name, row.action);
   return row.canEdit
-    ? `Counts every request with this tag since the update. Let it ${verb} them in Org config.`
-    : `Counts every request with this tag since the update, but does not ${verb} them yet.`;
+    ? `${holdsNow}. Let it ${hold} all in Org config.`
+    : `${holdsNow}, and not ${held} yet.`;
 }
 
 const HIDDEN_SPEND = "Only an Owner or Admin sees the spend";
@@ -142,11 +143,14 @@ const levelCount = (n) => `${n} ${n === 1 ? "level" : "levels"}`;
 const AMOUNTS_LINE = 16;
 // The "$X over" line under the bar (s3 at 1.3 line height plus the gap).
 const OVER_LIMIT_LINE = 20;
+// What a waiting tag budget does (waitingTagText): up to five lines.
+const WAITING_LINES = 76;
 const BASE_ROW = ROW_HEIGHT.twoLine;
 const rowHeightOf = (row) =>
   (row?.overriddenBy ? BASE_ROW + 20 : BASE_ROW) +
   (isOverLimit(row) ? OVER_LIMIT_LINE : 0) +
-  (pastLimitText(row) || row?.waitsForSave ? 48 : 0) +
+  (row?.waitsForSave ? WAITING_LINES : 0) +
+  (pastLimitText(row) && !row.waitsForSave ? 48 : 0) +
   (row?.amountsWrapped ? AMOUNTS_LINE : 0);
 
 // The organization's budget period (the period a Set budget save counts
@@ -163,9 +167,11 @@ function orgPeriodText(period) {
 // block with a 429, log a warning, or past the limit allow only the set
 // number of requests a minute, counted on each gateway replica.
 function actionChip(row) {
-  if (row.waitsForSave) return { tone: "neutral", label: "Counts only" };
-  if (row.action === "block") return { tone: "error", label: "Blocks" };
-  if (row.action === "throttle") return { tone: "warning", label: "Throttles" };
+  const part =
+    row.waitsForSave && waitingTagWords(row.name, row.action).chip;
+  if (row.action === "block") return { tone: "error", label: part || "Blocks" };
+  if (row.action === "throttle")
+    return { tone: "warning", label: part || "Throttles" };
   return { tone: "neutral", label: "Warns" };
 }
 
@@ -423,7 +429,7 @@ function ActionCell({ data }) {
   const chip = actionChip(data);
   return (
     <Stack justifyContent="center" gap={0.25} sx={{ height: 1, minWidth: 0 }}>
-      <Box>
+      <Box sx={{ overflow: "hidden" }} title={chip.label}>
         <GatewayStatusChip tone={chip.tone} label={chip.label} />
       </Box>
       {data.action === "throttle" && (
@@ -999,8 +1005,9 @@ export default function BudgetRBACSection() {
           <Stack spacing={0.75} sx={{ mt: 1.5 }}>
             {showsOrgSpend && (
               <Typography typography="s2" color="text.secondary">
-                Organization spend for each budget&apos;s period, from the
-                request logs.
+                {canEdit
+                  ? "Organization spend for each budget's period, from the request logs."
+                  : "Organization spend for each budget's period, from the request logs that are still kept."}
                 <InfoHint
                   label="About budget spend"
                   title="The gateway checks each limit against its own count of this spend, which can be lower than the bar after a gateway restart or a change of the budget's period."

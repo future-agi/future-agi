@@ -20,7 +20,8 @@ class AgentccHeldRequestTags(models.Model):
         primary_key=True,
         related_name="agentcc_held_request_tags",
     )
-    # The keys of budgets.tags, such as "season:winter".
+    # The keys of budgets.tags, such as "season:winter": first those that were removed
+    # since, which an older version of the settings can bring back.
     tags = models.JSONField(default=list, blank=True)
     saved_at = models.DateTimeField(auto_now=True)
 
