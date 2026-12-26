@@ -30,6 +30,8 @@ from agentcc.services.config_push import (
     rendered_org_payload,
     unbuilt_reason,
 )
+from agentcc.services.usage_state import HEADER as USAGE_STATE_HEADER
+from agentcc.services.usage_state import usage_state_mark
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -314,4 +316,6 @@ class OrgConfigBulkView(APIView):
             )
         response = self._gm.success_response(result)
         response.data["unbuilt_org_ids"] = skipped
+        if mark := usage_state_mark():
+            response[USAGE_STATE_HEADER] = mark
         return response
