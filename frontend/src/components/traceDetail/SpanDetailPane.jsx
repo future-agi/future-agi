@@ -1692,7 +1692,13 @@ EvalCard.propTypes = { ev: PropTypes.object, spanLabel: PropTypes.string };
 
 /* ── AnnotationsTabContent — uses ScoresListSection ── */
 
-const AnnotationsTabContent = ({ spanId, traceId, projectId, onAction }) => (
+const AnnotationsTabContent = ({
+  spanId,
+  traceId,
+  projectId,
+  onAction,
+  canEdit = true,
+}) => (
   <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
     <Box sx={{ flex: 1, overflow: "auto", p: 2 }}>
       <ScoresListSection
@@ -1704,7 +1710,7 @@ const AnnotationsTabContent = ({ spanId, traceId, projectId, onAction }) => (
         title=""
         openQueueItemOnRowClick
         renderActions={
-          onAction ? (
+          onAction && canEdit ? (
             <Button
               size="small"
               variant="outlined"
@@ -1729,6 +1735,7 @@ AnnotationsTabContent.propTypes = {
   traceId: PropTypes.string,
   projectId: PropTypes.string,
   onAction: PropTypes.func,
+  canEdit: PropTypes.bool,
 };
 
 /* ── EventCard — formatted event display ── */
@@ -2232,6 +2239,7 @@ const SpanDetailPane = ({
   initialEvalFocus = false,
   drawerOpen = true,
   readOnly = false,
+  canEdit = true,
   skillCoverage = null,
 }) => {
   const [activeTab, setActiveTab] = useState("preview");
@@ -2534,7 +2542,7 @@ const SpanDetailPane = ({
           traceId={span?.trace}
           spanId={span?.id}
           projectId={projectId}
-          readOnly={readOnly}
+          readOnly={readOnly || !canEdit}
         />
       </Box>
 
@@ -2840,6 +2848,7 @@ const SpanDetailPane = ({
             traceId={span?.trace}
             projectId={projectId}
             onAction={onAction}
+            canEdit={canEdit}
           />
         )}
 
@@ -3517,6 +3526,7 @@ SpanDetailPane.propTypes = {
   initialEvalFocus: PropTypes.bool,
   drawerOpen: PropTypes.bool,
   readOnly: PropTypes.bool,
+  canEdit: PropTypes.bool,
   // From the trace's skills read (SKILL-TRACES §6.6 endpoint 7): the ids of
   // spans that started before the first load, and that skill's name.
   skillCoverage: PropTypes.shape({
