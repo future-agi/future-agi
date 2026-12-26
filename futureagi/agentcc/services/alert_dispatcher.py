@@ -27,10 +27,12 @@ threshold that is crossed during the cooldown stays pending like any event.
 
 State lives on the alert row (migration 0048_r7_email_alert_state):
 ``dispatch_state = {"pending": {event: {count, first_at, last_at, context}},
-"budget_keys": {key: expires_at}, "retry": {failures, at}, "last_sent": [event]}``.
+"budget_keys": {key: expires_at}, "retry": {failures, at}, "last_sent": [event],
+"certificate_unverified": bool}``.
 retry is there after a failed send: how many failed in a row and when to try
 again. A send that works and an edit of the mail settings empty it. last_sent
-names the events of the last email. budget.exceeded is recorded once per
+names the events of the last email, and certificate_unverified says that it went to a
+mail server whose certificate could not be verified. budget.exceeded is recorded once per
 budget key per alert (contract K1: the refusal's level and period start, else
 its error code and UTC day; log_ingestion._budget_dedupe_key). A key is kept
 until its period is over (claim_budget_key), so a refusal storm never sends a
@@ -178,12 +180,34 @@ def _state(alert):
         "budget_keys": dict(keys) if isinstance(keys, dict) else {},
         "retry": state.get("retry") or {},
         "last_sent": state.get("last_sent") or [],
+        "certificate_unverified": bool(state.get("certificate_unverified")),
     }
 
 
 def _write(alert_id, **fields):
     """Write dispatcher fields without touching the alert's updated_at."""
     AgentccEmailAlert.no_workspace_objects.filter(id=alert_id).update(**fields)
+
+
+def note_certificate(alert, result):
+    """Keep on the alert whether its last email went to a mail server whose certificate
+    could not be verified (email_sender._send_via_smtp). A failed send says nothing."""
+    if not result.get("success"):
+        return
+    unverified = bool(result.get("certificate_unverified"))
+    if unverified == _state(alert)["certificate_unverified"]:
+        return
+    with transaction.atomic():
+        current = (
+            AgentccEmailAlert.no_workspace_objects.select_for_update()
+            .filter(id=alert.id)
+            .first()
+        )
+        if current is not None:
+            _write(
+                current.id,
+                dispatch_state=_state(current) | {"certificate_unverified": unverified},
+            )
 
 
 def _clip(value):
@@ -426,6 +450,7 @@ def _send_one(alert_id, now):
     if result.get("success"):
         if alert.last_error or alert.last_error_at:
             _write(alert.id, last_error="", last_error_at=None)
+        note_certificate(alert, result)
         logger.info(
             "email_alert_sent",
             alert_id=str(alert.id),

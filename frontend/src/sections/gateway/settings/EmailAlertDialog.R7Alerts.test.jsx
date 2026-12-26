@@ -316,6 +316,19 @@ describe("EmailAlertsCard (R7 alerts)", () => {
     ).toBeEnabled();
   });
 
+  it("says when a mail server's certificate could not be verified", () => {
+    mockAlerts.data = [{ ...alert, certificate_unverified: true }];
+    mockOrganization.orgLevel = 8;
+    const { unmount } = render(<EmailAlertsCard />);
+    expect(
+      screen.getByText(/certificate could not be verified.*save this alert/),
+    ).toBeInTheDocument();
+    unmount();
+    mockAlerts.data = [{ ...alert, certificate_unverified: false }];
+    render(<EmailAlertsCard />);
+    expect(screen.queryByText(/certificate/)).toBeNull();
+  });
+
   it("says that no email comes while request logging is off", () => {
     mockAlerts.data = [alert];
     mockOrganization.orgLevel = 8;

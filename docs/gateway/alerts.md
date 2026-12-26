@@ -20,4 +20,10 @@ trust store. If your SMTP server uses a certificate from a private CA, set
 `SSL_CERT_FILE` (or `SSL_CERT_DIR`) in the environment of the service that
 sends alerts to a bundle that contains that CA. Python reads these
 variables when it builds the default trust store. Without it, the send
-fails with a certificate verification error.
+fails, and the alert and **Send test** say that the certificate could not be
+verified.
+
+An alert that was last saved in a version before this check still sends its mail
+when the certificate cannot be verified. Its line under **Email alerts** says so
+then. Give the mail server a certificate that can be verified, or set
+`SSL_CERT_FILE`, and save the alert again: from then on it is checked.

@@ -49,7 +49,11 @@ const Cell = ({ children }) => (
 );
 Cell.propTypes = { children: PropTypes.node };
 
-// The alert's name, when it was last sent and its last failed delivery.
+const CERTIFICATE_UNVERIFIED =
+  "The mail server's certificate could not be verified. Emails are still sent. Give the server a certificate that can be verified, or set SSL_CERT_FILE for the service that sends alerts, and save this alert again. From then on it is checked.";
+
+// The alert's name, when it was last sent, its last failed delivery and what is
+// wrong with its mail server.
 function NameCell({ data }) {
   return (
     <Stack justifyContent="center" sx={{ height: 1, minWidth: 0 }}>
@@ -78,6 +82,13 @@ function NameCell({ data }) {
               </>
             )}
             {`: ${data.last_error}`}
+          </Typography>
+        </OverflowTooltip>
+      )}
+      {data.certificate_unverified && (
+        <OverflowTooltip title={CERTIFICATE_UNVERIFIED}>
+          <Typography typography="s3" color="warning.main" noWrap>
+            {CERTIFICATE_UNVERIFIED}
           </Typography>
         </OverflowTooltip>
       )}

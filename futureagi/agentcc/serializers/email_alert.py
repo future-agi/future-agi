@@ -8,6 +8,7 @@ from rest_framework import serializers
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.serializers.notification_filters import NotificationFiltersSerializer
 from agentcc.services.alert_dispatcher import threshold_errors
+from agentcc.services.email_sender import VERIFY_CERTIFICATE
 from agentcc.services.notification_filters import FilterError, normalize_filters
 from agentcc.services.url_safety import (
     SMTP_PRIVATE_HOST_ERROR,
@@ -33,6 +34,8 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
     # Whether a Temporal worker is sending event emails, set by the list view
     # (None elsewhere): with none, events are not emailed.
     delivery_worker_available = serializers.SerializerMethodField()
+    # The last email went to a mail server whose certificate could not be verified.
+    certificate_unverified = serializers.SerializerMethodField()
     filters = NotificationFiltersSerializer(read_only=True)
 
     class Meta:
@@ -53,6 +56,7 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
             "last_error",
             "last_error_at",
             "delivery_worker_available",
+            "certificate_unverified",
             "created_at",
             "updated_at",
         ]
@@ -69,6 +73,9 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
     def get_delivery_worker_available(self, obj):
         return self.context.get("delivery_worker_available")
 
+    def get_certificate_unverified(self, obj):
+        return bool((obj.dispatch_state or {}).get("certificate_unverified"))
+
     def get_provider_config(self, obj):
         """Return masked config (hide sensitive values)."""
         if not obj.encrypted_config:
@@ -83,7 +90,7 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
                     and value
                 ):
                     masked[key] = MASKED_CREDENTIAL
-                else:
+                elif key != VERIFY_CERTIFICATE:  # not a setting that a caller has
                     masked[key] = value
             return masked
         except Exception:
@@ -294,7 +301,11 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         if provider_changed or provider_config is not None:
             # Corrected mail settings are tried at once, not after the wait
             # that the failed sends built up (services/alert_dispatcher.py).
-            instance.dispatch_state = {**(instance.dispatch_state or {}), "retry": {}}
+            instance.dispatch_state = {
+                **(instance.dispatch_state or {}),
+                "retry": {},
+                "certificate_unverified": False,
+            }
         if provider_config is not None:
             current_config = {}
             if instance.encrypted_config:
@@ -352,6 +363,8 @@ def _merge_smtp_provider_config(current_config: dict, incoming_config: dict) -> 
     elif "use_tls" not in merged or merged["use_tls"] is None:
         merged["use_tls"] = True
 
+    # From this save on, and whatever the caller sent.
+    merged[VERIFY_CERTIFICATE] = True
     return merged
 
 

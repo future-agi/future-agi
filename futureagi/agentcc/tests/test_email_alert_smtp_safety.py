@@ -3,6 +3,7 @@
 import json
 import logging
 import smtplib
+import ssl
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -207,6 +208,7 @@ def test_saved_password_is_not_kept_for_another_smtp_server(
     assert accepted.status_code == 200, accepted.content
     alert.refresh_from_db()
     assert CredentialManager.decrypt(bytes(alert.encrypted_config)) == {
+        "verify_certificate": True,
         **SAVED_LOGIN,
         **server,
         "password": "new-password",
@@ -262,7 +264,9 @@ def test_public_smtp_host_is_accepted_on_save_and_test(auth_client):
     assert test_response.status_code == 200, test_response.content
     mock_smtp.assert_called_once_with(PUBLIC_IP, 587, timeout=15)
     assert mock_server._host == "smtp.example.com"
-    mock_server.starttls.assert_called_once_with()
+    mock_server.starttls.assert_called_once()
+    tls = mock_server.starttls.call_args.kwargs["context"]
+    assert tls.verify_mode == ssl.CERT_REQUIRED and tls.check_hostname
     mock_server.sendmail.assert_called_once()
 
 

@@ -215,6 +215,11 @@ def _send_via_resend(config, recipients, subject, body):
     }
 
 
+# In the saved settings of an SMTP alert: set with each save of its mail settings
+# (serializers.email_alert).
+VERIFY_CERTIFICATE = "verify_certificate"
+
+
 def _send_via_smtp(config, recipients, subject, body):
     """Send email via SMTP."""
     host = config.get("host", "")
@@ -248,20 +253,47 @@ def _send_via_smtp(config, recipients, subject, body):
     msg["Message-ID"] = make_msgid(domain=domain or None)
     msg.attach(MIMEText(body, "html"))
 
-    server = None
+    def send(tls):
+        _smtp_session(
+            (addresses[0], port_int, clean_host.rstrip(".")),
+            tls,
+            (username, password),
+            (from_email, recipients, msg.as_string()),
+        )
+
     try:
-        server = smtplib.SMTP(addresses[0], port_int, timeout=15)
-        server.__dict__["_host"] = clean_host.rstrip(".")
-        if use_tls:
-            server.starttls()
-        if username and password:
-            server.login(username, password)
-        server.sendmail(from_email, recipients, msg.as_string())
+        try:
+            send(ssl.create_default_context() if use_tls else None)
+        except ssl.SSLCertVerificationError:
+            if config.get(VERIFY_CERTIFICATE) is True:
+                raise
+            # An alert from before the certificate was part of its settings goes on
+            # until somebody saves it again. The card says so.
+            unverified = ssl.create_default_context()
+            unverified.check_hostname = False
+            unverified.verify_mode = ssl.CERT_NONE
+            send(unverified)
+            return {"success": True, "certificate_unverified": True}
         return {"success": True}
     except OSError as exc:
         # smtplib.SMTPException and ssl.SSLError subclass OSError.
         logger.warning("Failed to send alert email via SMTP (%s)", type(exc).__name__)
         return {"success": False, "error": _failure_reason("smtp", exc)}
+
+
+def _smtp_session(target, tls, login, mail):
+    """One connection to the checked address of an SMTP server, for one mail. ``tls``:
+    the context for STARTTLS, None without."""
+    address, port, host = target
+    server = None
+    try:
+        server = smtplib.SMTP(address, port, timeout=15)
+        server.__dict__["_host"] = host  # the name that the certificate is for
+        if tls is not None:
+            server.starttls(context=tls)
+        if all(login):
+            server.login(*login)
+        server.sendmail(*mail)
     finally:
         if server:
             try:
@@ -319,6 +351,13 @@ SMTP_AUTH_FAILED = "The SMTP server did not accept the username and password."
 
 SMTP_REFUSED = "The SMTP server refused the sender, a recipient or the message."
 
+SMTP_CERTIFICATE_UNVERIFIED = (
+    "The certificate of the SMTP server could not be verified, so nothing was sent. It "
+    "has ended, is for another host name, or comes from an authority that this "
+    "installation does not know. For an authority of your own, set SSL_CERT_FILE for "
+    "the service that sends alerts."
+)
+
 PROVIDER_REFUSED = (
     "The email provider refused the request. Check the API key and the from address."
 )
@@ -340,6 +379,7 @@ _PUBLIC_ERRORS = frozenset(
         SMTP_CONNECT_FAILED,
         SMTP_AUTH_FAILED,
         SMTP_REFUSED,
+        SMTP_CERTIFICATE_UNVERIFIED,
         PROVIDER_REFUSED,
         PROVIDER_UNREACHABLE,
         SEND_FAILED,
@@ -373,6 +413,8 @@ def _failure_reason(provider, exc):
         return SMTP_REFUSED
     if isinstance(exc, smtplib.SMTPConnectError):
         return SMTP_CONNECT_FAILED
+    if provider == "smtp" and isinstance(exc, ssl.SSLCertVerificationError):
+        return SMTP_CERTIFICATE_UNVERIFIED
     if isinstance(exc, requests.RequestException):
         return PROVIDER_UNREACHABLE
     if isinstance(exc, smtplib.SMTPException | ssl.SSLError):
@@ -401,7 +443,9 @@ def send_test_email(alert, recipient=None):
     """Send a test email through the alert's stored provider now, to its recipients or
     to ``recipient``. The cooldown neither stops it nor starts with it: the first real
     event after a test is sent."""
-    return deliver_email(
+    from agentcc.services.alert_dispatcher import note_certificate
+
+    result = deliver_email(
         alert,
         [recipient] if recipient else alert.recipients,
         f"[Agentcc] Alert: {event_label('test.email')}",
@@ -411,6 +455,8 @@ def send_test_email(alert, recipient=None):
             {"message": "This is a test email from Agentcc Gateway."},
         ),
     )
+    note_certificate(alert, result)
+    return result
 
 
 def event_label(event_type):
