@@ -7,6 +7,8 @@ import pytest
 from tracer.services.clickhouse.exact_graph_reads import _session_having_clause
 from tracer.services.clickhouse.query_builders.session_list import (
     SessionListQueryBuilder,
+)
+from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -38,11 +40,12 @@ def test_session_list_message_filters_compile_literal_needles(
     ]
     b1 = SessionListQueryBuilder(project_id="proj-1", filters=filters)
     b2 = SessionListQueryBuilderV2(project_id="proj-1", filters=filters)
-    queries = [
-        b1.build(),
-        b1.build_count_query(),
-        b2.build_candidate_page_query(),
-    ]
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        queries = [
+            b1.build(),
+            b1.build_count_query(),
+            b2.build_candidate_page_query(),
+        ]
     for sql, params in queries:
         assert "ILIKE" not in sql
         assert "LIKE" not in sql
