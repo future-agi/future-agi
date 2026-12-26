@@ -160,4 +160,5 @@ class ManagedToolsSwitchConfigPushTests(TestCase):
             response = ManagedToolSettingsView.as_view()(request)
 
         assert response.status_code == 503
-        assert "gateway" in str(response.data.get("detail", "")).lower()
+        assert response.data.get("code") == "gateway_unavailable"
+        assert "gateway" in str(response.data.get("message", "")).lower()

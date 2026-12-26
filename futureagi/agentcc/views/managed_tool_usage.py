@@ -20,6 +20,7 @@ from agentcc.services import managed_tool_usage as usage
 from agentcc.services.config_push import OrgConfigRejected
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.general_methods import GeneralMethods
 
 
 class ManagedToolUsageQuerySerializer(serializers.Serializer):
@@ -213,9 +214,10 @@ class ManagedToolSettingsView(APIView):
         except OrgConfigRejected as exc:
             raise ValidationError({"config": [str(exc)]}) from exc
         except usage.GatewayPushError as exc:
-            return Response(
-                {"detail": str(exc)},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            return GeneralMethods().custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                str(exc),
+                code="gateway_unavailable",
             )
         return Response(
             usage.settings_for(org, workspace),
