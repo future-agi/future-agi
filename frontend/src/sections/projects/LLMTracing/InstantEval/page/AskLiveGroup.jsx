@@ -20,6 +20,8 @@ import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { hubUnitMeta } from "../instantEvalUnits";
 import {
   LIVE_TASKS_KEY,
+  STOP_ONCE_STARTED,
+  canStopLiveTask,
   stopLiveTask,
   useLiveQuestions,
   useLiveSplits,
@@ -58,7 +60,7 @@ function LiveCard({ task, onStop, stopping, canStop, why = null, split }) {
     enabled: task.status === "running",
   });
   const noun = hubUnitMeta(task.unit, unitWord).noun;
-  const running = task.status === "running";
+  const running = canStopLiveTask(task);
   // One question: rows answered. Several: answers, a row giving one each.
   const word =
     task.questions > 1 ? (count === 1 ? "answer" : "answers") : "answered";
@@ -158,13 +160,7 @@ function LiveCard({ task, onStop, stopping, canStop, why = null, split }) {
           )}
         </Stack>
         <Tooltip
-          title={
-            !canStop
-              ? VIEWER_CANT_RUN
-              : !running
-                ? "It can be stopped once it starts"
-                : ""
-          }
+          title={!canStop ? VIEWER_CANT_RUN : !running ? STOP_ONCE_STARTED : ""}
           arrow
         >
           <span>

@@ -73,7 +73,9 @@ import {
   AskRefused,
   HISTORY_KEY,
   LiveTaskUnchecked,
+  STOP_ONCE_STARTED,
   askError,
+  canStopLiveTask,
   deleteAskRun,
   findContinuousTask,
   useInstantEvalHistory,
@@ -1822,6 +1824,8 @@ export default function AskRunView({
       enqueueSnackbar("Couldn't stop the live eval. Try again.", {
         variant: "error",
       });
+      // Read it again: it may have moved on (or the stop took effect).
+      await liveTask.refetch();
     } finally {
       setKeepBusy(false);
     }
@@ -2217,6 +2221,9 @@ export default function AskRunView({
                     liveUnit && liveFilters && run.status === "done"
                       ? {
                           live: answeredLive,
+                          stopBlocked: canStopLiveTask(liveTask.data)
+                            ? null
+                            : STOP_ONCE_STARTED,
                           plural: meta.plural,
                           what: keepWhat,
                           disabled: !canRun || keepBusy || liveTask.isLoading,
