@@ -6,6 +6,7 @@ import {
   answerName,
   answerNote,
   answerTitle,
+  apartText,
   beforeText,
   changeCell,
   changeSentence,
@@ -20,6 +21,7 @@ import {
   matchesByChance,
   number,
   percent,
+  sortRows,
   worstAnswer,
 } from "../scoreText";
 import {
@@ -125,9 +127,56 @@ describe("the row of a score", () => {
         }),
       ),
     ).toEqual({ figure: "72", rest: "on average, 0 to 100" });
+  });
+
+  it("says of written answers what the score's own page says first", () => {
+    const row = (said_most) =>
+      headline(overviewRow("w", { kind: "text", n: 74, said_most }));
+    expect(row({ text: "Too long", n: 17 })).toEqual({
+      figure: "23%",
+      rest: "“Too long”",
+    });
+    // Nothing was written twice: it is the latest, and says so.
+    expect(row({ text: "Too long", n: 1 })).toEqual({
+      figure: "",
+      rest: "Latest: “Too long”",
+    });
+    expect(row(null)).toEqual({ figure: "", rest: "—" });
+  });
+
+  it("names two categories where neither stands out", () => {
+    const second = { value: 0.28, category: "Too long" };
     expect(
-      headline(overviewRow("w", { kind: "text", latest: "Too long" })).quote,
-    ).toBe("Too long");
+      headline(
+        overviewRow("c", {
+          headline: { value: 0.3, category: "Missing step", second },
+        }),
+      ),
+    ).toEqual({ figure: "30%", rest: "Missing step, 28% Too long" });
+  });
+
+  it("puts what got worse first, else goes by one column", () => {
+    const rows = [
+      overviewRow("t", { n: 519, differ: 23, last_at: "2026-11-05T09:00:00Z" }),
+      overviewRow("a", {
+        n: 298,
+        change: { delta: 6, clear: true, better: null },
+        last_at: "2026-11-05T11:00:00Z",
+      }),
+      overviewRow("s", {
+        n: 261,
+        differ: 38,
+        change: { delta: -0.3, clear: true, better: false },
+      }),
+    ];
+    const names = (by) => sortRows(rows, by).map((row) => row.label.name);
+    expect(names("")).toEqual(["Quality", "Helpful", "helpfulness"]);
+    expect(names("answers")).toEqual(["Helpful", "helpfulness", "Quality"]);
+    expect(names("differ")).toEqual(["Quality", "Helpful", "helpfulness"]);
+    expect(names("last")).toEqual(["helpfulness", "Quality", "Helpful"]);
+    expect(names("name").at(-1)).toBe("Quality");
+    // An order nobody knows is none.
+    expect(names("price")).toEqual(names(""));
   });
 
   const against = { beforeWindow: BEFORE };
@@ -307,27 +356,29 @@ describe("the answer of one score", () => {
     expect(say(written(1))).toBe("Why: 1 written answer");
   });
 
-  it("names no leader where answers are level", () => {
-    const level = (count) =>
-      withScale(
-        thumbsReport({
-          distribution: {
-            label: label("c"),
-            n: count * 2,
-            categories: [
-              { value: "Correct", count },
-              { value: "Wrong", count },
-            ],
+  it("names two answers where chance could have put either first", () => {
+    const close = withScale(
+      thumbsReport({
+        distribution: { label: label("c"), n: 88 },
+        details: {
+          headline: {
+            value: 26 / 88,
+            category: "Missing step",
+            second: { value: 25 / 88, category: "Too long" },
           },
-          details: { headline: { value: 0.5, category: "Correct" } },
-        }),
-      );
-    expect(answerTitle(level(12))).toBe("Verdict: no answer leads");
-    expect(answerNote(level(12))).toBe(
-      "“Correct” and “Wrong” were given 12 times each.",
+          before: { n: 47, value: 0.21 },
+        },
+      }),
     );
-    expect(answerNote(level(1))).toBe(
-      "“Correct” and “Wrong” were given 1 time each.",
+    expect(answerTitle(close)).toBe(
+      "Verdict: 30% Missing step, 28% Too long",
+    );
+    expect(answerNote(close)).toBe(
+      "Neither stands out: chance alone could have put the other first.",
+    );
+    // The period before says which of them it is about.
+    expect(changeSentence(close)).toBe(
+      "In the 30 days before “Missing step” was 21% of 47 answers: no clear change.",
     );
   });
 
@@ -550,6 +601,23 @@ describe("whether they agree", () => {
     expect(
       agreementText(reviewers({ items: items(60, 40) }), thumbs).fact,
     ).toMatch(/of 100 items/);
+  });
+});
+
+describe("who is apart from the others", () => {
+  it("says how far and on how many", () => {
+    const thumbs = { label: label("t"), kind: "categorical" };
+    const stars = { label: label("s"), kind: "numeric" };
+    const scale = { min: 1, max: 5 };
+    expect(apartText({ n: 34, delta: -0.82 }, stars, scale)).toBe(
+      "0.8 stars below the others on the 34 they share",
+    );
+    expect(apartText({ n: 45, delta: 0.16 }, thumbs)).toBe(
+      "16 points above the others on the 45 they share",
+    );
+    expect(apartText(null, stars, scale)).toBe("");
+    // Too little to show in a number.
+    expect(apartText({ n: 900, delta: 0.01 }, stars, scale)).toBe("");
   });
 });
 

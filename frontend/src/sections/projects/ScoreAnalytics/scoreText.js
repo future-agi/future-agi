@@ -86,16 +86,31 @@ const scaleText = (scale) =>
     ? `${number(scale.min, null, scale)} to ${number(scale.max, null, scale)}`
     : "";
 
-/** The number read first in the list of all scores: { figure, rest }. */
-export function headline({ label, kind, headline: top, scale, latest }) {
-  if (kind === "text")
-    return { figure: null, rest: null, quote: latest || null };
+/** The number read first in the list of all scores: { figure, rest }. Of a
+ * text score it is what was written most often, or the latest where nothing
+ * was written twice. */
+export function headline({ label, kind, n, headline: top, scale, said_most }) {
+  if (kind === "text") {
+    if (!said_most) return { figure: "", rest: "—" };
+    const quote = `“${said_most.text}”`;
+    return said_most.n > 1
+      ? { figure: percent(said_most.n / n), rest: quote }
+      : { figure: "", rest: `Latest: ${quote}` };
+  }
   if (top.value == null) return { figure: "—", rest: "" };
   if (kind === "categorical")
     return {
       figure: percent(top.value),
       rest:
-        label.type === "thumbs_up_down" ? "thumbs up" : String(top.category),
+        label.type === "thumbs_up_down"
+          ? "thumbs up"
+          : [
+              top.category,
+              top.second &&
+                `${percent(top.second.value)} ${top.second.category}`,
+            ]
+              .filter(Boolean)
+              .join(", "),
     };
   if (label.type === "star")
     return {
@@ -205,6 +220,21 @@ export function changeCell(row, { beforeWindow, beforeCounted = true }) {
   };
 }
 
+const ORDERS = {
+  name: (a, b) => a.label.name.localeCompare(b.label.name),
+  answers: (a, b) => b.n - a.n,
+  differ: (a, b) => b.differ - a.differ || b.n - a.n,
+  last: (a, b) => new Date(b.last_at) - new Date(a.last_at),
+};
+const isWorse = (row) => row.change?.better === false;
+
+/** The rows by one column, or as one looks through them: what is clearly worse
+ * than before first, then those with the most answers. */
+export const sortRows = (rows, by) =>
+  [...rows].sort(
+    ORDERS[by] ?? ((a, b) => isWorse(b) - isWorse(a) || ORDERS.answers(a, b)),
+  );
+
 // The other givers in a cell, and as a sentence names them.
 const GIVERS = [
   ["end_user", "end users", "end users"],
@@ -239,13 +269,13 @@ export function itemNoun(items) {
   return kinds.length === 1 ? kinds[0] : "items";
 }
 
-/** The answers given most often, when several were given equally often. */
-function levelLeaders({ label, kind, categories }) {
-  if (kind !== "categorical" || label.type === "thumbs_up_down") return [];
-  const most = Math.max(...categories.map((entry) => entry.count));
-  const leaders = categories.filter((entry) => entry.count === most);
-  return leaders.length > 1 ? leaders : [];
-}
+/** "30% Missing step", and the next one beside it where chance alone could
+ * have put the first there: ", 28% Too long". */
+const categoryText = ({ value, category, second }) =>
+  [{ value, category }, second]
+    .filter(Boolean)
+    .map((one) => `${percent(one.value)} ${one.category}`)
+    .join(", ");
 
 /** What one score says, with its name: "Helpful: 65% thumbs up". */
 export function answerTitle({ distribution, scale, details }) {
@@ -275,9 +305,7 @@ export function answerTitle({ distribution, scale, details }) {
       return `${number(top.value, label.type, scale)} on average`;
     if (label.type === "thumbs_up_down")
       return `${percent(top.value)} thumbs up`;
-    return levelLeaders(distribution).length
-      ? "no answer leads"
-      : `${percent(top.value)} ${top.category}`;
+    return categoryText(top);
   };
   return `${label.name}: ${says()}`;
 }
@@ -290,16 +318,11 @@ export function answerBasis({ distribution }) {
   return `From ${plural(n, "answer")}`;
 }
 
-/** What has to be known to read the title: the scale of a number, or which
- * answers are level. "" for the rest. */
-export function answerNote({ distribution, scale }) {
-  const leaders = levelLeaders(distribution);
-  if (leaders.length)
-    return `${list(leaders.slice(0, 3).map((entry) => `“${entry.value}”`))}${
-      leaders.length > 3 ? " and others" : ""
-    } were given ${leaders[0].count.toLocaleString()} ${
-      leaders[0].count === 1 ? "time" : "times"
-    } each.`;
+/** What has to be known to read the title: the scale of a number, or that of
+ * two answers named neither stands out. "" for the rest. */
+export function answerNote({ distribution, scale, details }) {
+  if (details.headline.second && distribution.n > 1)
+    return "Neither stands out: chance alone could have put the other first.";
   const range = scaleText(scale);
   return distribution.label.type === "numeric" && range
     ? `On a scale of ${range}.`
@@ -318,7 +341,10 @@ export function changeSentence({ distribution, scale, details }) {
     return `In ${period} there ${before.n === 1 ? "was" : "were"} ${before.n.toLocaleString()}.`;
   if (!change) return "";
   const row = { label, kind, scale };
-  const was = `In ${period} it was ${beforeValue(row, before)}${
+  // Of several categories the one it is about is named.
+  const it =
+    label.type === "categorical" ? `“${details.headline.category}”` : "it";
+  const was = `In ${period} ${it} was ${beforeValue(row, before)}${
     kind === "categorical" ? " of" : ", from"
   } ${plural(before.n, "answer")}`;
   const moved = distance(row, change.delta);
@@ -361,6 +387,15 @@ export function worstAnswer({ distribution }) {
     };
   }
   return null;
+}
+
+/** How far one person is from the others on the same things: "0.8 stars below
+ * the others on the 34 they share". "" for the rest. */
+export function apartText(apart, { label, kind }, scale) {
+  if (!apart) return "";
+  const far = distance({ label, kind, scale }, apart.delta);
+  if (!far) return "";
+  return `${far} ${apart.delta > 0 ? "above" : "below"} the others on the ${apart.n.toLocaleString()} they share`;
 }
 
 /** What the trend and the people column show: "Thumbs up", "“Correct”". */

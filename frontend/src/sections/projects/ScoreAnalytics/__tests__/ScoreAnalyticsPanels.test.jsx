@@ -105,10 +105,7 @@ describe("all scores", () => {
   const show = (data) =>
     renderWithRouter(
       <>
-        <OverviewLead
-          overview={data}
-          scoreHref={(id) => `/scores?score=${id}`}
-        />
+        <OverviewLead overview={data} />
         <ScoresOverview
           overview={data}
           scoreHref={(id) => `/scores?score=${id}`}
@@ -135,7 +132,11 @@ describe("all scores", () => {
             { value: "down", lower: null, upper: null, count: 290 },
           ],
         }),
-        overviewRow("w", { kind: "text", latest: "Too long", n: 2 }),
+        overviewRow("w", {
+          kind: "text",
+          said_most: { text: "Too long", n: 2 },
+          n: 2,
+        }),
       ]),
     );
     expect(screen.getByText("2 scores, 1,210 answers")).toBeInTheDocument();
@@ -153,7 +154,7 @@ describe("all scores", () => {
     expect(thumbs).toHaveTextContent("76% thumbs up");
     expect(thumbs).toHaveTextContent("8 points up");
     expect(thumbs).toHaveTextContent("5 people, end users");
-    expect(text).toHaveTextContent("“Too long”");
+    expect(text).toHaveTextContent("100% “Too long”");
   });
 
   it("leads to the scores whose reviewers differ, the most first", () => {
@@ -164,20 +165,43 @@ describe("all scores", () => {
         overviewRow("c"),
       ]),
     );
-    const line = screen.getByTestId("scores-differ");
     expect(
-      within(line)
-        .getAllByRole("link")
-        .map((link) => [link.textContent, link.getAttribute("href")]),
+      screen
+        .getAllByTestId("score-differs")
+        .map((link) => [
+          link.getAttribute("aria-label"),
+          link.getAttribute("href"),
+        ]),
     ).toEqual([
       ["Quality 38", "/scores?score=s"],
       ["Helpful 23", "/scores?score=t"],
     ]);
   });
 
-  it("says nothing of reviewers where none differ", () => {
-    show(overview([overviewRow("t")]));
-    expect(screen.queryByTestId("scores-differ")).toBeNull();
+  it("puts the rows in the order of a column, and back", () => {
+    show(
+      overview([
+        overviewRow("t", { n: 90, differ: 1 }),
+        overviewRow("s", { n: 20, differ: 7 }),
+        overviewRow("c", {
+          n: 10,
+          change: { delta: -0.2, clear: true, better: false },
+        }),
+      ]),
+    );
+    const names = () =>
+      screen
+        .getAllByTestId("score-row")
+        .map((row) => row.getAttribute("aria-label").split(":")[0]);
+    // What got clearly worse is what one looks for.
+    expect(names()).toEqual(["Verdict", "Helpful", "Quality"]);
+    // The header stands only over a wide table, and jsdom has no width.
+    const differ = screen.getByRole("button", { name: "Differ", hidden: true });
+    fireEvent.click(differ);
+    expect(differ).toHaveAttribute("aria-pressed", "true");
+    expect(names()).toEqual(["Quality", "Helpful", "Verdict"]);
+    fireEvent.click(differ);
+    expect(names()).toEqual(["Verdict", "Helpful", "Quality"]);
   });
 
   it("names every bar of a row's drawing on hover", async () => {

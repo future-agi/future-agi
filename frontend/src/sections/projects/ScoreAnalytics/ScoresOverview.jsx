@@ -1,19 +1,22 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Link, Typography } from "@mui/material";
+import { Box, ButtonBase, Link, Typography } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import ContentSkeleton from "src/components/content-skeleton";
+import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+import { useUrlState } from "src/routes/hooks/use-url-state";
 import { dsRadius } from "src/theme/ds-tokens";
 import { TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import { AGREEMENT_ID } from "./Agreement";
 import {
   FOCUS_SX,
   MiniSpread,
   ScoreTypeIcon,
   TEXT_LINK_SX,
 } from "./scoreParts";
-import { CountedSince } from "./ScorePart";
+import { CountedSince, text12 } from "./ScorePart";
 import {
   SOURCE_LABELS,
   agoText,
@@ -24,27 +27,38 @@ import {
   itemsText,
   list,
   plural,
+  sortRows,
 } from "./scoreText";
 
 // Every score of the project, a row each: what it says, how the answers
-// spread, what changed, who gave it. A row opens its score, so to a screen
-// reader this is a list of links and each says its row. The columns follow the
-// width of the table, not of the window: beside an open menu a small laptop
-// leaves too little for all of them, and the last answer then stands under who
-// gave it; narrower still, each row stacks.
+// spread, what changed, who gave it and on how many they differ. A row opens
+// its score, so to a screen reader this is a list of links and each says its
+// row. The columns follow the width of the table, not of the window: beside an
+// open menu a small laptop leaves too little for all of them, and the last
+// answer and the differences then stand under who gave it; narrower still,
+// each row stacks.
 
 const COMPACT = "@container scores (min-width: 660px)";
-const FULL = "@container scores (min-width: 940px)";
+const FULL = "@container scores (min-width: 980px)";
 const COLUMNS = {
   compact:
-    "minmax(110px, 1.1fr) minmax(130px, 1.2fr) 96px 112px 56px minmax(96px, 0.9fr)",
-  full: "minmax(130px, 1.1fr) minmax(170px, 1.3fr) 120px 128px 64px minmax(110px, 1fr) 76px",
+    "minmax(126px, 1.1fr) minmax(130px, 1.2fr) 96px 112px 64px minmax(112px, 0.9fr)",
+  full: "minmax(150px, 1.1fr) minmax(170px, 1.3fr) 110px 120px 72px minmax(110px, 1fr) 60px 92px",
 };
 const TONES = {
   good: { color: "status.success.fg", fontWeight: 500 },
   bad: { color: "status.danger.fg", fontWeight: 500 },
   known: { color: "text.primary", fontWeight: 500 },
   quiet: { color: "text.tertiary" },
+};
+/** The columns of the table; what lies in it lines up with them. */
+const GRID_SX = {
+  [COMPACT]: {
+    display: "grid",
+    gridTemplateColumns: COLUMNS.compact,
+    columnGap: 1.5,
+  },
+  [FULL]: { gridTemplateColumns: COLUMNS.full, columnGap: 2 },
 };
 const ROW_SX = {
   display: "grid",
@@ -54,11 +68,14 @@ const ROW_SX = {
   rowGap: 0.25,
   px: 1.5,
   [COMPACT]: {
-    gridTemplateColumns: COLUMNS.compact,
+    gridColumn: "1 / -1",
+    gridRow: 1,
+    gridTemplateColumns: "subgrid",
+    // The gap of the table.
+    columnGap: "normal",
     rowGap: 0,
-    columnGap: 1.5,
   },
-  [FULL]: { gridTemplateColumns: COLUMNS.full, columnGap: 2, px: 2 },
+  [FULL]: { px: 2 },
 };
 /** A cell: its place where the row stacks, and none where there are columns. */
 const cell = (gridColumn, gridRow, sx, columns) => ({
@@ -68,42 +85,82 @@ const cell = (gridColumn, gridRow, sx, columns) => ({
   ...sx,
   [COMPACT]: { gridColumn: "auto", gridRow: "auto", ...columns },
 });
-const ONLY_FULL = { display: "none", [FULL]: { display: "block" } };
+const DIFFER_COLUMN = 7;
 const NOT_FULL = { [FULL]: { display: "none" } };
 const NOT_STACKED = { display: "none", [COMPACT]: { display: "block" } };
 const ONLY_STACKED = { [COMPACT]: { display: "none" } };
 
-const text12 = { fontSize: 12, lineHeight: "18px" };
-
-function HeadCell({ children, sx }) {
-  return (
-    <Typography variant="caption" sx={{ color: "text.tertiary", ...sx }}>
+/** A column's name, and with `sort` a button that puts the rows in its order;
+ * pressed again, they are as they were. */
+function HeadCell({ children, sort, sorting, title, sx }) {
+  const isOn = Boolean(sort) && sorting.by === sort;
+  const text = (
+    <Typography
+      variant="caption"
+      component="span"
+      sx={{ color: isOn ? "text.primary" : "text.tertiary" }}
+    >
       {children}
     </Typography>
   );
+  const head = sort ? (
+    <ButtonBase
+      aria-pressed={isOn}
+      onClick={() => sorting.set(isOn ? "" : sort)}
+      sx={{
+        gap: 0.25,
+        mx: -0.5,
+        px: 0.5,
+        height: 24,
+        borderRadius: `${dsRadius.sm}px`,
+        "&:hover": { bgcolor: "action.hover" },
+        ...FOCUS_SX,
+      }}
+    >
+      {text}
+      <Iconify
+        icon="solar:arrow-down-linear"
+        width={11}
+        sx={{ visibility: isOn ? "visible" : "hidden" }}
+      />
+    </ButtonBase>
+  ) : (
+    text
+  );
+  return (
+    <Box sx={{ minWidth: 0, ...sx }}>
+      {title ? (
+        <CustomTooltip show describeChild title={title}>
+          <span>{head}</span>
+        </CustomTooltip>
+      ) : (
+        head
+      )}
+    </Box>
+  );
 }
-HeadCell.propTypes = { children: PropTypes.node, sx: PropTypes.object };
+HeadCell.propTypes = {
+  children: PropTypes.node,
+  sort: PropTypes.string,
+  sorting: PropTypes.object,
+  title: PropTypes.string,
+  sx: PropTypes.object,
+};
 
 function Says({ row }) {
-  const { figure, rest, quote } = headline(row);
-  if (row.kind === "text")
-    return (
-      <OverflowTooltip title={quote || ""}>
-        <Typography noWrap sx={{ ...text12, color: "text.secondary" }}>
-          {quote ? `“${quote}”` : "—"}
-        </Typography>
-      </OverflowTooltip>
-    );
+  const { figure, rest } = headline(row);
   return (
-    <OverflowTooltip title={`${figure} ${rest}`}>
+    <OverflowTooltip title={`${figure} ${rest}`.trim()}>
       <Typography noWrap sx={{ ...text12, color: "text.secondary" }}>
-        <Typography
-          component="span"
-          variant="title_sm"
-          sx={{ color: "text.primary", fontVariantNumeric: "tabular-nums" }}
-        >
-          {figure}
-        </Typography>{" "}
+        {figure && (
+          <Typography
+            component="span"
+            variant="title_sm"
+            sx={{ color: "text.primary", fontVariantNumeric: "tabular-nums" }}
+          >
+            {figure}{" "}
+          </Typography>
+        )}
         {rest}
       </Typography>
     </OverflowTooltip>
@@ -115,19 +172,25 @@ function ScoreRow({ row, href, comparison, now }) {
   const change = changeCell(row, comparison);
   const givers = giversText(row);
   const isText = row.kind === "text";
-  const { figure, rest, quote } = headline(row);
+  const { figure, rest } = headline(row);
   const last = agoText(row.last_at, now);
+  const differ = row.differ
+    ? `reviewers differ on ${row.differ.toLocaleString()}`
+    : "";
   return (
     <Box
       component={RouterLink}
       to={href}
       aria-label={[
-        `${row.label.name}: ${isText ? quote || "written answers" : `${figure} ${rest}`}`,
+        `${row.label.name}: ${`${figure} ${rest}`.trim()}`,
         plural(row.n, "answer"),
         [change.text, change.from].filter(Boolean).join(" "),
         `given by ${givers.join(", ")}`,
+        differ,
         `last ${last}`,
-      ].join(". ")}
+      ]
+        .filter(Boolean)
+        .join(". ")}
       data-testid="score-row"
       sx={{
         ...ROW_SX,
@@ -159,19 +222,16 @@ function ScoreRow({ row, href, comparison, now }) {
       )}
       <Box sx={cell(1, 4)}>
         <CustomTooltip show describeChild title={change.hint}>
-          <Typography
-            component="span"
-            sx={{ ...text12, ...TONES[change.tone] }}
-          >
-            {change.text}
+          <Typography component="span" sx={text12}>
+            <Box component="span" sx={TONES[change.tone]}>
+              {change.text}
+            </Box>
             {change.from && (
-              // A finger has no hover to read the reason from.
               <Box
                 component="span"
                 sx={{
-                  ...ONLY_STACKED,
                   color: "text.tertiary",
-                  fontWeight: 400,
+                  [COMPACT]: { display: "block" },
                 }}
               >
                 {" "}
@@ -228,6 +288,7 @@ function ScoreRow({ row, href, comparison, now }) {
             ...NOT_FULL,
           }}
         >
+          {row.differ > 0 && `${row.differ.toLocaleString()} differ, `}
           {last}
         </Typography>
       </Box>
@@ -243,11 +304,14 @@ function ScoreRow({ row, href, comparison, now }) {
           [FULL]: {
             display: "block",
             textAlign: "left",
-            gridColumn: "auto",
+            gridColumn: DIFFER_COLUMN + 1,
             gridRow: "auto",
           },
         }}
       >
+        <Box component="span" sx={ONLY_STACKED}>
+          {row.differ > 0 && `${row.differ.toLocaleString()} differ, `}
+        </Box>
         {last}
       </Typography>
     </Box>
@@ -258,6 +322,47 @@ ScoreRow.propTypes = {
   href: PropTypes.string.isRequired,
   comparison: PropTypes.object.isRequired,
   now: PropTypes.number,
+};
+
+/** On how many the reviewers of a score differ, leading to them. A link of its
+ * own beside that of the row, in the column of the table. */
+function DifferLink({ row, href }) {
+  const tied = row.tied
+    ? `, ${row.tied.toLocaleString()} of them tied`
+    : ", none of them tied";
+  return (
+    <CustomTooltip
+      show
+      title={`Reviewers gave different answers on ${row.differ.toLocaleString()}${tied}`}
+    >
+      <Link
+        component={RouterLink}
+        to={`${href}#${AGREEMENT_ID}`}
+        aria-label={`${row.label.name}: reviewers differ on ${row.differ.toLocaleString()}${tied}. Show them`}
+        data-testid="score-differs"
+        sx={{
+          ...TEXT_LINK_SX,
+          ...text12,
+          display: "none",
+          fontVariantNumeric: "tabular-nums",
+          [FULL]: {
+            display: "block",
+            gridColumn: DIFFER_COLUMN,
+            gridRow: 1,
+            alignSelf: "center",
+            justifySelf: "end",
+            zIndex: 1,
+          },
+        }}
+      >
+        {row.differ.toLocaleString()}
+      </Link>
+    </CustomTooltip>
+  );
+}
+DifferLink.propTypes = {
+  row: PropTypes.object.isRequired,
+  href: PropTypes.string.isRequired,
 };
 
 /** What this page is, and what it is not. */
@@ -286,56 +391,33 @@ export function OverviewTitle() {
   );
 }
 
-/** What is on the page, in a sentence, and where the reviewers differ: the
- * traces worth going through. */
-export function OverviewLead({ overview, scoreHref }) {
-  const givers = giversText(overview, true);
-  const differ = overview.scores
-    .filter((row) => row.differ > 0)
-    .sort((a, b) => b.differ - a.differ);
-  const line = {
-    ...text12,
-    maxWidth: "110ch",
-    textWrap: "pretty",
-    color: "text.secondary",
-  };
+/** What is on the page, in a sentence. */
+export function OverviewLead({ overview }) {
   return (
-    <Box sx={{ mb: 1.5 }}>
-      <Typography component="p" sx={line}>
-        <Box component="span" sx={{ color: "text.primary", fontWeight: 600 }}>
-          {plural(overview.scores.length, "score")},{" "}
-          {plural(overview.n, "answer")}
-        </Box>{" "}
-        on {itemsText(overview.items)}, given by {list(givers)}.
-      </Typography>
-      {differ.length > 0 && (
-        <Typography component="p" sx={line} data-testid="scores-differ">
-          Reviewers gave different answers to the same trace or session:{" "}
-          {differ.map((row, index) => (
-            <React.Fragment key={row.label.id}>
-              {index > 0 && ", "}
-              <Link
-                component={RouterLink}
-                to={scoreHref(row.label.id)}
-                sx={TEXT_LINK_SX}
-              >
-                {row.label.name} {row.differ.toLocaleString()}
-              </Link>
-            </React.Fragment>
-          ))}
-          .
-        </Typography>
-      )}
-    </Box>
+    <Typography
+      component="p"
+      sx={{
+        ...text12,
+        maxWidth: "110ch",
+        textWrap: "pretty",
+        color: "text.secondary",
+        mb: 1.5,
+      }}
+    >
+      <Box component="span" sx={{ color: "text.primary", fontWeight: 600 }}>
+        {plural(overview.scores.length, "score")},{" "}
+        {plural(overview.n, "answer")}
+      </Box>{" "}
+      on {itemsText(overview.items)}, given by{" "}
+      {list(giversText(overview, true))}.
+    </Typography>
   );
 }
-OverviewLead.propTypes = {
-  overview: PropTypes.object.isRequired,
-  scoreHref: PropTypes.func.isRequired,
-};
+OverviewLead.propTypes = { overview: PropTypes.object.isRequired };
 
 /** The frame of the table with its header; it is there before its rows. */
-function Frame({ against, children }) {
+function Frame({ against, sorting, children }) {
+  const by = (sort) => sorting && { sort, sorting };
   return (
     <Box
       sx={{
@@ -350,40 +432,65 @@ function Frame({ against, children }) {
     >
       <Box
         sx={{
-          ...ROW_SX,
           display: "none",
-          minHeight: TABLE_HEADER_HEIGHT.default,
           borderBottom: "1px solid",
           borderColor: "divider",
-          [COMPACT]: { ...ROW_SX[COMPACT], display: "grid" },
+          ...GRID_SX,
         }}
       >
-        <HeadCell>Score</HeadCell>
-        <HeadCell>Result</HeadCell>
-        <HeadCell>Spread</HeadCell>
-        <HeadCell>
-          {against ? (
-            <CustomTooltip show describeChild title={against}>
-              <span>Change</span>
-            </CustomTooltip>
-          ) : (
-            "Change"
-          )}
-        </HeadCell>
-        <HeadCell sx={{ textAlign: "right", pr: 1 }}>Answers</HeadCell>
-        <HeadCell>
-          Given by
-          <Box component="span" sx={NOT_FULL}>
-            , last
-          </Box>
-        </HeadCell>
-        <HeadCell sx={ONLY_FULL}>Last</HeadCell>
+        <Box
+          sx={{ ...ROW_SX, minHeight: TABLE_HEADER_HEIGHT.default }}
+          role="group"
+          aria-label="Order of the scores"
+        >
+          <HeadCell {...by("name")}>Score</HeadCell>
+          <HeadCell>Result</HeadCell>
+          <HeadCell>Spread</HeadCell>
+          <HeadCell
+            title={
+              against &&
+              `Against ${against}. Named only where it is more than chance explains; in red or green where the score says which way is better.`
+            }
+          >
+            Change
+          </HeadCell>
+          <HeadCell {...by("answers")} sx={{ textAlign: "right", pr: 1 }}>
+            Answers
+          </HeadCell>
+          <HeadCell>
+            Given by
+            <Box component="span" sx={NOT_FULL}>
+              , last
+            </Box>
+          </HeadCell>
+          <HeadCell
+            {...by("differ")}
+            title="On how many traces, spans or sessions the reviewers gave different answers"
+            sx={{
+              textAlign: "right",
+              display: "none",
+              [FULL]: { display: "block" },
+            }}
+          >
+            Differ
+          </HeadCell>
+          <HeadCell
+            {...by("last")}
+            sx={{ display: "none", [FULL]: { display: "block" } }}
+          >
+            Last
+          </HeadCell>
+        </Box>
       </Box>
       {children}
     </Box>
   );
 }
-Frame.propTypes = { against: PropTypes.string, children: PropTypes.node };
+Frame.propTypes = {
+  against: PropTypes.string,
+  sorting: PropTypes.object,
+  children: PropTypes.node,
+};
 
 export function OverviewLoading() {
   return (
@@ -399,6 +506,11 @@ export function OverviewLoading() {
 }
 
 export default function ScoresOverview({ overview, scoreHref, now }) {
+  const [sort, setSort, clearSort] = useUrlState("sort", "");
+  const sorting = {
+    by: sort,
+    set: (next) => (next ? setSort(next) : clearSort()),
+  };
   const comparison = {
     beforeWindow: overview.before_window,
     beforeCounted: overview.before_counted,
@@ -406,7 +518,7 @@ export default function ScoresOverview({ overview, scoreHref, now }) {
   return (
     <>
       <CountedSince at={overview.counted_from} />
-      <Frame against={`Against ${beforeText(comparison.beforeWindow)}`}>
+      <Frame against={beforeText(comparison.beforeWindow)} sorting={sorting}>
         <Box
           component="ul"
           aria-label="Scores of this project"
@@ -420,16 +532,20 @@ export default function ScoresOverview({ overview, scoreHref, now }) {
             },
           }}
         >
-          {overview.scores.map((row) => (
-            <li key={row.label.id}>
-              <ScoreRow
-                row={row}
-                href={scoreHref(row.label.id)}
-                comparison={comparison}
-                now={now}
-              />
-            </li>
-          ))}
+          {sortRows(overview.scores, sort).map((row) => {
+            const href = scoreHref(row.label.id);
+            return (
+              <Box component="li" key={row.label.id} sx={GRID_SX}>
+                <ScoreRow
+                  row={row}
+                  href={href}
+                  comparison={comparison}
+                  now={now}
+                />
+                {row.differ > 0 && <DifferLink row={row} href={href} />}
+              </Box>
+            );
+          })}
         </Box>
       </Frame>
       {overview.unscored.length > 0 && (

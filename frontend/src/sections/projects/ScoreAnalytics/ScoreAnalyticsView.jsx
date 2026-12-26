@@ -116,14 +116,18 @@ const scrolledTo = new Map();
 /** The page scrolls inside itself, so the browser does not bring back where
  * it was: this does, once there is something to scroll. */
 function useKeptScroll(isReady) {
-  const { key } = useLocation();
+  const { key, hash } = useLocation();
   const arrivedBy = useNavigationType();
   const ref = useRef(null);
   useLayoutEffect(() => {
     if (!isReady || !ref.current) return;
     if (arrivedBy === "POP") ref.current.scrollTop = scrolledTo.get(key) ?? 0;
-    if (arrivedBy === "PUSH") ref.current.scrollTop = 0;
-  }, [isReady, key, arrivedBy]);
+    if (arrivedBy !== "PUSH") return;
+    // A link can lead to one part of a score's page.
+    const part = hash && ref.current.querySelector(`[id="${hash.slice(1)}"]`);
+    if (part) part.scrollIntoView({ block: "start" });
+    else ref.current.scrollTop = 0;
+  }, [isReady, key, hash, arrivedBy]);
   const onScroll = (event) => {
     if (event.target === ref.current)
       scrolledTo.set(key, ref.current.scrollTop);
@@ -354,7 +358,7 @@ function ScoresPage({ observeId }) {
     if (overview.scores.length) {
       body = (
         <>
-          <OverviewLead overview={overview} scoreHref={hrefWith} />
+          <OverviewLead overview={overview} />
           <ScoresOverview overview={overview} scoreHref={hrefWith} />
         </>
       );

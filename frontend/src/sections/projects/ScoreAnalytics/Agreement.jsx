@@ -26,6 +26,8 @@ import { agreementText, differText, endUsersText } from "./scoreText";
 // for the reader's come first, and with each answer there are fewer.
 
 const SHOWN_DIFFERENCES = 5;
+/** Where the list of scores leads from a number of differences. */
+export const AGREEMENT_ID = "agreement";
 
 /** One listed trace, span or session: what it was about. */
 export function ItemTitle({ item }) {
@@ -261,7 +263,7 @@ export default function Agreement({ projectId, report }) {
   const among = agreementText(reviewers, distribution, scale);
   const against = endUsers && endUsersText(endUsers, distribution, scale);
   return (
-    <Part title="Do they agree?">
+    <Part id={AGREEMENT_ID} title="Do they agree?">
       <Box
         sx={{
           display: "grid",
