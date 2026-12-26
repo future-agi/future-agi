@@ -101,6 +101,44 @@ describe("the list a conversation was opened from", () => {
     expect(all.every(({ params }) => params.ended_badly === true)).toBe(true);
   });
 
+  it("counts both choices for the list, and goes on after one that did not end badly", async () => {
+    const bad = ["u3", "u12", "u30"];
+    const answered = h.get.getMockImplementation();
+    h.get.mockImplementation((url, options) => {
+      const { kind, ended_badly: badly } = options.params;
+      if (kind !== "ids" || !badly) return answered(url, options);
+      asked.push({ url, ...options });
+      return answers({ ids: bad, total: 3, rows: [] });
+    });
+    const { result, rerender } = mount("u5");
+    await waitFor(() => expect(result.current.index).toBe(5));
+    // How many ended badly is asked for only when the list is open.
+    expect(sessions((params) => params.ended_badly)).toHaveLength(0);
+    expect(result.current.counts).toEqual({ every: 45, badly: undefined });
+    act(() => result.current.show([0]));
+    await waitFor(() =>
+      expect(result.current.counts).toEqual({ every: 45, badly: 3 }),
+    );
+    rerender({ id: "u5", endedBadly: true });
+    expect(result.current).toMatchObject({
+      ids: bad,
+      total: 3,
+      index: -1,
+      stand: 1,
+      prevId: "u3",
+      nextId: "u12",
+    });
+    rerender({ id: "u12", endedBadly: true });
+    expect(result.current).toMatchObject({
+      index: 1,
+      stand: 1,
+      prevId: "u3",
+      nextId: "u30",
+    });
+    rerender({ id: "u40", endedBadly: true });
+    expect(result.current).toMatchObject({ prevId: "u30", nextId: null });
+  });
+
   it("reads the neighbours ahead once the open one is there", async () => {
     const { result, rerender } = mount("u5", { loaded: false });
     await waitFor(() => expect(result.current.index).toBe(5));

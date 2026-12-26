@@ -535,6 +535,40 @@ describe("going through a list", () => {
     ).toBeNull();
   });
 
+  it("goes through those that ended badly, and says so where it counts", () => {
+    const onBadly = vi.fn();
+    const counts = { every: 3, badly: 1 };
+    const all = { ...walkOf(ids, ID, rows), badly: false, counts, onBadly };
+    const { onOpen, again } = mount(refund(), { walk: all });
+    fireEvent.click(screen.getByRole("button", { name: /show the list$/ }));
+    const both = screen.getByRole("group", { name: "Which conversations" });
+    expect(within(both).getByRole("button", { name: "All 3" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(
+      within(both).getByRole("button", { name: "Ended badly 1" }),
+    );
+    expect(onBadly).toHaveBeenLastCalledWith(true);
+    // This one did not: the next that did stands beside the list.
+    const walk = { ...walkOf(["b"], ID, rows), badly: true, counts, onBadly };
+    again(refund(), { walk: { ...walk, stand: 0, nextId: "b" } });
+    expect(onOpen).toHaveBeenLastCalledWith("b");
+    again(refund({ unit_id: "b" }), {
+      id: "b",
+      walk: { ...walkOf(["b"], "b", rows), badly: true, counts, onBadly },
+    });
+    expect(
+      screen.getByRole("button", {
+        name: "Conversation 1 of 1 that ended badly: show the list",
+      }),
+    ).toHaveTextContent("1 of 1 that ended badly");
+    // Escape takes all of it back.
+    key("Escape", document.activeElement);
+    expect(onBadly).toHaveBeenLastCalledWith(false);
+    expect(onOpen).toHaveBeenLastCalledWith(ID);
+  });
+
   it("reaches the buttons around the rows with Tab, and closes at either end", () => {
     const many = Array.from({ length: 50 }, (_, k) => `c${k}`);
     many[25] = ID;

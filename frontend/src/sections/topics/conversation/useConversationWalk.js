@@ -52,11 +52,13 @@ export function useOpened(topicId) {
 
 /**
  * The walk through a topic's conversations from the one that is open.
- * `range` is the page's window and filters. Returns `{ids, total, index,
- * rowAt, prevId, nextId, show}`: `index` is -1 for one that is not in the
- * list and null until the list is known; `rowAt(i)` is its row when it was
- * read; `show(pages)` reads the rows of these pages with their words, for
- * the list itself.
+ * `range` is the page's window and filters, `endedBadly` goes only through
+ * those that did. Returns `{ids, total, index, stand, rowAt, prevId, nextId,
+ * show, counts}`: `index` is -1 for one that is not in the list and null
+ * until the list is known; `stand` is its place, or that of the next one
+ * where it is not in it; `rowAt(i)` is a row when it was read; `show(pages)`
+ * reads the rows of these pages with their words, for the list itself, and
+ * then `counts` says how many there are and how many ended badly.
  */
 export default function useConversationWalk({
   projectId,
@@ -69,24 +71,42 @@ export default function useConversationWalk({
 }) {
   const client = useQueryClient();
   const base = { ...range, ended_badly: endedBadly };
-  const list = useQuery(
+  const [listed, show] = useState([]);
+  // The list offers both choices, each with how many it holds.
+  const idsOf = (badly) =>
     topicSessionsQuery(projectId, topicId, {
-      ...base,
+      ...range,
+      ended_badly: badly,
       kind: "ids",
       limit: MOST_IDS,
-    }),
-  );
+      enabled: badly === endedBadly || listed.length > 0,
+    });
+  const every = useQuery(idsOf(false));
+  const badly = useQuery(idsOf(true));
+  const list = endedBadly ? badly : every;
   const ids = list.data?.ids;
+  const everyId = every.data?.ids;
   const index = useMemo(() => (ids ? ids.indexOf(id) : null), [ids, id]);
-  const [listed, show] = useState([]);
+  // One that did not end badly has no place among those that did: the walk
+  // goes on with the next one after it.
+  const stand = useMemo(() => {
+    if (!ids || index >= 0) return index ?? 0;
+    const at = everyId?.indexOf(id) ?? -1;
+    if (at < 0) return 0;
+    const after = new Set(everyId.slice(at));
+    const next = ids.findIndex((other) => after.has(other));
+    return next < 0 ? ids.length : next;
+  }, [ids, everyId, index, id]);
+  const nextAt = index < 0 ? stand : index + 1;
+  const prevAt = index < 0 ? stand - 1 : index - 1;
 
   // The rows around the one that is open: their names stand on Prev, Next.
   const near = useMemo(() => {
     if (!ids?.length || index === null) return [];
-    const around = index < 0 ? [0] : [index - 1, index, index + 1];
+    const around = [prevAt, index, nextAt];
     const inside = around.filter((k) => k >= 0 && k < ids.length);
     return [...new Set(inside.map(pageOf))];
-  }, [ids, index]);
+  }, [ids, index, prevAt, nextAt]);
   const page = (number, words) =>
     topicSessionsQuery(projectId, topicId, {
       ...base,
@@ -108,8 +128,8 @@ export default function useConversationWalk({
   );
   const rowAt = (k) => rows.get(ids?.[k]) ?? null;
 
-  const prevId = index > 0 ? ids[index - 1] : null;
-  const nextId = index === null ? null : ids[index + 1] ?? null;
+  const prevId = ids?.[prevAt] ?? null;
+  const nextId = ids?.[nextAt] ?? null;
   // Read ahead only once the open one is there, and drop what was read ahead
   // for a place the reader has left.
   const ahead = useRef(new Set());
@@ -133,9 +153,11 @@ export default function useConversationWalk({
     ids: ids ?? [],
     total: list.data?.total ?? 0,
     index,
+    stand,
     rowAt,
     prevId,
     nextId,
     show,
+    counts: { every: every.data?.total, badly: badly.data?.total },
   };
 }

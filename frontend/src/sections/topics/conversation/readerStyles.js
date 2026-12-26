@@ -294,8 +294,15 @@ const bar = {
   },
   "&[data-wide] .bar": { gap: 1, px: 2 },
   "&[data-wide] .topic": { pl: 0.5 },
-  // Its room stays, its words go.
+  // Its room stays, its words go; where there is no room the counter gives way
+  // before the buttons do.
+  "&[data-tight] .bar": { gap: 0.5 },
   "&[data-tight] .topic": { visibility: "hidden" },
+  "&[data-tight] .nth": {
+    minWidth: 0,
+    px: 0.5,
+    "& > span": { ...cut, minWidth: 0 },
+  },
 };
 
 const claim = {
@@ -949,7 +956,19 @@ const list = {
       color: "text.secondary",
       typography: "label_md",
     },
-    "& .row": { scrollMarginBlock: "48px 8px" },
+    // All of them, or those that ended badly.
+    "& .which": {
+      position: "sticky",
+      zIndex: 1,
+      top: "-8px",
+      m: "-8px -8px 0",
+      p: "10px 8px 0 14px",
+      minHeight: 38,
+      bgcolor: "inherit",
+    },
+    // A pixel over each other: at a zoom of 125 % the two leave a gap.
+    "& .which + .lh": { top: "29px", m: "-1px -8px 0", pt: "5px" },
+    "& .row": { scrollMarginBlock: "84px 8px" },
     "& .edge": { display: "flex", justifyContent: "center", py: 0.5 },
   },
   "&[data-wide] .list": {
@@ -966,6 +985,8 @@ const list = {
     borderRight: "1px solid",
     borderRightColor: "border.subtle",
     "& .lh": { top: "-12px", m: "-12px -12px 0", p: "12px 12px 4px 20px" },
+    "& .which": { top: "-12px", m: "-12px -12px 0", p: "12px 12px 0 18px" },
+    "& .which + .lh": { top: "25px", m: "-1px -12px 0", pt: "5px" },
   },
 };
 

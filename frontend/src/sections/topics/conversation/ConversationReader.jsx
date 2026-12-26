@@ -119,11 +119,15 @@ function Bar({
   const [anchor, setAnchor] = useState(null);
   const inList = walk && walk.index !== null;
   let place = "";
-  if (inList) {
-    place =
-      walk.index < 0
-        ? "Not in this time range"
-        : `${grouped(walk.index + 1)} of ${grouped(walk.total)}`;
+  let spoken = "";
+  if (inList && walk.index < 0) {
+    place = walk.badly ? "Not one that ended badly" : "Not in this time range";
+    spoken = place;
+  } else if (inList) {
+    // What Next goes through is said where it is counted.
+    const which = walk.badly ? " that ended badly" : "";
+    place = `${grouped(walk.index + 1)} of ${grouped(walk.total)}${which}`;
+    spoken = `Conversation ${walk.index + 1} of ${walk.total}${which}`;
   }
   const step = (d, id, icon, word, key, name) => (
     <Tooltip title={`${word} (${key})${name ? `: ${name}` : ""}`} arrow>
@@ -181,14 +185,10 @@ function Bar({
               className="nth"
               data-keeps=""
               aria-expanded={listOpen}
-              aria-label={
-                walk.index < 0
-                  ? "Not in this time range: show the list"
-                  : `Conversation ${walk.index + 1} of ${walk.total}: show the list`
-              }
+              aria-label={`${spoken}: show the list`}
               onClick={onList}
             >
-              {place}
+              <span>{place}</span>
               <Iconify icon="solar:alt-arrow-down-linear" width={12} />
             </Press>
           )}
@@ -954,7 +954,8 @@ const placeOf = (index, total) =>
  * transcript endpoint's answer). `known` is the conversation's row in the
  * list, shown while it loads. `walk` (useConversationWalk) with `onOpen(id)`
  * gives it Prev, Next, J, K and the list; without it, as on the map, there
- * is no order to walk in. `actions` are what can be done with it, the one
+ * is no order to walk in. `walk.badly` says that it goes only through those
+ * that ended badly, `walk.onBadly(next)` changes it. `actions` are what can be done with it, the one
  * marked `quiet` at the right.
  */
 export default function ConversationReader({
@@ -1092,9 +1093,10 @@ export default function ConversationReader({
   const closeList = ({ back = false, undo = false } = {}) => {
     setListOpen(false);
     passing.current = false;
-    if (undo && openedFrom.current !== id) {
-      open(openedFrom.current, { stay: true });
-    } else seen();
+    const was = openedFrom.current;
+    if (undo && was.badly !== walk.badly) walk.onBadly(was.badly);
+    if (undo && was.id !== id) open(was.id, { stay: true });
+    else seen();
     if (back) focusList();
   };
   const toggleList = () => {
@@ -1102,7 +1104,7 @@ export default function ConversationReader({
       closeList({ back: true });
       return;
     }
-    openedFrom.current = id;
+    openedFrom.current = { id, badly: walk.badly };
     seen();
     setListOpen(true);
   };
@@ -1231,7 +1233,11 @@ export default function ConversationReader({
   // What waits there; where that has the name of this one, what its user
   // asked tells the two apart.
   const nameAt = (d) => {
-    const row = walk && index !== null ? walk.rowAt(index + d) : null;
+    if (!walk || index === null) return "";
+    // One that is not in the list stands before the next that is.
+    const { stand = 0 } = walk;
+    const at = index < 0 ? stand + Math.min(0, d) : index + d;
+    const row = walk.rowAt(at);
     if (!row) return "";
     const named = nameOf(row.diagnosis, { ask: row.ask, id: row.unit_id, one });
     return (same(named, title) && plain(row.ask).slice(0, 80)) || named;

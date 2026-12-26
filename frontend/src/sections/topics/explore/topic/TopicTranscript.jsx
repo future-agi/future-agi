@@ -63,13 +63,16 @@ export default function TopicTranscript({
   const gone = query.isError && statusOf(query.error) === 404;
   const loaded = Boolean(query.data) && !query.isError && !query.isLoading;
   const data = loaded ? query.data : null;
+  // Whether Next goes only through those that ended badly: at first as in the
+  // list it was opened from, then as the reader's own list says.
+  const [badly, setBadly] = useState(endedBadlyOnly);
   const walk = useConversationWalk({
     projectId,
     topicId,
     range,
     id,
     lens,
-    endedBadly: endedBadlyOnly,
+    endedBadly: badly,
     loaded: loaded || query.isError,
   });
   let status = "loading";
@@ -166,7 +169,7 @@ export default function TopicTranscript({
         labels={labels}
         topicName={topicName}
         startTurn={turn}
-        walk={walk}
+        walk={{ ...walk, badly, onBadly: setBadly }}
         opened={opened}
         onOpened={onOpened}
         onOpen={open}

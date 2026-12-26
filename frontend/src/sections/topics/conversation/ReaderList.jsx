@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import { ToggleButton, ToggleButtonGroup } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { count, grouped, plain, same, tidy } from "./readerText";
 import {
@@ -116,8 +117,11 @@ export default function ReaderList({
   onClose,
   register,
 }) {
-  const { ids, total, index, rowAt, show } = walk;
-  const here = Math.max(0, index);
+  const { ids, total, index, rowAt, show, badly, counts, onBadly } = walk;
+  const here = Math.max(
+    0,
+    index < 0 ? Math.min(walk.stand ?? 0, ids.length - 1) : index,
+  );
   const first = Math.floor(here / WALK_PAGE);
   const [pages, setPages] = useState([first, first]);
   // The line the keyboard is on: the open conversation beside two columns.
@@ -170,7 +174,12 @@ export default function ReaderList({
       ?.focus({ preventScroll: true });
     put();
   }, [line, put]);
-  useLayoutEffect(focusLine, [focusLine, from, to]);
+  const [chosen, setChosen] = useState(badly);
+  useLayoutEffect(() => {
+    // Pressed with a key, the switch keeps the focus.
+    if (document.activeElement?.closest(".which")) put();
+    else focusLine();
+  }, [focusLine, put, from, to, chosen]);
   const known = ids.slice(start, end).filter((_, k) => rowAt(start + k)).length;
   useLayoutEffect(() => {
     if (!moved.current) put();
@@ -180,6 +189,17 @@ export default function ReaderList({
   const letGo = () => {
     moved.current = true;
   };
+  // All of them or those that ended badly: the list begins anew around the
+  // same place, and where the open one is not in it the next that is stands
+  // beside it.
+  useLayoutEffect(() => {
+    if (chosen === badly) return;
+    setChosen(badly);
+    moved.current = false;
+    setPages([first, first]);
+    setLine(here);
+    if (index < 0 && wide && ids[here]) onShow(ids[here]);
+  }, [chosen, badly, first, here, index, wide, ids, onShow]);
   // More rows: the keyboard goes on at the first of them.
   const more = (pages1, to1) => {
     letGo();
@@ -237,6 +257,35 @@ export default function ReaderList({
       onTouchMove={letGo}
       onPointerDown={letGo}
     >
+      {onBadly && (
+        <div className="which">
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={Boolean(badly)}
+            aria-label="Which conversations"
+            onChange={(event, next) => {
+              if (next === null) return;
+              // Pressed with the mouse it gives the focus to the row.
+              if (event.detail > 0) event.currentTarget.blur();
+              onBadly(next);
+            }}
+          >
+            <ToggleButton value={false} disabled={!counts?.every}>
+              {["All", counts?.every && grouped(counts.every)]
+                .filter(Boolean)
+                .join(" ")}
+            </ToggleButton>
+            {/* How many there are is known a moment later: until then, and
+                where there is none, there is nothing to go through. */}
+            <ToggleButton value disabled={!badly && !counts?.badly}>
+              {["Ended badly", counts?.badly >= 0 && grouped(counts.badly)]
+                .filter(Boolean)
+                .join(" ")}
+            </ToggleButton>
+          </ToggleButtonGroup>
+        </div>
+      )}
       <div className="lh">
         <p>{`${grouped(seen)} of ${grouped(total)} opened`}</p>
         {next && (
