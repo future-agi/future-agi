@@ -1705,6 +1705,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "SessionListQueryBuilder._candidate_member_identities_ctes": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_root_identities_cte": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_session_ctes": _SESSION_OR_USER,
+        "SessionListQueryBuilder._scored_session_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._seed_witness_identity_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_from_where": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_member_ctes": filed(
