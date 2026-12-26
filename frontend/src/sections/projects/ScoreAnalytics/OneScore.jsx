@@ -306,6 +306,15 @@ export function ItemTitle({ item }) {
 }
 ItemTitle.propTypes = { item: PropTypes.object.isRequired };
 
+/** Answers below their trace where the part is narrow: on a phone, and where
+ * the page first has two columns. */
+const stackedOr = (stacked, inline) => ({
+  xs: stacked,
+  sm: inline,
+  md: stacked,
+  lg: inline,
+});
+
 function Differences({ projectId, report, scale }) {
   const [all, setAll] = useState(false);
   const { label } = report.distribution;
@@ -331,10 +340,10 @@ function Differences({ projectId, report, scale }) {
                 ...ROW_SX,
                 minHeight: 34,
                 py: 0.5,
-                gridTemplateColumns: {
-                  xs: "minmax(0, 1fr) 44px",
-                  sm: "minmax(160px, 1fr) minmax(0, max-content) 44px",
-                },
+                gridTemplateColumns: stackedOr(
+                  "minmax(0, 1fr) 44px",
+                  "minmax(160px, 1fr) minmax(0, max-content) 44px",
+                ),
                 rowGap: 0.5,
               }}
             >
@@ -347,7 +356,7 @@ function Differences({ projectId, report, scale }) {
                   color: "text.tertiary",
                   whiteSpace: "nowrap",
                   textAlign: "right",
-                  gridColumn: { xs: 2, sm: 3 },
+                  gridColumn: stackedOr(2, 3),
                   gridRow: 1,
                 }}
               >
@@ -358,9 +367,9 @@ function Differences({ projectId, report, scale }) {
                   display: "flex",
                   flexWrap: "wrap",
                   gap: 0.5,
-                  justifyContent: { sm: "flex-end" },
-                  gridColumn: { xs: "1 / 3", sm: 2 },
-                  gridRow: { xs: 2, sm: 1 },
+                  justifyContent: stackedOr("flex-start", "flex-end"),
+                  gridColumn: stackedOr("1 / 3", 2),
+                  gridRow: stackedOr(2, 1),
                 }}
               >
                 {entry.answers.map((answer) => (
