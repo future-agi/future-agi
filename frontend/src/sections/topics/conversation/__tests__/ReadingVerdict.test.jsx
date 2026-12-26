@@ -330,6 +330,22 @@ describe("a reading somebody found wrong", () => {
     expect(region().querySelector('[data-x="2"]')).toHaveFocus();
   });
 
+  it("says the same on the numbers of the turns, in one column", () => {
+    mount(refund(), { words: [asha({ turn: 2 })], size: 480 });
+    const numbers = screen.getByRole("navigation", { name: /^Turns/ });
+    expect(
+      within(numbers)
+        .getAllByRole("button", { name: /^Turn / })
+        .map((one) => [one.getAttribute("aria-label"), one.className]),
+    ).toEqual([
+      [
+        "Turn 1, where the reading says it broke, with quote A",
+        expect.not.stringContaining("red"),
+      ],
+      ["Turn 2, broke here, by Asha Rao", expect.stringContaining("red")],
+    ]);
+  });
+
   it("keeps the person's turn in the list of a long conversation", () => {
     mount(long(120, 3), { words: [asha({ turn: 90 })] });
     const list = screen.getByRole("navigation", { name: /^Turns/ });
@@ -360,17 +376,20 @@ describe("a reading somebody found wrong", () => {
 });
 
 describe("while the words are on their way", () => {
-  it("says what the list knows of the reading", () => {
+  it.each([
+    ["nothing broke", { nothing_broke: true }, "nothing broke", true],
+    ["another place", { turn: 2 }, "broke in turn 2", true],
+    ["the same place", { turn: 1 }, "another reason", false],
+  ])("says what the list knows of the reading: %s", (_, word, said1, quiet) => {
     mount(refund(), {
       status: "loading",
-      data: refund(),
       known: {
         unit_id: refund().unit_id,
         outcome: "unresolved",
-        diagnosis: found({ verdict: asha({ nothing_broke: true }) }),
+        diagnosis: found({ verdict: asha(word) }),
       },
     });
-    expect(state()).toHaveTextContent("Asha Rao: wrong, nothing broke.");
-    expect(reader()).toHaveAttribute("data-quiet");
+    expect(state()).toHaveTextContent(`Asha Rao: wrong, ${said1}.`);
+    expect(reader().hasAttribute("data-quiet")).toBe(quiet);
   });
 });

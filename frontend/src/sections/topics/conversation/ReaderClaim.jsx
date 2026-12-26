@@ -437,10 +437,11 @@ function Lines({ reading, room }) {
     const { rest, bare } = under(model, n);
     const { unseen } = model.turns[n - 1];
     const noted = unseen !== (model.turns[n - 2]?.unseen ?? null);
+    const named = verdict.at === n && n !== model.brokeAt;
     return (
       LINE +
       (noted ? QUOTE : 0) +
-      QUOTE * (rest.length + (bare || verdict.at === n ? 1 : 0)) +
+      QUOTE * (rest.length + (bare || named ? 1 : 0)) +
       (two ? 18 * rest.filter(isLong).length : 0)
     );
   };
@@ -631,7 +632,8 @@ Claim.propTypes = {
 /** One column: the turns as numbers, with the letters of their quotes. */
 export function Rail({ reading, allOpen }) {
   const { model, act } = useReader();
-  const brokeAt = brokeNow(model, useVerdict());
+  const verdict = useVerdict();
+  const brokeAt = brokeNow(model, verdict);
   const ref = useRef(null);
   const [room, setRoom] = useState(() => roomAtFirst(model));
   useLayoutEffect(() => {
@@ -701,7 +703,7 @@ export function Rail({ reading, allOpen }) {
                   data-go={n}
                   tabIndex={n === reading || (!shown && !k) ? 0 : -1}
                   aria-current={n === reading ? "true" : undefined}
-                  aria-label={`Turn ${x.no}${broke ? ", broke here" : ""}${withQuotes(model, x.msgs)}`}
+                  aria-label={`Turn ${x.no}${hereName(model, n, verdict)}${withQuotes(model, x.msgs)}`}
                   onClick={(event) => act.openTurn(n, event.detail === 0)}
                 >
                   <span className="no1">{x.no}</span>

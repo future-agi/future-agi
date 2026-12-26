@@ -1185,7 +1185,8 @@ export default function ConversationReader({
   };
   // The newest word on the reading: while it loads, what its row knows.
   const word = model ? verdict?.newest : known?.diagnosis?.verdict;
-  const brokeAt = model?.brokeAt ? noOf(model, model.brokeAt) : null;
+  const readAt = model?.brokeAt ? noOf(model, model.brokeAt) : null;
+  const brokeAt = model ? readAt : known?.diagnosis?.broke_turn ?? null;
   return (
     // The letters, the marks and the buttons in it are what one presses;
     // these handlers only look after the focus and the light.
