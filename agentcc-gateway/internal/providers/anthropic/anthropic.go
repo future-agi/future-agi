@@ -79,6 +79,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the id the Messages API translation sends the host
 // for model (providers.UpstreamModelNamer). The native pass-through sends
 // the body's model as it is.
@@ -550,3 +553,7 @@ func (p *Provider) setHeaders(req *http.Request) {
 func (p *Provider) OutputLimitVendor() string {
 	return common.VendorAt(p.baseURL, "anthropic", "api.anthropic.com")
 }
+
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas:
+// https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+func (p *Provider) DocumentsAnswerSchemas() bool { return p.OutputLimitVendor() != "" }

@@ -78,9 +78,9 @@ func extraNumber(name string, neutral float64) func(*ChatCompletionRequest) bool
 var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
 		"prediction", "web_search_options", "data_sources", "user_security_context"),
-	RouteMessages: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMessages: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
-	RouteMiniMax: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier"),
 	RouteBedrock: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier"),
@@ -90,6 +90,16 @@ var omittedParams = map[ChatRoute]map[string]bool{
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
 		"parallel_tool_calls"),
 }
+
+// someSent holds the settings on a route's list of which the provider takes some
+// values: whether this request's value is sent nevertheless.
+var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
+	RouteMessages: {"json_schema": claudeTakesSchema},
+	RouteMiniMax:  {"json_schema": claudeTakesSchema},
+	RouteCohere:   {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }},
+}
+
+func claudeTakesSchema(r *ChatCompletionRequest) bool { return ClaudeAnswerSchema(r) != nil }
 
 func names(list ...string) map[string]bool {
 	set := make(map[string]bool, len(list))
@@ -108,6 +118,9 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 	}
 	var params []string
 	for _, param := range chatParams {
+		if sent := someSent[route][param.name]; sent != nil && sent(req) {
+			continue
+		}
 		if omitted[param.name] && param.set(req) {
 			params = append(params, param.name)
 		}

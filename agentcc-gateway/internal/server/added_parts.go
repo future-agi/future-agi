@@ -1,0 +1,476 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"log/slog"
+	"math"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
+)
+
+// An attempt that carries a schema that the gateway added has two forms
+// (models/added_parts.go). They are made here, from the client's own request and
+// for this provider and model alone, so that nothing that was left out or added
+// for one attempt goes along to the next. Each has the time that the attempt has.
+
+// attemptForms are the forms of one attempt. earlier is nil when there is no
+// second one: nothing was added, or the first is the earlier form already.
+type attemptForms struct {
+	first   models.SentForm
+	earlier *models.SentForm
+	asked   schemaSent
+
+	started time.Time
+	within  time.Duration // the time that the attempt has, or unlimited
+}
+
+// partsAdder is an adapter that can carry more of a chat client's own request
+// than it did before.
+type partsAdder interface {
+	AddsParts(*models.ChatCompletionRequest) bool
+}
+
+func (h *Handlers) formsOf(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) attemptForms {
+	forms := attemptForms{first: models.SentForm{Request: req}}
+	adder, _ := provider.(partsAdder)
+	translated := req.TranslatedFrom != "" && !models.SameFormat(req.ResponseFormat, req.FormatBefore)
+	if !translated && (adder == nil || !adder.AddsParts(req)) {
+		return forms
+	}
+	earlier := models.SentForm{Request: models.WithoutAddedParts(req)}
+	if models.AnswerSchema(req.ResponseFormat) != nil && models.AnswerSchema(earlier.Request.ResponseFormat) == nil {
+		earlier.LeftOut = []string{models.AnswerSchemaPart}
+	}
+	forms.asked, forms.started, forms.within = schemaSentOf(rc, provider, req), time.Now(), timeOf(ctx)
+	if failedHere(rc, req) || !h.schemas.documentedBy(provider) || h.schemas.refused(forms.asked, forms.within) || translated && !h.takesSchema(rc, provider, req) {
+		forms.first = earlier
+		return forms
+	}
+	forms.earlier = &earlier
+	return forms
+}
+
+// FirstForm is rc's request as it goes out first to a model of a provider, for an estimate
+// of its cost: what is left out there at once is not paid.
+func (h *Handlers) FirstForm(ctx context.Context, rc *models.RequestContext, providerID, model string) *models.ChatCompletionRequest {
+	if rc.Request == nil || rc.Request.TranslatedFrom == "" || h.registry == nil {
+		return rc.Request
+	}
+	provider, _ := h.registry.GetProvider(providerID)
+	orgID, orgCfg := h.resolveOrgConfig(rc)
+	if provider = h.applyOrgProviderOverride(orgID, orgCfg, providerID, provider, true); provider == nil {
+		return rc.Request
+	}
+	asked := *rc.Request
+	asked.Model = model
+	return h.formsOf(ctx, rc, provider, &asked).first.Request
+}
+
+// statusOverloaded is Anthropic's.
+const statusOverloaded = 529
+
+// sendsEarlier reports whether the earlier form goes out at once after err, which ended
+// the first before any output: an error answer, an error event in a stream, or an answer
+// that broke off. What the gateway added can be the reason for each of them, and providers
+// say it with many a status.
+//
+//   - A wrong key, no money or no right has another reason.
+//   - After a limit or an overload a retry has to wait. When one follows, it goes out in
+//     the earlier form, and else this one does.
+//   - When the attempt's time ran out there is none left. That is remembered (tookTooLong),
+//     and so is a provider that gave up by itself, which leaves time for the earlier form.
+//
+// Whatever it was, the request's other tries at this provider go out as before.
+func (h *Handlers) sendsEarlier(ctx context.Context, rc *models.RequestContext, forms attemptForms, err error) bool {
+	if err == nil {
+		return false
+	}
+	if rc != nil {
+		rc.FailedForms = append(rc.FailedForms, askedOf(rc, forms.first.Request))
+	}
+	status, answered := statusOf(err)
+	if ranOutOfTime(err) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		h.tookTooLong(forms)
+	}
+	if ctx.Err() != nil || !answered {
+		return false
+	}
+	switch status {
+	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden:
+		return false
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, statusOverloaded:
+		return !routing.TryFollows(ctx, err)
+	}
+	return true
+}
+
+// statusOf is the provider's own status in err; answered is false when the error is the
+// gateway's.
+func statusOf(err error) (status int, answered bool) {
+	var failed *models.APIError
+	if !errors.As(err, &failed) {
+		return 0, false
+	}
+	if failed.ProviderStatus != 0 {
+		return failed.ProviderStatus, true
+	}
+	_, sent := routing.StatusInCode(failed)
+	return routing.UpstreamStatus(failed), sent || failed.ProviderRejected
+}
+
+func ranOutOfTime(err error) bool {
+	status, _ := statusOf(err)
+	return err != nil && (routing.IsProviderTimeout(err) || status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout)
+}
+
+// unlimited is the time of an attempt that has no limit, and of what holds for each.
+const unlimited = time.Duration(math.MaxInt64 / 2)
+
+// timeOf is the time that an attempt in ctx has until its answer, or its stream, begins.
+func timeOf(ctx context.Context) time.Duration {
+	until, limited := ctx.Deadline()
+	if start, starts := models.StreamStartDeadline(ctx); starts && (!limited || start.Before(until)) {
+		until, limited = start, true
+	}
+	if !limited {
+		return unlimited
+	}
+	return time.Until(until)
+}
+
+// tookTooLong remembers that a request with what forms adds was not answered in time.
+// Nobody knows how long the model would have needed without it, so for a while nothing
+// of the kind is sent there: no schema, whatever it is, for some callers write a new
+// one for each request. That holds for requests with as little time: a caller with a
+// limit of a second does not decide for the others.
+func (h *Handlers) tookTooLong(forms attemptForms) {
+	within := forms.within
+	if time.Since(forms.started) < within/10*9 { // the provider's own limit
+		within = unlimited
+	}
+	h.schemas.refuse(forms.asked.anySchema(), schemaKept, within)
+}
+
+// sendChat makes an attempt's call, and once more in the earlier form when the
+// provider does not take the first.
+func (h *Handlers) sendChat(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest,
+	call func(context.Context, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error)) (*models.ChatCompletionResponse, error) {
+	forms, sent := h.formsOf(ctx, rc, provider, req), sentFormsOf(rc)
+	sent.Set(forms.first)
+	resp, err := call(ctx, forms.first.Request)
+	if forms.earlier == nil {
+		return resp, err
+	}
+	if err == nil && saysNothing(resp) {
+		err = models.ErrUpstreamProvider(http.StatusBadGateway, "the provider's answer is empty")
+	}
+	if !h.sendsEarlier(ctx, rc, forms, err) {
+		return resp, err
+	}
+	sent.Set(*forms.earlier)
+	resp, second := call(models.NextRequest(ctx), forms.earlier.Request)
+	h.noteEarlierForm(rc, forms, err, second)
+	return resp, second
+}
+
+// saysNothing reports whether an answer has no output and no usage. So looks an error
+// that a server sends with the status of an answer.
+func saysNothing(resp *models.ChatCompletionResponse) bool {
+	if resp == nil {
+		return false
+	}
+	if u := resp.Usage; u != nil && (u.CompletionTokens > 0 || u.PromptTokens > 0) {
+		return false
+	}
+	return !slices.ContainsFunc(resp.Choices, func(c models.Choice) bool {
+		m := c.Message
+		return !slices.Contains([]string{"", "null", `""`, "[]"}, string(m.Content)) || len(m.ToolCalls) > 0 || m.FunctionCall != nil ||
+			m.Refusal != nil || m.ReasoningContent != "" || m.Reasoning != "" || m.ReasoningDetails != nil || m.Images != nil || m.Audio != nil
+	})
+}
+
+type streamCall func(context.Context, *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error)
+
+// startStream is sendChat for a stream: it opens one and waits with wait until it
+// has begun, or did not. Nothing has gone to the client then, so what the provider
+// says before its first output counts as its answer to the request. The stream's
+// own channels are wait's to keep: begin bounds the start alone, live the stream.
+func (h *Handlers) startStream(begin, live context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest,
+	open streamCall, wait func(context.Context, <-chan models.StreamChunk, <-chan error) error) error {
+	forms, sent := h.formsOf(begin, rc, provider, req), sentFormsOf(rc)
+	sent.Set(forms.first)
+	if forms.earlier == nil {
+		chunks, errs := open(live, forms.first.Request)
+		return wait(begin, chunks, errs)
+	}
+	firstCtx, end := context.WithCancel(live)
+	chunks, errs := open(firstCtx, forms.first.Request)
+	err := wait(begin, chunks, errs)
+	if !h.sendsEarlier(begin, rc, forms, err) {
+		context.AfterFunc(live, end) // the stream is handed on
+		return err
+	}
+	cancelAndDrainStream(end, chunks)
+	sent.Set(*forms.earlier)
+	models.StreamAgain(begin)
+	chunks, errs = open(models.NextRequest(live), forms.earlier.Request)
+	second := wait(begin, chunks, errs)
+	h.noteEarlierForm(rc, forms, err, second)
+	return second
+}
+
+func sentFormsOf(rc *models.RequestContext) *models.SentForms {
+	sent := new(models.SentForms)
+	if rc != nil {
+		rc.Sent = sent
+	}
+	return sent
+}
+
+// schemaSent is a schema and where it was sent to. Another schema, and another
+// organization's request, is asked for by itself.
+type schemaSent struct {
+	org      string
+	provider string // its name and address: a call with a key of its own gets an adapter of its own
+	model    string
+	tools    bool
+	schema   [sha256.Size]byte
+}
+
+// anySchema stands for each schema that is sent there.
+func (s schemaSent) anySchema() schemaSent {
+	s.tools, s.schema = false, [sha256.Size]byte{}
+	return s
+}
+
+func schemaSentOf(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) schemaSent {
+	org := ""
+	if rc != nil {
+		org = rc.Metadata["org_id"]
+	}
+	at := provider.ID()
+	if p, ok := provider.(interface{ Address() string }); ok {
+		at += " " + p.Address()
+	}
+	return schemaSent{org: org, provider: at, model: req.Model, tools: len(req.Tools) > 0,
+		schema: sha256.Sum256(models.AnswerSchema(req.ResponseFormat))}
+}
+
+const (
+	// schemaKept is how long it is remembered that a model answers without a schema
+	// only: a long run is not refused once before each answer.
+	schemaKept = time.Hour
+	// afterFailure is the same after a failure that can have had another reason, such
+	// as a 500.
+	afterFailure = 5 * time.Minute
+
+	maxSchemasKept = 10_000
+)
+
+// sentSchemas remembers which models did not take which schemas.
+type sentSchemas struct {
+	documented func(providers.Provider) bool // providers.DocumentsAnswerSchemas when nil; a test's stand-ins have no such host
+
+	mu   sync.Mutex
+	kept map[schemaSent]keptForm
+}
+
+// keptForm says until when something is not sent, and to whom: to requests that have no
+// more time than within.
+type keptForm struct {
+	until  time.Time
+	within time.Duration
+}
+
+// documentedBy reports whether the provider's own pages say that it takes the schema
+// of an answer. Any other server gets what it got before: it may refuse a schema in
+// any way, or be silent for long.
+func (s *sentSchemas) documentedBy(provider providers.Provider) bool {
+	if s.documented != nil {
+		return s.documented(provider)
+	}
+	return providers.DocumentsAnswerSchemas(provider)
+}
+
+func (s *sentSchemas) refuse(sent schemaSent, d, within time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.kept == nil || len(s.kept) >= maxSchemasKept {
+		s.kept = make(map[schemaSent]keptForm)
+	}
+	now := time.Now()
+	if before := s.kept[sent]; now.Before(before.until) {
+		within = max(within, before.within)
+	}
+	s.kept[sent] = keptForm{now.Add(d), within}
+}
+
+// refused reports whether sent, or any schema, is known to be refused, or to need more
+// time than within. The same limit leaves an attempt now a little more time, now less.
+func (s *sentSchemas) refused(sent schemaSent, within time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	holds := func(kept keptForm) bool { return now.Before(kept.until) && within <= kept.within+kept.within/4 }
+	return holds(s.kept[sent]) || holds(s.kept[sent.anySchema()])
+}
+
+// noteEarlierForm is told why the first form was given up and how the earlier one
+// ended. When that was refused too, the schema was not the reason, nor when the whole
+// request was too long.
+func (h *Handlers) noteEarlierForm(rc *models.RequestContext, forms attemptForms, first, second error) {
+	provider := ""
+	if rc != nil {
+		provider = rc.Provider
+	}
+	slog.Info("a request went out once more as before, without what the gateway had added", "provider", provider,
+		"model", forms.earlier.Request.Model, "first_status", routing.AttemptStatus(first), "answered", second == nil)
+	if ranOutOfTime(second) { // the refusal came too late for the answer
+		h.tookTooLong(forms)
+		return
+	}
+	if second != nil || tooLong(first) {
+		return
+	}
+	switch status, _ := statusOf(first); {
+	case status == http.StatusTooManyRequests, status == http.StatusServiceUnavailable, status == statusOverloaded:
+		// It says nothing about the schema.
+	case status/100 == 4:
+		h.schemas.refuse(forms.asked, schemaKept, unlimited)
+	default:
+		h.schemas.refuse(forms.asked, afterFailure, unlimited)
+	}
+}
+
+func askedOf(rc *models.RequestContext, req *models.ChatCompletionRequest) string {
+	return rc.Provider + "\x00" + req.Model
+}
+
+// failedHere reports whether a first form failed at the provider in this request already.
+func failedHere(rc *models.RequestContext, req *models.ChatCompletionRequest) bool {
+	return rc != nil && slices.Contains(rc.FailedForms, askedOf(rc, req))
+}
+
+// tooLong reports whether a refusal speaks of the length of the whole request.
+func tooLong(err error) bool {
+	var refusal *models.APIError
+	if !errors.As(err, &refusal) {
+		return false
+	}
+	text := strings.ToLower(refusal.Code + " " + refusal.Message)
+	return refusal.ProviderStatus == http.StatusRequestEntityTooLarge || strings.Contains(text, "token") ||
+		strings.Contains(text, "context length") || strings.Contains(text, "context_length") || strings.Contains(text, "context window") ||
+		strings.Contains(text, "prompt is too long") || strings.Contains(text, "input is too long")
+}
+
+// takesSchema reports whether the schema of a translated request goes out in the
+// first form. It is a sieve that saves refused calls, not a promise: what gets
+// through and is refused goes out in the earlier form.
+//
+// A Gemini client's responseSchema went out before, too, to whatever model. So it
+// does now, in the words of JSON Schema first, unless the adapter would leave those
+// out. An organization can say that its model takes a schema, in its Model Database.
+func (h *Handlers) takesSchema(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) bool {
+	schema := models.ReadSchema(models.AnswerSchema(req.ResponseFormat))
+	if schema == nil || leavesSchemaOut(provider, req) {
+		return false
+	}
+	if models.AnswerSchema(req.FormatBefore) != nil {
+		return true
+	}
+	info := h.modelOf(rc, req)
+	return info != nil && info.Capabilities.ResponseSchema && rootFits(schema, req.Model) &&
+		!(len(req.Tools) > 0 && schemaBesideToolsRefused(provider, req.Model))
+}
+
+// leavesSchemaOut reports whether the adapter has no way to send this schema.
+func leavesSchemaOut(provider providers.Provider, req *models.ChatCompletionRequest) bool {
+	route, ok := provider.(interface {
+		ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
+	})
+	if !ok {
+		return false
+	}
+	_, drops := route.ChatRouteDrops(req)
+	return slices.Contains(drops, "json_schema")
+}
+
+// schemaBesideToolsRefused names the APIs that take a schema or tools and not both:
+// https://ai.google.dev/gemini-api/docs/structured-output (both from Gemini 3 on)
+// https://inference-docs.cerebras.ai/capabilities/structured-outputs
+// https://console.groq.com/docs/structured-outputs
+// https://docs.x.ai/docs/guides/structured-outputs (both from Grok 4 on)
+func schemaBesideToolsRefused(provider providers.Provider, model string) bool {
+	if hosted, ok := provider.(interface{ BaseURLHost() string }); ok && slices.Contains([]string{"api.cerebras.ai", "api.groq.com"}, hosted.BaseURLHost()) {
+		return true
+	}
+	return slices.ContainsFunc([]string{"gemini-1", "gemini-2", "grok-2", "grok-3"}, func(old string) bool { return strings.Contains(model, old) })
+}
+
+// rootFits is false for a schema whose answer is no object. OpenAI and the providers
+// with its API refuse such a one; Gemini takes it.
+func rootFits(schema *models.Value, model string) bool {
+	kind := schema.Field("type")
+	return strings.Contains(model, "gemini-") || kind != nil && string(kind.Raw) == `"object"`
+}
+
+// modelOf is what the model database says of the model that this attempt asks, with
+// the organization's own entries on top, or nil.
+func (h *Handlers) modelOf(rc *models.RequestContext, req *models.ChatCompletionRequest) *modeldb.ModelInfo {
+	var info *modeldb.ModelInfo
+	id := req.Model
+	// The request's own name for the model is an alias of it only while no fallback
+	// has put another model in its place.
+	names := []string{req.Model}
+	if rc.Model != "" && !onFallbackModel(rc) {
+		names = []string{rc.Model, req.Model}
+	}
+	if h.modelDB != nil {
+		if db := h.modelDB.Load(); db != nil {
+			for _, name := range names {
+				// A model that is sold through the gateway stands under its provider.
+				if found, ok := db.Get(rc.Provider + "/" + name); ok {
+					info, id = found, found.ID
+					break
+				}
+			}
+		}
+	}
+	if info != nil && info.Capabilities.ResponseSchema && models.LacksAnswerSchemas(id) {
+		corrected := *info
+		corrected.Capabilities.ResponseSchema = false
+		info = &corrected
+	}
+	_, orgCfg := h.resolveOrgConfig(rc)
+	for _, name := range names {
+		if own := orgdb.Override(orgCfg, rc.Provider, name); own != nil {
+			return orgdb.Apply(info, id, own)
+		}
+	}
+	return info
+}
+
+// onFallbackModel reports whether the latest attempt asks another model than the
+// request named.
+func onFallbackModel(rc *models.RequestContext) bool {
+	attempts := rc.AttemptsSnapshot()
+	if len(attempts) == 0 {
+		return false
+	}
+	switch attempts[len(attempts)-1].Kind {
+	case models.AttemptModelFallback, models.AttemptAutoFallback, models.AttemptRequestFallback:
+		return true
+	}
+	return false
+}

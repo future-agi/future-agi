@@ -33,20 +33,20 @@ var (
 //     fields included, so every feature reaches the upstream.
 //   - anthropic: tools, output_config.format, image blocks and cache_control
 //     are built; input_audio is dropped with a warning; no thinking config is sent.
-//   - gemini: tools, responseSchema, inline image and audio data, and
+//   - gemini: tools, the answer's schema, inline image and audio data, and
 //     thinkingConfig from reasoning_effort; no explicit cache control.
 //   - bedrock: tools, an output_config JSON schema and images, on both the
 //     invoke and the Converse paths; input_audio is dropped; no reasoning
 //     or cache points.
-//   - cohere: tools only; json_schema degrades to json_object, and images
-//     and audio are not translated.
+//   - cohere: tools and the schemas that Cohere takes (the others degrade to
+//     json_object); images and audio are not translated.
 var chatFeatures = map[string]Features{
 	"openai":    allFeatures,
 	"azure":     allFeatures,
 	"anthropic": {Stream: true, Tools: true, JSONSchema: true, Vision: true, PromptCaching: true},
 	"gemini":    {Stream: true, Tools: true, JSONSchema: true, Vision: true, AudioInput: true, Reasoning: true},
 	"bedrock":   {Stream: true, Tools: true, JSONSchema: true, Vision: true},
-	"cohere":    {Stream: true, Tools: true},
+	"cohere":    {Stream: true, Tools: true, JSONSchema: true},
 }
 
 // Native passthroughs forward the client's own body, so the upstream API's
@@ -55,9 +55,10 @@ var (
 	responsesFeatures = Features{Stream: true, Tools: true, JSONSchema: true, Vision: true, Reasoning: true, PromptCaching: true}
 	messagesNative    = Features{Stream: true, Tools: true, JSONSchema: true, Vision: true, Reasoning: true, PromptCaching: true}
 	genAINative       = allFeatures
-	// The inbound translators keep tools and images; Anthropic's thinking and
-	// output_config and Gemini's cachedContent and thinkingConfig are dropped.
-	messagesTranslated = Features{Stream: true, Tools: true, Vision: true}
+	// The inbound translators keep tools, images and the answer's schema;
+	// Anthropic's thinking and output_config.effort and Gemini's cachedContent
+	// and thinkingConfig are dropped.
+	messagesTranslated = Features{Stream: true, Tools: true, JSONSchema: true, Vision: true}
 	genAITranslated    = Features{Stream: true, Tools: true, JSONSchema: true, Vision: true}
 )
 
@@ -86,7 +87,11 @@ func adapterFeatures(spec endpointSpec, p Provider) Features {
 		if native {
 			return messagesNative
 		}
-		return chat.and(messagesTranslated)
+		f := chat.and(messagesTranslated)
+		if canonicalFormat(p.APIFormat) == "bedrock" {
+			f.JSONSchema = false // providers.DocumentsAnswerSchemas says why
+		}
+		return f
 	case kindGenAI:
 		if native {
 			return genAINative
