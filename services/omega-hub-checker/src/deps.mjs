@@ -1,19 +1,32 @@
-/** Step 5, dependencies (SPEC §4.2 row 5): D1 only @omega/*, D2 no install scripts, D3 no other registry and no lock file. */
+/** Step 5, dependencies (SPEC §4.2 row 5): D1 only @omega/*, D2 scripts from a short list, D3 no other registry and no lock file. */
 import { block } from "./findings.mjs";
 
 const FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
-const SCRIPTS = ["preinstall", "install", "postinstall", "prepare"];
+// What an entry's scripts may be called. The registry has the same list (futureagi/omega_hub/services/starting.py).
+const SCRIPTS = ["build", "dev", "format", "lint", "start", "test", "typecheck"];
 // By names in small letters: a file system may not tell Package-Lock.json apart.
 const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"];
-const SETTINGS = [".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml", "bunfig.toml"];
+const SETTINGS = [".npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml", ".pnpmfile.cjs", ".pnpmfile.mjs", "bunfig.toml"];
 /** With one of these in package.json a package manager fetches packages that nobody sees among the dependencies. */
 const STEERS = ["overrides", "resolutions", "workspaces", "bundleDependencies", "bundledDependencies", "pnpm", "packageManager"];
+
+/** D2: the scripts of a package.json. */
+function scriptFindings(rel, scripts) {
+  if (scripts === undefined) return [];
+  if (scripts === null || typeof scripts !== "object" || Array.isArray(scripts)) {
+    return [block("dependencies", "D2", rel, "scripts is no list of names and commands", { fix: 'write { "test": "node --test" }, or remove scripts' })];
+  }
+  const others = Object.keys(scripts).filter((name) => !SCRIPTS.includes(name));
+  if (!others.length) return [];
+  const named = others.slice(0, 5).map((name) => JSON.stringify(name.slice(0, 40))).join(", ") + (others.length > 5 ? ` and ${others.length - 5} more` : "");
+  return [block("dependencies", "D2", rel, `scripts names ${named}; an entry's scripts are called ${SCRIPTS.join(", ")}`, { fix: "remove it, or give it one of these names" })];
+}
 
 export function dependencyFindings(files) {
   const out = [];
   for (const [rel, data] of files) {
     const base = rel.slice(rel.lastIndexOf("/") + 1);
-    if (base === "package.json") {
+    if (base.toLowerCase() === "package.json") {
       let pkg;
       try {
         pkg = JSON.parse(data.toString("utf8"));
@@ -36,11 +49,9 @@ export function dependencyFindings(files) {
       for (const field of STEERS) {
         if (pkg?.[field] !== undefined) out.push(block("dependencies", "D1", rel, `${field} changes which packages are installed`, { fix: `remove ${field}` }));
       }
-      for (const script of SCRIPTS) {
-        if (pkg?.scripts?.[script] !== undefined) out.push(block("dependencies", "D2", rel, `a ${script} script runs at install time`, { fix: `remove scripts.${script}` }));
-      }
+      out.push(...scriptFindings(rel, pkg?.scripts));
     }
-    if (SETTINGS.includes(base.toLowerCase())) out.push(block("dependencies", "D3", rel, `${base} can point installs at another registry`, { fix: "delete it" }));
+    if (SETTINGS.includes(base.toLowerCase())) out.push(block("dependencies", "D3", rel, `${base} changes what an install does`, { fix: "delete it" }));
     if (LOCKFILES.includes(base.toLowerCase())) out.push(block("dependencies", "D3", rel, `${base} pins packages that no review sees`, { fix: "delete it" }));
   }
   return out;

@@ -29,6 +29,10 @@ import (
 func TestInitMCPBillingWiresToolPricesCreditsSpendGuardAndKeyLimits(t *testing.T) {
 	t.Setenv("AGENTCC_MCP_STATE_KEYS", mcpTestStateKey)
 
+	allowRefresh := make(chan struct{})
+	var allowOnce sync.Once
+	releaseRefresh := func() { allowOnce.Do(func() { close(allowRefresh) }) }
+
 	priceServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/agentcc/internal/mcp/tool-price-cards/" {
 			w.WriteHeader(http.StatusNotFound)
@@ -36,6 +40,11 @@ func TestInitMCPBillingWiresToolPricesCreditsSpendGuardAndKeyLimits(t *testing.T
 		}
 		if r.Header.Get("X-Agentcc-MCP-Internal") != "test-price-secret" {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		select {
+		case <-allowRefresh:
+		case <-r.Context().Done():
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -54,6 +63,7 @@ func TestInitMCPBillingWiresToolPricesCreditsSpendGuardAndKeyLimits(t *testing.T
 		})
 	}))
 	defer priceServer.Close()
+	defer releaseRefresh()
 
 	cfg := config.DefaultConfig()
 	cfg.MCP.Enabled = true
@@ -106,6 +116,7 @@ func TestInitMCPBillingWiresToolPricesCreditsSpendGuardAndKeyLimits(t *testing.T
 	if got := deps.ToolPrices.Count(); got < 26 {
 		t.Fatalf("expected default price table seeded (>=26 cards), got %d", got)
 	}
+	releaseRefresh()
 	if deps.Credits == nil {
 		t.Fatal("expected deps.Credits != nil after MCP wiring")
 	}
