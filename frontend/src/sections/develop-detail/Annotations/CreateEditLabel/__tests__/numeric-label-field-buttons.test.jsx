@@ -325,7 +325,7 @@ describe("trace annotate drawer: a number changed with +", () => {
           data: {
             result: {
               annotations: [
-                { annotationLabelId: "label-score", annotationValue: 3 },
+                { annotation_label_id: "label-score", annotation_value: 3 },
               ],
               notes: [],
             },

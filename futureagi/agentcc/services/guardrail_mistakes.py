@@ -3,7 +3,8 @@ cannot read. The check is on all the same, and may let through or block other ca
 than its author means.
 
 A save refuses such a text when it is new and its check can never match a request
-(``new_check_error``). A text that the organization has stored anywhere is never
+(``new_check_error``), and a new value that is neither true nor false for a setting that
+is on or off. A text that the organization has stored anywhere is never
 refused, on no way of saving: it was accepted, and has to be able to stay, to come
 back with an older version, and to be sent along with another change. In a policy on a
 key a pattern that cannot run stops every call with the key, so there only what stands
@@ -49,6 +50,7 @@ _BLOCKLIST, _TOOL_GUARD = "keyword-blocklist", "mcp_security"
 _PATTERN_LISTS = (*_PATTERNS, "patterns", "custom_patterns")
 _LISTS = ("checks", "rules")
 _LENGTHS = ("min_message_length", "max_message_length", "max_total_length")
+_ON_OR_OFF = "international_formats"
 _INLINE = ("key_policies", "keyPolicies")
 # Where a check stands: in the organization's settings, in a policy on a key, or in one
 # that the settings hold themselves.
@@ -65,10 +67,16 @@ class _Judged(NamedTuple):
     acts: str  # never, sometimes or always
     rest_works: bool = False  # whether a part without a mistake is known to act
     cannot_run: bool = False  # the gateway does not run the check at all
+    wrong_setting: bool = False  # it runs as if the setting were not there
 
 
 def _written(value: Any) -> str:
     return value if isinstance(value, str) else repr(value)
+
+
+def _setting(value: Any) -> str:
+    """The value as another text than any rule or pattern."""
+    return f"{_ON_OR_OFF}: {value!r}"
 
 
 def _is_expression_check(name: str, config: Mapping[str, Any]) -> bool:
@@ -142,6 +150,15 @@ def _judged(name: str, config: Any, place: int = _EVERYWHERE) -> _Judged | None:
         return None
     mistakes: list[_Mistake] = []
     acts, works = SOMETIMES, False
+    if canonical_check_name(name) == "pii-detection":
+        value = config.get(_ON_OR_OFF, False)
+        if isinstance(value, bool):
+            return None
+        says = f"{_ON_OR_OFF} must be true or false"
+        mistakes.append(_Mistake(_setting(value), says))
+        if place != _EVERYWHERE:
+            return _Judged(mistakes, NEVER, cannot_run=True)
+        return _Judged(mistakes, SOMETIMES, rest_works=True, wrong_setting=True)
     lists = canonical_check_name(name) == "input-validation"
     if lists or name == _BLOCKLIST:
         words = config.get("words")
@@ -291,6 +308,8 @@ def _texts(left: list[Any]) -> set[str]:
                 elif key in _PATTERN_LISTS:
                     texts.add(_written(inner))
                     texts.update(_written(item) for item in _pattern_texts(inner))
+                elif key == _ON_OR_OFF:
+                    texts.add(_setting(inner))
                 else:
                     left.append(inner)
     return texts
@@ -304,24 +323,27 @@ def new_check_error(
     was: Any = None,
 ) -> str | None:
     """Why a save of these guardrails is refused, or None: a check that is on has a rule
-    or a pattern that is new, and with it can never match a request. A save of a part is
-    judged by what it makes of the whole check, so ``guardrails`` is the merged value:
-    what was there before is among the stored texts. ``was``: the checks that the saved
+    or a pattern that is new, and with it can never match a request, or a new value for a
+    setting that is on or off, and it is neither. A save of a part is judged by what it
+    makes of the whole check, so ``guardrails`` is the merged value: what was there
+    before is among the stored texts. ``was``: the checks that the saved
     policy itself has now, on a key or not."""
     stored: dict[bool, set[str]] = {}
     org_id = getattr(organization, "id", None)
     place = _ON_A_KEY if on_a_key else _EVERYWHERE
     for name, judged in _with_mistakes(guardrails, org_id, place):
-        if judged.acts != NEVER:
+        if judged.acts != NEVER and not judged.wrong_setting:
             continue
         keyed = judged.cannot_run
         if organization and keyed not in stored:
             stored[keyed] = _stored_texts(organization, keyed) | _texts([was])
         for text, says in judged.mistakes:
             if text not in stored.get(keyed, ()):
-                what = "cannot run in a policy on a key"
-                if not judged.cannot_run:
-                    what = "would never match a request"
+                what = "would never match a request"
+                if judged.cannot_run:
+                    what = "cannot run in a policy on a key"
+                elif judged.wrong_setting:
+                    what = "has a wrong setting"
                 return f"{path}: Check '{name}' {what}: {says}"
     return None
 

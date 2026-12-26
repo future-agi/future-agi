@@ -87,6 +87,12 @@ server:
 #   max_job_timeout: 60s     # default: the longest of server.default_request_timeout,
 #                            # routing.model_timeouts and providers.*.default_timeout
 
+# Fields of a picture or sound call that the gateway does not know. OpenAI and Azure get
+# those that they document, any other host none. An entry for a proxy or a server of your
+# own can ask for all of them, as they came:
+#   pass_unknown_options: true
+# What such a field costs there is not in the cost that the gateway records.
+
 # Upstream concurrency, per provider entry and per gateway replica. Each
 # provider below may set:
 #   max_concurrent  upstream calls in flight at once (a stream holds its slot
@@ -1245,8 +1251,8 @@ guardrails:
 #   maxmemory-policy noeviction
 #   appendonly yes
 #   appendfsync everysec
-# At startup the gateway runs one durability probe using INFO memory and INFO
-# persistence (with CONFIG GET fallback), logs the classification once naming
+# At startup the gateway runs one durability probe using INFO memory, INFO
+# persistence and INFO cluster (with CONFIG GET fallback), logs the classification once naming
 # each dependent store, publishes agentcc_state_store_durable{store,reason},
 # and shows the result on the admin's /-/health (state_store). RDB-only snapshots warn
 # as snapshot_only because writes since the last save can be lost on restart.

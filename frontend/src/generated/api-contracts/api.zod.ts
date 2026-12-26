@@ -9287,6 +9287,12 @@ export const AgentccGatewaysConfigResponse = zod.object({
           .describe("When the oldest gateway log is from."),
       })
       .optional(),
+    waiting_tag_budgets: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again.",
+      ),
     gateway: zod.object({
       status: zod.string().min(1),
       deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
@@ -13607,6 +13613,8 @@ export const AgentccMcpRunsStopCreateResponse = zod.object({
   max_calls: zod.number(),
   on_breach: zod.string(),
   paused: zod.boolean(),
+  stopped_scopes: zod.array(zod.string().min(1)),
+  scopes_left: zod.array(zod.string().min(1)),
 });
 
 /**
@@ -17748,6 +17756,24 @@ export const AgentccSpendSummaryListResponse = zod.object({
         per_model: zod.record(zod.string(), zod.number()),
       }),
     ),
+    organization_spend: zod
+      .number()
+      .optional()
+      .describe(
+        "What the whole organization spent. Sent to a member who reads the organization's requests in Analytics; orgs has the member's own only.",
+      ),
+    tag_spend: zod
+      .record(zod.string(), zod.number())
+      .optional()
+      .describe(
+        "What the gateway counted for each tag budget of the organization over this period, by its tag. Sent to an Owner or Admin whose organization has one. A budget whose spend is not known is left out.",
+      ),
+    tag_spend_since: zod
+      .record(zod.string(), zod.iso.datetime({ offset: true }))
+      .optional()
+      .describe(
+        "For a tag budget whose spend is not known: since when the gateway counts it. A gateway without a shared store counts from its own start on.",
+      ),
     next_cursor: zod
       .string()
       .optional()
