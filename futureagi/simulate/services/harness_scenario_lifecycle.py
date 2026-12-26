@@ -1395,6 +1395,15 @@ def _reworded_here(
     return before != after
 
 
+def held_rule(quote: str, rules: list[str], documents: Mapping[str, Any]) -> str | None:
+    """The rule of ``rules`` a quote names: the rule holding its words, else the one the recorded rewordings put in
+    its place."""
+    from simulate.services.harness_scenario_sources import replacement
+
+    at = replacement(quote, rules, _records(documents))
+    return matched_rule(quote, rules) or (rules[at] if at is not None else None)
+
+
 def rule_pair(
     quote: str,
     old_rules: list[str],
@@ -1404,15 +1413,9 @@ def rule_pair(
 ) -> tuple[str | None, str | None]:
     """The rule a quote names in the parent version and in this one: the rule holding its words, else the rule the
     recorded rewordings put in its place, so a case citing words older than both still reads the rule it became."""
-    from simulate.services.harness_scenario_sources import replacement
-
-    def held(rules: list[str], side: Mapping[str, Any]) -> str | None:
-        at = replacement(quote, rules, _records(side))
-        return matched_rule(quote, rules) or (rules[at] if at is not None else None)
-
-    before = held(old_rules, parent_documents)
+    before = held_rule(quote, old_rules, parent_documents)
     # A cited rule this version no longer holds reads its replacement only as the harness declared it.
-    after = held(new_rules, documents) or _replaced_by(
+    after = held_rule(quote, new_rules, documents) or _replaced_by(
         before, new_rules, documents, parent_documents
     )
     if before is None and after is not None:
@@ -1521,6 +1524,88 @@ def changed_refs(
         if refs:
             changed[key] = refs
     return changed
+
+
+class RuleChange(TypedDict):
+    rule_id: str
+    rule: str
+    kind: Literal["added", "removed", "edited"]
+    scenario_keys: list[str]
+    sub_goals: list[str]
+
+
+def _prompt_change(
+    quote: str, old_prompt: str, new_prompt: str
+) -> Literal["added", "removed", "edited"] | None:
+    """How a prompt change touched a quote's words: only the new prompt holds them, only the old one does, or both do
+    on different lines (the sentence around them was rewritten); None when it did not touch them."""
+    from simulate.services.harness_scenario_sources import normalise
+
+    wanted = normalise(quote)
+    if not wanted:
+        return None
+    before, after = wanted in normalise(old_prompt), wanted in normalise(new_prompt)
+    if before != after:
+        return "added" if after else "removed"
+    if not before:
+        return None
+
+    def lines(prompt: str) -> set[str]:
+        return {line for line in map(normalise, prompt.splitlines()) if wanted in line}
+
+    return "edited" if lines(old_prompt) != lines(new_prompt) else None
+
+
+def prompt_rule_changes(
+    environment_version: HarnessEnvironmentVersion,
+    contents: Mapping[str, Any],
+    old_prompt: str,
+    new_prompt: str,
+) -> list[RuleChange]:
+    """The contract rules a scenario cites whose quoted words a prompt change added, removed or rewrote, each once,
+    with the citing scenarios' keys and the sub-goals they grade. Only the contract's rule text is returned, never
+    prompt text."""
+    from simulate.services.harness_versioning.review_items import rule_key
+    from simulate.services.hosted_harness import _goal_names
+
+    documents = environment_version.documents or {}
+    rules = rules_of(documents)
+    cited: list[tuple[str, str, Mapping[str, Any]]] = []
+    kinds: dict[str, Literal["added", "removed", "edited"]] = {}
+    for key, content in sorted(contents.items()):
+        for source in (content or {}).get("sources") or []:
+            if not isinstance(source, Mapping) or source.get("kind") != "rule":
+                continue
+            quote = str(source.get("quote") or "")
+            rule = held_rule(quote, rules, documents)
+            if rule is None:
+                continue
+            cited.append((key, rule, content))
+            if rule not in kinds and (
+                kind := _prompt_change(quote, old_prompt, new_prompt)
+            ):
+                kinds[rule] = kind
+    found: dict[str, RuleChange] = {}
+    # Every scenario citing a changed rule grades it, whichever of its words it quotes.
+    for key, rule, content in cited:
+        if rule not in kinds:
+            continue
+        entry = found.setdefault(
+            rule,
+            RuleChange(
+                rule_id=f"rule-{rule_key(rule)}",
+                rule=rule,
+                kind=kinds[rule],
+                scenario_keys=[],
+                sub_goals=[],
+            ),
+        )
+        if key not in entry["scenario_keys"]:
+            entry["scenario_keys"].append(key)
+        entry["sub_goals"] = sorted(
+            {*entry["sub_goals"], *(_goal_names(content.get("sub_goals")) or [])}
+        )
+    return [found[rule] for rule in dict.fromkeys(rules) if rule in found]
 
 
 def _files_differ_by_text(

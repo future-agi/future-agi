@@ -105,6 +105,10 @@ AGENT_VERSION_ACTIVATED_AT_FIELDS = {
     ("simulate_agent_version", "activated_at"): ("Nullable(DateTime64(6))", "", ""),
 }
 ADDS.update(AGENT_VERSION_ACTIVATED_AT_FIELDS)
+AGENT_VERSION_FIELDS = {
+    ("simulate_agent_version", "rule_change_kind"): ("Nullable(String)", "", ""),
+}
+ADDS.update(AGENT_VERSION_FIELDS)
 MIGRATION_NAMES = (
     "cdc_001_catalog_target_fields.sql",
     "cdc_002_usage_eval_fields.sql",
@@ -114,6 +118,7 @@ MIGRATION_NAMES = (
     "cdc_006_datasets_experiments_v2_fields.sql",
     "cdc_007_dataset_status_and_failure_reason.sql",
     "cdc_008_agent_version_activated_at.sql",
+    "cdc_009_agent_version_rule_change_kind.sql",
 )
 # Deliberately synthetic transport headers, NOT claimed ClickHouse inference of
 # the packaged views. Keep independent of install()'s physical metadata and of
@@ -599,6 +604,8 @@ def test_exact_create_upgrade_dependent_order_and_postverify_then_noop():
         + [("RECORD", MIGRATION_NAMES[6])]
         + [("ADD", t, c) for t, c in AGENT_VERSION_ACTIVATED_AT_FIELDS]
         + [("RECORD", MIGRATION_NAMES[7])]
+        + [("ADD", t, c) for t, c in AGENT_VERSION_FIELDS]
+        + [("RECORD", MIGRATION_NAMES[8])]
         + [("CREATE", n) for n in DEPENDENT_NAMES]
     )
     first_write = next(i for i, e in enumerate(client.events) if e[0] == "CREATE")
@@ -627,7 +634,7 @@ def test_known_old_columns_only_get_named_upgrade(ledger):
 def test_complete_physical_schema_with_no_record_is_recorded_once():
     client = MemoryClient(complete=True)
     assert run(client).upgrade_applied
-    assert len([w for w in client.writes if w[0] == "RECORD"]) == 8
+    assert len([w for w in client.writes if w[0] == "RECORD"]) == 9
     assert not run(client).upgrade_applied
 
 
@@ -1754,7 +1761,9 @@ def test_lost_eval_history_ack_is_reconciled_before_explicit_retry(stored):
         ("ADD", t, c) for t, c in EVAL_LOGGER_FIELDS
     ] + [("ADD", t, c) for t, c in DATASETS_V2_FIELDS] + [
         ("ADD", t, c) for t, c in DATASET_STATUS_FIELDS
-    ] + [("ADD", t, c) for t, c in AGENT_VERSION_ACTIVATED_AT_FIELDS]
+    ] + [("ADD", t, c) for t, c in AGENT_VERSION_ACTIVATED_AT_FIELDS] + [
+        ("ADD", t, c) for t, c in AGENT_VERSION_FIELDS
+    ]
 
 
 def source_client():
@@ -1787,6 +1796,7 @@ def source_client():
                     **DATASETS_V2_FIELDS,
                     **DATASET_STATUS_FIELDS,
                     **AGENT_VERSION_ACTIVATED_AT_FIELDS,
+                    **AGENT_VERSION_FIELDS,
                 }.get((name, column), ("String",))[0],
             )
             fields.append((column, data_type))
@@ -1849,6 +1859,8 @@ def test_source_owned_applies_only_derived_columns_then_dependents_and_repeat_no
         ("RECORD", MIGRATION_NAMES[6]),
         *[("ADD", t, c) for t, c in AGENT_VERSION_ACTIVATED_AT_FIELDS],
         ("RECORD", MIGRATION_NAMES[7]),
+        *[("ADD", t, c) for t, c in AGENT_VERSION_FIELDS],
+        ("RECORD", MIGRATION_NAMES[8]),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
     assert set(client.versions) == set(MIGRATION_NAMES[1:])

@@ -113079,7 +113079,7 @@
         "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/": {
             "post": {
                 "operationId": "simulate_api_harness-environments_nudges_answer_nudge",
-                "description": "Skip (\"no\") or Rebuild (\"yes\") a pending nudge; returns the nudge.",
+                "description": "Skip (\"no\") or Rebuild (\"yes\") a pending nudge, or mark its rule changes a fix or a policy change; returns the nudge.",
                 "parameters": [
                     {
                         "name": "data",
@@ -328346,6 +328346,46 @@
                 }
             }
         },
+        "HarnessNudgeRuleChange": {
+            "description": "Cited contract rules the prompt change touched; empty when none.",
+            "required": [
+                "rule_id",
+                "rule",
+                "kind",
+                "sub_goals"
+            ],
+            "type": "object",
+            "properties": {
+                "rule_id": {
+                    "title": "Rule id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rule": {
+                    "title": "Rule",
+                    "description": "The contract rule's text, as the contract shows it.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "added",
+                        "removed",
+                        "edited"
+                    ]
+                },
+                "sub_goals": {
+                    "description": "The sub-goals the citing scenarios grade.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "HarnessNudgeVariables": {
             "required": [
                 "added",
@@ -328469,6 +328509,13 @@
                 "prompt_changed": {
                     "title": "Prompt changed",
                     "type": "boolean"
+                },
+                "rule_changes": {
+                    "description": "Cited contract rules the prompt change touched; empty when none.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessNudgeRuleChange"
+                    }
                 },
                 "variables": {
                     "$ref": "#/definitions/HarnessNudgeVariables"
@@ -328601,6 +328648,8 @@
                 "closed_at",
                 "queued_behind_input",
                 "can_stop",
+                "asks_change_kind",
+                "change_kind",
                 "replaced_by",
                 "card_message_id",
                 "answered_by",
@@ -328687,6 +328736,21 @@
                     "title": "Can stop",
                     "type": "boolean"
                 },
+                "asks_change_kind": {
+                    "title": "Asks change kind",
+                    "description": "Whether the card asks if the changed rules are a fix or a policy change.",
+                    "type": "boolean"
+                },
+                "change_kind": {
+                    "title": "Change kind",
+                    "description": "What the trigger version's changed rules were recorded as.",
+                    "type": "string",
+                    "enum": [
+                        "fix",
+                        "policy"
+                    ],
+                    "x-nullable": true
+                },
                 "replaced_by": {
                     "$ref": "#/definitions/HarnessNudgeReplacement"
                 },
@@ -328714,9 +328778,6 @@
             }
         },
         "HarnessNudgeAnswer": {
-            "required": [
-                "answer"
-            ],
             "type": "object",
             "properties": {
                 "answer": {
@@ -328725,6 +328786,15 @@
                     "enum": [
                         "yes",
                         "no"
+                    ]
+                },
+                "change_kind": {
+                    "title": "Change kind",
+                    "description": "A fix skips the rebuild; a policy change rebuilds.",
+                    "type": "string",
+                    "enum": [
+                        "fix",
+                        "policy"
                     ]
                 }
             }

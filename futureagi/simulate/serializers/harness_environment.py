@@ -4196,6 +4196,20 @@ class HarnessNudgeFileSerializer(serializers.Serializer):
     )
 
 
+class HarnessNudgeRuleChangeSerializer(serializers.Serializer):
+    """A contract rule a scenario cites whose words the agent's prompt added, removed or rewrote."""
+
+    rule_id = serializers.CharField()
+    rule = serializers.CharField(
+        help_text="The contract rule's text, as the contract shows it."
+    )
+    kind = serializers.ChoiceField(choices=("added", "removed", "edited"))
+    sub_goals = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The sub-goals the citing scenarios grade.",
+    )
+
+
 class HarnessNudgeVariablesSerializer(serializers.Serializer):
     """Variable names only; never a value."""
 
@@ -4220,7 +4234,7 @@ class HarnessNudgeReuseSerializer(serializers.Serializer):
 
 class HarnessNudgeFactsSerializer(serializers.Serializer):
     """What changed: an environment nudge's agent facts, or a suite nudge's environment
-    diff. Names, paths, statuses and counts; never a value or a patch."""
+    diff. Names, paths, statuses, counts and contract rule text; never a value or a patch."""
 
     source = serializers.JSONField(
         required=False,
@@ -4242,6 +4256,11 @@ class HarnessNudgeFactsSerializer(serializers.Serializer):
         ),
     )
     prompt_changed = serializers.BooleanField(required=False)
+    rule_changes = HarnessNudgeRuleChangeSerializer(
+        many=True,
+        required=False,
+        help_text="Cited contract rules the prompt change touched; empty when none.",
+    )
     variables = HarnessNudgeVariablesSerializer(required=False)
     settings_changed = serializers.ListField(
         child=serializers.CharField(), required=False
@@ -4317,6 +4336,14 @@ class HarnessNudgeSerializer(serializers.Serializer):
     closed_at = serializers.DateTimeField(allow_null=True)
     queued_behind_input = serializers.BooleanField()
     can_stop = serializers.BooleanField()
+    asks_change_kind = serializers.BooleanField(
+        help_text="Whether the card asks if the changed rules are a fix or a policy change."
+    )
+    change_kind = serializers.ChoiceField(
+        choices=("fix", "policy"),
+        allow_null=True,
+        help_text="What the trigger version's changed rules were recorded as.",
+    )
     replaced_by = HarnessNudgeReplacementSerializer(allow_null=True)
     card_message_id = serializers.UUIDField(
         allow_null=True, help_text="The nudge's card in the environment's chat."
@@ -4340,7 +4367,21 @@ class HarnessNudgeListQuerySerializer(serializers.Serializer):
 
 
 class HarnessNudgeAnswerSerializer(serializers.Serializer):
-    answer = serializers.ChoiceField(choices=("yes", "no"))
+    """Exactly one of ``answer`` (Rebuild or Skip) or ``change_kind`` (fix or policy change)."""
+
+    answer = serializers.ChoiceField(choices=("yes", "no"), required=False)
+    change_kind = serializers.ChoiceField(
+        choices=("fix", "policy"),
+        required=False,
+        help_text="A fix skips the rebuild; a policy change rebuilds.",
+    )
+
+    def validate(self, attrs):
+        if ("answer" in attrs) == ("change_kind" in attrs):
+            raise serializers.ValidationError(
+                "Send exactly one of answer or change_kind."
+            )
+        return attrs
 
 
 class HarnessEnvironmentStoreConfigurationSerializer(serializers.Serializer):

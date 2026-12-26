@@ -3278,7 +3278,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         url_path=r"nudges/(?P<nudge_id>[0-9a-fA-F-]{36})/answer",
     )
     def answer_nudge(self, request, pk=None, nudge_id=None):
-        """Skip ("no") or Rebuild ("yes") a pending nudge; returns the nudge."""
+        """Skip ("no") or Rebuild ("yes") a pending nudge, or mark its rule changes a fix or a policy change; returns the nudge."""
         from simulate.services.harness_versioning.nudges import (
             answer_nudge,
             nudge_not_found,
@@ -3295,7 +3295,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             answer_nudge(
                 job,
                 identifier,
-                answer=request.validated_data["answer"],
+                answer=request.validated_data.get("answer"),
+                change_kind=request.validated_data.get("change_kind"),
                 user=request.user,
                 request=request,
             )

@@ -1136,3 +1136,88 @@ def test_edited_case_reads_changed_test(monkeypatch):
     )
 
     assert changed == {"refund"}
+
+
+class TestPolicyCriteria:
+    def test_policy_names_join_the_redefined_ones(self):
+        digests = {"a": "sha256:1", "b": "sha256:2", "c": "sha256:3"}
+        moved = {**digests, "a": "sha256:9"}
+
+        assert run_compare.changed_sub_goals(
+            ["a", "b", "c"], digests, moved, policy={"b"}
+        ) == ["a", "b"]
+        assert run_compare.changed_sub_goals(["a", "b"], digests, moved) == ["a"]
+        # Without a digest map on one side, the policy names still stand.
+        assert run_compare.changed_sub_goals(
+            ["a", "b"], digests, None, policy={"b"}
+        ) == ["b"]
+        assert run_compare.changed_sub_goals(["a", "b"], digests, None) == []
+
+    @pytest.mark.django_db
+    def test_a_policy_rebuild_names_its_scenarios_sub_goals_either_way(
+        self, user, workspace, storage
+    ):
+        from simulate.models import AgentVersion, HarnessNudge
+
+        environment = _versioned(user, workspace, "cmp-policy", storage)
+        e1 = HarnessEnvironmentVersion.no_workspace_objects.get(
+            id=environment.environment_version_id
+        )
+
+        def copy(number):
+            version = HarnessEnvironmentVersion.no_workspace_objects.get(id=e1.id)
+            version.pk = uuid.uuid4()
+            version.version_number = number
+            version.hash = "sha256:" + uuid.uuid4().hex * 2
+            version.save()
+            return version
+
+        e2, e3 = copy(90), copy(91)
+        trigger = AgentVersion._base_manager.get(id=environment.agent_version_id)
+        nudge = HarnessNudge.no_workspace_objects.create(
+            job=environment,
+            organization_id=environment.organization_id,
+            target="environment",
+            state="applied",
+            trigger_agent_version=trigger,
+            base_environment_version=e2,
+            facts={
+                "rule_changes": [
+                    {
+                        "rule_id": "rule-0123456789ab",
+                        "rule": "Always ask for the one-time code.",
+                        "kind": "edited",
+                        "scenario_keys": ["s-otp"],
+                        "sub_goals": ["Asked for the code", "Refunded"],
+                    }
+                ]
+            },
+        )
+        HarnessEnvironmentVersion.no_workspace_objects.filter(id=e3.id).update(
+            nudge=nudge
+        )
+
+        def touched(a, b, key="s-otp"):
+            policy = run_compare.policy_changes_between([a.id, b.id])
+            return set(run_compare.policy_sub_goals(policy, a.id, b.id, key))
+
+        # Not marked a policy change: digest drift only.
+        assert touched(e2, e3) == set()
+        AgentVersion._base_manager.filter(id=trigger.id).update(
+            rule_change_kind="policy"
+        )
+
+        expected = {"Asked for the code", "Refunded"}
+        assert touched(e2, e3) == expected
+        assert touched(e3, e2) == expected
+        # Only the cited scenario.
+        assert touched(e2, e3, key="s-other") == set()
+        # Only the pair across the rebuild: v1 to v3 bands by digest drift.
+        assert touched(e1, e3) == set()
+        assert touched(e3, e3) == set()
+        # Read once for many versions, every pair keeps its own reading.
+        policy = run_compare.policy_changes_between([e1.id, e2.id, e3.id])
+        assert set(run_compare.policy_sub_goals(policy, e3.id, e2.id, "s-otp")) == (
+            expected
+        )
+        assert run_compare.policy_sub_goals(policy, e1.id, e3.id, "s-otp") == ()

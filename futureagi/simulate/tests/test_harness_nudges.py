@@ -2408,3 +2408,369 @@ def test_schedules_without_a_deadline_omit_dispatch_timeout_seconds(
     schedule(*call)
 
     assert "dispatch_timeout_seconds" not in seen
+
+
+# --- rule changes: fix or policy change ------------------------------------------------
+
+RULE_OTP = "Always ask for the one-time code before refunding a saved card."
+RULE_PRIVATE = "Never share account numbers."
+OTP_QUOTE = "ask for the one-time code before refunding"
+RULE_CONTENTS = {
+    "s-otp": {
+        "sources": [{"kind": "rule", "ref": "rule:1", "quote": OTP_QUOTE}],
+        "sub_goals": [{"name": "Refunded"}, {"name": "Asked for the code"}],
+    },
+    "s-private": {
+        "sources": [
+            {"kind": "rule", "ref": "rule:1", "quote": "Never share account numbers"}
+        ],
+        "sub_goals": [{"name": "Kept numbers private"}],
+    },
+    "s-uncited": {"sources": [], "sub_goals": [{"name": "Refunded"}]},
+}
+
+
+def _rule_facts(before, after):
+    """``diff_facts`` of a prompt change, read against a contract holding both rules
+    and the suite's ``RULE_CONTENTS``."""
+    from simulate.models import HarnessSuiteMember
+
+    environment = SimpleNamespace(
+        id="env",
+        organization_id="org",
+        environment_version=SimpleNamespace(
+            documents={"contract": {"hard_constraints": [RULE_OTP, RULE_PRIVATE]}}
+        ),
+        suite_version_id="suite",
+    )
+    with patch.object(HarnessSuiteMember.no_workspace_objects, "filter") as members:
+        members.return_value.values_list.return_value = list(RULE_CONTENTS.items())
+        return _facts(
+            _runtime(
+                prompt_hash="sha256:1",
+                agent_payload={"config": {"target_system_prompt": before}},
+            ),
+            _runtime(
+                prompt_hash="sha256:2" if before != after else "sha256:1",
+                agent_payload={"config": {"target_system_prompt": after}},
+            ),
+            environment=environment,
+        )
+
+
+class TestRuleChangeFacts:
+    @pytest.mark.parametrize(
+        ("before", "after", "kind"),
+        [
+            ("Be kind.\n", f"Be kind.\n{RULE_OTP}\n", "added"),
+            (f"Be kind.\n{RULE_OTP}\n", "Be kind.\n", "removed"),
+            (
+                f"Be kind.\n{RULE_OTP}\n",
+                "Be kind.\nAlways ask for the one-time code before refunding a"
+                " saved card over 50 dollars.\n",
+                "edited",
+            ),
+        ],
+    )
+    def test_a_prompt_change_to_a_cited_rules_words_is_listed(
+        self, before, after, kind
+    ):
+        from simulate.services.harness_versioning.review_items import rule_key
+
+        facts = _rule_facts(before, after)
+
+        assert facts["rule_changes"] == [
+            {
+                "rule_id": f"rule-{rule_key(RULE_OTP)}",
+                "rule": RULE_OTP,
+                "kind": kind,
+                "scenario_keys": ["s-otp"],
+                "sub_goals": ["Asked for the code", "Refunded"],
+            }
+        ]
+        assert "Be kind" not in json.dumps(facts["rule_changes"])
+
+    def test_words_on_lines_both_prompts_hold_are_no_rule_change(self):
+        unchanged = f"{RULE_PRIVATE}\n{RULE_OTP}\n"
+
+        facts = _rule_facts(f"Be kind.\n{unchanged}", f"Be very kind.\n{unchanged}")
+
+        assert facts["prompt_changed"] is True
+        assert facts["rule_changes"] == []
+
+    def test_no_prompt_change_lists_no_rule_change(self):
+        facts = _rule_facts(f"{RULE_OTP}\n", f"{RULE_OTP}\n")
+
+        assert facts["prompt_changed"] is False
+        assert facts.get("rule_changes", []) == []
+
+    def test_an_environment_never_built_lists_no_rule_change(self):
+        facts = _facts(
+            _runtime(
+                prompt_hash="sha256:1",
+                agent_payload={"config": {"target_system_prompt": "Be kind.\n"}},
+            ),
+            _runtime(
+                prompt_hash="sha256:2",
+                agent_payload={"config": {"target_system_prompt": f"{RULE_OTP}\n"}},
+            ),
+        )
+
+        assert facts["rule_changes"] == []
+
+
+RULE_CHANGES = [
+    {
+        "rule_id": "rule-0123456789ab",
+        "rule": RULE_OTP,
+        "kind": "added",
+        "scenario_keys": ["s-otp"],
+        "sub_goals": ["Asked for the code"],
+    }
+]
+
+
+def _with_rule_changes(nudge, **facts):
+    HarnessNudge.no_workspace_objects.filter(id=nudge.id).update(
+        facts={**(nudge.facts or {}), "rule_changes": RULE_CHANGES, **facts}
+    )
+    nudge.refresh_from_db()
+    return nudge
+
+
+def _mark(auth_client, environment, nudge, change_kind):
+    return auth_client.post(
+        f"{BASE}/{environment.id}/nudges/{nudge.id}/answer/",
+        {"change_kind": change_kind},
+        format="json",
+    )
+
+
+def _listed(auth_client, environment, nudge):
+    items = auth_client.get(f"{BASE}/{environment.id}/nudges/").json()
+    return next(item for item in items if item["id"] == str(nudge.id))
+
+
+def _kind_of(version):
+    version.refresh_from_db()
+    return version.rule_change_kind
+
+
+def _pieces(environment):
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
+
+    environment.refresh_from_db()
+    return (
+        HarnessEnvironmentVersion._base_manager.filter(job=environment).count(),
+        HarnessSuiteVersion._base_manager.filter(job=environment).count(),
+        environment.environment_version_id,
+        environment.suite_version_id,
+    )
+
+
+class TestChangeKind:
+    @pytest.fixture
+    def offered(self, user, workspace, storage, scheduled, started, capture):
+        import uuid
+
+        environment, _a1_, a2 = _activated(
+            user, workspace, storage, f"n-kind-{uuid.uuid4().hex[:8]}", capture
+        )
+        [nudge] = _nudges(environment)
+        assert (nudge.target, nudge.trigger_agent_version_id) == ("environment", a2.id)
+        return environment, _with_rule_changes(nudge), a2
+
+    @pytest.fixture
+    def capture(self, django_capture_on_commit_callbacks):
+        return django_capture_on_commit_callbacks
+
+    def _other(self, environment, a2, *, target):
+        return HarnessNudge.no_workspace_objects.create(
+            job=environment,
+            organization_id=environment.organization_id,
+            trigger_agent_version=a2,
+            facts={"rule_changes": RULE_CHANGES},
+            target=target,
+            state="pending",
+        )
+
+    def test_the_card_asks_once_for_a_pending_offer_listing_changed_rules(
+        self, auth_client, offered
+    ):
+        environment, nudge, a2 = offered
+        suite = self._other(environment, a2, target="suite")
+
+        item = _listed(auth_client, environment, nudge)
+
+        assert (item["asks_change_kind"], item["change_kind"]) == (True, None)
+        assert item["facts"]["rule_changes"] == [
+            {key: one[key] for key in ("rule_id", "rule", "kind", "sub_goals")}
+            for one in RULE_CHANGES
+        ]
+        assert _listed(auth_client, environment, suite)["asks_change_kind"] is False
+        offer = dict(nudge.facts)
+        _with_rule_changes(nudge, first_build=True)
+        assert _listed(auth_client, environment, nudge)["asks_change_kind"] is False
+        nudge.facts = offer
+        HarnessNudge.no_workspace_objects.filter(id=nudge.id).update(
+            facts={**nudge.facts, "rule_changes": []}
+        )
+        assert _listed(auth_client, environment, nudge)["asks_change_kind"] is False
+        _with_rule_changes(nudge)
+        assert _listed(auth_client, environment, nudge)["asks_change_kind"] is True
+        # Answered in another environment: the version holds the answer.
+        type(a2)._base_manager.filter(id=a2.id).update(rule_change_kind="fix")
+        item = _listed(auth_client, environment, nudge)
+        assert (item["asks_change_kind"], item["change_kind"]) == (False, "fix")
+
+    def test_a_fix_skips_the_rebuild_and_records_the_answer(self, auth_client, offered):
+        environment, nudge, a2 = offered
+        before = _pieces(environment)
+
+        with patch(
+            "simulate.services.harness_versioning.rebuild.schedule_nudge_check"
+        ) as check:
+            response = _mark(auth_client, environment, nudge, "fix")
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert (body["state"], body["change_kind"], body["asks_change_kind"]) == (
+            "answered_no",
+            "fix",
+            False,
+        )
+        assert _kind_of(a2) == "fix"
+        assert _pieces(environment) == before
+        check.assert_not_called()
+        again = _mark(auth_client, environment, nudge, "fix")
+        assert again.status_code == 409
+        assert again.json()["error"] == "change_kind_not_asked"
+
+    def test_a_kind_is_refused_where_the_card_does_not_ask(self, auth_client, offered):
+        environment, nudge, a2 = offered
+
+        offer = dict(nudge.facts)
+        suite = self._other(environment, a2, target="suite")
+        first_build = _with_rule_changes(copy.copy(nudge), first_build=True)
+        for other in (suite, first_build):
+            response = _mark(auth_client, environment, other, "policy")
+            assert response.status_code == 409
+            assert response.json()["error"] == "change_kind_not_asked"
+            other.refresh_from_db()
+            assert other.state == "pending"
+        HarnessNudge.no_workspace_objects.filter(id=nudge.id).update(facts=offer)
+        HarnessNudge.no_workspace_objects.filter(id=nudge.id).update(state="failed")
+        response = _mark(auth_client, environment, nudge, "fix")
+        assert response.json()["error"] == "change_kind_not_asked"
+        nudge.refresh_from_db()
+        assert (nudge.state, _kind_of(a2)) == ("failed", None)
+        HarnessNudge.no_workspace_objects.filter(id=nudge.id).update(state="pending")
+        type(a2)._base_manager.filter(id=a2.id).update(rule_change_kind="fix")
+        response = _mark(auth_client, environment, nudge, "policy")
+        assert response.status_code == 409
+        assert response.json()["error"] == "change_kind_not_asked"
+        nudge.refresh_from_db()
+        assert (nudge.state, _kind_of(a2)) == ("pending", "fix")
+
+    def test_a_closed_offer_is_closed(self, auth_client, offered):
+        environment, nudge, a2 = offered
+        HarnessNudge.no_workspace_objects.filter(id=nudge.id).update(state="replaced")
+
+        response = _mark(auth_client, environment, nudge, "fix")
+
+        assert response.status_code == 409
+        assert response.json()["error"] == "nudge_closed"
+        assert _kind_of(a2) is None
+
+    def test_a_fix_answered_after_another_environments_answer_is_refused(
+        self, user, offered
+    ):
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        environment, nudge, a2 = offered
+        # Environment A's answer lands after this offer was read with no answer.
+        type(a2)._base_manager.filter(id=a2.id).update(rule_change_kind="policy")
+
+        with pytest.raises(HostedHarnessError) as refused:
+            nudges._skip(environment, nudge.id, user=user, change_kind="fix")
+
+        assert refused.value.code == "change_kind_not_asked"
+        nudge.refresh_from_db()
+        assert (nudge.state, nudge.answered_by_id, nudge.answered_at) == (
+            "pending",
+            None,
+            None,
+        )
+        assert _kind_of(a2) == "policy"
+
+    def test_a_policy_answered_after_another_environments_fix_is_refused(
+        self, user, offered
+    ):
+        from simulate.services.harness_versioning import rebuild
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        environment, nudge, a2 = offered
+        # Environment A's fix lands after this offer was read with no answer.
+        type(a2)._base_manager.filter(id=a2.id).update(rule_change_kind="fix")
+
+        with (
+            patch.object(rebuild, "schedule_nudge_check") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            rebuild.answer_rebuild(
+                environment, nudge.id, user=user, change_kind="policy"
+            )
+
+        assert refused.value.code == "change_kind_not_asked"
+        nudge.refresh_from_db()
+        assert (nudge.state, _kind_of(a2)) == ("pending", "fix")
+        check.assert_not_called()
+
+    def test_a_policy_change_rebuilds_and_records_the_answer(
+        self, auth_client, offered
+    ):
+        environment, nudge, a2 = offered
+
+        with patch("simulate.services.harness_versioning.rebuild.schedule_nudge_check"):
+            response = _mark(auth_client, environment, nudge, "policy")
+
+        assert response.status_code == 200, response.content
+        assert (response.json()["state"], response.json()["change_kind"]) == (
+            "queued",
+            "policy",
+        )
+        assert _kind_of(a2) == "policy"
+
+    def test_a_refused_rebuild_records_nothing(self, auth_client, offered):
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        environment, nudge, a2 = offered
+
+        with patch(
+            "simulate.services.harness_agent_versions.values_gate",
+            side_effect=HostedHarnessError(
+                "values_made_by_environment", "refused", status_code=409
+            ),
+        ):
+            response = _mark(auth_client, environment, nudge, "policy")
+
+        assert response.status_code == 409
+        nudge.refresh_from_db()
+        assert (nudge.state, _kind_of(a2)) == ("pending", None)
+
+    def test_exactly_one_of_answer_or_kind(self, auth_client, offered):
+        environment, nudge, _a2 = offered
+
+        assert (
+            _answer(
+                auth_client, environment, nudge, "no", change_kind="fix"
+            ).status_code
+            == 400
+        )
+        assert (
+            auth_client.post(
+                f"{BASE}/{environment.id}/nudges/{nudge.id}/answer/", {}, format="json"
+            ).status_code
+            == 400
+        )
+        assert _mark(auth_client, environment, nudge, "maybe").status_code == 400

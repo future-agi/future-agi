@@ -61,6 +61,7 @@ _PG_TYPES = {
     "value_updated_at": "timestamptz NULL",
     "activated_at": "timestamptz NULL",
     "failure_reason": "text NULL",
+    "rule_change_kind": "varchar(8) NULL",
     "target_speaks_first": "boolean NULL",
     "prompt_tokens": "integer NULL",
     "pass_rate": "numeric(5,2) NULL",
@@ -429,6 +430,7 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
         "cdc_006_datasets_experiments_v2_fields.sql",
         "cdc_007_dataset_status_and_failure_reason.sql",
         "cdc_008_agent_version_activated_at.sql",
+        "cdc_009_agent_version_rule_change_kind.sql",
     }
     assert [e for e in ch.events if e[0] == "ADD"] == [
         ("ADD", "usage_apicalllog", column) for _, column in DERIVED
@@ -441,6 +443,7 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
             "cdc_006_datasets_experiments_v2_fields.sql",
             "cdc_007_dataset_status_and_failure_reason.sql",
             "cdc_008_agent_version_activated_at.sql",
+            "cdc_009_agent_version_rule_change_kind.sql",
         )
         for table, col in upgrade.MIGRATIONS[name]
     ]

@@ -124594,6 +124594,28 @@ export const SimulateApiHarnessEnvironmentsNudgesResponseItem = zod.object({
         "Why the file changes aren't listed: private_repository, no_commit, repository_changed, not_linear, rate_limited, github_error, archive_missing, archive_unreadable or archive_too_large.",
       ),
     prompt_changed: zod.boolean().optional(),
+    rule_changes: zod
+      .array(
+        zod
+          .object({
+            rule_id: zod.string().min(1),
+            rule: zod
+              .string()
+              .min(1)
+              .describe("The contract rule's text, as the contract shows it."),
+            kind: zod.enum(["added", "removed", "edited"]),
+            sub_goals: zod
+              .array(zod.string().min(1))
+              .describe("The sub-goals the citing scenarios grade."),
+          })
+          .describe(
+            "Cited contract rules the prompt change touched; empty when none.",
+          ),
+      )
+      .optional()
+      .describe(
+        "Cited contract rules the prompt change touched; empty when none.",
+      ),
     variables: zod
       .object({
         added: zod.array(zod.string().min(1)),
@@ -124719,6 +124741,17 @@ export const SimulateApiHarnessEnvironmentsNudgesResponseItem = zod.object({
   closed_at: zod.iso.datetime({ offset: true }).nullable(),
   queued_behind_input: zod.boolean(),
   can_stop: zod.boolean(),
+  asks_change_kind: zod
+    .boolean()
+    .describe(
+      "Whether the card asks if the changed rules are a fix or a policy change.",
+    ),
+  change_kind: zod.union([
+    zod
+      .enum(["fix", "policy"])
+      .describe("What the trigger version's changed rules were recorded as."),
+    zod.null(),
+  ]),
   replaced_by: zod
     .object({
       id: zod.guid(),
@@ -124743,7 +124776,7 @@ export const SimulateApiHarnessEnvironmentsNudgesResponse = zod.array(
 );
 
 /**
- * Skip ("no") or Rebuild ("yes") a pending nudge; returns the nudge.
+ * Skip ("no") or Rebuild ("yes") a pending nudge, or mark its rule changes a fix or a policy change; returns the nudge.
  */
 export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeParams = zod.object(
   {
@@ -124753,7 +124786,11 @@ export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeParams = zod.object(
 );
 
 export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeBody = zod.object({
-  answer: zod.enum(["yes", "no"]),
+  answer: zod.enum(["yes", "no"]).optional(),
+  change_kind: zod
+    .enum(["fix", "policy"])
+    .optional()
+    .describe("A fix skips the rebuild; a policy change rebuilds."),
 });
 
 export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse =
@@ -124817,6 +124854,30 @@ export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse =
           "Why the file changes aren't listed: private_repository, no_commit, repository_changed, not_linear, rate_limited, github_error, archive_missing, archive_unreadable or archive_too_large.",
         ),
       prompt_changed: zod.boolean().optional(),
+      rule_changes: zod
+        .array(
+          zod
+            .object({
+              rule_id: zod.string().min(1),
+              rule: zod
+                .string()
+                .min(1)
+                .describe(
+                  "The contract rule's text, as the contract shows it.",
+                ),
+              kind: zod.enum(["added", "removed", "edited"]),
+              sub_goals: zod
+                .array(zod.string().min(1))
+                .describe("The sub-goals the citing scenarios grade."),
+            })
+            .describe(
+              "Cited contract rules the prompt change touched; empty when none.",
+            ),
+        )
+        .optional()
+        .describe(
+          "Cited contract rules the prompt change touched; empty when none.",
+        ),
       variables: zod
         .object({
           added: zod.array(zod.string().min(1)),
@@ -124942,6 +125003,17 @@ export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse =
     closed_at: zod.iso.datetime({ offset: true }).nullable(),
     queued_behind_input: zod.boolean(),
     can_stop: zod.boolean(),
+    asks_change_kind: zod
+      .boolean()
+      .describe(
+        "Whether the card asks if the changed rules are a fix or a policy change.",
+      ),
+    change_kind: zod.union([
+      zod
+        .enum(["fix", "policy"])
+        .describe("What the trigger version's changed rules were recorded as."),
+      zod.null(),
+    ]),
     replaced_by: zod
       .object({
         id: zod.guid(),
@@ -125033,6 +125105,30 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
           "Why the file changes aren't listed: private_repository, no_commit, repository_changed, not_linear, rate_limited, github_error, archive_missing, archive_unreadable or archive_too_large.",
         ),
       prompt_changed: zod.boolean().optional(),
+      rule_changes: zod
+        .array(
+          zod
+            .object({
+              rule_id: zod.string().min(1),
+              rule: zod
+                .string()
+                .min(1)
+                .describe(
+                  "The contract rule's text, as the contract shows it.",
+                ),
+              kind: zod.enum(["added", "removed", "edited"]),
+              sub_goals: zod
+                .array(zod.string().min(1))
+                .describe("The sub-goals the citing scenarios grade."),
+            })
+            .describe(
+              "Cited contract rules the prompt change touched; empty when none.",
+            ),
+        )
+        .optional()
+        .describe(
+          "Cited contract rules the prompt change touched; empty when none.",
+        ),
       variables: zod
         .object({
           added: zod.array(zod.string().min(1)),
@@ -125158,6 +125254,17 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
     closed_at: zod.iso.datetime({ offset: true }).nullable(),
     queued_behind_input: zod.boolean(),
     can_stop: zod.boolean(),
+    asks_change_kind: zod
+      .boolean()
+      .describe(
+        "Whether the card asks if the changed rules are a fix or a policy change.",
+      ),
+    change_kind: zod.union([
+      zod
+        .enum(["fix", "policy"])
+        .describe("What the trigger version's changed rules were recorded as."),
+      zod.null(),
+    ]),
     replaced_by: zod
       .object({
         id: zod.guid(),

@@ -2254,8 +2254,9 @@ it off. If you change no setting, the upgrade does the following:
   `clickhouse-native-bootstrap` job reports `native:040_trajectory_store` as
   pending and boot waits until you apply it once by hand with
   `--phase native --apply`. Its `clickhouse-cdc-bootstrap` job also only
-  inspects, and this release adds two CDC upgrades (new `model_hub_dataset`
-  and `model_hub_score` columns, `cdc_006` and `cdc_007`), so after the native
+  inspects, and this release adds four CDC upgrades (new `model_hub_dataset`,
+  `model_hub_score` and `simulate_agent_version` columns, `cdc_006` to
+  `cdc_009`), so after the native
   apply also run `clickhouse-cdc-bootstrap --phase cdc --apply
 --wait-for-mirrors --timeout 900` once; until then that job reports
   `"derived_upgrade_required": true` and boot waits. See "Upgrading an

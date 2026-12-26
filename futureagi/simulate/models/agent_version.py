@@ -37,6 +37,10 @@ class AgentVersion(BaseModel):
         ARCHIVED = "archived", "Archived"
         DEPRECATED = "deprecated", "Deprecated"
 
+    class RuleChangeKind(models.TextChoices):
+        FIX = "fix", "Fix"
+        POLICY = "policy", "Policy change"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
     # Version information
@@ -123,6 +127,10 @@ class AgentVersion(BaseModel):
     # Configuration snapshot (JSON field to store the exact configuration at this version)
     configuration_snapshot = models.JSONField(
         default=dict, help_text="Snapshot of agent configuration at this version"
+    )
+    # Whether the prompt rules this version changed fix the agent or change its policy; set only by a nudge answer.
+    rule_change_kind = models.CharField(
+        max_length=8, choices=RuleChangeKind.choices, null=True, blank=True
     )
 
     class Meta:

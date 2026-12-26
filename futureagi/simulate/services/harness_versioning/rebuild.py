@@ -367,9 +367,14 @@ def _facts(environment: HostedHarnessJob, nudge: HarnessNudge) -> dict[str, Any]
 
 
 def answer_rebuild(
-    environment: HostedHarnessJob, nudge_id: Any, *, user: Any
+    environment: HostedHarnessJob,
+    nudge_id: Any,
+    *,
+    user: Any,
+    change_kind: str | None = None,
 ) -> HarnessNudge:
-    """Queue the rebuild a pending (or failed, "Rebuild again") nudge offers."""
+    """Queue the rebuild a pending (or failed, "Rebuild again") nudge offers; with
+    ``change_kind``, record it on the trigger version only if the rebuild is queued."""
     from simulate.services.harness_agent_versions import (
         _busy,
         _side_row,
@@ -434,10 +439,16 @@ def answer_rebuild(
                     state=State.REPLACED,
                     error={"code": "stopped_by_newer", "by": str(nudge.id)},
                 )
+            if change_kind is not None:
+                nudges.record_change_kind(nudge.trigger_agent_version_id, change_kind)
             _queue(locked, nudge, facts, user=user)
     if replaced:
         raise nudges._closed(nudge)
-    logger.info("harness_nudge_answered nudge=%s answer=yes", nudge.id)
+    logger.info(
+        "harness_nudge_answered nudge=%s answer=yes change_kind=%s",
+        nudge.id,
+        change_kind,
+    )
     return nudge
 
 
@@ -1100,6 +1111,27 @@ def _patches(facts: Mapping[str, Any]) -> list[str]:
     return found
 
 
+def _policy_line(nudge: HarnessNudge, facts: Mapping[str, Any]) -> str | None:
+    """For a trigger whose changed prompt rules were marked a policy change: the rules,
+    and the sub-goals that grade them."""
+    version = nudge.trigger_agent_version
+    changes = [
+        one for one in facts.get("rule_changes") or [] if isinstance(one, Mapping)
+    ]
+    if (
+        version is None
+        or version.rule_change_kind != AgentVersion.RuleChangeKind.POLICY
+        or not changes
+    ):
+        return None
+    rules = "; ".join(f'"{one.get("rule")}" ({one.get("kind")})' for one in changes)
+    sub_goals = sorted({name for one in changes for name in one.get("sub_goals") or []})
+    return (
+        f"These prompt rules changed on purpose: {rules}. Update the sub-goals that"
+        f" grade them: {', '.join(sub_goals) or 'none listed'}."
+    )
+
+
 def briefing(environment: HostedHarnessJob, nudge: HarnessNudge) -> str:
     """The turn's text: names, labels, counts and the stored (redacted) patches only,
     at most ``BRIEFING_MAX`` bytes; patches go first when it is too long."""
@@ -1127,6 +1159,9 @@ def briefing(environment: HostedHarnessJob, nudge: HarnessNudge) -> str:
                 or "none listed"
             ),
         ]
+        policy = _policy_line(nudge, facts)
+        if policy:
+            head.append(policy)
         definition_changes = nudges.definition_changes(facts)
         if definition_changes:
             head.append(

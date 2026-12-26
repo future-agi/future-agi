@@ -79,6 +79,7 @@ const { harnessScenariosListKey, useHarnessScenarios } = await import(
   "../scenariosHooks"
 );
 const { sourceSummaryKey } = await import("../sourceImports");
+const { useNudgeActions } = await import("../nudgeActions");
 const { evidenceImportsKey } = await import("../evidenceImports");
 const { INTERACTIVE_REQUEST_TIMEOUT_MS } = await import(
   "src/config/runtime_limits"
@@ -1568,6 +1569,85 @@ describe("nudges", () => {
     expect(spy.mock.calls.map(([filters]) => filters)).toEqual([
       { queryKey: nudgesKey("env-1") },
     ]);
+  });
+
+  it("maps rule changes and the change kind flags to camelCase", () => {
+    const nudge = nudgeFromApi({
+      ...NUDGE,
+      asks_change_kind: true,
+      change_kind: null,
+      facts: {
+        ...NUDGE.facts,
+        rule_changes: [
+          {
+            rule_id: "rule-abc",
+            rule: "Ask for the OTP.",
+            kind: "edited",
+            sub_goals: ["asks_for_otp"],
+          },
+        ],
+      },
+    });
+    expect(nudge.asksChangeKind).toBe(true);
+    expect(nudge.changeKind).toBeNull();
+    expect(nudge.facts.ruleChanges).toEqual([
+      {
+        ruleId: "rule-abc",
+        rule: "Ask for the OTP.",
+        kind: "edited",
+        subGoals: ["asks_for_otp"],
+      },
+    ]);
+  });
+
+  it.each([
+    [{ answer: "yes" }, { answer: "yes" }],
+    [{ answer: "no" }, { answer: "no" }],
+    [{ changeKind: "fix" }, { change_kind: "fix" }],
+    [{ changeKind: "policy" }, { change_kind: "policy" }],
+  ])("answers %o with exactly %o", async (variables, body) => {
+    axios.post.mockResolvedValue({ data: { ...NUDGE, state: "queued" } });
+    const { result } = renderHook(() => useAnswerNudge("env-1"), { wrapper });
+    await act(() =>
+      result.current.mutateAsync({ nudgeId: "n1", ...variables }),
+    );
+    expect(axios.post).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/nudges/n1/answer/",
+      body,
+    );
+  });
+
+  it("refreshes the list when the change kind is no longer asked", async () => {
+    axios.post.mockRejectedValue({
+      statusCode: 409,
+      error: "change_kind_not_asked",
+    });
+    const spy = vi.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useAnswerNudge("env-1"), { wrapper });
+    await act(() =>
+      result.current
+        .mutateAsync({ nudgeId: "n1", changeKind: "fix" })
+        .catch(() => {}),
+    );
+    expect(spy.mock.calls.map(([filters]) => filters)).toEqual([
+      { queryKey: nudgesKey("env-1") },
+    ]);
+  });
+
+  it.each([
+    ["policy", true],
+    ["fix", false],
+  ])("marks a %s change, rebuilding: %s", async (changeKind, rebuilding) => {
+    axios.post.mockResolvedValue({ data: { ...NUDGE, state: "queued" } });
+    const { result } = renderHook(() => useNudgeActions("env-1"), { wrapper });
+    act(() => result.current.markChange("n1", changeKind));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        "/simulate/api/harness-environments/env-1/nudges/n1/answer/",
+        { change_kind: changeKind },
+      ),
+    );
+    expect(result.current.flagsFor("n1").rebuilding).toBe(rebuilding);
   });
 
   it("keeps a landed rebuild's diffs as sent, and names the active rebuild", () => {

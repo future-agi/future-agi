@@ -227,9 +227,11 @@ listed under "Your own ClickHouse" in
 The production overlay runs the native job inspect-only, so after pulling this
 release that job reports `"ready": false` with
 `"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. The overlay
-also runs `clickhouse-cdc-bootstrap` inspect-only, and this release adds two
-CDC upgrades, `cdc_006_datasets_experiments_v2_fields.sql` and
-`cdc_007_dataset_status_and_failure_reason.sql`, so that job reports
+also runs `clickhouse-cdc-bootstrap` inspect-only, and this release adds four
+CDC upgrades, `cdc_006_datasets_experiments_v2_fields.sql`,
+`cdc_007_dataset_status_and_failure_reason.sql`,
+`cdc_008_agent_version_activated_at.sql` and
+`cdc_009_agent_version_rule_change_kind.sql`, so that job reports
 `"ready": false` with `"derived_upgrade_required": true` and exits 1 until
 they are applied. Both jobs block boot (the backend and
 `metrics-schema-bootstrap` wait for them) until you apply each one once: the

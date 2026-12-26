@@ -1308,6 +1308,52 @@ class TestLanding:
 
         assert line in rebuild.briefing(environment, nudge)
 
+    def test_a_policy_change_briefs_the_changed_rules_and_their_sub_goals(
+        self,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        started,
+        auth_client,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.models import AgentVersion
+
+        environment, nudge, _a1, a2 = _queued(
+            user,
+            workspace,
+            storage,
+            "r-policy-brief",
+            auth_client,
+            django_capture_on_commit_callbacks,
+        )
+        rule = "Always ask for the one-time code before refunding a saved card."
+        nudge.facts = {
+            **nudge.facts,
+            "rule_changes": [
+                {
+                    "rule_id": "rule-0123456789ab",
+                    "rule": rule,
+                    "kind": "edited",
+                    "scenario_keys": ["s-otp", "s-card"],
+                    "sub_goals": ["Refunded", "Asked for the code"],
+                }
+            ],
+        }
+        line = "These prompt rules changed on purpose"
+        assert line not in rebuild.briefing(environment, nudge)
+
+        AgentVersion._base_manager.filter(id=a2.id).update(rule_change_kind="fix")
+        nudge.trigger_agent_version.refresh_from_db()
+        assert line not in rebuild.briefing(environment, nudge)
+
+        AgentVersion._base_manager.filter(id=a2.id).update(rule_change_kind="policy")
+        nudge.trigger_agent_version.refresh_from_db()
+        text = rebuild.briefing(environment, nudge)
+        assert f'"{rule}" (edited)' in text
+        assert "grade them: Asked for the code, Refunded." in text
+
     def test_nothing_changed_keeps_the_version_and_records_it_fits(
         self,
         user,

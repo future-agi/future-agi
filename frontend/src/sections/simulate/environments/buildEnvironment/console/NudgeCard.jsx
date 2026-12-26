@@ -279,6 +279,76 @@ NudgeActions.propTypes = {
   onStopNudge: PropTypes.func,
 };
 
+// The fix-or-policy question for a prompt change that touched rules the
+// scenarios cite, with the rules and the sub-goals that grade them. Shown
+// only when the server asks it; Rebuild and Skip stay beside it.
+function ChangeKindQuestion({
+  ruleChanges = [],
+  nudgesEnabled = true,
+  answering = false,
+  onMarkChange,
+}) {
+  const { canEdit } = useSimulationAccess();
+  const viewerTitle = WORKSPACE_COPY.viewer.rebuild;
+  const ask = COPY.changeKind;
+  return (
+    <Stack spacing={0.75}>
+      <Typography sx={{ typography: "s1" }}>{ask.question}</Typography>
+      <Box component="ul" sx={{ m: 0, pl: 2 }} aria-label={ask.rulesLabel}>
+        {ruleChanges.map((change) => (
+          <Box component="li" key={change.ruleId}>
+            <Line color="text.primary">
+              {ask.kinds[change.kind] || change.kind}: {change.rule}
+            </Line>
+            {change.subGoals?.length > 0 && (
+              <Line>{ask.subGoals(change.subGoals)}</Line>
+            )}
+          </Box>
+        ))}
+      </Box>
+      <Stack direction="row" spacing={1}>
+        <ViewerLock locked={!canEdit} title={viewerTitle}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={!canEdit || answering || !onMarkChange}
+            onClick={() => onMarkChange("fix")}
+          >
+            {ask.fix}
+          </Button>
+        </ViewerLock>
+        <ViewerLock locked={!canEdit} title={viewerTitle}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={!canEdit || !nudgesEnabled || answering || !onMarkChange}
+            onClick={() => onMarkChange("policy")}
+          >
+            {ask.policy}
+          </Button>
+        </ViewerLock>
+      </Stack>
+      <Line>{ask.fixHint}</Line>
+      <Line>{ask.policyHint}</Line>
+    </Stack>
+  );
+}
+ChangeKindQuestion.propTypes = {
+  ruleChanges: PropTypes.arrayOf(
+    PropTypes.shape({
+      ruleId: PropTypes.string,
+      rule: PropTypes.string,
+      kind: PropTypes.string,
+      subGoals: PropTypes.arrayOf(PropTypes.string),
+    }),
+  ),
+  nudgesEnabled: PropTypes.bool,
+  answering: PropTypes.bool,
+  onMarkChange: PropTypes.func,
+};
+
 // What a Rebuild does with the piece's unsaved edits: takes them along, or
 // sets them aside when they started from an older version.
 export function DraftNotice({ draft }) {
@@ -543,6 +613,17 @@ export default function NudgeCard({ turn }) {
             )}
         </Box>
         <NudgeFacts nudge={nudge} />
+        {COPY.changeKind.recorded[nudge.changeKind] && (
+          <Line>{COPY.changeKind.recorded[nudge.changeKind]}</Line>
+        )}
+        {nudge.asksChangeKind && (
+          <ChangeKindQuestion
+            ruleChanges={nudge.facts.ruleChanges}
+            nudgesEnabled={turn.nudgesEnabled}
+            answering={turn.answering}
+            onMarkChange={turn.onMarkChange}
+          />
+        )}
         {pending ? (
           <>
             <Typography sx={{ typography: "s1" }}>
@@ -582,5 +663,7 @@ NudgeCard.propTypes = {
     onRebuild: PropTypes.func,
     onSkipNudge: PropTypes.func,
     onStopNudge: PropTypes.func,
+    // Records "fix" or "policy" when the nudge asks which it is.
+    onMarkChange: PropTypes.func,
   }).isRequired,
 };

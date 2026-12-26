@@ -11,7 +11,7 @@ import hashlib
 import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -313,11 +313,13 @@ def _run_marks(
     executions: list[TestExecution],
     compare_facts: dict[Any, dict[str, Any]],
     sub_goal_digests: dict[str, Any],
+    policy: Mapping[frozenset[str], Mapping[str, Collection[str]]],
 ) -> tuple[list[str], list[str]]:
     """``(edited, unverified)``: the runs that played this row's scenario unlike
     the baseline did, and those pinned unlike it, whose version can't be checked.
 
-    A redefined sub-goal is known either way, so it marks a run edited.
+    A redefined sub-goal is known either way, so it marks a run edited, as does one a
+    policy rebuild between the two runs' environment versions changed for this row.
     """
     baseline = executions[0].id
     if not entry["calls"][baseline]:
@@ -343,6 +345,9 @@ def _run_marks(
             names,
             sub_goal_digests.get(ours["environment"]),
             sub_goal_digests.get(theirs["environment"]),
+            policy=run_compare.policy_sub_goals(
+                policy, ours["environment"], theirs["environment"], entry["row_id"]
+            ),
         ):
             edited.append(str(execution.id))
         elif mixed:
@@ -895,6 +900,7 @@ def build_compare_page(
     sub_goal_digests = (
         run_compare.sub_goal_digests(environments) if len(environments) > 1 else {}
     )
+    policy = run_compare.policy_changes_between(environments)
 
     # Without a status filter the status chips count the matching calls.
     status_filtered = any(
@@ -1013,7 +1019,9 @@ def build_compare_page(
     )
     count = len(kept)
     marks = {
-        entry["id"]: _run_marks(entry, executions, compare_facts, sub_goal_digests)
+        entry["id"]: _run_marks(
+            entry, executions, compare_facts, sub_goal_digests, policy
+        )
         for entry in page_entries
     }
     return {

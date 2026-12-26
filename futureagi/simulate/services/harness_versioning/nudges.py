@@ -1,8 +1,8 @@
 """Nudges: offer to rebuild an environment or its suite when what it was built on changed.
 
 A nudge is raised after its trigger commits and shows as a system card in the
-environment's chat. Its facts carry names, paths, statuses, counts and redacted patches
-only; never a value, a fingerprint or a ref.
+environment's chat. Its facts carry names, paths, statuses, counts, redacted patches
+and contract rule text only; never a value, a fingerprint or a ref.
 """
 
 from __future__ import annotations
@@ -1185,11 +1185,11 @@ def diff_facts(
         and new_runtime.prompt_hash
         and base_runtime.prompt_hash != new_runtime.prompt_hash
     ):
+        before = _prompt_text(base, base_runtime)
+        after = _prompt_text(new, new_runtime)
         facts["prompt_changed"] = True
-        facts["prompt_patch"] = (
-            _unified(_prompt_text(base, base_runtime), _prompt_text(new, new_runtime))
-            or None
-        )
+        facts["prompt_patch"] = _unified(before, after) or None
+        facts["rule_changes"] = _rule_changes(environment, before, after)
     # TODO: provider setup facts once the agent layer's agent summary lands.
     kind = source["kind"]
     if source["changed"] and kind == base_runtime.source_kind:
@@ -1230,6 +1230,29 @@ def diff_facts(
         facts["files_unavailable"],
     )
     return facts
+
+
+def _rule_changes(
+    environment: HostedHarnessJob, before: str, after: str
+) -> list[dict[str, Any]]:
+    """The cited contract rules a prompt change touched, read against the environment's
+    built version and its suite's scenarios; none before a first build."""
+    from simulate.models import HarnessSuiteMember
+    from simulate.services.harness_scenario_lifecycle import prompt_rule_changes
+
+    environment_version = getattr(environment, "environment_version", None)
+    suite_version_id = getattr(environment, "suite_version_id", None)
+    if environment_version is None or suite_version_id is None:
+        return []
+    contents = dict(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=suite_version_id
+        ).values_list("scenario_key", "content")
+    )
+    return [
+        dict(one)
+        for one in prompt_rule_changes(environment_version, contents, before, after)
+    ]
 
 
 def facts_empty(facts: Mapping[str, Any]) -> bool:
@@ -1932,6 +1955,7 @@ def _public_facts(facts: Mapping[str, Any] | None) -> dict[str, Any]:
     from simulate.serializers.harness_environment import (
         HarnessNudgeFactsSerializer,
         HarnessNudgeFileSerializer,
+        HarnessNudgeRuleChangeSerializer,
     )
 
     public = {
@@ -1952,6 +1976,16 @@ def _public_facts(facts: Mapping[str, Any] | None) -> dict[str, Any]:
         for one in (facts or {}).get("changed_files") or []
         if isinstance(one, Mapping)
     ]
+    if "rule_changes" in public:
+        # Compare reads the citing scenario keys from the row; the card does not.
+        public["rule_changes"] = [
+            {
+                key: one.get(key)
+                for key in HarnessNudgeRuleChangeSerializer._declared_fields
+            }
+            for one in public["rule_changes"] or []
+            if isinstance(one, Mapping)
+        ]
     return public
 
 
@@ -1995,6 +2029,40 @@ def _missing_values(nudge: HarnessNudge) -> list[str]:
     )
 
 
+def asks_change_kind(nudge: HarnessNudge) -> bool:
+    """Whether the card asks if the prompt rules its version changed are a fix or a
+    policy change: once, on a pending environment offer that lists changed rules."""
+    from simulate.services.harness_versioning.first_build import is_first_build_card
+
+    version = nudge.trigger_agent_version
+    return (
+        nudge.target == Target.ENVIRONMENT
+        and nudge.state == State.PENDING
+        and not is_first_build_card(nudge)
+        and bool((nudge.facts or {}).get("rule_changes"))
+        and version is not None
+        and version.rule_change_kind is None
+    )
+
+
+def change_kind_not_asked() -> HostedHarnessError:
+    return HostedHarnessError(
+        "change_kind_not_asked",
+        "This offer doesn't ask whether its rule changes are a fix or a policy change",
+        status_code=409,
+    )
+
+
+def record_change_kind(version_id: Any, change_kind: str) -> None:
+    """Record the answer on the version, only while it has none; run inside the
+    answer's transaction, so a refusal rolls the answer back."""
+    recorded = AgentVersion._base_manager.filter(
+        id=version_id, rule_change_kind__isnull=True
+    ).update(rule_change_kind=change_kind, updated_at=timezone.now())
+    if not recorded:
+        raise change_kind_not_asked()
+
+
 def nudge_item(
     nudge: HarnessNudge, *, replaced_by: HarnessNudge | None = None
 ) -> dict[str, Any]:
@@ -2023,6 +2091,12 @@ def nudge_item(
         "closed_at": nudge.closed_at.isoformat() if nudge.closed_at else None,
         "queued_behind_input": _queued_behind_input(nudge),
         "can_stop": nudge.state in _IN_FLIGHT,
+        "asks_change_kind": asks_change_kind(nudge),
+        "change_kind": (
+            nudge.trigger_agent_version.rule_change_kind
+            if nudge.trigger_agent_version is not None
+            else None
+        ),
         "replaced_by": (
             {"id": str(replaced_by.id), "trigger_label": _trigger_label(replaced_by)}
             if replaced_by is not None
@@ -2097,13 +2171,17 @@ def answer_nudge(
     environment: HostedHarnessJob,
     nudge_id: Any,
     *,
-    answer: str,
+    answer: str | None = None,
+    change_kind: str | None = None,
     user: Any,
     request: Any = None,
 ) -> dict[str, Any]:
-    """Skip ("no") a pending nudge, or Rebuild ("yes") a pending or failed one."""
+    """Skip ("no") a pending nudge, or Rebuild ("yes") a pending or failed one; or
+    record its changed rules as a fix (a Skip) or a policy change (a Rebuild)."""
     from simulate.services.harness_versioning import first_build
 
+    if change_kind is not None:
+        return _answer_change_kind(environment, nudge_id, change_kind, user=user)
     if answer == "yes" and first_build.is_first_build_card(
         HarnessNudge.no_workspace_objects.filter(job=environment, id=nudge_id).first()
     ):
@@ -2116,6 +2194,38 @@ def answer_nudge(
 
         nudge = answer_rebuild(environment, nudge_id, user=user)
         return nudge_item(_nudges(environment).get(id=nudge.id))
+    return _skip(environment, nudge_id, user=user)
+
+
+def _answer_change_kind(
+    environment: HostedHarnessJob, nudge_id: Any, change_kind: str, *, user: Any
+) -> dict[str, Any]:
+    nudge = _nudges(environment).filter(id=nudge_id).first()
+    if nudge is None:
+        raise nudge_not_found()
+    version = nudge.trigger_agent_version
+    answered = version is not None and version.rule_change_kind is not None
+    if not answered and nudge.state not in (State.PENDING, State.FAILED):
+        raise _closed(nudge)
+    if not asks_change_kind(nudge):
+        raise change_kind_not_asked()
+    if change_kind == AgentVersion.RuleChangeKind.POLICY:
+        from simulate.services.harness_versioning.rebuild import answer_rebuild
+
+        nudge = answer_rebuild(
+            environment, nudge_id, user=user, change_kind=change_kind
+        )
+        return nudge_item(_nudges(environment).get(id=nudge.id))
+    return _skip(environment, nudge_id, user=user, change_kind=change_kind)
+
+
+def _skip(
+    environment: HostedHarnessJob,
+    nudge_id: Any,
+    *,
+    user: Any,
+    change_kind: str | None = None,
+) -> dict[str, Any]:
     with transaction.atomic():
         # The environment first, as a raise takes it, so a Skip and a replace queue.
         _head(environment.id, lock=True)
@@ -2132,10 +2242,16 @@ def answer_nudge(
         nudge.answered_by = user
         nudge.answered_at = timezone.now()
         nudge.save(update_fields=["state", "answered_by", "answered_at", "updated_at"])
+        if change_kind is not None:
+            record_change_kind(nudge.trigger_agent_version_id, change_kind)
         if (nudge.facts or {}).get("agent_default_moved"):
             # An offer held behind this card can be raised now.
             schedule_reconcile(environment.id)
-    logger.info("harness_nudge_answered nudge=%s answer=no", nudge.id)
+    logger.info(
+        "harness_nudge_answered nudge=%s answer=no change_kind=%s",
+        nudge.id,
+        change_kind,
+    )
     nudge = _nudges(environment).get(id=nudge.id)
     return nudge_item(nudge)
 

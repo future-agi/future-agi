@@ -1085,6 +1085,28 @@ describe("useWorkspaceChat nudges", () => {
     expect(result.current.canStop).toBe(true);
   });
 
+  it.each([
+    ["policy", true],
+    ["fix", false],
+  ])(
+    "records a %s change from its card through the answer endpoint",
+    async (changeKind, rebuilding) => {
+      axios.post.mockImplementation(() => new Promise(() => {}));
+      const asking = nudge("n1", { asks_change_kind: true, change_kind: null });
+      const { result } = renderNudges([card("n1")], [asking]);
+      await waitFor(() => expect(result.current.turns[0].nudge).toBeDefined());
+      await act(async () => result.current.turns[0].onMarkChange(changeKind));
+      expect(axios.post).toHaveBeenCalledWith(
+        "/simulate/api/harness-environments/job-1/nudges/n1/answer/",
+        { change_kind: changeKind },
+      );
+      await waitFor(() =>
+        expect(result.current.turns[0].answering).toBe(true),
+      );
+      expect(result.current.turns[0].rebuilding).toBe(rebuilding);
+    },
+  );
+
   it("stops a rebuild from its card", async () => {
     const stopped = nudge("n1", {
       state: "failed",

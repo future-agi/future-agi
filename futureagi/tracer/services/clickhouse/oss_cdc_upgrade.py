@@ -139,6 +139,13 @@ MIGRATIONS = {
             "",
         ),
     },
+    "cdc_009_agent_version_rule_change_kind.sql": {
+        ("simulate_agent_version", "rule_change_kind"): (
+            "Nullable(String)",
+            "",
+            "",
+        ),
+    },
 }
 
 

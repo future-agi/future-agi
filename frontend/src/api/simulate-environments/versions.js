@@ -323,8 +323,14 @@ export const getRunPlan = async (
 export const getNudges = async (envId) =>
   (await axios.get(nudgesPath(envId))).data;
 
-export const answerNudge = async (envId, nudgeId, answer) =>
-  (await axios.post(answerNudgePath(envId, nudgeId), { answer })).data;
+// Exactly one of a yes/no answer or a fix/policy change kind is sent.
+export const answerNudge = async (envId, nudgeId, { answer, changeKind }) =>
+  (
+    await axios.post(
+      answerNudgePath(envId, nudgeId),
+      changeKind ? { change_kind: changeKind } : { answer },
+    )
+  ).data;
 
 export const stopNudge = async (envId, nudgeId) =>
   (await axios.post(stopNudgePath(envId, nudgeId), {})).data;
@@ -1294,10 +1300,12 @@ export function useNudges(envId, { enabled = true } = {}) {
   });
 }
 
+const REFRESH_ON_CONFLICT = new Set(["nudge_closed", "change_kind_not_asked"]);
+
 // Answer or stop a nudge. The nudge it answers with replaces its cached row;
 // the run plan's warnings and the job's conversation follow it, so both are
-// asked again. A nudge closed meanwhile refreshes the list so the card shows
-// its state.
+// asked again. A nudge closed or already answered meanwhile refreshes the
+// list so the card shows its state.
 const useNudgeMutation = (envId, mutationFn) => {
   const queryClient = useQueryClient();
   const refreshNudges = () =>
@@ -1320,17 +1328,21 @@ const useNudgeMutation = (envId, mutationFn) => {
       queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
     },
     onError: (error) => {
-      if (errorStatus(error) === 409 && error?.error === "nudge_closed") {
+      if (
+        errorStatus(error) === 409 &&
+        REFRESH_ON_CONFLICT.has(error?.error)
+      ) {
         refreshNudges();
       }
     },
   });
 };
 
-// "yes" queues a rebuild, "no" skips.
+// "yes" queues a rebuild, "no" skips. A change kind "policy" queues a
+// rebuild and "fix" skips, recording the kind on the agent version.
 export const useAnswerNudge = (envId) =>
-  useNudgeMutation(envId, ({ nudgeId, answer }) =>
-    answerNudge(envId, nudgeId, answer),
+  useNudgeMutation(envId, ({ nudgeId, answer, changeKind }) =>
+    answerNudge(envId, nudgeId, { answer, changeKind }),
   );
 
 // Stop a queued or running rebuild.
