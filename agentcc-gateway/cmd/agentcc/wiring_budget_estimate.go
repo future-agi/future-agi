@@ -73,13 +73,17 @@ func orgAdmissionEstimator(
 		}
 		sized, output := *req, 0
 		if !embeds(rc.EndpointType) {
-			reserve := reserveDefaultOutput
-			if reserve <= 0 && (!a.FullOutput || maxOut <= 0) {
-				// 0 sets no default for credit holds; here it would hold no output,
-				// unless the whole of a model's known limit counts.
-				reserve = config.DefaultReserveOutputTokens
+			if a.FullOutput && maxOut > 0 {
+				output = maxOut
+			} else {
+				reserve := reserveDefaultOutput
+				if reserve <= 0 {
+					// 0 sets no default for credit holds; here it would hold no output,
+					// unless the whole of a model's known limit counts.
+					reserve = config.DefaultReserveOutputTokens
+				}
+				output = billing.DefaultMaxOut(maxOut, reserve)
 			}
-			output = billing.DefaultMaxOut(maxOut, reserve)
 			if !a.FullOutput {
 				held := min(billing.OutputCap(req, output), output)
 				sized.MaxTokens, sized.MaxCompletionTokens = &held, nil
