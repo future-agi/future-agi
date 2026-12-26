@@ -55,7 +55,7 @@ var (
 	// entryLists are the lists of each route's body, by the names of their keys.
 	entryLists = map[string][]entryList{
 		"/v1/chat/completions": chatLists,
-		"/v1/batches":          append([]entryList{{name: "requests", object: always(390), decoded: true}}, chatLists...),
+		"/v1/batches":          append([]entryList{{name: "requests", object: always(batchItemMemory), decoded: true}}, chatLists...),
 		"/v1/messages": {
 			{name: "messages", object: [3]int64{690, 920, 920}},
 			{name: "tools", object: always(460)},

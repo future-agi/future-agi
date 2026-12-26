@@ -758,6 +758,29 @@ Proof: `TestEntriesCountForWhatTheyKeep`,
 **What to do:** after a `413 too_many_entries`, send the entries in more than one
 request, or give the gateway more memory.
 
+### Open batches count for the memory they keep
+
+- A batch now counts in `server.max_in_flight_body_bytes` from its submit until its
+  last item has ended. It counts for the requests that it keeps, and for the items that
+  run at once.
+- Open batches hold at most half of this room together. Those of one organization hold
+  at most half of what one organization may hold. A larger batch runs when no other one
+  is open.
+- A batch that finds no room gets `503 server_overloaded` with `Retry-After: 30`.
+- The items of a batch need no room of their own.
+- `server.max_in_flight_body_bytes: 0` turns the count off.
+
+Proof: `TestAnOpenBatchHoldsRoom`,
+`TestBatchesHoldAPartOfTheRoom`,
+`TestCallsHaveRoomBesideBatches`,
+`TestABatchWithoutRoomIsRefusedUnread`,
+`TestABatchHoldsItsRoomUntilItEnds`,
+`TestABatchThatGoesOnKeepsItsRoom`.
+
+**Who notices:** callers that submit many or large batches at the same time.
+**What to do:** after the `503`, wait for the time in `Retry-After` and send the batch
+again.
+
 ### A chat request takes less memory
 
 - The gateway kept a chat request's body in memory a second time until the

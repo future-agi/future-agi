@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
 	"runtime"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
@@ -98,21 +100,25 @@ func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*htt
 // checksOfCaller tells what the guardrails do with the requests of a caller.
 func checksOfCaller(engine *pipeline.Engine) func(*http.Request) middleware.CallerChecks {
 	return func(r *http.Request) middleware.CallerChecks {
-		if engine == nil {
-			return middleware.NoChecks
-		}
-		plugin, ok := engine.Plugin("guardrails").(*guardrails.GuardrailPlugin)
-		if !ok {
-			return middleware.NoChecks
-		}
 		id, _ := middleware.KeyIdentity(r.Context())
-		switch read, rewrite := plugin.ChecksOnRequests(r.Context(), id.OrgID, id.KeyID); {
-		case rewrite:
-			return middleware.RewritingChecks
-		case read:
-			return middleware.ReadingChecks
-		default:
-			return middleware.NoChecks
-		}
+		return checksOfKey(r.Context(), engine, id)
+	}
+}
+
+func checksOfKey(ctx context.Context, engine *pipeline.Engine, id auth.Identity) middleware.CallerChecks {
+	if engine == nil {
+		return middleware.NoChecks
+	}
+	plugin, ok := engine.Plugin("guardrails").(*guardrails.GuardrailPlugin)
+	if !ok {
+		return middleware.NoChecks
+	}
+	switch read, rewrite := plugin.ChecksOnRequests(ctx, id.OrgID, id.KeyID); {
+	case rewrite:
+		return middleware.RewritingChecks
+	case read:
+		return middleware.ReadingChecks
+	default:
+		return middleware.NoChecks
 	}
 }
