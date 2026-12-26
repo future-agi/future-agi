@@ -39,7 +39,11 @@ func newBodyLine(cfg config.ServerConfig) *middleware.BodyLine {
 // MaxInFlightBodyBytes: a caller without a valid key takes no turn, and a body has
 // its room before it is read. A nil line lets every body through. What a handler or a
 // check refuses without the line, it refuses with it.
-func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*http.Request) middleware.CallerChecks) func(http.Handler) http.Handler {
+func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*http.Request) middleware.CallerChecks, preDecode ...preDecodeCheck) func(http.Handler) http.Handler {
+	var gate preDecodeCheck
+	if len(preDecode) > 0 {
+		gate = preDecode[0]
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			lists := middleware.EntryLists(r.URL.Path)
@@ -50,6 +54,12 @@ func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*htt
 			if headerMetadataError(r, make(map[string]struct{})) != nil {
 				next.ServeHTTP(w, r)
 				return
+			}
+			if gate.beforeRead != nil {
+				if apiErr := gate.beforeRead(r); apiErr != nil {
+					writePreDecodeError(w, r, apiErr)
+					return
+				}
 			}
 			limit := bodyReadLimit(maxBodySize)
 			if r.URL.Path == "/v1/batches" {
@@ -65,6 +75,12 @@ func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*htt
 			if int64(len(raw)) > limit {
 				next.ServeHTTP(w, r) // the handler refuses it for its size
 				return
+			}
+			if gate.afterRead != nil {
+				if apiErr := gate.afterRead(r, raw); apiErr != nil {
+					writePreDecodeError(w, r, apiErr)
+					return
+				}
 			}
 			if !middleware.RoomForEntries(w, r, lists, func() middleware.CallerChecks { return checks(r) }, raw) {
 				return
