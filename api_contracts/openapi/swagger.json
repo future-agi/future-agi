@@ -10795,7 +10795,7 @@
         "/agentcc/agent-keys/{parent_id}/grants/": {
             "get": {
                 "operationId": "agentcc_agent-keys_grants_list",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10814,7 +10814,7 @@
             },
             "post": {
                 "operationId": "agentcc_agent-keys_grants_create",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [
                     {
                         "name": "data",
