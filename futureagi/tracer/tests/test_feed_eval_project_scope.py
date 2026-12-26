@@ -281,6 +281,40 @@ def test_issue_sidebar_shows_no_eval_from_another_organization(
         assert sidebar["ai_metadata"]["eval_score"] is None
 
 
+def test_issue_sidebar_sends_a_verdict_per_eval_shape(
+    auth_client, scope, organization, workspace, no_clickhouse, error_feed_licensed
+):
+    project = scope["cluster"].project
+    outputs = {
+        "Bool Eval": {"output_bool": False},
+        "Judge Eval": {"output_float": 0.2},
+        "Label Eval": {"output_str": "positive"},
+    }
+    for name, output in outputs.items():
+        EvalLogger.objects.create(
+            trace_id=SHARED_TRACE,
+            observation_span_id=f"span-{uuid.uuid4().hex[:12]}",
+            custom_eval_config=_eval_config(project, organization, workspace, name),
+            target_type=EvalTargetType.SPAN,
+            eval_task_id=f"et-{uuid.uuid4().hex[:12]}",
+            **output,
+        )
+
+    response = auth_client.get(
+        f"/tracer/feed/issues/{CLUSTER_ID}/sidebar/", {"trace_id": SHARED_TRACE}
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    rows = {e["label"]: e for e in response.json()["result"]["evaluations"]}
+    assert (rows["Bool Eval"]["result"], rows["Bool Eval"]["value"]) == (
+        "failed",
+        "Failed",
+    )
+    assert rows["Judge Eval"]["result"] == "failed"
+    assert rows["Judge Eval"]["score"] == pytest.approx(0.2)
+    assert rows["Label Eval"]["result"] == "unscored"
+
+
 def test_traces_and_trends_tabs_score_only_the_local_eval(both_evals, no_clickhouse):
     project_id = str(both_evals["cluster"].project_id)
 

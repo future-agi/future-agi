@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "src/utils/test-utils";
 import ErrorMetadataPanel from "../ErrorMetadataPanel";
 import { SharedIssueContext } from "../../sharedIssueContext";
 import { useErrorFeedStore } from "../../store";
+import { palette } from "src/theme/palette";
 
 const mocks = vi.hoisted(() => ({
   useOrgMembers: vi.fn(() => ({ data: [] })),
@@ -54,7 +55,7 @@ const shared = {
   sidebar: {
     timeline: { age_days: 5 },
     evaluations: [
-      { label: "Groundedness", type: "deterministic", result: "FAIL", value: "Failed check" },
+      { label: "Groundedness", type: "deterministic", result: "failed", value: "Failed" },
     ],
     co_occurring_issues: [],
   },
@@ -94,7 +95,7 @@ describe("ErrorMetadataPanel on a shared issue", () => {
       data: {
         ...shared.sidebar,
         evaluations: [
-          { label: "Tool schema", type: "deterministic", result: "FAIL", value: "Mismatch" },
+          { label: "Tool schema", type: "deterministic", result: "unscored", value: "Mismatch" },
         ],
       },
       isLoading: false,
@@ -146,6 +147,36 @@ describe("ErrorMetadataPanel on a shared issue", () => {
       screen.queryByRole("link", { name: /TH-1/ }),
     ).not.toBeInTheDocument();
     expect(screen.getByText("TH-1")).toBeInTheDocument();
+  });
+});
+
+describe("ErrorMetadataPanel Checks colours", () => {
+  it("colours each check by the verdict the API sends", () => {
+    const { status } = palette("light");
+    useErrorFeedStore.setState({ selectedTraceIdByCluster: {} });
+    render(
+      <SharedIssueContext.Provider
+        value={{
+          ...shared,
+          sidebar: {
+            ...shared.sidebar,
+            evaluations: [
+              { label: "Refund policy", type: "deterministic", result: "failed", value: "Failed" },
+              { label: "Groundedness", type: "llm_judge", result: "passed", score: 0.9 },
+              { label: "Sentiment", type: "deterministic", result: "unscored", value: "positive" },
+            ],
+          },
+        }}
+      >
+        <ErrorMetadataPanel error={error} />
+      </SharedIssueContext.Provider>,
+    );
+
+    expect(screen.getByText("Failed")).toHaveStyle({ color: status.danger.fg });
+    expect(screen.getByText("passed")).toHaveStyle({ color: status.success.fg });
+    const unscored = screen.getByText("positive");
+    expect(unscored).not.toHaveStyle({ color: status.danger.fg });
+    expect(unscored).not.toHaveStyle({ color: status.success.fg });
   });
 });
 

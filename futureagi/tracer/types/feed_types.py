@@ -433,7 +433,7 @@ class EvaluationResult:
 
     label: str  # CustomEvalConfig.name
     type: str  # "llm_judge" | "deterministic"
-    result: str  # "passed" | "failed"
+    result: str  # "passed" | "failed" | "unscored" (label-only eval)
     score: float | None = None
     value: str | None = None
 
