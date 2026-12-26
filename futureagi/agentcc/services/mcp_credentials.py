@@ -1884,7 +1884,8 @@ def vault_sent_tokens(
             entries[server_id], _server_entries(shown)[server_id]
         )
         new = _sent_secret(entry.get("auth"))
-        if new is None:
+        header = _sent_header(entry.get("auth")) if new is None else None
+        if new is None and not header:
             continue
         old = held.get(server_id) or {}
         credential, old_credential = entry.get("credential"), old.get("credential")
