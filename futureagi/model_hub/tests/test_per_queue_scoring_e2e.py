@@ -160,6 +160,18 @@ def star_label(db, organization, workspace, observe_project):
 
 
 @pytest.fixture
+def numeric_label(db, organization, workspace, observe_project):
+    return AnnotationsLabels.objects.create(
+        name="Quality",
+        type=AnnotationTypeChoices.NUMERIC.value,
+        settings={"min": 0, "max": 10, "step_size": 0.1, "display_type": "slider"},
+        organization=organization,
+        workspace=workspace,
+        project=observe_project,
+    )
+
+
+@pytest.fixture
 def thumbs_label(db, organization, workspace, observe_project):
     return AnnotationsLabels.objects.create(
         name="Thumbs",
@@ -854,10 +866,69 @@ class TestTraceListAggregate:
             label_types={str(star_label.id): "star"},
         )
         entry = amap[str(trace.id)][str(star_label.id)]
-        assert entry["score"] == 3  # int((5+2+2)/3)
+        assert entry["score"] == pytest.approx(3.0)  # (5+2+2)/3
         # The per-annotator breakdown also averages within an annotator's queues.
         anno = entry["annotators"][str(user.id)]
         assert anno["score"] == pytest.approx(3.0)
+
+    def test_numeric_label_average_keeps_decimals(
+        self,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        trace,
+        numeric_label,
+    ):
+        """The label aggregate keeps the fraction, rounded to 2 decimals."""
+        from tracer.models.trace import Trace
+        from tracer.views.trace import _build_annotation_map_from_scores_pg
+
+        cases = {
+            (7.5,): 7.5,
+            (7.5, 8): 7.75,
+            (0.8,): 0.8,
+            (5, 2, 3): 3.33,
+            (0.1, 0.2): 0.15,
+        }
+        trace_by_case = {}
+        for values in cases:
+            case_trace = Trace.objects.create(
+                project=observe_project, name=f"Trace {values}"
+            )
+            trace_by_case[values] = case_trace
+            for idx, value in enumerate(values):
+                queue = _make_queue(
+                    f"N{idx}", organization, workspace, user, observe_project
+                )
+                AnnotationQueueLabel.objects.create(queue=queue, label=numeric_label)
+                item = _add_item(
+                    queue,
+                    QueueItemSourceType.TRACE.value,
+                    case_trace,
+                    organization,
+                    workspace,
+                )
+                Score.objects.create(
+                    trace=case_trace,
+                    label=numeric_label,
+                    annotator=user,
+                    queue_item=item,
+                    source_type="trace",
+                    value={"value": value},
+                    organization=organization,
+                    workspace=workspace,
+                )
+
+        amap = _build_annotation_map_from_scores_pg(
+            [str(t.id) for t in trace_by_case.values()],
+            [str(numeric_label.id)],
+            label_types={str(numeric_label.id): "numeric"},
+        )
+        for values, expected in cases.items():
+            entry = amap[str(trace_by_case[values].id)][str(numeric_label.id)]
+            assert entry["score"] == expected, values
+            assert entry["annotators"][str(user.id)]["score"] == expected, values
 
     def test_thumbs_counts_every_queue(
         self,
