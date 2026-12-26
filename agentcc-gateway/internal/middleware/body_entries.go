@@ -42,7 +42,7 @@ const (
 func always(n int64) [3]int64 { return [3]int64{n, n, n} }
 
 var (
-	chatContent = entryList{name: "content", object: [3]int64{120, 120, 190}, str: [3]int64{110, 120, 470}}
+	chatContent = entryList{name: "content", object: [3]int64{120, 120, 390}, str: [3]int64{110, 120, 470}}
 	stopTexts   = entryList{name: "stop", object: always(340), str: always(340)}
 	chatLists   = []entryList{
 		{name: "messages", object: [3]int64{275, 440, 540}},
@@ -64,7 +64,7 @@ var (
 		},
 		"/v1/responses": {
 			{name: "input", object: [3]int64{450, 880, 1500}},
-			chatContent,
+			{name: "content", object: [3]int64{120, 350, 1020}, str: chatContent.str},
 		},
 		"/v1/embeddings": {
 			{name: "input", object: always(320), str: [3]int64{500, 705, 1575}, number: always(320)},

@@ -233,6 +233,7 @@ func TestEntriesCountForWhatTheyKeep(t *testing.T) {
 		}))},
 		"embeddings texts": {"/v1/embeddings", `{"input":[`, `"a"`, `]}`, embeddings},
 		"input":            {"/v1/responses", `{"model":"m","input":[`, `{"role":"user","content":"a"}`, `]}`, responses},
+		"input parts":      {"/v1/responses", `{"model":"m","input":[{"role":"user","content":[`, `{"type":"input_text","text":"a"}`, `]}]}`, responses},
 		"native messages":  {"/v1/messages", `{"model":"m","max_tokens":1,"messages":[`, `{"role":"user","content":"a"}`, `]}`, messages},
 		"native content":   {"/v1/messages", `{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[`, `{"type":"text","text":"a"}`, `]}]}`, messages},
 		"another field":    {"/v1/chat/completions", `{"messages":[],"a":[`, `{"b":1}`, `]}`, into(new(map[string]any))},
@@ -256,6 +257,26 @@ func TestEntriesCountForWhatTheyKeep(t *testing.T) {
 			}
 			runtime.KeepAlive(body)
 		})
+	}
+}
+
+// What a content part needs while a check reads or rewrites it was measured on the whole
+// gateway, on top of plannedPerByte for its text.
+func TestAContentPartCountsForWhatItsCheckNeeds(t *testing.T) {
+	for _, c := range []struct {
+		route, before, part, after string
+		checks                     CallerChecks
+		need                       int64
+	}{
+		{"/v1/chat/completions", `{"messages":[{"content":[`, `{"type":"text","text":"a@b.co"}`, `]}]}`, RewritingChecks, 422},
+		{"/v1/responses", `{"input":[{"content":[`, `{"type":"input_text","text":"a"}`, `]}]}`, ReadingChecks, 381},
+		{"/v1/responses", `{"input":[{"content":[`, `{"type":"input_text","text":"a@b.co"}`, `]}]}`, RewritingChecks, 942},
+	} {
+		const parts = 1000
+		body := c.before + strings.Repeat(c.part+",", parts-1) + c.part + c.after
+		if memory, _, _, _ := countEntries(entryLists[c.route], []byte(body)).memory(c.checks); memory/parts < c.need {
+			t.Errorf("%s with check %d: a part counts for %d bytes, and needs %d", c.route, c.checks, memory/parts, c.need)
+		}
 	}
 }
 
