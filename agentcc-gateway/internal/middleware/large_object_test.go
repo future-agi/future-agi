@@ -1,0 +1,150 @@
+package middleware
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// manyFields are n fields of an object, as JSON text without its brackets.
+func manyFields(n int, value string) string {
+	fields := make([]string, n)
+	for i := range fields {
+		fields[i] = fmt.Sprintf("%q:%s", fmt.Sprintf("field_%d", i), value)
+	}
+	return strings.Join(fields, ",")
+}
+
+func TestTheKeysOfALargeObjectCostMore(t *testing.T) {
+	const more = 500
+	large, full := manyFields(manyKeys+more, `1`), manyFields(manyKeys, `1`)
+	for name, c := range map[string]struct {
+		route, body string
+		want        int64
+	}{
+		"the request itself":       {"/v1/chat/completions", `{` + large + `}`, more},
+		"an object in the request": {"/v1/chat/completions", `{"metadata":{` + large + `}}`, more},
+		"an entry of a list":       {"/v1/messages", `{"messages":[{"role":"user",` + large + `}]}`, more + 1},
+		"deep in an entry":         {"/v1/chat/completions", `{"tools":[{"function":{"parameters":{` + large + `}}}]}`, more},
+		"a request of a batch":     {batchRoute, `{"requests":[{"metadata":{` + large + `}}]}`, more},
+		"two large objects":        {GenAIRoot, `{"labels":{` + large + `},"generationConfig":{` + large + `}}`, 2 * more},
+		"after an object in it":    {"/v1/chat/completions", `{"metadata":{"a":{"b":1},` + large + `}}`, more + 1},
+		"an object that is full":   {"/v1/chat/completions", `{"metadata":{` + full + `}}`, 0},
+		"many that are full":       {"/v1/chat/completions", `{"a":{` + full + `},"b":{` + full + `},"c":[{` + full + `}]}`, 0},
+		"the entries of a list":    {"/v1/chat/completions", `{"a":[` + strings.Repeat(`{"b":1},`, 2*manyKeys) + `1]}`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			count := countEntries(entryLists[c.route], []byte(c.body))
+			if count.keysOfLarge != c.want {
+				t.Errorf("%d keys cost more, want %d", count.keysOfLarge, c.want)
+			}
+			with, _, _, _ := count.memory(NoChecks)
+			count.keysOfLarge = 0
+			if without, _, _, _ := count.memory(NoChecks); with-without != c.want*largeObjectKeyMemory {
+				t.Errorf("they cost %d bytes more, want %d for each", with-without, largeObjectKeyMemory)
+			}
+		})
+	}
+}
+
+// normalLargeBodies are the largest shapes that normal requests have.
+func normalLargeBodies(t *testing.T) map[string]struct{ route, body string } {
+	t.Helper()
+	text := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	var schema func(depth, width int) map[string]any
+	schema = func(depth, width int) map[string]any {
+		if depth == 0 {
+			return map[string]any{"type": "string", "description": strings.Repeat("what this field is for ", 4)}
+		}
+		fields := map[string]any{}
+		for i := range width {
+			fields[fmt.Sprintf("field_%d", i)] = schema(depth-1, width)
+		}
+		return map[string]any{"type": "object", "properties": fields, "additionalProperties": false}
+	}
+	numbers := func(n int) map[string]any {
+		m := map[string]any{}
+		for i := range n {
+			m[fmt.Sprint(i)] = i % 100
+		}
+		return m
+	}
+	hello := []any{map[string]any{"role": "user", "content": "hello"}}
+	chat := func(field string, value any) string {
+		return text(map[string]any{"model": "m", "messages": hello, field: value})
+	}
+	var tools, items []any
+	for i := range 128 {
+		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": fmt.Sprintf("tool_%d", i), "parameters": schema(2, 12)}})
+	}
+	for i := range 1000 {
+		items = append(items, map[string]any{"model": "m", "messages": []any{map[string]any{"role": "user", "content": strings.Repeat("a question ", 20)}},
+			"metadata": map[string]any{"id": i, "customer": "c"}, "max_tokens": 100, "temperature": 0.5})
+	}
+	image := strings.Repeat("iVBORw0KGgoAAAANSUhEUgAA", 1<<20/12) // 2 MiB
+	return map[string]struct{ route, body string }{
+		"128 tools with large schemas":      {"/v1/chat/completions", chat("tools", tools)},
+		"a deep response schema":            {"/v1/chat/completions", chat("response_format", map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "n", "schema": schema(5, 5)}})},
+		"an object schema with 1000 fields": {"/v1/chat/completions", chat("response_format", schema(1, manyKeys))},
+		"metadata with 500 keys":            {"/v1/chat/completions", chat("metadata", numbers(500))},
+		"logit_bias with 1000 keys":         {"/v1/chat/completions", chat("logit_bias", numbers(manyKeys))},
+		"a batch of 1000 requests":          {batchRoute, text(map[string]any{"requests": items})},
+		"a chat with an image":              {"/v1/chat/completions", chat("messages", []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + image}}}}})},
+	}
+}
+
+// The room of a normal request is what it was before the keys of large objects cost
+// more.
+func TestNormalRequestsHaveNoLargeObject(t *testing.T) {
+	for name, c := range normalLargeBodies(t) {
+		count := countEntries(entryLists[c.route], []byte(c.body))
+		if count.keysOfLarge != 0 {
+			t.Errorf("%s: %d keys cost more, want none", name, count.keysOfLarge)
+		}
+		memory, _, _, _ := count.memory(RewritingChecks)
+		t.Logf("%s: %d bytes, %d keys, room for %d bytes", name, len(c.body), count.keys, max(memory, plannedPerByte*int64(len(c.body))))
+	}
+}
+
+func TestAnObjectWithTooManyKeysIsRefused(t *testing.T) {
+	const limit = 4 << 20
+	handler := MaxInFlightBodyBytes(limit, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := []byte(`{"metadata":{` + manyFields(100_000, `1`) + `}}`)
+		if RoomForEntries(w, r, "/v1/chat/completions", func() CallerChecks { return NoChecks }, body) {
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, entriesRequest("{}"))
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), `"too_many_entries"`) ||
+		!strings.Contains(w.Body.String(), "The request body has an object with too many keys") {
+		t.Errorf("status %d: %s", w.Code, w.Body)
+	}
+}
+
+func BenchmarkCountEntries(b *testing.B) {
+	message := `{"role":"user","content":"` + strings.Repeat("some words and more ", 25) + `"}`
+	texts := func(size int) string { return `{"messages":[` + strings.Repeat(message+",", size/len(message)) + message + `]}` }
+	tool := `{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{` + manyFields(60, `{"type":"string","description":"a field"}`) + `}}}}`
+	for name, body := range map[string]string{
+		"texts of 2 MB": texts(2e6), "texts of 20 MB": texts(20e6),
+		"image of 2 MB": `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"` + strings.Repeat("iVBORw0KGgoAAAANSUhEUgAA", 2_000_000/24) + `"}}]}]}`,
+		"tools of 2 MB": `{"messages":[],"tools":[` + strings.Repeat(tool+",", 2_000_000/len(tool)) + tool + `]}`,
+	} {
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(len(body)))
+			for b.Loop() {
+				countEntries(chatLists, []byte(body))
+			}
+		})
+	}
+}

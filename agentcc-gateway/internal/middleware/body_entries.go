@@ -31,6 +31,10 @@ const (
 	plannedPerByte = 5
 	// keyMemory is what an object key costs while its object is decoded.
 	keyMemory = 48
+	// manyKeys is more keys than an object of a normal request has. Each further key of
+	// the same object costs largeObjectKeyMemory on top: it is copied from map to map.
+	manyKeys             = 1000
+	largeObjectKeyMemory = 250
 	// objectMemory is what an object with a key costs besides its keys, where nothing
 	// but its own fields is known of it.
 	objectMemory = 240
@@ -157,16 +161,17 @@ func EntryLists(path string) string {
 // list is for all others.
 type entryCount struct {
 	lists                 []entryList
-	objects, strs, number [8]int64
+	objects, strs, number []int64 // one for each of the lists, and one for all others
 	keys, maps            int64
+	keysOfLarge           int64 // the keys of large objects, after the first manyKeys of each
 }
 
 // memory is what the entries cost once they are decoded, and which list costs most, if
 // it is one of the lists with a name. each is the share of one entry of that list in all
 // of it: the keys and the other lists come along with the entries.
 func (c *entryCount) memory(checks CallerChecks) (total int64, most entryList, entries, each int64) {
-	total = c.keys*keyMemory + c.maps*objectMemory
-	var highest int64
+	highest := c.keysOfLarge * largeObjectKeyMemory
+	total = c.keys*keyMemory + highest + c.maps*objectMemory
 	for i := range len(c.lists) + 1 {
 		l := entryList{number: always(numberMemory)}
 		if i < len(c.lists) {
@@ -200,15 +205,21 @@ const (
 // countEntries counts the entries of the lists of a JSON body in one pass, without
 // decoding it. What is no valid JSON gets some count: its handler refuses it.
 func countEntries(lists []entryList, body []byte) *entryCount {
-	c := &entryCount{lists: lists}
-	var open []int
+	n := len(lists) + 1
+	each := make([]int64, 3*n)
+	c := &entryCount{lists: lists, objects: each[:n], strs: each[n : 2*n], number: each[2*n:]}
+	type level struct {
+		in   int // the list that it is, or one of the marks above
+		keys int
+	}
+	var open []level
 	var text []byte // the last string
 	asText := 0     // how many levels are open where the entries of a list stay text, 0 outside
 	afterKey := false
 	for i := 0; i < len(body); i++ {
 		in := inEntry // outside everything, there is nothing to count
 		if len(open) > 0 {
-			in = open[len(open)-1]
+			in = open[len(open)-1].in
 		}
 		switch b := body[i]; b {
 		case ' ', '\t', '\r', '\n', ',':
@@ -222,9 +233,15 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 		case ':':
 			c.keys++
 			afterKey = true
+			if len(open) > 0 {
+				object := &open[len(open)-1]
+				if object.keys++; object.keys > manyKeys {
+					c.keysOfLarge++
+				}
+			}
 			if in == inObject && asText == 0 {
 				c.maps++
-				open[len(open)-1] = inEntry
+				open[len(open)-1].in = inEntry
 			}
 		case '{', '[':
 			if in >= 0 {
@@ -233,17 +250,17 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 			if len(open) > 10000 {
 				return c // deeper than a decoder reads
 			}
-			level := inObject
+			next := inObject
 			switch {
 			case b == '[' && afterKey:
-				level = listNamed(lists, text)
+				next = listNamed(lists, text)
 			case b == '[':
-				level = len(lists)
+				next = len(lists)
 			case in >= 0 && in < len(lists):
-				level = inEntry
+				next = inEntry
 			}
-			open, afterKey = append(open, level), false
-			if asText == 0 && level >= 0 && level < len(lists) && !lists[level].decoded {
+			open, afterKey = append(open, level{in: next}), false
+			if asText == 0 && next >= 0 && next < len(lists) && !lists[next].decoded {
 				asText = len(open)
 			}
 		case '}', ']':
