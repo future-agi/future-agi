@@ -240,9 +240,9 @@ def held(reads, monkeypatch):
 
     real_wait = scope._wait_for
 
-    def wait_for(key, deadline):
+    def wait_for(key, *until):
         state["waits"].append(key)
-        return real_wait(key, deadline)
+        return real_wait(key, *until)
 
     monkeypatch.setattr(rows_service, "pick_rows", pick)
     monkeypatch.setattr(scope, "_wait_for", wait_for)

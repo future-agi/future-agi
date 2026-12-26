@@ -755,7 +755,8 @@ def matching_unit_ids(
         raise ScopeUnavailable(BAD_UNIT)
     start, end = _floor_minute(window[0]), _ceil_minute(window[1])
     key = _cache_key(project_id, unit, narrowing, start, end, limit)
-    cached = _kept(key, night.holds(project_id))
+    held = night.holds(project_id)
+    cached = _kept(key, held)
     if cached is not None:
         return cached
     # Keeping too many units is kept as an answer is (TOO_MANY_REFUSED_S):
@@ -773,14 +774,14 @@ def matching_unit_ids(
         token, marked = analytics._take(mark, analytics.LOCK_LIFE_S)
         if marked is not False or time.monotonic() >= deadline:
             break
-        found = _wait_for(key, deadline)
+        found = _wait_for(key, deadline, held)
         if found is not None:
             return found
         # That read kept nothing, or its process was killed: those waiting for
         # it take turns, one reading while the others wait for it.
         waited = True
     with analytics._held(mark, token, READ_LOCK_S) if marked else nullcontext():
-        found = _kept(key) if waited else None
+        found = _kept(key, held) if waited else None
         if found is not None:
             return found
         owner = marked is not False
@@ -828,14 +829,17 @@ def _kept(key: str, held: int = 0) -> set[str] | None:
     """The ids kept under ``key``, or None. While a nightly run holds the
     project's pages (for ``held`` more seconds, ``night``) they are kept until
     it ends and are the ids as they are: read again they would be others, and
-    name another page."""
+    name another page. Once it is over they are kept no longer than any
+    others (``night.left_over``)."""
     ids = _unpacked(_cache_call("get", key))
     if ids is None:
         return None
     if held:
-        _cache_call("touch", key, held)
+        night.keep_on(key, held)
         ids.read_at = time.time()
         return ids
+    if night.left_over(key, ids.read_at, CACHE_SECONDS):
+        return None
     if ids.read_at is None:
         # The entry does not say when they were read (a plain list, or one
         # kept before entries did): as long ago as it can be.
@@ -844,19 +848,20 @@ def _kept(key: str, held: int = 0) -> set[str] | None:
     return ids
 
 
-def _wait_for(key: str, deadline: float) -> set[str] | None:
+def _wait_for(key: str, deadline: float, held: int = 0) -> set[str] | None:
     """The ids another request is reading under ``key``, once it keeps
-    them, waited for until ``deadline``. Raises its ScopeUnavailable when it
-    was refused. None when it ended without keeping any (ids too many to
-    keep, a failure, a process killed) or took too long."""
+    them (``_kept``, as is ``held``), waited for until ``deadline``. Raises
+    its ScopeUnavailable when it was refused. None when it ended without
+    keeping any (ids too many to keep, a failure, a process killed) or took
+    too long."""
     while time.monotonic() < deadline:
         time.sleep(READ_POLL_S)
-        found = _kept(key)
+        found = _kept(key, held)
         if found is not None:
             return found
         if _cache_call("get", f"{key}:running") is None:
             # Done: kept just now, refused, or neither.
-            found = _kept(key)
+            found = _kept(key, held)
             if found is not None:
                 return found
             refused = _cache_call("get", f"{key}:refused")

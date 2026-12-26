@@ -17,7 +17,8 @@ While the mark stands:
   the night began with (``mark_of``), and what the night moved is told at its
   end (``note_moved``): a copy made before it is found all through it;
 - a copy that is found is kept until the mark goes (``hold``), and no other is
-  built in its place (``analytics.serve_last``, ``analytics.shared_read``);
+  built in its place (``analytics.serve_last``, ``analytics.shared_read``).
+  Once the mark is gone, one that outlived its own time is too (``left_over``);
 - a topic the night makes is out of sight (OUT_OF_SIGHT): hidden and removed,
   whose sessions every read counts as Other. A page nobody had kept is built
   then, and shows the topics the others show.
@@ -57,6 +58,8 @@ ENDED_KEPT_S = 30 * 24 * 3600
 KEY = "night"
 OUT_OF_SIGHT = {"removed": True, KEY: True}
 OPEN_STATUSES = ("active", "candidate")
+# Beside a copy's own key: that a night kept it on (``keep_on``).
+KEPT_ON = "kept-on"
 
 
 def _pid(project) -> str:
@@ -176,12 +179,35 @@ def holds(*projects) -> int:
     return max(0, int(max(ends, default=0)))
 
 
-def hold(project, key: str) -> None:
+def hold(project, key: str) -> bool:
     """Keeps the copy under ``key`` until the project's night ends, if one is
-    under way."""
+    under way: whether one is."""
     left = holds(project)
     if left and not _cache_call("get", f"{key}:short"):
-        _cache_call("touch", key, left)
+        keep_on(key, left)
+    return left > 0
+
+
+def keep_on(key: str, left: int) -> None:
+    """Keeps the copy under ``key`` for the ``left`` seconds a night has
+    (``holds``), and notes that it did, for ``left_over``."""
+    _cache_call("touch", key, left)
+    _cache_call("set", f"{key}:{KEPT_ON}", True, left)
+
+
+def left_over(key: str, read_at: float | None = None, seconds: float = 0) -> bool:
+    """Whether the copy found under ``key``, with no night under way, is there
+    only because one kept it on (``keep_on``): of what was read at ``read_at``
+    (None when it does not say), and kept for ``seconds`` by itself. It is
+    then taken away, to be read again as it would have been by now. How long
+    a night might have gone on is no reason to find it: a page built on it was
+    too old to be kept, and was built again at every read until it went."""
+    if read_at is not None and time.time() - read_at <= seconds:
+        return False
+    if not _cache_call("get", f"{key}:{KEPT_ON}"):
+        return False
+    _cache_call("delete_many", [key, f"{key}:{KEPT_ON}"])
+    return True
 
 
 def never_hold(key: str, seconds: int) -> None:

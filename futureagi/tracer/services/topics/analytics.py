@@ -409,7 +409,7 @@ def shared_read(
         token, taken = _take(lock, LOCK_LIFE_S)
         if taken is not False or time.monotonic() >= deadline:
             break
-        found = _await_copy(key, lock, deadline)
+        found = _await_copy(key, lock, deadline, held)
         if found is not None:
             return cast(_T, found["value"])
         # That read failed, or its process died: those that waited for it take
@@ -417,7 +417,7 @@ def shared_read(
         waited = True
     with _held(lock, token, SHARED_LOCK_S) if taken else nullcontext():
         # Another that waited may have read it before this one's turn.
-        found = _kept_copy(key) if waited else None
+        found = _kept_copy(key, held) if waited else None
         if found is not None:
             return cast(_T, found["value"])
         with freshness.building() as made_of:
@@ -425,19 +425,22 @@ def shared_read(
         kept = made_of.entry(value=value)
         life = made_of.life(OVERVIEW_CACHE_S)
         _cache_call("set", key, kept, life if made_of.degraded else max(life, held))
+        if held and not made_of.degraded:
+            night.keep_on(key, held)
     return value
 
 
-def _await_copy(key: str, lock: str, deadline: float) -> dict | None:
-    """The copy (``_kept_copy``) of the read that holds ``lock``, once it is
-    there. None when the lock is let go without one, or at ``deadline``."""
+def _await_copy(key: str, lock: str, deadline: float, held: int = 0) -> dict | None:
+    """The copy (``_kept_copy``, as is ``held``) of the read that holds
+    ``lock``, once it is there. None when the lock is let go without one, or
+    at ``deadline``."""
     while time.monotonic() < deadline:
         time.sleep(SHARED_POLL_S)
         # Read before the copy: a lock seen gone was let go after its copy
         # was kept, so that copy is found below.
-        held = _cache_call("get", lock) is not None
-        found = _kept_copy(key)
-        if found is not None or not held:
+        reading = _cache_call("get", lock) is not None
+        found = _kept_copy(key, held)
+        if found is not None or not reading:
             return found
     return None
 
@@ -446,12 +449,15 @@ def _kept_copy(key: str, held: int = 0) -> dict | None:
     """The copy ``shared_read`` kept under ``key``, or None. The read that
     finds it is as old as it is, and short of the same parts
     (``freshness.note_kept``). While a night holds the pages (for ``held``
-    more seconds) a whole copy is kept until it ends, and does not age."""
+    more seconds) a whole copy is kept until it ends, and does not age; once
+    it is over, no longer than any other (``night.left_over``)."""
     found = _cache_call("get", key)
     if not isinstance(found, dict) or "value" not in found:
         return None
     if held and not found.get("degraded"):
-        _cache_call("touch", key, held)
+        night.keep_on(key, held)
+    elif night.left_over(key, found.get("at"), OVERVIEW_CACHE_S):
+        return None
     else:
         freshness.note_kept(found, OVERVIEW_CACHE_S)
     return found

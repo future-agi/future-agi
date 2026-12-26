@@ -354,7 +354,7 @@ def result_key(
 def kept(key: str | None, project=None) -> dict | None:
     """The answer kept under ``key``; None when there is none (or the cache
     is down). While the nightly run of its ``project`` is under way it is kept
-    until that ends (``night``)."""
+    until that ends, and one it kept on is not found after it (``night``)."""
     if not key:
         return None
     from django.core.cache import cache
@@ -366,9 +366,9 @@ def kept(key: str | None, project=None) -> dict | None:
         return None
     if not isinstance(found, dict):
         return None
-    if project is not None:
-        night.hold(project, key)
-    return found
+    if project is None or night.hold(project, key):
+        return found
+    return None if night.left_over(key) else found
 
 
 def storable(out: dict) -> bool:

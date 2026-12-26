@@ -541,6 +541,106 @@ def test_an_answer_of_explore_is_kept_through_the_run_unless_it_is_short(world, 
     assert explore.kept("short", project) is None
 
 
+@pytest.mark.parametrize("found", [True, False], ids=["topics", "nothing"])
+def test_a_copy_the_run_kept_on_is_not_found_after_it(world, clock, found):
+    """Whether the run found anything or not, a copy is kept no longer than
+    any other once it is over, not for as long as it might have gone on."""
+    project = world["project"]
+    dated = scope.UnitIds({"a", "b"})
+    dated.tiles, dated.read_at = True, time.time()
+    scope._keep("dated", dated)
+    # Few ids are kept as a list, which does not say when they were read.
+    scope._keep("undated", scope.UnitIds({"c"}))
+    answer = {"state": "ok", "extra": {}}
+    with freshness.building() as made_of:
+        assert explore.keep("answer", answer, made_of)
+    reads: list = []
+
+    def read():
+        reads.append(1)
+        return len(reads)
+
+    def copies():
+        held = night.holds(project)
+        return [
+            scope._kept("dated", held),
+            scope._kept("undated", held),
+            explore.kept("answer", project),
+            analytics.shared_read("test", project, "want", {}, read, stamp="s"),
+        ]
+
+    before = [{"a", "b"}, {"c"}, answer, 1]
+    assert copies() == before
+    night.begin(project)
+    if found:
+        _add_a_topic(world)
+    for _ in range(4):
+        clock(4 * 60)
+        assert copies() == before
+
+    assert night.end(project) == int(found)
+    assert copies() == [None, None, None, 2]
+    # What takes their place is kept as ever.
+    dated.read_at = time.time()
+    scope._keep("dated", dated)
+    clock(4 * 60)
+    assert copies() == [{"a", "b"}, None, None, 2]
+
+
+def test_a_filtered_page_is_built_once_after_the_run(
+    world, rebuilds, monkeypatch, clock
+):
+    """Its two weeks a day are drawn from the units of its week, asked for all
+    through the run. Built on those the run had kept on, a quarter of an hour
+    after they were read, it was too old to be kept, and was built again for
+    everybody who asked for it."""
+    project = world["project"]
+    hour = NOW.replace(minute=0, second=0)
+    week = (hour - timedelta(days=7), hour)
+    facts = TopicSessionFact.no_workspace_objects.filter(project=project)
+    every = {str(unit) for unit in facts.values_list("unit_id", flat=True)}
+    picked = {"filter_type": "text", "filter_op": "in", "filter_value": ["gpt-4o"]}
+    filters = [{"column_id": "model", "filter_config": picked}]
+
+    def read(project_id, unit, narrowing, window, limit, key, **more):
+        ids = scope.UnitIds(every)
+        ids.tiles, ids.read_at = True, time.time()
+        scope._keep(key, ids)
+        return ids
+
+    monkeypatch.setattr(scope, "reads_tile", lambda *asked: True)
+    monkeypatch.setattr(scope, "_read_unit_ids", read)
+
+    def page():
+        ids = scope.matching_unit_ids(str(project.pk), "sessions", filters, week)
+        return _list(world, window=week, unit_ids=ids, filters=filters)
+
+    before = page()
+    night.begin(project)
+    for minutes in (0, 5, 6, 6):
+        clock(minutes * 60)
+        assert page() == before
+    _add_a_topic(world)
+    night.end(project)
+    assert page() == {**before, "refreshing": True}
+
+    built = []
+    body = analytics._overview_body
+
+    def build(*args, **kwargs):
+        built.append(1)
+        return body(*args, **kwargs)
+
+    monkeypatch.setattr(analytics, "_overview_body", build)
+    rebuilds.pop()()
+    after = page()
+    assert "Shipping" in by_name(after) and "refreshing" not in after
+    for _ in range(3):
+        clock(30)
+        assert page() == after
+    assert built == [1] and rebuilds == []
+
+
 def test_the_map_is_told_of_the_runs_topics_and_suggestions_at_its_end(world):
     project = world["project"]
     before = map_read._edits(project, "want")
