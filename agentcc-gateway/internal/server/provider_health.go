@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -45,6 +46,10 @@ func (h *Handlers) recordProviderOutcome(ctx context.Context, provider providers
 func (h *Handlers) callChatProvider(ctx context.Context, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	start := time.Now()
 	resp, err := provider.ChatCompletion(ctx, req)
-	h.recordProviderOutcome(ctx, provider, time.Since(start), err)
+	providerLatency := time.Since(start)
+	if doneAt, ok := answer.ProviderDone(ctx); ok && !doneAt.Before(start) {
+		providerLatency = doneAt.Sub(start)
+	}
+	h.recordProviderOutcome(ctx, provider, providerLatency, err)
 	return resp, err
 }
