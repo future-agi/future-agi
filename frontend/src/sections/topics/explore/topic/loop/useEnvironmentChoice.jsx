@@ -27,6 +27,7 @@ import { metric } from "../../exploreModel";
 import {
   EPOCH_WORDS,
   SHORT,
+  byHandWords,
   caseCounts,
   counted,
   defaultTestFocus,
@@ -353,6 +354,8 @@ export function useEnvironmentChoice({
       children: (
         <Typography variant="s1" color="text.secondary">
           {says}
+          {todo === "run" &&
+            byHandWords(ready.find((env) => env.id === first.environment_id))}
         </Typography>
       ),
       extraAction: target ? (
@@ -610,7 +613,7 @@ export function useEnvironmentChoice({
           </TextField>
         )}
         <Typography variant="s1" color="text.secondary">
-          {`Next you see them in Simulate, where a test is drafted for each. You review the drafts before they join. A ${units.one} already there is not added twice.`}
+          {`Next you see them in Simulate, where a test is drafted for each. You review the drafts before they join. A ${units.one} already there is not added twice.${byHandWords(target)}`}
         </Typography>
       </>
     ),

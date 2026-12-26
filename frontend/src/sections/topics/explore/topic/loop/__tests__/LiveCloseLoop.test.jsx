@@ -1195,6 +1195,21 @@ describe("Build tests", () => {
       expect(panel).toHaveTextContent("Support env · 2 tests, from 3 sessions");
     });
 
+    it("says that a fix is made by hand for an agent an Epoch can't change", async () => {
+      const words = "an Epoch can't change it, so a fix is made by hand";
+      const first = mount({}, "/topic?action=simulate");
+      expect(await drawer("Build tests")).not.toHaveTextContent(words);
+      first.unmount();
+
+      environments({ ...ENV, sourceKind: "provider" });
+      const second = mount({}, "/topic?action=simulate");
+      expect(await drawer("Build tests")).toHaveTextContent(words);
+      second.unmount();
+
+      h.made = { tests: [{ ...SENT, added: 3, held_ids: [uuid(1)] }] };
+      expect(await openTests()).toHaveTextContent(words);
+    });
+
     describe("where another topic sent some of them", () => {
       const others = (...ids) => [
         {

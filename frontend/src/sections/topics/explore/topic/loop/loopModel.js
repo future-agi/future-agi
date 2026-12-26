@@ -506,6 +506,18 @@ const isOwn = (env) => !CLOSED_KINDS.has(env?.sourceKind);
 export const takesCases = (env) =>
   isReady(env) && isOwn(env) && env?.versioned !== false;
 
+// The agents whose code Simulate has, and so an Epoch can change.
+const CODE_SOURCES = new Set(["github", "archive"]);
+
+/**
+ * "An Epoch can't change this agent …" of an environment whose agent is
+ * reached by address, or "": its tests run, a fix is made by hand.
+ */
+export const byHandWords = (env) =>
+  env?.sourceKind && !CODE_SOURCES.has(env.sourceKind)
+    ? " This agent is connected by its address: tests run against it, but an Epoch can't change it, so a fix is made by hand."
+    : "";
+
 /** Whether an environment is still being made, so it is read again. */
 export const isBuilding = (env) =>
   !isReady(env) && !WAITS.has(env.status) && !STOPPED.has(env.status);
