@@ -98,7 +98,6 @@ def test_non_author_edit_changes_nothing(observation_span, custom_eval_config, u
         email=f"other-{uuid.uuid4().hex[:8]}@example.com",
         password="test-password-123!",
         organization=observation_span.project.organization,
-        workspace=observation_span.project.workspace,
     )
     OrganizationMembership.objects.create(
         user=other_user,
@@ -158,18 +157,13 @@ def test_refused_recalculate_keeps_value_and_note(
     task = EvalTask.objects.create(
         name="Running task",
         project=observation_span.project,
-        organization=observation_span.project.organization,
-        workspace=observation_span.project.workspace,
-        created_by=user,
     )
     EvalLogger.objects.create(
         observation_span=observation_span,
         trace=observation_span.trace,
         custom_eval_config=custom_eval_config,
-        eval_task=task,
+        eval_task_id=str(task.id),
         status=EvalEntryStatus.RUNNING,
-        organization=observation_span.project.organization,
-        workspace=observation_span.project.workspace,
     )
 
     response = auth_client.post(
