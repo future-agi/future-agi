@@ -34,7 +34,9 @@ from tracer.models.observation_span import (
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.tests._ch_seed import (
+    seed_ch_eval_loggers,
     seed_ch_eval_loggers_v2,
+    truncate_ch_eval_logger,
     truncate_ch_eval_logger_v2,
 )
 
@@ -364,3 +366,148 @@ class TestSessionEvalLogsPagination:
         response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
         assert response.status_code == status.HTTP_200_OK
         assert _result(response)["page_size"] == 25
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSessionEvalLogsLifecycle:
+    """Lifecycle status and skipped_reason propagation for session eval logs."""
+
+    def test_skipped_row_reports_skipped_with_reason(
+        self,
+        auth_client,
+        observe_project,
+        custom_eval_config,
+        settings,
+        ch_eval_logger_table,
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        truncate_ch_eval_logger()
+        try:
+            session = _make_session(observe_project, name="SkipSession")
+            row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="skipped",
+                skipped_reason="Weekly spend limit reached",
+                output_bool=None,
+                eval_explanation=None,
+            )
+            seed_ch_eval_loggers([row])
+
+            response = auth_client.get(
+                f"/tracer/trace-session/{session.id}/eval_logs/"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            result = _result(response)
+            assert result["total"] == 1
+            item = result["items"][0]
+            assert item["status"] == "skipped"
+            assert item["eval_status"] == "skipped"
+            assert item["skipped_reason"] == "Weekly spend limit reached"
+            assert item["reason"] == "Weekly spend limit reached"
+            assert item["score"] is None
+        finally:
+            truncate_ch_eval_logger()
+
+    def test_pending_and_running_rows_are_not_success(
+        self,
+        auth_client,
+        observe_project,
+        custom_eval_config,
+        settings,
+        ch_eval_logger_table,
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        truncate_ch_eval_logger()
+        try:
+            session = _make_session(observe_project, name="InFlightSession")
+            pending_row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="pending",
+                output_bool=None,
+                eval_explanation=None,
+            )
+            running_row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="running",
+                output_bool=None,
+                eval_explanation=None,
+            )
+            seed_ch_eval_loggers([pending_row, running_row])
+
+            response = auth_client.get(
+                f"/tracer/trace-session/{session.id}/eval_logs/"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            result = _result(response)
+            assert result["total"] == 2
+            by_id = {item["id"]: item for item in result["items"]}
+            assert by_id[str(pending_row.id)]["eval_status"] == "pending"
+            assert by_id[str(pending_row.id)]["status"] == "pending"
+            assert by_id[str(running_row.id)]["eval_status"] == "running"
+            assert by_id[str(running_row.id)]["status"] == "running"
+        finally:
+            truncate_ch_eval_logger()
+
+    def test_completed_row_unchanged(
+        self,
+        auth_client,
+        observe_project,
+        custom_eval_config,
+        settings,
+        ch_eval_logger_table,
+    ):
+        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+        truncate_ch_eval_logger()
+        try:
+            session = _make_session(observe_project, name="DoneSession")
+            row = _make_session_eval(
+                session,
+                custom_eval_config,
+                status="completed",
+                output_bool=True,
+                eval_explanation="Looks good",
+            )
+            seed_ch_eval_loggers([row])
+
+            response = auth_client.get(
+                f"/tracer/trace-session/{session.id}/eval_logs/"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            result = _result(response)
+            assert result["total"] == 1
+            item = result["items"][0]
+            assert item["status"] == "success"
+            assert item["result"] == "Passed"
+            assert item["eval_status"] is None
+            assert item["skipped_reason"] is None
+        finally:
+            truncate_ch_eval_logger()
+
+    def test_v2_table_rows_stay_completed(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        session = _make_session(observe_project, name="V2Session")
+        _seed(
+            _make_session_eval(
+                session,
+                custom_eval_config,
+                output_bool=True,
+                eval_explanation="v2 ok",
+            )
+        )
+
+        response = auth_client.get(
+            f"/tracer/trace-session/{session.id}/eval_logs/"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        result = _result(response)
+        assert result["total"] == 1
+        item = result["items"][0]
+        assert item["status"] == "success"
+        assert item["eval_status"] is None
+        assert item["skipped_reason"] is None
