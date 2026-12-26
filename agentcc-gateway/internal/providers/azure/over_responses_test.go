@@ -33,8 +33,9 @@ type azureResource struct {
 	// responsesStatus and responsesError are another answer of the Responses API.
 	responsesStatus int
 	responsesError  string
-	cut             bool // the stream of the Responses API ends in the middle
-	hang            bool // the Responses API does not answer
+	refuseModel     string // what chat completions say to every request
+	cut             bool   // the stream of the Responses API ends in the middle
+	hang            bool   // the Responses API does not answer
 
 	mu        sync.Mutex
 	calls     []string // "chat" or "responses", in their order
@@ -100,6 +101,10 @@ func (a *azureResource) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(raw, &req)
 	if a.missing {
 		fail(http.StatusNotFound, "The API deployment for this resource does not exist.")
+		return
+	}
+	if a.refuseModel != "" {
+		fail(http.StatusBadRequest, a.refuseModel)
 		return
 	}
 	if message := a.refuse(req.Effort); message != "" && len(req.Tools) > 0 {
@@ -239,6 +244,111 @@ func TestToolsOfADeploymentNamedAsItsModel(t *testing.T) {
 				reasoning, _ := a.responses["reasoning"].(map[string]any)
 				if effort, _ := reasoning["effort"].(string); effort != tc.effort {
 					t.Errorf("the effort sent is %q, want %q", effort, tc.effort)
+				}
+			})
+		})
+	}
+}
+
+// A model that Azure does not serve on chat completions gets every request over the
+// Responses API: at once with the model's name, and after Azure's refusal with any other.
+func TestAModelThatIsNotOnChatCompletions(t *testing.T) {
+	plain := func(deployment string) *models.ChatCompletionRequest {
+		req := toolRequest(deployment, "")
+		req.Tools = nil
+		return req
+	}
+	for _, refusal := range []string{
+		"The chatCompletion operation does not work with the specified model, gpt-5-pro. Please choose different model and try again.",
+		"This model is only supported in v1/responses and not in v1/chat/completions.",
+	} {
+		eachWay(t, func(t *testing.T, stream bool) {
+			a := &azureResource{refuse: always, refuseModel: refusal}
+			p := newResource(t, a)
+			for _, step := range []struct{ deployment, calls string }{
+				{"gpt-5-pro", "responses"},
+				{"azure/gpt-5.1-codex-mini", "responses"},
+				{"slow-thinker", "chat responses"},
+				{"slow-thinker", "responses"},
+			} {
+				if got := ask(t, p, plain(step.deployment), stream); got != calledTool {
+					t.Errorf("%s: %s", step.deployment, got)
+				}
+				if calls := a.took(t); calls != step.calls {
+					t.Errorf("%s: calls %q, want %q", step.deployment, calls, step.calls)
+				}
+			}
+			if a.responses["model"] != "slow-thinker" || a.responses["tools"] != nil {
+				t.Errorf("sent %v", a.responses)
+			}
+
+			// A model with neither API, for embeddings say, keeps its refusal, and is
+			// asked twice only once.
+			a = &azureResource{refuse: always, refuseModel: refusal, responsesStatus: 400,
+				responsesError: `{"error":{"code":"OperationNotSupported","message":"The responses operation does not work with the specified model, embed. Please choose different model and try again."}}`}
+			p = newResource(t, a)
+			if got := ask(t, p, plain("embed"), stream); !strings.Contains(got, refusal) || a.took(t) != "chat responses" {
+				t.Errorf("the first request: %s", got)
+			}
+			if got := ask(t, p, plain("embed"), stream); !strings.Contains(got, refusal) || a.took(t) != "chat" {
+				t.Errorf("the next request: %s", got)
+			}
+			if got := ask(t, p, plain("gpt-5-pro"), stream); !strings.Contains(got, refusal) || a.took(t) != "responses chat" {
+				t.Errorf("a resource without the Responses API: %s", got)
+			}
+			if ask(t, p, plain("gpt-5-pro"), stream); a.took(t) != "chat" {
+				t.Error("a resource without the Responses API is asked for it again at once")
+			}
+		})
+	}
+}
+
+// The name says what the model is, but its owner can have put another one behind it. What
+// the Responses API would lose or refuse stays on chat completions then, as before.
+func TestADeploymentNamedAsAModelThatItIsNot(t *testing.T) {
+	five, twenty, two := 5, 20, 2
+	for name, set := range map[string]struct {
+		with func(*models.ChatCompletionRequest)
+		on   string
+	}{
+		"plain":   {func(*models.ChatCompletionRequest) {}, "responses"},
+		"a limit": {func(r *models.ChatCompletionRequest) { r.MaxTokens = &twenty }, "responses"},
+		"an effort": {func(r *models.ChatCompletionRequest) {
+			r.Extra = map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)}
+		}, "responses"},
+		"a very low limit": {func(r *models.ChatCompletionRequest) { r.MaxTokens = &five }, "chat"},
+		"a seed":           {func(r *models.ChatCompletionRequest) { r.Seed = &five }, "chat"},
+		"a stop word":      {func(r *models.ChatCompletionRequest) { r.Stop = json.RawMessage(`"END"`) }, "chat"},
+		"two answers":      {func(r *models.ChatCompletionRequest) { r.N = &two }, "chat"},
+		"a field we do not know": {func(r *models.ChatCompletionRequest) {
+			r.Extra = map[string]json.RawMessage{"new_field": json.RawMessage(`1`)}
+		}, "chat"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachWay(t, func(t *testing.T, stream bool) {
+				a := &azureResource{refuse: always}
+				p := newResource(t, a)
+				req := toolRequest("o3-pro", "")
+				req.Tools, req.Stream = nil, stream
+				set.with(req)
+				got := ask(t, p, req, stream)
+				if calls := a.took(t); calls != set.on {
+					t.Fatalf("calls %q, want %q; answer %s", calls, set.on, got)
+				}
+				// The model that the name promises: Azure's refusal shows it, and the next
+				// request goes over the Responses API at once.
+				a.refuseModel = "The chatCompletion operation does not work with the specified model, o3-pro. Please choose different model and try again."
+				first := "responses"
+				if set.on == "chat" {
+					first = "chat responses"
+				}
+				for i, want := range []string{first, "responses"} {
+					if got := ask(t, p, req, stream); got != calledTool {
+						t.Errorf("request %d: %s", i+1, got)
+					}
+					if calls := a.took(t); calls != want {
+						t.Errorf("request %d: calls %q, want %q", i+1, calls, want)
+					}
 				}
 			})
 		})
@@ -502,5 +612,125 @@ func TestDropsOfARequestOverResponses(t *testing.T) {
 	req.Tools = nil
 	if route, drops := p.ChatRouteDrops(req); route != "" || drops != nil {
 		t.Errorf("without tools: route %q, drops %v", route, drops)
+	}
+}
+
+// The call's place goes back when the stream of the caller's own request is closed, and
+// at once when there is no stream.
+func TestAResponseGivesItsPlaceBack(t *testing.T) {
+	free := func(p *Provider) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		if p.acquireSemaphore(ctx) != nil {
+			return false
+		}
+		p.releaseSemaphore()
+		return true
+	}
+	a := &azureResource{refuse: always}
+	ts := httptest.NewServer(a)
+	t.Cleanup(ts.Close)
+	p, err := New("azure", config.ProviderConfig{BaseURL: ts.URL, APIKey: "test-api-key", MaxConcurrent: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, status, err := p.StreamResponse(context.Background(), []byte(`{"model":"d","stream":true,"input":"hi"}`))
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("stream: %d %v", status, err)
+	}
+	if free(p) {
+		t.Error("the place is free while the stream is open")
+	}
+	stream.Close()
+	if !free(p) {
+		t.Error("the place is not free after the stream was closed")
+	}
+	a.responsesStatus, a.responsesError = http.StatusBadRequest, `{"error":{"message":"synthetic"}}`
+	for _, body := range []string{`{"model":"d","stream":true}`, `{"model":"d"}`} {
+		if strings.Contains(body, "stream") {
+			_, status, err = p.StreamResponse(context.Background(), []byte(body))
+		} else {
+			_, status, err = p.CreateResponse(context.Background(), []byte(body))
+		}
+		if err == nil || status != http.StatusBadRequest || !free(p) {
+			t.Errorf("%s: status %d, error %v, place free %v", body, status, err, free(p))
+		}
+	}
+}
+
+func TestResponsesBindingNamesTheResourceAndTheKey(t *testing.T) {
+	bind := func(id string, cfg config.ProviderConfig) string {
+		p, err := New(id, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := p.ResponsesBinding(context.Background())
+		if binding == "" || strings.Contains(binding, "fixture") {
+			t.Fatalf("binding %q", binding)
+		}
+		return binding
+	}
+	cfg := config.ProviderConfig{BaseURL: "https://one.fixture.invalid", APIKey: "fixture-a"}
+	want := bind("azure", cfg)
+	if bind("azure", cfg) != want {
+		t.Error("the same entry has another binding")
+	}
+	for name, got := range map[string]string{
+		"another entry":    bind("azure-2", cfg),
+		"another resource": bind("azure", config.ProviderConfig{BaseURL: "https://two.fixture.invalid", APIKey: "fixture-a"}),
+		"another key":      bind("azure", config.ProviderConfig{BaseURL: "https://one.fixture.invalid", APIKey: "fixture-b"}),
+		"another header":   bind("azure", config.ProviderConfig{BaseURL: "https://one.fixture.invalid", APIKey: "fixture-a", Headers: map[string]string{"x-project": "p"}}),
+	} {
+		if got == want {
+			t.Errorf("%s has the same binding", name)
+		}
+	}
+}
+
+// An answer that is longer than the gateway reads is an error, not a cut answer.
+func TestAResponseThatIsTooLongIsAnError(t *testing.T) {
+	for _, length := range []int{maxResponseBytes, maxResponseBytes + 1} {
+		a := &azureResource{refuse: always, responsesStatus: http.StatusOK, responsesError: strings.Repeat("x", length)}
+		answer, _, err := newResource(t, a).CreateResponse(context.Background(), []byte(`{"model":"d"}`))
+		if tooLong := length > maxResponseBytes; (err != nil) != tooLong || !tooLong && len(answer) != length {
+			t.Errorf("%d bytes: got %d, error %v", length, len(answer), err)
+		}
+	}
+}
+
+// What a caller's own request shows about the resource is remembered, for chat too. A
+// 404 for something that the request names shows nothing.
+func TestARefusedResponseTeachesThatTheAPIIsMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		status        int
+		body          string
+		lacks, cannot bool
+	}{
+		{"no such address", http.StatusNotFound, `{"error":{"code":"404","message":"Resource not found"}}`, true, true},
+		{"the same in words only", http.StatusNotFound, `{"error":{"message":"Resource not found."}}`, true, true},
+		{"the model", http.StatusBadRequest, `{"error":{"code":"OperationNotSupported","message":"The responses operation does not work with the specified model, d."}}`, true, true},
+		{"no deployment", http.StatusNotFound, `{"error":{"code":"DeploymentNotFound","message":"The API deployment for this resource does not exist."}}`, false, true},
+		{"no file", http.StatusNotFound, `{"error":{"code":"not_found","message":"No file with the id file-1 was found."}}`, false, true},
+		{"the key", http.StatusUnauthorized, `{"error":{"code":"401","message":"Access denied"}}`, false, true},
+		{"the right", http.StatusForbidden, `{"error":{"code":"403","message":"forbidden"}}`, false, true},
+		{"the request", http.StatusBadRequest, `{"error":{"code":"invalid_value","message":"input is wrong"}}`, false, false},
+		{"the rate", http.StatusTooManyRequests, `{"error":{"code":"429","message":"slow down"}}`, false, false},
+		{"the server", http.StatusInternalServerError, `{"error":{"code":"500","message":"broken"}}`, false, false},
+	} {
+		eachWay(t, func(t *testing.T, stream bool) {
+			t.Run(tc.name, func(t *testing.T) {
+				p := newResource(t, &azureResource{refuse: always, responsesStatus: tc.status, responsesError: tc.body})
+				var err error
+				if stream {
+					_, _, err = p.StreamResponse(context.Background(), []byte(`{"model":"d","stream":true}`))
+				} else {
+					_, _, err = p.CreateResponse(context.Background(), []byte(`{"model":"d"}`))
+				}
+				if err == nil || p.LacksResponses("azure/d") != tc.lacks || p.CannotServeResponses(err) != tc.cannot || p.LacksResponses("azure/other") {
+					t.Errorf("lacks %v, cannot serve %v, error %v", p.LacksResponses("azure/d"), p.CannotServeResponses(err), err)
+				}
+			})
+		})
 	}
 }

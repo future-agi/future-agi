@@ -5,20 +5,28 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 var lineText = strings.Repeat("long input ", 5000)
@@ -147,7 +155,10 @@ func TestBodyLineWhoWaits(t *testing.T) {
 		return rr
 	}
 	large := `{"messages":["` + lineText + `"]}`
-	for path := range lineRoutes {
+	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent", "/v1/models/gemini-held:streamGenerateContent",
+		"/v1/count_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/search", "/v1beta/models/gemini-held:countTokens", "/v1beta/models/gemini-held:embedContent",
+		"/v1/threads", "/v1/vector_stores/v/search")
+	for _, path := range paths {
 		for _, contentType := range []string{"application/json", "text/plain", ""} {
 			rr := send(path, heldBodyKey, contentType, large)
 			if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != "1" || !strings.Contains(rr.Body.String(), "large requests waiting") {
@@ -192,6 +203,67 @@ func TestBodyLineOff(t *testing.T) {
 		srv.httpServer.Handler.ServeHTTP(rr, heldBodyRequest("/v1/chat/completions", heldBodyKey, strings.NewReader(`{"messages":["`+lineText+`"]}`)))
 		if rr.Code != http.StatusBadRequest {
 			t.Errorf("max_waiting_bodies %d: %d %.200s, want 400 for the missing model", setting, rr.Code, rr.Body)
+		}
+	}
+}
+
+// The room for list entries belongs to max_in_flight_body_bytes, with the line and
+// without it. Without that limit, every number of entries reaches the handler.
+func TestEntriesNeedRoomOnEveryRoute(t *testing.T) {
+	entries := strings.Repeat(`{},`, 99_999) + `{}`
+	texts := strings.Repeat(`"",`, 199_999) + `""`
+	bodies := map[string]string{
+		"/v1/chat/completions": `{"messages":[` + entries + `]}`,
+		"/v1/completions":      `{"prompt":[` + entries + `]}`,
+		"/v1/embeddings":       `{"input":[` + entries + `]}`,
+		"/v1/responses":        `{"input":[` + entries + `]}`,
+		"/v1/messages":         `{"messages":[` + entries + `]}`,
+		"/v1/batches":          `{"requests":[{"messages":[` + entries + `]}]}`,
+		"/v1beta/models/gemini-held:generateContent": `{"contents":[` + entries + `]}`,
+		"/v1beta/models/gemini-held:countTokens":     `{"contents":[` + entries + `]}`,
+		"/v1beta/models/gemini-held:embedContent":    `{"content":{"parts":[` + entries + `]}}`,
+		"/v1/count_tokens":                           `{"messages":[` + entries + `]}`,
+		"/v1/messages/count_tokens":                  `{"messages":[` + entries + `]}`,
+		"/v1/rerank":                                 `{"documents":[` + texts + `]}`,
+		"/v1/search":                                 `{"query":[` + texts + `]}`,
+		"/v1/threads":                                `{"messages":[` + entries + `,` + entries + `]}`,
+		"/v1/threads/t/runs":                         `{"additional_messages":[` + entries + `,` + entries + `]}`,
+		"/v1/vector_stores/v/search":                 `{"query":[` + texts + `]}`,
+	}
+	for name, tc := range map[string]struct {
+		limit   int64
+		waiting int
+		refused bool
+	}{
+		"with the line":     {1 << 20, 1, true},
+		"without the line":  {1 << 20, 0, true},
+		"without the limit": {0, 0, false},
+	} {
+		srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) {
+			cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxWaitingBodies = tc.limit, tc.waiting
+		})
+		for path, body := range bodies {
+			rr := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(rr, heldBodyRequest(path, heldBodyKey, strings.NewReader(body)))
+			if refused := rr.Code == http.StatusRequestEntityTooLarge && strings.Contains(rr.Body.String(), "too_many_entries"); refused != tc.refused {
+				t.Errorf("%s, %s = %d %.200s, want refused for its entries: %v", name, path, rr.Code, rr.Body, tc.refused)
+			}
+		}
+	}
+}
+
+// A body that is no JSON gets the 400 of its handler on every route.
+func TestABodyThatIsNoJSONGetsA400(t *testing.T) {
+	srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) { cfg.Server.MaxInFlightBodyBytes = 1 << 20 })
+	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent",
+		"/v1/count_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/search", "/v1beta/models/gemini-held:countTokens", "/v1beta/models/gemini-held:embedContent")
+	for _, path := range paths {
+		for _, body := range []string{`:`, `"a":1`, `[1]:2`, `}:`} {
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, heldBodyRequest(path, heldBodyKey, strings.NewReader(body)))
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("%s with %s = %d %.200s, want 400", path, body, w.Code, w.Body)
+			}
 		}
 	}
 }
@@ -241,7 +313,7 @@ func lineBehindABudget(t *testing.T, limit int64, waiting int) (server *httptest
 	_, leave, _ = line.Enter(nil, httptest.NewRequest(http.MethodPost, "/", http.NoBody), []byte(lineText))
 	t.Cleanup(leave)
 	ended = make(chan int, 16)
-	handler := waitToDecode(line, 0)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	handler := waitToDecode(line, 0, checksOfCaller(nil))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	handler = middleware.MaxInFlightBodyBytes(limit, 0, 0, 0, 0)(handler)
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rr := httptest.NewRecorder()
@@ -352,6 +424,57 @@ func (b *brokenBody) Read(p []byte) (int, error) {
 	}
 	b.sent = true
 	return copy(p, `{"model":"gpt-5.5"}`), nil
+}
+
+// A batch has a limit of its own, whatever max_request_body_size is. What is larger, or
+// has too many list entries, is refused before it is decoded.
+func TestABatchIsReadUpToItsOwnLimit(t *testing.T) {
+	padded := func(batch string, size int) string { return batch + strings.Repeat(" ", size-len(batch)) }
+	entries := `{"requests":[{"model":"m","messages":[` + strings.Repeat(`{},`, 3_000_000) + `{}]}]}`
+	for _, maxBody := range []int64{1 << 20, 50 << 20} {
+		srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) {
+			cfg.Server.MaxRequestBodySize, cfg.Server.MaxInFlightBodyBytes = maxBody, 75<<20
+		})
+		for name, tc := range map[string]struct {
+			body string
+			code int
+			says string
+		}{
+			"larger than max_request_body_size": {roomBatch(2 << 20), http.StatusAccepted, `"batch_id"`},
+			"at its limit":                      {padded(roomBatch(10), maxBatchBodySize), http.StatusAccepted, `"batch_id"`},
+			"over its limit":                    {padded(roomBatch(10), maxBatchBodySize+1), http.StatusRequestEntityTooLarge, "request_too_large"},
+			"entries at the limit":              {padded(entries, maxBatchBodySize), http.StatusRequestEntityTooLarge, "too_many_entries"},
+			"entries over the limit":            {padded(entries, maxBatchBodySize+1), http.StatusRequestEntityTooLarge, "request_too_large"},
+		} {
+			r, w := heldBodyRequest("/v1/batches", heldBodyKey, strings.NewReader(tc.body)), httptest.NewRecorder()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			srv.httpServer.Handler.ServeHTTP(w, r)
+			runtime.ReadMemStats(&after)
+			if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.says) {
+				t.Errorf("%s, max_request_body_size %d = %d %.200s, want %d %s", name, maxBody, w.Code, w.Body, tc.code, tc.says)
+			}
+			// Decoded, the entries take more than 600 MiB. To read the body takes some copies of it.
+			if used := (after.TotalAlloc - before.TotalAlloc) >> 20; used > 150 {
+				t.Errorf("%s, max_request_body_size %d: used %d MiB, so it was decoded", name, maxBody, used)
+			}
+		}
+	}
+}
+
+// The room for list entries follows what the guardrails of the caller's organization do.
+func TestChecksOfTheCallersOrganization(t *testing.T) {
+	tenants := tenant.NewStore()
+	for org, action := range map[string]string{"org-reads": "block", "org-rewrites": "redact"} {
+		tenants.Set(org, &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{"pii-detection": {Enabled: true, Action: action}}}})
+	}
+	registry := map[string]guardrails.Guardrail{"pii-detection": pii.New(nil)}
+	engine := pipeline.NewEngine(guardrails.NewPlugin(guardrails.NewEngine(config.GuardrailsConfig{Enabled: true}, registry), registry, nil, policy.NewStore(), tenants))
+	for org, want := range map[string]middleware.CallerChecks{"org-none": middleware.NoChecks, "org-reads": middleware.ReadingChecks, "org-rewrites": middleware.RewritingChecks} {
+		if got := checksOfKey(t.Context(), engine, auth.Identity{OrgID: org, KeyID: "key-1"}); got != want {
+			t.Errorf("the checks of %s = %d, want %d", org, got, want)
+		}
+	}
 }
 
 // What is refused without the line is refused with it, in the same words and

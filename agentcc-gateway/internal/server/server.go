@@ -67,6 +67,7 @@ type Server struct {
 	reloadHooks          []func(*config.Config) // run after a config reload applied
 	httpServer           *http.Server
 	bodyLine             *middleware.BodyLine // nil when server.max_waiting_bodies is off
+	bodyBudget           *middleware.BodyBudget
 	httpsServer          *http.Server
 	certs                *certReloader
 	lifecycle            sync.Mutex
@@ -124,6 +125,7 @@ type Server struct {
 	initialSyncDone        atomic.Bool
 	usageState             func(context.Context) error // usage_state_ready.go
 	usageStateRead         atomic.Bool
+	usageStateMissing      func() bool // SetUsageStateMissing
 	startupCtx             context.Context
 	pcaeGate               *pcae.Gate
 	pcaeClassifier         func(serverID, method, path string) pcae.EffectClass
@@ -1294,10 +1296,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	sessionStreams := newSessionStreamRoutes(cfg)
 	s.bodyLine = newBodyLine(cfg.Server)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
-	handler = waitToDecode(s.bodyLine, cfg.Server.MaxRequestBodySize)(handler)
+	handler = waitToDecode(s.bodyLine, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
-	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight, cfg.Server.ReadTimeout, sessionStreams.match)(handler)
+	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
+	handler = s.bodyBudget.Limit(cfg.Server.ReadTimeout, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
@@ -1363,6 +1366,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		handler = serviceAuth.Observe(handler)
 	}
 	handler = router.preserveEscapedRoutePath(handler)
+	handler = serveGoogleV1(handler)
 	s.reqBaseCtx, s.cancelRequests = context.WithCancelCause(context.Background())
 
 	handler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(handler)
@@ -1733,9 +1737,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
-		if usageStateDegraded {
-			body["usage_state"] = "degraded"
-		}
+		s.addUsageState(body, usageStateDegraded)
 		writeBody(http.StatusOK, body)
 	default:
 		// A saturated provider entry (admission) does not make the replica
@@ -1761,9 +1763,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
-		if usageStateDegraded {
-			body["usage_state"] = "degraded"
-		}
+		s.addUsageState(body, usageStateDegraded)
 		writeBody(http.StatusOK, body)
 	}
 }
@@ -2061,6 +2061,10 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if s.refuseDelegatedBatchOnCluster(w) {
 		return
 	}
+	// Verifying the request reads its body, and its organization is known only then.
+	if s.bodyBudget.RefusedBatch(w, r) {
+		return
+	}
 	var ok bool
 	r, ok = s.verifyDelegatedRequest(w, r)
 	if !ok {
@@ -2084,13 +2088,11 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Limit batch request body to 10MB to prevent OOM.
-	const maxBatchBodySize = 10 << 20
 	limited := io.LimitReader(r.Body, maxBatchBodySize+1)
 
 	var body struct {
-		Requests       []*models.ChatCompletionRequest `json:"requests"`
-		MaxConcurrency int                             `json:"max_concurrency"`
+		Requests       []batchItem `json:"requests"`
+		MaxConcurrency int         `json:"max_concurrency"`
 	}
 	if err := json.NewDecoder(limited).Decode(&body); err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -2111,12 +2113,18 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, item := range body.Requests {
-		if item == nil {
+		if item.request == nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_request", "requests must not contain null items"))
 			return
 		}
 	}
 	if refusal := capGateBatchSubmit(r); refusal != nil {
+		models.WriteError(w, refusal)
+		return
+	}
+
+	caller, requests, refusal := s.roomForBatch(r.Context(), caller, auth.Identity{OrgID: caller.OrgID, KeyID: caller.KeyID}, body.Requests, body.MaxConcurrency)
+	if refusal != nil {
 		models.WriteError(w, refusal)
 		return
 	}
@@ -2130,7 +2138,7 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 	if idempotencyKey != "" || s.batchProcessor.KeepsUnkeyedInReplicatedStore() {
 		// Owned by the caller's org (or its key id when it has none); each item
 		// runs as the caller, as SubmitFor's do.
-		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, idempotencyKey, w.Header().Get("x-agentcc-trace-id"), body.Requests, body.MaxConcurrency)
+		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, idempotencyKey, w.Header().Get("x-agentcc-trace-id"), requests, body.MaxConcurrency)
 		if errors.Is(err, batch.ErrIdempotencyKeyReused) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnprocessableEntity)
@@ -2159,7 +2167,7 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		b, err = s.batchProcessor.SubmitFor(body.Requests, body.MaxConcurrency, w.Header().Get("x-agentcc-trace-id"), caller)
+		b, err = s.batchProcessor.SubmitFor(requests, body.MaxConcurrency, w.Header().Get("x-agentcc-trace-id"), caller)
 		if writeBatchOutcomeUnknown(w, err) {
 			return
 		}

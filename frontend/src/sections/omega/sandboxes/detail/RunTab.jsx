@@ -319,8 +319,11 @@ export default function RunTab({ sandbox }) {
               "data-testid": "run-command",
             }}
           />
+          {/* Two buttons, not one that changes its type: a click on Cancel as
+              the command ends would run it again. */}
           {(live || isUnread) && (
             <LoadingButton
+              key="cancel"
               variant="outlined"
               color="inherit"
               loading={exec.cancelling}
@@ -335,6 +338,7 @@ export default function RunTab({ sandbox }) {
           )}
           {!live && (
             <LoadingButton
+              key="run"
               type="submit"
               variant="contained"
               color="primary"

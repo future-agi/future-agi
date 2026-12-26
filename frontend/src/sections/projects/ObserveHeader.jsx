@@ -31,7 +31,11 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
 
 import { useProjectList, DOC_LINKS } from "./LLMTracing/common";
-import { resetTraceGridStore, resetSpanGridStore } from "./LLMTracing/states";
+import {
+  resetTraceGridStore,
+  resetSpanGridStore,
+  useLLMTracingStore,
+} from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -76,7 +80,8 @@ const ObserveHeader = ({
   refreshData,
   resetFilters,
 }) => {
-  const { headerConfig, getViewConfig } = useObserveHeader() || {};
+  const { headerConfig, getViewConfig, setActiveViewConfig } =
+    useObserveHeader() || {};
   const [openConfigDialog, setOpenConfigDialog] = useState(false);
   const queryClient = useQueryClient();
   const [openShareUrl, setOpenShareUrl] = useState(false);
@@ -347,6 +352,7 @@ const ObserveHeader = ({
     // doesn't touch AG Grid's internal server-side selection model.
     resetTraceGridStore();
     resetSpanGridStore();
+    useLLMTracingStore.getState().resetStates();
     window.dispatchEvent(new CustomEvent("observe-reset-selection"));
 
     // Get current tab from the URL to preserve it when switching projects
@@ -372,18 +378,17 @@ const ObserveHeader = ({
       targetPath = `/dashboard/observe/${project.value}/${currentTab}`;
     }
 
-    // Reset filters if resetFilters callback is provided (e.g., for LLM Tracing tab)
+    // Reset filters before navigating if resetFilters callback is provided
+    // (e.g., for LLM Tracing tab), then clear any active saved view after
+    // navigating so the new project starts on its default tab without
+    // inheriting the previous project's view filters, columns, or view id.
     if (resetFilters) {
       flushSync(() => resetFilters());
-      navigate(targetPath);
-      setProjectDropdownOpen(false);
-      setSearchText("");
-    } else {
-      // No filters to reset, navigate immediately
-      navigate(targetPath);
-      setProjectDropdownOpen(false);
-      setSearchText("");
     }
+    navigate(targetPath);
+    setActiveViewConfig?.(null);
+    setProjectDropdownOpen(false);
+    setSearchText("");
   };
 
   const handleDropdownClose = () => {

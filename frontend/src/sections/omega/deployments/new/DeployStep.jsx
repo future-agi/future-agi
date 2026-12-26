@@ -74,6 +74,7 @@ export function DeployReview({
   checks,
   replicaFiles,
   tracesSent,
+  studioPage,
 }) {
   const changes = redeployChanges(settings, checks);
   const before = changes?.scaling.before;
@@ -177,10 +178,16 @@ export function DeployReview({
           />
         )}
       </Row>
-      <Row label="Studio page">
-        {settings.studio ? "Served" : "Off"}
-        <ReviewChange change={changes?.studio} />
-      </Row>
+      {(studioPage !== false || settings.studio || changes?.studio.changed) && (
+        <Row label="Studio page">
+          {!settings.studio
+            ? "Off"
+            : studioPage === false
+              ? "Served, but nobody can open it at a public address"
+              : "Served"}
+          <ReviewChange change={changes?.studio} />
+        </Row>
+      )}
     </Box>
   );
 }
@@ -193,6 +200,8 @@ DeployReview.propTypes = {
   replicaFiles: PropTypes.object,
   /** Whether traces can reach Observe (lib/observeState.js). */
   tracesSent: PropTypes.bool,
+  /** False where nobody can open the Studio page of a deployment. */
+  studioPage: PropTypes.bool,
 };
 
 /** The revision this wizard started, as EE reports it now. */

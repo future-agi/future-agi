@@ -23,13 +23,20 @@ const (
 	ToolsOnlyWithNone
 	// ToolsOnResponses: chat completions never take them.
 	ToolsOnResponses
+	// NotOnChat: chat completions do not serve the model, so they refuse every
+	// request, with tools or without.
+	NotOnChat
 )
 
 // Refuses reports whether chat completions refuse req under the rule r: it carries
 // function tools, and the reasoning effort it names or leaves out is not one that r
 // allows beside them. A request whose tools are all of another type (custom tools,
-// say) is left on chat completions for the upstream to answer.
+// say) is left on chat completions for the upstream to answer. Under NotOnChat
+// they refuse every request.
 func (r ToolRoute) Refuses(req *models.ChatCompletionRequest) bool {
+	if r == NotOnChat {
+		return true
+	}
 	if !HasFunctionTool(req) {
 		return false
 	}
@@ -67,12 +74,14 @@ func ToolRouteRefusing(req *models.ChatCompletionRequest) ToolRoute {
 //     completions only with "none";
 //   - guides/deployment-checklist: "GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, and
 //     GPT-6.1 Terra require Responses for tool calling";
-//   - the pages of GPT-5.4 Pro and GPT-5.5 Pro: chat completions do not serve them.
+//   - the pages of GPT-5 pro, GPT-5.2 Pro, GPT-5.4 Pro, GPT-5.5 Pro and
+//     GPT-5.3-Codex: chat completions do not serve them.
 //
 // Azure OpenAI, "Tool calling with reasoning models": the same but for GPT-5.6, which
 // takes tools there when no effort is sent, and GPT-6.1 Terra, which takes them with
-// "none". It names no rule for GPT-5.4 and GPT-5.5, and does not serve GPT-5.4 Pro on
-// chat completions either.
+// "none". It names no rule for GPT-5.4 and GPT-5.5. Its table "API and feature
+// support" has GPT-5 pro, GPT-5.4 Pro, o3-pro, codex-mini and every Codex of GPT-5 on
+// the Responses API only.
 //
 // A family is a name and every name that goes on after it with "-": a date, a size,
 // "-pro".
@@ -80,8 +89,16 @@ var toolRoutes = []struct {
 	family        string
 	openAI, azure ToolRoute
 }{
-	{"gpt-5.4-pro", ToolsOnResponses, ToolsOnResponses}, // before its family: the first match counts
-	{"gpt-5.5-pro", ToolsOnResponses, ToolsOnResponses},
+	{"gpt-5-pro", NotOnChat, NotOnChat}, // calendar:allow Azure serves it on
+	{"gpt-5.2-pro", NotOnChat, NotOnChat},
+	{"gpt-5.4-pro", NotOnChat, NotOnChat}, // before its family: the first match counts
+	{"gpt-5.5-pro", NotOnChat, NotOnChat},
+	{"gpt-5.3-codex", NotOnChat, NotOnChat},
+	{"gpt-5-codex", ToolsOnChat, NotOnChat}, // OpenAI ended these; Azure serves them on
+	{"gpt-5.1-codex", ToolsOnChat, NotOnChat},
+	{"gpt-5.2-codex", ToolsOnChat, NotOnChat},
+	{"codex-mini", ToolsOnChat, NotOnChat},
+	{"o3-pro", ToolsOnChat, NotOnChat}, // calendar:allow Azure serves it on
 	{"gpt-5.4", ToolsWithoutEffort, ToolsOnChat},
 	{"gpt-5.5", ToolsWithoutEffort, ToolsOnChat},
 	{"gpt-5.6", ToolsOnlyWithNone, ToolsWithoutEffort},

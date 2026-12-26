@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -26,11 +28,11 @@ func nativeStreamProviderFailure(rc *models.RequestContext, err error) error {
 // a status/body and nil error. Call only at the final writer: the pipeline,
 // usage accounting, retries and logs retain the original upstream outcome.
 // Successful responses remain byte-for-byte passthroughs.
-func nativeProviderFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
+func nativeProviderFailure(rc *models.RequestContext, status int, body []byte, headers ...http.Header) *models.APIError {
 	if status < 400 {
 		return nil
 	}
-	return nativeStatusFailure(rc, status, body)
+	return nativeStatusFailure(rc, status, body, headers...)
 }
 
 // nativeStreamOpenFailure is the provider's failure for a native stream whose
@@ -49,10 +51,14 @@ func nativeStreamOpenFailure(rc *models.RequestContext, status int, body []byte)
 // nativeStatusFailure is the provider's failure for an upstream answer with
 // status and body, whatever status is: nativeProviderFailure for an error
 // status, and the same status, type and code for any other a caller does not
-// pass on as it came.
-func nativeStatusFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
+// pass on as it came. headers are the answer's, where the adapter hands them on:
+// the caller is told to wait as long as the provider asks.
+func nativeStatusFailure(rc *models.RequestContext, status int, body []byte, headers ...http.Header) *models.APIError {
 	secrets := rc.ProviderSecrets()
-	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body, secrets...)}
+	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body, secrets...), DetailCode: anthropicfmt.DetailCode(body)}
+	for _, h := range headers {
+		e.RetryAfter = h.Get("Retry-After")
+	}
 	var envelope struct {
 		Error struct {
 			Type   string          `json:"type"`

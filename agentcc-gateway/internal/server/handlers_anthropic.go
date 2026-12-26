@@ -123,7 +123,8 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reqCfg := models.RequestConfigFromContext(r.Context()); reqCfg != nil && reqCfg.Retry != nil {
-		ctx = routing.WithRetryOverrides(ctx, mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg))
+		retryOverrides = mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg)
+		ctx = routing.WithRetryOverrides(ctx, retryOverrides)
 	}
 	upstreamModel := rc.Request.Model
 
@@ -142,7 +143,23 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// Only lossless native pass-through may forward those fields unchanged.
 	managed := credentialType(rc) == models.CredentialManaged
 	ap, native := provider.(providers.AnthropicNativeProvider)
-	nativePassThrough := native && !managed && !h.messagesRoutingChain(rc, orgCfg)
+	routed := h.messagesRoutingChain(rc, orgCfg)
+	// A routed request goes through the translation, which can take it to any
+	// provider. One that the translation cannot carry stays as it is written: the
+	// retries, the failover and the fallbacks run around the pass-through
+	// (messagesChain), over the providers that speak the Messages API.
+	passedChain := native && !managed && routed && !rc.Routing.ComputerUse.Required && messagesNeedsPassThrough(body, anthropicHeaders)
+	nativePassThrough := native && !managed && !routed || passedChain
+	if routed || !nativePassThrough {
+		// As on chat, a short timeout of the first model ends its attempt only
+		// (withModelAttemptTimeout), and the request keeps time for the models
+		// after it. A single pass-through call keeps the short one.
+		if outer, _ := h.resolveOuterRequestTimeout(rc, r); outer > timeout && h.hasOuterFallbackPlan(rc) {
+			var cancelOuter context.CancelFunc
+			ctx, cancelOuter = withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outer, isStream)
+			defer cancelOuter()
+		}
+	}
 	if !nativePassThrough {
 		if rc.Routing.ComputerUse.Required {
 			writeAnthropicErrorFromError(w, computerUseUnavailable())
@@ -160,7 +177,14 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if nativePassThrough {
 		// A per-call cost limit cannot be fitted to bytes sent as written:
 		// refuse it before dispatch rather than serve past it.
-		if refusal := h.messagesCallCap(ctx, r, rc, body, orgCfg, true); refusal != nil {
+		refusal := h.messagesCallCap(ctx, r, rc, body, orgCfg, true)
+		if refusal == nil && passedChain && orgCfg.ManagedPolicy().MaxCallCostUSD != nil {
+			// The translated road keeps the organization's own maximum.
+			refusal = capbudget.CapUnenforceable("Your organization sets a maximum cost for a call (managed_models.max_call_cost_usd). " +
+				"It cannot be enforced on this request, which goes out as it is written because of its beta headers or native fields. " +
+				"Send a plain Messages request, or use /v1/chat/completions.")
+		}
+		if refusal != nil {
 			writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 			return
 		}
@@ -201,10 +225,14 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		var chain *messagesChain
+		if passedChain {
+			chain = &messagesChain{h: h, orgCfg: orgCfg, provider: provider, model: upstreamModel, req: passThrough, headers: anthropicHeaders}
+		}
 		if isStream {
-			h.handleAnthropicStream(ctx, w, rc, ap, passThrough, anthropicHeaders)
+			h.handleAnthropicStream(ctx, w, rc, ap, passThrough, anthropicHeaders, chain)
 		} else {
-			h.handleAnthropicNonStream(ctx, w, rc, ap, passThrough, anthropicHeaders)
+			h.handleAnthropicNonStream(ctx, w, rc, ap, passThrough, anthropicHeaders, chain)
 		}
 		return
 	}
@@ -244,18 +272,6 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, native := provider.(providers.AnthropicNativeProvider); native && !managed {
-		// Canonical adapters do not forward native version/beta headers.
-		if anthropicHeaders["anthropic-beta"] != "" || (anthropicHeaders["anthropic-version"] != "" && anthropicHeaders["anthropic-version"] != "2023-06-01") {
-			writeAnthropicErrorFromError(w, models.ErrBadRequest("messages_routing_translation_unsupported",
-				"Native version or beta headers cannot be preserved by the configured Messages routing chain"))
-			return
-		}
-		if err := messagesRoutedTranslationError(body); err != nil {
-			writeAnthropicErrorFromError(w, err)
-			return
-		}
-	}
 	canonicalReq, drops, err := translator.RequestToCanonical(body)
 	if err != nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
@@ -318,7 +334,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "anthropic_count_tokens"
 	rc.RequestHeaders = cloneRequestHeaders(r)
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		slog.Warn("failed to read anthropic token-count request body", "request_id", rc.RequestID,
 			"content_length", r.ContentLength, "error", err)
@@ -414,9 +430,10 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 		prepareInputOnlyInspection(ctx, rc, "anthropic.count_tokens", "token counting returns counts, not text output")
 		var respBody []byte
 		var statusCode int
+		var respHeaders http.Header
 		if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 			var callErr error
-			respBody, statusCode, callErr = ap.CountAnthropicTokens(models.WithRemovedErrorSecretsSink(ctx, rc), passThrough.Body(), anthropicHeaders)
+			respBody, statusCode, respHeaders, callErr = ap.CountAnthropicTokens(models.WithRemovedErrorSecretsSink(ctx, rc), passThrough.Body(), anthropicHeaders)
 			if callErr == nil {
 				// The answer is passed through as the provider sent it: the
 				// log records its status and the count (rc has no answer).
@@ -429,7 +446,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			writeAnthropicErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 			return
 		}
-		if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
+		if failure := withheldNativeFailure(rc, statusCode, respBody, respHeaders); failure != nil {
 			h.setAgentccErrorHeaders(w, rc)
 			writeAnthropicErrorFromError(w, failure)
 			return
@@ -467,12 +484,43 @@ func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 
 // ─── Native pass-through helpers (unchanged from original) ───────────────────
 
-func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, req models.NativeBody, headers map[string]string) {
+func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, req models.NativeBody, headers map[string]string, chains ...*messagesChain) {
+	var chain *messagesChain // nil for a request without retries, failover and fallbacks
+	if len(chains) > 0 {
+		chain = chains[0]
+	}
 	prepareTextInspection(ctx, rc, "anthropic.messages")
 	var respBody []byte
 	var statusCode int
+	var respHeaders http.Header
+	// readAnswer gives the plugins after the call the usage and the text of
+	// respBody.
+	readAnswer := func() {
+		applyAnthropicUsage(rc, respBody)
+		rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
+		setNativeOutputProjection(rc, "anthropic", respBody)
+		// An output check reads the answer the client gets, not only its
+		// usage.
+		if rc.Flags.AnswerReaders != 0 {
+			if answer, err := anthropicprov.AnswerFromNative(respBody); err == nil {
+				giveChecksTheAnswer(rc, answer)
+			} else {
+				markAnswerUnreadable(rc)
+			}
+		} else {
+			completeOutputInspection(rc)
+		}
+	}
 
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+		if chain != nil {
+			if err := chain.run(ctx, rc); err != nil {
+				return err
+			}
+			respBody, statusCode = chain.answer, http.StatusOK
+			readAnswer()
+			return nil
+		}
 		var callErr error
 		// The body after the checks on the request, with any rewrite of
 		// theirs.
@@ -486,7 +534,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr
 		}
-		respBody, statusCode, callErr = ap.CreateAnthropicMessage(models.WithRemovedErrorSecretsSink(callCtx, rc), body, headers)
+		respBody, statusCode, respHeaders, callErr = ap.CreateAnthropicMessage(models.WithRemovedErrorSecretsSink(callCtx, rc), body, headers)
 		if callErr != nil {
 			hold.Rollback()
 			return callErr
@@ -503,20 +551,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			}
 		}
 		if statusCode < 400 {
-			applyAnthropicUsage(rc, respBody)
-			rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
-			setNativeOutputProjection(rc, "anthropic", respBody)
-			// An output check reads the answer the client gets, not only its
-			// usage.
-			if rc.Flags.AnswerReaders != 0 {
-				if answer, err := anthropicprov.AnswerFromNative(respBody); err == nil {
-					giveChecksTheAnswer(rc, answer)
-				} else {
-					markAnswerUnreadable(rc)
-				}
-			} else {
-				completeOutputInspection(rc)
-			}
+			readAnswer()
 		}
 		if refusal := validateNativeResponse(ctx, req, rc.Routing.ComputerUse, respBody); refusal != nil {
 			return refusal
@@ -531,15 +566,13 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, err)
-		// An error quoting a credential goes out with the fixed message (see
-		// withheldProviderError), named for its provider as any other.
-		writeAnthropicErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
+		writeAnthropicErrorFromError(w, h.messagesFailure(w, rc, chain, err))
 		return
 	}
 
-	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody, respHeaders); failure != nil {
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, failure)
-		shortWaitWhenNextServed(rc, failure)
+		waitForAccount(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
 		return
@@ -695,7 +728,11 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 	w.Write(out)
 }
 
-func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, req models.NativeBody, headers map[string]string) {
+func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, req models.NativeBody, headers map[string]string, chains ...*messagesChain) {
+	var chain *messagesChain // nil for a request without retries, failover and fallbacks
+	if len(chains) > 0 {
+		chain = chains[0]
+	}
 	var nativeAttempt capbudget.NativeAttempt
 	nativeReason := capbudget.NativeAborted
 	postComplete := false
@@ -718,6 +755,14 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// Post-plugins wait for the close, when the counts are known.
 	prepareTextInspection(ctx, rc, "anthropic.messages")
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+		if chain != nil {
+			ttft.begin()
+			if err := chain.open(ctx, rc); err != nil {
+				return err
+			}
+			stream, statusCode, streamCallCtx = chain.stream, http.StatusOK, chain.opened.ctx
+			return nil
+		}
 		var callErr error
 		// The body after the checks on the request, with any rewrite of
 		// theirs.
@@ -762,9 +807,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	if err = pipelineErr(rc, err); err != nil {
 		postComplete = true
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, err)
-		// An error quoting a credential goes out with the fixed message (see
-		// withheldProviderError), named for its provider as any other.
-		writeAnthropicErrorFromError(w, nativeStreamProviderFailure(rc, withheldProviderError(rc, 0, err)))
+		writeAnthropicErrorFromError(w, h.messagesFailure(w, rc, chain, err))
 		return
 	}
 
@@ -782,6 +825,8 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	}
 	closeStream := closeNativeStreamOnce(stream)
 	defer closeStream()
+	clientGone := false                                   // writing to the client failed
+	defer func() { chain.ended(ctx, true, clientGone) }() // a way out that did not finalize
 
 	// Without this the stream would be priced at zero and logged as such.
 	var usage anthropicfmt.StreamUsageScanner
@@ -789,7 +834,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// stream cut before message_delta reported its output_tokens.
 	output := responsesStreamOutput{blocks: true}
 	// The text the stream sends, for an output check that reads the answer.
-	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, anthropicStreamDelta)
+	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newAnthropicEvents)
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
@@ -800,6 +845,8 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	finalize := func(detach bool) {
 		closeStream()
 		applyAnthropicStreamUsage(rc, &usage, output.chars)
+		chain.ended(ctx, nativeReason != capbudget.NativeCompleted, clientGone)
+		chain.book(rc)
 		answer.giveTo(rc)
 		held.beforeChecks(rc, answer.complete())
 		h.endNativeAttempt(nativeAttempt, nativeReason)
@@ -894,7 +941,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if anthropicTerminalEvent(ev.Name, ev.Data()) && (readErr == nil || json.Valid(ev.Data())) {
 			nativeReason = capbudget.NativeCompleted
 			ev = redactAnthropicRelayedEvent(ev, providerSecrets...)
-			answer.Write(ev.Raw)
+			answer.read(ev)
 			ttft.Write(ev.Raw)
 			closeUpstream := closeStream
 			if wantsStreamMetadata(rc) {
@@ -913,11 +960,13 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			rc.AddError(anthropicUpstreamStreamError(ev.Data()))
+			held.failedWith(ev.Raw)
 		} else if anthropicUnnamedErrorFrame(ev) {
 			// An error frame with no event: line is relayed as sent too,
 			// its credentials removed.
 			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
+			held.failedWith(ev.Raw)
 		} else {
 			// Bytes that are not SSE framing (a raw JSON error body, plain
 			// text), and a frame that is not one of the stream's events, are
@@ -925,12 +974,13 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			ev = redactAnthropicRelayedEvent(ev, providerSecrets...)
 		}
 		if len(ev.Raw) > 0 {
-			answer.Write(ev.Raw)
+			answer.read(ev)
 			ttft.Write(ev.Raw)
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
 				slog.Warn("error writing anthropic stream", "request_id", rc.RequestID, "error", writeErr)
 				markShutdownCut(ctx, rc, sawTerminal)
 				// Client gone, tokens still spent — detach from its context.
+				clientGone = true
 				finalize(true)
 				return
 			}
@@ -1333,7 +1383,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		settle() // before the post-plugins: the caller may leave while they run
 		drainUsage()
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
-		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded, clientWriteFailed))
+		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed))
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		// After the usage: the tee has finished writing the capture.
 		giveChecksTheStreamedAnswer(rc, capture)

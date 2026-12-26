@@ -119,6 +119,7 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 // ── accumulator ──────────────────────────────────────────────────────────────
 
 type toolCallAccum struct {
+	id   string
 	name string
 	args strings.Builder
 }
@@ -158,6 +159,9 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([][]byte, err
 				acc = &toolCallAccum{}
 				a.toolArgs[tcd.Index] = acc
 			}
+			if acc.id == "" {
+				acc.id = tcd.ID
+			}
 			if tcd.Function != nil {
 				if tcd.Function.Name != "" {
 					acc.name = tcd.Function.Name
@@ -176,23 +180,7 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([][]byte, err
 				if !ok {
 					continue
 				}
-				argsStr := acc.args.String()
-				if argsStr == "" {
-					argsStr = "{}"
-				}
-				var argsJSON json.RawMessage
-				var parsed interface{}
-				if err := json.Unmarshal([]byte(argsStr), &parsed); err == nil {
-					argsJSON, _ = json.Marshal(parsed)
-				} else {
-					argsJSON = json.RawMessage(`{}`)
-				}
-				parts = append(parts, geminiPart{
-					FunctionCall: &geminiFunctionCall{
-						Name: acc.name,
-						Args: argsJSON,
-					},
-				})
+				parts = append(parts, functionCallPart(acc.id, acc.name, acc.args.String()))
 			}
 			// Clear accumulated state so flush() doesn't re-emit.
 			a.toolArgs = make(map[int]*toolCallAccum)
@@ -211,11 +199,7 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([][]byte, err
 	}
 
 	if chunk.Usage != nil {
-		gr.UsageMetadata = &geminiUsageMetadata{
-			PromptTokenCount:     chunk.Usage.PromptTokens,
-			CandidatesTokenCount: chunk.Usage.CompletionTokens,
-			TotalTokenCount:      chunk.Usage.TotalTokens,
-		}
+		gr.UsageMetadata = usageMetadata(chunk.Usage)
 	}
 
 	ev, err := sseEvent(gr)
@@ -241,23 +225,7 @@ func (a *streamAccumulator) flush() [][]byte {
 		if !ok {
 			continue
 		}
-		argsStr := acc.args.String()
-		if argsStr == "" {
-			argsStr = "{}"
-		}
-		var argsJSON json.RawMessage
-		var parsed interface{}
-		if err := json.Unmarshal([]byte(argsStr), &parsed); err == nil {
-			argsJSON, _ = json.Marshal(parsed)
-		} else {
-			argsJSON = json.RawMessage(`{}`)
-		}
-		parts = append(parts, geminiPart{
-			FunctionCall: &geminiFunctionCall{
-				Name: acc.name,
-				Args: argsJSON,
-			},
-		})
+		parts = append(parts, functionCallPart(acc.id, acc.name, acc.args.String()))
 	}
 	if len(parts) == 0 {
 		return nil

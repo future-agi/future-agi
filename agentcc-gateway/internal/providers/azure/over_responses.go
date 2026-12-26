@@ -25,7 +25,8 @@ import (
 // A deployment has any name that its owner gave it. One with a model's name goes by
 // the table. For every other one Azure's own refusal says it: the request that it
 // refused has run nothing, so it is sent once more over the Responses API, and the
-// deployment is remembered.
+// deployment is remembered. The same goes for every request to a model that chat
+// completions do not serve (openai.NotOnChat).
 
 const (
 	// learnedFor is how long a deployment is remembered. Its owner can put another
@@ -86,7 +87,15 @@ func (l *learnedRoutes) route(deployment string) openai.ToolRoute {
 // goesOverResponses reports whether req goes over the Responses API at once.
 func (p *Provider) goesOverResponses(req *models.ChatCompletionRequest) bool {
 	deployment := resolveDeployment(req.Model)
-	return p.tools.route(deployment).Refuses(req) && !p.tools.get(deployment).noResponses
+	seen := p.tools.get(deployment)
+	if seen.noResponses || !p.tools.route(deployment).Refuses(req) {
+		return false
+	}
+	// A deployment with the name of such a model can have another one behind it, which
+	// chat completions do serve. Until a refusal has shown the model, a request that would lose something
+	// on the way is tried there first.
+	onlyTheName := openai.AzureToolRoute(deployment) == openai.NotOnChat && seen.route != openai.NotOnChat
+	return !onlyTheName || p.overResponses(nil).TakesAll(req)
 }
 
 // ChatCompletion sends a non-streaming chat completion request.
@@ -172,21 +181,27 @@ func (p *Provider) onEitherEndpoint(ctx context.Context, req *models.ChatComplet
 		// A resource without the Responses API can have an older model behind this
 		// name, or there is no such deployment on either endpoint.
 		onChat := send(models.NextRequest(ctx), false)
-		if lacksResponses(err) && (onChat == nil || refusesTools(onChat)) {
+		if lacksResponses(err) && (onChat == nil || refusesTools(onChat) || refusesModel(onChat)) {
 			p.tools.add(deployment, openai.ToolsOnChat, true)
 		}
 		return onChat
 	}
 	refusal := send(ctx, false)
-	if !refusesTools(refusal) || !openai.HasFunctionTool(req) || p.tools.get(deployment).noResponses {
+	shown := openai.ToolRouteRefusing(req)
+	switch {
+	case p.tools.get(deployment).noResponses:
+		return refusal
+	case refusesModel(refusal):
+		shown = openai.NotOnChat
+	case !refusesTools(refusal) || !openai.HasFunctionTool(req):
 		return refusal
 	}
 	err := send(models.NextRequest(ctx), true)
 	switch {
 	case err == nil:
-		p.tools.add(deployment, openai.ToolRouteRefusing(req), false)
+		p.tools.add(deployment, shown, false)
 	case lacksResponses(err):
-		p.tools.add(deployment, openai.ToolRouteRefusing(req), true)
+		p.tools.add(deployment, shown, true)
 		return refusal // it says what Azure has against the request
 	case noDeployment(err):
 		return refusal
@@ -212,6 +227,19 @@ func refusesTools(err error) bool {
 	}
 	msg := strings.ToLower(e.Message)
 	return strings.Contains(msg, "function tools") && strings.Contains(msg, "not supported") && strings.Contains(msg, "/v1/responses")
+}
+
+// refusesModel reports whether err is a refusal of the deployment's model on chat
+// completions: Azure's own words for any operation that a model does not have, or
+// OpenAI's, which name the Responses API.
+func refusesModel(err error) bool {
+	e := answered(err)
+	if e == nil || e.ProviderStatus != http.StatusBadRequest && e.ProviderStatus != http.StatusNotFound {
+		return false
+	}
+	msg := strings.ToLower(e.Message)
+	return strings.Contains(msg, "does not work with the specified model") ||
+		strings.Contains(msg, "only supported in v1/responses")
 }
 
 // noDeployment reports whether err says that there is no such deployment. For some
@@ -264,8 +292,6 @@ func (p *Provider) overResponses(place *place) openai.OverResponses {
 	}
 }
 
-// createResponse and streamResponse are not CreateResponse and StreamResponse: those
-// would open the gateway's own /v1/responses for Azure entries.
 func (p *Provider) createResponse(ctx context.Context, place *place, body []byte) ([]byte, int, error) {
 	if err := place.take(ctx); err != nil {
 		return nil, 0, err
@@ -277,14 +303,7 @@ func (p *Provider) createResponse(ctx context.Context, place *place, body []byte
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses body")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, parseProviderError(resp.StatusCode, answer, p.apiKey)
-	}
-	return answer, resp.StatusCode, nil
+	return p.readResponse(resp)
 }
 
 func (p *Provider) streamResponse(ctx context.Context, place *place, body []byte) (io.ReadCloser, int, error) {
@@ -304,14 +323,13 @@ func (p *Provider) streamResponse(ctx context.Context, place *place, body []byte
 		if err != nil {
 			return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading responses error")
 		}
-		return nil, resp.StatusCode, parseProviderError(resp.StatusCode, answer, p.apiKey)
+		return nil, resp.StatusCode, p.refusal(resp, answer)
 	}
 	return resp.Body, resp.StatusCode, nil
 }
 
 func (p *Provider) postResponse(ctx context.Context, body []byte, do func(*http.Request) (*http.Response, error)) (*http.Response, error) {
-	// The v1 path takes no api-version; the body names the deployment as the model.
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/openai/v1/responses", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.responsesURL(), bytes.NewReader(body))
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("creating responses request: %v", err))
 	}

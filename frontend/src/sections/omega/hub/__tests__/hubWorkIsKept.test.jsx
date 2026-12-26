@@ -88,16 +88,31 @@ describe("an upload that answers another", () => {
     ).toBeInTheDocument();
   });
 
-  it.each([hubPaths.publish, hubPaths.answer("somebody-else", "x")])(
-    "starts with the first publisher at %s",
-    (at) => {
-      renderAt(<UploadCard publishers={PUBLISHERS} />, { at });
-      expect(id("hub-upload-publisher")).toHaveValue("boat-notes");
-      expect(
-        screen.getByText("Entries are published as publisher/name."),
-      ).toBeInTheDocument();
-    },
-  );
+  it("starts with the first publisher when it answers none", () => {
+    renderAt(<UploadCard publishers={PUBLISHERS} />, { at: hubPaths.publish });
+    expect(id("hub-upload-publisher")).toHaveValue("boat-notes");
+    expect(
+      screen.getByText("Entries are published as publisher/name."),
+    ).toBeInTheDocument();
+  });
+
+  it("chooses nobody when the person cannot publish as that one any more", () => {
+    renderAt(<UploadCard publishers={PUBLISHERS} />, {
+      at: hubPaths.answer("somebody-else", "x"),
+    });
+    expect(id("hub-upload-publisher")).toHaveValue("");
+    expect(
+      screen.getByText(
+        "You cannot publish as somebody-else. Choose who to publish as.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.change(id("hub-upload-publisher"), {
+      target: { value: "boat-notes" },
+    });
+    expect(
+      screen.getByText("Entries are published as publisher/name."),
+    ).toBeInTheDocument();
+  });
 
   it("is not sent again after it was taken", async () => {
     respond([["post", "/omega-hub/v1/submissions", { id: "one" }]]);
@@ -145,6 +160,26 @@ describe("a report", () => {
     expect(id("hub-report-details")).toHaveValue(WORDS);
     chooseReason(REPORT_REASONS.at(-1).value);
     expect(id("hub-report-send")).toBeEnabled();
+  });
+
+  it("stays open while it is sent, so nobody sends it twice", async () => {
+    let answer;
+    const taken = new Promise((resolve) => (answer = resolve));
+    respond([
+      ["get", "/omega-hub/v1/rules", rules],
+      ["post", "/omega-hub/v1/reports", () => taken],
+    ]);
+    renderAt(<Report />);
+    fireEvent.change(id("hub-report-details"), { target: { value: WORDS } });
+    chooseReason("broken");
+    fireEvent.click(id("hub-report-send"));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toBeDisabled());
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(id("hub-report-details")).toHaveValue(WORDS);
+    answer({});
+    expect(await screen.findByTestId("hub-report-received")).toBeVisible();
+    expect(posts("/omega-hub/v1/reports")).toHaveLength(1);
   });
 
   it("shows that it was received, also after a double click, and starts empty then", async () => {

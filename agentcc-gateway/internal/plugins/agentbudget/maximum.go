@@ -26,6 +26,8 @@ type ModelFacts struct {
 	// KeepsLimit says that an answer ends at the output limit that is sent.
 	// RefusesLongPrompts says that a prompt above Context is not served.
 	KeepsLimit, RefusesLongPrompts bool
+	NoFiles                        bool // a PDF is read for a fee
+	Search                         mediabound.Search
 }
 
 // UseModelFacts sets Deps.Facts, for the server that is made after the plugin.
@@ -136,9 +138,9 @@ func (p *Plugin) holdMore(rc *models.RequestContext, kind models.AttemptKind, pr
 func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, providerID, model string, limit, spent int64) *models.APIError {
 	m, req, b := rc.Billing.Maximum, rc.Request, &rc.Billing
 	managed := isManaged(rc)
-	b.OutputCeiling, m.AttemptMicros, m.CostOf = 0, 0, nil
+	b.OutputCeiling, m.AttemptMicros, m.ListedFees, m.CostOf = 0, 0, 0, nil
 	if !m.CompareOnly {
-		req.MaxTokens, req.MaxCompletionTokens = m.MaxTokens, m.MaxCompletionTokens
+		rc.SetOutputLimits(m.MaxTokens, m.MaxCompletionTokens)
 	}
 	sent := billing.OutputCap(req, 0)
 	creditsLimit := managed && sent == 0 // credits choose the limit, and name it in the header
@@ -167,16 +169,23 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 		}
 		return ErrCallCapUnenforceable(m.Scope, model)
 	}
+	facts := ModelFacts{ID: model}
+	if p.deps.Facts != nil {
+		facts = p.deps.Facts(rc, providerID, model)
+	}
+	hop.Search = facts.Search
+	if !managed {
+		hop.SearchUSD = facts.Search.ListedUSD // these price lists have none
+	}
+	if hop.Search.Guessed && !m.PerCall && !(managed && m.CreditsMicros >= 0) {
+		hop.Search = mediabound.Search{} // counts in the run after the call, as the fee of a tool does
+	}
 	m.CostOf = hop.UsageCost
 	// 0 or below is no limit, also beside one: a provider can read only that field.
 	old, current := aboveZero(req.MaxTokens), aboveZero(req.MaxCompletionTokens)
 	noLimit := sent == 0 || old != req.MaxTokens || current != req.MaxCompletionTokens
 	if !m.CompareOnly && (managed || sent > 0) { // else a lower limit goes into the field that the caller used
-		req.MaxTokens, req.MaxCompletionTokens = old, current
-	}
-	facts := ModelFacts{ID: model}
-	if p.deps.Facts != nil {
-		facts = p.deps.Facts(rc, providerID, model)
+		rc.SetOutputLimits(old, current)
 	}
 	out := sent
 	if noLimit && m.CompareOnly {
@@ -215,14 +224,25 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 		}
 		atLeast = straightLine(worst(1).Micros, high, top) // more than the bound for a prompt above the context
 	}
-	hop.Row, hop.Context = mediabound.ModelRow{ID: facts.ID}, facts.Context
+	hop.Row, hop.Context = mediabound.ModelRow{ID: facts.ID, NoFiles: facts.NoFiles}, facts.Context
+	if facts.NoFiles { // only the fee needs the pages
+		hop.Pages = admission.CountPDFs(b)
+	}
 	if facts.RefusesLongPrompts {
 		hop.Row.ContextLength = facts.Context
 	}
-	bound, ok := admission.SureBound(req, hop)
-	if !ok {
+	bound, fees, ok := admission.SureBound(req, hop)
+	if !ok && hop.Search.Guessed {
+		refusal := errCallCapUnknown(m.Scope, model, unknownSearches)
+		if !m.PerCall {
+			refusal.Message += orgSetsCap
+		}
+		return refusal
+	} else if !ok {
 		return errCallCapUnknown(m.Scope, model, "context length")
 	}
+	hop.Reading = fees.Reading
+	m.CostOf = hop.UsageCost
 	paysOutput := bound(1e6) > bound(0)
 	if paysOutput && (out <= 0 && facts.KeepsLimit || facts.MaxOutput <= 0 && !facts.KeepsLimit) {
 		return errCallCapUnknown(m.Scope, model, "maximum output")
@@ -244,11 +264,16 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 				refusal.Message += fmt.Sprintf(" For this model we count the longest answer it can write (%d tokens), because we cannot be sure that max_tokens is kept.",
 					max(want, facts.MaxOutput))
 			}
+			hop.Pages = admission.CountPDFs(b)
+			refusal.Message += uncountedText(admission.UncountedPDFs(req, hop))
 			return refusal
 		}
 		most = cost(out)
 	}
 	m.AttemptMicros = most
+	if !managed {
+		m.ListedFees = fees.Total
+	}
 	switch {
 	case m.CompareOnly || !paysOutput:
 	case creditsLimit:
@@ -260,7 +285,7 @@ func (p *Plugin) capTo(rc *models.RequestContext, kind models.AttemptKind, provi
 			rc.SetResponseHeader(HeaderMaxTokensClamped, strconv.Itoa(out))
 		}
 	case out != sent:
-		setMaxTokens(req, out)
+		sendMaxTokens(rc, out)
 		if out < want {
 			rc.SetResponseHeader(HeaderMaxTokensClamped, strconv.Itoa(out))
 		}
@@ -322,6 +347,9 @@ func spent(rc *models.RequestContext) int64 {
 			micros += a.Pricing.CostOf(a.Usage)
 		case a.Unanswered || a.Billable:
 			micros += a.MostMicros()
+			if a.Pricing != nil {
+				micros += a.Pricing.ListedFees
+			}
 		}
 	}
 	return min(micros, math.MaxInt64/2)

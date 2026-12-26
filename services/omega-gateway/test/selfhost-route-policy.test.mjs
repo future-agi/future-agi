@@ -359,3 +359,104 @@ test("repositories follow the rules of credentials: a key reads, and only a pers
     if (credential) assert.equal(answer, withKey(method, credential));
   }
 });
+
+test("selfhost-route-policy admits /workspace/swarms/fabric/* under console and keeps halt/pause available while paused", () => {
+  const { policy, reason } = loadRoutePolicy(POLICY_FILE);
+  assert.equal(reason, undefined);
+  assert.ok(policy);
+
+  const fabricPaths = [
+    "/workspace/swarms/fabric/swarms",
+    "/workspace/swarms/fabric/swarms/sw-1/tree",
+    "/workspace/swarms/fabric/swarms/sw-1/stream",
+    "/workspace/swarms/fabric/swarms/sw-1/halt",
+    "/workspace/swarms/fabric/swarms/sw-1/pause",
+    "/workspace/swarms/fabric/mcp",
+    "/workspace/swarms/fabric/nodes",
+    "/workspace/swarms/fabric/orgs",
+    "/workspace/swarms/fabric/fork",
+    "/workspace/swarms/fabric/evolve",
+    "/workspace/swarms/fabric/race",
+    "/workspace/swarms/fabric/merkle-proof",
+    "/workspace/swarms/fabric/github/review",
+  ];
+  for (const routePath of fabricPaths) {
+    assert.deepEqual(
+      productsForPath(policy.products, routePath),
+      ["console"],
+      routePath,
+    );
+  }
+
+  const consoleActive = { products: { console: "active" } };
+  const consolePaused = { products: { console: "paused" } };
+  const sandboxesOnly = { products: { sandboxes: "active" } };
+
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/mcp",
+      consoleActive,
+      { verified: true },
+    ).ok,
+    true,
+  );
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "GET",
+      "/workspace/swarms/fabric/swarms/sw-1/stream",
+      consoleActive,
+      { verified: true },
+    ).ok,
+    true,
+  );
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/mcp",
+      sandboxesOnly,
+      { verified: true },
+    ).error,
+    "product_not_admitted",
+  );
+
+  // While console is paused, read routes and halt/pause controls stay allowed,
+  // while starting a new swarm is refused with 503 product_paused.
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/swarms/sw-1/halt",
+      consolePaused,
+      { verified: true },
+    ).ok,
+    true,
+  );
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/swarms/sw-1/pause",
+      consolePaused,
+      { verified: true },
+    ).ok,
+    true,
+  );
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/swarms",
+      consolePaused,
+      { verified: true },
+    ).error,
+    "product_paused",
+  );
+  assert.equal(
+    policy.sessionOnly.has("POST /workspace/swarms/fabric/mcp"),
+    false,
+  );
+});

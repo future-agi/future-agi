@@ -62,6 +62,9 @@ type Plugin struct {
 	// contextLength is a model's context in tokens, for a request with no
 	// endpoint set; nil or 0 is unknown.
 	contextLength func(providerID, model string) int
+	// noFiles reports that a model takes no files, so that a PDF for it is read for
+	// a fee; nil or false is not known.
+	noFiles func(providerID, model string) bool
 	// unknownMax is the models whose missing maximum output was logged.
 	unknownMax sync.Map
 }
@@ -199,6 +202,9 @@ func (p *Plugin) SetMaxOutput(fn func(providerID, model string) int) { p.maxOutp
 // SetContextLength sets the lookup of a model's context length; 0 is unknown.
 func (p *Plugin) SetContextLength(fn func(providerID, model string) int) { p.contextLength = fn }
 
+// SetNoFiles sets the lookup of the models that take no files.
+func (p *Plugin) SetNoFiles(fn func(providerID, model string) bool) { p.noFiles = fn }
+
 // SetOrgMaxTokens sets the lookup of an org's
 // managed_models.default_max_tokens_estimate; 0 is unset.
 func (p *Plugin) SetOrgMaxTokens(fn func(orgID string) int) { p.orgMaxTokens = fn }
@@ -260,7 +266,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return pipeline.ResultContinue()
 	}
 	if p.orgLedger != nil && isManaged(rc) {
-		if apiErr := p.reserve(rc); apiErr != nil {
+		if apiErr := p.reserve(ctx, rc); apiErr != nil {
 			return pipeline.ResultError(apiErr)
 		}
 	}

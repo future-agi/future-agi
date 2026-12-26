@@ -924,6 +924,45 @@ def test_a_long_queue_of_a_slow_webhook_does_not_hold_up_another(
     assert len(looks) <= 30
 
 
+@pytest.mark.parametrize("beside", ["other organizations", "the same organization"])
+def test_late_answers_take_no_turns_from_a_quick_webhook(
+    receiver, make_event, organization, monkeypatch, beside
+):
+    """Receivers that answer late, and not so late that they count as slow."""
+    if beside == "other organizations":
+        monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS", 3)
+        owners = _organizations(6)
+    else:
+        monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS_PER_ORG", 3)
+        owners = [organization] * 6
+    for n, owner in enumerate(owners):
+        late = _webhook(owner, f"late{n}", f"https://late{n}.example.com/x")
+        receiver.seconds_of[late.url] = 0.1
+        _many_events(late, 8)
+    _many_events(_webhook(organization, "quick", "https://quick.example.com/x"), 6)
+
+    assert deliver_webhook_events() == {"delivered": 54, "failed": 0}
+
+    # In turn, its last event would come after the fifth one of every other.
+    assert receiver.sent.index('"quick5"') < 18
+
+
+def test_a_webhook_with_late_answers_gets_its_share_of_the_time(
+    receiver, organization, monkeypatch
+):
+    monkeypatch.setattr(webhook_delivery, "MAX_OPEN_POSTS", 1)
+    late = _webhook(organization, "late", "https://late.example.com/x")
+    busy = _webhook(organization, "busy", "https://busy.example.com/x")
+    receiver.seconds_of.update({late.url: 0.3, busy.url: 0.03})
+    _many_events(late, 3)
+    _many_events(busy, 60)
+
+    assert deliver_webhook_events() == {"delivered": 63, "failed": 0}
+
+    # Ten events of the busy one for each late answer, not all of them first.
+    assert receiver.sent.index('"late2"') < 40
+
+
 def test_a_busy_webhook_at_its_limit_leaves_the_run_to_the_others(
     receiver, make_event, organization, monkeypatch, looks
 ):

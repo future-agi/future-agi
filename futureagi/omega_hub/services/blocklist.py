@@ -125,7 +125,7 @@ def freed_by(entries: list[Entry]) -> list[str]:
     return sorted(entry.ref for entry in found)
 
 
-def lift_entries(entries: list[Entry], user) -> None:
+def lift_entries(entries: list[Entry], user) -> list[BlockedDigest]:
     """Lift what the removals of these entries put on the blocklist, and what was forgotten there on
     the same files with another entry. The rows are locked by key, so that two restores which need
     the same ones wait for each other."""
@@ -138,7 +138,7 @@ def lift_entries(entries: list[Entry], user) -> None:
         .order_by("pk")
     )
     if not rows:
-        return
+        return []
     BlockedDigest.objects.filter(pk__in=[row.pk for row in rows]).update(
         lifted_at=timezone.now(), lifted_by=user
     )
@@ -169,6 +169,7 @@ def lift_entries(entries: list[Entry], user) -> None:
             data=data,
         )
     cache_keys.invalidate_blocklist()
+    return rows
 
 
 @transaction.atomic
@@ -202,7 +203,12 @@ def add_bare(user, *, digest=None, bundle_sha256=None, category, note) -> Blocke
 
 @transaction.atomic
 def lift(user, block_id) -> BlockedDigest:
-    row = BlockedDigest.objects.filter(pk=block_id).first()
+    # Locked, so that of two presses at once the second sees the lift of the first and records nothing.
+    row = (
+        BlockedDigest.objects.select_for_update(of=("self",))
+        .filter(pk=block_id)
+        .first()
+    )
     if row is None:
         raise HubError("OMEGA_HUB_NOT_FOUND", 404)
     if row.lifted_at is None:
@@ -265,6 +271,32 @@ def blocked_besides(entries: list[Entry]) -> set:
         for version in blocked_versions(entries)
         if version.yanked_at is None
     }
+
+
+def versions_of(rows: list[BlockedDigest]) -> dict:
+    """The version that each block is about, by the key of the block. One that was set by hand only
+    has the files."""
+    bare = [row for row in rows if row.version_id is None]
+    files = {
+        value for row in bare for value in (row.digest, row.bundle_sha256) if value
+    }
+    by_file = {}
+    for version in Version.objects.select_related("entry__publisher").filter(
+        Q(digest__in=files) | Q(bundle_sha256__in=files)
+    ):
+        by_file[version.digest] = by_file[version.bundle_sha256] = version
+    found = {row.pk: row.version for row in rows if row.version is not None}
+    for row in bare:
+        same = by_file.get(row.digest or "") or by_file.get(row.bundle_sha256 or "")
+        if same is not None:
+            found[row.pk] = same
+    return found
+
+
+def reason_against(version: Version) -> str | None:
+    """The public category of the newest block on the files of a version."""
+    rows = _active_on([(version.digest, version.bundle_sha256)])
+    return rows.order_by("-added_at").values_list("category", flat=True).first()
 
 
 def build_document() -> dict:

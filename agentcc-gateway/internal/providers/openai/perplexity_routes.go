@@ -31,6 +31,14 @@ func (p *Provider) isPerplexity() bool {
 	return strings.EqualFold(p.configType, "perplexity") || p.baseURLHost == perplexityAPIHost
 }
 
+// KeepsModelPrefix reports whether a model that is named with the provider in
+// front must be sent whole, also when the provider lists it without:
+// Perplexity's Agent API knows "perplexity/sonar" and answers 400 to "sonar"
+// (its page on the move from Sonar, read on 25 December 2026).
+func (p *Provider) KeepsModelPrefix() bool {
+	return p.isPerplexity()
+}
+
 // perplexityAgentModel reports whether model names one of Perplexity's Agent
 // API models. A Sonar model with the "perplexity/" prefix ("perplexity/sonar-pro")
 // is sent upstream as written, as it was before this check, and Perplexity

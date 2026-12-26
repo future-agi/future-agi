@@ -36,6 +36,7 @@ type Config struct {
 	internalBackendKey     string
 	hostedOneKeyActivation bool
 	mcpEnabledSet          bool
+	authEnabledSet         bool
 	// Hosted qualification inputs (qualification.go); operator env only.
 	hostedMCPQualification, hostedToolsQualification, deploymentEnvironment string
 	// internalAPIKey is AGENTCC_INTERNAL_API_KEY as the environment gives it,
@@ -1097,9 +1098,11 @@ type ServerConfig struct {
 	// across all data-plane requests; past it the gateway answers 503 with
 	// Retry-After: 1, except to an org inside MaxOrgInFlightBodyBytes, which may
 	// use a quarter more. One body larger than the cap counts as the whole
-	// cap, so it runs when nothing else does. A request waits up to 30 s for room
-	// first. Defaults to DefaultMaxInFlightBodyBytes(); 0 or less turns the
-	// total body-byte gate off, and the per-org one with it unless that is set.
+	// cap, so it runs when nothing else does. Long lists of short entries count for
+	// the memory they take (middleware.RoomForEntries), and a batch counts until it ends
+	// (middleware.BatchRoom). A request waits up to 30 s for room first. Defaults
+	// to DefaultMaxInFlightBodyBytes(); 0 or less turns the total body-byte gate
+	// off, and the per-org one with it unless that is set.
 	// AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
 	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
 	// maxInFlightBodyBytesSet: the file or the environment gave it, also when it
@@ -2399,6 +2402,14 @@ func Load(path string) (*Config, error) {
 	}
 
 	loadFromEnv(cfg)
+	if !cfg.authEnabledSet {
+		cfg.Auth.Enabled = true
+		if !cfg.IsHosted() {
+			slog.Warn(
+				"authentication enabled by default; configure auth.keys or control_plane, or set auth.enabled=false (AGENTCC_AUTH_ENABLED=false) to disable",
+			)
+		}
+	}
 	// Choose the implicit self-hosted default only after effective keys resolve.
 	if !cfg.IsHosted() {
 		keys := cfg.MCP.StateKeys[:0]
@@ -2510,6 +2521,9 @@ func loadFromFile(cfg *Config, path string) error {
 			MaxInFlightBodyBytes    *int64 `yaml:"max_in_flight_body_bytes"`
 			MaxOrgInFlightBodyBytes *int64 `yaml:"max_org_in_flight_body_bytes"`
 		} `yaml:"server"`
+		Auth struct {
+			Enabled *bool `yaml:"enabled"`
+		} `yaml:"auth"`
 		MCP struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"mcp"`
@@ -2517,6 +2531,7 @@ func loadFromFile(cfg *Config, path string) error {
 	if err := yaml.Unmarshal([]byte(expanded), &presence); err != nil {
 		return err
 	}
+	cfg.authEnabledSet = presence.Auth.Enabled != nil
 	cfg.mcpEnabledSet = presence.MCP.Enabled != nil
 	cfg.Server.maxInFlightSet = presence.Server.MaxInFlight != nil
 	cfg.Server.maxInFlightBodyBytesSet = presence.Server.MaxInFlightBodyBytes != nil
@@ -2882,6 +2897,7 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_AUTH_ENABLED"); v != "" {
 		if enabled, err := strconv.ParseBool(v); err == nil {
 			cfg.Auth.Enabled = enabled
+			cfg.authEnabledSet = true
 		} else {
 			slog.Warn("ignoring environment variable: not true or false",
 				"env", "AGENTCC_AUTH_ENABLED", "value", v)
@@ -2890,6 +2906,7 @@ func loadFromEnv(cfg *Config) {
 	cfg.internalAPIKey, cfg.internalAPIKeySet = os.LookupEnv(EnvInternalAPIKey)
 	if v := cfg.internalAPIKey; v != "" {
 		cfg.Auth.Enabled = true
+		cfg.authEnabledSet = true
 		// Seed as an "internal" key: byok (the keystore's default type) is barred
 		// from the global, FutureAGI-credentialed providers, so a mistyped seed
 		// authenticates and then 403s the backend's own LLM route.

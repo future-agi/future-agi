@@ -141,13 +141,17 @@ describe("minimal entry recovery", () => {
       [
         "get",
         `${ENTRY}/versions/0.9.0`,
-        { error: { message: "Version removed" } },
+        {
+          error: { message: "This version is off the Hub: security issue." },
+        },
         410,
       ],
     ]);
     page(`${AT}?version=0.9.0`);
-    expect(await screen.findByTestId("hub-error")).toHaveTextContent(
-      "This version was removed",
+    const said = await screen.findByTestId("hub-error");
+    expect(said).toHaveTextContent("Version 0.9.0 is not on offer");
+    expect(said).toHaveTextContent(
+      "This version is off the Hub: security issue.",
     );
     expect(
       screen.queryByRole("button", { name: "Try again" }),

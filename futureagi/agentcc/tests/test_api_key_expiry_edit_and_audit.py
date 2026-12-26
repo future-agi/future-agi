@@ -1,9 +1,12 @@
 """Changing a gateway key's expiry, and what the key audit entries record."""
 
 import hashlib
-from datetime import timedelta
+import json
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from django.utils import timezone
 from rest_framework import status
@@ -13,7 +16,7 @@ from agentcc.models import AgentccAPIKey, AgentccDeploymentGrant
 from agentcc.models.mcp_service_provisioning import AgentccEEAgentKey
 from agentcc.services import ee_agent_key_policy
 from agentcc.services.auth_bridge import gateway_key_payload, provision_key
-from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.gateway_client import GatewayClient, GatewayClientError
 
 pytestmark = [pytest.mark.integration, pytest.mark.api, pytest.mark.django_db]
 
@@ -75,8 +78,11 @@ def test_an_expiry_is_set_moved_and_removed(auth_client, gateway, make_key):
         assert gateway_key_payload(key)["expires_at"] == (
             expires_at.isoformat() if expires_at else None
         )
-    # The gateway's update call has no expiry field and refuses unknown ones.
-    gateway.update_key.assert_not_called()
+        # The gateway that takes the call has it before that sync.
+        gateway.update_key.assert_called_once_with(
+            key.gateway_key_id, expires_at=expires_at
+        )
+        gateway.update_key.reset_mock()
 
 
 def test_an_expiry_saves_together_with_the_other_fields(auth_client, gateway, make_key):
@@ -90,7 +96,9 @@ def test_an_expiry_saves_together_with_the_other_fields(auth_client, gateway, ma
     assert resp.status_code == status.HTTP_200_OK, resp.content
     key.refresh_from_db()
     assert (key.name, key.expires_at) == ("renamed", expires_at)
-    gateway.update_key.assert_called_once_with(key.gateway_key_id, name="renamed")
+    gateway.update_key.assert_called_once_with(
+        key.gateway_key_id, name="renamed", expires_at=expires_at
+    )
 
 
 @pytest.mark.parametrize("method", ["patch", "put"])
@@ -105,6 +113,35 @@ def test_an_update_without_an_expiry_keeps_it(auth_client, gateway, make_key, me
     assert resp.status_code == status.HTTP_200_OK, resp.content
     key.refresh_from_db()
     assert (key.name, key.expires_at) == ("renamed", expires_at)
+    gateway.update_key.assert_called_once_with(key.gateway_key_id, name="renamed")
+
+
+def test_an_expiry_travels_beside_the_body(monkeypatch):
+    """A gateway that predates it refuses a body field that it does not know,
+    but not a parameter."""
+    requests = []
+
+    def transport(request):
+        requests.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr(
+        httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(transport))
+    )
+    client = GatewayClient("https://gateway.test")
+    expires_at = datetime(2030, 1, 2, 3, 4, 5, 678000, tzinfo=UTC)
+
+    client.update_key("key-1", name="renamed", expires_at=expires_at)
+    client.update_key("key-1", sync_version=7, expires_at=None)
+    client.update_key("key-1", name="renamed")
+
+    assert [
+        (dict(request.url.params), json.loads(request.content)) for request in requests
+    ] == [
+        ({"expires_at": "2030-01-02T03:04:05.678000+00:00"}, {"name": "renamed"}),
+        ({"sync_version": "7", "expires_at": ""}, {}),
+        ({}, {"name": "renamed"}),
+    ]
 
 
 def test_an_expiry_is_stored_while_the_gateway_is_down(auth_client, gateway, make_key):

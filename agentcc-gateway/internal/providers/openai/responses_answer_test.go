@@ -36,3 +36,36 @@ func TestResponsesAnswer(t *testing.T) {
 		t.Error("a body that is not JSON was read")
 	}
 }
+
+// Each item that the caller's own program carries out is a call, by the name that the tool
+// has in a request, and what it asks for are the arguments. What the provider runs is none.
+func TestResponsesAnswerReadsTheCallersCalls(t *testing.T) {
+	for item, want := range map[string]string{
+		`{"type":"local_shell_call","id":"i","call_id":"c","action":{"type":"exec","command":["ls"]}}`:                  `c local_shell {"type":"exec","command":["ls"]}`,
+		`{"type":"shell_call","call_id":"c","action":{"commands":["ls"]},"environment":null}`:                           `c shell {"commands":["ls"]}`,
+		`{"type":"shell_call","call_id":"c","action":{"commands":["ls"]},"environment":{"type":"container_reference"}}`: ``,
+		`{"type":"apply_patch_call","call_id":"c","operation":{"type":"delete_file","path":"a"}}`:                       `c apply_patch {"type":"delete_file","path":"a"}`,
+		`{"type":"computer_call","call_id":"c","action":{"type":"type","text":"x"}}`:                                    `c computer {"type":"type","text":"x"}`,
+		`{"type":"computer_call","call_id":"c","action":{"type":"wait"},"actions":[{"type":"type","text":"x"}]}`:        `c computer [{"type":"wait"},[{"type":"type","text":"x"}]]`,
+		`{"type":"mcp_approval_request","id":"m","server_label":"s","name":"drop","arguments":"{\"a\":1}"}`:             `m drop {"a":1}`,
+		`{"type":"tool_search_call","id":"s","execution":"server","arguments":{"query":"x"}}`:                           ``,
+		`{"type":"tool_search_call","id":"s","arguments":{"query":"x"}}`:                                                ``,
+		`{"type":"tool_search_call","id":"s","call_id":"c","execution":"client","arguments":{"query":"x"}}`:             `c tool_search {"query":"x"}`,
+		`{"type":"mcp_call","id":"m","name":"drop","arguments":"{}"}`:                                                   ``,
+		`{"type":"web_search_call","id":"w","action":{"type":"search","query":"x"}}`:                                    ``,
+		`{"type":"code_interpreter_call","id":"w","code":"x"}`:                                                          ``,
+	} {
+		answer, err := ResponsesAnswer([]byte(`{"status":"completed","output":[` + item + `]}`))
+		if err != nil {
+			t.Errorf("%s: %v", item, err)
+			continue
+		}
+		got := ""
+		for _, call := range answer.Choices[0].Message.ToolCalls {
+			got += call.ID + " " + call.Function.Name + " " + call.Function.Arguments
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", item, got, want)
+		}
+	}
+}

@@ -61,11 +61,17 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	// bounds a non-stream attempt: a start it cuts is a 504 the failover and
 	// the model fallbacks move on from.
 	openStream := func(hopCtx context.Context, callProvider providers.Provider, providerID, asked string, kind models.AttemptKind, prev error, routed bool) error {
+		if chain := messagesChainFrom(hopCtx); chain != nil && !chain.takes(rc, callProvider) {
+			return routing.SkipHop(prev, models.ReasonPolicy)
+		}
 		models.StreamAgain(hopCtx)
 		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, asked, rc.Request.Model)
 		defer cancelModelTimeout()
 		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
 			return routing.RejectDispatch(refusal)
+		}
+		if err := h.uncheckedInputRefusal(callCtx, rc, callProvider); err != nil {
+			return err
 		}
 		beginCtx, finish, refusal := h.startAttempt(callCtx, rc, kind, h.attemptReason(prev), providerID, rc.Request.Model, credentialType(rc), callProvider)
 		if refusal != "" { // I3: an attempt past the deadline is never dispatched
@@ -123,6 +129,12 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			}
 		}
 		stampProvider(err, providerID)
+		answered := err
+		if err == nil {
+			if err = heldBackInput(rc); err != nil {
+				chunk = nil
+			}
+		}
 		var usage *models.Usage
 		if chunk != nil {
 			usage = chunk.Usage
@@ -150,7 +162,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			markDispatchedWithoutUsage(rc, attemptID)
 		}
 		if err != nil {
-			h.recordProviderOutcome(attemptCtx, callProvider, time.Since(started), err)
+			h.recordProviderOutcome(attemptCtx, callProvider, time.Since(started), answered)
 			cancelAndDrainStream(attemptCancel, candidateChunks)
 			return wrapAttemptTimeout(hopCtx, callCtx, err)
 		}

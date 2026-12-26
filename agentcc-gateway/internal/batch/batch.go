@@ -66,7 +66,7 @@ type Processor struct {
 	finishReserve time.Duration
 	deadlineGrace time.Duration
 	local         sync.Map
-	callers       sync.Map // batch id → runAs, for the caller batches this replica accepted
+	callers       sync.Map // batch id → runAs, for the caller batches this replica accepted, until forgetCaller
 	admissionMu   sync.Mutex
 	work          sync.WaitGroup
 	drained       chan struct{}
@@ -75,6 +75,7 @@ type Processor struct {
 	// unheldSince is when this replica first found each such batch unleased.
 	unheldGrace time.Duration
 	unheldSince sync.Map
+	creditWait  creditWait // defaultCreditWait when zero
 }
 
 // Batch represents a group of requests processed together.
@@ -305,16 +306,16 @@ func (p *Processor) SubmitAs(requests []*models.ChatCompletionRequest, maxConc i
 // ErrStateUnavailable. Without one it never fails. A processor with only a
 // replicated store (NewSharedProcessor without WithSharedStore) submits it as
 // SubmitWithKeyAs does, with no idempotency key.
-func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (*Batch, error) {
+func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (_ *Batch, err error) {
 	if p.KeepsUnkeyedInReplicatedStore() {
 		return p.SubmitWithKeyAs(context.Background(), caller, "", traceID, requests, maxConc)
 	}
-	if maxConc <= 0 {
-		maxConc = 10
-	}
-	if maxConc > len(requests) {
-		maxConc = len(requests)
-	}
+	defer func() {
+		if err != nil {
+			caller.giveRoomBack()
+		}
+	}()
+	maxConc = AtOnce(maxConc, len(requests))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	if traceID != "" {
@@ -356,6 +357,14 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 	}
 	p.launch(ctx, b, requests, leased)
 	return b, nil
+}
+
+// AtOnce is how many of its items a batch with this max_concurrency runs at once.
+func AtOnce(maxConc, items int) int {
+	if maxConc <= 0 {
+		maxConc = 10
+	}
+	return min(maxConc, items)
 }
 
 // admit writes b to the shared store, if there is one, before any of its items
@@ -451,7 +460,10 @@ func (p *Processor) stop(b *Batch, status, code string) {
 }
 
 func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest) {
-	sem := make(chan struct{}, b.MaxConc)
+	if caller, ok := callerFrom(ctx); ok {
+		defer caller.giveRoomBack()
+	}
+	free := newPlaces(b.MaxConc, p.creditWait)
 	var wg sync.WaitGroup
 
 	for i, req := range requests {
@@ -459,36 +471,42 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		go func(idx int, r *models.ChatCompletionRequest) {
 			defer wg.Done()
 
-			// Acquire semaphore.
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				b.mu.Lock()
-				b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
-				b.mu.Unlock()
-				b.cancelled.Add(1)
-				return
-			}
-
-			// Check after acquiring capacity, not when the item was enqueued.
-			// A dropped cancel RPC cannot let revoked or expired people keep
-			// starting items. A stale/missing sync is also fail-closed.
-			if ctx.Err() == nil {
-				if reason := p.callerRejection(ctx); reason != "" {
-					p.cancelWithReason(b.ID, string(reason))
+			row := &itemLog{}
+			defer row.end()
+			itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, b.ID, idx)), row.take)
+			var resp *models.ChatCompletionResponse
+			var metadata map[string]string
+			var err error
+			var stop <-chan struct{} // ends the wait of a refused item only
+			for {
+				placed := free.take(ctx, stop)
+				// Check after acquiring capacity, not when the item was enqueued.
+				// A dropped cancel RPC cannot let revoked or expired people keep
+				// starting items. A stale/missing sync is also fail-closed.
+				if placed {
+					if reason := p.callerRejection(ctx); reason != "" {
+						p.cancelWithReason(b.ID, string(reason))
+					}
 				}
+				if ctx.Err() != nil {
+					b.mu.Lock()
+					b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
+					b.mu.Unlock()
+					b.cancelled.Add(1)
+					return
+				}
+				if !placed {
+					break // the gateway stops: the refusal is the result
+				}
+				row.drop()
+				resp, metadata, err = p.handler(itemCtx, r)
+				if metadata[metaCreditHeld] == "" || !free.refused() {
+					defer free.release(metadata[metaCreditPaid] != "")
+					break
+				}
+				row.wait()
+				stop = p.stopCh
 			}
-			if ctx.Err() != nil {
-				b.mu.Lock()
-				b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
-				b.mu.Unlock()
-				b.cancelled.Add(1)
-				return
-			}
-
-			itemCtx := models.WithLogSecretBag(withItem(ctx, b.ID, idx))
-			resp, metadata, err := p.handler(itemCtx, r)
 
 			result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
 			if costStr, ok := metadata["cost"]; ok {
@@ -525,6 +543,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 	}
 
 	wg.Wait()
+	free.logTries(b.ID)
 
 	b.mu.Lock()
 	if b.Status == "processing" {
