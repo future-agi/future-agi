@@ -209,6 +209,8 @@ func (v *callView) toolLeftOut(item *listedItem) string {
 		switch {
 		case r.Reason == vserver.ReasonAccountLabel || !chosen(r.Tool):
 			continue
+		case r.Tool.Member.Account != "":
+			return ruleAccount // it stays, whatever becomes of the name
 		case spec.Renames(r.Tool):
 			return ruleTaken
 		case spec.RenamesRef(r.CollidesWith):

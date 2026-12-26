@@ -135,7 +135,7 @@ def _is_limit(value: Any) -> bool:
     return is_number and 1 <= value < 2**63
 
 
-def _judged(name: str, config: Any, on_a_key: bool = False) -> _Judged | None:
+def _judged(name: str, config: Any, place: int = _EVERYWHERE) -> _Judged | None:
     """What a check has of mistakes, or None when it has none. In a policy on a key one
     pattern that cannot compile stops the whole check (key_policy_admission.go)."""
     if not isinstance(config, Mapping):
@@ -159,7 +159,7 @@ def _judged(name: str, config: Any, on_a_key: bool = False) -> _Judged | None:
             broken, one_works, too_long = _judged_patterns(field, patterns, lists)
             mistakes += broken
             works, unknown = works or one_works, unknown or too_long
-        if on_a_key and mistakes:
+        if place != _EVERYWHERE and mistakes:
             return _Judged(mistakes, NEVER, cannot_run=True)
         acts = SOMETIMES if works or unknown else NEVER
     elif canonical_check_name(name) not in BUILTIN_CONFIG_NAMES and (
@@ -174,6 +174,11 @@ def _judged(name: str, config: Any, on_a_key: bool = False) -> _Judged | None:
         patterns = _pattern_texts(config.get("custom_patterns"))
         mistakes = _judged_patterns("custom_patterns", patterns)[0]
         works = True  # it has patterns and limits of its own
+        # A push adds the provider of this name everywhere but in a policy that the
+        # settings hold. There the gateway cannot make the check without one.
+        if place == _INLINE_ON_A_KEY and "provider" not in config:
+            says = f'its config needs "provider": "{_TOOL_GUARD}"'
+            return _Judged([_Mistake(says, says), *mistakes], acts, cannot_run=True)
     return _Judged(mistakes, acts, works) if mistakes else None
 
 
@@ -241,7 +246,7 @@ def _with_mistakes(
     active one of its own: a push sends that in their place."""
     replaced: bool | None = None
     for name, config, stands in _checks_that_are_on(section, place):
-        judged = _judged(name, config, on_a_key=stands != _EVERYWHERE)
+        judged = _judged(name, config, stands)
         if judged is None:
             continue
         if stands == _INLINE_ON_A_KEY and org_id:

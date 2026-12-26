@@ -250,17 +250,21 @@ func (s Spec) exposes(t Tool) (*tenant.MCPToolOverride, bool) {
 	return ov, true
 }
 
-// Renames reports whether an override gives t a name of its own.
+// Renames reports whether an override gives t another name than it has without it.
 func (s Spec) Renames(t Tool) bool {
-	ov := s.override(t)
-	return ov != nil && ov.Name != ""
+	return s.exposedName(t, s.override(t)) != s.exposedName(t, nil)
 }
 
 // RenamesRef is Renames for a tool that is known by its ref only, as the holder
-// of a name is.
+// of a name is. Names that differ only in capitals are one name here, as they are
+// for the holders.
 func (s Spec) RenamesRef(ref string) bool {
 	member := s.memberOf(ref)
-	return member != "" && s.Renames(Tool{Member: ParseMember(member), Name: strings.TrimPrefix(ref, member+"/")})
+	if member == "" {
+		return false
+	}
+	t := Tool{Member: ParseMember(member), Name: strings.TrimPrefix(ref, member+"/")}
+	return FoldKey(s.exposedName(t, s.override(t))) != FoldKey(s.exposedName(t, nil))
 }
 
 // Hides reports whether an override hides t, and nothing else leaves it out.

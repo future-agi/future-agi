@@ -79,6 +79,8 @@ _SHORT_HEX = re.compile(r"[0-9A-Fa-f]{2}")
 _OCTAL = re.compile(r"[0-7]{1,3}")
 
 
+# At most about 125 characters: the pages show no server text over 240, and a refusal
+# has up to 115 of its own before this one (new_check_error).
 class _Mistake(Exception):
     pass
 
@@ -109,9 +111,8 @@ def _unicode_class(pattern: str, i: int) -> int:
         )
     if wanted in REFUSED_CLASSES:
         raise _Mistake(
-            f"pattern names the script {name.removeprefix('^')[:40]}, which the gateway "
-            "cannot read by its name. Write its characters as a range. For Old_Persian "
-            "that is [\\x{103A0}-\\x{103D5}]"
+            f"pattern names the script {name.removeprefix('^')[:24]}, which the gateway "
+            "cannot read by name. Write its characters as a range"
         )
     return end + 1
 
@@ -152,8 +153,8 @@ def _character_class(pattern: str, i: int) -> int:
         if pattern.startswith("[:", i) and (end := pattern.find(":]", i + 2)) >= 0:
             if pattern[i + 2 : end].removeprefix("^") not in NAMED_CLASSES:
                 raise _Mistake(
-                    "pattern names a [:class:] that Go does not have, "
-                    "it has " + ", ".join(sorted(NAMED_CLASSES))
+                    "pattern has an unknown [:class:]. Go has "
+                    + " ".join(sorted(NAMED_CLASSES))
                 )
             i = end + 2
             continue

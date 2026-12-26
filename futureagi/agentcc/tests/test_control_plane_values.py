@@ -622,10 +622,10 @@ def test_a_new_pattern_beside_a_stored_one_is_judged_by_itself(
 HARD = r"(?:\w{1,100}\s){50}"
 
 
-def _inline(check):
+def _inline(check, key="k"):
     """Settings that hold this check in a policy on a key of their own."""
     named = {check["name"]: {k: v for k, v in check.items() if k != "name"}}
-    return {"key_policies": [{"id": "own", "key_ids": ["k"], "checks": named}]}
+    return {"key_policies": [{"id": "own", "key_ids": [key], "checks": named}]}
 
 
 @pytest.mark.parametrize("route", PATTERN_SAVES)
@@ -663,8 +663,8 @@ def test_a_policy_in_the_settings_is_judged_only_where_a_push_takes_it_along(
 ):
     _store(user)
     patterns = ("night", r"\p{Old_Persian}")
-    policy = _inline(_input_validation("deny_patterns", *patterns, enabled=True))
-    policy["key_policies"][0]["key_ids"] = ["gk-1"]
+    check = _input_validation("deny_patterns", *patterns, enabled=True)
+    policy = _inline(check, key="gk-1")
     answer = auth_client.post(
         route, {"guardrails": {**beside, **policy}}, format="json"
     )
@@ -672,6 +672,62 @@ def test_a_policy_in_the_settings_is_judged_only_where_a_push_takes_it_along(
         assert answer.status_code == 200, answer.json()
     else:
         _refused(answer, "cannot run in a policy on a key", "the script Old_Persian")
+
+
+def _all_texts(value):
+    if isinstance(value, dict | list):
+        inner = value.values() if isinstance(value, dict) else value
+        return [text for one in inner for text in _all_texts(one)]
+    return [str(value)]
+
+
+@pytest.mark.parametrize("route", [*PATTERN_SAVES, UPDATE_CONFIG, ORG_CONFIGS])
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"\p{Inscriptional_Parthian}",
+        r"\p{" + "Khitan_Small_Script".rjust(60, "_") + "}",
+        r"\p{Nope}",
+        "[[:nope:]]",
+        HARD,
+    ],
+)
+def test_a_refusal_is_short_enough_for_the_pages(
+    auth_client, user, key, route, pattern
+):
+    """They show a general sentence for one over 240 characters (safeMessage.js). The
+    two addresses: in a policy on a key inside the settings."""
+    _store(user)
+    check = _input_validation("require_patterns", pattern, enabled=True)
+    if route in PATTERN_SAVES:
+        answer = PATTERN_SAVES[route](auth_client, check, key)
+    else:
+        policy = _inline(check, key="gk-1")
+        answer = auth_client.post(route, {"guardrails": policy}, format="json")
+    _refused(answer, "require_patterns[0] cannot run: pattern ")
+    assert max(len(text) for text in _all_texts(answer.json())) <= 240
+
+
+@pytest.mark.parametrize("patterns", [["night"], ["night", r"\p{Tai_Le}"]])
+def test_the_tool_guard_in_the_settings_needs_its_provider_on_a_key(
+    auth_client, user, key, patterns
+):
+    """A push adds the provider everywhere else."""
+    _store(user)
+    check = {"name": "mcp-security", "enabled": True, "action": "block"}
+    notes = []
+    for provider in ({}, {"provider": "mcp_security"}):
+        config = {**provider, "custom_patterns": patterns}
+        policy = _inline({**check, "config": config}, key="gk-1")
+        answer = auth_client.post(ORG_CONFIGS, {"guardrails": policy}, format="json")
+        assert answer.status_code == 200, answer.json()
+        notes.append(answer.json()["result"].get("guardrail_notes") or [])
+    (without,), named = notes
+    assert 'cannot run in a policy on a key: its config needs "provider"' in without
+    assert "calls with the key are refused" in without
+    assert ("custom_patterns[1] cannot run" in without) is (len(patterns) > 1)
+    assert "the rest works" not in without
+    assert ["the rest works" in note for note in named] == [True] * (len(patterns) - 1)
 
 
 def test_a_blocklist_on_a_key_is_refused_for_a_pattern_that_stops_it(
