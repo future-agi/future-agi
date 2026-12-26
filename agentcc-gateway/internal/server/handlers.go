@@ -316,6 +316,9 @@ func shouldApplyOrgProviderOverride(rc *models.RequestContext) bool {
 	if rc.Metadata["org_provider_model_match"] != "" {
 		return false
 	}
+	if rc.Metadata["account_pool_id"] != "" {
+		return false
+	}
 	return true
 }
 
