@@ -188,6 +188,9 @@ func (h *Handlers) sendChat(ctx context.Context, rc *models.RequestContext, prov
 	firstCtx, first := beginFirst(ctx, forms.limit(ctx, false))
 	defer first.cancel()
 	resp, err := call(firstCtx, forms.first.Request)
+	if err == nil && saysNothing(resp) {
+		err = models.ErrUpstreamProvider(http.StatusBadGateway, "the provider's answer is empty")
+	}
 	if !first.failed(ctx, err) {
 		h.noteFirstForm(forms, err)
 		return resp, err
@@ -197,6 +200,22 @@ func (h *Handlers) sendChat(ctx context.Context, rc *models.RequestContext, prov
 	resp, second := call(models.NextRequest(ctx), forms.earlier.Request)
 	h.noteEarlierForm(rc, forms, err, second)
 	return resp, second
+}
+
+// saysNothing reports whether an answer has no output and no usage. So looks an error
+// that a server sends with the status of an answer.
+func saysNothing(resp *models.ChatCompletionResponse) bool {
+	if resp == nil {
+		return false
+	}
+	if u := resp.Usage; u != nil && (u.CompletionTokens > 0 || u.PromptTokens > 0) {
+		return false
+	}
+	return !slices.ContainsFunc(resp.Choices, func(c models.Choice) bool {
+		m := c.Message
+		return !slices.Contains([]string{"", "null", `""`, "[]"}, string(m.Content)) || len(m.ToolCalls) > 0 || m.FunctionCall != nil ||
+			m.Refusal != nil || m.ReasoningContent != "" || m.Reasoning != "" || m.ReasoningDetails != nil || m.Images != nil || m.Audio != nil
+	})
 }
 
 type streamCall func(context.Context, *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error)
