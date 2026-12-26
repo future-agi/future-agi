@@ -164,6 +164,18 @@ def _parse_dt(val: Any) -> datetime | None:
     return None
 
 
+_COARSE_INTERVALS = frozenset({"week", "month", "year"})
+
+
+def long_window_interval(interval: str, start: datetime, end: datetime) -> str:
+    """Use weekly buckets past the long-window limit unless already coarser."""
+    if interval not in _COARSE_INTERVALS and end - start > timedelta(
+        days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS
+    ):
+        return "week"
+    return interval
+
+
 class BaseQueryBuilder(ABC):
     """Base class for all ClickHouse query builders.
 

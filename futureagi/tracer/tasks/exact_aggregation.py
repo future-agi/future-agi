@@ -324,23 +324,28 @@ def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
     if namespace.startswith("observe-"):
         from tracer.services.clickhouse.graph_dispatch import (
             stamp_eval_choice_denominator,
+            stamp_exact_bucket_interval,
             stamp_exact_window_bounds,
         )
         from tracer.services.clickhouse.graph_metric_statistic import (
             stamp_snapshot_statistic,
         )
 
-        # The statistic, window-bound precision, and choice-denominator marker
-        # travel in the cached payload so snapshots written by an older worker
-        # during a rolling deploy are treated as misses.
-        return stamp_eval_choice_denominator(
+        # The statistic, window-bound precision, choice-denominator, and
+        # bucket-interval markers travel in the cached payload so snapshots
+        # written by an older worker during a rolling deploy are treated as
+        # misses.
+        return stamp_exact_bucket_interval(
             namespace,
-            stamp_exact_window_bounds(
+            stamp_eval_choice_denominator(
                 namespace,
-                stamp_snapshot_statistic(
+                stamp_exact_window_bounds(
                     namespace,
-                    identity.get("metric_id"),
-                    _observe_payload(namespace, identity),
+                    stamp_snapshot_statistic(
+                        namespace,
+                        identity.get("metric_id"),
+                        _observe_payload(namespace, identity),
+                    ),
                 ),
             ),
         )

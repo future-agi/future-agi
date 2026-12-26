@@ -39,6 +39,7 @@ import {
   groupPieSeries,
   resolveSavedSelection,
   seriesHasDataPoints,
+  getTableDateFormat,
 } from "./widgetUtils";
 import WidgetPieCharts from "./WidgetPieCharts";
 import WidgetScoreDistribution from "./WidgetScoreDistribution";
@@ -948,17 +949,7 @@ export default function WidgetChart({
     // One row per bucket becomes thousands of rows at minute granularity, so
     // empty buckets are dropped and the remainder capped (TH-7757).
     const bucketPlan = getTableBucketPlan(series);
-    const granLabel = (queryConfig?.granularity || "day").toLowerCase();
-    const dateFmt =
-      granLabel === "minute"
-        ? "HH:mm"
-        : granLabel === "hour"
-          ? "MMM d, HH:mm"
-          : granLabel === "month"
-            ? "MMM yyyy"
-            : granLabel === "week"
-              ? "'W'w MMM d"
-              : "MMM d";
+    const dateFmt = getTableDateFormat(result?.granularity || queryConfig?.granularity);
 
     return (
       <Box

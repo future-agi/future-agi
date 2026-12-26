@@ -162,6 +162,7 @@ import {
   resolveWidgetAxisPlan,
   resolveSavedSelection,
   toAxisConfigPayload,
+  getTableDateFormat,
 } from "./widgetUtils";
 import {
   AGGREGATION_PREPARING_MESSAGE,
@@ -6387,14 +6388,9 @@ function WidgetEditorBody() {
                         // minute granularity, so empty buckets are dropped and
                         // the remainder capped (TH-7757).
                         const bucketPlan = getTableBucketPlan(chartSeries);
-                        const dateFmt =
-                          granularity === "minute"
-                            ? "HH:mm"
-                            : granularity === "hour"
-                              ? "MMM d, HH:mm"
-                              : granularity === "month"
-                                ? "MMM yyyy"
-                                : "MMM d";
+                        const dateFmt = getTableDateFormat(
+                          previewResult?.granularity || granularity,
+                        );
                         return (
                           <Box
                             sx={{
@@ -7033,11 +7029,10 @@ function WidgetEditorBody() {
                                   ? pt.x
                                   : format(
                                       new Date(pt.x),
-                                      granularity === "minute"
-                                        ? "HH:mm"
-                                        : granularity === "hour"
-                                          ? "MMM d HH:mm"
-                                          : "MMM d",
+                                      getTableDateFormat(
+                                        previewResult?.granularity ||
+                                          granularity,
+                                      ),
                                     )}
                               </th>
                             ))}

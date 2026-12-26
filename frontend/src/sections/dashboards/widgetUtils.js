@@ -1499,3 +1499,12 @@ export function formatUtcBucketTimestamp(value, pattern) {
       return `${monthName} ${day}`;
   }
 }
+
+export function getTableDateFormat(granularity) {
+  const gran = (granularity || "day").toLowerCase();
+  if (gran === "minute") return "HH:mm";
+  if (gran === "hour") return "MMM d, HH:mm";
+  if (gran === "month") return "MMM yyyy";
+  if (gran === "week") return "'W'w MMM d";
+  return "MMM d";
+}
