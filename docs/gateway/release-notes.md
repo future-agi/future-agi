@@ -1201,6 +1201,17 @@ wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
 
+### Slow Redis calls for routing statistics no longer make other checks unavailable
+
+- The gateway keeps statistics for routing in Redis, and uses its own memory for them when
+  Redis is slow. A slow call for these statistics now affects only the statistics. The
+  other checks that use Redis go on.
+
+**Who notices:** callers of a gateway whose Redis is slow at times. **What to do:**
+nothing.
+
+Proof: `TestLateSignalCallsLeaveTheKeyCheckOnRedis`.
+
 ### A key check no longer waits behind large requests
 
 - The gateway decodes only a few large request bodies at once: one fewer than it
