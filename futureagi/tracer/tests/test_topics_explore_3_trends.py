@@ -463,6 +463,146 @@ def test_live_counts_active_topics_folds_merges_and_narrows(observe_project):
     assert narrowed["state"] == "weak"
 
 
+ERROR_FILTER = {
+    "column_id": "status",
+    "filter_config": {
+        "col_type": "SYSTEM_METRIC",
+        "filter_type": "text",
+        "filter_op": "equals",
+        "filter_value": "ERROR",
+    },
+}
+
+
+def _two_weeks(project):
+    """Topic "Refund status" with 10 units last week and 40 this week; the
+    ids of each week."""
+    from tracer.models.topics import Topic, TopicConfig
+
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    weeks: dict[str, list[tuple[str, datetime]]] = {"last": [], "this": []}
+    for key, n, at in (
+        ("last", 10, END - timedelta(days=10)),
+        ("this", 40, END - timedelta(days=2)),
+    ):
+        for _ in range(n):
+            f = _assign(project, "want", _fact(project, uuid.uuid4(), at), refund).fact
+            weeks[key].append((f.unit_id, at))
+    return weeks
+
+
+def _filtered(project, this_ids, days=7):
+    return compute(
+        project,
+        lens="want",
+        window=(END - timedelta(days=days), END),
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=set(this_ids),
+        topic_id=None,
+        params={"filters": [ERROR_FILTER], "unit": "sessions"},
+        source="live",
+    )
+
+
+@pytest.mark.django_db
+def test_live_filtered_trends_resolve_the_filters_over_both_weeks(
+    observe_project, monkeypatch
+):
+    from tracer.services.topics import scope as scope_mod
+
+    project = observe_project
+    weeks = _two_weeks(project)
+    stamps = weeks["last"] + weeks["this"]
+    calls = []
+
+    def fake(project_id, unit, filters, window):
+        calls.append((unit, window))
+        return {uid for uid, at in stamps if window[0] <= at < window[1]}
+
+    monkeypatch.setattr(scope_mod, "matching_unit_ids", fake)
+    out = _filtered(project, [uid for uid, _ in weeks["this"]])
+
+    # Only the earlier week is read; the request window's ids are reused.
+    earlier = (END - timedelta(days=14), END - timedelta(days=7))
+    assert calls == [("sessions", earlier)]
+    item = out["items"][0]
+    assert (item["last_week"], item["this_week"]) == (10, 40)
+    assert sum(item["daily"][:7]) == 10
+    assert item["kind"] == "grow"
+    assert out["state"] == "ok"
+    assert out["answer"]["text"] != "No earlier week to compare with"
+
+    calls.clear()
+    _filtered(project, [uid for uid, _ in stamps], days=14)
+    assert calls == []  # the request window already covers the 14 days
+
+
+@pytest.mark.django_db
+def test_live_filtered_trends_this_week_matches_the_request_window_ids(
+    observe_project, monkeypatch
+):
+    """Under filters, this week counts exactly the units the request window's
+    ids keep (what the topic table and the other cards count), and last week
+    counts the units the filters keep in the earlier week."""
+    from tracer.services.topics import scope as scope_mod
+    from tracer.services.topics import store
+
+    project = observe_project
+    weeks = _two_weeks(project)
+    kept_this = {uid for uid, _ in weeks["this"][:25]}
+    kept_last = {uid for uid, _ in weeks["last"][:6]}
+    stamps = weeks["last"] + weeks["this"]
+
+    def fake(project_id, unit, filters, window):
+        return {
+            uid
+            for uid, at in stamps
+            if window[0] <= at < window[1] and uid in kept_this | kept_last
+        }
+
+    monkeypatch.setattr(scope_mod, "matching_unit_ids", fake)
+    out = _filtered(project, kept_this)
+
+    table = (
+        store.assignments(
+            project,
+            "want",
+            window=(END - timedelta(days=7), END),
+            unit_ids=kept_this,
+            include_other=False,
+        )
+        .filter(topic__name="Refund status")
+        .count()
+    )
+    item = out["items"][0]
+    assert item["this_week"] == table == 25
+    assert item["last_week"] == 6
+
+
+@pytest.mark.django_db
+def test_live_filtered_trends_keep_this_week_when_the_wider_read_fails(
+    observe_project, monkeypatch
+):
+    from tracer.services.topics import scope as scope_mod
+    from tracer.services.topics.explore.moved import FILTER_NOTE
+
+    project = observe_project
+    weeks = _two_weeks(project)
+
+    def fake(*_args, **_kwargs):
+        raise scope_mod.ScopeUnavailable("too many")
+
+    monkeypatch.setattr(scope_mod, "matching_unit_ids", fake)
+    out = _filtered(project, [uid for uid, _ in weeks["this"]])
+
+    item = out["items"][0]
+    assert (item["last_week"], item["this_week"]) == (0, 40)
+    assert out["state"] == "weak"
+    assert out["note"] == FILTER_NOTE
+
+
 @pytest.mark.django_db
 def test_this_week_is_the_windows_week_when_it_ends_after_midnight(observe_project):
     """A window ending at 01:00 counts its own 7 days as this week, as the
