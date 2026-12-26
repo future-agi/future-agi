@@ -153,9 +153,11 @@ describe("RunGuardControl state", () => {
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
     expect(await within(scoped).findByText("Stopped")).toBeInTheDocument();
-    expect(within(scoped).getByRole("status")).toHaveTextContent(
-      "Stopped. Every call with the budget scope scope-a is refused until it is resumed. The run's other calls go on.",
-    );
+    expect(
+      within(scoped).getByText(
+        "Stopped. Every call with the budget scope scope-a is refused until it is resumed. The run's other calls go on.",
+      ),
+    ).toBeInTheDocument();
     expect(state.post.mock.calls.map(([url]) => url)).toEqual([
       "/agentcc/mcp/runs/~scope-a/stop/",
     ]);
@@ -164,22 +166,25 @@ describe("RunGuardControl state", () => {
       within(scoped).getByRole("button", { name: "Resume run", hidden: true }),
     );
     expect(await within(scoped).findByText("Running")).toBeInTheDocument();
-    fireEvent.click(
-      within(own).getByRole("button", { name: "Stop run", hidden: true }),
-    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(within(own).getByRole("button", { name: "Stop run" }));
     fireEvent.click(
       within(await screen.findByRole("dialog")).getByRole("button", {
         name: "Stop run",
       }),
     );
     expect(await within(own).findByText("Stopped")).toBeInTheDocument();
-    expect(within(own).getByRole("status")).toHaveTextContent(
-      "Stopped. Calls with this run ID and no budget scope are refused until it is resumed. Calls with a budget scope go on: stop that scope by itself.",
-    );
+    expect(
+      within(own).getByText(
+        "Stopped. Calls with this run ID and no budget scope are refused until it is resumed. Calls with a budget scope go on: stop that scope by itself.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("keeps a failed read out of the general error message", async () => {
-    routeGuard(httpError(503, { code: "run_guard_unavailable", message: "No." }));
+    routeGuard(
+      httpError(503, { code: "run_guard_unavailable", message: "No." }),
+    );
     const { client } = renderMcp(<RunGuardControl runId={RUN} />);
     await screen.findByText("No.");
     expect(
