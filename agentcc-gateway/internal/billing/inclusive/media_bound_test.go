@@ -35,7 +35,8 @@ func TestBoundPricesFileAudioAndVideoInputs(t *testing.T) {
 		"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n" +
 			"2 0 obj<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>endobj\n" +
 			"3 0 obj<</Type/Page/Parent 2 0 R>>endobj\n" +
-			"4 0 obj<</Type/Page/Parent 2 0 R>>endobj\n%%EOF\n",
+			"4 0 obj<</Type/Page/Parent 2 0 R>>endobj\n" +
+			"trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n0\n%%EOF\n",
 	))
 	for name, content := range map[string]string{
 		"audio":      `[{"type":"input_audio","input_audio":{"data":"QUJD","format":"wav"}}]`,
