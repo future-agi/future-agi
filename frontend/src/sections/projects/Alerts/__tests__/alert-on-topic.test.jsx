@@ -109,17 +109,20 @@ function Where() {
 }
 
 const show = (alert) => {
-  mocks.sheet.alertRuleDetails = alert;
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const ui = () => (
+    <QueryClientProvider client={client}>
       <AlertsSheetView />
       <Where />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  // The sheet opens before the alert's details are read.
+  mocks.sheet.alertRuleDetails = null;
+  const { rerender } = render(ui());
+  mocks.sheet.alertRuleDetails = alert;
+  rerender(ui());
 };
 const where = () => screen.getByTestId("where").textContent;
 

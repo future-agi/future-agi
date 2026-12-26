@@ -135,7 +135,9 @@ export default function AlertsSheetView() {
       ),
     refetchInterval: (query) =>
       query.state.status === "error" ? false : 10 * 1000,
-    enabled: !!openSheetView && !onTopic,
+    // The details say which kind of alert this is, and the chart's series,
+    // unit and levels come from them.
+    enabled: hasLoadedAlertDetails && !onTopic,
     select: (data) => data?.data,
     placeholderData: keepPreviousGraphDataForMonitor(openSheetView),
     retry: false,
