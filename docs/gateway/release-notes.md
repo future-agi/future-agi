@@ -40,6 +40,29 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
 
 **Who notices:** programs that read `GET /v1/key`. **What to do:** nothing.
 
+### Daily caps cannot be turned on by API either
+
+- `budgets.admission_caps_enabled: true` is refused with HTTP `400` by every call that
+  saves settings, in the words of the page: "Daily caps can't be turned on in this
+  release." Before, the call was accepted, and then the gateway refused requests of
+  every key of the organization.
+- An older version of the settings that has daily caps on is restored as a new version
+  with daily caps off, as the page says before it restores one. Before, the restore
+  turned them on.
+- Where daily caps are on already, nothing changes: they stay on, other settings can
+  be saved beside them, and `admission_caps_enabled: false` turns them off.
+- A request that is refused because daily caps are on, and not because a cap is
+  reached, says so: the error names `budgets.admission_caps_enabled` and how to turn
+  it off.
+
+Proof: `test_no_call_turns_daily_caps_on`,
+`test_who_has_them_on_can_save_beside_them_and_turn_them_off`,
+`test_an_older_version_is_restored_with_daily_caps_off`,
+`TestARefusalByDailyCapsThatAreOnNamesTheSetting`.
+
+**Who notices:** programs that switch daily caps on by API. **What to do:** limit
+spend with a budget for the organization, a team, a user or a key.
+
 ### An event from a connected app waits while its receiver is away
 
 - The gateway keeps an accepted trigger event and sends it again until the
