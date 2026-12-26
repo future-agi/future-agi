@@ -72,3 +72,28 @@ func TestACloneTakesTheCacheMarks(t *testing.T) {
 		t.Error("the copy shares its marks with the original")
 	}
 }
+
+// Marks are a setting: they do not make an answer slower, and a limit says nothing about
+// them. A picture beside them is more than that.
+func TestCacheMarksAreASetting(t *testing.T) {
+	const claude = "anthropic.claude-haiku-4-5-20251001-v1:0"
+	mark := []CacheMark{{End: true}}
+	inContent := json.RawMessage(`[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]`)
+	picture := json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]`)
+	for name, tc := range map[string]struct {
+		route    ChatRoute
+		messages []Message
+		want     Added
+	}{
+		"beside a message":                    {RouteBedrock, []Message{{Role: "user", Content: json.RawMessage(`"hi"`), CacheMarks: mark}}, AddsSetting},
+		"in a content":                        {RouteBedrock, []Message{{Role: "user", Content: inContent}}, AddsSetting},
+		"in a content, always sent to Claude": {RouteMessages, []Message{{Role: "user", Content: inContent}}, AddsNothing},
+		"beside a message, to Claude":         {RouteMessages, []Message{{Role: "user", Content: json.RawMessage(`"hi"`), CacheMarks: mark}}, AddsSetting},
+		"none":                                {RouteBedrock, []Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}, AddsNothing},
+		"with a picture in a result":          {RouteBedrock, []Message{{Role: "tool", ToolCallID: "c", Content: picture, CacheMarks: mark}}, AddsPart},
+	} {
+		if got := AddsParts(tc.route, &ChatCompletionRequest{Model: claude, TranslatedFrom: "anthropic", Messages: tc.messages}); got != tc.want {
+			t.Errorf("%s: %d, want %d", name, got, tc.want)
+		}
+	}
+}

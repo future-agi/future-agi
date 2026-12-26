@@ -1906,7 +1906,8 @@ To send a request without a fallback, add the header
   Claude Sonnet 4. It counted at the price of five minutes, or of a shorter prompt.
 - The same marks were left out of a request to Claude that is translated on its way,
   except those of the system text.
-- A model that refuses them gets the request once more as before.
+- A model that refuses them gets the request once more as before. After a limit or an
+  overload the next try has them.
 - `x-agentcc-translation-drops` names `cache_control` when a provider has no such marks,
   such as OpenAI, which keeps prompts by itself. A mark on the whole request was named
   `cache_control_unsupported` there.
