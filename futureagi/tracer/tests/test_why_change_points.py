@@ -6,6 +6,7 @@ access."""
 
 import math
 from datetime import UTC, datetime, timedelta
+from itertools import combinations, product
 from types import SimpleNamespace
 
 import numpy as np
@@ -520,6 +521,160 @@ def test_a_side_of_only_days_of_a_few_rows_is_not_told_from_the_other():
     # A side that is short however many rows a day has is only short.
     short = change_points.split_at(counted(*STEADY, (90, 40)), at, fewest=FEW)
     assert short["is_noise"] is True and "thin" not in short
+
+
+DAY = timedelta(days=1)
+
+
+def alone(*values, step=HOUR, n=1):
+    """A project's rate read from ``n`` rows an hour (or a day)."""
+    return [
+        {"t": T0 + i * step, "value": float(value), "n": n}
+        for i, value in enumerate(values)
+    ]
+
+
+def own(points):
+    """What moved a project's own rate, as its explanation asks."""
+    return change_points.detect(points, largest=True, fewest=FEW, by_order=True)
+
+
+@pytest.mark.parametrize("step", [HOUR, DAY])
+@pytest.mark.parametrize("was, now", [(100, 0), (0, 100)])
+@pytest.mark.parametrize("n", [1, 2])
+def test_six_that_pass_then_six_that_fail_are_a_change(step, was, now, n):
+    """One trace an hour (or a day), of one eval result or two spans: none can
+    be read alone, and together they are a change that chance gives in 2 of
+    the 924 orders six of twelve can come in. The levels are the rows' own."""
+    points = alone(*[was] * 6, *[now] * 6, step=step, n=n)
+    result = own(points)
+    onset = result["onset"]
+    assert (onset["t"], onset["delta"]) == (points[6]["t"], now - was)
+    assert onset["direction"] == ("up" if now > was else "down")
+    assert onset["p"] == pytest.approx(2 / 924)
+    assert result["is_noise"] is False and result["pooled"] is True
+    assert [segment["mean"] for segment in result["segments"]] == [was, now]
+    # A day of a few rows is still no ordinary day to read a range from.
+    assert result["normal_band"] == change_points.NO_BAND
+    # Around a time the caller names, as around a release.
+    named = change_points.split_at(points, points[6]["t"], fewest=FEW, by_order=True)
+    assert named["onset"] == onset
+    # A topic's and an Ask answer's points go by the rows they hold together.
+    held = change_points.detect(points, largest=True, fewest=FEW)
+    assert held["onset"] is None and held["thin"] is True
+
+
+@pytest.mark.parametrize("step", [HOUR, DAY])
+def test_the_same_twelve_results_mixed_are_no_change(step):
+    """Four of six against two of six, in each of the 225 orders they can come
+    in, and five against one."""
+    for passed in combinations(range(6), 4):
+        for later in combinations(range(6, 12), 2):
+            values = [100 if i in (*passed, *later) else 0 for i in range(12)]
+            assert own(alone(*values, step=step))["is_noise"] is True, values
+    for failed, passed in product(range(6), range(6, 12)):
+        values = [100 * ((i < 6) != (i in (failed, passed))) for i in range(12)]
+        assert own(alone(*values, step=step))["is_noise"] is True, values
+
+
+@pytest.mark.parametrize(
+    "values, n",
+    [
+        # One result at a time, more of them failing as the hours go by.
+        ([100, 100, 100, 0, 100, 100, 0, 100, 0, 0, 100, 0], 1),
+        # Two at a time.
+        ([100, 100, 100, 50, 100, 50, 50, 0, 50, 0, 0, 0], 2),
+        # Four at a time, a little lower every hour.
+        ([100, 100, 75, 100, 75, 75, 50, 75, 50, 50, 25, 50], 4),
+    ],
+)
+@pytest.mark.parametrize("step", [HOUR, DAY])
+def test_a_few_results_that_slide_do_not_break_at_an_hour(values, n, step):
+    assert own(alone(*values, step=step, n=n))["is_noise"] is True
+
+
+@pytest.mark.parametrize("n", [1, 2, 4])
+def test_an_hours_dip_that_goes_back_is_no_change(n):
+    for hour in range(12):
+        values = [0 if i == hour else 100 for i in range(12)]
+        assert own(alone(*values, n=n))["is_noise"] is True, hour
+
+
+def test_days_too_few_to_tell_stay_so_for_a_projects_own_rate():
+    """Five days of three rows on each side: chance parts ten days as cleanly
+    in 2 of 252 orders. Three days of one session after eleven busy ones, and
+    six before fourteen, are a few rows among many that read otherwise."""
+    before = [(100, 3), (67, 3), (100, 3), (100, 3), (67, 3)]
+    after = [(0, 3), (33, 3), (0, 3), (33, 3), (0, 3)]
+    for days in (
+        [*before, *after],
+        [*STEADY, *STEADY[:4], *[(100, 1)] * 3],
+        [*[(0, 1)] * 6, *STEADY, *STEADY],
+    ):
+        result = own(counted(*days))
+        assert result["onset"] is None and result["thin"] is True, days
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ([1, 2, 6, 1, 1, 6], [2, 6, 1, 1, 6, 1]),
+        ([4] * 6, [6] * 6),
+        # A day at three to six an hour, then six hours that all fail.
+        ([3, 6, 4, 5, 2, 4] * 4, [4, 3, 6, 2, 4, 3]),
+    ],
+)
+def test_a_few_busier_hours_do_not_silence_the_others(before, after):
+    """Some hours hold five results or more, and too few of them on one side
+    to show the break: all the hours are read together."""
+    rows = [*before, *after]
+    levels = [*[100] * len(before), *[0] * len(after)]
+    points = [{**point, "n": n} for point, n in zip(alone(*levels), rows, strict=True)]
+    result = own(points)
+    assert result["onset"]["t"] == points[len(before)]["t"]
+    assert result["onset"]["delta"] == -100 and result["pooled"] is True
+
+
+def test_a_few_quiet_hours_after_busy_ones_are_no_change():
+    """Twelve hours of eight results that pass, then six of one that fails: the
+    quiet hours are another kind of traffic, not the busy ones in an order."""
+    result = own(counted(*[(100, 8)] * 12, *[(0, 1)] * 6))
+    assert result["onset"] is None and result["thin"] is True
+
+
+def test_a_break_that_was_searched_for_needs_more_than_one_named():
+    """Eight that pass, then seven of which one does: as clean in 7 of 5,005
+    orders where the break was named, and in 16 with every place it was looked
+    for at."""
+    points = alone(*[100] * 8, 0, 0, 0, 100, 0, 0, 0)
+    at = points[8]["t"]
+    assert change_points.detect(points, largest=True)["onset"]["t"] == at
+    named = change_points.split_at(points, at, fewest=FEW, by_order=True)
+    assert named["onset"]["p"] == pytest.approx(7 / 5005)
+    searched = own(points)
+    assert searched["onset"] is None and searched["thin"] is True
+
+
+@pytest.mark.parametrize("turned", ["000111", "0010111", "00000111", "0001011011"])
+def test_the_chance_of_an_order_is_counted_over_every_order(turned):
+    """Against each order written out."""
+    these = [mark == "1" for mark in turned]
+    n, total = len(these), sum(these)
+
+    def apart(order, place):
+        gap = abs(n * sum(order[:place]) - place * total)
+        return gap / math.sqrt(place * (n - place))
+
+    places = range(change_points.MIN_SEGMENT, n - change_points.MIN_SEGMENT + 1)
+    orders = [[i in held for i in range(n)] for held in combinations(range(n), total)]
+    for k in places:
+        seen = apart(these, k) - 1e-9
+        for looked in (places, [k]):
+            as_far = sum(
+                any(apart(order, place) >= seen for place in looked) for order in orders
+            )
+            found = change_points._order_chance(these, k, looked)
+            assert found == pytest.approx(as_far / len(orders)), (k, looked)
 
 
 def test_series_reads_are_bounded():

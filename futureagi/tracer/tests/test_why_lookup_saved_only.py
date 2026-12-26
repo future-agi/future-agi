@@ -307,6 +307,38 @@ def test_a_rate_has_no_move_to_time_in_days_of_a_few_readings(now, metric, scale
     assert onset(40)["t"] == now - timedelta(days=3)
 
 
+@pytest.mark.parametrize(
+    "metric, scale, moves",
+    [
+        ({"type": "topic_measure", "id": "resolution_rate"}, 0.01, False),
+        ({"type": "system_metric", "id": "error_rate"}, 1, True),
+        ({"type": "eval_metric", "id": str(uuid4())}, 1, True),
+    ],
+)
+def test_twelve_days_of_one_reading_time_a_move_as_their_explanation_does(
+    now, metric, scale, moves
+):
+    """Six days at 100%, then six at 0%, one reading each: a project's own
+    rate moved there, and a topic's has too few sessions, as its list says.
+    Four of six against two of six is no move of either."""
+    query = {"metric": metric, "start": now - timedelta(days=12), "end": now}
+    plan = {"bucket": "day", "end": now}
+
+    def onset(*levels):
+        points = [
+            {"t": now - timedelta(days=12 - i), "value": level * scale, "n": 1}
+            for i, level in enumerate(levels)
+        ]
+        return lookup._onset(points, query, plan)
+
+    found = onset(*[100] * 6, *[0] * 6)
+    if moves:
+        assert (found["t"], found["direction"]) == (now - timedelta(days=6), "down")
+    else:
+        assert found is None
+    assert onset(100, 0, 100, 100, 0, 100, 0, 100, 0, 0, 100, 0) is None
+
+
 def test_a_topics_days_say_how_many_readings_they_hold(monkeypatch, now):
     rows = [{"date": "2026-12-20", "sessions": 40, "readings": 2, "measure": 0.5}]
     monkeypatch.setattr(analytics, "daily", lambda *_, **__: {"t1": rows})

@@ -641,10 +641,10 @@ def _series(project, queries: list[dict], plans: list[dict], topics: dict) -> li
 def _onset(points, query: dict, plan: dict) -> dict | None:
     """The move inside the query's window: ``{t, direction, bucket}``, or
     None when nothing moved there. A rate moves by the same rule as in its
-    explanation: not in days (or hours) of a few readings."""
+    explanation: days (or hours) of a few readings count only together."""
     if not points or len(points) < MIN_POINTS:
         return None
-    min_effect, fewest = 0.0, 0
+    min_effect, fewest, by_order = 0.0, 0, False
     metric = query["metric"]
     if metric["type"] == TOPIC_MEASURE:
         if _measure_unit(metric["id"]) == "pct":
@@ -652,10 +652,10 @@ def _onset(points, query: dict, plan: dict) -> dict | None:
             points = [{**point, "value": 100 * point["value"]} for point in points]
             min_effect, fewest = 100 * MIN_RATE_EFFECT, change_points.FEW_ROWS
     elif series.unit_of(metric) == "%":
-        fewest = change_points.FEW_ROWS
+        fewest, by_order = change_points.FEW_ROWS, True
     # The shift the explanation this row starts will start from.
     found = change_points.detect(
-        points, min_effect=min_effect, largest=True, fewest=fewest
+        points, min_effect=min_effect, largest=True, fewest=fewest, by_order=by_order
     )
     onset = found.get("onset") or {}
     if found.get("is_noise") or not onset.get("delta"):

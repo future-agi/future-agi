@@ -614,7 +614,7 @@ def _across_release(
     )
     same_weekday = compare.get("baseline") == SAME_WEEKDAY
     change = change_points.split_at(
-        closed, at, same_weekday=same_weekday, fewest=_fewest(unit)
+        closed, at, same_weekday=same_weekday, **_few_rule(metric, unit)
     )
     change = _with_range(change, unit)
     change["sides"] = {
@@ -742,6 +742,18 @@ def _fewest(unit: str) -> int:
     return change_points.FEW_ROWS if unit == "%" else 0
 
 
+def _few_rule(metric: dict, unit: str) -> dict[str, Any]:
+    """How ``change_points`` reads a number's points of fewer than ``_fewest``
+    rows. A project's own rate can change in them by the order they came in
+    (``by_order``). A topic's and an Ask answer's go only by the rows they hold
+    together: the Topics list and the Ask page call nothing a change from fewer
+    than 30 rows a side."""
+    rule: dict[str, Any] = {"fewest": _fewest(unit)}
+    if rule["fewest"] and metric["type"] in (series.SYSTEM_METRIC, series.EVAL_METRIC):
+        rule["by_order"] = True
+    return rule
+
+
 def _with_range(change: dict, unit: str) -> dict:
     """``change`` without a normal range that says nothing
     (``explain.says_nothing``), and ``wide`` when it had one, so the answer
@@ -785,7 +797,7 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     )
     compare = explanation.request.get("compare") or {}
     same_weekday = compare.get("baseline", SAME_WEEKDAY) == SAME_WEEKDAY
-    fewest = _fewest(found["unit"])
+    few_rule = _few_rule(metric, found["unit"])
     split_at = explanation.request.get("split_at")
     sides = _compared_sides(explanation)
     if split_at and metric["type"] == series.ASK_ANSWER:
@@ -803,12 +815,12 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
         # after it against the days before it, with no break searched for.
         timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
         change = change_points.split_at(
-            timed, _at(split_at), same_weekday=same_weekday, fewest=fewest
+            timed, _at(split_at), same_weekday=same_weekday, **few_rule
         )
     else:
         # What moved the number most, not the first small move of the window.
         change = change_points.detect(
-            closed, same_weekday=same_weekday, largest=True, fewest=fewest
+            closed, same_weekday=same_weekday, largest=True, **few_rule
         )
         onset = change.get("onset")
         if (

@@ -745,6 +745,36 @@ def test_a_topic_does_not_rise_in_days_of_one_session(
     assert model["event_id"] == switch["id"]
 
 
+@pytest.mark.parametrize("compared", [True, False])
+def test_a_topic_of_twelve_sessions_goes_by_the_topics_lists_floor(
+    auth_client, observe_project, subject, monkeypatch, compared
+):
+    """One session a day, six resolved and then six not: a change of a
+    project's own rate, and too few sessions for a topic's, whether its page
+    sets the two weeks apart or the days are searched. The Topics list calls
+    no change on them either."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    resolved = [(ago, 1, 1) for ago in range(13, 7, -1)]
+    unresolved = [(ago, 1, 0) for ago in range(6, 0, -1)]
+    _seeded(observe_project, subject, now, [*resolved, *unresolved])
+    if compared:
+        row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    else:
+        body = _request(observe_project, subject.pk)
+        body.update(
+            start=(now - timedelta(days=14)).isoformat(),
+            end=now.isoformat(),
+            bucket="day",
+        )
+        row = _row(_start(auth_client, body))
+
+    result, _ = _explained(row, monkeypatch)
+
+    assert result["change"]["onset"] is None
+    assert result["verdict"]["headline"] == "Too few to tell"
+    assert _on_the_page(observe_project, subject, now, 7)["significant"] is False
+
+
 def test_a_range_that_holds_nearly_any_rate_is_not_given(
     auth_client, observe_project, subject, monkeypatch
 ):
