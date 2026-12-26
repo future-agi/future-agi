@@ -55,20 +55,28 @@ var (
 
 	// embedded are texts that become a chat request each for the checks.
 	embedded = [3]int64{500, 705, 1575}
+	// readTexts are the same on a route whose body a limit of tokens per minute reads.
+	readTexts = [3]int64{720, 720, 1575}
+	// partTexts are the texts in a content part of a type that the gateway does not know.
+	partTexts = entryList{name: "text", object: always(470), str: always(470)}
 
-	// entryLists are the lists of each route's body, by the names of their keys.
+	// entryLists are the lists of each route's body, by the names of their keys. A limit
+	// of tokens per minute reads a body as a check does, so what is decoded only to be
+	// read costs the same without a check.
 	entryLists = map[string][]entryList{
 		"/v1/chat/completions": chatLists,
 		batchRoute:             append([]entryList{{name: "requests", object: always(batchItemMemory), decoded: true}}, chatLists...),
 		"/v1/messages": {
-			{name: "messages", object: [3]int64{690, 920, 920}},
+			{name: "messages", object: always(920)},
 			{name: "tools", object: always(460)},
-			{name: "content", object: [3]int64{470, 490, 500}, str: [3]int64{470, 490, 500}},
+			{name: "content", object: [3]int64{490, 490, 500}, str: [3]int64{490, 490, 500}},
+			partTexts,
 			{name: "stop_sequences", object: always(340), str: always(340)},
 		},
 		"/v1/responses": {
-			{name: "input", object: [3]int64{450, 880, 1500}},
-			{name: "content", object: [3]int64{120, 350, 1020}, str: chatContent.str},
+			{name: "input", object: [3]int64{880, 880, 1500}},
+			{name: "content", object: [3]int64{350, 350, 1020}, str: chatContent.str},
+			partTexts,
 		},
 		"/v1/embeddings": {
 			{name: "input", object: always(320), str: embedded, number: always(320)},
@@ -78,7 +86,7 @@ var (
 			stopTexts,
 		},
 		GenAIRoot:        genAILists([3]int64{260, 260, 630}),
-		genAIWithoutText: genAILists([3]int64{260, 480, 750}),
+		genAIWithoutText: genAILists([3]int64{480, 480, 750}),
 		// It counts the tokens itself, and no check reads it.
 		"/v1/count_tokens": {
 			{name: "messages", object: always(600)},
@@ -86,25 +94,27 @@ var (
 			{name: "content", object: always(100), str: always(90)},
 		},
 		"/v1/messages/count_tokens": {
-			{name: "messages", object: [3]int64{650, 690, 1260}},
+			{name: "messages", object: [3]int64{690, 690, 1260}},
 			{name: "content", object: [3]int64{270, 270, 630}},
-			{name: "system", object: [3]int64{200, 300, 520}},
+			partTexts,
+			{name: "system", object: [3]int64{300, 300, 520}},
 			{name: "tools", object: [3]int64{460, 460, 480}},
 		},
 		"/v1/rerank": {
-			{name: "documents", str: [3]int64{500, 500, 1180}},
+			{name: "documents", object: [3]int64{500, 500, 1180}, str: [3]int64{500, 500, 1180}},
 		},
 		"/v1/search": {
-			{name: "query", str: embedded},
+			{name: "query", object: readTexts, str: readTexts},
 		},
-		// They go to the provider as they came, and only the checks decode them.
+		// They go to the provider as they came, and are decoded only to be read.
 		assistantsAPI: {
-			{name: "messages", object: [3]int64{60, 650, 1320}},
-			{name: "additional_messages", object: [3]int64{60, 650, 1320}},
-			{name: "content", object: [3]int64{60, 270, 630}},
-			{name: "tool_outputs", object: [3]int64{60, 560, 1230}},
-			{name: "tools", object: [3]int64{60, 90, 260}},
-			{name: "query", str: [3]int64{60, 720, 1330}},
+			{name: "messages", object: [3]int64{650, 650, 1320}},
+			{name: "additional_messages", object: [3]int64{650, 650, 1320}},
+			{name: "content", object: [3]int64{270, 270, 630}},
+			partTexts,
+			{name: "tool_outputs", object: [3]int64{560, 560, 1230}},
+			{name: "tools", object: [3]int64{90, 90, 260}},
+			{name: "query", object: readTexts, str: readTexts},
 		},
 	}
 )
@@ -122,8 +132,8 @@ func genAILists(part [3]int64) []entryList {
 		{name: "parts", object: part, decoded: true},
 		{name: "contents", object: always(100), decoded: true},
 		{name: "tools", object: [3]int64{700, 700, 900}, decoded: true},
-		{name: "functionDeclarations", object: [3]int64{300, 620, 900}, decoded: true},
-		{name: "function_declarations", object: [3]int64{300, 620, 900}, decoded: true},
+		{name: "functionDeclarations", object: [3]int64{620, 620, 900}, decoded: true},
+		{name: "function_declarations", object: [3]int64{620, 620, 900}, decoded: true},
 		{name: "stopSequences", object: always(340), str: always(340)},
 		{name: "stop_sequences", object: always(340), str: always(340)},
 	}

@@ -304,6 +304,21 @@ func TestAnEntryCountsForWhatItsCheckNeeds(t *testing.T) {
 		{assistantsAPI, `{"tool_outputs":[`, `{"tool_call_id":"a","output":"a@b.co"}`, `]}`, ReadingChecks, 633},
 		{assistantsAPI, `{"tool_outputs":[`, `{"tool_call_id":"a","output":"a@b.co"}`, `]}`, RewritingChecks, 1299},
 		{assistantsAPI, `{"tools":[`, `{"type":"function","function":{"name":"a"}}`, `]}`, RewritingChecks, 398},
+		// A limit of tokens per minute reads these without a check.
+		{"/v1/messages", `{"messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, NoChecks, 936},
+		{"/v1/responses", `{"input":[`, `{"role":"user","content":"a@b.co"}`, `]}`, NoChecks, 663},
+		{"/v1/responses", `{"input":[{"content":[`, `{"type":"input_text","text":"a@b.co"}`, `]}]}`, NoChecks, 350},
+		{assistantsAPI, `{"messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, NoChecks, 674},
+		{assistantsAPI, `{"tool_outputs":[`, `{"tool_call_id":"a","output":"a@b.co"}`, `]}`, NoChecks, 633},
+		{assistantsAPI, `{"query":[`, `"a"`, `]}`, NoChecks, 693},
+		// A part of a type that the gateway does not know can have a list of texts.
+		{"/v1/messages", `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, RewritingChecks, 430},
+		{"/v1/messages/count_tokens", `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, NoChecks, 388},
+		{"/v1/responses", `{"input":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, ReadingChecks, 451},
+		{assistantsAPI, `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, ReadingChecks, 415},
+		// null is an empty text there.
+		{"/v1/rerank", `{"documents":[`, `null`, `]}`, ReadingChecks, 409},
+		{"/v1/search", `{"query":[`, `null`, `]}`, ReadingChecks, 409},
 		{genAIWithoutText, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, ReadingChecks, 511},
 		{genAIWithoutText, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, RewritingChecks, 776},
 	} {
