@@ -20,7 +20,9 @@ from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
 from tfc.temporal.schedules import ALL_SCHEDULES
 from tfc.temporal.schedules.billing import check_usage_counting_activity
 
-pytestmark = pytest.mark.integration
+# The job closes old database connections around its work, as every job does. Django asks
+# an open one for its state then, and an earlier test in the same process may have left one.
+pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
 GROUP = "billing_consumer"
 ALARMS = ("usage_counting_job_had_ended", "usage_counting_behind")

@@ -114,12 +114,18 @@ func TestUsageCacheCreationRoundTrip(t *testing.T) {
 	}
 }
 
+// A count that cannot be read is not taken for one, and does not cost the answer that it
+// comes with.
 func TestUsage_InvalidAliases(t *testing.T) {
-	for _, raw := range []string{`{"input_tokens":"7"}`, `{"output_tokens":1.5}`, `{"input_tokens":9223372036854775808}`, `{"output_tokens":{}}`, `{"input_tokens":`} {
+	for _, raw := range []string{`{"input_tokens":"many"}`, `{"output_tokens":1.5}`, `{"input_tokens":9223372036854775808}`, `{"output_tokens":{}}`} {
 		var u Usage
-		if err := json.Unmarshal([]byte(raw), &u); err == nil {
-			t.Errorf("accepted invalid usage %s", raw)
+		if err := json.Unmarshal([]byte(raw), &u); err != nil || u.HasPromptTokens() || u.HasCompletionTokens() || !u.NeedsTokenEstimate() {
+			t.Errorf("%s: %v, %+v", raw, err, u)
 		}
+	}
+	var u Usage
+	if err := json.Unmarshal([]byte(`{"input_tokens":`), &u); err == nil {
+		t.Error("accepted a usage that is cut off")
 	}
 }
 
