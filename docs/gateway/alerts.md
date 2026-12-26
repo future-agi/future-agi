@@ -23,7 +23,9 @@ variables when it builds the default trust store. Without it, the send
 fails, and the alert and **Send test** say that the certificate could not be
 verified.
 
-An alert that was last saved in a version before this check still sends its mail
-when the certificate cannot be verified. Its line under **Email alerts** says so
-then. Give the mail server a certificate that can be verified, or set
-`SSL_CERT_FILE`, and save the alert again: from then on it is checked.
+An alert that was made in a version before this check still sends its mail when the
+certificate cannot be verified. A notice above **Email alerts** and in the alert's form
+says so then. Give the mail server a certificate that can be verified, or set
+`SSL_CERT_FILE`, and use **Send test**: the notice goes away. The certificate is
+required once the host, the port, the username, the password or TLS of the alert
+changes. Any other edit leaves the alert as it is.

@@ -306,6 +306,39 @@ describe("EmailAlertDialog", () => {
     await vi.waitFor(() => expect(update).toBeDisabled());
   });
 
+  it("says in the form, whole, why the last email failed and that a certificate is not verified", () => {
+    const alert = {
+      id: "a1",
+      name: "Errors",
+      recipients: ["ops@example.com"],
+      events: ["error.occurred"],
+      provider: "smtp",
+      provider_config: { host: "mail.example.com", port: 587 },
+      last_error: "The SMTP server did not accept the username and password.",
+      certificate_unverified: true,
+    };
+    const { rerender } = render(
+      <EmailAlertDialog open onClose={vi.fn()} alert={alert} />,
+    );
+    expect(
+      screen.getByText(
+        "Last delivery failed: The SMTP server did not accept the username and password.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/certificate could not be verified.*then use Send test/),
+    ).toBeInTheDocument();
+    rerender(
+      <EmailAlertDialog
+        open
+        onClose={vi.fn()}
+        alert={{ ...alert, last_error: null, certificate_unverified: false }}
+      />,
+    );
+    expect(screen.queryByText(/could not be verified/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last delivery failed/)).not.toBeInTheDocument();
+  });
+
   it("shows what a saved alert is missing as soon as it opens", async () => {
     render(
       <EmailAlertDialog

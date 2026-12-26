@@ -26,7 +26,7 @@ import {
 } from "../constants/gatewayAdmin";
 import LogStorageOffNotice from "../webhooks/LogStorageOffNotice";
 import EmailAlertDialog from "./EmailAlertDialog";
-import { EVENT_OPTIONS } from "./emailAlertEvents";
+import { CERTIFICATE_UNVERIFIED, EVENT_OPTIONS } from "./emailAlertEvents";
 import {
   useDeleteEmailAlert,
   useEmailAlerts,
@@ -48,9 +48,6 @@ const Cell = ({ children }) => (
   </Box>
 );
 Cell.propTypes = { children: PropTypes.node };
-
-const CERTIFICATE_UNVERIFIED =
-  "The mail server's certificate could not be verified. Emails are still sent. Give the server a certificate that can be verified, or set SSL_CERT_FILE for the service that sends alerts, and save this alert again. From then on it is checked.";
 
 // The alert's name, when it was last sent, its last failed delivery and what is
 // wrong with its mail server.
@@ -86,11 +83,9 @@ function NameCell({ data }) {
         </OverflowTooltip>
       )}
       {data.certificate_unverified && (
-        <OverflowTooltip title={CERTIFICATE_UNVERIFIED}>
-          <Typography typography="s3" color="warning.main" noWrap>
-            {CERTIFICATE_UNVERIFIED}
-          </Typography>
-        </OverflowTooltip>
+        <Typography typography="s3" color="warning.main" noWrap>
+          Certificate not verified
+        </Typography>
       )}
     </Stack>
   );
@@ -336,6 +331,8 @@ export default function EmailAlertsCard() {
     (alert) => alert.delivery_worker_available === false,
   );
 
+  const unverified = alerts.filter((alert) => alert.certificate_unverified);
+
   const openDialog = (alert) => {
     setEditingAlert(alert);
     setDialogOpen(true);
@@ -404,6 +401,16 @@ export default function EmailAlertsCard() {
               budgets send no emails. Send test still works.
             </LogStorageOffNotice>
           </Box>
+        )}
+        {unverified.length > 0 && (
+          <Alert
+            severity="warning"
+            sx={{ mb: 1.5, overflowWrap: "anywhere" }}
+            data-testid="gateway-email-alerts-certificate"
+          >
+            {unverified.map((alert) => alert.name).join(", ")}:{" "}
+            {CERTIFICATE_UNVERIFIED}
+          </Alert>
         )}
         {isLoading && <ContentSkeleton rows={3} label="Loading email alerts" />}
         {!isLoading && isError && (
