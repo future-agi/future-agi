@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   asJson,
+  charactersIn,
   dirOf,
   find,
+  lengthOf,
   repeats,
   shapeOf,
   shared,
@@ -186,6 +188,14 @@ describe("what a text is", () => {
     expect(shapeOf("| a |\n| - |\n| 1 |\n| 2 |")).toBe("table of 2 rows");
     expect(shapeOf("1. a\n2. b\n3. c")).toBe("list of 3");
     expect(shapeOf("one")).toBe("1 word");
+  });
+
+  it("says a length as its readers count it", () => {
+    expect(lengthOf("one two  three")).toBe("3 words");
+    // In Chinese and Japanese characters, without the spaces between them.
+    expect(lengthOf("三，天地人之道也。 三")).toBe("10 characters");
+    expect(shapeOf("天地人之道也。")).toBe("7 characters");
+    expect(charactersIn(" ab c ")).toBe(4);
   });
 
   it("counts wide letters twice and tells which way a text runs", () => {

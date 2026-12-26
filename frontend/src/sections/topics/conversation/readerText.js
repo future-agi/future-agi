@@ -439,6 +439,23 @@ export function wordsIn(text) {
   return n;
 }
 
+/** How many characters a text has. Whoever counts them in Chinese or Japanese
+ * counts no spaces. */
+export const charactersIn = (text) =>
+  isCounted(text) ? text.replace(/\s/g, "").length : text.trim().length;
+
+const SIGNS_ALONE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+/** Whether a text is counted in characters: mostly Chinese or Japanese. */
+const isCounted = (text) =>
+  (text.match(SIGNS_ALONE) || []).length > text.length / 4;
+
+/** How long a text is, as its readers count: "132 words", "675 characters". */
+export const lengthOf = (text) =>
+  isCounted(text)
+    ? count(charactersIn(text), "character")
+    : count(wordsIn(text), "word");
+
 /** A line of a list: its indent, its mark and its words. */
 export const ITEM = /^(\s*)([-*+•]|\d{1,4}[.)])\s+(.*)$/;
 
@@ -451,7 +468,7 @@ export function shapeOf(text) {
   if (rows >= 4) return `table of ${rows - 2} rows`;
   const items = all.filter((line) => ITEM.test(line)).length;
   if (items >= 3) return `list of ${items}`;
-  return count(wordsIn(text), "word");
+  return lengthOf(text);
 }
 
 /** How many lines with words a text has. */

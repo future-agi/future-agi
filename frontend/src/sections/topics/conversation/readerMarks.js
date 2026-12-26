@@ -7,10 +7,10 @@ import {
   count,
   find,
   grouped,
+  lengthOf,
   plain,
   sizeOf,
   widened,
-  wordsIn,
 } from "./readerText";
 import { cap, inWords } from "./readerWords";
 
@@ -276,20 +276,19 @@ function tuckParagraph(unit, k, open) {
   const to = quotes.length
     ? quotes.at(-1).at + quotes.at(-1).node.value.length
     : 800;
-  const words = (value) => count(wordsIn(value), "word");
   const after =
     s.length - (to + 300) > CRUMB &&
     tuck(unit.el, to + 300, s.length, {
       key: `after${k}`,
       open,
-      label: (value) => `${words(value)} more`,
+      label: (value) => `${lengthOf(value)} more`,
     });
   const before =
     from - 300 > CRUMB &&
     tuck(unit.el, 0, from - 300, {
       key: `before${k}`,
       open,
-      label: (value) => `${words(value)} before`,
+      label: (value) => `${lengthOf(value)} before`,
     });
   return after || before;
 }

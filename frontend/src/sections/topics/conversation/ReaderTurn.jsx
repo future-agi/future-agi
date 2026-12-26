@@ -37,7 +37,14 @@ import {
   Press,
   ToTurn,
 } from "./ReaderParts";
-import { asJson, count, grouped, plain, shapeOf, wordsIn } from "./readerText";
+import {
+  asJson,
+  count,
+  grouped,
+  lengthOf,
+  plain,
+  shapeOf,
+} from "./readerText";
 import {
   clock,
   dayOf,
@@ -112,7 +119,7 @@ function UserWords({ message, x, first, whole }) {
           <span>
             {whole
               ? "Fold"
-              : `All ${rows > 10 ? count(rows, "line") : count(wordsIn(text), "word")}`}
+              : `All ${rows > 10 ? count(rows, "line") : lengthOf(text)}`}
             <span className="hides" />
           </span>
         </Fold>
@@ -616,7 +623,7 @@ Reply.propTypes = {
 // took, and what one can do with it.
 function Foot({ x, said, long, whole, raw }) {
   const { model, act } = useReader();
-  const words = said ? count(wordsIn(said.text), "word") : "";
+  const words = said ? lengthOf(said.text) : "";
   return (
     <div className="foot">
       {long && (
