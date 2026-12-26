@@ -272,6 +272,19 @@ def test_totals_by_trace_ids_prunes_by_project():
     assert "project_id IN" not in client2.sql
 
 
+def test_cost_by_trace_ids_prunes_by_project():
+    client = _RecordingClient()
+    _reader_with(client).cost_by_trace_ids(["t1"], ["p1"])
+    assert "FINAL" not in client.sql
+    assert "is_deleted = 0" in client.sql
+    assert "project_id IN %(project_ids)s" in client.sql
+    assert "countIf(" in client.sql
+    assert client.params.get("project_ids") == ("p1",)
+    client2 = _RecordingClient()
+    _reader_with(client2).cost_by_trace_ids(["t1"])
+    assert "project_id IN" not in client2.sql
+
+
 def test_project_root_count_event_window_prunes_on_start_time():
     client = _RecordingClient()
     _reader_with(client).count_with_filters(
