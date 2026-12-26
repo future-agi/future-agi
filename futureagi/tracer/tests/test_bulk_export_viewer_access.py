@@ -26,13 +26,18 @@ def _make_observe_project(organization, workspace, name: str) -> Project:
     )
 
 
-def test_workspace_viewer_can_create_and_poll_one_off_export(organization, workspace):
+def test_workspace_viewer_can_create_and_poll_one_off_export(
+    organization, workspace, django_capture_on_commit_callbacks
+):
     project = _make_observe_project(
         organization, workspace, f"viewer-export-{uuid.uuid4().hex[:6]}"
     )
     viewer_client = _viewer_client(organization, workspace)
 
-    with patch("tracer.views.bulk_export.process_bulk_export.delay") as mock_delay:
+    with (
+        patch("tracer.views.bulk_export.process_bulk_export.delay") as mock_delay,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         resp = viewer_client.post(
             "/tracer/bulk-exports/",
             {
@@ -58,7 +63,9 @@ def test_workspace_viewer_can_create_and_poll_one_off_export(organization, works
     assert poll.json()["id"] == str(job.id)
 
 
-def test_other_workspace_viewer_gets_404_for_one_off_export(organization, workspace):
+def test_other_workspace_viewer_gets_404_for_one_off_export(
+    organization, workspace, django_capture_on_commit_callbacks
+):
     project = _make_observe_project(
         organization, workspace, f"viewer-scope-{uuid.uuid4().hex[:6]}"
     )
@@ -69,7 +76,10 @@ def test_other_workspace_viewer_gets_404_for_one_off_export(organization, worksp
     )
     other_viewer_client = _viewer_client(organization, other_ws)
 
-    with patch("tracer.views.bulk_export.process_bulk_export.delay") as mock_delay:
+    with (
+        patch("tracer.views.bulk_export.process_bulk_export.delay") as mock_delay,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         resp = other_viewer_client.post(
             "/tracer/bulk-exports/",
             {
