@@ -545,6 +545,18 @@ describe("Annotation scores", () => {
     );
   });
 
+  it("shows no truncation notes when nothing was cut", () => {
+    const { unmount } = renderView();
+    expect(screen.getAllByTestId("score-row")).toHaveLength(2);
+    expect(screen.queryByText(/more scores than are listed/i)).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
+    unmount();
+    renderView(`${PAGE}?score=t`);
+    expect(screen.getAllByTestId("score-bar")).toHaveLength(2);
+    expect(screen.queryByText(/most frequent values/i)).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
   it("offers a shorter range where the other score was given too often", () => {
     hook.report = {
       isLoading: false,
