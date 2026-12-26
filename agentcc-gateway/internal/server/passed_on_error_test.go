@@ -26,7 +26,21 @@ func TestErrorWithChargeKeepsTheEventAsItCame(t *testing.T) {
 			"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"a \\u00e9 }\",\"metadata\":{" + said + "}},\"request_id\":\"r\"}\n\n"},
 		{"with metadata", `data: {"error":{"metadata":{"raw":1},"code":5}}` + "\n\n", `data: {"error":{"metadata":{"raw":1,` + said + `},"code":5}}` + "\n\n"},
 		{"with empty metadata", `data: {"error":{"metadata":{}}}` + "\n\n", `data: {"error":{"metadata":{` + said + `}}}` + "\n\n"},
-		{"an empty error object", `data: {"error": {}}` + "\n\n", `data: {"error":{"metadata":{` + said + `}}}` + "\n\n"},
+		{"an empty error object", `data: {"error": {}}` + "\n\n", `data: {"error": {"metadata":{` + said + `}}}` + "\n\n"},
+		{"metadata of another kind", `data: {"error":{"metadata":"m"}}` + "\n\n", `data: {"error":{"metadata":"m"}}` + "\n\n"},
+		{"metadata that is null", `data: {"error":{"metadata":null,"code":5}}` + "\n\n", `data: {"error":{"metadata":{` + said + `},"code":5}}` + "\n\n"},
+		{"the provider's own word", `data: {"error":{"metadata":{"charged":false,"raw":1,"own_key":[1, {"a":2}]}}}` + "\n\n", `data: {"error":{"metadata":{"charged":true,"raw":1,"own_key":true}}}` + "\n\n"},
+		{"one of its words, twice", `data: {"error":{"metadata":{"charged":"no","raw":1,"ch\u0061rged":0}}}` + "\n\n", `data: {"error":{"metadata":{"charged":true,"raw":1,"ch\u0061rged":true,"own_key":true}}}` + "\n\n"},
+		{"two objects of the name", `data: {"error":{"code":1},"error":{"code":2}}` + "\n\n", `data: {"error":{"code":1},"error":{"code":2,"metadata":{` + said + `}}}` + "\n\n"},
+		{"blanks", `data:  { "error" : { "code" : 5 , "metadata" : { } } } ` + "\n\n", `data:  { "error" : { "code" : 5 , "metadata" : { ` + said + `} } } ` + "\n\n"},
+		{"other lines", "\n: note\nid: 7\nevent: error\nretry: 3000\ndata: {\"error\":{\"code\":5}}\n: end\n\n", "\n: note\nid: 7\nevent: error\nretry: 3000\ndata: {\"error\":{\"code\":5,\"metadata\":{" + said + "}}}\n: end\n\n"},
+		{"other line ends", "event: error\r\ndata: {\"error\":{\"code\":5}}\r\n\r\n", "event: error\r\ndata: {\"error\":{\"code\":5,\"metadata\":{" + said + "}}}\r\n\r\n"},
+		{"a payload on several lines", "event: error\ndata: {\ndata:   \"error\": {\"metadata\":{\"charged\": [\ndata: 1], \"n\": 1.0\ndata:}\ndata: }}\n\n", "event: error\ndata: {\ndata:   \"error\": {\"metadata\":{\"charged\": true, \"n\": 1.0\ndata:,\"own_key\":true}\ndata: }}\n\n"},
+		{"cut off after its payload", "event: error\ndata: {\"error\":{\"code\":5}}", "event: error\ndata: {\"error\":{\"code\":5,\"metadata\":{" + said + "}}}\n\n"},
+		{"cut off after its last line", "data: {\"error\":{}}\r\n", "data: {\"error\":{\"metadata\":{" + said + "}}}\r\n\n"},
+		{"cut off within its payload", "event: error\ndata: {\"error\":{\"code\":5}", "event: error\ndata: {\"error\":{\"code\":5}"},
+		{"a string across two lines", "data: {\"error\":{\"a\":\"b\ndata: c\"}}\n\n", "data: {\"error\":{\"a\":\"b\ndata: c\"}}\n\n"},
+		{"more than an object", "data: {\"error\":{}} x\n\n", "data: {\"error\":{}} x\n\n"},
 		{"no error object", "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"param\":null}\n\n",
 			"event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"param\":null,\"metadata\":{" + said + "}}\n\n"},
 		{"response.failed", "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"x\",\"error\":{\"code\":\"c\"},\"n\":1.0}}\n\n",
@@ -35,8 +49,12 @@ func TestErrorWithChargeKeepsTheEventAsItCame(t *testing.T) {
 		{"no data", "{\"error\":1}\n", "{\"error\":1}\n"},
 		{"a list", "data: [1]\n\n", "data: [1]\n\n"},
 	} {
-		if got := string(errorWithCharge([]byte(tc.event), charge)); got != tc.want {
+		got := string(errorWithCharge([]byte(tc.event), charge))
+		if got != tc.want {
 			t.Errorf("%s:\n%s\nwant\n%s", tc.name, got, tc.want)
+		}
+		if room := len(tc.event) + longestCharge; len(got) > room+len("\n\n") {
+			t.Errorf("%s: takes %d bytes, more than the %d that a held stream leaves for it", tc.name, len(got), room)
 		}
 	}
 }
@@ -159,6 +177,9 @@ func TestAPassedOnErrorInAHeldStreamSaysItsCharge(t *testing.T) {
 		held.failedWith([]byte(event))
 		errs.failed()
 		_, _ = errs.Write([]byte(event))
+		if errs.timer != nil {
+			t.Error("the error does not wait for the settlement, and the client gets nothing before it")
+		}
 		holdTail(held, errs.ended())
 		held.beforeChecks(rc, read)
 		errs.settled(rc)
@@ -169,6 +190,99 @@ func TestAPassedOnErrorInAHeldStreamSaysItsCharge(t *testing.T) {
 		settleHeldStream(held, rc, func(*models.APIError) []byte { return nil })
 		if got := client.Body.String(); got != map[bool]string{true: words + want, false: want}[read] {
 			t.Errorf("answer read %v: got\n%s", read, got)
+		}
+	}
+}
+
+// passedOnFlood is one event with 64 KiB of the model's text.
+func passedOnFlood(api string) string {
+	text := strings.Repeat("word ", 13108)
+	if api == "messages" {
+		return "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + text + "\"}}\n\n"
+	}
+	return "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"" + text + "\"}\n\n"
+}
+
+const passedOnTooMany = maxHeldStreamBytes>>16 + 1 // of passedOnFlood
+
+// What a provider sends while its error waits is kept up to a limit. Then all goes out as
+// it came, in its order, and nothing is kept any more.
+func TestAPassedOnErrorDoesNotKeepWhatTheProviderSendsWithoutALimit(t *testing.T) {
+	const event = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"
+	for _, api := range []string{"messages", "responses"} {
+		flood := passedOnFlood(api)
+		words := map[string]string{"messages": passedOnMessagesWords, "responses": passedOnResponsesWords}[api]
+		for _, times := range []int{2, passedOnTooMany} {
+			body, taken, _ := passedOnErrorCall(t, api, "managed", nil, func(w http.ResponseWriter, _ <-chan struct{}) {
+				fmt.Fprint(w, words+event+strings.Repeat(flood, times)+event)
+			})
+			marked := strings.Count(body, `"charged":true`)
+			if taken == 0 || !strings.HasPrefix(body, words+"event: error\n") || strings.Count(body, flood) != times {
+				t.Errorf("%s, %d events: %d taken, %d bytes came", api, times, taken, len(body))
+			}
+			if within := times < passedOnTooMany; within != (marked == 2) || !within && !strings.HasPrefix(body, words+event+flood) {
+				t.Errorf("%s, %d events: %d of 2 errors say what was charged", api, times, marked)
+			}
+		}
+	}
+}
+
+func TestWhatWaitsOfAStreamIsBounded(t *testing.T) {
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Metadata["billing_mode"], rc.Metadata["key_type"] = billingBYOK, "managed" // a prepaid key
+	client := httptest.NewRecorder()
+	errs := newPassedOnErrors(client, client, rc)
+	errs.held = true // no timer: only the size lets it go
+	errs.failed()
+	sent, most := 0, 0
+	for sent <= maxHeldStreamBytes+100 {
+		n, err := errs.Write([]byte(":\n\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent += n
+		most = max(most, len(errs.waiting.parts))
+	}
+	if most > 2 {
+		t.Errorf("%d pieces were kept for the events between errors", most)
+	}
+	if !errs.open || errs.waiting.parts != nil || client.Body.Len() != sent {
+		t.Errorf("%d bytes were sent, %d came, %d still wait", sent, client.Body.Len(), errs.waiting.size)
+	}
+}
+
+// With x-agentcc-include-metadata the last event waits for the metadata, and what the
+// provider sends after it waits behind it: an error among that says what was charged too,
+// and more than the limit goes out as it came.
+func TestWhatFollowsTheLastEventOfAResponse(t *testing.T) {
+	const (
+		last  = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":5,\"total_tokens\":1005}}}\n\n"
+		event = "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"down\"}\n\n"
+		done  = "data: [DONE]\n\n"
+	)
+	flood := passedOnFlood("responses")
+	header := map[string]string{"x-agentcc-include-metadata": "true"}
+	// We charge nothing for a call of an ordinary key on an own provider.
+	if body, _, _ := passedOnErrorCall(t, "responses", "byok", header, func(w http.ResponseWriter, _ <-chan struct{}) {
+		fmt.Fprint(w, passedOnResponsesWords+last+event+done)
+	}); !strings.Contains(body, "agentcc_metadata") || !strings.HasSuffix(body, event+done) {
+		t.Errorf("an ordinary key: %s", body)
+	}
+	for _, times := range []int{0, 2, passedOnTooMany} {
+		sent := passedOnResponsesWords + last + strings.Repeat(flood, times) + event + done
+		body, taken, _ := passedOnErrorCall(t, "responses", "managed", header, func(w http.ResponseWriter, _ <-chan struct{}) { fmt.Fprint(w, sent) })
+		if taken == 0 || strings.Count(body, flood) != times || strings.Count(body, done) != 1 {
+			t.Errorf("%d events: %d taken, %d bytes came", times, taken, len(body))
+		}
+		if times == passedOnTooMany {
+			if body != sent {
+				t.Errorf("%d events: not as it came", times)
+			}
+			continue
+		}
+		if !strings.Contains(body, "agentcc_metadata") || !strings.Contains(body, `"message":"down","metadata":{"charged":true,"own_key":true}}`) {
+			t.Errorf("%d events: no metadata, or an error that does not say what was charged: %.900s", times, body)
 		}
 	}
 }

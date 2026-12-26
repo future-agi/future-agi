@@ -740,10 +740,18 @@ in the gateway's settings.
   a provider.
 - An error event of the provider's own that `/v1/messages` and `/v1/responses` pass on has
   the field too when the call was paid from credits or from a prepaid key: in the `metadata`
-  of its error object, or of the event when it has no such object. Such an event waits for
-  the settlement. When the provider leaves its stream open for more than a second after it,
-  it goes out as it came, without the field. For any other call it goes out as it came, at
-  once: we charge nothing for that.
+  of its error object, or of the event when it has no such object. A field of that name that
+  the provider has there gets our value; all else stays as it came.
+- Such an event waits for the settlement, as on chat up to the time limits of the checks on
+  the answer and of the booking. When the provider leaves its stream open for more than a
+  second after it, or sends more than 10 MiB, it goes out as it came, without the field: a
+  `charged` in it is then the provider's own word. In a stream that is held for a check it
+  waits for the settlement all the same.
+- An error that is no JSON goes out as it came. So does the event of any other call, at once:
+  we charge nothing for that.
+- With `x-agentcc-include-metadata`, `/v1/responses` keeps at most 10 MiB of what a provider
+  sends after its last event. With more, the stream goes out as it came, without the
+  metadata.
 - The listener for the platform's own services keeps the two fields in the neutral error that
   it writes.
 
